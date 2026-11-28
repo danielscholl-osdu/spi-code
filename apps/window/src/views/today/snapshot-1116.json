@@ -62,7 +62,16 @@
               "notRead": []
             }
           }
-        ]
+        ],
+        "what": "Upstream sync",
+        "detail": "no filter rule for schemathesis-tests",
+        "status": [
+          {
+            "n": 1,
+            "word": "halted"
+          }
+        ],
+        "forks": ["crs-conversion"]
       },
       {
         "id": "blocked:sync-run:search",
@@ -97,7 +106,15 @@
               "notRead": ["Failed Sync Upstream step"]
             }
           }
-        ]
+        ],
+        "what": "Upstream sync",
+        "status": [
+          {
+            "n": 1,
+            "word": "failed"
+          }
+        ],
+        "forks": ["search"]
       },
       {
         "id": "blocked:sync-run:indexer",
@@ -132,7 +149,16 @@
               "notRead": []
             }
           }
-        ]
+        ],
+        "what": "Upstream sync",
+        "detail": "halt issue #72",
+        "status": [
+          {
+            "n": 1,
+            "word": "failed"
+          }
+        ],
+        "forks": ["indexer"]
       },
       {
         "id": "waiting:gate2:storage",
@@ -167,7 +193,16 @@
               "notRead": ["Validation Summary job"]
             }
           }
-        ]
+        ],
+        "what": "Integration PR",
+        "detail": "Validation Summary",
+        "status": [
+          {
+            "n": 1,
+            "word": "failing"
+          }
+        ],
+        "forks": ["storage"]
       },
       {
         "id": "waiting:lane-deploy:partition",
@@ -202,7 +237,15 @@
               "notRead": ["Deployment failure's cause"]
             }
           }
-        ]
+        ],
+        "what": "Environment lane",
+        "status": [
+          {
+            "n": 1,
+            "word": "failed"
+          }
+        ],
+        "forks": ["partition"]
       },
       {
         "id": "waiting:blocker:stack:lanes:gate2",
@@ -402,7 +445,16 @@
               "notRead": ["Whether the other lanes have drained"]
             }
           }
-        ]
+        ],
+        "what": "Integration PRs",
+        "detail": "deploy lane",
+        "status": [
+          {
+            "n": 5,
+            "word": "failing"
+          }
+        ],
+        "forks": ["indexer-queue", "legal", "entitlements", "schema", "indexer"]
       },
       {
         "id": "waiting:upgrade:os-core-common",
@@ -558,7 +610,16 @@
               "notRead": []
             }
           }
-        ]
+        ],
+        "what": "Sync PRs",
+        "detail": "os-core-common",
+        "status": [
+          {
+            "n": 4,
+            "word": "to upgrade"
+          }
+        ],
+        "forks": ["unit", "workflow", "crs-catalog", "search"]
       },
       {
         "id": "waiting:sync-review",
@@ -593,7 +654,15 @@
               "notRead": []
             }
           }
-        ]
+        ],
+        "what": "Sync PR",
+        "status": [
+          {
+            "n": 1,
+            "word": "to review"
+          }
+        ],
+        "forks": ["crs-conversion"]
       },
       {
         "id": "waiting:release-approval",
@@ -651,7 +720,15 @@
               "notRead": []
             }
           }
-        ]
+        ],
+        "what": "Integration PRs",
+        "status": [
+          {
+            "n": 2,
+            "word": "to approve"
+          }
+        ],
+        "forks": ["search", "partition"]
       },
       {
         "id": "waiting:rollout",
@@ -703,6 +780,22 @@
               "notRead": []
             }
           }
+        ],
+        "what": "Template sync",
+        "status": [
+          {
+            "n": 7,
+            "word": "to dispatch"
+          }
+        ],
+        "forks": [
+          "indexer",
+          "search",
+          "workflow",
+          "indexer-queue",
+          "unit",
+          "crs-catalog",
+          "crs-conversion"
         ]
       },
       {
@@ -759,6 +852,27 @@
               "notRead": []
             }
           }
+        ],
+        "what": "Provider changes",
+        "status": [
+          {
+            "n": 23,
+            "word": "to port"
+          }
+        ],
+        "forks": [
+          "entitlements",
+          "unit",
+          "indexer",
+          "legal",
+          "partition",
+          "search",
+          "workflow",
+          "crs-conversion",
+          "file",
+          "schema",
+          "crs-catalog",
+          "storage"
         ]
       }
     ],

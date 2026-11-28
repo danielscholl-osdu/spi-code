@@ -241,6 +241,88 @@ describe("Today count", () => {
     ).toEqual({ total: 2, blocked: 1, waiting: 1 });
   });
 
+  it.each([
+    [
+      "template status",
+      {
+        ...line("template", "Template", [member("rollout", "fleet")]),
+        what: "Template sync",
+        status: [{ n: 7, word: "to dispatch" }],
+        forks: ["partition", "legal", "file", "search", "unit", "workflow", "indexer"],
+      },
+      7,
+    ],
+    [
+      "provider operation",
+      {
+        ...line("provider", "12 forks", [member("port:search", "12 forks")]),
+        what: "Provider changes",
+        status: [{ n: 23, word: "to port" }],
+        forks: ["search", "legal"],
+      },
+      1,
+    ],
+    [
+      "cross-fork alert",
+      {
+        ...line("alert", "Security", [member("security:critical", "13 forks")]),
+        what: "Alert",
+        status: [{ n: 1, word: "critical" }],
+        forks: ["partition", "search", "unit"],
+      },
+      1,
+    ],
+  ])("counts %s from row words", (_name, row, expected) => {
+    expect(todayCounts({ lines: [row] })).toEqual({
+      total: expected,
+      blocked: 0,
+      waiting: expected,
+    });
+  });
+
+  it("keeps an old rollout's proven fork count when row words and tally are absent", () => {
+    const old = line("waiting:rollout", "7 forks", [member("rollout", "fleet")]);
+    expect(old).not.toHaveProperty("rollout");
+    expect(old).not.toHaveProperty("status");
+    expect(todayCounts({ lines: [old] }).total).toBe(7);
+  });
+
+  it("counts a fork thing with new row words once across lines", () => {
+    const shared = member("same", "same");
+    const words = {
+      what: "Unknown",
+      status: [{ n: 1, word: "to do" }],
+      forks: ["same"],
+    };
+    expect(
+      todayCounts({
+        lines: [
+          { ...line("one", "same", [shared]), ...words },
+          { ...line("two", "same", [shared]), ...words },
+        ],
+      }).total,
+    ).toBe(1);
+  });
+
+  it("recomputes one row's Status from the members left by a station filter", () => {
+    const mixed = {
+      ...line("mixed", "2 forks", [
+        member("sync", "search", "sync"),
+        member("integration", "legal", "integration"),
+      ]),
+      what: "Pull requests",
+      status: [{ n: 2, word: "to review" }],
+      forks: ["search", "legal"],
+    };
+    const [filtered] = fleetLines([mixed], "sync");
+    expect(filtered).toMatchObject({
+      members: [expect.objectContaining({ id: "sync" })],
+      forks: ["search"],
+      status: [{ n: 1, word: "to review" }],
+    });
+    expect(todayCounts({ lines: [filtered as TodayLine] }).total).toBe(1);
+  });
+
   it("counts grouped and operation rows whole and under each station filter", () => {
     const group = line("group", "2 forks", [
       member("sync", "sync", "sync"),

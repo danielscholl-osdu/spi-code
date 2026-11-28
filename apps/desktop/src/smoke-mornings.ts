@@ -37,11 +37,6 @@ export function lineMembersText(
   );
 }
 
-/** The number of members in the fixture's section lists, independent of their grouping. */
-export function lineMemberCount(members: string): number {
-  return members.split(" · ").reduce((count, section) => count + section.split(" ").length - 1, 0);
-}
-
 /**
  * In the window: each section's member ids as its collapsed rows carry them, a single line's item
  * id or a group's `data-member-ids`. Opened subrows are skipped; the group-open capture checks them.
@@ -177,6 +172,7 @@ export interface MorningEvidence {
   pressed: string;
   /** The sidebar's Today count, empty when it draws none. */
   todayCount: string;
+  expectedTodayCount: number;
   viewportHeight: number;
   scrollHeight: number;
   clientHeight: number;
@@ -212,7 +208,7 @@ export function assertMorningEvidence(
     `Wrong decision sections: ${label}`,
   );
   assert.equal(evidence.headline, "", `Wrong headline: ${label}`);
-  const { members, lineMembers, filtered, todayCount } = evidence;
+  const { members, lineMembers, filtered, todayCount, expectedTodayCount } = evidence;
   if (surface.view === "sync") {
     assertDrawnMembers(filtered, filtered, `${label} filtered`);
     assert.notEqual(filtered, lineMembers, `Filter keeps every row: ${label}`);
@@ -222,10 +218,16 @@ export function assertMorningEvidence(
     typeof todayCount === "string" && /^\d*$/.test(todayCount),
     `Missing Today count: ${label}`,
   );
+  assert(
+    typeof expectedTodayCount === "number" &&
+      Number.isInteger(expectedTodayCount) &&
+      expectedTodayCount >= 0,
+    `Missing expected Today count: ${label}`,
+  );
   assert.equal(
     todayCount,
-    String(lineMemberCount(lineMembers as string)),
-    `Sidebar Today count differs from core line members: ${label}`,
+    String(expectedTodayCount),
+    `Sidebar Today count differs from core Status: ${label}`,
   );
   const qualifiers = shot.qualifiers;
   assert(

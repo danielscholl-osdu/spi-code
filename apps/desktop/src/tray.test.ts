@@ -221,10 +221,17 @@ function briefed(message: Message, interrupts: number, members: number): Message
     ...member,
     id: `member-${index}`,
   }));
+  const counted = line.status
+    ? {
+        ...line,
+        status: line.status.map((pair) => ({ ...pair, n: held.length })),
+        forks: held.map(({ fork }) => fork),
+      }
+    : line;
   const lines = held.length
     ? [
-        { ...line, members: held },
-        { ...line, id: `${line.id}:again`, members: held.slice(0, 1) },
+        { ...counted, members: held },
+        { ...counted, id: `${line.id}:again`, members: held.slice(0, 1) },
       ]
     : [];
   let left = interrupts;
@@ -272,7 +279,7 @@ it("counts the sweep's progress while the first sweep runs and paints failed whe
   expect(native?.setToolTip).toHaveBeenLastCalledWith("SPI Code - All fresh · swept 08:02");
 });
 
-it("notifies 'Today is ready' once, when hidden, with the 16 Nov brief's 18 Today members", () => {
+it("notifies 'Today is ready' once, when hidden, with the 16 Nov Status count", () => {
   const notify = vi.fn();
   let hidden = true;
   const tray = createSweepTray(vi.fn(), vi.fn(), { hidden: () => hidden, notify });
@@ -280,7 +287,7 @@ it("notifies 'Today is ready' once, when hidden, with the 16 Nov brief's 18 Toda
   tray.observe(progress("committed", { settled: 12 }));
   expect(notify).not.toHaveBeenCalled();
   tray.observe(nov16());
-  expect(notify).toHaveBeenCalledExactlyOnceWith("Today is ready", "18 need you.");
+  expect(notify).toHaveBeenCalledExactlyOnceWith("Today is ready", "24 need you.");
   tray.disconnected();
   tray.observe(progress("running"));
   tray.observe(nov16());
@@ -597,7 +604,7 @@ it("tips the 6 Nov snapshot with the same 27 members as Yours, and badges a smal
   expect(badge).toHaveBeenLastCalledWith("3");
 });
 
-/** The 16 Nov brief, whose 18 Today members the sidebar counts, over the 6 Nov sweep read fresh. */
+/** The old 16 Nov brief: 18 members prove a 24 Status count, over a fresh 6 Nov read. */
 function nov16(): Message {
   const text = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const recorded = JSON.parse(text("../../../fixtures/watch/snapshot-1106.json"));
@@ -623,7 +630,7 @@ function nov16(): Message {
   };
 }
 
-it("badges and tips the 16 Nov brief with the sidebar's 18 Today members, never its Interrupts", () => {
+it("badges and tips the 16 Nov brief with its Status count, never its Interrupts", () => {
   const badge = vi.fn();
   const tray = createSweepTray(vi.fn(), vi.fn(), { badge });
   const tip = () => electron.trays[0]?.setToolTip.mock.calls.at(-1)?.[0];
@@ -633,8 +640,8 @@ it("badges and tips the 16 Nov brief with the sidebar's 18 Today members, never 
   expect(todayMembers(brief.payload.briefing)).toHaveLength(18);
   expect(interruptions(brief.payload.briefing)).toBe(2);
   tray.observe(brief);
-  expect(badge.mock.calls).toEqual([[dockBadge(18)]]);
-  expect(tip()).toBe("SPI Code - 18 need you · swept 08:02");
+  expect(badge.mock.calls).toEqual([[dockBadge(24)]]);
+  expect(tip()).toBe("SPI Code - 24 need you · swept 08:02");
   const fresh = dot();
   delete brief.payload.briefing.lines;
   tray.observe(brief);

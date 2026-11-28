@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import { fleetLines, ViewSnapshotSchema } from "@spi-code/contracts";
+import { fleetLines, todayCounts, ViewSnapshotSchema } from "@spi-code/contracts";
 import { APPENDIX_A_TOOLS } from "@spi-code/host";
 import { expect, it } from "vitest";
 import { readGenerated } from "../../../scripts/watch-generated.mjs";
 import type { SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertMorningEvidence,
-  lineMemberCount,
   lineMembersText,
   MORNING_FIXTURES,
   MORNING_SURFACES,
@@ -61,10 +60,11 @@ const acknowledgedQualifiers = [
   "swept 08:02 · 1 failed",
   "Upstream radar read failed; items may be missing.",
   "",
-  "2",
-  "blocked conflict:entitlements:121 · waiting rollout",
-  "blocked conflict:entitlements:121 · waiting rollout",
+  "7",
+  "blocked · waiting rollout",
+  "blocked · waiting rollout",
   "acknowledged 1 · seen 1 · since 0",
+  "7",
 ];
 const scheduledQualifiers: Record<string, string[]> = {
   "settings-sweep-idle": [
@@ -408,7 +408,8 @@ function morningShot(
       ...(surface.view === "sync" ? { filtered: syncMembers } : {}),
       tab: "yours",
       pressed: surface.view === "sync" ? "sync" : "",
-      todayCount: String(lineMemberCount(lineMembers[surface.morning])),
+      todayCount: String(todayCounts({ lines: morningLines(surface.morning) }).total),
+      expectedTodayCount: todayCounts({ lines: morningLines(surface.morning) }).total,
       viewportHeight: 800,
       scrollHeight: 1594,
       clientHeight: 692,
@@ -864,10 +865,11 @@ it("requires Today after acknowledgement at every width and appearance", () => {
 it.each([
   [2, "Nothing is yours to move today.", "says nothing is yours above its rows"],
   [3, "one", "Missing Today count"],
-  [3, "3", "Sidebar Today count 3 differs from core line members"],
+  [3, "3", "Sidebar Today count 3 differs from core Status 7"],
   [4, "blocked conflict:entitlements:121 · waiting", 'Today draws "blocked conflict'],
   [4, "blocked · waiting conflict:entitlements:121 rollout", "Today draws"],
   [5, "blocked · waiting", "Missing line members"],
+  [7, "", "Missing expected Today count"],
   [6, "acknowledged 1 · seen 1 · since 1", "not after an acknowledgement"],
   [6, "acknowledged 1 · seen 2 · since 0", "not after an acknowledgement"],
   [6, "", "not after an acknowledgement"],
@@ -1309,6 +1311,11 @@ it("fails a morning without its fixture, design sections, headline, opened row o
     ],
     ["today-calm", (shot) => evidence(shot, { todayCount: undefined }), "Missing Today count"],
     [
+      "today-calm",
+      (shot) => evidence(shot, { expectedTodayCount: undefined }),
+      "Missing expected Today count",
+    ],
+    [
       "today-busy-open",
       (shot) => evidence(shot, { opened: undefined }),
       "Missing row opened in place",
@@ -1345,7 +1352,12 @@ it("compares the sidebar with core membership when a morning regroups", () => {
   const members = "blocked conflict:entitlements:121 · waiting rollout";
   const regrouped = {
     ...shot,
-    ...evidence(shot, { members, lineMembers: members, todayCount: "2" }),
+    ...evidence(shot, {
+      members,
+      lineMembers: members,
+      todayCount: "2",
+      expectedTodayCount: 2,
+    }),
   };
   expect(() => assertMorningEvidence(surface, regrouped)).not.toThrow();
   expect(() =>
@@ -1353,7 +1365,7 @@ it("compares the sidebar with core membership when a morning regroups", () => {
       ...regrouped,
       ...evidence(regrouped, { todayCount: "3" }),
     }),
-  ).toThrow("Sidebar Today count differs from core line members");
+  ).toThrow("Sidebar Today count differs from core Status");
 });
 
 it("names the settled Today design's rulings per morning, width and opened row", () => {

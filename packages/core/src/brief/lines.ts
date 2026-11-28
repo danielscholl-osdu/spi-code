@@ -50,6 +50,10 @@ export interface TodayLine {
   section: "blocked" | "waiting";
   subject: string;
   headline: string;
+  what?: string;
+  detail?: string;
+  status?: { n: number; word: string }[];
+  forks?: string[];
   proved?: string;
   cause: string;
   effect: string;
@@ -227,8 +231,16 @@ function provedOf(model: Model, move: ObjectMove): string | undefined {
   return undefined;
 }
 
-function groupKey(model: Model, move: ObjectMove): string {
+function runsRead(model: Model, member: TodayMember, pulls?: PullReads): boolean {
+  const line = model.lines.find(({ fork }) => fork.id === member.fork);
+  const facts = pulls?.facts ?? { runs: {}, github: {} };
+  return inFlightReadFresh("runs", line?.fork.repo, facts, pulls?.reads);
+}
+
+function groupKey(model: Model, move: ObjectMove, pulls?: PullReads): string {
   if (move.blocker) return `blocker:${move.blocker.id}:${move.queued?.kind ?? move.item.id}`;
+  if (move.queued?.kind === "main")
+    return runsRead(model, move.member, pulls) ? "main" : move.item.id;
   if (move.dependency)
     return `${move.queued?.kind === "radar" ? "toolchain" : "upgrade"}:${move.dependency}`;
   if (move.queued?.kind === "gate1" && move.item.cls === "GATE") return "sync-review";
@@ -239,10 +251,32 @@ function groupKey(model: Model, move: ObjectMove): string {
   return move.item.id;
 }
 
+type RowWords = Pick<TodayLine, "what" | "detail" | "status" | "forks">;
+type Described = Pick<TodayLine, "subject" | "headline" | "cause" | "effect" | "steps"> &
+  Partial<RowWords>;
+
+function namesOf(moves: readonly ObjectMove[]): string[] {
+  const one = moves[0];
+  if (one?.queued?.kind === "security") {
+    const scope = one.item.scope.split(", ").filter((name) => name);
+    if (scope.length) return [...new Set(scope)];
+  }
+  if (one?.queued?.kind === "port") {
+    const ports = moves
+      .flatMap(({ member }) => member.ids)
+      .flatMap((id) => {
+        const [, fork] = /^port:(.+)$/.exec(id) ?? [];
+        return fork ? [fork] : [];
+      });
+    if (ports.length) return [...new Set(ports)];
+  }
+  return [...new Set(moves.map(({ member }) => member.fork))];
+}
+
 function describe(
   model: Model,
   moves: NonEmpty<ObjectMove>,
-): Pick<TodayLine, "subject" | "headline" | "cause" | "effect" | "steps"> {
+): Described {
   const move = moves[0];
   const { item, queued, blocker, dependency, member } = move;
   const n = moves.length;
@@ -254,11 +288,31 @@ function describe(
         : member.fork;
   const steps = n > 1 && member.steps.length < 2 ? [] : member.steps;
   const base = { subject, cause: member.cause, effect: member.effect, steps };
+  const forks = namesOf(moves);
+  const words = (
+    what: string,
+    word: string,
+    detail?: string,
+    count = n,
+  ): RowWords => ({
+    what,
+    status: [{ n: count, word }],
+    forks,
+    ...(detail ? { detail } : {}),
+  });
+  const sync = (word: string, detail?: string) => words("Upstream sync", word, detail);
+  const syncPr = (word: string, detail?: string) =>
+    words(n === 1 ? "Sync PR" : "Sync PRs", word, detail);
+  const integration = (word: string, detail?: string) =>
+    words(n === 1 ? "Integration PR" : "Integration PRs", word, detail);
   if (blocker) {
     const lanes = model.queue.items.find((q) => q.id === blocker.id);
     const rerun = lanes?.kind === "lanes" && lanes.judgement?.response !== "stop";
     return {
       ...base,
+      ...(queued?.kind === "gate2"
+        ? integration("failing", "deploy lane")
+        : syncPr("waiting", "deploy lane")),
       headline:
         queued?.kind === "gate2"
           ? "Integration PR red: its deploy lane failed"
@@ -276,6 +330,7 @@ function describe(
   if (dependency && queued?.kind !== "radar")
     return {
       ...base,
+      ...syncPr("to upgrade", dependency),
       headline: `sync PR needs ${dependency} upgraded on the fork first`,
       cause: `The sync PRs carry upstream changes that require ${dependency} on the fork.`,
       effect: "The sync PRs wait for the fork's dependency upgrade.",
@@ -285,18 +340,37 @@ function describe(
     case "halt":
       return {
         ...base,
+        ...sync("halted", `no filter rule for ${queued.halt?.entries.join(", ") || "an upstream entry"}`),
         headline: `sync halted: no filter rule for ${queued.halt?.entries.join(", ") || "an upstream entry"}`,
       };
-    case "sync-run":
+    case "sync-run": {
+      const issue = queued.cause.find(({ label }) => label === "issue")?.value.match(/#\d+/)?.[0];
       return {
         ...base,
+        ...sync(
+          "failed",
+          queued.text === "Sync failed"
+            ? undefined
+            : issue
+              ? `halt issue ${issue}`
+              : "no halt issue open",
+        ),
         headline: queued.text === "Sync failed" || member.primary?.kind === "issue" ? queued.text : "sync failed",
       };
+    }
     case "cascade-missed":
-      return { ...base, headline: queued.text };
+      return { ...base, ...words("Cascade", "stopped"), headline: queued.text };
     case "gate1":
       return {
         ...base,
+        ...(item.cls === "GATE"
+          ? syncPr("to review")
+          : syncPr(
+              "failing",
+              model.lines
+                .find(({ fork }) => fork.id === item.scope)
+                ?.syncPr?.failures.find(({ hidden }) => !hidden)?.check,
+            )),
         headline: item.cls === "GATE" ? "sync PR to review" : "sync PR has a failed check",
       };
     case "gate2": {
@@ -315,6 +389,10 @@ function describe(
         });
         return {
           ...base,
+          ...(integration(
+            "to approve",
+            behind ? "branch to update first" : undefined,
+          )),
           cause: n > 1 ? "The Integration PRs need your approval." : base.cause,
           effect: n > 1 ? "Each PR merges upstream changes into the fork main." : base.effect,
           headline: behind
@@ -328,6 +406,7 @@ function describe(
       const check = pr?.failures[0]?.check;
       return {
         ...base,
+        ...integration("failing", check),
         headline: check
           ? `Integration PR fails ${check}`
           : pr && prVerdict(pr.pr) === "green"
@@ -336,16 +415,36 @@ function describe(
       };
     }
     case "lane-deploy":
-      return { ...base, headline: "lane deploy failed" };
+      return {
+        ...base,
+        ...words("Environment lane", "failed"),
+        headline: "lane deploy failed",
+      };
     case "rollout":
       return {
         ...base,
+        ...words(
+          "Template sync",
+          "to sync",
+          undefined,
+          model.rollout?.forks.filter((f) => !f.onTarget).length ?? n,
+        ),
         subject: plural(model.rollout?.forks.filter((f) => !f.onTarget).length ?? 0, "fork"),
         headline: `template ${short(model.rollout?.target.sha ?? "")} not synced yet`,
       };
     case "port":
       return {
         ...base,
+        ...words(
+          "Provider changes",
+          "to port",
+          undefined,
+          item.ids.reduce(
+            (count, id) =>
+              count + (model.queue.items.find((q) => q.id === id)?.effects.length ?? 0),
+            0,
+          ),
+        ),
         subject: "Upstream",
         headline: `${plural(
           item.ids.reduce(
@@ -357,23 +456,47 @@ function describe(
         )} to port`,
       };
     case "main":
-      return { ...base, headline: "main build failed" };
+      return { ...base, ...words("Main", "failing"), headline: "main build failed" };
     case "cascade":
-      return { ...base, headline: "cascade stopped" };
+      return { ...base, ...words("Cascade", "stopped"), headline: "cascade stopped" };
     case "conflict":
-      return { ...base, headline: "sync has a merge conflict" };
+      return {
+        ...base,
+        ...sync("failed", "merge conflict"),
+        headline: "sync has a merge conflict",
+      };
     case "template-run":
-      return { ...base, headline: "template sync failed" };
+      return {
+        ...base,
+        ...words("Template sync", "failed"),
+        headline: "template sync failed",
+      };
     case "access":
-      return { ...base, headline: "fork image cannot be pulled" };
+      return {
+        ...base,
+        ...words("Fork image", "failed", "cannot be pulled"),
+        headline: "fork image cannot be pulled",
+      };
     case "radar":
       return {
         ...base,
+        ...(item.cls === "TOOLCHAIN"
+          ? sync("to upgrade", dependency)
+          : sync("to rule", `no filter rule for ${queued.halt?.entries.join(", ") || "an entry"}`)),
         headline:
           item.cls === "TOOLCHAIN"
             ? "upstream changes need a toolchain upgrade"
             : "next sync has an entry without a filter rule",
       };
+    case "security": {
+      const security = queued.cause.find(({ label }) => label === "package" || label === "rule")?.value;
+      const detail = security?.split(":").at(-1);
+      return {
+        ...base,
+        ...words("Alert", "critical", detail, 1),
+        headline: plain(item.title),
+      };
+    }
     default:
       return { ...base, headline: plain(item.title) };
   }
@@ -412,16 +535,26 @@ function rolloutMembers(
     .map(({ fork }) => fork.service);
   const dispatch = classified.some(({ state }) => state === "to-dispatch");
   const tally = rolloutTally(classified);
+  const reviewForks = members.map(({ fork }) => fork);
+  const dispatchForks = classified
+    .filter(({ state }) => state === "to-dispatch")
+    .map(({ fork }) => fork.service);
   if (members.length) {
     line.subject = plural(members.length, "fork");
     line.rollout = { withoutPr, tally };
     line.members = members;
+    line.what = "Template sync";
+    line.status = [{ n: members.length, word: "to review" }];
+    line.forks = reviewForks;
     if (dispatch) {
       lines.push({
         ...line,
         id: `${line.id}:template`,
         subject: "Template",
         rollout: { withoutPr, tally },
+        what: "Template sync",
+        status: [{ n: dispatchForks.length, word: "to dispatch" }],
+        forks: dispatchForks,
         members: operation ? [operation] : [],
       });
     }
@@ -430,6 +563,9 @@ function rolloutMembers(
   if (dispatch) {
     line.subject = "Template";
     line.rollout = { withoutPr, tally };
+    line.what = "Template sync";
+    line.status = [{ n: dispatchForks.length, word: "to dispatch" }];
+    line.forks = dispatchForks;
     return;
   }
   lines.splice(lines.indexOf(line), 1);
@@ -572,7 +708,7 @@ export function todayProjection(
     const blocked = moves.find((item) => item.blockedBy);
     const blocker = blocked ? governing(blocked) : undefined;
     const move = objectMove(model, moves, blocker, now, context);
-    const key = `${move.section}:${groupKey(model, move)}`;
+    const key = `${move.section}:${groupKey(model, move, pulls)}`;
     const group = groups.get(key);
     if (group) group.push(move);
     else groups.set(key, [move]);
@@ -589,12 +725,26 @@ export function todayProjection(
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const words = describe(model, moves);
     const proved = [...new Set(moves.map((move) => provedOf(model, move)))];
+    const headline = sentenceHeadline(plain(words.headline));
     return {
       id,
       section: moves[0].section,
       ...words,
-      headline: sentenceHeadline(plain(words.headline)),
+      headline,
+      what: words.what ?? headline,
+      status:
+        words.status ??
+        [
+          {
+            n: members.length,
+            word: moves[0].section === "blocked" ? "blocked" : "to do",
+          },
+        ],
+      forks: words.forks ?? namesOf(moves),
       ...(proved.length === 1 && proved[0] ? { proved: plain(proved[0]) } : {}),
+      ...(!words.detail && proved.length === 1 && proved[0]
+        ? { detail: plain(proved[0]) }
+        : {}),
       ...(members[0]?.age ? { age: members[0].age } : {}),
       ...(deadlines[0] ? { deadline: deadlines[0] } : {}),
       members,
@@ -611,10 +761,34 @@ export function todayProjection(
     line.members.filter(inFlight).map((member) => ({ line, member })),
   );
   const active = lines.flatMap((line) => {
-    const members = line.members.filter((member) => !inFlight(member));
+    const members = line.members.filter(
+      (member) => !inFlight(member) || (line.id === "blocked:main" && member.id.startsWith("main:")),
+    );
     if (!members.length) return [];
+    const forks =
+      line.forks?.length === line.members.length
+        ? line.forks.filter((fork) => members.some((member) => member.fork === fork))
+        : line.forks;
+    const status =
+      line.status?.length === 1 &&
+      line.status[0]?.n === line.members.length &&
+      line.forks?.length === line.members.length
+        ? line.status.map((pair) => ({ ...pair, n: members.length }))
+        : line.status;
+    const what =
+      members.length === 1 && (line.what === "Sync PRs" || line.what === "Integration PRs")
+        ? line.what.slice(0, -1)
+        : line.what;
     if (line.subject.match(/^\d+ forks$/)) line.subject = plural(members.length, "fork");
-    return [{ ...line, members }];
+    return [
+      {
+        ...line,
+        members,
+        ...(what ? { what } : {}),
+        ...(forks ? { forks } : {}),
+        ...(status ? { status } : {}),
+      },
+    ];
   });
   return { lines: orderTodayLines(model, active), flights };
 }

@@ -1740,6 +1740,17 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     reason:
       "spicode-djg.9: these line fields show only in a row's opened body (spicode-djg.8), or are core's join keys",
   },
+  "today-row-words": {
+    patterns: [
+      "/briefing/lines/#/what",
+      "/briefing/lines/#/detail",
+      "/briefing/lines/#/status/#/n",
+      "/briefing/lines/#/status/#/word",
+      "/briefing/lines/#/forks/#",
+    ],
+    reason:
+      "spicode-mknz.3: core sends Today's row words; spicode-mknz.5 draws them in What, Status and Where",
+  },
   transport: {
     patterns: [
       "/briefing/focus/#/id",

@@ -152,6 +152,191 @@ describe("Today's situation lines", () => {
     }
   });
 
+  test("every projected kind carries the prototype's row words without parsing its headline", () => {
+    const expected = [
+      ["halt:crs-conversion", "Upstream sync", "halted", "no filter rule for schemathesis-tests"],
+      ["sync-run:indexer", "Upstream sync", "failed", "halt issue #72"],
+      ["sync-run:search", "Upstream sync", "failed", undefined],
+      ["gate2:storage", "Integration PR", "failing", "Validation Summary"],
+      ["lane-deploy:partition", "Environment lane", "failed", undefined],
+      ["gate2:indexer-queue", "Integration PRs", "failing", "deploy lane"],
+      ["gate1:unit", "Sync PRs", "to upgrade", "os-core-common"],
+      ["gate1:crs-conversion", "Sync PR", "to review", undefined],
+      ["gate2:search", "Integration PR", "to approve", undefined],
+      ["rollout", "Template sync", "to dispatch", undefined],
+    ] as const;
+    for (const [member, what, word, detail] of expected) {
+      expect(lineWith(member), member).toMatchObject({
+        what,
+        status: [expect.objectContaining({ word })],
+        ...(detail ? { detail } : {}),
+        forks: expect.arrayContaining([]),
+      });
+    }
+    const port = snapshotAt(SWEEP).briefing.lines?.find(({ id }) => id === "waiting:port:entitlements");
+    expect(port).toMatchObject({
+      what: "Provider changes",
+      status: [{ n: 23, word: "to port" }],
+      forks: expect.arrayContaining(["entitlements", "storage"]),
+    });
+    expect(snapshotAt(SWEEP).briefing.lines?.find(({ id }) => id === "waiting:rollout")).toMatchObject({
+      what: "Template sync",
+      status: [{ n: 7, word: "to dispatch" }],
+      forks: expect.arrayContaining(["indexer", "crs-conversion"]),
+    });
+
+    const busy = watchFixtures().find(({ name }) => name === "snapshot-busy.json");
+    if (!busy) throw new Error("The busy fixture is generated");
+    const busyLines = snapshotAt(busy.path).briefing.lines ?? [];
+    expect(
+      busyLines.find(({ id }) => id === "waiting:radar:legal"),
+      "radar filter entry",
+    ).toMatchObject({
+      what: "Upstream sync",
+      detail: "no filter rule for schemathesis-tests",
+      status: [{ n: 1, word: "to rule" }],
+    });
+    expect(
+      busyLines.find(({ id }) => id === "waiting:security:dependabot:fixture-library"),
+      "critical alert across forks",
+    ).toMatchObject({
+      what: "Alert",
+      detail: "fixture-library",
+      status: [{ n: 1, word: "critical" }],
+    });
+    expect(busyLines.find(({ id }) => id === "waiting:labels:schema"), "unknown").toMatchObject({
+      what: "Label configuration changed in the template",
+      status: [{ n: 1, word: "to do" }],
+    });
+  });
+
+  test.each([
+    ["template-run", "Template sync", "failed", undefined],
+    ["conflict", "Upstream sync", "failed", "merge conflict"],
+    ["cascade", "Cascade", "stopped", undefined],
+    ["access", "Fork image", "failed", "cannot be pulled"],
+  ] as const)("core sends row words for %s", (kind, what, word, detail) => {
+    const sample = items.find(({ id }) => id === "gate1:unit");
+    const changed = structuredClone(model);
+    const queued = changed.queue.items.find(({ id }) => id === sample?.id);
+    if (!sample || !queued) throw new Error("unit has a source move");
+    const id = `${kind}:unit`;
+    const rung: 0 | 1 = kind === "conflict" || kind === "access" ? 0 : 1;
+    const item = {
+      ...sample,
+      id,
+      ids: [id],
+      scope: "unit",
+      subject: undefined,
+      title: id,
+      rung,
+    };
+    Object.assign(queued, { id, kind, scope: "unit", rung: item.rung, text: item.title });
+    changed.queue.items = [queued];
+    expect(todayLines(changed, [item], now, context)[0]).toMatchObject({
+      what,
+      status: [{ n: 1, word }],
+      ...(detail ? { detail } : {}),
+      forks: ["unit"],
+    });
+  });
+
+  test("groups red Main on a read sweep and leaves an unread fork outside the row", () => {
+    const sample = items.find((candidate) => candidate.actor === "operator");
+    const sampleQueue = model.queue.items.find(({ id }) => id === sample?.id);
+    if (!sample || !sampleQueue) throw new Error("the sweep has an operator move");
+    const sources = ["search", "legal"].map((fork) => {
+      const id = `main:${fork}`;
+      return {
+        item: {
+          ...sample,
+          id,
+          ids: [id],
+          scope: fork,
+          subject: undefined,
+          title: "Main build failed",
+          rung: 0 as const,
+        },
+        queue: { ...sampleQueue, id, kind: "main" as const, scope: fork, rung: 0 as const },
+      };
+    });
+    const changed = structuredClone(model);
+    changed.queue.items = sources.map(({ queue }) => queue);
+    const moves = sources.map(({ item }) => item);
+    const projected = todayLines(changed, moves, now, context);
+    expect(projected).toHaveLength(1);
+    expect(projected[0]).toMatchObject({
+      id: "blocked:main",
+      headline: "Main build failed",
+      what: "Main",
+      status: [{ n: 2, word: "failing" }],
+      forks: expect.arrayContaining(["legal", "search"]),
+    });
+    expect(projected[0]?.members.map(({ id }) => id).sort()).toEqual([
+      "main:legal",
+      "main:search",
+    ]);
+    const repo = changed.lines.find(({ fork }) => fork.id === "search")?.fork.repo;
+    if (!repo) throw new Error("search has a runs source");
+    const retained = todayLines(changed, moves, now, context, {
+      facts: { github: {}, runs: {} },
+      reads: {
+        runs: [
+          {
+            source: repo,
+            object: "fork-runs",
+            observedAt: now.toISOString(),
+            completeness: { kind: "complete" },
+            failure: "runs unavailable",
+          },
+        ],
+      },
+    });
+    expect(retained.find(({ id }) => id === "blocked:main")?.members.map(({ id }) => id)).toEqual([
+      "main:legal",
+    ]);
+    expect(retained.find(({ id }) => id === "blocked:main:search")?.members.map(({ id }) => id)).toEqual([
+      "main:search",
+    ]);
+    expect(
+      retained
+        .filter(({ id }) => id !== "blocked:main")
+        .flatMap(({ members }) => members.map(({ id }) => id)),
+    ).toEqual(["main:search"]);
+  });
+
+  test("a rerunning Main still joins the stopped row without leaving the count", () => {
+    const sample = items.find(({ scope }) => scope === "search");
+    const changed = structuredClone(model);
+    const queue = changed.queue.items.find(({ id }) => id === sample?.id);
+    if (!sample || !queue) throw new Error("search has a move to rerun");
+    const id = "main:search";
+    Object.assign(queue, {
+      id,
+      kind: "main",
+      scope: "search",
+      rung: 0 as const,
+      rerun: { state: "in-flight", verdict: "Environment", attempt: 1, later: 2 },
+    });
+    const move = {
+      ...sample,
+      id,
+      ids: [id],
+      scope: "search",
+      subject: undefined,
+      title: "Main build failed",
+      rung: 0 as const,
+    };
+    changed.queue.items = [queue];
+    expect(todayLines(changed, [move], now, context)[0]).toMatchObject({
+      id: "blocked:main",
+      members: [expect.objectContaining({ id })],
+      status: [{ n: 1, word: "failing" }],
+    });
+    expect(todayCounts({ lines: todayLines(changed, [move], now, context) }).blocked).toBe(1);
+    expect(todayInFlight(changed, [move], now, context)).toHaveLength(1);
+  });
+
   test("every morning's fleet agrees with its service homes and filters Today by member", () => {
     for (const { name, path } of recordedMornings()) {
       const snapshot = snapshotAt(path);

@@ -552,11 +552,19 @@ export const TodayMemberSchema = z.strictObject({
     notRead: z.array(z.string()),
   }),
 });
+export const TodayStatusSchema = z.strictObject({
+  n: z.int().nonnegative(),
+  word: z.string(),
+});
 export const TodayLineSchema = z.strictObject({
   id: IdentifierSchema,
   section: z.enum(["blocked", "waiting"]),
   subject: z.string(),
   headline: z.string(),
+  what: z.string().optional(),
+  detail: z.string().optional(),
+  status: z.array(TodayStatusSchema).min(1).max(2).optional(),
+  forks: z.array(z.string()).optional(),
   /** A short cause the read proved, beside the headline. */
   proved: z.string().optional(),
   cause: z.string(),
@@ -596,7 +604,23 @@ export type TodayEntry = { line: TodayLine; member: TodayMember };
 export function fleetLines(lines: readonly TodayLine[], station: TodayMemberStation): TodayLine[] {
   return lines.flatMap((line) => {
     const members = line.members.filter((member) => member.station === station);
-    return members.length ? [{ ...line, members }] : [];
+    if (!members.length) return [];
+    const original = line.members;
+    const forks = line.forks?.filter((fork) => members.some((member) => member.fork === fork));
+    const status =
+      line.status?.length === 1 &&
+      line.status[0]?.n === original.length &&
+      line.forks?.length === original.length
+        ? line.status.map((pair) => ({ ...pair, n: members.length }))
+        : line.status;
+    return [
+      {
+        ...line,
+        members,
+        ...(forks?.length ? { forks } : {}),
+        ...(status ? { status } : {}),
+      },
+    ];
   });
 }
 
@@ -621,29 +645,65 @@ export interface TodayCounts {
   waiting: number;
 }
 
-/** The one Today count, in line order: fork rows count their unseen members; one operation counts once. */
+/** The one Today count, in line order: Status wins, with old snapshots and duplicate objects handled. */
 export function todayCounts(briefing: { lines?: readonly TodayLine[] | undefined }): TodayCounts {
   const counts: TodayCounts = { total: 0, blocked: 0, waiting: 0 };
   const seen = new Set<string>();
   const lines = briefing.lines ?? [];
   const operation = (line: TodayLine) =>
-    line.subject === "Template" || line.subject === "Upstream" || line.subject === "Security";
+    line.status
+      ? line.what === "Provider changes" ||
+        (line.what === "Alert" && (line.forks?.length ?? 0) > 1)
+      : line.subject === "Template" ||
+        line.subject === "Upstream" ||
+        line.subject === "Security";
   const add = (section: TodayLine["section"], count: number) => {
     counts[section] += count;
     counts.total += count;
   };
   for (const line of lines) {
-    if (operation(line)) {
+    if (!line.status && operation(line)) {
       for (const member of line.members) seen.add(member.id);
       add(line.section, 1);
       continue;
     }
-    const count = line.members.filter((member) => {
+    const fresh = line.members.filter((member) => {
       if (seen.has(member.id)) return false;
       seen.add(member.id);
       return true;
-    }).length;
-    add(line.section, count);
+    });
+    if (!fresh.length) continue;
+    if (line.status) {
+      const total = line.status.reduce((sum, pair) => sum + pair.n, 0);
+      if (operation(line)) {
+        add(line.section, 1);
+        continue;
+      }
+      if (
+        line.forks &&
+        total === line.forks.length &&
+        fresh.length !== line.members.length
+      ) {
+        const removed = new Set(
+          line.members.filter((member) => !fresh.includes(member)).map(({ fork }) => fork),
+        );
+        add(line.section, line.forks.filter((fork) => !removed.has(fork)).length);
+        continue;
+      }
+      add(line.section, total);
+      continue;
+    }
+    const oldRollout = /^(\d+) forks?$/.exec(line.subject)?.[1];
+    if (
+      oldRollout &&
+      line.members.length === 1 &&
+      line.members[0]?.id === "rollout" &&
+      fresh.length === 1
+    ) {
+      add(line.section, Number(oldRollout));
+      continue;
+    }
+    add(line.section, fresh.length);
   }
   return counts;
 }

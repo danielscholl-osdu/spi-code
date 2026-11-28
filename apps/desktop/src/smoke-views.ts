@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   parseMessage,
   type SetupState,
+  todayCounts,
   type ViewSnapshot,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
@@ -1493,6 +1494,7 @@ export async function captureSmokeViews(
               membersText(await window.webContents.executeJavaScript(DRAWN_MEMBERS)),
               lineMembersText(acknowledged.briefing.lines),
               seen,
+              String(todayCounts(acknowledged.briefing).total),
             );
           if (surface.id === "environment") await rendered(window, ENVIRONMENT_HEAD);
           const file = `${surface.id}-${viewportWidth}-${appearance}.png`;

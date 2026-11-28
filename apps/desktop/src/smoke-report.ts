@@ -7,7 +7,6 @@ import { assertSmokeGeometry, type SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertDrawnMembers,
   assertMorningEvidence,
-  lineMemberCount,
   MORNING_SURFACES,
   type MorningEvidence,
 } from "./smoke-mornings.js";
@@ -487,7 +486,8 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
  * <cursor> · since <n>" from the acknowledgement and the snapshot.
  */
 function assertAcknowledgedToday(qualifiers: readonly string[]): void {
-  const [, , verdict = "", pip = "", drawn = "", members = "", seen = ""] = qualifiers;
+  const [, , verdict = "", pip = "", drawn = "", members = "", seen = "", expected = ""] =
+    qualifiers;
   assert(
     /^acknowledged (\d+) · seen \1 · since 0$/.test(seen),
     `Today is not after an acknowledgement with nothing new: ${seen}`,
@@ -495,11 +495,8 @@ function assertAcknowledgedToday(qualifiers: readonly string[]): void {
   assert.equal(verdict, "", `Today says nothing is yours above its rows: ${verdict}`);
   assert(/^\d*$/.test(pip), `Missing Today count: ${pip}`);
   assertDrawnMembers(drawn, members, "today-acknowledged");
-  assert.equal(
-    pip,
-    String(lineMemberCount(members)),
-    `Sidebar Today count ${pip} differs from core line members`,
-  );
+  assert(/^\d+$/.test(expected), `Missing expected Today count: ${expected}`);
+  assert.equal(pip, expected, `Sidebar Today count ${pip} differs from core Status ${expected}`);
 }
 
 export function assertSmokeViews(value: unknown): asserts value is SmokeShot[] {
