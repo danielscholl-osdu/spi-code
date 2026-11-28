@@ -1,95 +1,167 @@
 # Today
 
-The [draft 10 mock](spi-code-today.html) draws Today on a calm afternoon, on a quiet evening, on a blocked day, with a group opened, in every header and flow state, and at the narrowest centre. Where the mock and this file differ, this file wins.
+The mock is [spi-code-today.html](spi-code-today.html). Open it directly from the file; its controls switch read, flow, theme and width states, and a hash selects a combined state. Sample data is illustrative.
 
-A council (Opus 5.5, GPT-6.2 Sol, Gemini 4 Neon) held five rounds on the redraw on 2026-11-27. Round 5 scored it 9, 8.5 and 9, and the one blocking finding left was applied after. The maintainer approved it the same day.
-
-This page owns Today: its header, the fleet flow, the Yours and Forks tabs, rows, counts and the narrow layout. It replaces the Today rulings in [the service home page](spi-code-service-home.md) and the Today section of [Today and places](spi-code-today-and-places.md). What it does not restate stays as those pages have it: what each Can wait row holds, pending requests, Find, and what an opened row's steps say.
+This page owns Today: its header, fleet flow, Yours and Forks tabs, rows, counts, not-read mark, sidebar marks and narrow layout. Where the mock and this page differ, this page wins.
 
 ## What Today answers
 
-In a few seconds: is anything broken, what is mine to do now, what is coming, and can I trust what I am reading. Every word on screen does work. Nothing explains the interface.
+In a few seconds: is anything broken, what is mine to do now, what is running or coming, and can I trust what I am reading? Every word on screen does work. Nothing explains the interface.
+
+## Colour
+
+Red means blocked, failing or stopped. Amber means attention is needed: to do, not read or maintenance. Blue means running now. Green means a complete read came back empty or good. Grey means nothing to act on now. Teal means a link, the selected tab or a new dot.
+
+Use the existing tokens only. Text in a tone sits on that tone's surface or passes AA on the page's surface.
 
 ## Header
 
 | State | Reads |
 |---|---|
-| Read complete | "Read 15:21 · 13 forks" |
-| Reading again | "Read 15:21 · reading 5 of 13", and Read again is disabled |
-| Partly read | an amber chip "⌀ 2 ›" before "Read 15:21"; the chip opens Evidence and its title names what was not read |
-| First read | "Reading 5 of 13" |
+| Read complete | “Read 15:21 · 13 forks” |
+| Reading again | “Read 15:21 · reading 5 of 13”; Read again is disabled |
+| Partly read | An amber pill “⚠ 3 not read” before “Read 15:21”; the pill opens Evidence on all gaps |
+| First read | “Reading 5 of 13” |
 
-When Blocked and Waiting on you are both empty, one line stands in their place: "Nothing is yours to move." It becomes "At 15:21, nothing was yours to move." while a re-read runs, "Nothing is yours in what was read." on a partial read, and "Reading the fleet." on a first read.
+The tick stays visible while reading again. No read status uses ⌀ on Today.
+
+When Blocked and To do are empty, the first line is “No action needed”. While reading again it keeps that line with muted “as of 15:21”. A partial read says “No action found” with “partial read” and an amber alert triangle. A first read says “Reading the fleet.” Maintenance alone is not an action.
 
 ## The fleet flow
 
-One bordered diagram. A stations lane (Upstream → Sync PR → Integration) and a dashed lane labelled "Straight into main" (Template, Release, Dependabot, Other PRs) both lead into Main, and Main leads into Environment.
+The shape never changes; only colour does. Upstream, Sync PR, Integration, Main and Environment are always boxed, at fixed sizes. Template, Release, Dependabot and Other PRs never are. Arrow lengths, the tile size within each group and the value weight stay fixed. There are no filled cell tints.
 
-Four marks, each with one meaning:
+Every cell has an icon tile. The icon is the station or place; the tile carries its state. Red or amber colours the tile, the value and a boxed cell's border. In a cell, state is ordered red, then value, then running, then clear. Green appears only for a complete read that came back empty or good.
 
-| Mark | Means |
-|---|---|
-| A tinted, bordered cell | A filter. Red only when the cell holds a Blocked row, amber only when it holds a Waiting on you row. |
-| A plain value ending in › | A link. |
-| → | Flow. Never a link. |
-| ⌀ in amber | Not read. It always opens Evidence. |
+- Upstream reads “0 behind”, “13 behind” or “3 stopped”.
+- Open pull-request counts are bare values: “0”, “13” or “8 · 6 failing”. Screen readers also hear “open”.
+- Template reads “7 to dispatch”; Sync PR and the other counts follow the same `<number> <word>` pattern, such as “13 waiting” and “1 running”.
+- Main reads “13 passing”; a failure reads “2 failing” over “11 passing”; a running read reads “12 passing” over “1 running”. `passing` and `failing` replace `green` and `red` as Main words on Today.
+- Environment shows the version alone when good, with “Ready” for screen readers. When it is not green, it reads “Ready” over the version and busy lanes. Maintenance reads “Maintenance” over the version in amber.
+- A plain value ending in › is a link. → shows flow and is never a link. Main is a readout and never a button.
+- There are no chevrons in the flow. A clickable cell shades on hover and its title names the destination.
+- The lane label is “Direct to main”, in sentence case.
 
-- **Values carry their unit:** "3 forks stopped", "4 forks behind · 18:00", "5 open", "8 PRs · 6 red", "3 to review", "7 to dispatch", "13 open".
-- **Known empty:** a muted dot, inert. Only a read that came back empty earns it.
-- **Not read:** ⌀ in place of the value. A cell with both a value and a gap keeps its value and its own action, and carries a separate "⌀ ›" chip named for what was not read: in the corner of a tinted cell, beside the label of a plain one.
-- **Main is a readout and never a button.** Green reads "✓ Green" over "13 forks". Red reads "2 red" in red text over "11 green".
-- **Environment** shows its state over its version and lane use ("✓ Ready", "v0.35.5 · 1 lane busy") and opens its place.
-- **Where a plain door leads:** Release and Dependabot show their Can wait rows. Other PRs shows the cause on the most forks. Upstream and Environment open their places. Sync PR opens Forks. A door opens only when it has a target.
-- **One not-read line** sits under the flow, names what was not read and links to Evidence.
+### Destinations and filters
 
-**Filter.** Upstream, Sync PR, Integration and Template toggle a filter when tinted. The pressed cell gets a dark outline and its title says pressing again shows all. Nothing else in the flow dims. The Yours tab keeps the fleet totals. The filter's own scope, "Integration · 8 waiting", sits at the right of the tab row beside "Show all". The filter keeps matching rows and group members in Yours and hides Can wait and pending requests.
+Release and Dependabot open their Backlog rows. Other PRs opens the cause on the most forks. Upstream and Environment open their places. Sync PR opens Forks. A door opens only when it has a target.
 
-**Width.** The flow keeps the reading width on both tabs, so it does not move when the tab changes.
+A red or amber cell filters Yours, including a failing Main. The pressed cell gets a dark outline; pressing it again shows all. The filter keeps matching rows and group members, and hides pending requests and Backlog. Other flow cells do not dim. The filter's own scope, such as “Integration · 8 waiting”, sits at the right of the tab row beside “Show all”. The Yours tab keeps fleet totals while a filter is active.
+
+The flow keeps the same reading width on both tabs, so it does not move when the tab changes.
+
+## Not read
+
+A small amber `alert` triangle sits beside a cell label. It is a `?` in amber when nothing was found but not all was read, `12+` for at least twelve, and “Not read” on Environment. Its tile is grey.
+
+Hover or focus names what was not read. Click opens Evidence at that item. The target has about a 25 px hit area, is reachable by Tab, has its own link and is never nested inside another link.
+
+The header pill “⚠ 3 not read” opens Evidence on all gaps. There is no “Not read” line under the flow and no ⌀ on Today. `At least` applies everywhere the same count appears: flow, tab chips, sidebar marks, rows and Forks.
+
+A Yours row is marked only when its own source was not read.
 
 ## Tabs
 
-Two tabs: Yours and Forks. There is no Activity tab and no right-hand column.
+There are two tabs: Yours and Forks. There is no Activity tab and no right-hand column.
 
-- **Yours** carries the split as counts: "3 blocked 15 waiting". A count of none is left out.
-- **Forks** shows "8 stopped" for the whole fleet when any fork is stopped.
+- **Yours** carries the split as counts, for example “3 blocked 15 to do”. A count of none is omitted.
+- **Forks** shows “8 stopped” for the whole fleet when any fork is stopped.
+
+Counts on the tabs and sidebar are the sum of `Status` over Blocked and To do. An operation whose Status is one thing counts 1: one critical alert across 13 forks counts 1, and provider changes count 1 on Upstream even when the detail names more forks.
 
 ## Yours
 
-Sections in this order, in one grid of Fork, What, Link and Age: Blocked, Waiting on you, pending requests, Moving without you, Can wait, then Since you last looked (or Last 24 hours when there is no seen time).
+Sections appear in this order:
 
-**What counts.**
+1. Blocked
+2. To do
+3. pending
+4. Automation
+5. Backlog
+6. Activity
 
-- A row that says "n forks" counts n.
-- One operation across many forks is labelled by its place ("Template", "Upstream") and counts 1.
-- A rerun or check still in flight is not the maintainer's yet. It sits under Moving without you and is not counted.
+The sections share one table. A solid dot is red for Blocked, amber for To do, blue only when Automation is running, otherwise grey. The pending box has an accessible name.
+
+The columns are:
+
+- **icon** — part of the flow's vocabulary; red in Blocked, amber in To do, blue for running work, otherwise grey
+- **Where** — one fork or “n forks”
+- **What** — a noun, with grey detail beneath
+- **Status** — `<number> <word>`, with a right-aligned number and an optional second pair
+- **Open** — a link, blank when the row opens in place
+- **When** — relative time, with the exact time on hover; a deadline chip replaces the age and moves age to hover
+
+The What, Status, Open and When headings sit on the first section's heading line. They are hidden at the narrowest width.
+
+### What counts
+
+- A row that says “n forks” counts n.
+- One operation across many forks counts 1 when its Status is one thing.
+- A rerun or check still in flight is not the maintainer's yet. It appears under Automation and is not counted.
 - Pending requests are not members.
+- A red Main becomes one Blocked row, “2 forks · Main · 2 failing”, and is counted on Today.
 
-**Order inside Blocked and Waiting on you.** Rows with a deadline first, soonest first. Then failing rows. Then the rest, oldest first.
+### Rows
 
-**Rows.**
+- Every expanding headline uses the same chevron. The chevron and headline are one button; a group's “n forks” is plain text. The chevron hangs in the gutter so headlines and plain rows share a left edge.
+- Groups start collapsed and name their forks on a second line. Nothing opens itself on load.
+- Deadlines come first in Blocked and To do, soonest first. Failing rows follow, then the rest, oldest first.
+- A deadline is a clock chip on its row: “Tue 02:00”, red in Blocked and amber in To do, with the reason on hover.
+- A proved cause follows the headline in muted text.
+- A row whose own source was not fully read carries a small amber alert and the unavailable count beside When. That link names the missing read.
+- A teal dot marks a row as new only when there is a “Since you last looked” time.
+- A rollout row draws its bar across its forks, with the tally beneath.
+- An opened row shows one sentence, its steps and its buttons. › is never a separator in copy.
 
-- Every headline that expands starts with the same chevron, and chevron and headline are one button. A group's "n forks" is plain text. The chevron hangs in the gutter so headlines and plain rows share a left edge.
-- Groups are collapsed and name their forks on a second line. Nothing opens itself on load.
-- A deadline is a chip on its row: a clock and the time ("Tue 02:00"), red in Blocked and amber in Waiting on you, with the reason on hover.
-- A cause the read proved follows the headline in muted text.
-- A row whose source was not fully read carries "⌀ 1 ›" beside its age, named for what was not read.
-- A teal dot marks a row as new only when there is a "Since you last looked" time.
-- A rollout row draws its bar across the forks, with the tally beneath.
-- An opened row shows one sentence, its steps, and its buttons. › is never used as a separator in copy.
+### Automation
 
-**Moving without you** lists what is in flight or scheduled, time first. **Since you last looked** gives its time in the heading; a failure there is written in red.
+Automation lists every job the flow shows as running, then scheduled work. Running and scheduled rows use the flow's own words, such as “0 behind” and “0 to dispatch”, and are ordered by time.
+
+### Backlog
+
+Backlog holds work a person can take later. The alert row is named **High alerts** and reads “121 open”, with no colour. Hover or focus gives “24 SPI · 97 upstream”. A critical alert in SPI code stays its own item above it. Backlog rows show their oldest age.
+
+Human-required issues remain in Backlog.
+
+### Activity
+
+Activity lists only what ran. Its heading carries a grey clock and the read window's length, such as “4m”; hover says “Since you last looked, 13:10”. With no seen time it reads “24h” and “The last 24 hours”. A red or green result word is coloured while the row's icon stays grey.
 
 ## Forks
 
-The sheet takes the full centre width, with no cap. Forks that hold something come first, and one fold names the rest ("9 release-only forks · oldest 42d on search"). The chevron expands a fork and is named "Expand <fork> details"; the name opens its service page. A value that navigates ends in ›.
+The sheet takes the full centre width, with no cap. Forks that hold something come first, followed by one fold naming the rest, such as “9 release-only forks · oldest 42d on search”.
+
+Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
+
+The chevron expands a fork and is named “Expand `<fork>` details”; the fork name opens its service page. A value that navigates ends in ›. Fork names never break at a hyphen.
+
+## Sidebar
+
+Today, Environment and Template carry marks:
+
+| Precedence | Mark |
+|---|---|
+| Count | A red blocked or stopped count; otherwise an amber To do count |
+| Wrench | Amber for maintenance that needs attention |
+| Triangle | Amber when the place was not fully read |
+| Refresh | Blue while work runs; Today keeps its check when no action is needed |
+| Check | Green when the place is good |
+
+There is no mark on a first read. Every mark has its sentence on hover and in its accessible name.
+
+Today's check appears exactly when the page says “No action needed”. Environment and Template use the same mark precedence. Template is green once every fork has merged the target: every fork is read, nothing remains to dispatch or review, nothing is checking and there is no open template PR. Verification stays on the Template page and does not hold the check.
+
+Upstream keeps its count, red when any forks are stopped. Without that count it shows the near-sync clock; otherwise it shows no mark. Template's count is the flow's count.
 
 ## Narrowest centre
 
-At 520 px the flow restacks. Each lane ends in its own → into a rail down the right edge. The rail turns along the bottom and one ↓ lands on Main, and one → leads from Main to Environment. No arrow sits under a door.
+The flow folds below 945 px of its own width. It keeps its rail at 520 px: each lane ends in its own → into the rail down the right edge, the rail turns along the bottom and one ↓ lands on Main, then one → leads from Main to Environment. No arrow sits under a door.
 
-Rows restack to two lines: fork and headline, then link and age. The tab row wraps, so the filter scope and "Show all" drop to a second line.
+At 840 px a second Status pair aligns under the number. At 520 px Status sits directly under Where and a second pair wraps under it. Rows use two lines: fork and headline, then Open and When. The tab row wraps, putting the filter scope and “Show all” on a second line.
 
 ## Left for later
 
-- **The alert trend** ("4 new this week") is drawn in the mock. Core keeps no baseline for it, so it is not built until it does.
-- **A red Main:** whether its forks count as Blocked or Waiting on you is not settled here.
+- The alert trend, such as “4 new this week”, waits until core keeps a baseline.
+- ⌀ on places and pages other than Today is later work.
+- Service-page section names matching Today's new names are later work; service pages keep their own section names here.
+- The landed build still supplies Template's checking count and proven rollout coverage, separate What and Status fields, the oldest age per Backlog row, SPI and upstream alert counts, running jobs and minute-by-minute relative times. Its count implementation sums Status over Blocked and To do, and Evidence opens at one item.
