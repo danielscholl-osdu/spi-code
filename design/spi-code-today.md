@@ -38,7 +38,7 @@ Every cell has an icon tile. The icon is the station or place; the tile carries 
 - Template reads “7 to dispatch”; Sync PR and the other counts follow the same `<number> <word>` pattern, such as “13 waiting” and “1 running”.
 - Main reads “13 passing”; a failure reads “2 failing” over “11 passing”; a running read reads “12 passing” over “1 running”. `passing` and `failing` replace `green` and `red` as Main words on Today.
 - Environment shows the version alone when good, with “Ready” for screen readers. When it is not green, it reads “Ready” over the version and busy lanes. Maintenance reads “Maintenance” over the version in amber.
-- A plain value ending in › is a link. → shows flow and is never a link. Main is a readout and never a button.
+- Main is a readout, never a destination button; a failing Main still filters Yours.
 - There are no chevrons in the flow. A clickable cell shades on hover and its title names the destination.
 - The lane label is “Direct to main”, in sentence case.
 
@@ -52,9 +52,9 @@ The flow keeps the same reading width on both tabs, so it does not move when the
 
 ## Not read
 
-A small amber `alert` triangle sits beside a cell label. It is a `?` in amber when nothing was found but not all was read, `12+` for at least twelve, and “Not read” on Environment. Its tile is grey.
+A small amber `alert` triangle sits beside a cell label. Separately, the value reads `?` in amber when nothing was found but not all was read, `12+` for at least twelve, and “Not read” on Environment. Its tile is grey.
 
-Hover or focus names what was not read. Click opens Evidence at that item. The target has about a 25 px hit area, is reachable by Tab, has its own link and is never nested inside another link.
+Hover or focus names what was not read. Click opens Evidence for that one item. The target has about a 25 px hit area, is reachable by Tab, has its own link and is never nested inside another link.
 
 The header pill “⚠ 3 not read” opens Evidence on all gaps. There is no “Not read” line under the flow and no ⌀ on Today. `At least` applies everywhere the same count appears: flow, tab chips, sidebar marks, rows and Forks.
 
@@ -67,7 +67,7 @@ There are two tabs: Yours and Forks. There is no Activity tab and no right-hand 
 - **Yours** carries the split as counts, for example “3 blocked 15 to do”. A count of none is omitted.
 - **Forks** shows “8 stopped” for the whole fleet when any fork is stopped.
 
-Counts on the tabs and sidebar are the sum of `Status` over Blocked and To do. An operation whose Status is one thing counts 1: one critical alert across 13 forks counts 1, and provider changes count 1 on Upstream even when the detail names more forks.
+Counts on the tabs and sidebar are the sum of `Status` over Blocked and To do. An operation whose Status is one thing counts 1: one critical alert across 13 forks counts 1, and provider changes count 1 on Upstream because their changes are counted there.
 
 ## Yours
 
@@ -89,7 +89,7 @@ The columns are:
 - **What** — a noun, with grey detail beneath
 - **Status** — `<number> <word>`, with a right-aligned number and an optional second pair
 - **Open** — a link, blank when the row opens in place
-- **When** — relative time, with the exact time on hover; a deadline chip replaces the age and moves age to hover
+- **When** — relative time, with the exact time on hover; a deadline chip replaces the age and moves age to hover. Relative times refresh each minute.
 
 The What, Status, Open and When headings sit on the first section's heading line. They are hidden at the narrowest width.
 
@@ -108,7 +108,7 @@ The What, Status, Open and When headings sit on the first section's heading line
 - Deadlines come first in Blocked and To do, soonest first. Failing rows follow, then the rest, oldest first.
 - A deadline is a clock chip on its row: “Tue 02:00”, red in Blocked and amber in To do, with the reason on hover.
 - A proved cause follows the headline in muted text.
-- A row whose own source was not fully read carries a small amber alert and the unavailable count beside When. That link names the missing read.
+- A row whose own source was not fully read carries a small amber alert beside When. That link names the missing read.
 - A teal dot marks a row as new only when there is a “Since you last looked” time.
 - A rollout row draws its bar across its forks, with the tally beneath.
 - An opened row shows one sentence, its steps and its buttons. › is never a separator in copy.
@@ -164,4 +164,3 @@ At 840 px a second Status pair aligns under the number. At 520 px Status sits di
 - The alert trend, such as “4 new this week”, waits until core keeps a baseline.
 - ⌀ on places and pages other than Today is later work.
 - Service-page section names matching Today's new names are later work; service pages keep their own section names here.
-- The landed build still supplies Template's checking count and proven rollout coverage, separate What and Status fields, the oldest age per Backlog row, SPI and upstream alert counts, running jobs and minute-by-minute relative times. Its count implementation sums Status over Blocked and To do, and Evidence opens at one item.
