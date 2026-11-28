@@ -118,11 +118,6 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
     const optional = [
       "since-undrawn /briefing/since/asOf",
       "since-undrawn /briefing/since/rows/#/slots/#/origin",
-      "today-row-words /briefing/lines/#/what",
-      "today-row-words /briefing/lines/#/detail",
-      "today-row-words /briefing/lines/#/status/#/n",
-      "today-row-words /briefing/lines/#/status/#/word",
-      "today-row-words /briefing/lines/#/forks/#",
     ];
     const stopped = "next-sync-beside-behind /briefing/today/fleet/nextSyncAt";
     expect([...coverage(fixture(), cases).stale].sort()).toEqual([...optional, stopped].sort());

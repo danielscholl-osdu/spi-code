@@ -595,8 +595,17 @@ it("tips the 6 Nov snapshot with the same 27 members as Yours, and badges a smal
 
   const rollout = body.briefing.lines?.find(({ rollout }) => rollout);
   if (!rollout) throw new Error("6 Nov has template sync PRs");
+  const members = rollout.members.slice(0, 3);
   body.provenance = [];
-  body.briefing.lines = [{ ...rollout, subject: "3 forks", members: rollout.members.slice(0, 3) }];
+  body.briefing.lines = [
+    {
+      ...rollout,
+      subject: "3 forks",
+      status: rollout.status?.map((pair) => ({ ...pair, n: members.length })),
+      forks: members.map(({ fork }) => fork),
+      members,
+    },
+  ];
   tray.observe({
     ...fresh,
     payload: { ...body, areas: fresh.payload.areas, sweptAt: fresh.payload.sweptAt },
