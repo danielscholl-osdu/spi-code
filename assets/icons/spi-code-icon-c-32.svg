@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="SPI Code">
+  <rect width="32" height="32" rx="7.2" fill="#10242F"/>
+  <rect x="8" y="7" width="4" height="20" rx="2" fill="#009C87"/>
+  <path d="M 10 21 L 22 14 L 22 7" fill="none" stroke="#009FE3" stroke-width="4" stroke-linecap="butt" stroke-linejoin="bevel"/>
+  <rect x="20" y="7" width="4" height="8" fill="#009FE3" shape-rendering="crispEdges"/>
+  <circle cx="10" cy="21" r="2.9" fill="#EBF2F5"/>
+  <circle cx="10" cy="7" r="2.9" fill="#009C87"/>
+  <circle cx="22" cy="7" r="2.9" fill="#009FE3"/>
+</svg>

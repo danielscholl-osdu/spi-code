@@ -9,6 +9,12 @@ packaging. Manifest discovery uses pnpm's workspace patterns and exclusions rath
 than a separate directory list. The packaged smoke test runs the app extracted from
 the generated ZIP, including the shipped runtime handshake, rather than the
 builder's app directory.
+The staging project receives only the target platform's checked-in ICNS or ICO.
+Before the runtime smoke, packaging compares the extracted app's native icon
+resource to that asset and records its frame sizes and hash; Windows checks both
+the app executable and NSIS installer so a default Electron icon cannot silently
+replace the production artwork. The optical SVG masters and reproducible export
+commands are documented in `assets/icons/README.md`.
 Before starting the host proof, it renders `fixtures/watch/snapshot-1106.json`
 at 1440, 900 and 740 x 800 content bounds and pins the app's Appearance selector
 to light and dark. `build/package-<mac|win>/views/` holds a PNG per shot, a side-by-side

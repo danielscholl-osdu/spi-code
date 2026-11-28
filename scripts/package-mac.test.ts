@@ -2,13 +2,24 @@
 // SPDX-License-Identifier: MIT
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Data, Resource } from "resedit";
 import { afterEach, describe, expect, it } from "vitest";
 import { listenerScanBudget } from "../apps/desktop/src/smoke-listeners.js";
-import { runWindowsSandboxProbe, stageMxcBinaries, stageRuntimeFiles } from "./package.mjs";
+import {
+  assertPackagedIcons,
+  assertWindowsIconResources,
+  icnsFrameSizes,
+  icoFrameSizes,
+  runWindowsSandboxProbe,
+  stageIconAssets,
+  stageMxcBinaries,
+  stageRuntimeFiles,
+} from "./package.mjs";
 import {
   assertRuntimeEvidence,
   installProductionDependencies,
@@ -51,6 +62,133 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
     await stageWorkspace(root, stage);
     return { stage, lockfile };
   }
+
+  it.each(["darwin", "win32"] as const)("stages the checked-in %s icon", async (platform) => {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const stage = await mkdtemp(join(tmpdir(), "spi-package-icon-"));
+    fixtures.push(stage);
+    const name = platform === "darwin" ? "spi-code.icns" : "spi-code.ico";
+
+    await stageIconAssets(root, stage, platform);
+
+    expect(await readFile(join(stage, "build", name))).toEqual(
+      await readFile(join(root, "assets", "icons", name)),
+    );
+  });
+
+  it("pins the optical masters and production frame set", async () => {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const expected = [
+      [
+        "spi-code-icon-c-128.svg",
+        "ad2a63d30491024f05846ffbdb64fb4ba267064bdd0c6e353920fdaff1a147e6",
+      ],
+      [
+        "spi-code-icon-c-32.svg",
+        "cda73339d8750f0ce2529175f9ed86e948401e8958bd39a1ee57925ad6592dff",
+      ],
+      [
+        "spi-code-icon-c-16.svg",
+        "7d0856243c91bdcd61305e45b7c994dbb43e23c23685246b8d0c5c9d677ea804",
+      ],
+    ] as const;
+    for (const [name, hash] of expected) {
+      const data = await readFile(join(root, "assets", "icons", name));
+      expect(createHash("sha256").update(data).digest("hex")).toBe(hash);
+    }
+    expect(icnsFrameSizes(await readFile(join(root, "assets", "icons", "spi-code.icns")))).toEqual([
+      16, 32, 64, 128, 256, 512, 1024,
+    ]);
+    expect(icoFrameSizes(await readFile(join(root, "assets", "icons", "spi-code.ico")))).toEqual([
+      16, 32, 256,
+    ]);
+    const manifest = JSON.parse(
+      await readFile(join(root, "apps", "desktop", "package.json"), "utf8"),
+    );
+    expect(manifest.build.mac.icon).toBe("build/spi-code.icns");
+    expect(manifest.build.win.icon).toBe("build/spi-code.ico");
+    expect(manifest.build.nsis).toEqual({
+      installerIcon: "build/spi-code.ico",
+      uninstallerIcon: "build/spi-code.ico",
+    });
+  });
+
+  it("verifies reversed NSIS icon IDs in group order and rejects wrong resources", async () => {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const expected = await readFile(join(root, "assets", "icons", "spi-code.ico"));
+    const file = Data.IconFile.from(expected);
+    const entries: Parameters<typeof Resource.IconGroupEntry.replaceIconsForResource>[0] = [];
+    Resource.IconGroupEntry.replaceIconsForResource(
+      entries,
+      103,
+      1033,
+      file.icons.map(({ data }) => data),
+    );
+    const [group] = Resource.IconGroupEntry.fromEntries(entries);
+    expect(group).toBeDefined();
+    if (!group) throw new Error("Missing synthesized icon group");
+    for (const icon of group.icons) icon.iconID = group.icons.length - icon.iconID + 1;
+    const images = entries
+      .filter((entry) => entry.type === 3)
+      .map((entry) => ({ ...entry, id: group.icons.length - Number(entry.id) + 1 }))
+      .sort((left, right) => Number(left.id) - Number(right.id));
+    const reversed = [group.generateEntry(), ...images];
+
+    await expect(
+      assertWindowsIconResources(reversed, expected, 103, "test.exe"),
+    ).resolves.toBeUndefined();
+
+    const changed = reversed.map((entry) => ({ ...entry }));
+    const changedImage = changed.find((entry) => entry.type === 3);
+    expect(changedImage).toBeDefined();
+    if (!changedImage) throw new Error("Missing synthesized icon image");
+    const changedBytes = new Uint8Array(changedImage.bin.slice(0));
+    changedBytes[changedBytes.length - 1] =
+      (changedBytes[changedBytes.length - 1] ?? 0) === 0 ? 1 : 0;
+    changedImage.bin = changedBytes.buffer;
+    await expect(assertWindowsIconResources(changed, expected, 103, "test.exe")).rejects.toThrow(
+      "differ from test.exe's expected ICO",
+    );
+
+    await expect(
+      assertWindowsIconResources(
+        reversed.filter((entry) => entry.type !== 3),
+        expected,
+        103,
+        "test.exe",
+      ),
+    ).rejects.toThrow("differ from test.exe's expected ICO");
+    await expect(assertWindowsIconResources(reversed, expected, 1, "SPI Code.exe")).rejects.toThrow(
+      "differ from SPI Code.exe's expected ICO",
+    );
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "rejects a bundled ICNS that differs from the checked-in asset",
+    async () => {
+      const root = fileURLToPath(new URL("..", import.meta.url));
+      const bundle = await mkdtemp(join(tmpdir(), "spi-package-bundle-"));
+      fixtures.push(bundle);
+      const contents = join(bundle, "Contents");
+      const resources = join(contents, "Resources");
+      await mkdir(resources, { recursive: true });
+      await writeFile(
+        join(contents, "Info.plist"),
+        '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon.icns</string></dict></plist>',
+      );
+      const source = await readFile(join(root, "assets", "icons", "spi-code.icns"));
+      await writeFile(join(resources, "icon.icns"), source);
+
+      await expect(assertPackagedIcons(root, "darwin", contents)).resolves.toMatchObject({
+        sizes: [16, 32, 64, 128, 256, 512, 1024],
+      });
+
+      await writeFile(join(resources, "icon.icns"), Buffer.from(source).subarray(1));
+      await expect(assertPackagedIcons(root, "darwin", contents)).rejects.toThrow(
+        "does not contain the checked-in ICNS",
+      );
+    },
+  );
 
   it("stages no compiled tests, fixture builders or smoke launcher while retaining in-bundle smoke modules", async () => {
     const root = await mkdtemp(join(tmpdir(), "spi-package-runtime-"));

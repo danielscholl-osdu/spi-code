@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="SPI Code">
+  <g shape-rendering="crispEdges">
+    <rect x="2" y="0" width="12" height="16" fill="#10242F"/>
+    <rect x="0" y="2" width="16" height="12" fill="#10242F"/>
+    <rect x="1" y="1" width="14" height="14" fill="#10242F"/>
+    <rect x="4" y="2" width="2" height="12" fill="#009C87"/>
+    <rect x="4" y="2" width="2" height="4" fill="#009C87"/>
+    <rect x="3" y="3" width="4" height="2" fill="#009C87"/>
+    <rect x="6" y="9" width="2" height="2" fill="#009FE3"/>
+    <rect x="8" y="8" width="2" height="2" fill="#009FE3"/>
+    <rect x="10" y="7" width="2" height="2" fill="#009FE3"/>
+    <rect x="10" y="2" width="2" height="6" fill="#009FE3"/>
+    <rect x="10" y="2" width="2" height="4" fill="#009FE3"/>
+    <rect x="9" y="3" width="4" height="2" fill="#009FE3"/>
+    <rect x="4" y="9" width="2" height="4" fill="#EBF2F5"/>
+    <rect x="3" y="10" width="4" height="2" fill="#EBF2F5"/>
+  </g>
+</svg>
