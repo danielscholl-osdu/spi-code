@@ -221,7 +221,7 @@ describe("Watch projection", () => {
     expect(snapshot.stations.every((row) => row.stations.every((s) => !!s.inspect))).toBe(true);
   });
 
-  it("keeps a fork's rerun in Yours without rerunning wording when its runs read failed", () => {
+  it("keeps a fresh red Main in Yours and removes rerunning wording when its runs read failed", () => {
     const input = fixtureInput();
     const fork = input.context.fleet.forks[0];
     const lanes = fork && input.facts.runs.data?.[fork.repo];
@@ -246,7 +246,7 @@ describe("Watch projection", () => {
       (fresh.briefing.lines ?? [])
         .flatMap(({ members }) => members)
         .some(({ id }) => id === `main:${fork.id}`),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       (fresh.services ?? [])
         .find(({ service }) => service === fork.id)

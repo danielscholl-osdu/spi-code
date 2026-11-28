@@ -2472,7 +2472,10 @@
     "provenance": [
       {
         "path": "",
-        "areas": ["github", "upstream"],
+        "areas": [
+          "github",
+          "upstream"
+        ],
         "attributed": "item"
       }
     ]
@@ -2620,7 +2623,10 @@
     "provenance": [
       {
         "path": "",
-        "areas": ["github", "upstream"],
+        "areas": [
+          "github",
+          "upstream"
+        ],
         "attributed": "item"
       }
     ]
@@ -2768,7 +2774,10 @@
     "provenance": [
       {
         "path": "",
-        "areas": ["github", "upstream"],
+        "areas": [
+          "github",
+          "upstream"
+        ],
         "attributed": "item"
       }
     ]

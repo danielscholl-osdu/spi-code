@@ -1216,7 +1216,7 @@ describe("a red Main", () => {
       state: "stopped",
       line: "Validation re-running · attempt 2",
     });
-    expect(members(flying)).not.toContain("main:search");
+    expect(members(flying)).toContain("main:search");
     facts.runs.error = "runs unavailable";
     const retained = project(facts, now);
     expect(members(retained)).toContain("main:search");
@@ -1232,7 +1232,7 @@ describe("a red Main", () => {
       word: "Not read",
     });
     expect(todayCounts({ lines: retained.lines }).total).toBe(
-      todayCounts({ lines: flying.lines }).total + 1,
+      todayCounts({ lines: flying.lines }).total,
     );
     delete facts.runs.error;
 
@@ -1255,7 +1255,7 @@ describe("a red Main", () => {
     });
   });
 
-  test("keeps a rerun in Yours only when that fork's runs read failed", () => {
+  test("separates a failed-read rerun from the shared row of fresh red Mains", () => {
     const { facts, runs, head, jobs } = redMain();
     const rerun = { ...head, status: "in_progress", conclusion: undefined, attempt: 2 };
     runs.main = [rerun, ...runs.main.slice(1)];
@@ -1294,13 +1294,13 @@ describe("a red Main", () => {
       retained.lines
         .flatMap(({ members }) => members)
         .some(({ id, fork }) => id === "main:legal" && fork === "legal"),
-    ).toBe(false);
+    ).toBe(true);
     expect(retained.home.mark).toMatchObject({
       kind: "count",
       count: yours(retained).length,
     });
     expect(todayCounts({ lines: retained.lines }).total).toBe(
-      todayCounts({ lines: fresh.lines }).total + 1,
+      todayCounts({ lines: fresh.lines }).total,
     );
     const row = retained.home.overview.find(({ id }) => id === "main:search");
     expect(row).not.toHaveProperty("rerunning");
@@ -1330,7 +1330,7 @@ describe("a red Main", () => {
         },
       ],
     });
-    expect(members(result)).not.toContain("main:search");
+    expect(members(result)).toContain("main:search");
     expect(result.home.overview.find(({ id }) => id === "main:search")).toMatchObject({
       rerunning: true,
       next: "Re-run in flight (attempt 2). If it fails again, diagnose the failed jobs.",

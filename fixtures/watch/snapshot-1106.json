@@ -16,6 +16,15 @@
         "section": "blocked",
         "subject": "entitlements",
         "headline": "Sync has a merge conflict",
+        "what": "Upstream sync",
+        "detail": "merge conflict",
+        "status": [
+          {
+            "n": 1,
+            "word": "failed"
+          }
+        ],
+        "forks": ["entitlements"],
         "cause": "Cascade blocked: 🚨 Integration Validation Failed: Build/Test Errors - 2026-11-05.",
         "effect": "Nothing else waits on it.",
         "steps": [
@@ -65,6 +74,15 @@
         "section": "waiting",
         "subject": "partition",
         "headline": "Next sync has an entry without a filter rule",
+        "what": "Upstream sync",
+        "detail": "no filter rule for schemathesis-tests",
+        "status": [
+          {
+            "n": 1,
+            "word": "to rule"
+          }
+        ],
+        "forks": ["partition"],
         "cause": "Queued upstream commits add schemathesis-tests, which the fork's filter has no rule for.",
         "effect": "8 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
         "steps": [
@@ -122,6 +140,15 @@
         "section": "waiting",
         "subject": "7 forks",
         "headline": "Upstream changes need a toolchain upgrade",
+        "what": "Upstream sync",
+        "detail": "os-core-common",
+        "status": [
+          {
+            "n": 7,
+            "word": "to upgrade"
+          }
+        ],
+        "forks": ["legal", "file", "search", "schema", "crs-conversion", "unit", "workflow"],
         "cause": "Queued upstream commits move the root pom to os-core-common 8.4.1-boot4-SNAPSHOT, os-core-common trusted-fix-java17-spring-boot-4-SNAPSHOT and os-core-common 8.5.0.",
         "effect": "17 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
         "steps": [],
@@ -411,6 +438,15 @@
         "section": "waiting",
         "subject": "2 forks",
         "headline": "Sync PR needs os-core-common upgraded on the fork first",
+        "what": "Sync PRs",
+        "detail": "os-core-common",
+        "status": [
+          {
+            "n": 2,
+            "word": "to upgrade"
+          }
+        ],
+        "forks": ["storage", "indexer"],
         "cause": "The sync PRs carry upstream changes that require os-core-common on the fork.",
         "effect": "The sync PRs wait for the fork's dependency upgrade.",
         "steps": ["Upgrade os-core-common in the fork's pom.xml.", "Review and merge the sync PR."],
@@ -503,6 +539,14 @@
         "section": "waiting",
         "subject": "entitlements",
         "headline": "Release PR #89 fails 📊 Code Coverage",
+        "what": "Release PR #89 fails 📊 Code Coverage",
+        "status": [
+          {
+            "n": 1,
+            "word": "to do"
+          }
+        ],
+        "forks": ["entitlements"],
         "cause": "Release PR #89 fails 📊 Code Coverage.",
         "effect": "Nothing else waits on it.",
         "steps": [
@@ -551,6 +595,14 @@
         "section": "waiting",
         "subject": "Upstream",
         "headline": "12 upstream provider changes to port",
+        "what": "Provider changes",
+        "status": [
+          {
+            "n": 12,
+            "word": "to port"
+          }
+        ],
+        "forks": ["unit", "indexer", "search", "workflow", "crs-conversion", "crs-catalog"],
         "cause": "Upstream merged changes to fork-owned provider and test trees since each fork's seed, and no fork PR cites them.",
         "effect": "Until each MR is ported, unit, indexer, search, workflow, crs-conversion and crs-catalog drift from upstream.",
         "steps": ["Port !503 into provider/unit-azure; cite the MR URL in the PR body."],
@@ -601,6 +653,14 @@
         "section": "waiting",
         "subject": "indexer-queue",
         "headline": "Sync PR to review",
+        "what": "Sync PR",
+        "status": [
+          {
+            "n": 1,
+            "word": "to review"
+          }
+        ],
+        "forks": ["indexer-queue"],
         "cause": "Sync PR #58 waits for review.",
         "effect": "3 upstream commits wait on this PR.",
         "steps": ["Review the sync PR on GitHub and merge it."],
@@ -636,6 +696,28 @@
         "section": "waiting",
         "subject": "13 forks",
         "headline": "Template 7d269b5 not synced yet",
+        "what": "Template sync",
+        "status": [
+          {
+            "n": 13,
+            "word": "to review"
+          }
+        ],
+        "forks": [
+          "partition",
+          "entitlements",
+          "legal",
+          "schema",
+          "file",
+          "storage",
+          "indexer",
+          "search",
+          "workflow",
+          "indexer-queue",
+          "unit",
+          "crs-catalog",
+          "crs-conversion"
+        ],
         "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
         "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
         "steps": ["Merge partition, entitlements, legal, schema and file. Five lanes are free."],
