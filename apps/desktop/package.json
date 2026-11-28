@@ -50,6 +50,7 @@
     "mac": {
       "identity": null,
       "notarize": false,
+      "icon": "build/spi-code.icns",
       "target": [
         {
           "target": "dmg",
@@ -66,6 +67,7 @@
       ]
     },
     "win": {
+      "icon": "build/spi-code.ico",
       "target": [
         {
           "target": "nsis",
@@ -74,6 +76,10 @@
           ]
         }
       ]
+    },
+    "nsis": {
+      "installerIcon": "build/spi-code.ico",
+      "uninstallerIcon": "build/spi-code.ico"
     },
     "dmg": {
       "filesystem": "APFS"

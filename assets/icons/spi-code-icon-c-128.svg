@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="SPI Code">
+  <rect width="128" height="128" rx="29" fill="#10242F"/>
+  <g transform="translate(1 1)">
+    <!-- Upstream OSDU Teal (#009C87) vertical trunk (14px wide, rounded base) -->
+    <rect x="34" y="29" width="14" height="78" rx="7" fill="#009C87"/>
+    <!-- Azure Cyan (#009FE3) forked branch with crisp straight bevel elbow -->
+    <path d="M 41 82 L 86 55 L 86 29" fill="none" stroke="#009FE3" stroke-width="14" stroke-linecap="butt" stroke-linejoin="bevel"/>
+    <!-- Connected 3-node commit grammar (balanced r=10.8 fork origin, 1.50x end commits) -->
+    <circle cx="41" cy="82" r="10.8" fill="#EBF2F5"/>
+    <circle cx="41" cy="29" r="10.5" fill="#009C87"/>
+    <circle cx="86" cy="29" r="10.5" fill="#009FE3"/>
+  </g>
+</svg>

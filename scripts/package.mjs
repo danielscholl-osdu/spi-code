@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
   access,
@@ -22,6 +23,16 @@ import { fileURLToPath } from "node:url";
 import { generateNotices } from "./third-party-notices.mjs";
 
 const runtimePackages = ["contracts", "core", "tools", "threads", "host"];
+const iconAssets = {
+  darwin: "spi-code.icns",
+  win32: "spi-code.ico",
+};
+
+/** @param {NodeJS.Platform} platform */
+function iconAsset(platform) {
+  assert(platform === "darwin" || platform === "win32", "Unsupported icon platform");
+  return platform === "darwin" ? iconAssets.darwin : iconAssets.win32;
+}
 
 const mxcBin = "node_modules/@microsoft/mxc-sdk/bin";
 const mxcTargets = {
@@ -250,6 +261,128 @@ export async function stageWorkspace(root, stage) {
   );
 }
 
+/** @param {string} root @param {string} stage @param {NodeJS.Platform} platform */
+export async function stageIconAssets(root, stage, platform) {
+  const build = join(stage, "build");
+  await mkdir(build, { recursive: true });
+  const asset = iconAsset(platform);
+  await cp(join(root, "assets", "icons", asset), join(build, asset));
+}
+
+/** @param {Buffer} data */
+export function icnsFrameSizes(data) {
+  assert.equal(data.toString("ascii", 0, 4), "icns", "Invalid ICNS header");
+  const total = data.readUInt32BE(4);
+  assert.equal(total, data.length, "Incomplete ICNS file");
+  const sizes = [];
+  for (let offset = 8; offset < data.length; ) {
+    assert(offset + 8 <= data.length, "Truncated ICNS entry");
+    const type = data.toString("ascii", offset, offset + 4);
+    const length = data.readUInt32BE(offset + 4);
+    assert(length >= 8 && offset + length <= data.length, "Invalid ICNS entry length");
+    const payload = data.subarray(offset + 8, offset + length);
+    if (type === "ic04" || type === "ic05") sizes.push(type === "ic04" ? 16 : 32);
+    else if (
+      payload.length >= 24 &&
+      payload.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    )
+      sizes.push(payload.readUInt32BE(16));
+    offset += length;
+  }
+  return [...new Set(sizes)].sort((a, b) => a - b);
+}
+
+/** @param {Buffer} data */
+export function icoFrameSizes(data) {
+  assert(data.length >= 6 && data.readUInt16LE(2) === 1, "Invalid ICO header");
+  const count = data.readUInt16LE(4);
+  assert(count > 0 && 6 + count * 16 <= data.length, "Truncated ICO directory");
+  return Array.from({ length: count }, (_, index) => {
+    const width = data[6 + index * 16] ?? 0;
+    return width === 0 ? 256 : width;
+  }).sort((a, b) => a - b);
+}
+
+/** @param {Buffer} data */
+function sha256(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+/**
+ * @param {readonly import("pe-library").Type.ResourceEntry[]} entries
+ * @param {Buffer} expected
+ * @param {string | number} expectedGroupId
+ * @param {string} label
+ */
+export async function assertWindowsIconResources(entries, expected, expectedGroupId, label) {
+  const { Data, Resource } = await import("resedit");
+  const expectedFile = Data.IconFile.from(expected);
+  const expectedImages = expectedFile.icons.map(({ data }) =>
+    Buffer.from(data.isIcon() ? data.generate() : data.bin),
+  );
+  const matches = Resource.IconGroupEntry.fromEntries(entries)
+    .filter((group) => group.id === expectedGroupId)
+    .some((group) => {
+      const actual = group.icons.map(({ iconID }) => {
+        const entry = entries.find(
+          (candidate) =>
+            candidate.type === 3 && candidate.id === iconID && candidate.lang === group.lang,
+        );
+        return entry ? Buffer.from(entry.bin) : null;
+      });
+      return (
+        actual.length === expectedImages.length &&
+        actual.every((image, index) => image?.equals(expectedImages[index] ?? Buffer.alloc(0)))
+      );
+    });
+  assert(matches, `Executable icon resources differ from ${label}'s expected ICO`);
+}
+
+/** @param {string} icon @param {Buffer} expected @param {number} expectedGroupId */
+async function assertEmbeddedWindowsIcon(icon, expected, expectedGroupId) {
+  const { NtExecutable, NtExecutableResource } = await import("resedit");
+  const executable = NtExecutable.from(await readFile(icon));
+  const resources = NtExecutableResource.from(executable);
+  await assertWindowsIconResources(resources.entries, expected, expectedGroupId, basename(icon));
+}
+
+/**
+ * @param {string} root
+ * @param {NodeJS.Platform} platform
+ * @param {string} bundle
+ * @param {string} installer
+ */
+export async function assertPackagedIcons(root, platform, bundle, installer = "") {
+  const source = join(root, "assets", "icons", iconAsset(platform));
+  const expected = await readFile(source);
+  if (platform === "darwin") {
+    const plist = join(bundle, "Info.plist");
+    const name = execFileSync("plutil", ["-extract", "CFBundleIconFile", "raw", "-o", "-", plist], {
+      encoding: "utf8",
+    }).trim();
+    assert.equal(name, "icon.icns", "The app bundle must name its custom ICNS");
+    const embeddedPath = join(bundle, "Resources", name);
+    const embedded = await readFile(embeddedPath);
+    assert(embedded.equals(expected), "The app bundle does not contain the checked-in ICNS");
+    const sizes = icnsFrameSizes(embedded);
+    assert.deepEqual(sizes, [16, 32, 64, 128, 256, 512, 1024], "Invalid ICNS frames");
+    return { source: sha256(expected), embedded: sha256(embedded), sizes };
+  }
+
+  assert(platform === "win32", "Unsupported icon platform");
+  assert(installer, "Missing NSIS installer");
+  const executable = join(bundle, "SPI Code.exe");
+  assert.deepEqual(icoFrameSizes(expected), [16, 32, 256], "Invalid ICO frames");
+  await assertEmbeddedWindowsIcon(executable, expected, 1);
+  await assertEmbeddedWindowsIcon(installer, expected, 103);
+  return {
+    source: sha256(expected),
+    executable: sha256(await readFile(executable)),
+    installer: sha256(await readFile(installer)),
+    sizes: [16, 32, 256],
+  };
+}
+
 /** The fixture builders build to packages/host/build; an older build can still hold them in dist. */
 const hostFixtureBuilder =
   /[\\/]packages[\\/]host[\\/]dist[\\/]watch[\\/](snapshot-fixture|detail-feed)\./;
@@ -328,6 +461,7 @@ export async function packageDesktop(platform = process.platform) {
     await stageWorkspace(root, stage);
     process.stdout.write(installProductionDependencies(stage, env));
     await stageMxcBinaries(stage, platform);
+    await stageIconAssets(root, stage, platform);
     const desktop = /** @type {Manifest} */ (
       await readJson(join(root, "apps/desktop/package.json"))
     );
@@ -444,7 +578,11 @@ export async function packageDesktop(platform = process.platform) {
     }
     const bundle = windows ? extracted : join(extracted, "SPI Code.app/Contents");
     const resources = join(bundle, windows ? "resources" : "Resources");
+    const installer = windows
+      ? join(artifacts, (await readdir(artifacts)).find((name) => name.endsWith(".exe")) ?? "")
+      : "";
     await assertPackagedMxc(resources, platform);
+    const icon = await assertPackagedIcons(root, platform, bundle, installer);
     if (windows) {
       const unpackedMxcBin = join(resources, "app.asar.unpacked", mxcBin);
       runWindowsSandboxProbe(() =>
@@ -488,7 +626,7 @@ export async function packageDesktop(platform = process.platform) {
     assertSmokeReport(report);
     const runtime = await readJson(runtimeReportPath);
     assertRuntimeEvidence(report, runtime, resources);
-    const combined = { ...report, runtime };
+    const combined = { ...report, runtime, icon };
     await json(reportPath, combined);
     const written = await readJson(reportPath);
     assertSmokeReport(written);
