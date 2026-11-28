@@ -5,7 +5,12 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { fleetLines, todayCounts, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import {
+  fleetLines,
+  todayCounts,
+  type ViewSnapshot,
+  ViewSnapshotSchema,
+} from "@spi-code/contracts";
 import { type BrowserWindow, nativeImage } from "electron";
 import { type RailProbe, railFaults, railProbeScript } from "./smoke-flow-rail.js";
 import type { SmokeGeometry } from "./smoke-geometry.js";

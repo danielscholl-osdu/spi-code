@@ -652,11 +652,8 @@ export function todayCounts(briefing: { lines?: readonly TodayLine[] | undefined
   const lines = briefing.lines ?? [];
   const operation = (line: TodayLine) =>
     line.status
-      ? line.what === "Provider changes" ||
-        (line.what === "Alert" && (line.forks?.length ?? 0) > 1)
-      : line.subject === "Template" ||
-        line.subject === "Upstream" ||
-        line.subject === "Security";
+      ? line.what === "Provider changes" || (line.what === "Alert" && (line.forks?.length ?? 0) > 1)
+      : line.subject === "Template" || line.subject === "Upstream" || line.subject === "Security";
   const add = (section: TodayLine["section"], count: number) => {
     counts[section] += count;
     counts.total += count;
@@ -679,11 +676,7 @@ export function todayCounts(briefing: { lines?: readonly TodayLine[] | undefined
         add(line.section, 1);
         continue;
       }
-      if (
-        line.forks &&
-        total === line.forks.length &&
-        fresh.length !== line.members.length
-      ) {
+      if (line.forks && total === line.forks.length && fresh.length !== line.members.length) {
         const removed = new Set(
           line.members.filter((member) => !fresh.includes(member)).map(({ fork }) => fork),
         );

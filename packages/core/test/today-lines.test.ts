@@ -173,13 +173,17 @@ describe("Today's situation lines", () => {
         forks: expect.arrayContaining([]),
       });
     }
-    const port = snapshotAt(SWEEP).briefing.lines?.find(({ id }) => id === "waiting:port:entitlements");
+    const port = snapshotAt(SWEEP).briefing.lines?.find(
+      ({ id }) => id === "waiting:port:entitlements",
+    );
     expect(port).toMatchObject({
       what: "Provider changes",
       status: [{ n: 23, word: "to port" }],
       forks: expect.arrayContaining(["entitlements", "storage"]),
     });
-    expect(snapshotAt(SWEEP).briefing.lines?.find(({ id }) => id === "waiting:rollout")).toMatchObject({
+    expect(
+      snapshotAt(SWEEP).briefing.lines?.find(({ id }) => id === "waiting:rollout"),
+    ).toMatchObject({
       what: "Template sync",
       status: [{ n: 7, word: "to dispatch" }],
       forks: expect.arrayContaining(["indexer", "crs-conversion"]),
@@ -204,7 +208,10 @@ describe("Today's situation lines", () => {
       detail: "fixture-library",
       status: [{ n: 1, word: "critical" }],
     });
-    expect(busyLines.find(({ id }) => id === "waiting:labels:schema"), "unknown").toMatchObject({
+    expect(
+      busyLines.find(({ id }) => id === "waiting:labels:schema"),
+      "unknown",
+    ).toMatchObject({
       what: "Label configuration changed in the template",
       status: [{ n: 1, word: "to do" }],
     });
@@ -272,10 +279,7 @@ describe("Today's situation lines", () => {
       status: [{ n: 2, word: "failing" }],
       forks: expect.arrayContaining(["legal", "search"]),
     });
-    expect(projected[0]?.members.map(({ id }) => id).sort()).toEqual([
-      "main:legal",
-      "main:search",
-    ]);
+    expect(projected[0]?.members.map(({ id }) => id).sort()).toEqual(["main:legal", "main:search"]);
     const repo = changed.lines.find(({ fork }) => fork.id === "search")?.fork.repo;
     if (!repo) throw new Error("search has a runs source");
     const retained = todayLines(changed, moves, now, context, {
@@ -295,9 +299,9 @@ describe("Today's situation lines", () => {
     expect(retained.find(({ id }) => id === "blocked:main")?.members.map(({ id }) => id)).toEqual([
       "main:legal",
     ]);
-    expect(retained.find(({ id }) => id === "blocked:main:search")?.members.map(({ id }) => id)).toEqual([
-      "main:search",
-    ]);
+    expect(
+      retained.find(({ id }) => id === "blocked:main:search")?.members.map(({ id }) => id),
+    ).toEqual(["main:search"]);
     expect(
       retained
         .filter(({ id }) => id !== "blocked:main")
