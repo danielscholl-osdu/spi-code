@@ -12,7 +12,9 @@ import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
 import { clockTime, dayLine } from "../../time.js";
+import { todayCalm } from "./calm.js";
 import Today from "./index.js";
+import { todayGaps } from "./read.js";
 
 const bad = watchFixtureText("snapshot-bad.json", readFixture);
 const busy = watchFixtureText("snapshot-busy.json", readFixture);
@@ -85,7 +87,7 @@ describe.each(NAMES)("on the %s morning", (name) => {
 const header = (container: Element) =>
   container.querySelector(".place-header .today-read-state")?.textContent ?? "";
 const calmLine = (container: Element) =>
-  container.querySelector(".today-table-calm")?.textContent ?? null;
+  container.querySelector(".today-calm")?.textContent ?? null;
 const chip = (container: Element) => container.querySelector<HTMLButtonElement>(".today-read-gap");
 const readAgain = (container: Element) =>
   container.querySelector<HTMLButtonElement>('.place-header button[aria-label="Read again"]');
@@ -109,35 +111,35 @@ describe("the header and the empty line", () => {
       "busy",
       null,
       false,
-      (at: string, forks: number) => [`Read ${at} · ${forks} forks`, "Nothing is yours to move."],
+      (at: string, forks: number) => [`Read ${at} · ${forks} forks`, "No action needed"],
     ],
     [
       "reading again",
       "busy",
       midSweep({ first: false }),
       false,
-      (at: string) => [`Read ${at} · reading 9 of 12`, `At ${at}, nothing was yours to move.`],
+      (at: string) => [`Read ${at} · reading 9 of 12`, `No action needed as of ${at}`],
     ],
     [
       "partly read",
       "bad",
       null,
       false,
-      (at: string) => [`Read ${at}`, "Nothing is yours in what was read."],
+      (at: string) => [`Read ${at}`, "No action found partial read"],
     ],
     [
       "partly read while reading",
       "bad",
       midSweep({ first: false }),
       false,
-      (at: string) => [`Read ${at} · reading 9 of 12`, `At ${at}, nothing was yours to move.`],
+      (at: string) => [`Read ${at} · reading 9 of 12`, "No action found partial read"],
     ],
     [
       "a re-read with no progress yet",
       "busy",
       savedSweep(),
       true,
-      (at: string) => [`Read ${at} · reading`, `At ${at}, nothing was yours to move.`],
+      (at: string) => [`Read ${at} · reading`, `No action needed as of ${at}`],
     ],
   ] as const)("%s", async (_, name, progress, requested, expected) => {
     const body = morning(name);
@@ -158,24 +160,20 @@ describe("the header and the empty line", () => {
     expect(container.querySelector(".place-header")?.textContent).not.toMatch(/\d+ forks?\b/);
   });
 
-  it.each(NAMES)(
-    "on the %s morning the chip shows exactly when an area failed or was cut",
-    async (name) => {
-      const body = morning(name);
-      const { container } = await mount(body);
-      const gaps = body.areas.filter(({ envelope }) =>
-        ["failed", "incomplete"].includes(envelope.state),
+  it.each(NAMES)("on the %s morning the chip names every gap Today can prove", async (name) => {
+    const body = morning(name);
+    const { container } = await mount(body);
+    const gaps = todayGaps(body);
+    if (gaps.length === 0) {
+      expect(chip(container)).toBeNull();
+      expect(container.querySelector(".place-header")?.textContent).not.toMatch(
+        /not read|read failed|in part|⌀/,
       );
-      if (gaps.length === 0) {
-        expect(chip(container)).toBeNull();
-        expect(container.querySelector(".place-header")?.textContent).not.toMatch(
-          /not read|read failed|in part|⌀/,
-        );
-        return;
-      }
-      expect(chip(container)?.textContent).toBe(`⌀ ${gaps.length} ›`);
-    },
-  );
+      return;
+    }
+    expect(chip(container)?.textContent).toBe(`${gaps.length} not read`);
+    expect(chip(container)?.getAttribute("data-tip")).toBe(`Not read: ${gaps.join(", ")}`);
+  });
 
   it("names each failed or partly read area in the chip's title and opens Evidence", async () => {
     const body = morning("bad");
@@ -191,15 +189,30 @@ describe("the header and the empty line", () => {
     security.envelope = { source: "security", state: "unread" };
     const { container, onOpenEvidence } = await mount(body);
     const gap = chip(container);
-    expect(gap?.textContent).toBe("⌀ 2 ›");
-    expect(gap?.title).toBe(
-      "GitHub issues and PRs read failed, Upstream radar read only in part · opens Evidence",
-    );
-    expect(gap?.getAttribute("aria-label")).toBe(
-      "GitHub issues and PRs read failed, Upstream radar read only in part, open Evidence",
-    );
+    expect(gap?.textContent).toBe(`${todayGaps(body).length} not read`);
+    expect(gap?.getAttribute("data-tip")).toContain("partition's pull requests");
+    expect(gap?.getAttribute("data-tip")).toContain("Upstream radar read only in part");
+    expect(gap?.getAttribute("data-tip")).toContain("Security alerts not read");
+    expect(gap?.getAttribute("aria-label")).toContain("Opens Evidence for the whole sweep");
     await act(async () => gap?.click());
     expect(onOpenEvidence).toHaveBeenCalledOnce();
+  });
+
+  it("the calm predicate is false on a first read, any gap, or any action", () => {
+    const body = morning("calm");
+    const read = {
+      sweptAt: body.sweptAt,
+      reading: false,
+      count: null,
+      gaps: [],
+      forks: forkCount(body),
+    };
+    body.briefing.lines = [];
+    expect(todayCalm(body, read)).toBe(true);
+    expect(todayCalm(null, { ...read, sweptAt: null })).toBe(false);
+    expect(todayCalm(body, { ...read, gaps: ["Upstream sync not read on file"] })).toBe(false);
+    body.briefing.lines = morning("busy").briefing.lines;
+    expect(todayCalm(body, read)).toBe(false);
   });
 });
 

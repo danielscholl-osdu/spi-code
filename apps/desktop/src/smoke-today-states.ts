@@ -141,7 +141,7 @@ const STATES: readonly State[] = [
     hash: "#today",
     morning: quiet,
     drawn:
-      'document.querySelector(".today .today-table-calm")?.textContent === "Nothing is yours to move."',
+      'document.querySelector(".today .today-calm")?.textContent.trim() === "No action needed"',
   },
   {
     id: "today-main-red",
@@ -207,5 +207,48 @@ export async function captureTodayStates(
     files.push(file);
   }
   if (STATES.some(({ threads }) => threads)) fixture("threads.result", { threads: [] });
+  return files;
+}
+
+const SHARED_CENTRES = [
+  { name: "full", viewport: 1440 },
+  { name: "840", viewport: 1072 },
+  { name: "520", viewport: 752 },
+] as const;
+
+/** The three surfaces this bead changes, in both shipped palettes, themes and centre widths. */
+export async function captureTodayShared(
+  context: TodayCaptureContext,
+  snapshots: { calm: ViewSnapshot; busy: ViewSnapshot; bad: ViewSnapshot },
+) {
+  const surfaces = [
+    { id: "header", snapshot: snapshots.busy },
+    { id: "calm-line", snapshot: quiet(snapshots.calm) },
+    { id: "partly-read", snapshot: snapshots.bad },
+  ] as const;
+  const files: string[] = [];
+  for (const centre of SHARED_CENTRES) {
+    context.window.setContentSize(centre.viewport, 800);
+    for (const appearance of ["light", "dark"] as const) {
+      for (const palette of ["warm", "neutral"] as const) {
+        for (const surface of surfaces) {
+          await showToday(
+            context,
+            surface.snapshot,
+            "#today",
+            appearance,
+            centre.viewport,
+            palette,
+          );
+          const file = `today-shared-${surface.id}-${centre.name}-${appearance}-${palette}.png`;
+          await captureTodayFrame(context, join(context.output, file));
+          console.log(
+            `Packaged Today shared ${surface.id}/${centre.name}/${appearance}/${palette}`,
+          );
+          files.push(file);
+        }
+      }
+    }
+  }
   return files;
 }

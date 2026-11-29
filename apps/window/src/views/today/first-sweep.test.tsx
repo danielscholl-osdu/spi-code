@@ -381,7 +381,7 @@ it.each([
       }),
     );
     expect(one(container, ".place-header .today-read-state") ?? null).toBe(header);
-    expect(one(container, ".today-table-calm") ?? null).toBe(line);
+    expect(one(container, ".today-calm") ?? null).toBe(line);
     expect(container.querySelector(".today-read-gap")).toBeNull();
     expect(
       container.querySelector<HTMLButtonElement>('.place-header button[aria-label="Read again"]')

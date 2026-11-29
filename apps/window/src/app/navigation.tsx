@@ -257,6 +257,11 @@ export function routeHash(route: Route): string {
   }
 }
 
+/** A passive link to one proven Evidence selection, or to the whole sweep when none is proven. */
+export function evidenceLink(selection?: EvidenceSelection | null): string {
+  return routeHash({ kind: "evidence", ...(selection ? { selection } : {}) });
+}
+
 /** The place a route names in the document title, sidebar and Find. */
 export function routeLabel(route: Route): string {
   switch (route.kind) {

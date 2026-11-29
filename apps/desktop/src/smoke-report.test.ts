@@ -394,7 +394,7 @@ function morningShot(
     dominantFraction: 0.6,
     qualifiers: [
       "Swept 08:02",
-      surface.morning === "bad" ? "GitHub issues and PRs read failed · opens Evidence" : "",
+      surface.morning === "bad" ? "Not read: partition's pull requests" : "",
     ],
     geometry: geometry("strip", viewportWidth),
     morning: {
@@ -1124,7 +1124,7 @@ it("fails the bad morning without its not-read chip, and a calm or busy one with
         withMorning(
           (shot) => shot.surface === surface,
           () => ({
-            qualifiers: ["Swept 08:02", "GitHub issues and PRs read failed · opens Evidence"],
+            qualifiers: ["Swept 08:02", "Not read: partition's pull requests"],
           }),
         ),
       ),

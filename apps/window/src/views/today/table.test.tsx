@@ -551,12 +551,12 @@ it("keeps every row of every section and the opened body in the four shared colu
   ]);
 });
 
-it("says nothing is yours on a morning with no lines, and draws only the unfiltered lower sections without them", async () => {
+it("keeps the shared calm line with no actionable rows, then draws lower sections without them", async () => {
   const calm = nov16();
   calm.briefing.lines = [];
   delete calm.briefing.today;
   await render(calm);
-  expect(container.querySelector(".today-table")?.textContent).toBe("Nothing is yours to move.");
+  expect(container.querySelector(".today-table")?.textContent).toBe("No action needed");
   expect(chips("yours")).toEqual([]);
   await unmount();
   container.remove();
@@ -564,9 +564,7 @@ it("says nothing is yours on a morning with no lines, and draws only the unfilte
   delete older.briefing.lines;
   await render(older);
   expect(sections()).toEqual(["moving", "history"]);
-  expect(container.querySelector(".today-table")?.textContent).not.toContain(
-    "Nothing is yours to move.",
-  );
+  expect(container.querySelector(".today-calm")).toBeNull();
   expect(lowerRow("moving", "lanes")).toBeDefined();
   await act(async () => navigate({ kind: "today", station: "integration" }));
   expect(sections()).toEqual([]);
@@ -669,9 +667,7 @@ it("a calm morning says nothing is yours, then shows what moves, Can wait and th
   const calm = nov16();
   calm.briefing.lines = [];
   await render(calm);
-  expect(container.querySelector(".today-table-calm")?.textContent).toBe(
-    "Nothing is yours to move.",
-  );
+  expect(container.querySelector(".today-calm")?.textContent).toBe("No action needed");
   expect(sections()).toEqual(["moving", "can-wait", "history"]);
   expect(yoursRows()).toHaveLength(0);
 });
@@ -959,7 +955,7 @@ describe("the fleet flow filters Yours", () => {
     expect(container.querySelector(".today-not-read")?.textContent).toMatch(
       /^⌀ Not read: indexer's upstream/,
     );
-    expect(container.querySelector(".today-table-calm")).toBeNull();
+    expect(container.querySelector(".today-calm")).toBeNull();
     expect(container.querySelector("[role=tabpanel]")?.textContent).not.toMatch(
       /\bNone\b|Nothing|fine|\b0\b/,
     );
@@ -986,7 +982,7 @@ describe("the fleet flow filters Yours", () => {
     body.briefing.lines = [];
     await render(body, "#today/yours/sync");
     expect(container.querySelector(".today-not-read")).toBeNull();
-    expect(container.querySelector(".today-table-calm")?.textContent).toBe(
+    expect(container.querySelector(".today-calm")?.textContent).toBe(
       "Nothing waiting on you here.",
     );
   });

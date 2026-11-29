@@ -10,6 +10,8 @@ import {
 import { FORKS, type Route, routeHash } from "../../app/navigation.js";
 import { when } from "../../time.js";
 
+export type { Tone } from "./marks.js";
+
 type StationFigure = TodayFleet["stations"][number];
 type DoorFigure = TodayFleet["doors"][number];
 

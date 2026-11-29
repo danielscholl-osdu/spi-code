@@ -40,18 +40,19 @@ function ReadEnd({
   onReadAgain: () => void;
   onOpenEvidence: () => void;
 }) {
-  const gaps = read.gaps.join(", ");
+  const gaps = `Not read: ${read.gaps.join(", ")}`;
   return (
     <span className="today-read">
       {read.gaps.length > 0 && (
         <button
           type="button"
-          className="today-read-gap"
-          title={`${gaps} · opens Evidence`}
-          aria-label={`${gaps}, open Evidence`}
+          className="today-read-gap today-tipped"
+          data-tip={gaps}
+          aria-label={`${read.gaps.length} not read. ${gaps}. Opens Evidence for the whole sweep`}
           onClick={onOpenEvidence}
         >
-          ⌀ {read.gaps.length} ›
+          <Icon name="alert" size={14} stroke={2} />
+          {read.gaps.length} not read
         </button>
       )}
       <ReadState read={read} />

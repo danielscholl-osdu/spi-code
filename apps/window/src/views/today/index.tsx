@@ -11,7 +11,7 @@ import { openFreshness } from "../../components/sweep/reveal.js";
 import { failedCount, settled } from "../../components/sweep/words.js";
 import { openReadiness } from "../../settings/readiness.js";
 import { type createWatchStore, watchStore } from "../../store/watch.js";
-import { CalmContext, calmLine } from "./calm.js";
+import { Calm, CalmContext, calmLine } from "./calm.js";
 import { TodayFrame } from "./Frame.js";
 import { TodayHome } from "./Home.js";
 import { todayRead } from "./read.js";
@@ -125,7 +125,7 @@ export default function Today({
       <FirstSweep
         progress={progress}
         nextSweepAt={nextSweepAt}
-        read={frame(calm && <p className="today-table-calm today-calm-first">{calm}</p>)}
+        read={frame(calm && <Calm line={calm} />)}
         onOpenSettings={onOpenSettings}
         onRequestSweep={requestSweep}
       />

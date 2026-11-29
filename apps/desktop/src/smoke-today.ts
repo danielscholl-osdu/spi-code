@@ -44,7 +44,7 @@ const SCROLLER = 'document.querySelector(".today-frame").closest(".centre-body >
 
 const blocksScript = `(() => {
   const frame = document.querySelector(".today-frame");
-  return [...frame.querySelectorAll(".fleet, .today-table-calm, .today-section[data-section]")]
+  return [...frame.querySelectorAll(".fleet, .today-calm, .today-section[data-section]")]
     .map(item => {
       const { y, height } = item.getBoundingClientRect();
       const name = item.dataset.section ??
@@ -236,11 +236,13 @@ export async function showToday(
   hash: string,
   appearance: "light" | "dark",
   viewportWidth: number,
+  palette: "warm" | "neutral" = "warm",
 ) {
   const { window, rendered, fixture } = context;
   await window.webContents.executeJavaScript(`{
     localStorage.removeItem("spi-code.panes");
     localStorage.setItem("spi-code.appearance", ${JSON.stringify(appearance)});
+    localStorage.setItem("spi-code.palette", ${JSON.stringify(palette)});
     location.hash = ${JSON.stringify(hash)};
   }`);
   const loaded = once(window.webContents, "did-finish-load");
@@ -251,7 +253,7 @@ export async function showToday(
   fixture("sweep.status", context.sweepStatus);
   fixture("setup.state", context.setupState);
   await rendered(
-    `document.querySelector(".today .today-frame") && !document.querySelector(".today-leaving") && document.documentElement.dataset.theme === ${JSON.stringify(appearance)} && Math.abs(innerWidth - ${viewportWidth}) <= 1`,
+    `document.querySelector(".today .today-frame") && !document.querySelector(".today-leaving") && document.documentElement.dataset.theme === ${JSON.stringify(appearance)} && document.documentElement.dataset.palette === ${JSON.stringify(palette)} && Math.abs(innerWidth - ${viewportWidth}) <= 1`,
   );
 }
 
@@ -337,13 +339,13 @@ export async function captureMornings(
           string,
           ...string[],
         ] = await window.webContents.executeJavaScript(`[
-          document.querySelector(".today .today-table-calm")?.textContent.trim() ?? "",
+          document.querySelector(".today .today-calm")?.textContent.trim() ?? "",
           ${DRAWN_MEMBERS},
           document.querySelector('.today .today-tab[aria-selected="true"]')?.dataset.todayTab ?? "",
           [...document.querySelectorAll('.today .fleet-flow [aria-pressed="true"]')].map(item => item.dataset.station ?? item.dataset.door).join(" "),
           document.querySelector('[data-sidebar-row=today] .sidebar-pip')?.textContent.trim() ?? "",
           document.getElementById(document.querySelector("[data-sweep-line]")?.getAttribute("aria-labelledby") ?? "")?.textContent ?? "",
-          document.querySelector("main .today-read-gap")?.title ?? ""
+          document.querySelector("main .today-read-gap")?.dataset.tip ?? ""
         ]`);
         const file = `${surface.id}-${viewportWidth}-${appearance}.png`;
         const path = join(output, file);

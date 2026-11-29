@@ -475,7 +475,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
     );
   if (surface.qualified && surfaceId !== "strip")
     assert(
-      /failed|incomplete|truncated/i.test(qualifiers[1] ?? ""),
+      /failed|incomplete|truncated|not read|read only in part/i.test(qualifiers[1] ?? ""),
       `Missing envelope qualifier: ${surfaceId}`,
     );
   if (surfaceId === "today-acknowledged") assertAcknowledgedToday(qualifiers);

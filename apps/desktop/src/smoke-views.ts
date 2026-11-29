@@ -62,7 +62,7 @@ import { withSmokeServiceRuns } from "./smoke-service-runs.js";
 import { captureSidebarPins } from "./smoke-sidebar.js";
 import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
 import { captureMornings, loadMornings, type TodayCaptureContext } from "./smoke-today.js";
-import { captureTodayStates } from "./smoke-today-states.js";
+import { captureTodayShared, captureTodayStates } from "./smoke-today-states.js";
 import { captureTopRowPins, PIN_END_PROBE } from "./smoke-top-row.js";
 
 const sweepSchedule = {
@@ -1495,7 +1495,7 @@ export async function captureSmokeViews(
             );
             qualifiers.push(
               ...(await window.webContents.executeJavaScript(`[
-                document.querySelector(".today .today-table-calm")?.textContent.trim() ?? "",
+                document.querySelector(".today .today-calm")?.textContent.trim() ?? "",
                 document.querySelector('[data-sidebar-row=today] .sidebar-pip')?.textContent.trim() ?? ""
               ]`)),
               membersText(await window.webContents.executeJavaScript(DRAWN_MEMBERS)),
@@ -1756,6 +1756,11 @@ export async function captureSmokeViews(
     shots.push(...(await captureMornings(todayContext, mornings)));
     section("Today mornings");
     await captureTodayStates(todayContext, mornings.calm.snapshot, mornings.busy.snapshot);
+    await captureTodayShared(todayContext, {
+      calm: mornings.calm.snapshot,
+      busy: mornings.busy.snapshot,
+      bad: mornings.bad.snapshot,
+    });
     section("Today states");
     await captureForks(
       {

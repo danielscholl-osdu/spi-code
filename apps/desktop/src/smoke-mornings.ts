@@ -262,7 +262,7 @@ export function assertMorningEvidence(
   assert(/swept/i.test(qualifiers[0] ?? ""), `Missing sweep qualifier: ${label}`);
   if (surface.morning === "bad")
     assert(
-      /^GitHub\b.* read failed · opens Evidence$/.test(qualifiers[1] ?? ""),
+      /^Not read: .+pull requests/.test(qualifiers[1] ?? ""),
       `Missing not-read chip qualifier: ${label} (${qualifiers[1]})`,
     );
   else assert.equal(qualifiers[1], "", `Unexpected not-read chip: ${label}`);
