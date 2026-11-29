@@ -4,7 +4,7 @@
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { restatesHeadline } from "../components/opened-body/content.js";
 import { plainTitle } from "../text.js";
-import { instantsIn, timedText } from "../time.js";
+import { clockTime, instantsIn, timedText } from "../time.js";
 import { activityView } from "../views/environment/activity.js";
 import { borrowDetail, borrowInRange } from "../views/environment/borrows.js";
 import { environmentOpening, runName } from "../views/environment/opening.js";
@@ -54,6 +54,8 @@ export type Reach = {
   /** The surface draws only `value`, a prefix of the leaf; `tail` renders nowhere, named by `reason`. */
   partial?: { tail: string; reason: string };
   opens?: Opens;
+  /** Words the window works out from several leaves: drawn, but covering no leaf. */
+  derived?: true;
 };
 
 /** Exact index-free leaf patterns, so a new leaf elsewhere never inherits the exemption. */
@@ -81,7 +83,7 @@ const lastWord = (value: string) => value.trim().split(/\s+/).pop() ?? "";
 const nextSync = (value: string) => value.replace(/^Next sync /, "");
 const subText = (value: string) => timedText(plainTitle(value), { hint: false });
 const pinDeployable = (element: Element) => {
-  const state = element.getAttribute("aria-description")?.split(": ")[1]?.split(". ")[0] ?? "";
+  const state = element.getAttribute("title")?.split(": ")[1]?.split(". ")[0] ?? "";
   if (state === "Ready") return "yes";
   return state.startsWith("Maintenance") ? "no" : "unknown";
 };
@@ -214,7 +216,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   if (runningFact && runningFact.figure !== "?") {
     const environment = '[data-sidebar-row="environment"]';
     add(`/briefing/environment/facts/${running}/figure`, runningFact.figure, PINS, environment, {
-      attribute: "aria-description",
+      attribute: "title",
       contains: true,
     });
     add("/briefing/environment/deployable", briefing.environment.deployable, PINS, environment, {
@@ -951,6 +953,18 @@ function currentAge(fallback: string, since: string | undefined): string {
   return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 
+type Line = NonNullable<ViewSnapshot["briefing"]["lines"]>[number];
+
+/** Where as its row draws it: the one fork, or how many. */
+function whereOf(line: Line) {
+  const names = [...new Set(line.forks ?? line.members.map(({ fork }) => fork))].filter(
+    (fork) => fork !== "fleet",
+  );
+  return names.length === 1
+    ? (names[0] ?? line.subject)
+    : `${names.length} ${names.length === 1 ? "fork" : "forks"}`;
+}
+
 /** Today's Blocked and To do: each line's row, and a sub-row per member of a group. */
 export function tableCases(snapshot: ViewSnapshot): Reach[] {
   const cases: Reach[] = [];
@@ -970,14 +984,10 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       (root) => root.querySelector(head)?.closest("section"),
       { attribute: "data-section" },
     );
-    const names = [...new Set(line.forks ?? line.members.map(({ fork }) => fork))].filter(
-      (fork) => fork !== "fleet",
-    );
-    const where =
-      names.length === 1
-        ? (names[0] ?? line.subject)
-        : `${names.length} ${names.length === 1 ? "fork" : "forks"}`;
-    add(`${pointer}/subject`, where, TODAY, `${head} .today-fork-name`);
+    const where = whereOf(line);
+    add(`${pointer}/where`, where, TODAY, `${head} .today-fork-name`, { derived: true });
+    if (where === line.subject)
+      add(`${pointer}/subject`, line.subject, TODAY, `${head} .today-fork-name`);
     add(`${pointer}/headline`, plainTitle(line.headline), TODAY, `${head} .yours-what button`, {
       attribute: "title",
     });
@@ -989,11 +999,11 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
     );
     line.status?.forEach(({ n, word }, status) => {
       const pair =
-        status === 0 ? `${head} .yours-status .yours-n1` : `${head} .yours-status .yours-n2`;
-      if (status === 0) add(`${pointer}/status/${status}/n`, n, TODAY, `${pair} b`);
-      add(`${pointer}/status/${status}/word`, status === 0 ? word : `${n} ${word}`, TODAY, pair, {
-        contains: true,
-      });
+        status === 0
+          ? `${head} .yours-status .yours-n1`
+          : `${head} .yours-status .yours-n2:nth-of-type(${status + 1})`;
+      add(`${pointer}/status/${status}/n`, n, TODAY, `${pair} b`);
+      add(`${pointer}/status/${status}/word`, word, TODAY, `${pair} > span`);
     });
     if (line.rollout) {
       const item = items.find(([, entry]) => entry.id === "rollout");
@@ -1117,7 +1127,33 @@ const LOWER_DESTINATIONS: Readonly<Record<string, Destination>> = {
   security: { kind: "security" },
 };
 
-/** Moving without you and Last 24 hours on Yours, each row's fields and the place it opens, with the fleet flow and Can wait. */
+const PLACE_LINKS: Readonly<Record<string, string>> = {
+  "Forks ›": "line",
+  "Environment ›": "environment",
+  "Template ›": "engineering",
+  "Upstream ›": "upstream",
+  "Releases ›": "releases",
+  "Security ›": "security",
+};
+const placeOf = (element: Element) => PLACE_LINKS[element.textContent ?? ""] ?? "";
+const known = (element: Element) => (element.textContent ?? "").replace(/[+?]$/, "");
+
+/** The words Activity gives each outcome of a workflow that ran, in the order it draws them. */
+const RAN_WORDS = [
+  ["failed", "failed"],
+  ["done", "merged"],
+  ["occupied", "new"],
+  ["waiting", "to approve"],
+  ["empty", "unchanged"],
+  ["unknown", "unclear"],
+] as const;
+type HistoryCount = NonNullable<
+  ViewSnapshot["briefing"]["today"]
+>["history"]["rows"][number]["counts"][number];
+const ranAt = ({ kind, count }: HistoryCount) =>
+  count > 0 ? RAN_WORDS.findIndex(([ran]) => ran === kind) : -1;
+
+/** Automation and Activity on Yours, each row's fields and the place it opens, with the fleet flow and Backlog. */
 export function lowerCases(snapshot: ViewSnapshot): Reach[] {
   const today = snapshot.briefing.today;
   if (!today) return [];
@@ -1127,101 +1163,95 @@ export function lowerCases(snapshot: ViewSnapshot): Reach[] {
   };
   const base = "/briefing/today";
   const row = (section: string, id: string) =>
-    `[data-section="${section}"] tr.today-row--place[data-row=${quote(id)}]`;
-  const place = (
-    pointer: string,
-    tr: string,
-    key: string,
-    id: string,
-    label: string,
-    to: string,
-    words: string,
-    linked = false,
-  ) => {
-    const click = linked ? tr : `${tr} .today-row-open .today-row-place`;
-    const destination = LOWER_DESTINATIONS[to];
-    add(`${pointer}/${key}`, id, TODAY, tr, { attribute: "data-row" });
-    add(`${pointer}/label`, label, TODAY, words, {
-      contains: true,
-      ...(destination ? { opens: { click, place: destination } } : {}),
-    });
-    add(`${pointer}/place`, to, TODAY, tr, { attribute: "data-place" });
-  };
-  type Count = NonNullable<
-    ViewSnapshot["briefing"]["today"]
-  >["history"]["rows"][number]["counts"][number];
-  const counts = (pointer: string, tr: string, list: readonly Count[]) =>
-    list.forEach((count, at) => {
-      if (count.count === 0) return;
-      const span = `${tr} .today-count[data-kind=${quote(count.kind)}]`;
-      const leaf = `${pointer}/counts/${at}`;
-      add(`${leaf}/count`, count.count, TODAY, span, {
-        read: (element) => (element.textContent ?? "").split(" ")[0] ?? "",
-      });
-      add(`${leaf}/label`, count.label, TODAY, span, {
-        read: (element) => (element.textContent ?? "").split(" ").slice(1).join(" "),
-      });
-      add(`${leaf}/kind`, count.kind, TODAY, span, { attribute: "data-kind" });
-      add(`${leaf}/tone`, count.tone, TODAY, span, { attribute: "data-tone" });
-      count.names.forEach((name, i) => {
-        add(`${leaf}/names/${i}`, name, TODAY, span, { attribute: "title", contains: true });
-      });
-    });
+    `[data-section="${section}"] .yours-row[data-row=${quote(id)}]`;
   today.moving.forEach((entry, index) => {
     const pointer = `${base}/moving/${index}`;
     const tr = row("moving", entry.id);
-    const words = `${tr} .today-row-moving`;
-    place(pointer, tr, "id", entry.id, entry.label, entry.place, words, entry.link !== undefined);
-    if (entry.at)
-      add(`${pointer}/at`, entry.at, TODAY, `${tr} .today-row-when time`, {
-        attribute: "dateTime",
+    const destination = LOWER_DESTINATIONS[entry.place];
+    add(`${pointer}/id`, entry.id, TODAY, tr, { attribute: "data-row" });
+    if (!entry.link)
+      add(`${pointer}/place`, entry.place, TODAY, `${tr} .yours-place`, {
+        read: placeOf,
+        ...(destination ? { opens: { click: `${tr} .yours-place`, place: destination } } : {}),
       });
-    else add(`${pointer}/time`, entry.time, TODAY, `${tr} .today-row-when`);
-    add(`${pointer}/count`, entry.count, TODAY, words, { attribute: "data-count" });
-    entry.names.forEach((name, at) => {
-      add(`${pointer}/names/${at}`, name, TODAY, words, { attribute: "title", contains: true });
-    });
-    if (entry.fork) add(`${pointer}/fork`, entry.fork, TODAY, words, { contains: true });
-    if (entry.what) add(`${pointer}/what`, entry.what, TODAY, words, { contains: true });
+    if (entry.fork) add(`${pointer}/fork`, entry.fork, TODAY, `${tr} .yours-where`);
+    const what = entry.noun ?? entry.what ?? entry.label;
+    for (const key of ["noun", "what", "label"] as const)
+      if (entry[key] === what)
+        add(`${pointer}/${key}`, what, TODAY, `${tr} .yours-what`, { contains: true });
+    if (entry.detail) add(`${pointer}/detail`, entry.detail, TODAY, `${tr} .yours-what small`);
+    if (entry.at)
+      add(`${pointer}/at`, entry.at, TODAY, `${tr} .yours-when time`, { attribute: "dateTime" });
+    else add(`${pointer}/count`, entry.count, TODAY, `${tr} .yours-n1 b`, { read: known });
     if (entry.link)
-      add(`${pointer}/link/url`, entry.link.url, TODAY, `${tr} .today-row-open a`, {
+      add(`${pointer}/link/url`, entry.link.url, TODAY, `${tr} .yours-open a`, {
         attribute: "href",
       });
     if (entry.age)
-      add(`${pointer}/age`, ageInOneUnit(entry.age), TODAY, `${tr} .today-row-age-text`);
+      add(`${pointer}/age`, `${ageInOneUnit(entry.age)} ago`, TODAY, `${tr} .yours-when`);
     entry.notRead?.forEach((gap, at) => {
-      add(`${pointer}/notRead/${at}`, gap, TODAY, `${tr} .today-row-gaps`, {
-        attribute: "title",
+      add(`${pointer}/notRead/${at}`, gap, TODAY, `${tr} .today-gap`, {
+        attribute: "data-tip",
         contains: true,
       });
     });
   });
   const { history } = today;
-  const head = '[data-section="history"] .today-section-head';
+  const span = '[data-section="history"] .yours-window';
   const basis = (element: Element) => {
-    const text = element.textContent ?? "";
-    if (text.startsWith("Since you last looked")) return "seen";
-    if (text.startsWith("Last 24 hours since ")) return "history-short";
-    return text.startsWith("Last 24 hours to ") ? "stale" : "fallback";
+    const words = element.getAttribute("data-tip") ?? "";
+    if (words.startsWith("Since you last looked, ")) return "seen";
+    if (words.startsWith("As far back as the runs read, ")) return "history-short";
+    if (words.startsWith("The 24 hours to ")) return "stale";
+    return words === "The last 24 hours" ? "fallback" : "";
   };
-  add(`${base}/history/basis`, history.basis, TODAY, head, { read: basis });
+  const time = (iso: string) => clockTime(iso, { hint: false });
+  add(`${base}/history/basis`, history.basis, TODAY, span, { read: basis });
   if (history.basis === "seen" || history.basis === "history-short")
-    add(`${base}/history/from`, history.from, TODAY, `${head} time`, { attribute: "dateTime" });
-  if (history.asOf && history.basis !== "seen" && history.basis !== "history-short")
-    add(`${base}/history/asOf`, history.asOf, TODAY, `${head} time`, { attribute: "dateTime" });
+    add(`${base}/history/from`, time(history.from), TODAY, span, {
+      attribute: "data-tip",
+      contains: true,
+    });
+  else if (history.asOf)
+    add(`${base}/history/asOf`, time(history.asOf), TODAY, span, {
+      attribute: "data-tip",
+      contains: true,
+    });
   history.rows.forEach((entry, index) => {
     const pointer = `${base}/history/rows/${index}`;
-    const tr = row("history", entry.workflow);
-    place(
-      pointer,
-      tr,
-      "workflow",
-      entry.workflow,
-      entry.label,
-      entry.place,
-      `${tr} .today-row-label`,
-    );
-    counts(pointer, tr, entry.counts);
+    const ran = entry.counts
+      .filter((count) => ranAt(count) >= 0)
+      .sort((one, other) => ranAt(one) - ranAt(other));
+    if (!ran.length) return;
+    const tr = row("history", `history:${entry.workflow}`);
+    add(`${pointer}/workflow`, entry.workflow, TODAY, tr, {
+      read: (element) => element.getAttribute("data-row")?.replace(/^history:/, "") ?? "",
+      opens: {
+        click: `${tr} .yours-place`,
+        place: {
+          kind: entry.workflow === "sync" ? "upstream" : "engineering-system",
+        },
+      },
+    });
+    if (entry.at)
+      add(`${pointer}/at`, entry.at, TODAY, `${tr} .yours-when time`, { attribute: "dateTime" });
+    ran.forEach((count, nth) => {
+      const leaf = `${pointer}/counts/${entry.counts.indexOf(count)}`;
+      const pair =
+        nth === 0 ? `${tr} .yours-n1` : `${tr} .yours-status > .yours-n2:nth-of-type(${nth + 1})`;
+      add(`${leaf}/count`, count.count, TODAY, `${pair} b`, { read: known });
+      add(`${leaf}/kind`, count.kind, TODAY, `${pair} > span`, {
+        read: (element) => RAN_WORDS.find(([, word]) => word === element.textContent)?.[0] ?? "",
+      });
+      add(`${leaf}/tone`, count.tone, TODAY, pair, {
+        read: (element) =>
+          element.querySelector("[class^=yours-word-]")?.className.replace("yours-word-", "") ??
+          "neutral",
+      });
+      count.names.forEach((name, i) => {
+        add(`${leaf}/names/${i}`, name, TODAY, pair, { attribute: "title", contains: true });
+      });
+    });
   });
   fleetCases(today, add);
   forkCases(today, snapshot, add);
@@ -1366,7 +1396,7 @@ function fleetCases(today: Summary, add: Add) {
         attribute: "data-target",
         opens: {
           click: `${door} .fleet-hit`,
-          opened: `tr.today-row--cause[data-row=${quote(target.row)}][data-open]`,
+          opened: `.yours-row[data-cause][data-row=${quote(target.row)}][data-open]`,
         },
       });
   });
@@ -1451,35 +1481,61 @@ function fleetCases(today: Summary, add: Add) {
   });
 }
 
-/** Can wait on Yours: a row per cause, and in its opened body the forks, packages and rules. */
+/** Backlog on Yours: a row per cause, and in its opened body the forks, packages and rules. */
 function causeCases(today: Summary, add: Add) {
   const { causes } = today;
   if (!causes) return;
   const base = "/briefing/today/causes";
   causes.rows.forEach((cause, index) => {
     const pointer = `${base}/rows/${index}`;
-    const tr = `tr.today-row--cause[data-row=${quote(cause.id)}]`;
-    const open = home(`Today, Can wait ${cause.id}`, STARTS.today, `${tr} .today-row-what button`);
-    const body = `${tr} + tr.today-row-body`;
+    const tr = `.yours-row[data-cause][data-row=${quote(cause.id)}]`;
+    const open = home(`Today, Backlog ${cause.id}`, STARTS.today, `${tr} .yours-what button`);
+    const body = `${tr} + .yours-body`;
     add(`${pointer}/id`, cause.id, TODAY, tr, { attribute: "data-row" });
     add(`${pointer}/kind`, cause.kind, TODAY, tr, { attribute: "data-cause" });
-    add(`${pointer}/headline`, plainTitle(cause.headline), TODAY, `${tr} .today-row-what button`, {
-      opens: { click: `${tr} .today-row-what button`, opened: `${body} .today-cause-pills` },
-    });
+    const title = plainTitle(cause.headline);
+    add(
+      `${pointer}/headline`,
+      cause.kind === "other"
+        ? title.replace(/^chore(?:\([^)]*\))?:\s*/i, "")
+        : cause.count === 1
+          ? title.replace(/s$/, "")
+          : title,
+      TODAY,
+      `${tr} .yours-what`,
+      {
+        contains: true,
+        opens: { click: `${tr} .yours-what button`, opened: `${body} .today-cause-pills` },
+      },
+    );
+    if (cause.age)
+      add(`${pointer}/age`, `${ageInOneUnit(cause.age)} ago`, TODAY, `${tr} .yours-when`);
+    for (const lane of ["spi", "upstream"] as const)
+      if (cause.split)
+        add(
+          `${pointer}/split/${lane}`,
+          cause.split[lane],
+          TODAY,
+          `${tr} .yours-status [data-tip]`,
+          {
+            read: (element) =>
+              (lane === "spi" ? /^(\d+) SPI/ : /(\d+) upstream$/).exec(
+                element.getAttribute("data-tip") ?? "",
+              )?.[1] ?? "",
+          },
+        );
     const groupUnread = cause.forks.some(({ group }) => group === undefined || group === "unknown");
     const legacy = cause.forks.some(({ group }) => group === undefined);
     const countUnread = cause.count === 0 && (groupUnread || causes.notRead[cause.kind].length > 0);
-    add(`${pointer}/count`, cause.count, TODAY, `${tr} .today-row-age`, {
-      read: (element) => (element.textContent ?? "").match(/(\d+) \S+$/)?.[1] ?? "",
+    add(`${pointer}/count`, cause.count, TODAY, `${tr} .yours-n1 b`, {
+      read: known,
       blank: legacy || countUnread,
     });
     add(`${pointer}/forkCount`, legacy ? 0 : cause.forkCount, TODAY, tr, {
       attribute: "data-fork-count",
     });
     if (cause.place)
-      add(`${pointer}/place`, cause.place, TODAY, `${tr} .today-row-place`, {
-        attribute: "data-place",
-      });
+      add(`${pointer}/place`, cause.place, TODAY, `${tr} .yours-place`, { read: placeOf });
     const programOnly = cause.forks.every(({ group }) => group === "program");
     cause.forks.forEach(({ fork, group, notRead }, at) => {
       const shelf = programOnly
@@ -1531,20 +1587,34 @@ function causeCases(today: Summary, add: Add) {
             { contains: true },
           );
   });
-  for (const [kind, forks] of Object.entries(causes.notRead))
-    forks.forEach((fork, at) => {
-      const row = causes.rows.find((cause) => cause.kind === kind);
-      add(
-        `${base}/notRead/${kind}/${at}`,
-        fork,
-        TODAY,
-        row
-          ? `tr.today-row--cause[data-row=${quote(row.id)}] .today-row-gaps`
-          : `[data-unread=${quote(kind)}]`,
-        row ? { attribute: "title", contains: true } : { contains: true },
-      );
+  for (const [kind, sources] of Object.entries(causes.notRead)) {
+    const row = causes.rows.find((cause) => cause.kind === kind);
+    const gap = `${
+      row
+        ? `.yours-row[data-cause][data-row=${quote(row.id)}]`
+        : `.yours-row[data-unread=${quote(kind)}]`
+    } .today-gap`;
+    const named = kind === "alert" || kind === "issue" || new Set(sources.map(sourceOf)).size <= 4;
+    sources.forEach((source, at) => {
+      const pointer = `${base}/notRead/${kind}/${at}`;
+      if (named)
+        add(pointer, sourceOf(source), TODAY, gap, { attribute: "data-tip", contains: true });
+      else
+        add(
+          pointer,
+          sourceOf(source),
+          EVIDENCE,
+          (root) =>
+            [...root.querySelectorAll<HTMLElement>(".evidence-not-read li")].find((item) =>
+              item.textContent?.includes(sourceOf(source)),
+            ),
+          { contains: true },
+        );
     });
+  }
 }
+
+const sourceOf = (name: string) => name.split(":")[0] ?? name;
 
 /** The focus or rest item a leaf belongs to. */
 function itemAt(pointer: string, { briefing }: Leaves) {
@@ -1650,30 +1720,36 @@ export const AT_PLACE: Readonly<Record<string, Exemption>> = {
 /** Leaves the window draws nowhere by design, each with the reason or the bead that owns it. */
 export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "today-moving-fields": {
-    patterns: ["/briefing/today/moving/#/noun", "/briefing/today/moving/#/station"],
-    reason: "spicode-mknz.6: Automation will draw each running row's noun, station and detail",
-  },
-  "today-moving-detail": {
-    patterns: ["/briefing/today/moving/#/detail"],
-    reason: "spicode-mknz.6: Automation will draw a running row's detail when core supplies one",
-    pending: true,
-  },
-  "today-history-finished-at": {
-    patterns: ["/briefing/today/history/rows/#/at"],
-    reason: "spicode-mknz.6: Activity will draw the newest finished workflow time",
-  },
-  "today-cause-fields": {
-    patterns: ["/briefing/today/causes/rows/#/age"],
-    reason: "spicode-mknz.6: Backlog will draw the oldest age",
-  },
-  "today-cause-split": {
     patterns: [
-      "/briefing/today/causes/rows/#/split/spi",
-      "/briefing/today/causes/rows/#/split/upstream",
+      "/briefing/today/moving/#/count",
+      "/briefing/today/moving/#/names/#",
+      "/briefing/today/moving/#/station",
     ],
     reason:
-      "spicode-mknz.6: Backlog will draw High alerts' SPI and upstream split when both lanes are exact",
-    pending: true,
+      "spicode-mknz.6: a scheduled row reads its flow cell's own figure, whose hover names the forks; station only routes",
+    when: (_value, { pointer, snapshot }) =>
+      !pointer.endsWith("/count") ||
+      snapshot.briefing.today?.moving[Number(pointer.split("/")[4])]?.at !== undefined,
+  },
+  "today-history-did-not-run": {
+    patterns: ["count", "kind", "tone", "names/#"].map(
+      (leaf) => `/briefing/today/history/rows/#/counts/#/${leaf}`,
+    ),
+    reason: "spicode-mknz.6: Activity lists only what ran",
+    when: (_value, { pointer, snapshot }) => {
+      const [, , , , , row, , count] = pointer.split("/");
+      const held = snapshot.briefing.today?.history.rows[Number(row)]?.counts[Number(count)];
+      return held !== undefined && ranAt(held) < 0;
+    },
+  },
+  "today-history-words": {
+    patterns: [
+      "/briefing/today/history/rows/#/label",
+      "/briefing/today/history/rows/#/place",
+      "/briefing/today/history/rows/#/counts/#/label",
+    ],
+    reason:
+      "spicode-mknz.6: Activity names each workflow's job and outcome in Today's words, and opens Upstream or Template",
   },
   "security-fresh": {
     patterns: ["/briefing/places/#/fresh/itemIds/#"],
@@ -1763,7 +1839,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "today-history-window": {
     patterns: ["/briefing/today/history/from"],
     reason:
-      "spicode-djg.10: the heading names a fallback window Last 24 hours, and a stale one by the time it runs to",
+      "spicode-djg.10: Activity names a fallback window the last 24 hours, and a stale one by the time it runs to",
     when: (_value, { snapshot }) =>
       !["seen", "history-short"].includes(snapshot.briefing.today?.history.basis ?? ""),
   },
@@ -1903,6 +1979,14 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     patterns: ["/briefing/lines/#/forks/#"],
     reason:
       "Where draws core's fork total or one fork; the individual fork names are only needed when a group opens",
+  },
+  "today-row-subject": {
+    patterns: ["/briefing/lines/#/subject"],
+    reason: "spicode-mknz.6: Where counts the row's forks where core's subject words them",
+    when: (_value, { pointer, snapshot }) => {
+      const line = snapshot.briefing.lines?.[Number(pointer.split("/")[3])];
+      return line !== undefined && whereOf(line) !== line.subject;
+    },
   },
   transport: {
     patterns: [
@@ -2229,7 +2313,7 @@ export function coverage(
   exemptions: Readonly<Record<string, Exemption>> = EXEMPTIONS,
 ) {
   const all = leaves(snapshot);
-  const pointers = new Set(cases.map(({ pointer }) => pointer));
+  const pointers = new Set(cases.filter(({ derived }) => !derived).map(({ pointer }) => pointer));
   const used = new Set<string>();
   const drawn: string[] = [];
   const uncovered = all

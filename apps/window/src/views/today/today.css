@@ -184,8 +184,5 @@
 @container today (width < 640px) {
   .today-filter { flex-basis: 100%; margin-left: 0; }
 }
-.today-section-coverage { color: var(--text-muted); font-weight: 400; }
-.today-row--place .today-row-when { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.today-row--place .today-row-label { color: var(--text-muted); font-weight: 500; }
 .today-filter-note { margin: -6px 0 12px; color: var(--text-muted); font-size: var(--text-md); }
 .flow-wrap + .today-not-read { margin: 10px 0 0; }

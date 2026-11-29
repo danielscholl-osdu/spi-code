@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import november6 from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { EvidencePage } from "../../components/evidence/EvidencePage.js";
+import { todayGaps } from "../../components/evidence/today-gaps.js";
 import { midSweep, savedSweep, sweepEvent } from "../../components/sweep/test-helper.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
@@ -15,7 +16,6 @@ import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js
 import { clockTime, dayLine } from "../../time.js";
 import { CALM, CALM_PARTIAL, calmLine as makeCalmLine, todayCalm } from "./calm.js";
 import Today from "./index.js";
-import { todayGaps } from "./read.js";
 
 const bad = watchFixtureText("snapshot-bad.json", readFixture);
 const busy = watchFixtureText("snapshot-busy.json", readFixture);
@@ -93,9 +93,10 @@ describe.each(NAMES)("on the %s morning", (name) => {
     if (unreadFigures > 0)
       expect(frame?.querySelectorAll(".fleet .today-gap")).toHaveLength(unreadFigures);
     const order = ["blocked", "waiting", "moving", "can-wait", "history"];
-    const sections = [...(frame?.querySelectorAll<HTMLElement>(".today-section") ?? [])].map(
+    const sections = [...(frame?.querySelectorAll<HTMLElement>(".yours-section") ?? [])].map(
       ({ dataset }) => dataset.section ?? "",
     );
+    expect(sections.length).toBeGreaterThan(0);
     expect(sections).toEqual(order.filter((id) => sections.includes(id)));
   });
 });
@@ -359,21 +360,6 @@ describe("the header and the empty line", () => {
     await act(async () => root.unmount());
     evidence.remove();
     scroll.mockRestore();
-  });
-
-  it("the calm predicate is false on any action even when its Status totals zero", () => {
-    const body = morning("calm");
-    const read = {
-      sweptAt: body.sweptAt,
-      reading: false,
-      count: null,
-      gaps: [],
-      forks: forkCount(body),
-    };
-    const [line] = morning("busy").briefing.lines ?? [];
-    if (!line) throw new Error("busy has an action line");
-    body.briefing.lines = [{ ...line, status: [{ n: 0, word: "to review" }] }];
-    expect(todayCalm(body, read)).toBe(false);
   });
 });
 

@@ -21,7 +21,7 @@ import {
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
-import { when } from "../../time.js";
+import { CALM, CalmContext } from "./calm.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
@@ -52,7 +52,11 @@ function Routed({ snapshot }: { snapshot: ViewSnapshot }) {
   useOpenSelection();
   const route = parseRoute(window.location.hash);
   if (route?.kind !== "today") return null;
-  return <TodayHome snapshot={snapshot} tab={route.tab} station={route.station} />;
+  return (
+    <CalmContext.Provider value={{ text: CALM, mark: "tick" }}>
+      <TodayHome snapshot={snapshot} tab={route.tab} station={route.station} />
+    </CalmContext.Provider>
+  );
 }
 
 let harness: ReturnType<typeof installSpi>;
@@ -114,7 +118,7 @@ const opened = () => [...container.querySelectorAll(".yours-body")];
 const bodyAfter = (tr: Element) =>
   tr.nextElementSibling?.classList.contains("yours-body") ? tr.nextElementSibling : null;
 
-const yoursRows = () => container.querySelectorAll(".yours-row:not(.yours-row--sub)");
+const yoursRows = () => container.querySelectorAll(".yours-line .yours-row:not(.yours-row--sub)");
 /** Every member Yours draws, a collapsed group's members by its row's data-member-ids. */
 const memberIds = () =>
   [
@@ -321,9 +325,8 @@ it("a member's age refreshes from its object's time, without another sweep", asy
   await expand("waiting:upgrade:os-core-common");
   const unit = row("waiting:upgrade:os-core-common", "gate1:unit");
   expect(unit.querySelector(".yours-when")?.textContent).toBe("10d ago");
-  expect(
-    [...container.querySelectorAll("table")].map((table) => table.textContent).join(" "),
-  ).not.toContain("59d");
+  expect(unit.querySelector(".yours-where")?.textContent).toBe("unit");
+  expect(unit.textContent).not.toContain("59d");
   expect(row("waiting:release-approval").querySelector(".yours-when")?.textContent).toBe("7d ago");
   vi.setSystemTime("2026-11-18T00:02:00.000Z");
   await act(async () => vi.advanceTimersByTime(60_000));
@@ -601,7 +604,11 @@ it("keeps each actionable row in six columns and its opened body under the row",
       "yours-open",
       "yours-when",
     ]);
-  expect(container.querySelectorAll("tr.today-row--place")).toHaveLength(5);
+  expect(
+    ["moving", "can-wait", "history"].map(
+      (id) => section(id)?.querySelectorAll(".yours-row").length,
+    ),
+  ).toEqual([3, 5, 2]);
   await click(row("waiting:upgrade:os-core-common").querySelector(".yours-what button"));
   const [body] = opened();
   expect(body?.closest(".yours-line")).toBe(
@@ -623,7 +630,7 @@ it("keeps the shared calm line with no actionable rows, then draws lower section
   await render(older);
   expect(sections()).toEqual(["moving", "history"]);
   expect(container.querySelector(".today-calm")).toBeNull();
-  expect(lowerRow("moving", "lanes")).toBeDefined();
+  expect(lowerRow("moving", "lane:partition")).toBeDefined();
   await act(async () => navigate({ kind: "today", station: "integration" }));
   expect(sections()).toEqual([]);
   await unmount();
@@ -640,16 +647,29 @@ it("has two tabs, and Yours holds every section in order", async () => {
   ).toEqual(["Yours3 blocked22 to do", "Forks8 stopped"]);
   expect(tab("activity")).toBeNull();
   expect(sections()).toEqual(["blocked", "waiting", "moving", "can-wait", "history"]);
-  expect(container.querySelectorAll("[data-section=moving] tr")).toHaveLength(3);
-  const lanes = lowerRow("moving", "lanes");
-  expect(lanes.querySelector(".today-row-when")?.textContent).toBe("Now");
-  expect(lanes.querySelector("time")).toBeNull();
-  expect(what(lanes)).toBe("Lanes · 1 lane busy: partition");
-  expect(lowerRow("history", "sync").querySelector(".today-row-label")?.textContent).toBe(
-    "Sync Upstream",
-  );
-  const sync = lowerRow("history", "sync");
-  expect(count(sync, "failed")?.getAttribute("title")).toBe("indexer, search, crs-conversion");
+  expect(
+    ["blocked", "waiting", "moving", "can-wait", "history"].map(
+      (id) => section(id)?.querySelector("h2")?.textContent,
+    ),
+  ).toEqual(["Blocked", "To do", "Automation", "Backlog", "Activity"]);
+  expect(cells(lowerRow("moving", "lane:partition"))).toEqual([
+    "partition",
+    "Environment lane",
+    "1running",
+    "Environment ›",
+    "",
+  ]);
+  expect(cells(lowerRow("history", "history:sync")).slice(0, 4)).toEqual([
+    "4+ forks",
+    "Upstream sync",
+    "3+failed1+new",
+    "Upstream ›",
+  ]);
+  expect(
+    lowerRow("history", "history:sync")
+      .querySelector(".yours-status [title]")
+      ?.getAttribute("title"),
+  ).toBe("indexer, search, crs-conversion");
 });
 
 it("counts Yours and each section with the shared count, whole and filtered", async () => {
@@ -867,12 +887,12 @@ const sections = () =>
     ({ dataset }) => dataset.section,
   );
 const lowerRow = (section: string, id: string) => {
-  const found = container.querySelector(`[data-section=${section}] tr[data-row="${id}"]`);
+  const found = container.querySelector(`[data-section=${section}] .yours-row[data-row="${id}"]`);
   if (!found) throw new Error(`Missing ${section} row ${id}`);
   return found;
 };
-const what = (tr: Element) => tr.querySelector(".today-row-what")?.textContent;
-const count = (tr: Element, kind: string) => tr.querySelector(`.today-count[data-kind="${kind}"]`);
+/** A row's Where, What, Status, Open and When. */
+const cells = (tr: Element) => [...tr.children].slice(-5).map(({ textContent }) => textContent);
 
 it("a calm morning says nothing is yours, then shows what moves, Can wait and the history", async () => {
   const calm = nov16();
@@ -884,20 +904,16 @@ it("a calm morning says nothing is yours, then shows what moves, Can wait and th
 });
 
 it.each([
-  ["moving", "lanes", "forks"],
+  ["moving", "lane:partition", "environment"],
   ["moving", "template", "engineering-system"],
   ["moving", "sync", "upstream"],
-  ["history", "sync", "forks"],
-  ["history", "template", "engineering-system"],
+  ["history", "history:sync", "upstream"],
+  ["history", "history:template", "engineering-system"],
 ])("the %s row %s opens its place, %s", async (section, id, place) => {
   await render(nov16());
-  for (const target of [".today-row-what", ".today-row-open .today-row-place"]) {
-    await act(async () => navigate({ kind: "today" }));
-    await click(lowerRow(section, id).querySelector(target));
-    if (place === "forks") expect(route()).toEqual({ kind: "today", tab: "forks" });
-    else expect(route()).toEqual({ kind: place });
-    expect(opened()).toHaveLength(0);
-  }
+  await click(lowerRow(section, id).querySelector(".yours-place"));
+  expect(route()).toEqual({ kind: place });
+  expect(opened()).toHaveLength(0);
 });
 
 it("an in-flight row names its fork and what runs, with its own link, age and what was not read", async () => {
@@ -911,6 +927,8 @@ it("an in-flight row names its fork and what runs, with its own link, age and wh
     count: 1,
     names: ["indexer"],
     what: "Main build rerunning",
+    noun: "Main build",
+    detail: "rerunning",
     fork: "indexer",
     link: { label: "Run", url: "https://github.com/o/indexer/actions/runs/1", kind: "run" },
     age: "3h",
@@ -918,48 +936,15 @@ it("an in-flight row names its fork and what runs, with its own link, age and wh
   });
   await render(body);
   const tr = lowerRow("moving", "rerun:indexer");
-  expect(what(tr)).toBe("indexer: Main build rerunning");
-  expect(tr.querySelector(".today-row-open a")?.getAttribute("href")).toBe(
+  expect(cells(tr)).toEqual(["indexer", "Main buildrerunning", "1+running", "Run↗", "3h ago"]);
+  expect(tr.querySelector(".yours-open a")?.getAttribute("href")).toBe(
     "https://github.com/o/indexer/actions/runs/1",
   );
-  expect(tr.querySelector(".today-row-place")).toBeNull();
-  expect(tr.querySelector(".today-row-age-text")?.textContent).toBe("3h");
-  const gaps = tr.querySelector(".today-row-gaps");
-  expect(gaps?.textContent).toBe("⌀ 1 ›");
-  await click(gaps);
+  expect(tr.querySelector(".yours-place")).toBeNull();
+  const gap = tr.querySelector(".today-gap");
+  expect(gap?.getAttribute("aria-label")).toMatch(/^Not read: indexer's main run\./);
+  await click(gap);
   expect(route()?.kind).toBe("evidence");
-});
-
-it("a workflow core did not read shows as not read, never as zero", async () => {
-  const body = nov16();
-  const [sync] = (body.briefing.today as TodaySummary).history.rows;
-  if (!sync) throw new Error("16 Nov has its history");
-  sync.counts = [
-    { kind: "not-read", label: "not read", count: 13, tone: "neutral", names: [], urls: [] },
-  ];
-  await render(body);
-  expect(what(lowerRow("history", "sync"))).toBe("13 forks · 13 not read");
-  for (const tr of container.querySelectorAll("tr.today-row--place"))
-    expect(what(tr)).not.toMatch(/(^|· )0 /);
-});
-
-it.each([
-  ["fallback", undefined, "Last 24 hours"],
-  ["seen", undefined, "Since you last looked {from}"],
-  ["history-short", undefined, "Last 24 hours since {from}"],
-  ["stale", "2026-11-16T22:00:00.000Z", "Last 24 hours to {asOf}"],
-] as const)("names a %s history window only as far as core vouches", async (basis, asOf, text) => {
-  const body = nov16();
-  const history = (body.briefing.today as TodaySummary).history;
-  history.basis = basis;
-  history.from = "2026-11-16T20:00:00.000Z";
-  if (asOf) history.asOf = asOf;
-  else delete history.asOf;
-  await render(body);
-  const time = (at: string) => when(at);
-  expect(container.querySelector("[data-section=history] .today-section-head")?.textContent).toBe(
-    text.replace("{from}", time(history.from)).replace("{asOf}", time(asOf ?? "")),
-  );
 });
 
 describe("the fleet flow filters Yours", () => {
@@ -1596,9 +1581,7 @@ describe("the fleet flow's read states", () => {
         id: target?.kind === "cause" ? target.row : "",
       });
     }
-    const arrows = [...container.querySelectorAll<HTMLElement>(".fleet-flow *")].filter(
-      (element) => element.children.length === 0 && element.textContent === "→",
-    );
+    const arrows = [...container.querySelectorAll<HTMLElement>(".fleet-flow .fleet-arrow")];
     expect(arrows.length).toBeGreaterThan(0);
     for (const arrow of arrows) {
       expect(arrow.closest("[aria-hidden=true]")).not.toBeNull();
@@ -1770,7 +1753,7 @@ describe("Forks on the 16 Nov sweep", () => {
     const rest = ordered.filter((name) => !owned.has(name));
     await render(body, "#today/forks");
     expect(rowNames()).toEqual(busy);
-    expect(fold()?.textContent).toBe("▸ 1 release-only fork · oldest 8h on file");
+    expect(fold()?.textContent).toBe("1 release-only fork · oldest 8h on file");
     await click(fold());
     expect(rowNames()).toEqual([...busy, ...rest]);
     await click(fold());
@@ -1790,23 +1773,9 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(fold()?.textContent ?? "").not.toContain(quiet.service);
   });
 
-  it("takes station words from Service Home", async () => {
-    const body = whole();
-    await render(body, "#today/forks");
-    await click(fold());
-    for (const { service, home } of body.services ?? []) {
-      const row = fork(service);
-      for (const { id, word } of home?.stations ?? [])
-        expect(row?.querySelector(`[data-column="${id}"] .forks-reading`)?.textContent).toContain(
-          word,
-        );
-      expect(row?.querySelector(".sidebar-mark")).toBeNull();
-    }
-  });
-
   it("rounds the Release PR age to the nearest day", async () => {
     await render(loadFixture("snapshot-1106.json"), "#today/forks");
-    expect(fork("storage")?.querySelector('[data-column="release"]')?.textContent).toBe("2d›");
+    expect(fork("storage")?.querySelector('[data-column="release"]')?.textContent).toBe("1 · 2d ›");
   });
 
   it("discloses a fork's exact Yours members and Can wait facts, and opens its service from its name", async () => {
@@ -1828,7 +1797,7 @@ describe("Forks on the 16 Nov sweep", () => {
         ({ dataset }) => dataset.member,
       ),
     ).toEqual(members.map(({ member }) => member.id));
-    expect(detail?.textContent).toContain("Can wait");
+    expect(detail?.textContent).toContain("Backlog");
     const facts = [...(detail?.querySelectorAll(".forks-can-wait li") ?? [])];
     expect(
       facts.find(({ textContent }) => textContent?.startsWith("Release PRs"))?.textContent,
@@ -1978,14 +1947,14 @@ describe("Forks on the 16 Nov sweep", () => {
       owned: scope?.querySelectorAll(`[data-state="owned"][data-request="${url}"]`).length ?? 0,
     });
     const causeRow = () =>
-      container.querySelector(`tr.today-row--cause[data-row=${JSON.stringify(cause.id)}]`);
+      container.querySelector(`.yours-row[data-cause][data-row=${JSON.stringify(cause.id)}]`);
     const reading = () => ({
       members: memberIds(),
-      count: causeRow()?.querySelector(".today-row-age")?.textContent,
+      count: causeRow()?.querySelector(".yours-status")?.textContent,
     });
 
     const swap = await render(unswept);
-    await click(causeRow()?.querySelector(".today-row-what button"));
+    await click(causeRow()?.querySelector(".yours-what button"));
     expect(marks(container)).toEqual({ pending: 1, owned: 0 });
     const before = reading();
     await swap(swept);
@@ -2024,13 +1993,25 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(section("forks")?.querySelector("[data-dim]")).toBeNull();
   });
 
+  const FILE = [
+    "0 behind",
+    "0 open",
+    "0 open",
+    "✓ Passing",
+    "0 open",
+    "1 · 8h ›",
+    "0 open",
+    "0 open",
+  ];
+  const but = (changes: Record<number, string>) => FILE.map((text, at) => changes[at] ?? text);
   it.each([
-    { gap: "Main and the service mark", blank: "main", release: "8h" },
-    { gap: "a door with a known service count", blank: "dependabot", release: "8h" },
-    { gap: "the release age", blank: "release", release: "" },
-    { gap: "the age of a Release PR outside the door count", blank: "release", release: "" },
-    { gap: "the home", blank: "main", release: "" },
-  ])("keeps the fork visible with one mark when missing $gap", async ({ gap, blank, release }) => {
+    { gap: "Main and the service mark", cells: but({ 3: "?" }) },
+    { gap: "doors", cells: but({ 4: "1", 6: "?", 7: "1+" }) },
+    { gap: "the release age", cells: but({ 5: "1" }) },
+    { gap: "the age of a Release PR outside the door count", cells: but({ 5: "?" }) },
+    { gap: "the service mark alone", cells: FILE },
+    { gap: "the home", cells: FILE.map(() => "?") },
+  ])("keeps the fork visible and marks each cell missing $gap", async ({ gap, cells }) => {
     const body = whole();
     const fleet = body.briefing.today?.fleet;
     const service = body.services?.find((service) => service.service === "file");
@@ -2046,56 +2027,46 @@ describe("Forks on the 16 Nov sweep", () => {
       main.notRead.push("file");
       home.mark = { kind: "unread" };
       delete home.openPrTotal;
-    } else if (gap === "a door with a known service count") {
+    } else if (gap === "doors") {
       const pr = { number: 67, url: `${home.releasePr.url}/67` };
       Object.assign(other, { count: null, prs: [pr] });
       Object.assign(template, { count: 1, prs: [pr] });
       dependabot.count = null;
       home.mark = { kind: "count", count: 2, tone: "warning" };
-    } else if (blank === "release") {
-      delete home.releasePr.age;
-      if (gap !== "the release age") {
-        const door = home.doors.find(({ id }) => id === "release");
-        if (!door) throw new Error("Fixture needs the Release door");
-        Object.assign(door, { count: 0, prs: [] });
-      }
-    } else {
+    } else if (gap === "the service mark alone") {
+      home.mark = { kind: "unread" };
+    } else if (gap === "the home") {
       delete service.home;
+    } else {
+      delete home.releasePr.age;
+      const door = home.doors.find(({ id }) => id === "release");
+      if (!door) throw new Error("Fixture needs the Release door");
+      if (gap !== "the release age") Object.assign(door, { count: 0, prs: [] });
     }
     await render(body, "#today/forks");
     const row = fork("file");
-    const cell = (column: string) => row?.querySelector(`[data-column="${column}"]`)?.textContent;
+    const columns = [...(row?.querySelectorAll("[data-column]") ?? [])];
     expect(row?.closest('tbody[data-fork-group="unread"]')).not.toBeNull();
     expect(fold()).toBeNull();
-    expect(row?.textContent?.match(/⌀/g)).toHaveLength(1);
-    expect(
-      row?.querySelector('[title="Not read. Showing what the last read held."]'),
-    ).not.toBeNull();
-    expect(cell(blank)).toBe("");
-    expect(cell("release")).toBe(release && `${release}›`);
-    expect(row?.textContent).not.toMatch(/\b0\b/);
-    if (gap !== "the home") {
-      expect(cell("upstream")).toContain("Sync current");
-      expect(cell("sync")).toContain("None open");
-    }
-    if (blank === "main") expect(row?.textContent).not.toContain("Green");
-    expect(row?.textContent).not.toContain("release-only");
-    if (gap === "a door with a known service count") {
-      expect(cell("other")).toBe("1");
-      expect(cell("template")).toBe("PR #67");
-    }
+    expect(columns.map(({ textContent }) => textContent)).toEqual(cells);
+    expect(columns.map((cell) => cell.querySelector(".today-gap") !== null)).toEqual(
+      cells.map((text, at) => text !== FILE[at] && !(gap === "doors" && at === 4)),
+    );
+    expect(row?.querySelector("th .today-gap") !== null).toBe(gap === "the service mark alone");
     await click(row?.querySelector("button[aria-expanded]"));
     expect(row?.nextElementSibling?.textContent).toContain("Not read on file");
-    expect(row?.nextElementSibling?.textContent).not.toMatch(/Nothing waiting on you|⌀/);
+    expect(row?.nextElementSibling?.textContent).not.toMatch(/Nothing to do|⌀/);
   });
 
-  it("shows a dot at an empty door on a fully read fork", async () => {
+  it("says a fully read fork with no rows has nothing to do", async () => {
     await render(whole(), "#today/forks");
     await click(fold());
     const file = fork("file");
-    expect(file?.querySelector('[data-column="other"]')?.textContent).toBe("·");
+    expect([...(file?.querySelectorAll("[data-column]") ?? [])].map((c) => c.textContent)).toEqual(
+      FILE,
+    );
     await click(file?.querySelector("button[aria-expanded]"));
-    expect(file?.nextElementSibling?.textContent).toContain("Nothing waiting on you.");
+    expect(file?.nextElementSibling?.textContent).toContain("Nothing to do.");
   });
 
   /** A fork outside Yours as read as file: every station quiet, holding one release PR or none. */
@@ -2141,7 +2112,7 @@ describe("Forks on the 16 Nov sweep", () => {
         );
         if (figure) Object.assign(figure, { count: 0, forks: [] });
       },
-      fold: "1 fork with nothing waiting on you · no open PRs",
+      fold: "1 fork with nothing to do · no open PRs",
     },
     {
       case: "release-only forks, naming the oldest",
@@ -2166,7 +2137,7 @@ describe("Forks on the 16 Nov sweep", () => {
     {
       case: "a release-only fork beside an empty one",
       edit: (body) => addQuiet(body, "alpha"),
-      fold: "2 forks with nothing waiting on you · 1 release PR",
+      fold: "2 forks with nothing to do · 1 release PR",
     },
     {
       case: "a Dependabot PR",
@@ -2260,7 +2231,7 @@ describe("Forks on the 16 Nov sweep", () => {
       await render(body, "#today/forks");
       if (name === "Yours rows core left in the rest") {
         expect(fork("partition")?.closest("tbody")?.dataset.forkGroup).toBe("holding");
-        expect(fold()?.textContent).toBe("▸ 2 release-only forks · oldest 2d on alpha");
+        expect(fold()?.textContent).toBe("2 release-only forks · oldest 2d on alpha");
         return;
       }
       if (group) {
@@ -2270,7 +2241,7 @@ describe("Forks on the 16 Nov sweep", () => {
         return;
       }
       expect(fork("file")).toBeNull();
-      expect(fold()?.textContent).toBe(`▸ ${words}`);
+      expect(fold()?.textContent).toBe(words);
       await click(fold());
       expect(fork("file")?.closest("tbody")?.dataset.forkGroup).toBe("quiet");
     },
@@ -2304,44 +2275,29 @@ describe("Forks on the 16 Nov sweep", () => {
     if (total === undefined) throw new Error("Fixture needs a known PR total");
     for (const home of held ? homes.slice(1) : homes) delete home.openPrTotal;
     await render(body, "#today/forks");
-    expect(section("forks")?.querySelector(".today-section-count")?.textContent).toBe(
-      held ? `${total} open pull requests` : "⌀ not read",
+    expect(section("forks")?.querySelector(".forks-total")?.textContent).toBe(
+      `${held ? `${total}+` : "?"} open pull requests`,
     );
-  });
-
-  it("keeps the dot for a read empty door and blanks an unread empty door on an unread fork", async () => {
-    const body = whole();
-    const home = body.services?.find(({ service }) => service === "file")?.home;
-    const dependabot = home?.doors.find(({ id }) => id === "dependabot");
-    if (!home || !dependabot) throw new Error("Fixture needs file's home and Dependabot door");
-    home.mark = { kind: "unread" };
-    dependabot.count = null;
-    await render(body, "#today/forks");
-    expect(fold()).toBeNull();
-    const file = fork("file");
-    expect(file?.closest("[data-fork-group]")?.getAttribute("data-fork-group")).toBe("unread");
-    expect(file?.querySelector('[data-column="other"]')?.textContent).toBe("·");
-    expect(file?.querySelector('[data-column="dependabot"]')?.textContent).toBe("");
   });
 });
 
 describe("Can wait by cause", () => {
   const current = () => loadFixture("snapshot-1106.json");
   const causeRow = (id: string) =>
-    container.querySelector<HTMLElement>(`tr.today-row--cause[data-row=${JSON.stringify(id)}]`);
+    container.querySelector<HTMLElement>(`.yours-row[data-cause][data-row=${JSON.stringify(id)}]`);
 
   it("draws one row per cause, each opening into its forks one at a time", async () => {
     const snapshot = current();
     await render(snapshot);
     const rows = snapshot.briefing.today?.causes?.rows ?? [];
     expect(
-      [...container.querySelectorAll<HTMLElement>("tr.today-row--cause")].map(
+      [...container.querySelectorAll<HTMLElement>(".yours-row[data-cause]")].map(
         (tr) => tr.dataset.row,
       ),
     ).toEqual(rows.map(({ id }) => id));
     const release = rows.find(({ kind }) => kind === "release");
     if (!release) throw new Error("6 Nov has its Release cause");
-    await click(causeRow(release.id)?.querySelector(".today-row-what button"));
+    await click(causeRow(release.id)?.querySelector(".yours-what button"));
     expect(openSelection()).toEqual({ kind: "cause", id: release.id });
     const body = causeRow(release.id)?.nextElementSibling;
     const forks = [...(body?.querySelectorAll(".today-cause-forks > *") ?? [])];
@@ -2349,12 +2305,12 @@ describe("Can wait by cause", () => {
     expect(body?.querySelectorAll(".today-cause-outside [data-cause-entry]")).toHaveLength(1);
     await click(
       causeRow(rows.find(({ kind }) => kind === "other")?.id ?? "")?.querySelector(
-        ".today-row-what button",
+        ".yours-what button",
       ),
     );
-    expect(container.querySelectorAll("tr.today-row-body")).toHaveLength(1);
+    expect(container.querySelectorAll(".yours-body")).toHaveLength(1);
     await press("Escape");
-    expect(container.querySelectorAll("tr.today-row-body")).toHaveLength(0);
+    expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   });
 
   it.each([
@@ -2377,10 +2333,10 @@ describe("Can wait by cause", () => {
       release.count = prs;
       await render(snapshot);
       const row = causeRow("release");
-      expect(row?.querySelector(".today-row-fork")?.textContent).toBe(subject);
-      expect(row?.querySelector(".today-row-age")?.textContent).toContain(`${prs} PRs`);
+      expect(row?.querySelector(".yours-where")?.textContent).toBe(subject);
+      expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${prs}open`);
       expect(row?.dataset.forkCount).toBe("0");
-      await click(row?.querySelector(".today-row-what button"));
+      await click(row?.querySelector(".yours-what button"));
       const body = row?.nextElementSibling;
       expect(body?.textContent).not.toContain("Outside the forks");
       expect(
@@ -2393,7 +2349,7 @@ describe("Can wait by cause", () => {
 
   it("a fork pill opens its service page with the row holding its object, else the cause's place", async () => {
     await render(current());
-    await click(causeRow("release")?.querySelector(".today-row-what button"));
+    await click(causeRow("release")?.querySelector(".yours-what button"));
     const pill = (fork: string) =>
       container.querySelector<HTMLElement>(`.today-cause-fork[data-fork=${JSON.stringify(fork)}]`);
     await click(pill("search"));
@@ -2432,7 +2388,7 @@ describe("Can wait by cause", () => {
     try {
       await render(whole(), "#today/forks");
       await click(door("release"));
-      const head = causeRow("release")?.querySelector(".today-row-what button");
+      const head = causeRow("release")?.querySelector(".yours-what button");
       expect(head?.getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(head);
       expect(scrolled).toContain(causeRow("release"));
@@ -2464,13 +2420,23 @@ describe("Can wait by cause", () => {
     release.count -= fork.count;
     release.forkCount--;
     await render(body);
-    expect(container.querySelector("[data-unread=dependabot]")?.textContent).toMatch(
-      /^⌀ Dependabot PRs not read on indexer, search\./,
+    const dependabot = container.querySelector("[data-unread=dependabot]");
+    expect(dependabot && cells(dependabot)).toEqual([
+      "2 forks",
+      "Dependabot PRs",
+      "?open",
+      "Forks ›",
+      "",
+    ]);
+    expect(dependabot?.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
+      /^Not read: Dependabot PRs on indexer, search\./,
     );
-    expect(causeRow("release")?.querySelector(".today-row-gaps")?.getAttribute("title")).toBe(
-      "legal",
+    expect(causeRow("release")?.querySelector(".yours-where")?.textContent).toBe("11+ forks");
+    expect(causeRow("release")?.querySelector(".yours-n1")?.textContent).toBe("11+open");
+    expect(causeRow("release")?.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
+      /^Not read: Release PRs on legal\./,
     );
-    await click(causeRow("release")?.querySelector(".today-row-what button"));
+    await click(causeRow("release")?.querySelector(".yours-what button"));
     expect(container.querySelector(".today-cause-unread [data-fork=legal]")).not.toBeNull();
     expect(container.querySelector(".today-cause-forks [data-fork=legal]")).toBeNull();
   });
@@ -2485,7 +2451,7 @@ describe("Can wait by cause", () => {
     if (!release) throw new Error("6 Nov has its Release cause");
     release.remainder = { blocked, waiting };
     await render(snapshot);
-    await click(causeRow("release")?.querySelector(".today-row-what button"));
+    await click(causeRow("release")?.querySelector(".yours-what button"));
     const body = causeRow("release")?.nextElementSibling;
     expect(body?.querySelector("[data-remainder=blocked]")?.textContent).toBe(
       blocked ? `${blocked} more in Blocked` : undefined,

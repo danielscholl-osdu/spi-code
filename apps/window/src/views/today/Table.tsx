@@ -35,10 +35,10 @@ import { plainTitle } from "../../text.js";
 import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { clockTime, timedText } from "../../time.js";
-import { CanWait } from "./CanWait.js";
+import { CanWait, holdsCauses } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
 import { FIGURE_ICONS, filterLines, forksWord } from "./fleet.js";
-import { type LowerSection, lowerSections } from "./Lower.js";
+import { ActivityWindow, activityRows, automationRows } from "./Lower.js";
 import {
   Ago,
   ageInOneUnit,
@@ -420,16 +420,7 @@ function Pending({ snapshot, head }: { snapshot: ViewSnapshot | null | undefined
   );
 }
 
-function Lower({ section, head }: { section: LowerSection | undefined; head: boolean }) {
-  if (!section) return null;
-  return (
-    <Section id={section.id} label={section.label} head={head} layout="legacy">
-      <tbody>{section.rows}</tbody>
-    </Section>
-  );
-}
-
-/** The Can wait causes Yours draws: none under a station filter, nor beside a briefing with no lines. */
+/** The Backlog causes Yours draws: none under a station filter, nor beside a briefing with no lines. */
 export function drawnCauses(
   briefing: Pick<Briefing, "lines" | "today">,
   station?: TodayFilter,
@@ -491,8 +482,8 @@ export function TodayTable({
   const causes = drawnCauses(briefing, station);
   const services = new Set(snapshot.stations.map(({ service }) => service));
   const history = briefing.today?.history;
-  const lower = station ? [] : lowerSections(briefing.today);
-  const lowerOf = (id: LowerSection["id"]) => lower.find((section) => section.id === id);
+  const automation = station ? { rows: [], live: false } : automationRows(snapshot, services);
+  const ran = station ? [] : activityRows(snapshot);
   const items: FocusItem[] = [...briefing.focus, ...briefing.rest];
   const originOf = (row: Row) => {
     if (!row.member && row.line.rollout) return items.find(({ id }) => id === "rollout")?.origin;
@@ -559,9 +550,9 @@ export function TodayTable({
   const drawn = [
     ...SECTIONS.map(({ id }) => ({ id, held: shown.some(({ section }) => section === id) })),
     { id: "pending", held: !station && pending.length > 0 },
-    { id: "moving", held: lower.some(({ id }) => id === "moving") },
-    { id: "can-wait", held: !!causes },
-    { id: "history", held: lower.some(({ id }) => id === "history") },
+    { id: "moving", held: automation.rows.length > 0 },
+    { id: "can-wait", held: !!causes && holdsCauses(causes) },
+    { id: "history", held: ran.length > 0 },
   ];
   const first = drawn.find(({ held }) => held)?.id;
   return (
@@ -606,9 +597,29 @@ export function TodayTable({
         );
       })}
       {!station && <Pending snapshot={snapshot} head={first === "pending"} />}
-      <Lower section={lowerOf("moving")} head={first === "moving"} />
-      {causes && <CanWait causes={causes} snapshot={snapshot} services={services} />}
-      <Lower section={lowerOf("history")} head={first === "history"} />
+      {automation.rows.length > 0 && (
+        <Section id="moving" label="Automation" head={first === "moving"} live={automation.live}>
+          {automation.rows}
+        </Section>
+      )}
+      {causes && (
+        <CanWait
+          causes={causes}
+          snapshot={snapshot}
+          services={services}
+          head={first === "can-wait"}
+        />
+      )}
+      {history && ran.length > 0 && (
+        <Section
+          id="history"
+          label="Activity"
+          aside={<ActivityWindow history={history} readAt={snapshot.sweptAt} />}
+          head={first === "history"}
+        >
+          {ran}
+        </Section>
+      )}
     </div>
   );
 }

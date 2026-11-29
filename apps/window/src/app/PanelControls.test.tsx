@@ -77,7 +77,7 @@ it("dots the hidden sidebar's toggle for Today's count, then for the worst mark 
   }
   await show(calm);
   expect(dot()).toBe("warning");
-  Object.assign(template, { count: 0, forks: [] });
+  Object.assign(template, { count: 0, forks: [], owed: { dispatch: 0, review: 0 } });
   await show({ ...calm, cursor: calm.cursor + 1 });
   expect(dot()).toBeUndefined();
   const source = calm.areas[0];
@@ -88,10 +88,10 @@ it("dots the hidden sidebar's toggle for Today's count, then for the worst mark 
   source.envelope.state = "failed";
   await show(structuredClone(calm));
   expect(dot()).toBe("error");
-  Object.assign(template, { count: 1, forks: ["legal"] });
+  Object.assign(template, { count: 1, forks: ["legal"], owed: { dispatch: 0, review: 1 } });
   await show(structuredClone(calm));
   expect(dot()).toBe("error");
-  Object.assign(template, { count: 0, forks: [] });
+  Object.assign(template, { count: 0, forks: [], owed: { dispatch: 0, review: 0 } });
   source.envelope.state = "stale";
   const interrupted = structuredClone(calm);
   interrupted.briefing.focus = nov6.briefing.focus;

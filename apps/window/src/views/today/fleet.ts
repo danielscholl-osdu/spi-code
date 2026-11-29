@@ -15,8 +15,11 @@ import {
   routeHash,
   type TodayFilter,
 } from "../../app/navigation.js";
+import { and, fleetFlowGaps, forksWord, gapNames } from "../../components/evidence/today-gaps.js";
 import type { IconName } from "../../components/icons/Icon.js";
 import type { Tone } from "./marks.js";
+
+export { forksWord };
 
 type StationFigure = TodayFleet["stations"][number];
 type DoorFigure = TodayFleet["doors"][number];
@@ -57,12 +60,6 @@ export const FIGURE_ICONS: Readonly<Record<FigureId, IconName>> = {
   environment: "server",
 };
 
-export const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`;
-export const forksWord = (count: number) => plural(count, "fork");
-export const and = (words: readonly string[]) =>
-  words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
-
 export const cascadeWaits = (figure: StationFigure) => [
   ...figure.waitingOnPerson,
   ...figure.waitingOnClock,
@@ -94,23 +91,7 @@ const COUNTED: Readonly<Record<StationFigure["id"], string>> = {
   main: "Passing",
 };
 
-const SOURCE_OF: Readonly<Record<StationFigure["id"] | DoorFigure["id"], string>> = {
-  upstream: "upstream sync",
-  sync: "sync PRs",
-  integration: "integration PRs",
-  main: "main",
-  template: "template PRs",
-  release: "release PRs",
-  dependabot: "Dependabot PRs",
-  other: "other PRs",
-};
-
-export function gapNames(id: StationFigure["id"] | DoorFigure["id"], forks: readonly string[]) {
-  const source = SOURCE_OF[id];
-  return forks.length > 4 ? `${source} on ${forksWord(forks.length)}` : `${and(forks)}'s ${source}`;
-}
-
-function gapSelection(
+export function gapSelection(
   fleet: TodayFleet,
   id: FigureId,
   forks: readonly string[],
@@ -123,7 +104,7 @@ function gapSelection(
   return gap ? { kind: "gap", id: gap.id } : null;
 }
 
-function gapOf(
+export function gapOf(
   fleet: TodayFleet,
   id: FigureId,
   forks: readonly string[],
@@ -159,43 +140,6 @@ export type FleetCells = {
   main: FlowCell;
   environment: FlowCell;
 };
-
-export type FleetFlowGap = { id?: string; text: string };
-
-export function fleetFlowGaps(fleet: TodayFleet): FleetFlowGap[] {
-  const flow: FleetFlowGap[] =
-    fleet.gaps ??
-    fleet.notRead?.map((text) => ({ text })) ??
-    [...fleet.stations, ...fleet.doors].flatMap(({ id, notRead }) =>
-      notRead.length
-        ? [
-            {
-              text: gapNames(id, notRead),
-            },
-          ]
-        : [],
-    );
-  const upstream = fleet.stations.find(({ id }) => id === "upstream");
-  const template = fleet.doors.find(({ id }) => id === "template");
-  const gaps: FleetFlowGap[] = [
-    ...(upstream && upstream.behind === undefined && upstream.notRead.length === 0
-      ? [{ id: "upstream:behind", text: "how far each fork is behind" }]
-      : []),
-    ...(template?.coverage?.read === false && template.notRead.length === 0
-      ? [{ id: "template:coverage", text: "Template coverage not read" }]
-      : []),
-    ...(fleet.environment.state === "unread"
-      ? [{ id: "environment:readiness", text: "Readiness not read" }]
-      : fleet.environment.state === "ready" &&
-          (fleet.environment.lanes === undefined || fleet.environment.notRead === undefined)
-        ? [{ id: "environment:use", text: "the environment's use" }]
-        : []),
-  ];
-  return [...flow, ...gaps].filter(
-    (gap, at, all) =>
-      all.findIndex((other) => (other.id ?? other.text) === (gap.id ?? gap.text)) === at,
-  );
-}
 
 function flowGap(fleet: TodayFleet, id: string, text: string): FlowCell["gap"] {
   return {
@@ -478,7 +422,7 @@ function doorLink(figure: DoorFigure, on: Open): Link | undefined {
     return {
       open: () => on.cause(target.row),
       href: routeHash({ kind: "today" }),
-      says: `Shows the ${DOOR_LABELS[figure.id]} row in Can wait`,
+      says: `Shows the ${DOOR_LABELS[figure.id]} row in Backlog`,
     };
   return toPlace({ kind: "engineering-system" }, on, "Template");
 }
@@ -592,6 +536,14 @@ export function fleetCells(
         },
     environment: environmentCell(fleet, on),
   };
+}
+
+const INERT: Open = { filter() {}, go() {}, cause() {} };
+
+/** The flow's cells as read, with nothing to press. */
+export function flowCells(snapshot: Pick<ViewSnapshot, "briefing">): FleetCells | undefined {
+  const fleet = snapshot.briefing.today?.fleet;
+  return fleet && fleetCells(fleet, snapshot, undefined, INERT);
 }
 
 const isMainLine = (line: Pick<TodayLine, "headline" | "members">) =>

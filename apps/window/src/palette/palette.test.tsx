@@ -154,7 +154,7 @@ it("ignores Ctrl+K with the legacy IME keyCode 229", async () => {
 
 it("lists Go to, Services and Today's rows from the routes and the snapshot, without lenses or Actions", async () => {
   await act(async () => findField()?.click());
-  expect(labels()).toEqual(["Go to", "Services", "Blocked", "To do", "Can wait"]);
+  expect(labels()).toEqual(["Go to", "Services", "Blocked", "To do", "Backlog"]);
   expect(palette()?.textContent).not.toMatch(/Actions/);
   expect(rows("go-to")).toEqual([
     "Todaypage",
@@ -175,10 +175,10 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
     "osdu-spi-stack · 1 outside PR waits for workflow approval",
   ]);
   expect(rows("can-wait")).toEqual([
-    "osdu-spi · Release PRs",
-    "entitlements · Test External Contribution flow",
-    "osdu-spi-stack · Feat: onboard Seismic Store V3",
-    "osdu-spi-stack · Feat: add RAFS service",
+    "osdu-spi · Release PR",
+    "entitlements · Other PR · Test External Contribution flow",
+    "osdu-spi-stack · Other PR · Feat: onboard Seismic Store V3",
+    "osdu-spi-stack · Other PR · Feat: add RAFS service",
     "5 forks · High alerts",
   ]);
 });
@@ -192,13 +192,15 @@ it.each(WATCH_SNAPSHOTS)(
     const drawn = (selector: string) =>
       [...container.querySelectorAll(selector)].map(
         (row) =>
-          `${row.querySelector(".today-fork-name")?.textContent} · ${row.querySelector(".yours-what button, .today-row-what button")?.textContent}`,
+          `${row.querySelector(".yours-where")?.textContent} · ${row.querySelector(".yours-what button")?.textContent}`,
       );
     const lines = (section: string) =>
-      drawn(
-        `[data-section=${section}] :is(.yours-line > .yours-row:not(.yours-row--sub), tbody[data-line] > tr.today-row:not(.today-row--sub))`,
-      );
-    const causes = drawn("tr.today-row--cause");
+      drawn(`[data-section=${section}] .yours-line > .yours-row:not(.yours-row--sub)`);
+    const causes = [...container.querySelectorAll(".yours-row[data-cause]")].map((row) =>
+      [".yours-where", ".yours-what button", ".yours-what small"]
+        .flatMap((part) => row.querySelector(part)?.textContent ?? [])
+        .join(" · "),
+    );
     await shortcut({ ctrlKey: true });
     const blocked = rows("blocked");
     const waiting = rows("waiting");
@@ -232,7 +234,7 @@ it.each([
     expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(causes ? 5 : 0);
     await act(async () => watchStore.setState({ snapshot: { cursor: older.cursor, body: older } }));
     await act(async () => navigate({ kind: "today" }));
-    expect(container.querySelectorAll("tr.today-row--cause")).toHaveLength(0);
+    expect(container.querySelectorAll(".yours-row[data-cause]")).toHaveLength(0);
     await shortcut({ ctrlKey: true });
     expect(palettes()).toHaveLength(1);
     expect(labels()).toEqual(["Go to", "Services"]);
@@ -261,7 +263,6 @@ it("marks every recorded service from its home alone, with no attention word", a
     { mark: "Nothing waiting on you", word: null, name: "schema, Nothing waiting on you, pinned" },
     { mark: "Nothing waiting on you", word: null, name: "file, Nothing waiting on you, pinned" },
   ]);
-  expect(palette()?.querySelector('[data-group="services"] .sidebar-pip')).toBeNull();
 });
 
 it("draws each service's mark as the sidebar does, from its home", async () => {
@@ -293,7 +294,7 @@ it("moves with the arrows, opens with Enter, and filters as the operator types",
   expect(highlighted()).toBe("Upstreampage");
 
   await type("legal");
-  expect(labels()).toEqual(["Services", "On legal", "To do", "Can wait", "Ask"]);
+  expect(labels()).toEqual(["Services", "On legal", "To do", "Backlog", "Ask"]);
   expect(rows("services")).toEqual(["1legal"]);
   expect(rows("waiting")).toEqual(["legal · Sync PR", "2 forks · Provider changes"]);
   expect(highlighted()).toBe("1legal");
@@ -550,11 +551,11 @@ it("opens a Can wait row in place on Today", async () => {
   await act(async () => navigate({ kind: "today", tab: "forks" }));
   await shortcut({ ctrlKey: true });
   await type("RAFS");
-  expect(rows("can-wait")).toEqual(["osdu-spi-stack · Feat: add RAFS service"]);
+  expect(rows("can-wait")).toEqual(["osdu-spi-stack · Other PR · Feat: add RAFS service"]);
   await key("Enter");
   expect(palettes()).toHaveLength(0);
   expect(window.location.hash).toBe("#today");
-  const open = [...container.querySelectorAll<HTMLElement>("tr.today-row[data-open]")];
+  const open = [...container.querySelectorAll<HTMLElement>(".yours-row[data-open]")];
   expect(open).toHaveLength(1);
   expect(open[0]?.dataset.row).toBe("other:feat%3A%20add%20rafs%20service");
 });
@@ -590,7 +591,7 @@ it("lands on Today with nothing open when activating a stale Can wait result", a
   await act(async () => option?.click());
   expect(window.location.hash).toBe("#today");
   expect(openSelection()).toBeNull();
-  expect(container.querySelector("tr.today-row[data-open]")).toBeNull();
+  expect(container.querySelector(".yours-row[data-open]")).toBeNull();
 });
 
 it("closes on Escape and returns focus to the control that opened it", async () => {
@@ -625,7 +626,7 @@ it("ranks the best match class first and keeps group order on ties", () => {
     filterPaletteGroups(groups, "flow").flatMap(({ items }) => items.map((i) => i.label)),
   ).toEqual([
     "PR #49 · Test External Contribution flow",
-    "entitlements · Test External Contribution flow",
+    "entitlements · Other PR · Test External Contribution flow",
     "osdu-spi-stack · 1 outside PR waits for workflow approval",
   ]);
   expect(filterPaletteGroups(groups, "nothing like this")).toEqual([]);

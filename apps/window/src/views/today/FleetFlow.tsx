@@ -70,7 +70,7 @@ function Cell({ cell, as }: { cell: FlowCell; as: "station" | "door" }) {
 
 const Track = () => (
   <span className="fleet-track" aria-hidden="true">
-    <span className="fleet-arrow">→</span>
+    <span className="fleet-arrow" />
   </span>
 );
 
@@ -102,7 +102,9 @@ export function FleetFlow({ cells }: { cells: FleetCells }) {
         <div className="fleet-dest">
           <span className="fleet-join" aria-hidden="true">
             <span className="fleet-turn">
-              <span className="fleet-down">↓</span>
+              <span className="fleet-down">
+                <span className="fleet-arrow" />
+              </span>
             </span>
           </span>
           <span className="fleet-slot">

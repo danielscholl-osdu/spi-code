@@ -88,7 +88,11 @@ function useHiddenSidebarDot() {
   const progress = useStore(watchStore, (state) => state.progress);
   const tone = sweepSegment(body, progress, undefined, Date.now()).tone;
   const sweep = tone === "bad" ? "error" : tone === "warn" ? "warning" : undefined;
-  const marks = body ? Object.values(statusRows(body, Date.now())).map(({ mark }) => mark) : [];
+  const marks = body
+    ? Object.values(statusRows(body, Date.now())).map(({ mark }) =>
+        mark?.kind === "alert" ? undefined : mark,
+      )
+    : [];
   return statusDot(body ? countInterrupts(body.briefing) : 0, [...marks, sweep && { tone: sweep }]);
 }
 

@@ -243,12 +243,9 @@ it.each([
   ["emoji", '<span class="template-line-text">🐛 Fix the issue</span>'],
   ["emoji", '<dd data-field="cause">📊 Code Coverage failed</dd>'],
   ["emoji", '<p class="place-item-sub">🚨 Check the build</p>'],
-  [
-    "emoji",
-    '<table><tr><td class="today-row-what"><button>📊 Code Coverage failed</button></td></tr></table>',
-  ],
-  ["emoji", '<table><tr><td class="today-row-fork"><button>🔧 storage</button></td></tr></table>'],
-  ["emoji", '<h2 class="today-section-head">🚨 Blocked</h2>'],
+  ["emoji", '<span class="yours-what"><button>📊 Code Coverage failed</button></span>'],
+  ["emoji", '<span class="yours-where"><button>🔧 storage</button></span>'],
+  ["emoji", '<div class="yours-head"><h2>🚨 Blocked</h2></div>'],
   [
     "headline",
     '<button data-pointer="/briefing/lines/0/headline">One two three four five six seven eight nine ten eleven twelve thirteen</button>',

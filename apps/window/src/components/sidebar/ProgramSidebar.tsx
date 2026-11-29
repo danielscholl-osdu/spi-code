@@ -22,7 +22,6 @@
 // SOFTWARE.
 
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { todayCounts } from "@spi-code/contracts";
 import {
   Fragment,
   type KeyboardEvent,
@@ -72,6 +71,7 @@ import {
   statusDot,
   statusRows,
   syncDeadline,
+  todayRow,
 } from "./status-marks.js";
 import { OtherThreads, SettledFooter, ThreadRow, useSidebarThreads } from "./ThreadRows.js";
 import {
@@ -122,17 +122,26 @@ type Row = {
 };
 
 const MARK_ICONS: Readonly<Record<Exclude<StatusMark["kind"], "count">, IconName>> = {
+  alert: "alert",
   check: "check",
   wrench: "wrench",
   refresh: "refresh",
   clock: "clock",
 };
 
-function Mark({ mark }: { mark: StatusMark }) {
+function Mark({ row: { mark, sentence } }: { row: StatusRow }) {
+  if (!mark) return null;
   return (
-    <span className="sidebar-mark" data-mark={mark.kind} data-tone={mark.tone} aria-hidden>
+    <span
+      className="sidebar-mark"
+      data-mark={mark.kind}
+      data-tone={mark.tone}
+      role="img"
+      aria-label={sentence}
+      title={sentence}
+    >
       {mark.kind === "count" ? (
-        mark.count
+        `${mark.count}${mark.atLeast ? "+" : ""}`
       ) : (
         <Icon name={MARK_ICONS[mark.kind]} size={15} stroke={2} />
       )}
@@ -169,7 +178,7 @@ function RowContent({ row }: { row: Row }) {
       <Icon name={row.icon} className="sidebar-icon" />
       <span className="sidebar-row-label">{row.label}</span>
       <ServiceMark mark={row.mark} />
-      {row.status?.mark && <Mark mark={row.status.mark} />}
+      {row.status && <Mark row={row.status} />}
     </>
   );
 }
@@ -182,7 +191,7 @@ function rowButtonProps(row: Row, ariaCurrent: "page" | "true" | undefined) {
     "data-status": row.status?.status,
     "data-classification": row.status?.classification,
     title: row.status?.sentence,
-    "aria-description": row.status?.sentence,
+    "aria-description": row.status?.mark ? undefined : row.status?.sentence,
     "aria-current": ariaCurrent,
     onClick: row.open,
   };
@@ -346,11 +355,11 @@ export function ProgramSidebar({
 }) {
   const body = useStore(store, (state) => state.snapshot?.body);
   const dot = readinessDot(useStore(store, (state) => state.setup));
-  const { tree, briefing } = body ?? {};
+  const tree = body?.tree;
   const strip = body ? selectStrip(body) : undefined;
   const now = useNow(30_000, syncDeadline(strip?.nextSync, Date.now()));
   const status = statusRows(body, now);
-  const todayCount = briefing ? todayCounts(briefing).total : 0;
+  const today = todayRow(body);
   const { isMobile, setOpenMobile, visible } = useSidebar();
   const { collapsed, toggle } = useGroupCollapse();
   const presentation = useRef({ visible, expanded: !collapsed("pinned") });
@@ -476,16 +485,15 @@ export function ProgramSidebar({
                 ref={fixed.length === 0 ? fixedEnd : undefined}
                 isActive={active === "today"}
                 data-sidebar-row="today"
+                data-status={today.status}
+                data-classification={today.classification}
+                title={today.sentence}
                 aria-current={active === "today" ? "page" : undefined}
                 onClick={() => go(lastTodayRoute())()}
               >
                 <Icon name="sun" className="sidebar-icon" />
                 <span className="sidebar-row-label">Today</span>
-                {todayCount > 0 && (
-                  <span className="sidebar-pip" title={`${todayCount} yours on Today`}>
-                    {todayCount}
-                  </span>
-                )}
+                <Mark row={today} />
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}

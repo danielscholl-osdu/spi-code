@@ -1,54 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { SweepProgress, TodayGap, ViewSnapshot } from "@spi-code/contracts";
-import { AREA_NAMES } from "../../components/evidence/words.js";
+import type { SweepProgress, ViewSnapshot } from "@spi-code/contracts";
+import { type TodayGapMark, todayGaps } from "../../components/evidence/today-gaps.js";
 import { settled } from "../../components/sweep/words.js";
-import { fleetFlowGaps } from "./fleet.js";
-
-/** Areas whose read failed or was cut this sweep, in the snapshot's area order. */
-export function caveatAreas(snapshot: Pick<ViewSnapshot, "areas">) {
-  return snapshot.areas.filter(
-    ({ envelope }) =>
-      envelope.state === "failed" || envelope.state === "incomplete" || envelope.state === "unread",
-  );
-}
-
-export type TodayGapMark = TodayGap | { id?: string; text: string };
-type GapSnapshot = Pick<ViewSnapshot, "areas"> & {
-  briefing: Pick<ViewSnapshot["briefing"], "today">;
-};
-
-function namedGaps(snapshot: GapSnapshot): TodayGapMark[] {
-  const fleet = snapshot.briefing.today?.fleet;
-  if (!fleet) return [{ text: "the fleet's flow" }];
-  return fleetFlowGaps(fleet);
-}
-
-/** Everything Today did not read, in the flow's order and then the remaining areas. */
-export function todayGaps(snapshot: GapSnapshot): TodayGapMark[] {
-  const flow = namedGaps(snapshot);
-  const parts = new Set(flow.flatMap((gap) => ("parts" in gap ? gap.parts : [])));
-  const sourceOf = { github: "pulls", runs: "runs", upstream: "upstream" } as const;
-  const areas = caveatAreas(snapshot).flatMap(({ area, envelope }) => {
-    const source = sourceOf[area as keyof typeof sourceOf];
-    if (source && parts.has(source)) return [];
-    const word =
-      envelope.state === "failed"
-        ? "read failed"
-        : envelope.state === "incomplete"
-          ? "read only in part"
-          : "not read";
-    return [{ id: `area:${area}`, text: `${AREA_NAMES[area]} ${word}` }];
-  });
-  const seen = new Set<string>();
-  return [...flow, ...areas].filter(({ id, text }) => {
-    const key = id ?? text;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 
 /** What Today's header and its empty line know of the read: one of four states, or two at once. */
 export type TodayRead = {

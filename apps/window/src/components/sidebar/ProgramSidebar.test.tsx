@@ -115,7 +115,7 @@ it("leads with Find or ask, then a headerless fixed block, then Pinned seeded wi
   const nav = container.querySelector('nav[aria-label="Sidebar"]');
   expect(nav?.querySelector("button")?.textContent).toContain("Find or ask");
   expect(rows("Program")).toEqual(FIXED_LABELS);
-  expect(row("today")?.querySelector(".sidebar-pip")?.textContent).toBe("4");
+  expect(row("today")?.querySelector(".sidebar-mark")?.textContent).toBe("4+");
   expect(rows("Pinned")).toEqual(SEED_LABELS);
   expect(container.querySelector('ul[aria-label="Places"]')).toBeNull();
   expect(
@@ -145,19 +145,19 @@ it("draws the fixed block with no grip, menu or pin control, and no row with an 
 });
 it("counts core line members independently of focus, rest, tier and acknowledgement", async () => {
   const { store } = await render(undefined, undefined, currentBody);
-  const pip = () => row("today")?.querySelector(".sidebar-pip");
-  expect(pip()?.textContent).toBe("27");
-  expect(pip()?.getAttribute("title")).toBe("27 yours on Today");
+  const pip = () => row("today")?.querySelector(".sidebar-mark");
+  expect(pip()?.textContent).toBe("27+");
+  expect(pip()?.getAttribute("aria-label")).toBe("1 blocked, 26+ to do.");
   const body = structuredClone(currentBody);
   body.briefing.focus = [];
   body.briefing.rest = [];
   await act(async () => store.setState({ snapshot: { cursor: body.cursor, body } }));
-  expect(pip()?.textContent).toBe("27");
+  expect(pip()?.textContent).toBe("27+");
   for (const lines of [[], undefined]) {
     const next = structuredClone(body);
     next.briefing.lines = lines;
     await act(async () => store.setState({ snapshot: { cursor: next.cursor, body: next } }));
-    expect(pip()).toBeNull();
+    expect(pip()?.getAttribute("data-mark")).toBe("alert");
   }
 });
 
@@ -191,7 +191,9 @@ it("marks each pinned service as its home's mark reads, and never a place", asyn
   expect(serviceMarks().map(([, label]) => label)).toEqual(
     expect.arrayContaining(["3 blocked or waiting on you", "1 waiting on you", "2 waiting on you"]),
   );
-  expect(row("environment")?.querySelector('.sidebar-mark[role="img"]')).toBeNull();
+  expect(row("environment")?.querySelector(".sidebar-mark")?.getAttribute("data-mark")).toBe(
+    "check",
+  );
 });
 
 it("unpins Upstream from its menu and pins it again at the end, across a reload", async () => {
@@ -382,13 +384,14 @@ it("draws each status mark on its own row, the fixed block's and a Pinned place'
     storePins(["place:releases", "entitlements", "place:security", "place:upstream"]);
     await render(undefined, undefined, currentBody);
     expect(marks()).toEqual([
+      ["today", "count", "error", "27+"],
       ["environment", "check", "success", ""],
       ["engineering-system", "count", "warning", "13"],
       ["service/entitlements", "count", "error", "3"],
-      ["upstream", "count", "warning", "3"],
+      ["upstream", "count", "warning", "3+"],
     ]);
     await act(async () => movePin("place:upstream", "place:releases"));
-    expect(marks()[2]).toEqual(["upstream", "count", "warning", "3"]);
+    expect(marks()[3]).toEqual(["upstream", "count", "warning", "3+"]);
     expect(rows("Pinned")[0]).toBe("Upstream");
   }));
 it("draws an unpinned status pin's mark nowhere", () =>
@@ -397,6 +400,7 @@ it("draws an unpinned status pin's mark nowhere", () =>
     for (const id of ["place:environment", "place:upstream", "place:engineering-system"])
       await act(async () => unpin(id));
     expect(marks()).toEqual([
+      ["today", "count", "error", "27+"],
       ["environment", "check", "success", ""],
       ["engineering-system", "count", "warning", "13"],
     ]);
@@ -407,12 +411,18 @@ it("puts each status field's sentence in its row's hover and description, a fine
     await render(undefined, undefined, currentBody);
     const sentence = (key: string) => {
       const element = row(key);
-      expect(element?.getAttribute("title")).toBe(element?.getAttribute("aria-description"));
-      return element?.getAttribute("aria-description");
+      const named =
+        element?.querySelector(".sidebar-mark")?.getAttribute("aria-label") ??
+        element?.getAttribute("aria-description") ??
+        null;
+      expect(element?.getAttribute("title")).toBe(named);
+      return named;
     };
     expect(sentence("environment")).toBe("Environment: Ready. v0.35.3 is ready.");
-    expect(sentence("engineering-system")).toMatch(/^13 template sync PRs to review: /);
-    expect(sentence("upstream")).toBe("3 rows on Upstream.");
+    expect(sentence("engineering-system")).toMatch(
+      /^Template: 13 to review\. Open: partition, entitlements, /,
+    );
+    expect(sentence("upstream")).toBe("3+ rows on Upstream.");
     expect(sentence("releases")).toBeNull();
   }));
 
@@ -423,14 +433,14 @@ it("keeps Today's count once the Interrupt is acknowledged", () =>
     if (!interrupt) throw new Error("Recorded Interrupt missing");
     unacknowledged.seen = { cursor: null, since: [interrupt.id] };
     const { store } = await render(undefined, undefined, unacknowledged);
-    const pip = () => row("today")?.querySelector(".sidebar-pip")?.textContent;
-    expect(pip()).toBe("27");
+    const pip = () => row("today")?.querySelector(".sidebar-mark")?.textContent;
+    expect(pip()).toBe("27+");
     const acknowledged = ViewSnapshotSchema.parse(JSON.parse(acknowledgedText));
     expect(acknowledged.seen).toMatchObject({ cursor: currentBody.cursor, since: [] });
     await act(async () =>
       store.setState({ snapshot: { cursor: acknowledged.cursor, body: acknowledged } }),
     );
-    expect(pip()).toBe("27");
+    expect(pip()).toBe("27+");
   }));
 
 it("dots a collapsed Pinned header by its services' marks: error for Blocked, warning for Waiting, none for a check or not read", async () => {

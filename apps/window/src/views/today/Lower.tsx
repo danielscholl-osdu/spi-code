@@ -1,15 +1,27 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { TodayHistory, TodaySummary } from "@spi-code/contracts";
-import type { MouseEvent, ReactNode } from "react";
-import { type Destination, FORKS, navigate, openEvidence } from "../../app/navigation.js";
+import type { TodayHistory, TodaySummary, ViewSnapshot } from "@spi-code/contracts";
+import type { ReactNode } from "react";
+import { type Destination, FORKS, navigate } from "../../app/navigation.js";
+import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
-import { When } from "../../time.js";
-import { ageInOneUnit } from "./parts.js";
+import { clockTime } from "../../time.js";
+import { flowCells, forksWord } from "./fleet.js";
+import {
+  Ago,
+  ForkName,
+  lengthOf,
+  PlaceLink,
+  Relative,
+  Row,
+  Status,
+  type StatusPair,
+} from "./parts.js";
 
-type Count = TodayHistory["rows"][number]["counts"][number];
 type Moving = TodaySummary["moving"][number];
+type Today = Pick<ViewSnapshot, "briefing">;
+type Services = ReadonlySet<string>;
 
 export type LowerPlace = { label: string; destination: Destination };
 
@@ -24,177 +36,290 @@ export const LOWER_PLACES = {
 
 type PlaceId = keyof typeof LOWER_PLACES;
 
-export type LowerSection = {
-  id: "moving" | "history";
-  label: ReactNode;
-  rows: ReactNode[];
+const Place = ({ id }: { id: PlaceId }) => (
+  <PlaceLink label={LOWER_PLACES[id].label} onOpen={() => navigate(LOWER_PLACES[id].destination)} />
+);
+
+/** "7", "7+" when some sources were not read, "?" when none was found and not all were read. */
+export const figure = (n: number, partial: boolean): number | string =>
+  partial ? (n ? `${n}+` : "?") : n;
+
+/** "12 forks", "12+ forks" where the row may hold more. */
+export const forksFigure = (n: number, partial: boolean) =>
+  partial && n ? `${n}+ forks` : forksWord(n);
+
+export type Job = {
+  key: string;
+  what: string;
+  where: string;
+  n: number;
+  place: PlaceId;
+  detail?: string | undefined;
+  link?: Moving["link"] | undefined;
+  age?: string | undefined;
+  notRead: readonly string[];
 };
 
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`;
+const ICONS: Readonly<Record<string, IconName>> = {
+  "Upstream sync": "upstream",
+  "Sync PR": "syncPr",
+  "Integration PR": "merge",
+  "Template sync": "layers",
+  "Environment lane": "server",
+  Main: "branch",
+};
 
-function joined(parts: readonly ReactNode[]): ReactNode[] {
-  return parts.flatMap((part, at) => (at === 0 ? [part] : [" · ", part]));
+const STATION_JOBS = {
+  upstream: { what: "Upstream sync", place: "upstream" },
+  sync: { what: "Sync PR", place: "line" },
+  integration: { what: "Integration PR", place: "line" },
+  main: { what: "Main", place: "line" },
+} as const;
+
+/** Every job the flow shows running, each once, whichever part of core's read names it. */
+export function runningJobs({ briefing: { today, environment } }: Today): Job[] {
+  const moving = (today?.moving ?? []).filter(({ at }) => at === undefined);
+  const jobs: Job[] = [];
+  const add = (job: Omit<Job, "n" | "notRead"> & Partial<Pick<Job, "n" | "notRead">>) => {
+    if (jobs.some(({ what, where }) => what === job.what && where === job.where)) return;
+    jobs.push({ n: 1, notRead: [], ...job });
+  };
+  for (const row of moving)
+    if (row.fork)
+      add({
+        key: row.id,
+        what: row.noun ?? row.what ?? row.label,
+        where: row.fork,
+        place: row.place,
+        detail: row.detail,
+        link: row.link,
+        age: row.age,
+        notRead: row.notRead ?? [],
+      });
+  const named = new Set(moving.map(({ station, fork }) => `${station}:${fork}`));
+  for (const station of today?.fleet?.stations ?? [])
+    for (const fork of station.inProgress) {
+      const key = `${station.id}:${fork}`;
+      if (!named.has(key)) add({ key, where: fork, ...STATION_JOBS[station.id] });
+    }
+  const lanes = new Set([
+    ...(environment.status?.live ?? []).map(({ fork }) => fork),
+    ...(moving.find(({ id }) => id === "lanes")?.names ?? []),
+  ]);
+  for (const fork of lanes)
+    add({ key: `lane:${fork}`, what: "Environment lane", where: fork, place: "environment" });
+  const unnamed = (today?.fleet?.environment.lanes ?? 0) - lanes.size;
+  if (unnamed > 0)
+    add({
+      key: "lanes",
+      what: "Environment lane",
+      where: "Environment",
+      place: "environment",
+      n: unnamed,
+    });
+  for (const row of moving)
+    if (row.id === "environment")
+      add({
+        key: row.id,
+        what: row.noun ?? row.label,
+        where: "Environment",
+        place: "environment",
+        detail: row.detail,
+        link: row.link,
+        age: row.age,
+        notRead: row.notRead ?? [],
+      });
+  return jobs;
 }
 
-const listed = (names: readonly string[]) =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+function JobRow({ job, services }: { job: Job; services: Services }) {
+  const { notRead } = job;
+  return (
+    <Row
+      data={{ "data-row": job.key }}
+      icon={ICONS[job.what] ?? (job.place === "environment" ? "server" : "refresh")}
+      tone="work"
+      strong={services.has(job.where)}
+      where={<ForkName fork={job.where} services={services} />}
+      what={job.what}
+      detail={job.detail}
+      status={
+        <Status
+          pairs={[{ n: figure(job.n, notRead.length > 0), word: "running" }]}
+          gap={notRead.length ? notRead.join("; ") : undefined}
+          selection={{ kind: "item", id: job.key }}
+        />
+      }
+      open={job.link ? <LinkPill link={job.link} /> : <Place id={job.place} />}
+      when={<Ago age={job.age} />}
+    />
+  );
+}
 
-function CountText({ count }: { count: Count }) {
+/** What is scheduled, in the flow's own words and with the flow's own gap. */
+function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
+  const fleet = snapshot.briefing.today?.fleet;
+  const sync = row.id === "sync";
+  const cells = flowCells(snapshot);
+  const cell = sync
+    ? cells?.stations.find(({ id }) => id === "upstream")
+    : cells?.doors.find(({ id }) => id === "template");
+  const n = sync
+    ? fleet?.stations.find(({ id }) => id === "upstream")?.behind?.length
+    : fleet?.doors.find(({ id }) => id === "template")?.owed?.dispatch;
+  const word = sync ? "behind" : "to dispatch";
+  const gap =
+    cell?.gap?.text ??
+    (n === undefined
+      ? sync
+        ? "how far each fork is behind"
+        : "what Template has to dispatch"
+      : undefined);
+  return (
+    <Row
+      data={{ "data-row": row.id }}
+      icon={sync ? "upstream" : "layers"}
+      where={
+        fleet ? forksWord(fleet.forks.yours.length + fleet.forks.rest.forks.length) : "All forks"
+      }
+      what={row.noun ?? row.label}
+      detail={row.detail}
+      status={
+        <Status
+          pairs={[{ n: n === undefined ? "?" : figure(n, gap !== undefined), word }]}
+          gap={gap}
+          selection={cell?.gap?.selection ?? undefined}
+        />
+      }
+      open={<Place id={row.place} />}
+      when={row.at ? <Relative at={row.at} /> : null}
+    />
+  );
+}
+
+/** Every running job, then what is scheduled, soonest first. */
+export function automationRows(
+  snapshot: Today,
+  services: Services,
+): { rows: ReactNode[]; live: boolean } {
+  const jobs = runningJobs(snapshot);
+  const scheduled = (snapshot.briefing.today?.moving ?? []).filter(({ at }) => at !== undefined);
+  return {
+    live: jobs.length > 0,
+    rows: [
+      ...jobs.map((job) => <JobRow key={job.key} job={job} services={services} />),
+      ...scheduled.map((row) => <ScheduledRow key={row.id} row={row} snapshot={snapshot} />),
+    ],
+  };
+}
+
+/** Outcomes of a job that ran; every other kind did not run, runs now or was not read. */
+const RAN: Readonly<Record<string, string>> = {
+  failed: "failed",
+  done: "merged",
+  occupied: "new",
+  waiting: "to approve",
+  empty: "unchanged",
+  unknown: "unclear",
+};
+const RAN_ORDER = Object.keys(RAN);
+
+export type Activity = {
+  workflow: TodayHistory["rows"][number]["workflow"];
+  where: string;
+  pairs: StatusPair[];
+  gap: string | undefined;
+  selection: { kind: "gap"; id: string } | undefined;
+  at: string | undefined;
+};
+
+export function activity({ briefing: { today } }: Today): Activity[] {
+  return (today?.history.rows ?? []).flatMap((row) => {
+    const ran = row.counts
+      .filter(({ kind, count }) => kind in RAN && count > 0)
+      .sort((a, b) => RAN_ORDER.indexOf(a.kind) - RAN_ORDER.indexOf(b.kind));
+    if (!ran.length) return [];
+    const unread = row.counts.find(({ kind }) => kind === "not-read")?.names ?? [];
+    const partial = unread.length > 0 || row.notRead.length > 0;
+    const gap = today?.fleet?.gaps?.find(
+      ({ fork, parts }) => unread.includes(fork) && (parts as readonly string[]).includes("runs"),
+    );
+    return [
+      {
+        workflow: row.workflow,
+        where: forksFigure(
+          ran.reduce((sum, { count }) => sum + count, 0),
+          partial,
+        ),
+        pairs: ran.map(({ kind, count, names, tone }) => ({
+          n: figure(count, partial),
+          word: RAN[kind] ?? kind,
+          tone: tone === "ok" || tone === "bad" ? tone : undefined,
+          title: names.join(", "),
+        })),
+        gap: !partial
+          ? undefined
+          : unread.length > 4
+            ? `${row.label} on ${forksWord(unread.length)}`
+            : unread.length
+              ? `${row.label} on ${unread.join(", ")}`
+              : row.notRead.join("; "),
+        selection: gap && { kind: "gap", id: gap.id },
+        at: row.at,
+      },
+    ];
+  });
+}
+
+export function activityRows(snapshot: Today): ReactNode[] {
+  return activity(snapshot).map(({ workflow, where, pairs, gap, selection, at }) => {
+    const sync = workflow === "sync";
+    return (
+      <Row
+        key={workflow}
+        data={{ "data-row": `history:${workflow}` }}
+        icon={sync ? "upstream" : "layers"}
+        where={where}
+        what={sync ? "Upstream sync" : "Template sync"}
+        status={<Status pairs={pairs} gap={gap} selection={selection} />}
+        open={<Place id={sync ? "upstream" : "engineering"} />}
+        when={at ? <Relative at={at} /> : null}
+      />
+    );
+  });
+}
+
+/** The read window's length and its words. */
+export function windowWords(
+  history: TodayHistory,
+  readAt: string,
+): { length: string; words: string } {
+  const at = clockTime(history.from, { hint: false });
+  const length = lengthOf(history.from, Date.parse(history.asOf ?? readAt));
+  if (history.basis === "seen") return { length, words: `Since you last looked, ${at}` };
+  if (history.basis === "history-short")
+    return { length, words: `As far back as the runs read, ${at}` };
+  if (history.asOf)
+    return {
+      length: "24h",
+      words: `The 24 hours to ${clockTime(history.asOf, { hint: false })}`,
+    };
+  return { length: "24h", words: "The last 24 hours" };
+}
+
+export function ActivityWindow({ history, readAt }: { history: TodayHistory; readAt: string }) {
+  const { length, words } = windowWords(history, readAt);
   return (
     <span
-      className="today-count"
-      data-kind={count.kind}
-      data-tone={count.tone}
-      {...(count.names.length ? { title: count.names.join(", ") } : {})}
+      className="yours-window today-tipped"
+      role="note"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the window's words show on focus as on hover
+      tabIndex={0}
+      aria-label={`${length}. ${words}`}
+      data-tip={words}
     >
-      {count.count} {count.kind === "occupied" && count.count === 1 ? "new PR" : count.label}
+      <Icon name="clock" size={13} />
+      {length}
     </span>
   );
-}
-
-/** One row under the four columns: what comes first, the words, a link to its place or its own, and an age. */
-function PlaceRow({
-  id,
-  place,
-  first,
-  what,
-  link,
-  age,
-}: {
-  id: string;
-  place: PlaceId;
-  first: ReactNode;
-  what: ReactNode;
-  link?: ReactNode;
-  age?: ReactNode;
-}) {
-  const { label: name, destination } = LOWER_PLACES[place];
-  const open = (event: MouseEvent) => {
-    event.stopPropagation();
-    navigate(destination);
-  };
-  return (
-    <tr className="today-row today-row--place" data-row={id} data-place={place} onClick={open}>
-      <td className="today-row-fork">{first}</td>
-      <td className="today-row-what">{what}</td>
-      <td className="today-row-open">
-        {link ?? (
-          <button type="button" className="today-row-place" title={`Open ${name}`} onClick={open}>
-            {name} ›
-          </button>
-        )}
-      </td>
-      <td className="today-row-age">{age}</td>
-    </tr>
-  );
-}
-
-/** The sentence a moving row reads; a case the design does not draw keeps its label and core's count. */
-function movingWords(row: Moving): string {
-  const { label, count, names } = row;
-  if (row.what) return `${row.fork ?? label}: ${row.what}`;
-  switch (row.id) {
-    case "sync":
-      if (names.length) return `${label} for ${listed(names)}`;
-      return `${label} · ${count ? `opens ${plural(count, "sync PR")}` : "no sync PRs to open"}`;
-    case "template":
-      return count
-        ? `${label} for the ${plural(count, "fork")} not yet started`
-        : `${label} · no PRs to open`;
-    case "lanes":
-      return `${label} · ${plural(count, "lane")} busy${names.length ? `: ${names.join(", ")}` : ""}`;
-    case "environment":
-      return `${label} running`;
-    default:
-      return `${label} · ${count}`;
-  }
-}
-
-function movingRow(row: Moving) {
-  const gaps = row.notRead ?? [];
-  return (
-    <PlaceRow
-      key={row.id}
-      id={row.id}
-      place={row.place}
-      first={<span className="today-row-when">{row.at ? <When at={row.at} /> : row.time}</span>}
-      what={
-        <span
-          className="today-row-moving"
-          data-count={row.count}
-          {...(row.names.length ? { title: row.names.join(", ") } : {})}
-        >
-          {movingWords(row)}
-        </span>
-      }
-      {...(row.link ? { link: <LinkPill link={row.link} /> } : {})}
-      age={
-        <>
-          {gaps.length > 0 && (
-            <button
-              type="button"
-              className="today-row-gaps"
-              aria-label={`${gaps.length} not read: open Evidence`}
-              title={`${gaps.join(", ")} not read · opens Evidence`}
-              onClick={(event) => {
-                event.stopPropagation();
-                openEvidence(null);
-              }}
-            >
-              ⌀ {gaps.length} ›
-            </button>
-          )}
-          {row.age && <span className="today-row-age-text">{ageInOneUnit(row.age)}</span>}
-        </>
-      }
-    />
-  );
-}
-
-function historyRow(row: TodayHistory["rows"][number]) {
-  const forks = row.counts.reduce((n, { count }) => n + count, 0);
-  return (
-    <PlaceRow
-      key={row.workflow}
-      id={row.workflow}
-      place={row.place}
-      first={<span className="today-row-label">{row.label}</span>}
-      what={joined([
-        plural(forks, "fork"),
-        ...row.counts.map((count) => <CountText key={count.kind} count={count} />),
-      ])}
-    />
-  );
-}
-
-/**
- * The window the history covers: Since you last looked with its time, or Last 24 hours, followed in
- * muted words by how far core's history reaches when it is short or stale.
- */
-function historyLabel(history: TodayHistory): ReactNode {
-  const muted = (words: string, at: string) => (
-    <span className="today-section-coverage">
-      {words}
-      <When at={at} />
-    </span>
-  );
-  if (history.basis === "seen") return <>Since you last looked {muted("", history.from)}</>;
-  if (history.basis === "history-short") return <>Last 24 hours {muted("since ", history.from)}</>;
-  if (history.asOf) return <>Last 24 hours {muted("to ", history.asOf)}</>;
-  return "Last 24 hours";
-}
-
-/** Moving without you and the history from core's Today summary; a section with no rows is left out. */
-export function lowerSections(summary: TodaySummary | undefined): LowerSection[] {
-  if (!summary) return [];
-  const sections: LowerSection[] = [
-    { id: "moving", label: "Moving without you", rows: summary.moving.map(movingRow) },
-    {
-      id: "history",
-      label: historyLabel(summary.history),
-      rows: summary.history.rows.map(historyRow),
-    },
-  ];
-  return sections.filter(({ rows }) => rows.length > 0);
 }

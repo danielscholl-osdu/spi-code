@@ -24,7 +24,7 @@ const ROW_LINES = ".service-row-cause, .service-row-evidence, .service-row-next"
 const headlines = '.place-headline, [data-pointer$="/headline"], .release-months td:nth-child(3)';
 const titles = [
   ".place-item-title, .place-item-sub, .place-item-next, .template-line-text, .template-line-sub, .env-repo-line-text, .env-repo-line small, .env-muted, .template-repo-title, .service-row-title, .service-section-count, .service-row-sub, .detail-title, [data-field], .inspector-related dd, .palette-label, .inbox-row-title, .inbox-sub",
-  ".today-section-head, .today-row-fork button, .today-row-what, .yours-head h2, .yours-where button, .yours-what, .today-calm",
+  ".yours-head h2, .yours-where button, .yours-what, .today-calm",
   ".security-fig-label, .security-fig-who, .security-rule-title, .security-rule-sub, .security-repo-name small, .security-repo-top, .security-repo-rule-pill",
   ROW_LINES,
   ".service-fold-head",

@@ -166,7 +166,7 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
   });
 });
 
-describe("the fleet flow, Can wait, Moving without you and Last 24 hours, on every morning", () => {
+describe("the fleet flow, Automation, Backlog and Activity, on every morning", () => {
   const MORNINGS = {
     "6 Nov": fixture,
     calm: () => structuredClone(calmSnapshot),
@@ -290,10 +290,7 @@ describe("every item a removed Today block carried keeps one home on Today or it
       ),
     );
     for (const row of body.briefing.today?.moving ?? [])
-      onToday.set(
-        row.id,
-        `[data-section="moving"] tr.today-row--place[data-row=${JSON.stringify(row.id)}]`,
-      );
+      onToday.set(row.id, `[data-section="moving"] .yours-row[data-row=${JSON.stringify(row.id)}]`);
     await start({ name: "Today", start: STARTS.today }, body);
     const objectRows = new Map<string, string[]>();
     for (const [index, line] of lines.entries()) {

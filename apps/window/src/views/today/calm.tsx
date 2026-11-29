@@ -42,7 +42,7 @@ export function todayCalm(snapshot: ViewSnapshot | null | undefined, read: Today
   );
 }
 
-export const CalmContext = createContext<CalmLine | null>({ text: CALM, mark: "tick" });
+export const CalmContext = createContext<CalmLine | null>(null);
 
 export function Calm({ line }: { line: CalmLine }) {
   return (

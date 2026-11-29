@@ -18,10 +18,10 @@ import {
 } from "../../app/navigation.js";
 import { PaneTitle } from "../../app/title-row.js";
 import { clockTime } from "../../time.js";
-import { type TodayGapMark, todayGaps } from "../../views/today/read.js";
 import { EvidenceTable, SweepEvidence, sourceRow } from "./EvidenceTab.js";
 import { type PageEvidence, pageEvidence, type ReadGroup } from "./page-evidence.js";
 import type { SweepLineSnapshot } from "./SweepLine.js";
+import { type TodayGapMark, todayGaps } from "./today-gaps.js";
 import { useNow } from "./useNow.js";
 import { AREA_NAMES, areaPhrase, areaSentence, plain } from "./words.js";
 import "../sweep/sweep.css";

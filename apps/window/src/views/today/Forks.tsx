@@ -6,23 +6,27 @@ import {
   type ServiceHomeDoor,
   type ServiceHomeStation,
   type TodayFleet,
+  type TodayLine,
   type TodayMemberStation,
   todayMembers,
   type ViewSnapshot,
 } from "@spi-code/contracts";
-import { Fragment, useId, useState } from "react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 import {
   navigate,
   openEvidence,
   setOpenSelection,
   useOpenSelection,
 } from "../../app/navigation.js";
-import { STATION_MARKS } from "../../components/flow/Flow.js";
+import { gapNames } from "../../components/evidence/today-gaps.js";
+import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { PendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
-import { forksWord, STATION_LABELS } from "./fleet.js";
+import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
+import { figure } from "./Lower.js";
+import { GapMark } from "./marks.js";
 import { ageInOneUnit, ForkName } from "./parts.js";
 import "./forks.css";
 
@@ -36,88 +40,45 @@ const COLUMNS = { ...STATION_LABELS, ...DOORS } as const;
 type Column = keyof typeof COLUMNS;
 type Door = keyof typeof DOORS;
 
-const NOT_READ = "Not read. Showing what the last read held.";
-
-function stationReading(station: ServiceHomeStation | undefined, notRead: boolean) {
+function stationUnread(station: ServiceHomeStation | undefined, notRead: boolean) {
   const word = station?.word.trim();
-  const missingWord = !word || /^not read$/i.test(word);
-  const unread = notRead || station?.notRead || station?.state === "unread" || missingWord;
-  return {
-    unread,
-    state: unread ? ("unread" as const) : (station?.state ?? "unread"),
-    word: unread ? station?.pr && `PR #${station.pr.number}` : word,
-  };
-}
-
-function StationCell({ reading }: { reading: ReturnType<typeof stationReading> }) {
-  const { state, word } = reading;
-  if (!word) return null;
-  const { glyph, say } = STATION_MARKS[state];
   return (
-    <span className="forks-reading" data-state={state}>
-      {state !== "unread" && (
-        <>
-          <span className="forks-glyph" aria-hidden="true">
-            {glyph}
-          </span>
-          <span className="visually-hidden">{say}: </span>
-        </>
-      )}
-      <span>{word}</span>
-    </span>
+    notRead ||
+    !station ||
+    !!station.notRead ||
+    station.state === "unread" ||
+    !word ||
+    /^not read$/i.test(word)
   );
 }
 
-function doorReading(column: Door, home: ServiceHome | undefined) {
-  const door = home?.doors.find(({ id }) => id === column);
-  const pr = door?.prs[0];
-  const count = door?.count ?? door?.prs.length ?? 0;
-  const value =
-    column === "template"
-      ? pr && `PR #${pr.number}`
-      : column === "release"
-        ? ageInOneUnit(home?.releasePr?.age) || undefined
-        : count || undefined;
-  const state =
-    column === "other" && door?.red
-      ? "stopped"
-      : column === "template" && pr
-        ? "waiting-on-person"
-        : undefined;
-  const description =
-    column === "release" && pr
-      ? `Release PR #${pr.number} open ${value} · opens Releases`
-      : column === "other" && door?.red
-        ? `${door.red} failed`
-        : undefined;
-  return {
-    value,
-    state,
-    description,
-    unread:
-      door?.count == null ||
-      (value === undefined &&
-        (count > 0 || (column === "release" && home?.releasePr !== undefined))),
-  };
+function doorUnread(id: Door, home: ServiceHome | undefined) {
+  const door = home?.doors.find((entry) => entry.id === id);
+  const release = home?.releasePr;
+  return (
+    door?.count == null ||
+    (id === "release" && !release?.age && (release !== undefined || door.count > 0))
+  );
 }
 
+/** Which of a fork's stations and doors were not read, and whether any part of it was not. */
 export function readFork(fleet: TodayFleet, fork: string, home: ServiceHome | undefined) {
   const stations = new Map(
     (Object.keys(STATION_LABELS) as ServiceHomeStation["id"][]).map((id) => [
       id,
-      stationReading(
+      stationUnread(
         home?.stations.find((station) => station.id === id),
         fleet.stations.some((figure) => figure.id === id && figure.notRead.includes(fork)),
       ),
     ]),
   );
-  const doors = new Map((Object.keys(DOORS) as Door[]).map((id) => [id, doorReading(id, home)]));
   const unread =
     !home ||
     home.mark.kind === "unread" ||
     fleet.doors.some((figure) => figure.notRead.includes(fork)) ||
-    [...stations.values(), ...doors.values()].some((reading) => reading.unread);
-  return { stations, doors, unread };
+    [...stations.values()].some(Boolean) ||
+    (Object.keys(DOORS) as Door[]).some((id) => doorUnread(id, home));
+  return { stations, unread };
 }
 
 const QUIET = new Set<ServiceHomeStation["state"]>(["green", "ready"]);
@@ -154,7 +115,12 @@ export function sortForks(
 ) {
   const { yours, rest } = fleet.forks;
   const homes = new Map(snapshot.services?.map(({ service, home }) => [service, home]));
-  const members = new Set(todayMembers(snapshot.briefing).map(({ member }) => member.fork));
+  const members = new Set([
+    ...todayMembers(snapshot.briefing).map(({ member }) => member.fork),
+    ...(snapshot.briefing.lines ?? []).flatMap(({ rollout, forks }) =>
+      rollout ? (forks ?? []) : [],
+    ),
+  ]);
   const readings = new Map(
     [...yours, ...rest.forks].map((fork) => [fork, readFork(fleet, fork, homes.get(fork))]),
   );
@@ -191,31 +157,192 @@ function foldHeadline({ folded, releaseOnly }: ReturnType<typeof sortForks>) {
   );
 }
 
-function DoorCell({ column, reading }: { column: Door; reading: ReturnType<typeof doorReading> }) {
-  const { value, state, description, unread } = reading;
-  if (value === undefined && unread) return null;
-  if (column === "release" && value !== undefined)
-    return (
+type Chip = { tone: "ok" | "warn" | "bad" | "work"; glyph?: string; text: string };
+
+const RUNNING: Chip = { tone: "work", glyph: "◐", text: "Running" };
+const STOPPED: Chip = { tone: "bad", glyph: "✕", text: "Stopped" };
+
+function wordChip(word: string, blocked: boolean): Chip {
+  const text = word.charAt(0).toUpperCase() + word.slice(1);
+  if (blocked) return { tone: "bad", glyph: "✕", text };
+  return { tone: "warn", ...(word === "failing" ? { glyph: "!" } : {}), text };
+}
+
+/** Each fork's action per column, in the words of its row on Yours; the first row wins. */
+function actionWords(lines: readonly TodayLine[]) {
+  const words = new Map<string, Chip>();
+  for (const line of lines) {
+    const blocked = line.section === "blocked";
+    const word = line.status?.[0]?.word ?? (blocked ? "blocked" : "to do");
+    const cells = line.rollout
+      ? (line.forks ?? []).map((fork) => `${fork}/template`)
+      : line.members.flatMap(({ fork, station }) => (station ? [`${fork}/${station}`] : []));
+    for (const cell of cells) if (!words.has(cell)) words.set(cell, wordChip(word, blocked));
+  }
+  return words;
+}
+
+export type ForkCell = {
+  /** A state or an action, coloured. */
+  chip?: Chip;
+  /** A plain value: a count, or a state with nothing to act on. */
+  value?: string;
+  quiet?: boolean;
+  age?: string | undefined;
+  unread: boolean;
+  title?: string | undefined;
+};
+
+function stationCell(
+  id: ServiceHomeStation["id"],
+  station: ServiceHomeStation | undefined,
+  unread: boolean,
+  action: Chip | undefined,
+  waiting: boolean,
+): ForkCell {
+  const chip = (held: Chip): ForkCell => ({ chip: held, unread });
+  const stopped = station?.state === "stopped";
+  if (id === "upstream" && stopped) return chip(STOPPED);
+  if (id === "main" && stopped) return chip(wordChip("failing", true));
+  if (id !== "upstream" && id !== "main") {
+    if (action) return chip(action);
+    if (stopped) return chip(wordChip("failing", false));
+  }
+  if (!unread && station?.state === "in-progress") return chip(RUNNING);
+  if (unread || !station) return { value: station?.pr ? "1+" : "?", unread: true };
+  const word = station.word.trim();
+  if (id === "upstream")
+    return {
+      value: /^sync current$/i.test(word) ? "0 behind" : (/^\d+ behind/.exec(word)?.[0] ?? word),
+      quiet: true,
+      unread,
+    };
+  if (id === "main")
+    return station.state === "green"
+      ? chip({ tone: "ok", glyph: "✓", text: "Passing" })
+      : { value: word, quiet: true, unread };
+  if (station.pr) return { value: "1", unread, title: word };
+  return waiting ? { value: "Waiting", quiet: true, unread } : { value: "0", quiet: true, unread };
+}
+
+function doorCell(
+  id: Door,
+  home: ServiceHome | undefined,
+  unread: boolean,
+  action: Chip | undefined,
+  running: boolean,
+): ForkCell {
+  const door = home?.doors.find((entry) => entry.id === id);
+  const count = door?.count ?? door?.prs.length ?? 0;
+  const partial = unread || doorUnread(id, home);
+  if (id === "template" && action) return { chip: action, unread: partial };
+  if (id === "template" && running && !partial) return { chip: RUNNING, unread: false };
+  if (partial) {
+    const exact = !unread && door?.count != null && count > 0;
+    return { value: String(exact ? count : figure(count, true)), unread: true };
+  }
+  if (!count) return { value: "0", quiet: true, unread: false };
+  const pr = door?.prs[0];
+  const age = id === "release" ? ageInOneUnit(home?.releasePr?.age) : undefined;
+  return {
+    value: String(count),
+    unread: false,
+    ...(id === "release"
+      ? {
+          age,
+          title: `${pr ? `Release PR #${pr.number}` : "Release PR"}${age ? ` open ${age}` : ""} · opens Releases`,
+        }
+      : door?.red
+        ? { title: `${door.red} failed` }
+        : {}),
+  };
+}
+
+/** What each of a fork's cells reads. */
+export function forkCells(
+  snapshot: Pick<ViewSnapshot, "briefing" | "services">,
+  fleet: TodayFleet,
+  fork: string,
+): Readonly<Record<Column, ForkCell>> {
+  const home = snapshot.services?.find(({ service }) => service === fork)?.home;
+  const { stations } = readFork(fleet, fork, home);
+  const actions = actionWords(snapshot.briefing.lines ?? []);
+  const running = templateRunning(snapshot).includes(fork);
+  const waiting =
+    fleet.stations.find(({ id }) => id === "integration")?.waitingOnClock.includes(fork) ?? false;
+  const station = (id: ServiceHomeStation["id"]) =>
+    stationCell(
+      id,
+      home?.stations.find((entry) => entry.id === id),
+      stations.get(id) === true,
+      actions.get(`${fork}/${id}`),
+      id === "integration" && waiting,
+    );
+  const door = (id: Door) =>
+    doorCell(
+      id,
+      home,
+      !!fleet.doors.find((figure) => figure.id === id)?.notRead.includes(fork),
+      actions.get(`${fork}/${id}`),
+      running,
+    );
+  return {
+    upstream: station("upstream"),
+    sync: station("sync"),
+    integration: station("integration"),
+    main: station("main"),
+    template: door("template"),
+    release: door("release"),
+    dependabot: door("dependabot"),
+    other: door("other"),
+  };
+}
+
+function Cell({
+  column,
+  fork,
+  fleet,
+  cell: { chip, value, quiet, age, unread, title },
+}: {
+  column: Column;
+  fork: string;
+  fleet: TodayFleet;
+  cell: ForkCell;
+}) {
+  let words: ReactNode = chip ? (
+    <span className="forks-chip" data-tone={chip.tone}>
+      {chip.glyph && (
+        <span className="forks-glyph" aria-hidden="true">
+          {chip.glyph}{" "}
+        </span>
+      )}
+      {chip.text}
+    </span>
+  ) : (
+    <span className={quiet ? "forks-quiet" : undefined} title={title}>
+      {value}
+      {value === "0" && <span className="visually-hidden"> open</span>}
+    </span>
+  );
+  if (column === "release" && !unread && !quiet)
+    words = (
       <button
         type="button"
-        className="forks-reading forks-go"
-        title={description}
+        className="forks-go"
+        title={title}
         onClick={() => navigate({ kind: "releases" })}
       >
         {value}
-        <span className="forks-go-mark" aria-hidden="true">
-          ›
+        <span className="forks-quiet">
+          {age && ` · ${age}`} <span aria-hidden="true">›</span>
         </span>
       </button>
     );
+  if (!unread) return words;
   return (
-    <span className="forks-reading" data-state={state} title={description}>
-      {value ?? "·"}
-      {state === "stopped" && (
-        <span role="img" aria-label="failed">
-          ✕
-        </span>
-      )}
+    <span className="forks-unread">
+      <GapMark what={gapNames(column, [fork])} selection={gapSelection(fleet, column, [fork])} />
+      {words}
     </span>
   );
 }
@@ -236,7 +363,7 @@ function OpenFork({
     ) ?? [];
   return (
     <>
-      {!yours.length && !unread && <p>Nothing waiting on you.</p>}
+      {!yours.length && !unread && <p>Nothing to do.</p>}
       {unread && (
         <p className="today-not-read">
           Not read on {fork}.{" "}
@@ -254,7 +381,7 @@ function OpenFork({
                 data-state={line.section === "blocked" ? "stopped" : "waiting-on-person"}
               >
                 <span className="visually-hidden">
-                  {line.section === "blocked" ? "Blocked: " : "Waiting on you: "}
+                  {line.section === "blocked" ? "Blocked: " : "To do: "}
                 </span>
                 {plainTitle(line.headline)}
               </span>
@@ -272,7 +399,7 @@ function OpenFork({
       <PendingRequests sweep={snapshot} scope={fork} />
       {causes.length > 0 && (
         <div className="forks-can-wait">
-          <strong>Can wait</strong>
+          <strong>Backlog</strong>
           <ul className="forks-work">
             {causes.map(({ cause, entry }) => (
               <li key={cause.id}>
@@ -343,7 +470,7 @@ export function Forks({
   const id = useId();
   const [unfolded, setUnfolded] = useState(false);
   const selection = useOpenSelection();
-  if (!fleet) return <p className="today-not-read">⌀ The forks were not read.</p>;
+  if (!fleet) return <p className="today-not-read">The forks were not read.</p>;
 
   const sorted = sortForks(snapshot, fleet);
   const { homes, readings, yours, holding, unread: unreadForks, folded } = sorted;
@@ -362,7 +489,9 @@ export function Forks({
   const row = (fork: string) => {
     const reading = readings.get(fork);
     if (!reading) return null;
-    const { stations, doors, unread } = reading;
+    const { unread } = reading;
+    const cells = forkCells(snapshot, fleet, fork);
+    const marked = Object.values(cells).some((cell) => cell.unread);
     const expanded = fork === open;
     const detailId = `${id}-${fork}`;
     return (
@@ -377,30 +506,20 @@ export function Forks({
               aria-controls={expanded ? detailId : undefined}
               onClick={() => setOpenSelection(expanded ? null : { kind: "fork", id: fork })}
             >
-              <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+              <Icon name={expanded ? "chevD" : "chevR"} size={13} />
             </button>
           </td>
           <th className="forks-name-cell" scope="row">
             <span className="forks-name">
               <ForkName fork={fork} services={services} />
-              {unread && (
-                <span className="forks-unread" role="img" aria-label={NOT_READ} title={NOT_READ}>
-                  ⌀
-                </span>
-              )}
+              {unread && !marked && <GapMark what={`${fork}'s rows`} />}
             </span>
           </th>
-          {Object.keys(COLUMNS).map((key) => {
-            const column = key as Column;
-            const door = doors.get(column as Door);
-            const station = stations.get(column as ServiceHomeStation["id"]);
-            return (
-              <td key={column} {...props(column)}>
-                {door && <DoorCell column={column as Door} reading={door} />}
-                {station && <StationCell reading={station} />}
-              </td>
-            );
-          })}
+          {(Object.keys(COLUMNS) as Column[]).map((column) => (
+            <td key={column} {...props(column)}>
+              <Cell column={column} fork={fork} fleet={fleet} cell={cells[column]} />
+            </td>
+          ))}
         </tr>
         {expanded && (
           <tr className="forks-open" data-open-fork={fork}>
@@ -415,14 +534,12 @@ export function Forks({
     );
   };
   return (
-    <section className="today-section" data-section="forks" aria-labelledby={id}>
-      <h2 className="today-section-head" id={id}>
+    <section data-section="forks" aria-labelledby={id}>
+      <h2 className="forks-head" id={id}>
         {forksWord(total.length)}
-        <span className="today-section-count">
-          {partial && !knownTotal ? "⌀ not read" : `${knownTotal} open pull requests`}
-        </span>
+        <span className="forks-total">{figure(knownTotal, partial)} open pull requests</span>
       </h2>
-      <div className="today-section-box forks-scroll">
+      <div className="forks-scroll">
         <table>
           <thead>
             <tr>
@@ -455,10 +572,10 @@ export function Forks({
                       setUnfolded(!showFolded);
                     }}
                   >
-                    <span aria-hidden="true">{showFolded ? "▾" : "▸"}</span>{" "}
+                    <Icon name={showFolded ? "chevD" : "chevR"} size={13} />
                     {headline ?? (
                       <>
-                        {forksWord(folded.length)} with nothing waiting on you ·{" "}
+                        {forksWord(folded.length)} with nothing to do ·{" "}
                         {foldWords(rest, folded, (fork, id) =>
                           homes.get(fork)?.doors.find((door) => door.id === id),
                         )}

@@ -7,8 +7,7 @@ import { type EvidenceSelection, navigate } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { dayClock } from "../../time.js";
-import type { Tone } from "./fleet.js";
-import { forksWord } from "./fleet.js";
+import { forksWord, type Tone } from "./fleet.js";
 import { GapMark, Tile } from "./marks.js";
 
 /** One section of Yours: its dot and heading, with the columns' names on the first one, and its rows. */
@@ -18,7 +17,6 @@ export function Section({
   aside,
   head = false,
   live = false,
-  layout = "grid",
   children,
 }: {
   id: string;
@@ -28,31 +26,9 @@ export function Section({
   head?: boolean;
   /** Something in the section runs now. */
   live?: boolean;
-  /** Legacy lower sections remain on their old table until their own bead lands. */
-  layout?: "grid" | "legacy";
   children: ReactNode;
 }) {
   const heading = useId();
-  if (layout === "legacy")
-    return (
-      <section className="today-section" data-section={id} aria-labelledby={heading}>
-        <h2 className="today-section-head" id={heading}>
-          <span className="today-section-dot" aria-hidden="true" />
-          {label}
-        </h2>
-        <div className="today-section-box">
-          <table>
-            <colgroup>
-              <col className="today-col-fork" />
-              <col />
-              <col className="today-col-open" />
-              <col className="today-col-age" />
-            </colgroup>
-            {children}
-          </table>
-        </div>
-      </section>
-    );
   return (
     <section
       className="yours-section"

@@ -4,37 +4,51 @@
 import type { CanWaitCause, CanWaitCauses, ViewSnapshot } from "@spi-code/contracts";
 import { Fragment, useEffect, useRef } from "react";
 import {
+  type EvidenceSelection,
+  FORKS,
   navigate,
   openEvidence,
   openSelection,
   setOpenSelection,
   useOpenSelection,
 } from "../../app/navigation.js";
+import { todayGaps } from "../../components/evidence/today-gaps.js";
+import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
-import { forksWord } from "./fleet.js";
-import { ageInOneUnit, ForkName, Section } from "./parts.js";
+import { forksWord, gapSelection } from "./fleet.js";
+import { figure, forksFigure } from "./Lower.js";
+import {
+  Ago,
+  ageInOneUnit,
+  ForkName,
+  PlaceLink,
+  Row,
+  Section,
+  Status,
+  type StatusPair,
+} from "./parts.js";
 
 const PLACES = {
   releases: { label: "Releases", destination: { kind: "releases" } },
   security: { label: "Security", destination: { kind: "security" } },
 } as const;
 
-const UNITS: Readonly<Record<CanWaitCause["kind"], [string, string]>> = {
-  release: ["PR", "PRs"],
-  dependabot: ["PR", "PRs"],
-  other: ["PR", "PRs"],
-  issue: ["issue", "issues"],
-  alert: ["alert", "alerts"],
-};
-
 const KIND_NAMES: Readonly<Record<CanWaitCause["kind"], string>> = {
   release: "Release PRs",
   dependabot: "Dependabot PRs",
   other: "Other PRs",
   issue: "Issues",
-  alert: "Alerts",
+  alert: "High alerts",
+};
+
+const ICONS: Readonly<Record<CanWaitCause["kind"], IconName>> = {
+  release: "tag",
+  dependabot: "bot",
+  other: "pr",
+  issue: "messageCircle",
+  alert: "shield",
 };
 
 const PR_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["release", "dependabot", "other"]);
@@ -42,7 +56,7 @@ const PR_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["release", "dependa
 const isCause = (open: { kind: string; id: string } | null, id: string) =>
   open?.kind === "cause" && open.id === id;
 
-/** Opens a Can wait cause on Yours, the way a door does. */
+/** Opens a Backlog cause on Yours, the way a door does. */
 export function openCause(row: string) {
   navigate({ kind: "today" });
   setOpenSelection({ kind: "cause", id: row });
@@ -69,6 +83,33 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
         ? forksWord(forks.length)
         : "Not read");
   return { subject, forks, one, gap, programOnly };
+}
+
+/** A cause's noun, with the words a shared title adds under it. */
+function causeWords({ kind, headline }: CanWaitCause, single: boolean) {
+  const title = plainTitle(headline);
+  const one = (name: string) => (single ? name.replace(/s$/, "") : name);
+  if (kind === "other") {
+    const chore = /^chore(?:\([^)]*\))?:\s*(.+)$/i.exec(title);
+    return chore
+      ? { what: one("Chore PRs"), detail: chore[1] }
+      : { what: one("Other PRs"), detail: title };
+  }
+  if (kind === "issue") return { what: one("Issues"), detail: title };
+  return { what: kind === "alert" ? title : one(title), detail: undefined };
+}
+
+/** A cause's Where, What, detail and count as its Backlog row reads them. */
+export function causeRow(cause: CanWaitCause, notRead: readonly string[]) {
+  const reading = causeReading(cause, notRead);
+  const { subject, forks, one, gap, programOnly } = reading;
+  const count = forks.length || programOnly ? cause.count : 0;
+  return {
+    ...reading,
+    count,
+    where: one || programOnly || !forks.length ? subject : forksFigure(forks.length, gap),
+    ...causeWords(cause, count === 1 && !gap),
+  };
 }
 
 /** What a fork holds of a cause: its PR's age, its one object, or its count. */
@@ -216,7 +257,8 @@ function CauseBody({
 export function NotRead({ forks, what }: { forks: readonly string[]; what?: string }) {
   return (
     <p className="today-not-read">
-      ⌀ {what ? `${what} not read` : "Not read"} on {forks.join(", ")}.{" "}
+      <Icon name="alert" size={13} /> {what ? `${what} not read` : "Not read"} on {forks.join(", ")}
+      .{" "}
       <button type="button" onClick={() => openEvidence(null)}>
         Evidence ›
       </button>
@@ -224,15 +266,64 @@ export function NotRead({ forks, what }: { forks: readonly string[]; what?: stri
   );
 }
 
-/** Can wait by cause: each row opens in place into its forks; Release and Security open their place. */
+/** Release PRs on these forks that core read as ready to merge. */
+function readyCount(snapshot: ViewSnapshot, forks: readonly Fork[]): number {
+  const names =
+    snapshot.briefing.today?.canWait
+      .find(({ id }) => id === "releases")
+      ?.counts.find(({ kind }) => kind === "ready")?.names ?? [];
+  const held = new Set(forks.map(({ fork }) => fork));
+  return names.filter((name) => held.has(name.split(" #")[0] ?? "")).length;
+}
+
+/** What a cause's reads missed, named, and its item in Evidence when Today lists one. */
+function causeGap(
+  kind: CanWaitCause["kind"],
+  notRead: readonly string[],
+  snapshot: ViewSnapshot,
+): { what: string; sources: string[]; selection: EvidenceSelection | undefined } {
+  const sources = [...new Set(notRead.map((name) => name.split(":")[0] ?? name))];
+  const named = KIND_NAMES[kind];
+  const fleet = snapshot.briefing.today?.fleet;
+  const area = kind === "alert" ? "area:security" : kind === "issue" ? "area:github" : undefined;
+  const selection: EvidenceSelection | null | undefined =
+    area === undefined
+      ? fleet && gapSelection(fleet, kind as "release" | "dependabot" | "other", sources)
+      : todayGaps(snapshot).some(({ id }) => id === area)
+        ? { kind: "gap", id: area }
+        : undefined;
+  return {
+    sources,
+    what: !notRead.length
+      ? "the repository's group"
+      : sources.length > 4
+        ? `${named} on ${area ? sources.join(", ") : `${sources.length} repositories`}`
+        : kind === "alert" && notRead.some((name) => name.includes(":"))
+          ? notRead.join(", ")
+          : `${named} on ${sources.join(", ")}`,
+    selection: selection ?? undefined,
+  };
+}
+
+const unreadKinds = (causes: CanWaitCauses) =>
+  (Object.keys(causes.notRead) as CanWaitCause["kind"][]).filter(
+    (kind) => causes.notRead[kind].length > 0 && !causes.rows.some((row) => row.kind === kind),
+  );
+
+export const holdsCauses = (causes: CanWaitCauses) =>
+  causes.rows.length > 0 || unreadKinds(causes).length > 0;
+
+/** Backlog by cause: each row's What opens its forks in place; Open goes to its place. */
 export function CanWait({
   causes,
   snapshot,
   services,
+  head = false,
 }: {
   causes: CanWaitCauses;
   snapshot: ViewSnapshot;
   services: ReadonlySet<string>;
+  head?: boolean;
 }) {
   const open = useOpenSelection();
   const heads = useRef(new Map<string, HTMLButtonElement | null>());
@@ -241,111 +332,103 @@ export function CanWait({
     const head = openCauseId && heads.current.get(openCauseId);
     if (!head) return;
     head.focus({ preventScroll: true });
-    head.closest("tr")?.scrollIntoView?.({ block: "nearest" });
+    head.closest(".yours-row")?.scrollIntoView?.({ block: "nearest" });
   }, [openCauseId]);
-  const kinds = new Set(causes.rows.map(({ kind }) => kind));
-  const unread = (Object.keys(causes.notRead) as CanWaitCause["kind"][]).filter(
-    (kind) => causes.notRead[kind].length > 0 && !kinds.has(kind),
-  );
-  if (causes.rows.length === 0 && unread.length === 0) return null;
+  if (!holdsCauses(causes)) return null;
+  const placeLink = (place: CanWaitCause["place"]) => {
+    const { label, destination } = place ? PLACES[place] : { label: "Forks", destination: FORKS };
+    return <PlaceLink label={label} onOpen={() => navigate(destination)} />;
+  };
   return (
-    <Section id="can-wait" label="Can wait" layout="legacy">
-      <tbody>
-        {causes.rows.map((cause) => {
-          const opened = isCause(open, cause.id);
-          const place = cause.place && PLACES[cause.place];
-          const notRead = causes.notRead[cause.kind];
-          const { subject, forks, one, gap, programOnly } = causeReading(cause, notRead);
-          const count = forks.length || programOnly ? cause.count : 0;
-          const forkCount = forks.length;
-          const [singular, plural] = UNITS[cause.kind];
-          const close = () => {
-            setOpenSelection(null);
-            heads.current.get(cause.id)?.focus();
-          };
-          return (
-            <Fragment key={cause.id}>
-              <tr
-                className="today-row today-row--cause"
-                data-row={cause.id}
-                data-cause={cause.kind}
-                data-fork-count={forkCount}
-                {...(opened ? { "data-open": "" } : {})}
-              >
-                <td className="today-row-fork">
-                  {one ? (
-                    <ForkName fork={one.fork} services={services} />
-                  ) : (
-                    <span className="today-fork-name">{subject}</span>
-                  )}
-                </td>
-                <td className="today-row-what">
-                  <button
-                    type="button"
-                    aria-expanded={opened}
-                    ref={(button) => {
-                      heads.current.set(cause.id, button);
-                    }}
-                    onClick={() =>
-                      setOpenSelection(opened ? null : { kind: "cause", id: cause.id })
-                    }
-                  >
-                    {plainTitle(cause.headline)}
-                  </button>
-                </td>
-                <td className="today-row-open">
-                  {place && (
-                    <button
-                      type="button"
-                      className="today-row-place"
-                      data-place={cause.place}
-                      onClick={() => navigate(place.destination)}
-                    >
-                      {place.label} ›
-                    </button>
-                  )}
-                </td>
-                <td className="today-row-age">
-                  {gap && (
-                    <span
-                      className="today-row-gaps"
-                      title={notRead.join(", ") || "Repository group not read"}
-                    >
-                      ⌀{" "}
-                    </span>
-                  )}
-                  {(count > 0 || !gap) && `${count} ${count === 1 ? singular : plural}`}
-                </td>
-              </tr>
-              {opened && (
-                <tr className="today-row-body" data-open="">
-                  <td />
-                  <td colSpan={3}>
-                    <CauseBody
-                      cause={cause}
-                      notRead={notRead}
-                      programOnly={programOnly}
-                      snapshot={snapshot}
-                      onClose={close}
-                    />
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          );
-        })}
-      </tbody>
-      {unread.length > 0 && (
-        <tfoot>
-          {unread.map((kind) => (
-            <tr key={kind} className="today-row today-row--unread" data-unread={kind}>
-              <td colSpan={4}>
-                <NotRead forks={causes.notRead[kind]} what={KIND_NAMES[kind]} />
-              </td>
-            </tr>
-          ))}
-        </tfoot>
-      )}
+    <Section id="can-wait" label="Backlog" head={head}>
+      {causes.rows.map((cause) => {
+        const opened = isCause(open, cause.id);
+        const notRead = causes.notRead[cause.kind];
+        const { where, what, detail, count, forks, one, gap, programOnly } = causeRow(
+          cause,
+          notRead,
+        );
+        const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
+        const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
+        const pairs: StatusPair[] = [
+          { n: figure(count, gap), word: "open" },
+          ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
+        ];
+        const close = () => {
+          setOpenSelection(null);
+          heads.current.get(cause.id)?.focus();
+        };
+        return (
+          <Fragment key={cause.id}>
+            <Row
+              data={{
+                "data-row": cause.id,
+                "data-cause": cause.kind,
+                "data-fork-count": String(forks.length),
+                "data-open": opened ? "" : undefined,
+              }}
+              icon={ICONS[cause.kind]}
+              strong={one !== undefined}
+              where={one ? <ForkName fork={one.fork} services={services} /> : where}
+              what={
+                <button
+                  type="button"
+                  className="yours-head-button"
+                  aria-expanded={opened}
+                  ref={(button) => {
+                    heads.current.set(cause.id, button);
+                  }}
+                  onClick={() => setOpenSelection(opened ? null : { kind: "cause", id: cause.id })}
+                >
+                  <span className="yours-chevron">
+                    <Icon name="chevR" size={13} stroke={2.25} />
+                  </span>
+                  {what}
+                </button>
+              }
+              detail={detail}
+              status={
+                <Status
+                  pairs={pairs}
+                  gap={missed?.what}
+                  selection={missed?.selection}
+                  tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
+                />
+              }
+              open={placeLink(cause.place)}
+              when={<Ago age={cause.age} />}
+            />
+            {opened && (
+              <div className="yours-body" data-open="">
+                <CauseBody
+                  cause={cause}
+                  notRead={notRead}
+                  programOnly={programOnly}
+                  snapshot={snapshot}
+                  onClose={close}
+                />
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+      {unreadKinds(causes).map((kind) => {
+        const { what, sources, selection } = causeGap(kind, causes.notRead[kind], snapshot);
+        const forks = sources.filter((source) => services.has(source));
+        return (
+          <Row
+            key={kind}
+            data={{ "data-unread": kind }}
+            icon={ICONS[kind]}
+            where={forks.length ? forksWord(forks.length) : "Not read"}
+            what={KIND_NAMES[kind]}
+            status={<Status pairs={[{ n: "?", word: "open" }]} gap={what} selection={selection} />}
+            open={placeLink(
+              kind === "alert" ? "security" : kind === "release" ? "releases" : undefined,
+            )}
+          />
+        );
+      })}
     </Section>
   );
 }
