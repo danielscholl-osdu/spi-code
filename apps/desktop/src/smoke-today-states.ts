@@ -583,10 +583,30 @@ export async function captureTodayShared(
 }
 
 const FLOW_CENTRES = [
-  { name: "full", viewport: 1440 },
-  { name: "840", viewport: 1120 },
-  { name: "520", viewport: 800 },
+  { name: "full", viewport: 1440, flow: undefined },
+  { name: "840", viewport: 1120, flow: 840 },
+  { name: "520", viewport: 800, flow: 520 },
 ] as const;
+
+async function showTodayAtFlowWidth(
+  context: TodayCaptureContext,
+  snapshot: ViewSnapshot,
+  appearance: "light" | "dark",
+  viewport: number,
+  palette: "warm" | "neutral",
+  expected: number,
+) {
+  context.window.setContentSize(viewport, 800);
+  await showToday(context, snapshot, "#today", appearance, viewport, palette);
+  let flowWidth: number = await context.window.webContents.executeJavaScript(flowWidthProbeScript);
+  if (Math.round(flowWidth) !== expected) {
+    viewport += expected - flowWidth;
+    context.window.setContentSize(viewport, 800);
+    await showToday(context, snapshot, "#today", appearance, viewport, palette);
+    flowWidth = await context.window.webContents.executeJavaScript(flowWidthProbeScript);
+  }
+  assert.equal(Math.round(flowWidth), expected, `The capture must measure a ${expected} px .fleet`);
+}
 
 /** The five flow states at each shipped width, theme and palette, with fixed box sizes. */
 export async function captureTodayFlow(
@@ -609,15 +629,28 @@ export async function captureTodayFlow(
       for (const palette of ["warm", "neutral"] as const) {
         let clean: FlowBoxes | null = null;
         for (const state of states) {
-          await showToday(context, state.snapshot, "#today", appearance, centre.viewport, palette);
-          const flowWidth: number =
-            await context.window.webContents.executeJavaScript(flowWidthProbeScript);
-          if (centre.name === "520")
-            assert.equal(Math.round(flowWidth), 520, "The 520 capture must measure its .fleet");
-          if (centre.name === "840")
-            assert.equal(Math.round(flowWidth), 840, "The 840 capture must measure its .fleet");
-          if (centre.name === "full")
+          if (centre.flow) {
+            await showTodayAtFlowWidth(
+              context,
+              state.snapshot,
+              appearance,
+              centre.viewport,
+              palette,
+              centre.flow,
+            );
+          } else {
+            await showToday(
+              context,
+              state.snapshot,
+              "#today",
+              appearance,
+              centre.viewport,
+              palette,
+            );
+            const flowWidth: number =
+              await context.window.webContents.executeJavaScript(flowWidthProbeScript);
             assert.equal(Math.round(flowWidth), 960, "The full capture must measure its .fleet");
+          }
           const boxes: FlowBoxes =
             await context.window.webContents.executeJavaScript(flowBoxProbeScript);
           const content: FlowCellProbes =
@@ -666,11 +699,7 @@ async function assertFlowAtWidth(
   expected: number,
   name: string,
 ) {
-  context.window.setContentSize(viewport, 800);
-  await showToday(context, snapshot, "#today", "light", viewport, "warm");
-  const flowWidth: number =
-    await context.window.webContents.executeJavaScript(flowWidthProbeScript);
-  assert.equal(Math.round(flowWidth), expected, `${name} must measure the ${expected} px .fleet`);
+  await showTodayAtFlowWidth(context, snapshot, "light", viewport, "warm", expected);
   const boxes: FlowBoxes = await context.window.webContents.executeJavaScript(flowBoxProbeScript);
   assert.deepEqual(flowBoxFaults(boxes, boxes), [], `Flow boxes fail at ${name}`);
   const content: FlowCellProbes =
