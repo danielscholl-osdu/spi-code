@@ -27,6 +27,20 @@ export interface RailProbe {
   down: RailBox[];
 }
 
+export const FLOW_BOXES = [
+  "upstream",
+  "sync",
+  "integration",
+  "template",
+  "release",
+  "dependabot",
+  "other",
+  "main",
+  "environment",
+] as const;
+export type FlowBox = (typeof FLOW_BOXES)[number];
+export type FlowBoxes = Record<FlowBox, RailBox | null>;
+
 const SLACK = 1.5;
 const middle = (box: RailBox) => (box.top + box.bottom) / 2;
 const centre = (box: RailBox) => (box.left + box.right) / 2;
@@ -37,6 +51,35 @@ const overlaps = (a: RailBox, b: RailBox) =>
   b.top < a.bottom - SLACK;
 const round = (box: RailBox) =>
   `${Math.round(box.left)},${Math.round(box.top)}-${Math.round(box.right)},${Math.round(box.bottom)}`;
+
+/** Fails missing named boxes first, then any state-dependent size or overlap. */
+export function flowBoxFaults(clean: FlowBoxes, busy: FlowBoxes): string[] {
+  const faults = FLOW_BOXES.flatMap((name) => [
+    ...(clean[name] ? [] : [`clean is missing the ${name} box`]),
+    ...(busy[name] ? [] : [`busy is missing the ${name} box`]),
+  ]);
+  if (faults.length) return faults;
+  for (const name of FLOW_BOXES) {
+    const before = clean[name] as RailBox;
+    const after = busy[name] as RailBox;
+    if (
+      Math.abs(before.right - before.left - (after.right - after.left)) > SLACK ||
+      Math.abs(before.bottom - before.top - (after.bottom - after.top)) > SLACK
+    )
+      faults.push(`${name} changes from ${round(before)} to ${round(after)}`);
+  }
+  for (const boxes of [clean, busy]) {
+    for (let at = 0; at < FLOW_BOXES.length; at += 1) {
+      for (let next = at + 1; next < FLOW_BOXES.length; next += 1) {
+        const one = FLOW_BOXES[at] as FlowBox;
+        const two = FLOW_BOXES[next] as FlowBox;
+        if (overlaps(boxes[one] as RailBox, boxes[two] as RailBox))
+          faults.push(`${one} overlaps ${two}`);
+      }
+    }
+  }
+  return faults;
+}
 
 /** What the restacked flow draws wrong; empty when it lands on Main by one rail. */
 export function railFaults(probe: RailProbe): string[] {
@@ -148,7 +191,7 @@ export const railProbeScript = `(() => {
     return { cells: [...root.querySelectorAll(".fleet-cell")].map(box), arrows: glyphs(root, "→") };
   };
   const line = (selector) => { const element = flow.querySelector(selector); return shown(element) ? box(element) : null; };
-  const [main, environment] = [...flow.querySelectorAll(":scope > .fleet-slot > .fleet-cell")].map(box);
+  const [main, environment] = [...flow.querySelectorAll(".fleet-dest > .fleet-slot > .fleet-cellwrap > .fleet-cell")].map(box);
   const scroller = document.querySelector(".today-frame").closest(".centre-body > *");
   return {
     flow: box(flow),
@@ -162,4 +205,14 @@ export const railProbeScript = `(() => {
     right: glyphs(flow, "→"),
     down: glyphs(flow, "↓"),
   };
+})()`;
+
+/** Runs in the page: every named flow cell, including a null when a box is missing. */
+export const flowBoxProbeScript = `(() => {
+  const box = (element) => element ? (() => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return { left, top, right, bottom };
+  })() : null;
+  return Object.fromEntries(${JSON.stringify(FLOW_BOXES)}.map(id =>
+    [id, box(document.querySelector(\`.today .fleet-cell[data-station="\${id}"], .today .fleet-cell[data-door="\${id}"]\`))]));
 })()`;

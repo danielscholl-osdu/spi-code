@@ -52,8 +52,11 @@ export type ServiceRoute = { kind: "service"; id: string; tab?: string; row?: st
 export const TODAY_TABS = ["forks"] as const;
 export type TodayTab = (typeof TODAY_TABS)[number];
 
+/** What Yours can be filtered to: a member's station, or a failing Main. */
+export type TodayFilter = TodayMemberStation | "main";
+
 /** Today, on one of its tabs, with an optional station filter. */
-export type TodayRoute = { kind: "today"; tab?: TodayTab; station?: TodayMemberStation };
+export type TodayRoute = { kind: "today"; tab?: TodayTab; station?: TodayFilter };
 
 /** A thread in the centre, or the draft (`new`) that starts one. */
 export type ThreadRoute = { kind: "thread"; id: string };
@@ -182,11 +185,11 @@ function parseToday(parts: readonly string[]): Route | undefined {
   if (tab === undefined) return { kind: "today" };
   if (station !== undefined)
     return (tab === "yours" || tab === "forks") &&
-      TodayMemberStationSchema.safeParse(station).success
+      (station === "main" || TodayMemberStationSchema.safeParse(station).success)
       ? {
           kind: "today",
           ...(tab === "forks" ? { tab } : {}),
-          station: station as TodayMemberStation,
+          station: station as TodayFilter,
         }
       : undefined;
   if (tab === "yours" || tab === "activity") return { kind: "today" };

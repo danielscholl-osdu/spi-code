@@ -1,20 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import {
-  fleetLines,
-  type TodayCounts,
-  type TodayMemberStation,
-  todayCounts,
-  type ViewSnapshot,
-} from "@spi-code/contracts";
+import { type TodayCounts, todayCounts, type ViewSnapshot } from "@spi-code/contracts";
 import { useId } from "react";
-import { FORKS, navigate, openEvidence, type TodayTab } from "../../app/navigation.js";
+import { navigate, type TodayFilter, type TodayTab } from "../../app/navigation.js";
 import { ariaShortcut } from "../../app/shortcuts.js";
 import { openCause } from "./CanWait.js";
 import { FleetFlow } from "./FleetFlow.js";
 import { Forks } from "./Forks.js";
-import { FILTER_NAMES, filterFigure, fleetCells } from "./fleet.js";
+import { FILTER_NAMES, filterFigure, filterLines, fleetCells } from "./fleet.js";
 import { TodayTable } from "./Table.js";
 
 const TABS = [
@@ -38,7 +32,7 @@ export function TodayHome({
 }: {
   snapshot: ViewSnapshot;
   tab: TodayTab | undefined;
-  station: TodayMemberStation | undefined;
+  station: TodayFilter | undefined;
 }) {
   const ids = useId();
   const { briefing } = snapshot;
@@ -48,14 +42,11 @@ export function TodayHome({
     active === "forks" ? ({ kind: "today", tab: "forks" } as const) : ({ kind: "today" } as const);
   const flow =
     fleet &&
-    fleetCells(fleet, briefing.lines ?? [], station, {
+    fleetCells(fleet, snapshot, station, {
       filter: (next) =>
         navigate(next === station ? filterRoute : { ...filterRoute, station: next }),
       cause: openCause,
-      upstream: () => navigate({ kind: "upstream" }),
-      forks: () => navigate(FORKS),
-      environment: () => navigate({ kind: "environment" }),
-      evidence: (selection) => openEvidence(selection ?? null),
+      go: navigate,
     });
   const stopped = fleet?.forks.stopped ?? [];
   const yours = splitWords(todayCounts(briefing));
@@ -63,7 +54,7 @@ export function TodayHome({
     station &&
     [
       FILTER_NAMES[station],
-      ...splitWords(todayCounts({ lines: fleetLines(briefing.lines ?? [], station) })).map(
+      ...splitWords(todayCounts({ lines: filterLines(briefing.lines ?? [], station) })).map(
         ({ text }) => text,
       ),
     ].join(" · ");
@@ -120,7 +111,11 @@ export function TodayHome({
       </div>
       <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${active}`}>
         {active === "forks" ? (
-          <Forks snapshot={snapshot} fleet={fleet} station={station} />
+          <Forks
+            snapshot={snapshot}
+            fleet={fleet}
+            station={station === "main" ? undefined : station}
+          />
         ) : (
           <>
             {cascade.length > 0 && (

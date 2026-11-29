@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, it } from "vitest";
-import { painted, type RailBox, type RailProbe, railFaults } from "./smoke-flow-rail.js";
+import {
+  FLOW_BOXES,
+  type FlowBoxes,
+  flowBoxFaults,
+  painted,
+  type RailBox,
+  type RailProbe,
+  railFaults,
+} from "./smoke-flow-rail.js";
 
 const box = (left: number, top: number, right: number, bottom: number): RailBox => ({
   left,
@@ -43,6 +51,19 @@ const restacked: RailProbe = {
 
 it("passes the flow restacked onto a rail that lands on Main", () => {
   expect(railFaults(restacked)).toEqual([]);
+});
+
+const boxes = Object.fromEntries(
+  FLOW_BOXES.map((id, at) => [id, box(at * 60, 0, at * 60 + 48, 50)]),
+) as FlowBoxes;
+
+it("requires every named box in clean and busy before comparing stable sizes", () => {
+  expect(flowBoxFaults(boxes, boxes)).toEqual([]);
+  const broken = { ...boxes, main: null };
+  expect(flowBoxFaults(boxes, broken)).toEqual(["busy is missing the main box"]);
+  expect(flowBoxFaults(boxes, { ...boxes, main: box(420, 0, 476, 50) })).toEqual([
+    "main changes from 420,0-468,50 to 420,0-476,50",
+  ]);
 });
 
 it.each<[string, Partial<RailProbe>, string]>([

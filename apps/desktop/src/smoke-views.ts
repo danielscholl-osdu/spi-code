@@ -62,7 +62,7 @@ import { withSmokeServiceRuns } from "./smoke-service-runs.js";
 import { captureSidebarPins } from "./smoke-sidebar.js";
 import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
 import { captureMornings, loadMornings, type TodayCaptureContext } from "./smoke-today.js";
-import { captureTodayShared, captureTodayStates } from "./smoke-today-states.js";
+import { captureTodayFlow, captureTodayShared, captureTodayStates } from "./smoke-today-states.js";
 import { captureTopRowPins, PIN_END_PROBE } from "./smoke-top-row.js";
 
 const sweepSchedule = {
@@ -1761,6 +1761,12 @@ export async function captureSmokeViews(
       busy: mornings.busy.snapshot,
       bad: mornings.bad.snapshot,
     });
+    await captureTodayFlow(
+      todayContext,
+      mornings.calm.snapshot,
+      mornings.busy.snapshot,
+      mornings.bad.snapshot,
+    );
     section("Today states");
     await captureForks(
       {

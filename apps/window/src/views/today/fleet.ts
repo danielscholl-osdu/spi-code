@@ -6,20 +6,29 @@ import {
   type TodayFleet,
   type TodayLine,
   type TodayMemberStation,
+  type ViewSnapshot,
 } from "@spi-code/contracts";
-import { type EvidenceSelection, FORKS, type Route, routeHash } from "../../app/navigation.js";
-import { when } from "../../time.js";
-
-export type { Tone } from "./marks.js";
+import {
+  type EvidenceSelection,
+  FORKS,
+  type Route,
+  routeHash,
+  type TodayFilter,
+} from "../../app/navigation.js";
+import type { IconName } from "../../components/icons/Icon.js";
+import type { Tone } from "./marks.js";
 
 type StationFigure = TodayFleet["stations"][number];
 type DoorFigure = TodayFleet["doors"][number];
+export type FigureId = StationFigure["id"] | DoorFigure["id"] | "environment";
+export type { Tone };
 
-export const FILTER_NAMES: Readonly<Record<TodayMemberStation, string>> = {
+export const FILTER_NAMES: Readonly<Record<TodayFilter, string>> = {
   upstream: "Upstream",
   sync: "Sync PR",
   integration: "Integration",
   template: "Template",
+  main: "Main",
 };
 
 export const STATION_LABELS: Readonly<Record<StationFigure["id"], string>> = {
@@ -36,19 +45,29 @@ const DOOR_LABELS: Readonly<Record<DoorFigure["id"], string>> = {
   other: "Other PRs",
 };
 
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`;
+export const FIGURE_ICONS: Readonly<Record<FigureId, IconName>> = {
+  upstream: "upstream",
+  sync: "syncPr",
+  integration: "merge",
+  main: "branch",
+  template: "layers",
+  release: "tag",
+  dependabot: "bot",
+  other: "pr",
+  environment: "server",
+};
 
-const and = (words: readonly string[]) =>
+export const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count} ${count === 1 ? one : many}`;
+export const forksWord = (count: number) => plural(count, "fork");
+export const and = (words: readonly string[]) =>
   words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
 
-/** Forks whose sync merged and whose cascade has not yet opened an integration PR. */
 export const cascadeWaits = (figure: StationFigure) => [
   ...figure.waitingOnPerson,
   ...figure.waitingOnClock,
 ];
 
-/** Each fork list a figure holds, one line per state, for the figure's hover. */
 function forksTitle(lists: readonly [string, readonly string[] | undefined][]): string | undefined {
   const named = lists.flatMap(([word, forks]) =>
     forks?.length ? [`${word}: ${forks.join(", ")}`] : [],
@@ -68,12 +87,34 @@ const GAP_SOURCES = {
   environment: ["deployment"],
 } as const;
 
-/** A cell selects the first structured gap its own source proves. */
+const COUNTED: Readonly<Record<StationFigure["id"], string>> = {
+  upstream: "Stopped",
+  sync: "Open",
+  integration: "Open",
+  main: "Passing",
+};
+
+const SOURCE_OF: Readonly<Record<StationFigure["id"] | DoorFigure["id"], string>> = {
+  upstream: "upstream sync",
+  sync: "sync PRs",
+  integration: "integration PRs",
+  main: "main",
+  template: "template PRs",
+  release: "release PRs",
+  dependabot: "Dependabot PRs",
+  other: "other PRs",
+};
+
+export function gapNames(id: StationFigure["id"] | DoorFigure["id"], forks: readonly string[]) {
+  const source = SOURCE_OF[id];
+  return forks.length > 4 ? `${source} on ${forksWord(forks.length)}` : `${and(forks)}'s ${source}`;
+}
+
 function gapSelection(
   fleet: TodayFleet,
-  id: FlowCell["id"],
+  id: FigureId,
   forks: readonly string[],
-): { kind: "gap"; id: string } | null {
+): EvidenceSelection | null {
   const gap = fleet.gaps?.find(
     ({ fork, parts }) =>
       forks.includes(fork) &&
@@ -82,51 +123,33 @@ function gapSelection(
   return gap ? { kind: "gap", id: gap.id } : null;
 }
 
-const COUNTED: Readonly<Record<StationFigure["id"], string>> = {
-  upstream: "Stopped",
-  sync: "Open",
-  integration: "Open",
-  main: "Green",
-};
-
-/** What a cell's ⌀ names: "Sync PR not read on indexer and search"; a station, never its source. */
-const GAP_NOUNS: Readonly<Record<StationFigure["id"] | DoorFigure["id"] | "environment", string>> =
-  {
-    upstream: "Upstream",
-    sync: "Sync PR",
-    integration: "Integration",
-    main: "Main",
-    template: "Template PRs",
-    release: "Release PRs",
-    dependabot: "Dependabot PRs",
-    other: "Other PRs",
-    environment: "Deployments",
-  };
-
-/** The four marks: a filter, a link, plain text, the known-empty dot and not read. */
-export type CellKind = "filter" | "link" | "plain" | "dot" | "not-read";
+function gapOf(
+  fleet: TodayFleet,
+  id: FigureId,
+  forks: readonly string[],
+  text = gapNames(id as Exclude<FigureId, "environment">, forks),
+) {
+  return forks.length ? { text, selection: gapSelection(fleet, id, forks) } : undefined;
+}
 
 export type FlowCell = {
-  id: StationFigure["id"] | DoorFigure["id"] | "environment";
+  id: FigureId;
   label: string;
-  kind: CellKind;
-  tone?: "error" | "warning";
-  value?: string;
-  /** Muted after the value on its line: "· 18:00", "· 6 red". */
-  more?: string;
-  /** The readout's second line on Main and Environment. */
-  sub?: string;
-  tick?: boolean;
-  /** Main's red count, in red. */
-  bad?: boolean;
-  title?: string;
-  pressed?: boolean;
-  open?: () => void;
-  href?: string;
-  /** The Can wait row a door's value opens. */
-  target?: string;
-  /** The ⌀ › chip's title on a cell with a value and a gap; the chip opens Evidence. */
-  gap?: { text: string; selection: { kind: "gap"; id: string } | null };
+  icon: IconName;
+  tone?: Tone | undefined;
+  boxed: boolean;
+  value: string;
+  unknown?: boolean | undefined;
+  spoken?: string | undefined;
+  more?: string | undefined;
+  sub?: string | undefined;
+  title?: string | undefined;
+  gap?: { text: string; selection: EvidenceSelection | null } | undefined;
+  filter?: TodayFilter | undefined;
+  pressed?: boolean | undefined;
+  open?: (() => void) | undefined;
+  href?: string | undefined;
+  target?: string | undefined;
 };
 
 export type FleetCells = {
@@ -135,300 +158,415 @@ export type FleetCells = {
   doors: FlowCell[];
   main: FlowCell;
   environment: FlowCell;
-  notRead: readonly string[];
 };
 
-const TODAY = routeHash({ kind: "today" });
-
-/** Where a value's › goes, with the words its hover adds. */
 type Link = { open: () => void; href: string; says: string };
-
 const withTitle = (title: string | undefined, says: string) => (title ? `${title}\n${says}` : says);
 
-type Open = {
-  filter(station: TodayMemberStation): void;
+export type Open = {
+  filter(station: TodayFilter): void;
+  go(route: Route): void;
   cause(row: string): void;
-  upstream(): void;
-  forks(): void;
-  environment(): void;
-  evidence(selection?: EvidenceSelection | null): void;
 };
 
-/** Red when the cell holds a Blocked row, amber when it holds a Waiting on you row. */
-function toneOf(held: readonly TodayLine[]) {
-  return held.some(({ section }) => section === "blocked")
-    ? ("error" as const)
-    : held.length
-      ? ("warning" as const)
-      : undefined;
+const heldTone = (held: readonly TodayLine[]): "bad" | "warn" | undefined =>
+  held.some(({ section }) => section === "blocked") ? "bad" : held.length ? "warn" : undefined;
+
+const plus = (n: number, atLeast: boolean) => `${n}${atLeast ? "+" : ""}`;
+
+function reading(figure: {
+  red?: string | undefined;
+  value?: string | undefined;
+  running?: number | undefined;
+  clear: string;
+  proven?: boolean;
+  partial: boolean;
+}): { value: string; tone?: Tone; unknown?: boolean } {
+  if (figure.red) return { value: figure.red, tone: "bad" };
+  if (figure.value) return { value: figure.value };
+  if (figure.running)
+    return { value: `${plus(figure.running, figure.partial)} running`, tone: "work" };
+  if (figure.partial) return { value: "?", unknown: true };
+  return {
+    value: figure.clear,
+    ...(figure.proven === false ? {} : { tone: "ok" as const }),
+  };
 }
 
-function heldWord(held: readonly TodayLine[], tone: "error" | "warning") {
-  const members = new Set(held.flatMap(({ members }) => members.map(({ id }) => id))).size;
-  return `${members} ${tone === "error" ? "blocked" : "waiting"}`;
-}
-
-/** A figure's cell: a filter when tinted, else its value as a link or plain text, else a dot or ⌀. */
-function cell(
-  fleet: TodayFleet,
-  base: Pick<FlowCell, "id" | "label" | "title" | "more" | "target">,
-  figure: { notRead: readonly string[] },
-  value: string | undefined,
+function finish(
+  cell: FlowCell,
   held: readonly TodayLine[],
-  filter: TodayMemberStation | undefined,
-  pressed: TodayMemberStation | undefined,
+  filter: TodayMemberStation,
+  pressed: TodayFilter | undefined,
   link: Link | undefined,
   on: Open,
 ): FlowCell {
-  const gap = figure.notRead.length
-    ? {
-        text: `${GAP_NOUNS[base.id]} not read on ${and(figure.notRead)}`,
-        selection: gapSelection(fleet, base.id, figure.notRead),
-      }
-    : undefined;
-  const tone = filter ? toneOf(held) : undefined;
-  if (tone && filter) {
-    const on_ = pressed === filter;
+  const tone = cell.tone === "bad" ? "bad" : heldTone(held);
+  if (tone && held.length > 0) {
+    const pressedNow = pressed === filter;
+    const members = new Set(held.flatMap(({ members }) => members.map(({ id }) => id))).size;
+    const empty = /^(0( |$)|\?)/.test(cell.value);
     return {
-      ...base,
-      kind: "filter",
-      tone,
-      value: value ?? heldWord(held, tone),
-      pressed: on_,
-      open: () => on.filter(filter),
-      ...(on_ ? { title: withTitle(base.title, "Press again to show all") } : {}),
-      ...(gap ? { gap } : {}),
-    };
-  }
-  if (value)
-    return {
-      ...base,
-      kind: link ? "link" : "plain",
-      value,
-      ...(link
-        ? { open: link.open, href: link.href, title: withTitle(base.title, link.says) }
+      ...cell,
+      ...(empty
+        ? {
+            value: `${members}${cell.gap ? "+" : ""} ${tone === "bad" ? "blocked" : "to do"}`,
+            unknown: false,
+            spoken: undefined,
+          }
         : {}),
-      ...(gap ? { gap } : {}),
+      tone,
+      filter,
+      pressed: pressedNow,
+      open: () => on.filter(filter),
+      title: withTitle(
+        cell.title,
+        pressedNow ? "Press again to show all" : `Shows ${cell.label} in Yours`,
+      ),
     };
-  const { more: _more, ...rest } = base;
-  return gap ? { ...rest, ...unread(gap, on) } : { ...rest, kind: "dot" };
-}
-
-function unread(gap: { text: string; selection: { kind: "gap"; id: string } | null }, on: Open) {
-  return {
-    kind: "not-read" as const,
-    title: `${gap.text} · opens Evidence`,
-    open: () => on.evidence(gap.selection),
-    href: routeHash({ kind: "evidence", ...(gap.selection ? { selection: gap.selection } : {}) }),
-  };
-}
-
-function stationValue(figure: StationFigure): Pick<FlowCell, "value" | "more"> {
-  switch (figure.id) {
-    case "upstream": {
-      const behind = figure.behind?.length ?? 0;
-      if (figure.stopped.length) return { value: `${forksWord(figure.stopped.length)} stopped` };
-      return behind ? { value: `${forksWord(behind)} behind` } : {};
-    }
-    case "sync":
-      return figure.count ? { value: `${figure.count} open` } : {};
-    default: {
-      const cascade = cascadeWaits(figure).length;
-      if (!figure.count) return cascade ? { value: `${cascade} waiting for cascade` } : {};
-      return {
-        value: plural(figure.count, "PR"),
-        ...(figure.red.length ? { more: `· ${figure.red.length} red` } : {}),
-      };
-    }
   }
+  if (cell.unknown || !link) return cell;
+  return { ...cell, open: link.open, href: link.href, title: withTitle(cell.title, link.says) };
 }
 
-/** Main as a readout: green only when every fork was read green. */
-function mainCell(fleet: TodayFleet, figure: StationFigure, forks: number, on: Open): FlowCell {
-  const base = {
-    id: figure.id,
-    label: STATION_LABELS.main,
-    ...titled(figure),
-  };
-  const gap = figure.notRead.length
-    ? {
-        text: `${GAP_NOUNS.main} not read on ${and(figure.notRead)}`,
-        selection: gapSelection(fleet, "main", figure.notRead),
-      }
-    : undefined;
-  if (figure.stopped.length)
-    return {
-      ...base,
-      kind: "plain",
-      value: `${figure.stopped.length} red`,
-      bad: true,
-      ...(figure.count ? { sub: `${figure.count} green` } : {}),
-      ...(gap ? { gap } : {}),
-    };
-  if (forks && figure.count === forks && !gap)
-    return { ...base, kind: "plain", value: "Green", tick: true, sub: forksWord(forks) };
-  if (figure.count)
-    return { ...base, kind: "plain", value: `${figure.count} green`, ...(gap ? { gap } : {}) };
-  return gap ? { ...base, ...unread(gap, on) } : { ...base, kind: "dot" };
+function toPlace(route: Route, on: Open, name: string): Link {
+  return { open: () => on.go(route), href: routeHash(route), says: `Opens ${name}` };
 }
 
-function titled(figure: StationFigure) {
-  const title = forksTitle([
+function stationTitle(figure: StationFigure) {
+  return forksTitle([
     [COUNTED[figure.id], figure.forks],
     ["Behind", figure.behind],
-    ["Stopped", figure.stopped],
-    ["Red", figure.red],
+    ["Stopped", figure.id === "main" ? undefined : figure.stopped],
+    ["Failing", figure.id === "main" ? figure.stopped : figure.red],
     ["Running", figure.inProgress],
     ["Waiting on you", figure.waitingOnPerson],
     ["Waiting on time", figure.waitingOnClock],
-    ["Not read", figure.notRead],
   ]);
-  return title ? { title } : {};
+}
+
+function stationCell(
+  fleet: TodayFleet,
+  figure: StationFigure,
+  lines: readonly TodayLine[],
+  pressed: TodayFilter | undefined,
+  on: Open,
+): FlowCell {
+  const id = figure.id as Exclude<StationFigure["id"], "main">;
+  const partial = figure.notRead.length > 0;
+  const held = fleetLines(lines, id);
+  const running = figure.inProgress.length;
+  const behindUnknown = id === "upstream" && figure.behind === undefined;
+  let read: ReturnType<typeof reading>;
+  let more: string | undefined;
+  let spoken: string | undefined;
+  let link: Link | undefined;
+  if (id === "upstream") {
+    const behind = figure.behind?.length;
+    read = reading({
+      red: figure.stopped.length ? `${plus(figure.stopped.length, partial)} stopped` : undefined,
+      value: behind ? `${plus(behind, partial)} behind` : undefined,
+      running,
+      clear: "0 behind",
+      partial: partial || behindUnknown,
+    });
+    link = toPlace({ kind: "upstream" }, on, "Upstream");
+  } else {
+    const waits = id === "integration" ? cascadeWaits(figure).length : 0;
+    const open = figure.count > running;
+    read = reading({
+      red: figure.red.length ? `${plus(figure.count, partial)} open` : undefined,
+      value: open
+        ? `${plus(figure.count, partial)}`
+        : !running && waits
+          ? `${plus(waits, partial)} waiting`
+          : undefined,
+      running,
+      clear: "0",
+      partial,
+    });
+    if (open || read.value === "0") spoken = " open";
+    if (open && figure.red.length) more = `· ${plus(figure.red.length, partial)} failing`;
+    link = figure.count ? toPlace(FORKS, on, "Forks") : undefined;
+  }
+  const gap = gapOf(fleet, id, figure.notRead);
+  return finish(
+    {
+      id,
+      label: STATION_LABELS[id],
+      icon: FIGURE_ICONS[id],
+      boxed: true,
+      ...read,
+      ...(more ? { more } : {}),
+      ...(spoken ? { spoken } : {}),
+      title: stationTitle(figure),
+      ...(gap
+        ? { gap }
+        : behindUnknown
+          ? { gap: { text: "how far each fork is behind", selection: null } }
+          : {}),
+    },
+    held,
+    id,
+    pressed,
+    read.tone === "ok" ? undefined : link,
+    on,
+  );
+}
+
+export const templateRunning = (snapshot: Pick<ViewSnapshot, "briefing">): string[] => [
+  ...new Set(
+    (snapshot.briefing.today?.moving ?? [])
+      .filter(({ place, at, fork }) => place === "engineering" && !at && fork)
+      .map(({ fork }) => fork as string),
+  ),
+];
+
+function mainCell(
+  fleet: TodayFleet,
+  figure: StationFigure,
+  forks: number,
+  pressed: TodayFilter | undefined,
+  on: Open,
+): FlowCell {
+  const partial = figure.notRead.length > 0;
+  const base = {
+    id: "main" as const,
+    label: STATION_LABELS.main,
+    icon: FIGURE_ICONS.main,
+    boxed: true,
+    title: stationTitle(figure),
+    ...(gapOf(fleet, "main", figure.notRead) ? { gap: gapOf(fleet, "main", figure.notRead) } : {}),
+  };
+  const passing = `${plus(figure.count, partial)} passing`;
+  if (figure.stopped.length) {
+    const pressedNow = pressed === "main";
+    return {
+      ...base,
+      tone: "bad",
+      value: `${plus(figure.stopped.length, partial)} failing`,
+      ...(figure.count ? { sub: passing } : {}),
+      filter: "main",
+      pressed: pressedNow,
+      open: () => on.filter("main"),
+      title: withTitle(base.title, pressedNow ? "Press again to show all" : "Shows Main in Yours"),
+    };
+  }
+  const running = figure.inProgress.length;
+  if (running)
+    return {
+      ...base,
+      tone: "work",
+      value: figure.count ? passing : `${plus(running, partial)} running`,
+      ...(figure.count ? { sub: `${plus(running, partial)} running` } : {}),
+    };
+  if (figure.count)
+    return {
+      ...base,
+      value: passing,
+      ...(forks && figure.count === forks && !partial ? { tone: "ok" as const } : {}),
+    };
+  return partial ? { ...base, value: "?", unknown: true } : { ...base, value: "0 passing" };
+}
+
+export function environmentGap(fleet: TodayFleet): FlowCell["gap"] | undefined {
+  const { state, lanes, notRead } = fleet.environment;
+  if (state === "unread")
+    return {
+      text: "the environment's readiness",
+      selection: { kind: "gap", id: "environment:readiness" },
+    };
+  if (notRead?.length) {
+    const text =
+      notRead.length > 4
+        ? `deployments on ${forksWord(notRead.length)}`
+        : `${and(notRead)}'s deployment`;
+    return { text, selection: gapSelection(fleet, "environment", notRead) };
+  }
+  if (state === "ready" && (lanes === undefined || notRead === undefined))
+    return { text: "the environment's use", selection: null };
+  return undefined;
 }
 
 function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
   const { state, version, lanes, notRead } = fleet.environment;
-  const base = { id: "environment" as const, label: "Environment" };
-  if (state === "unread")
+  const gap = environmentGap(fleet);
+  const base = {
+    id: "environment" as const,
+    label: "Environment",
+    icon: FIGURE_ICONS.environment,
+    boxed: true,
+    ...(gap ? { gap } : {}),
+  };
+  if (state === "unread") return { ...base, value: "Not read", unknown: true };
+  const link = toPlace({ kind: "environment" }, on, "Environment");
+  const go = { open: link.open, href: link.href, title: link.says };
+  if (state === "maintenance")
     return {
       ...base,
-      ...unread(
-        { text: "Readiness not read", selection: { kind: "gap", id: "environment:readiness" } },
-        on,
-      ),
+      ...go,
+      tone: "warn",
+      value: "Maintenance",
+      ...(version ? { sub: version } : {}),
     };
+  if (!gap && !lanes && version)
+    return { ...base, ...go, tone: "ok", value: version, spoken: ", Ready" };
   const sub = [version, lanes && notRead ? `${plural(lanes, "lane")} busy` : undefined]
     .filter(Boolean)
     .join(" · ");
   return {
     ...base,
-    kind: "link",
-    value: state === "ready" ? "Ready" : "Maintenance",
-    tick: state === "ready",
-    title: "Opens Environment",
-    open: on.environment,
-    href: routeHash({ kind: "environment" }),
+    ...go,
+    value: "Ready",
     ...(sub ? { sub } : {}),
-    ...(notRead?.length
-      ? {
-          gap: {
-            text: `${GAP_NOUNS.environment} not read on ${and(notRead)}`,
-            selection: gapSelection(fleet, "environment", notRead),
-          },
-        }
-      : {}),
+    ...(gap ? {} : lanes ? { tone: "work" as const } : { tone: "ok" as const }),
   };
 }
 
-const link = (route: Route, open: () => void, says: string): Link => ({
-  open,
-  href: routeHash(route),
-  says,
-});
-
-/** The Template door from core's per-fork stages: what is owed first, dispatch then review. */
-function templateValue({ count, owed }: TodayFleet["doors"][number]): string | undefined {
-  if (!owed) return count ? `${count} to review` : undefined;
-  if (owed.dispatch) return `${owed.dispatch} to dispatch`;
-  if (owed.review) return `${owed.review} to review`;
-  return count ? `${count} open` : undefined;
+function doorLink(figure: DoorFigure, on: Open): Link | undefined {
+  const { target } = figure;
+  if (!target) return undefined;
+  if (target.kind === "cause")
+    return {
+      open: () => on.cause(target.row),
+      href: routeHash({ kind: "today" }),
+      says: `Shows the ${DOOR_LABELS[figure.id]} row in Can wait`,
+    };
+  return toPlace({ kind: "engineering-system" }, on, "Template");
 }
 
-/**
- * Today's flow from core's fleet figures. A cell is tinted only when it holds a row of Yours;
- * Upstream, Sync PR, Integration and Template then toggle their filter.
- */
+function doorCell(
+  fleet: TodayFleet,
+  figure: DoorFigure,
+  snapshot: Pick<ViewSnapshot, "briefing">,
+  lines: readonly TodayLine[],
+  pressed: TodayFilter | undefined,
+  on: Open,
+): FlowCell {
+  const { id } = figure;
+  const coverage = id === "template" ? figure.coverage : undefined;
+  const coverageGap = coverage?.read === false;
+  const partial = figure.notRead.length > 0 || coverageGap;
+  const gap =
+    gapOf(fleet, id, figure.notRead) ??
+    (coverageGap ? { text: "Template coverage not read", selection: null } : undefined);
+  const base = {
+    id,
+    label: DOOR_LABELS[id],
+    icon: FIGURE_ICONS[id],
+    boxed: false,
+    ...(gap ? { gap } : {}),
+    ...(figure.target?.kind === "cause" ? { target: figure.target.row } : {}),
+  };
+  const title = forksTitle([
+    ["Open", figure.forks],
+    ["Not read", figure.notRead],
+  ]);
+  const link = doorLink(figure, on);
+  if (id !== "template") {
+    const read = reading({
+      value: figure.count ? plus(figure.count, partial) : undefined,
+      clear: "0",
+      partial,
+    });
+    return {
+      ...base,
+      ...read,
+      ...(read.unknown ? {} : { spoken: " open" }),
+      title: link ? withTitle(title, link.says) : title,
+      ...(!read.unknown && link ? { open: link.open, href: link.href } : {}),
+    };
+  }
+  const running = templateRunning(snapshot);
+  const held = fleetLines(lines, "template");
+  const owed = figure.owed;
+  const value = owed?.dispatch
+    ? `${plus(owed.dispatch, partial)} to dispatch`
+    : owed?.review
+      ? `${plus(owed.review, partial)} to review`
+      : figure.count > running.length
+        ? plus(figure.count, partial)
+        : undefined;
+  const proven = coverage?.complete === true;
+  const read = reading({
+    value,
+    running: running.length,
+    clear: "0",
+    proven,
+    partial,
+  });
+  const coverageTitle = coverage
+    ? `${coverage.merged} merged, ${coverage.checking} checking of ${coverage.of} on ${coverage.target}; coverage ${coverage.read ? "read" : "not read"}, ${coverage.complete ? "complete" : "incomplete"}`
+    : undefined;
+  return finish(
+    {
+      ...base,
+      ...read,
+      ...(!heldTone(held) && (owed?.dispatch || owed?.review) ? { tone: "warn" as const } : {}),
+      ...(read.value === "0" || value === plus(figure.count, partial) ? { spoken: " open" } : {}),
+      title: [title, running.length ? `Running: ${running.join(", ")}` : undefined, coverageTitle]
+        .filter(Boolean)
+        .join("\n"),
+    },
+    held,
+    "template",
+    pressed,
+    read.value === "0" && read.tone === "ok" ? undefined : link,
+    on,
+  );
+}
+
 export function fleetCells(
   fleet: TodayFleet,
-  lines: readonly TodayLine[],
-  pressed: TodayMemberStation | undefined,
+  snapshot: Pick<ViewSnapshot, "briefing">,
+  pressed: TodayFilter | undefined,
   on: Open,
 ): FleetCells {
+  const lines = snapshot.briefing.lines ?? [];
   const forks = fleet.forks.yours.length + fleet.forks.rest.forks.length;
-  const nextSync = fleet.nextSyncAt ? `· ${when(fleet.nextSyncAt)}` : undefined;
-  const stations = fleet.stations.flatMap((figure): FlowCell[] => {
-    if (figure.id === "main") return [];
-    const { value, more } = stationValue(figure);
-    const behind = figure.id === "upstream" && !figure.stopped.length && value;
-    return [
-      cell(
-        fleet,
-        {
-          id: figure.id,
-          label: STATION_LABELS[figure.id],
-          ...titled(figure),
-          ...(more ? { more } : behind && nextSync ? { more: nextSync } : {}),
-        },
-        figure,
-        value,
-        fleetLines(lines, figure.id),
-        figure.id,
-        pressed,
-        figure.id === "upstream"
-          ? link({ kind: "upstream" }, on.upstream, "Opens Upstream")
-          : figure.id === "sync"
-            ? link(FORKS, on.forks, "Opens Forks")
-            : undefined,
-        on,
-      ),
-    ];
-  });
-  const doors = fleet.doors.map((figure) => {
-    const { target } = figure;
-    const title = forksTitle([
-      ["Open", figure.forks],
-      ["Not read", figure.notRead],
-    ]);
-    const value =
-      figure.id === "template"
-        ? templateValue(figure)
-        : figure.count
-          ? `${figure.count} open`
-          : undefined;
-    return cell(
-      fleet,
-      {
-        id: figure.id,
-        label: DOOR_LABELS[figure.id],
-        ...(title ? { title } : {}),
-        ...(target?.kind === "cause" ? { target: target.row } : {}),
-      },
-      figure,
-      value,
-      figure.id === "template" ? fleetLines(lines, "template") : [],
-      figure.id === "template" ? "template" : undefined,
-      pressed,
-      target?.kind === "cause"
-        ? {
-            open: () => on.cause(target.row),
-            href: TODAY,
-            says: `Shows the ${DOOR_LABELS[figure.id]} row in Can wait`,
-          }
-        : undefined,
-      on,
-    );
-  });
   const main = fleet.stations.find(({ id }) => id === "main");
   return {
     label: `How code is reaching main across the ${forksWord(forks)}`,
-    stations,
-    doors,
+    stations: fleet.stations.flatMap((figure) =>
+      figure.id === "main" ? [] : [stationCell(fleet, figure, lines, pressed, on)],
+    ),
+    doors: fleet.doors.map((figure) => doorCell(fleet, figure, snapshot, lines, pressed, on)),
     main: main
-      ? mainCell(fleet, main, forks, on)
-      : { id: "main", label: STATION_LABELS.main, kind: "dot" },
+      ? mainCell(fleet, main, forks, pressed, on)
+      : {
+          id: "main",
+          label: STATION_LABELS.main,
+          icon: FIGURE_ICONS.main,
+          boxed: true,
+          value: "?",
+          unknown: true,
+          gap: { text: "main on every fork", selection: null },
+        },
     environment: environmentCell(fleet, on),
-    notRead: fleet.notRead ?? flowNotRead(fleet),
   };
 }
 
-/**
- * What Yours names while a filter is on: the figure's not-read forks, and on Integration the forks
- * waiting for their cascade, which wait on no one and so have no row.
- */
+const isMainLine = (line: Pick<TodayLine, "headline" | "members">) =>
+  /^Main build failed$/i.test(line.headline) ||
+  line.members.some(({ id, ids }) => [id, ...ids].some((item) => item.startsWith("main:")));
+
+export function filterLines(
+  lines: readonly TodayLine[],
+  station: TodayFilter | undefined,
+): TodayLine[] {
+  if (!station) return [...lines];
+  return station === "main" ? lines.filter(isMainLine) : fleetLines(lines, station);
+}
+
 export function filterFigure(
   fleet: TodayFleet | undefined,
-  station: TodayMemberStation,
+  station: TodayFilter,
 ): { notRead: readonly string[]; cascade: readonly string[] } {
+  if (station === "main")
+    return {
+      notRead: fleet?.stations.find(({ id }) => id === "main")?.notRead ?? [],
+      cascade: [],
+    };
   if (station === "template") {
     const door = fleet?.doors.find(({ id }) => id === "template");
     return { notRead: door?.notRead ?? [], cascade: [] };
@@ -439,10 +577,3 @@ export function filterFigure(
     cascade: figure && station === "integration" ? cascadeWaits(figure) : [],
   };
 }
-
-/** Every fork a figure in the flow did not read, once each, in figure order. */
-function flowNotRead(fleet: TodayFleet): string[] {
-  return [...new Set([...fleet.stations, ...fleet.doors].flatMap(({ notRead }) => notRead))];
-}
-
-export const forksWord = (count: number) => plural(count, "fork");

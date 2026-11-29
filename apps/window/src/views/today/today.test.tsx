@@ -85,9 +85,13 @@ describe.each(NAMES)("on the %s morning", (name) => {
     expect(
       [...(frame?.children ?? [])].map((child) => child.className || child.getAttribute("role")),
     ).toEqual([...(fleet ? ["fleet"] : []), "today-tabrow", "tabpanel"]);
-    expect(frame?.querySelector(".fleet > .today-not-read") !== null).toBe(
-      (fleet?.notRead?.length ?? 0) > 0,
-    );
+    expect(frame?.querySelector(".fleet > .today-not-read")).toBeNull();
+    const unreadFigures =
+      [...(fleet?.stations ?? []), ...(fleet?.doors ?? [])].filter(
+        ({ notRead }) => notRead.length > 0,
+      ).length + (fleet?.environment.notRead?.length ? 1 : 0);
+    if (unreadFigures > 0)
+      expect(frame?.querySelectorAll(".fleet .today-gap")).toHaveLength(unreadFigures);
     const order = ["blocked", "waiting", "moving", "can-wait", "history"];
     const sections = [...(frame?.querySelectorAll<HTMLElement>(".today-section") ?? [])].map(
       ({ dataset }) => dataset.section ?? "",

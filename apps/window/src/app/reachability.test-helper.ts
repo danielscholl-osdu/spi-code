@@ -4,7 +4,7 @@
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { restatesHeadline } from "../components/opened-body/content.js";
 import { plainTitle } from "../text.js";
-import { instantsIn, timedText, when } from "../time.js";
+import { instantsIn, timedText } from "../time.js";
 import { activityView } from "../views/environment/activity.js";
 import { borrowDetail, borrowInRange } from "../views/environment/borrows.js";
 import { environmentOpening, runName } from "../views/environment/opening.js";
@@ -1174,11 +1174,14 @@ type Summary = NonNullable<ViewSnapshot["briefing"]["today"]>;
 
 /** A cell's count from its own words; a dot, ⌀ or a word about rows held reads 0. */
 const cellCount = (pattern: RegExp) => (element: Element) =>
-  element.querySelector(".fleet-value")?.textContent?.match(pattern)?.[1] ?? "0";
+  element
+    .querySelector(".fleet-value")
+    ?.textContent?.replace(/\u00a0/g, " ")
+    .match(pattern)?.[1] ?? "0";
 const STATION_COUNTS: Readonly<Record<string, RegExp>> = {
-  upstream: /^(\d+) forks? stopped/,
-  sync: /^(\d+) open/,
-  integration: /^(\d+) PRs?/,
+  upstream: /^(\d+)\+? stopped/,
+  sync: /^(\d+)\+?.* open/,
+  integration: /^(\d+)\+?.* open/,
 };
 
 /** The fleet flow on Yours: each station's and door's figure, the forks behind it, and where it opens. */
@@ -1190,7 +1193,10 @@ function fleetCases(today: Summary, add: Add) {
     for (const [key, list] of Object.entries(lists))
       list.forEach((fork, at) => {
         add(`${pointer}/${key}/${at}`, fork, TODAY, selector, {
-          attribute: "title",
+          read: (element) =>
+            element.querySelector(".fleet-hit")?.getAttribute("title") ??
+            element.getAttribute("title") ??
+            "",
           contains: true,
         });
       });
@@ -1203,7 +1209,8 @@ function fleetCases(today: Summary, add: Add) {
       add(`${pointer}/count`, figure.count, TODAY, station, {
         read: (element) =>
           (element.textContent ?? "")
-            .match(/(\d+) green|Green(\d+) forks?/)
+            .replace(/\u00a0/g, " ")
+            .match(/(\d+)\+? passing/)
             ?.slice(1)
             .find(Boolean) ?? "0",
       });
@@ -1240,7 +1247,35 @@ function fleetCases(today: Summary, add: Add) {
       read: cellCount(/^(\d+) (?:open|to review)/),
     });
     forks(pointer, door, { forks: figure.forks, notRead: figure.notRead });
-    const { owed, target } = figure;
+    const { owed, target, coverage } = figure;
+    if (coverage) {
+      const readTitle = (element: Element) =>
+        element.querySelector(".fleet-hit")?.getAttribute("title") ??
+        element.getAttribute("title") ??
+        "";
+      add(`${pointer}/coverage/target`, coverage.target, TODAY, door, {
+        read: (element) => readTitle(element).match(/ on ([^;]+);/)?.[1] ?? "",
+      });
+      add(`${pointer}/coverage/merged`, coverage.merged, TODAY, door, {
+        read: (element) => readTitle(element).match(/(\d+) merged/)?.[1] ?? "0",
+      });
+      add(`${pointer}/coverage/checking`, coverage.checking, TODAY, door, {
+        read: (element) => readTitle(element).match(/(\d+) checking/)?.[1] ?? "0",
+      });
+      add(`${pointer}/coverage/of`, coverage.of, TODAY, door, {
+        read: (element) => readTitle(element).match(/checking of (\d+)/)?.[1] ?? "0",
+      });
+      add(`${pointer}/coverage/read`, coverage.read, TODAY, door, {
+        read: (element) => String(readTitle(element).includes("coverage read")),
+      });
+      add(`${pointer}/coverage/complete`, coverage.complete, TODAY, door, {
+        read: (element) =>
+          String(
+            element.classList.contains("fleet-cell") &&
+              (element as HTMLElement).dataset.tone === "ok",
+          ),
+      });
+    }
     if (owed) {
       add(`${pointer}/owed/dispatch`, owed.dispatch, TODAY, door, {
         read: cellCount(/^(\d+) to dispatch/),
@@ -1252,7 +1287,8 @@ function fleetCases(today: Summary, add: Add) {
     }
     if (!target) return;
     add(`${pointer}/target/kind`, target.kind, TODAY, door, {
-      read: (element) => (element.hasAttribute("aria-pressed") ? "station" : "cause"),
+      read: (element) =>
+        element.querySelector(".fleet-hit")?.hasAttribute("aria-pressed") ? "station" : "cause",
     });
     if (target.kind === "station")
       add(`${pointer}/target/station`, target.station, TODAY, door, { attribute: "data-door" });
@@ -1260,38 +1296,30 @@ function fleetCases(today: Summary, add: Add) {
       add(`${pointer}/target/row`, target.row, TODAY, door, {
         attribute: "data-target",
         opens: {
-          click: door,
+          click: `${door} .fleet-hit`,
           opened: `tr.today-row--cause[data-row=${quote(target.row)}][data-open]`,
         },
       });
   });
-  const upstream = fleet.stations.find(({ id }) => id === "upstream");
-  if (fleet.nextSyncAt && upstream?.behind?.length && !upstream.stopped.length)
-    add(
-      `${base}/nextSyncAt`,
-      `· ${when(fleet.nextSyncAt)}`,
-      TODAY,
-      '.fleet-cell[data-station="upstream"] .fleet-more',
-    );
   const environment = '.fleet-cell[data-station="environment"]';
   add(`${base}/environment/state`, fleet.environment.state, TODAY, environment, {
     read: (element) =>
-      element.getAttribute("data-kind") === "not-read"
+      element.classList.contains("fleet-cell--unknown")
         ? "unread"
-        : /^✓ Ready/.test(element.querySelector(".fleet-value")?.textContent ?? "")
+        : /\bReady\b/.test(element.querySelector(".fleet-value")?.textContent ?? "")
           ? "ready"
           : /^Maintenance/.test(element.querySelector(".fleet-value")?.textContent ?? "")
             ? "maintenance"
             : "",
   });
   if (fleet.environment.state !== "unread" && fleet.environment.version)
-    add(
-      `${base}/environment/version`,
-      fleet.environment.version,
-      TODAY,
-      `${environment} .fleet-sub`,
-      { contains: true },
-    );
+    add(`${base}/environment/version`, fleet.environment.version, TODAY, environment, {
+      read: (element) =>
+        element.querySelector(".fleet-sub")?.textContent ??
+        element.querySelector(".fleet-value")?.textContent?.replace(", Ready", "") ??
+        "",
+      contains: true,
+    });
   if (
     fleet.environment.state !== "unread" &&
     fleet.environment.lanes !== undefined &&
@@ -1302,7 +1330,7 @@ function fleetCases(today: Summary, add: Add) {
         element.querySelector(".fleet-sub")?.textContent?.match(/(\d+) lanes? busy/)?.[1] ?? "0",
     });
   fleet.environment.notRead?.forEach((fork, at) => {
-    add(`${base}/environment/notRead/${at}`, fork, TODAY, `${environment} + .today-gap`, {
+    add(`${base}/environment/notRead/${at}`, fork, TODAY, `${environment} .today-gap`, {
       attribute: "data-tip",
       contains: true,
     });
@@ -1575,18 +1603,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       "spicode-mknz.6: Backlog will draw High alerts' SPI and upstream split when both lanes are exact",
     pending: true,
   },
-  "today-template-coverage": {
-    patterns: [
-      "/briefing/today/fleet/doors/#/coverage/target",
-      "/briefing/today/fleet/doors/#/coverage/merged",
-      "/briefing/today/fleet/doors/#/coverage/checking",
-      "/briefing/today/fleet/doors/#/coverage/of",
-      "/briefing/today/fleet/doors/#/coverage/read",
-      "/briefing/today/fleet/doors/#/coverage/complete",
-    ],
-    reason:
-      "spicode-mknz.11 draws Template coverage in the flow; spicode-mknz.7 reads the complete result in Forks and the sidebar",
-  },
   "security-fresh": {
     patterns: ["/briefing/places/#/fresh/itemIds/#"],
     reason:
@@ -1639,11 +1655,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "next-sync-beside-behind": {
     patterns: [`${FLEET}/nextSyncAt`],
     reason:
-      "spi-code-today.md, The fleet flow: Upstream names the next sync beside forks behind, never beside forks stopped",
-    when: (_value, { snapshot }) => {
-      const upstream = snapshot.briefing.today?.fleet?.stations.find(({ id }) => id === "upstream");
-      return !upstream?.behind?.length || upstream.stopped.length > 0;
-    },
+      "The settled fleet flow keeps every cell's shape and draws no next-sync time; the Upstream place owns cadence.",
   },
   "today-join": {
     patterns: ["/briefing/repositories/rows/#/sections/#/lines/#/onToday/rel"],

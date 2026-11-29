@@ -1,10 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { SweepProgress, TodayMemberStation } from "@spi-code/contracts";
+import type { SweepProgress } from "@spi-code/contracts";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
-import type { TodayTab } from "../../app/navigation.js";
+import type { TodayFilter, TodayTab } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { FirstSweepBody } from "../../components/sweep/FirstSweepBody.js";
 import { openFreshness } from "../../components/sweep/reveal.js";
@@ -95,7 +95,7 @@ export default function Today({
   onOpenSettings?: () => void;
   onOpenEvidence?: () => void;
   tab?: TodayTab | undefined;
-  station?: TodayMemberStation | undefined;
+  station?: TodayFilter | undefined;
 }) {
   const snapshot = useStore(store, (state) => state.snapshot);
   const progress = useStore(store, (state) => state.progress);

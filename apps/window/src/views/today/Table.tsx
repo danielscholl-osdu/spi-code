@@ -5,13 +5,11 @@ import {
   type Briefing,
   type CanWaitCauses,
   type FocusItem,
-  fleetLines,
   type Link,
   type TodayDeadline,
   type TodayHistory,
   type TodayLine,
   type TodayMember,
-  type TodayMemberStation,
   todayCounts,
   type ViewSnapshot,
 } from "@spi-code/contracts";
@@ -22,6 +20,7 @@ import {
   openEvidence,
   routeHash,
   setOpenSelection,
+  type TodayFilter,
   useOpenSelection,
 } from "../../app/navigation.js";
 import { Octicon } from "../../components/icons/Octicon.js";
@@ -38,7 +37,7 @@ import { RequestOwner } from "../../threads/RequestOwner.js";
 import { clockTime, dayClock, timedText } from "../../time.js";
 import { CanWait } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
-import { forksWord } from "./fleet.js";
+import { filterLines, forksWord } from "./fleet.js";
 import { type LowerSection, lowerSections } from "./Lower.js";
 import { ageInOneUnit, ForkName, Section } from "./parts.js";
 import "./table.css";
@@ -427,7 +426,7 @@ function Pending({ snapshot }: { snapshot: ViewSnapshot | null | undefined }) {
 /** The Can wait causes Yours draws: none under a station filter, nor beside a briefing with no lines. */
 export function drawnCauses(
   briefing: Pick<Briefing, "lines" | "today">,
-  station?: TodayMemberStation,
+  station?: TodayFilter,
 ): CanWaitCauses | undefined {
   return briefing.lines && !station ? briefing.today?.causes : undefined;
 }
@@ -452,7 +451,7 @@ export function TodayTable({
   calm,
 }: {
   snapshot: ViewSnapshot;
-  station?: TodayMemberStation | undefined;
+  station?: TodayFilter | undefined;
   /** What an empty Yours says; null says nothing, and leaving it out says what the read allows. */
   calm?: string | null;
 }) {
@@ -462,7 +461,7 @@ export function TodayTable({
   const table = useRef<HTMLDivElement>(null);
   const openers = useRef(new Map<string, HTMLButtonElement | null>());
   const close = useCallback(() => setOpenSelection(null), []);
-  const shown = lines && station ? fleetLines(lines, station) : (lines ?? []);
+  const shown = lines && station ? filterLines(lines, station) : (lines ?? []);
   const rows = shown.flatMap((line) => {
     const index = lines?.findIndex(({ id }) => id === line.id) ?? -1;
     return rowsOf(line, index, lines?.[index]);

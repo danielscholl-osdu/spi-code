@@ -342,7 +342,7 @@ export async function captureMornings(
           document.querySelector(".today .today-calm")?.textContent.trim() ?? "",
           ${DRAWN_MEMBERS},
           document.querySelector('.today .today-tab[aria-selected="true"]')?.dataset.todayTab ?? "",
-          [...document.querySelectorAll('.today .fleet-flow [aria-pressed="true"]')].map(item => item.dataset.station ?? item.dataset.door).join(" "),
+          [...document.querySelectorAll('.today .fleet-flow [aria-pressed="true"]')].map(item => item.dataset.filter ?? "").join(" "),
           document.querySelector('[data-sidebar-row=today] .sidebar-pip')?.textContent.trim() ?? "",
           document.getElementById(document.querySelector("[data-sweep-line]")?.getAttribute("aria-labelledby") ?? "")?.textContent ?? "",
           document.querySelector("main .today-read-gap")?.dataset.tip ?? ""

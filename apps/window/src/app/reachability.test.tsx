@@ -119,12 +119,9 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
       "since-undrawn /briefing/since/asOf",
       "since-undrawn /briefing/since/rows/#/slots/#/origin",
     ];
-    const stopped = "next-sync-beside-behind /briefing/today/fleet/nextSyncAt";
-    expect([...coverage(fixture(), cases).stale].sort()).toEqual([...optional, stopped].sort());
+    expect([...coverage(fixture(), cases).stale].sort()).toEqual(optional);
     const used = coverage(optionalSince(), cases).stale;
     expect(optional.filter((entry) => used.includes(entry))).toEqual([]);
-    const morning = upstreamStopped();
-    expect(coverage(morning, reachCases(morning)).stale).not.toContain(stopped);
   });
 
   it("starts every home at a signed-off place, and one name means one home", () => {

@@ -94,8 +94,11 @@ const row = (lineId: string, itemId?: string) => {
 };
 const click = (element: Element | null | undefined) =>
   act(async () => {
-    element?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    (element as HTMLElement).click();
+    const target = element?.matches(".fleet-cell")
+      ? (element.querySelector(".fleet-hit") ?? element)
+      : element;
+    target?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    (target as HTMLElement).click();
   });
 const press = (key: string, init: KeyboardEventInit = {}) =>
   act(async () => {
@@ -131,14 +134,18 @@ const chips = (id: string) =>
 const headCount = (id: string) =>
   section(id)?.querySelector(".today-section-head .today-section-count")?.textContent;
 const scope = () => container.querySelector(".today-tabrow .today-filter-scope")?.textContent;
-const value = (id: string) =>
-  (station(id) ?? door(id))
-    ?.querySelector(".fleet-value")
-    ?.textContent?.replace(/\s+/g, " ")
-    .trim();
+const value = (id: string) => {
+  const visible = (station(id) ?? door(id))?.querySelector(".fleet-value")?.cloneNode(true) as
+    | HTMLElement
+    | undefined;
+  visible?.querySelectorAll(".visually-hidden").forEach((node) => {
+    node.remove();
+  });
+  return visible?.textContent?.replace(/\s+/g, " ").trim();
+};
 const readout = (id: string) => [value(id), station(id)?.querySelector(".fleet-sub")?.textContent];
 const chip = (id: string) =>
-  (station(id) ?? door(id))?.parentElement?.querySelector<HTMLAnchorElement>(".today-gap");
+  (station(id) ?? door(id))?.querySelector<HTMLAnchorElement>(".today-gap");
 
 it("draws 16 Nov as 3 Blocked and 22 Waiting on you in 11 rows, with no verb", async () => {
   await render();
@@ -505,7 +512,7 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
   it.each([
     [{ dispatch: 2, review: 1 }, "2 to dispatch"],
     [{ dispatch: 0, review: 3 }, "3 to review"],
-    [{ dispatch: 0, review: 0 }, "2 open"],
+    [{ dispatch: 0, review: 0 }, "2"],
   ])(
     "the flow's Template cell reads core's owed stages %o, with no rollout row on Yours",
     async (owed, says) => {
@@ -764,10 +771,10 @@ describe("the fleet flow filters Yours", () => {
       await render(body);
       const all = memberIds();
       const target = id === "template" ? door(id) : station(id);
-      expect(target?.tagName).toBe("BUTTON");
+      expect(target?.querySelector(".fleet-hit")?.tagName).toBe("BUTTON");
       await click(target);
       expect(route()).toEqual({ kind: "today", station: id });
-      expect(target?.getAttribute("aria-pressed")).toBe("true");
+      expect(target?.querySelector(".fleet-hit")?.getAttribute("aria-pressed")).toBe("true");
       expect(memberIds().sort()).toEqual(atStation(body, id).sort());
       expect(memberIds().length).toBeGreaterThan(0);
       expect(section("can-wait")).toBeNull();
@@ -778,7 +785,7 @@ describe("the fleet flow filters Yours", () => {
       expect(route()).toEqual({ kind: "today" });
       expect(memberIds()).toEqual(all);
       expect(sections()).toEqual(["blocked", "waiting", "moving", "can-wait", "history"]);
-      await click(target);
+      await click(id === "template" ? door(id) : station(id));
       await click(id === "template" ? door(id) : station(id));
       expect(route()).toEqual({ kind: "today" });
       expect(memberIds()).toEqual(all);
@@ -835,53 +842,112 @@ describe("the fleet flow filters Yours", () => {
       waitingOnClock: ["search"],
     });
     await render(body, "#today/yours/integration");
-    expect(value("integration")).toBe("1 waiting for cascade");
-    expect(chip("integration")?.getAttribute("data-tip")).toBe(
-      "Not read: Integration not read on file",
-    );
+    expect(value("integration")).toBe("1+ waiting");
+    expect(chip("integration")?.getAttribute("data-tip")).toBe("Not read: file's integration PRs");
     expect(container.querySelector(".today-filter-note")?.textContent).toBe(
       "Waiting for cascade on search.",
     );
     expect(memberIds().sort()).toEqual(atStation(body, "integration").sort());
   });
 
-  it("Main reads green only when every fork was read green, and red over its green count", async () => {
+  it("Main reads passing, failing and running in precedence order and only completes green", async () => {
     const body = whole();
     const stations = body.briefing.today?.fleet?.stations ?? [];
     const integration = stations.find(({ id }) => id === "integration");
     const main = stations.find(({ id }) => id === "main");
     if (!integration || !main) throw new Error("16 Nov has its Integration and Main figures");
     await render(body);
-    expect(readout("main")).toEqual(["✓ Green", "13 forks"]);
+    expect(readout("main")).toEqual(["13 passing", undefined]);
+    expect(station("main")?.dataset.tone).toBe("ok");
     await unmount();
     container.remove();
 
     Object.assign(main, { count: 11, forks: main.forks.slice(0, 11), notRead: ["file", "unit"] });
     await render(body);
-    expect(readout("main")).toEqual(["11 green", undefined]);
-    expect(chip("main")?.getAttribute("data-tip")).toBe("Not read: Main not read on file and unit");
+    expect(readout("main")).toEqual(["11+ passing", undefined]);
+    expect(station("main")?.dataset.tone).toBeUndefined();
+    expect(chip("main")?.getAttribute("data-tip")).toBe("Not read: file and unit's main");
     await unmount();
     container.remove();
 
     Object.assign(integration, { stopped: ["unit"], red: ["unit"] });
     Object.assign(main, { stopped: ["search"] });
     await render(body);
-    expect(value("integration")).toBe(`${integration.count} PRs · 1 red`);
-    expect(readout("main")).toEqual(["1 red", "11 green"]);
-    expect(station("main")?.querySelector(".fleet-value--bad")).not.toBeNull();
+    expect(value("integration")).toBe("8 open · 1 failing");
+    expect(readout("main")).toEqual(["1+ failing", "11+ passing"]);
+    expect(station("main")?.dataset.tone).toBe("bad");
     await unmount();
     container.remove();
 
     Object.assign(main, { count: 0, forks: [], stopped: [] });
     await render(body);
-    expect(station("main")?.dataset.kind).toBe("not-read");
-    expect(station("main")?.textContent).not.toMatch(/Green|green|·/);
+    expect(value("main")).toBe("?");
+    expect(station("main")?.className).toContain("fleet-cell--unknown");
+    expect(station("main")?.textContent).not.toMatch(/passing|failing|·/);
+  });
+
+  it("red, value, running and clear resolve in that order for one station", async () => {
+    const body = whole();
+    body.briefing.lines = [];
+    const upstream = body.briefing.today?.fleet?.stations.find(({ id }) => id === "upstream");
+    if (!upstream) throw new Error("16 Nov has its Upstream figure");
+    Object.assign(upstream, { stopped: ["search"], behind: ["file"], inProgress: ["unit"] });
+    await render(body);
+    expect(value("upstream")).toBe("1 stopped");
+    expect(station("upstream")?.dataset.tone).toBe("bad");
+    await unmount();
+    container.remove();
+
+    Object.assign(upstream, { stopped: [], count: 1, forks: ["file"] });
+    await render(body);
+    expect(value("upstream")).toBe("1 behind");
+    expect(station("upstream")?.dataset.tone).toBeUndefined();
+    await unmount();
+    container.remove();
+
+    Object.assign(upstream, { behind: [], count: 0, forks: [], inProgress: ["unit"] });
+    await render(body);
+    expect(value("upstream")).toBe("1 running");
+    expect(station("upstream")?.dataset.tone).toBe("work");
+    await unmount();
+    container.remove();
+
+    upstream.inProgress = [];
+    await render(body);
+    expect(value("upstream")).toBe("0 behind");
+    expect(station("upstream")?.dataset.tone).toBe("ok");
+  });
+
+  it("a failing Main filters Yours to its own rows", async () => {
+    const body = whole();
+    const figure = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
+    const line = body.briefing.lines?.[0];
+    const member = line?.members[0];
+    if (!figure || !line || !member) throw new Error("16 Nov has Main and a line");
+    const { station: _station, ...rest } = member;
+    figure.stopped = ["search"];
+    line.id = "blocked:main";
+    line.section = "blocked";
+    line.headline = "Main build failed";
+    line.members = [
+      {
+        ...rest,
+        id: "main:search",
+        ids: ["main:search"],
+        fork: "search",
+      },
+    ];
+    await render(body);
+    await click(station("main"));
+    expect(route()).toEqual({ kind: "today", station: "main" });
+    expect(memberIds()).toEqual(["main:search"]);
+    expect(scope()).toBe("Main · 1 blocked");
   });
 
   it.each([
-    ["later today", 18, "· 18:00"],
-    ["on another day this week", 19, "· Thu 18:00"],
-  ] as const)("Upstream counts forks behind with a next sync %s", async (_, day, more) => {
+    ["later today", 18],
+    ["on another day this week", 19],
+  ] as const)("Upstream keeps its one shape with a next sync %s", async (_, day) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date(2026, 10, 18, 9, 0));
@@ -892,49 +958,37 @@ describe("the fleet flow filters Yours", () => {
       fleet.nextSyncAt = new Date(2026, 10, day, 18, 0).toISOString();
       Object.assign(upstream, { count: 0, forks: [], stopped: [], behind: ["file", "unit"] });
       await render(body);
-      expect(value("upstream")).toBe(`2 forks behind ${more}`);
+      expect(value("upstream")).toBe("2 behind");
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it.each([
-    ["#today", false],
-    ["#today/yours/sync", false],
-    ["#today/forks", false],
-    ["#today", true],
-  ])(
-    "at %s says what was not read once, under the flow, by core's names (past four: %s)",
-    async (hash, many) => {
+  it("a partial twelve is at least twelve and never green or a bare zero", async () => {
+    const body = whole();
+    body.briefing.lines = [];
+    const release = body.briefing.today?.fleet?.doors.find(({ id }) => id === "release");
+    const main = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
+    if (!release || !main) throw new Error("16 Nov has Release and Main figures");
+    Object.assign(release, { count: 12, notRead: ["file"] });
+    Object.assign(main, { count: 0, forks: [], stopped: [], inProgress: [], notRead: ["file"] });
+    await render(body);
+    expect(value("release")).toBe("12+");
+    expect(door("release")?.dataset.tone).toBeUndefined();
+    expect(value("main")).toBe("?");
+    expect(station("main")?.dataset.tone).toBeUndefined();
+  });
+
+  it.each(["#today", "#today/yours/sync", "#today/forks"])(
+    "at %s keeps not-read beside each cell and never under the flow",
+    async (hash) => {
       const body = whole();
-      const fleet = body.briefing.today?.fleet;
-      if (!fleet) throw new Error("16 Nov has its fleet");
-      fleet.notRead = many
-        ? [
-            "file's main run",
-            "unit's deployment",
-            "legal's upstream",
-            "schema's main run",
-            "search's upstream",
-          ]
-        : ["file's pull requests", "unit's pull requests and main run"];
       await render(body, hash);
-      const lines = container.querySelectorAll(".today-not-read");
-      expect(lines).toHaveLength(1);
-      expect(lines[0]?.parentElement?.className).toBe("fleet");
-      expect(lines[0]?.previousElementSibling?.className).toBe("fleet-flow");
-      expect(lines[0]?.textContent).toBe(
-        many
-          ? "⌀ Not read on 5 forks · Evidence ›"
-          : "⌀ Not read: file's pull requests, unit's pull requests and main run · Evidence ›",
-      );
-      expect(lines[0]?.getAttribute("title")).toBe(many ? fleet.notRead.join("\n") : null);
-      await click(lines[0]?.querySelector("a"));
-      expect(route()?.kind).toBe("evidence");
+      expect(container.querySelector(".today-not-read")).toBeNull();
     },
   );
 
-  it("a filter over forks not read never says its list is empty, and nothing unread draws no line", async () => {
+  it("a filter over an unread value draws a triangle and never says its list is empty", async () => {
     await render(whole());
     expect(container.querySelector(".today-not-read")).toBeNull();
     await unmount();
@@ -951,12 +1005,10 @@ describe("the fleet flow filters Yours", () => {
       ({ members }) => !members.some(({ station }) => station === "upstream"),
     );
     await render(empty, "#today/yours/upstream");
-    expect(station("upstream")?.dataset.kind).toBe("not-read");
-    expect(station("upstream")?.title).toBe("Upstream not read on indexer · opens Evidence");
-    expect(container.querySelectorAll(".today-not-read")).toHaveLength(1);
-    expect(container.querySelector(".today-not-read")?.textContent).toMatch(
-      /^⌀ Not read: indexer's upstream/,
-    );
+    expect(value("upstream")).toBe("?");
+    expect(station("upstream")?.className).toContain("fleet-cell--unknown");
+    expect(chip("upstream")?.getAttribute("data-tip")).toBe("Not read: indexer's upstream sync");
+    expect(container.querySelector(".today-not-read")).toBeNull();
     expect(container.querySelector(".today-calm")).toBeNull();
     expect(container.querySelector("[role=tabpanel]")?.textContent).not.toMatch(
       /\bNone\b|Nothing|fine|\b0\b/,
@@ -972,9 +1024,9 @@ describe("the fleet flow filters Yours", () => {
     Object.assign(fleet.environment, { state: "ready", lanes: 2 });
     fleet.stations.find(({ id }: { id: string }) => id === "sync").notRead = ["indexer"];
     await render(ViewSnapshotSchema.parse(stored));
-    expect(container.querySelector(".today-not-read")?.textContent).toBe(
-      "⌀ Not read: indexer · Evidence ›",
-    );
+    expect(value("sync")).toBe("5+");
+    expect(chip("sync")?.getAttribute("data-tip")).toBe("Not read: indexer's sync PRs");
+    expect(container.querySelector(".today-not-read")).toBeNull();
     expect(station("environment")?.textContent).toContain("Ready");
     expect(station("environment")?.textContent).not.toMatch(/lanes? busy/);
   });
@@ -990,14 +1042,21 @@ describe("the fleet flow filters Yours", () => {
   });
 });
 
-describe("the fleet flow's four marks", () => {
+describe("the fleet flow's read states", () => {
   const IDS = ["upstream", "sync", "integration", "template", "release", "dependabot", "other"];
-  const kinds = () =>
+  const states = () =>
     Object.fromEntries(
       [...IDS, "main", "environment"].map((id) => {
         const cell = station(id) ?? door(id);
-        const tone = cell?.className.match(/fleet-cell--(error|warning)/)?.[1];
-        return [id, `${cell?.dataset.kind}${tone ? `:${tone}` : ""}`];
+        const hit = cell?.querySelector(".fleet-hit");
+        const kind = hit
+          ? hit.tagName === "BUTTON"
+            ? "filter"
+            : "link"
+          : cell?.classList.contains("fleet-cell--unknown")
+            ? "unknown"
+            : "plain";
+        return [id, `${kind}:${cell?.dataset.tone ?? "grey"}`];
       }),
     );
   type Fleet = NonNullable<NonNullable<ViewSnapshot["briefing"]["today"]>["fleet"]>;
@@ -1012,7 +1071,14 @@ describe("the fleet flow's four marks", () => {
         forks: [],
         notRead,
         ...("stopped" in figure
-          ? { stopped: [], red: [], inProgress: [], waitingOnClock: [], waitingOnPerson: [] }
+          ? {
+              stopped: [],
+              red: [],
+              inProgress: [],
+              waitingOnClock: [],
+              waitingOnPerson: [],
+              ...(figure.id === "upstream" ? { behind: [] } : {}),
+            }
           : {}),
       });
     body.briefing.lines = [];
@@ -1020,8 +1086,7 @@ describe("the fleet flow's four marks", () => {
 
   it("the bad morning's first Upstream triangle opens its first pull-request gap", async () => {
     await render(loadFixture("snapshot-bad.json"));
-    const triangle =
-      station("upstream")?.parentElement?.querySelector<HTMLAnchorElement>(".today-gap");
+    const triangle = station("upstream")?.querySelector<HTMLAnchorElement>(".today-gap");
     expect(triangle?.getAttribute("href")).toBe("#evidence?sel=gap%7Epartition");
     await click(triangle);
     expect(route()).toEqual({
@@ -1033,44 +1098,44 @@ describe("the fleet flow's four marks", () => {
 
   it.each<[string, (body: ViewSnapshot) => void, Record<string, string>]>([
     [
-      "as swept: tinted where Yours holds a row, red over a Blocked row",
+      "as swept: action rows filter Yours, and stopped or failing cells stay red",
       () => {},
       {
-        upstream: "filter:error",
-        sync: "filter:warning",
-        integration: "filter:warning",
-        template: "filter:warning",
-        release: "link",
-        dependabot: "link",
-        other: "link",
-        main: "plain",
-        environment: "link",
+        upstream: "filter:bad",
+        sync: "filter:warn",
+        integration: "filter:bad",
+        template: "filter:warn",
+        release: "link:grey",
+        dependabot: "link:grey",
+        other: "link:grey",
+        main: "plain:ok",
+        environment: "link:grey",
       },
     ],
     [
-      "no rows: a stopped station with no Blocked row is untinted, its value a link or plain",
+      "no rows: red remains from the stopped state and complete zeroes stay green",
       (body) => {
         body.briefing.lines = [];
       },
       {
-        upstream: "link",
-        sync: "link",
-        integration: "plain",
-        template: "dot",
-        release: "link",
-        dependabot: "link",
-        other: "link",
-        main: "plain",
-        environment: "link",
+        upstream: "link:bad",
+        sync: "link:grey",
+        integration: "link:bad",
+        template: "link:grey",
+        release: "link:grey",
+        dependabot: "link:grey",
+        other: "link:grey",
+        main: "plain:ok",
+        environment: "link:grey",
       },
     ],
     [
-      "Upstream's rows only waiting: amber, never red",
+      "a stopped Upstream stays red even when the held row is amber",
       (body) => {
         for (const line of body.briefing.lines ?? [])
           if (line.members.some(({ station }) => station === "upstream")) line.section = "waiting";
       },
-      { upstream: "filter:warning" },
+      { upstream: "filter:bad" },
     ],
     [
       "doors with no target: plain, never a link",
@@ -1078,48 +1143,111 @@ describe("the fleet flow's four marks", () => {
         for (const figure of body.briefing.today?.fleet?.doors ?? []) delete figure.target;
         body.briefing.lines = [];
       },
-      { template: "dot", release: "plain", dependabot: "plain", other: "plain" },
+      {
+        template: "plain:grey",
+        release: "plain:grey",
+        dependabot: "plain:grey",
+        other: "plain:grey",
+      },
     ],
     [
-      "nothing open and every fork read: the dot",
+      "nothing open and every fork read: zero values, green where coverage proves them",
       (body) => clear(body, []),
-      Object.fromEntries([...IDS, "main"].map((id) => [id, "dot"])),
+      {
+        upstream: "plain:ok",
+        sync: "plain:ok",
+        integration: "plain:ok",
+        template: "link:grey",
+        release: "link:ok",
+        dependabot: "link:ok",
+        other: "link:ok",
+        main: "plain:grey",
+      },
     ],
     [
-      "nothing counted and a fork not read: ⌀, never the dot",
+      "nothing counted and a fork not read: a question and a triangle, never a bare zero",
       (body) => clear(body, ["file"]),
-      Object.fromEntries([...IDS, "main"].map((id) => [id, "not-read"])),
+      Object.fromEntries([...IDS, "main"].map((id) => [id, "unknown:grey"])),
     ],
     [
-      "Environment's readiness not read: ⌀",
+      "Environment's unread readiness reads Not read",
       (body) => {
         const fleet = body.briefing.today?.fleet as Fleet;
         fleet.environment = { state: "unread", version: "v0.35.5", lanes: 2, notRead: [] };
       },
-      { environment: "not-read" },
+      { environment: "unknown:grey" },
     ],
   ])("%s", async (_, change, expected) => {
     const body = whole();
     change(body);
     await render(body);
-    expect(kinds()).toMatchObject(expected);
-    expect(station("main")?.tagName).not.toBe("BUTTON");
+    expect(states()).toMatchObject(expected);
+    expect(station("main")?.tagName).toBe("SPAN");
     for (const id of [...IDS, "main", "environment"]) {
       const cell = station(id) ?? door(id);
-      const kind = cell?.dataset.kind;
-      expect(cell?.tagName).toBe(
-        kind === "filter" ? "BUTTON" : kind === "link" || kind === "not-read" ? "A" : "SPAN",
-      );
-      if (kind === "filter") expect(cell?.getAttribute("aria-pressed")).toBe("false");
-      if (kind === "dot") expect(cell?.querySelector("[aria-label=None]")?.textContent).toBe("·");
-      if (kind === "not-read")
-        expect(cell?.querySelector("[aria-label='Not read']")?.textContent).toBe("⌀ ›");
+      const hit = cell?.querySelector(".fleet-hit");
+      expect(cell?.tagName).toBe("SPAN");
+      if (hit?.tagName === "BUTTON") expect(hit.getAttribute("aria-pressed")).toBe("false");
+      if (cell?.classList.contains("fleet-cell--unknown")) expect(chip(id)).not.toBeNull();
     }
     if (body.briefing.today?.fleet?.environment.state === "unread")
       expect(station("environment")?.textContent).not.toMatch(/Ready|✓|lane/);
   });
 
-  it("every value ending in › opens its place, and no → takes focus", async () => {
+  it("Template is green only from complete core coverage, and blue only from a running row", async () => {
+    const body = whole();
+    body.briefing.lines = [];
+    const summary = body.briefing.today;
+    const template = summary?.fleet?.doors.find(({ id }) => id === "template");
+    if (!summary || !template) throw new Error("16 Nov has its Template door");
+    delete template.owed;
+    Object.assign(template, {
+      count: 0,
+      forks: [],
+      notRead: [],
+      coverage: {
+        target: "1a4730d",
+        merged: 12,
+        checking: 1,
+        of: 13,
+        read: true,
+        complete: false,
+      },
+    });
+    await render(body);
+    expect(value("template")).toBe("0");
+    expect(door("template")?.dataset.tone).toBeUndefined();
+    expect(door("template")?.querySelector(".fleet-hit")?.getAttribute("title")).toContain(
+      "12 merged, 1 checking of 13 on 1a4730d; coverage read, incomplete",
+    );
+    await unmount();
+    container.remove();
+
+    summary.moving.push({
+      id: "template:search",
+      label: "Template sync",
+      place: "engineering",
+      time: "Now",
+      count: 1,
+      names: ["search"],
+      noun: "Template sync",
+      fork: "search",
+    });
+    await render(body);
+    expect(value("template")).toBe("1 running");
+    expect(door("template")?.dataset.tone).toBe("work");
+    await unmount();
+    container.remove();
+
+    summary.moving = summary.moving.filter(({ id }) => id !== "template:search");
+    if (!template.coverage) throw new Error("Template coverage was set");
+    template.coverage = { ...template.coverage, merged: 13, checking: 0, complete: true };
+    await render(body);
+    expect(value("template")).toBe("0");
+    expect(door("template")?.dataset.tone).toBe("ok");
+  });
+
+  it("every linked cell opens its place, and no flow arrow takes focus", async () => {
     const body = whole();
     body.briefing.lines = [];
     const fleet = body.briefing.today?.fleet as Fleet;
@@ -1127,12 +1255,14 @@ describe("the fleet flow's four marks", () => {
     if (!upstream) throw new Error("16 Nov has its Upstream figure");
     Object.assign(upstream, { count: 0, forks: [], stopped: [], behind: ["file"] });
     await render(body);
-    const values = [...container.querySelectorAll<HTMLElement>(".fleet-cell")].filter((cell) =>
-      cell.querySelector(".fleet-go"),
-    );
+    const values = [
+      ...container.querySelectorAll<HTMLElement>(".fleet-cell:has(> .fleet-hit[href])"),
+    ];
     expect(values.map((cell) => cell.dataset.station ?? cell.dataset.door)).toEqual([
       "upstream",
       "sync",
+      "integration",
+      "template",
       "release",
       "dependabot",
       "other",
@@ -1164,7 +1294,7 @@ describe("the fleet flow's four marks", () => {
     }
   });
 
-  it("a Sync PR value with forks not read opens Forks, and its ⌀ chip opens Evidence", async () => {
+  it("a Sync PR value with forks not read opens Forks, and its triangle opens Evidence", async () => {
     const body = whole();
     body.briefing.lines = [];
     const sync = body.briefing.today?.fleet?.stations.find(({ id }) => id === "sync");
@@ -1188,11 +1318,9 @@ describe("the fleet flow's four marks", () => {
       },
     ];
     await render(body);
-    expect(station("sync")?.dataset.kind).toBe("link");
-    expect(value("sync")).toBe(`${sync.count} open ›`);
-    expect(chip("sync")?.getAttribute("data-tip")).toBe(
-      "Not read: Sync PR not read on file and indexer",
-    );
+    expect(station("sync")?.querySelector(".fleet-hit")?.tagName).toBe("A");
+    expect(value("sync")).toBe(`${sync.count}+`);
+    expect(chip("sync")?.getAttribute("data-tip")).toBe("Not read: file and indexer's sync PRs");
     await click(station("sync"));
     expect(route()).toEqual({ kind: "today", tab: "forks" });
     await act(async () => navigate({ kind: "today" }));
@@ -1209,7 +1337,7 @@ describe("the fleet flow's four marks", () => {
     const fleet = body.briefing.today?.fleet as Fleet;
     fleet.environment = { state: "unread", version: "v0.35.5", lanes: 2, notRead: [] };
     await render(body);
-    await click(station("environment"));
+    await click(chip("environment"));
     expect(route()).toEqual({
       kind: "evidence",
       from: { kind: "today" },
@@ -1223,8 +1351,10 @@ describe("the fleet flow's four marks", () => {
     if (!sync) throw new Error("16 Nov has its Sync PR figure");
     sync.notRead = ["file"];
     await render(body, "#today/yours/sync");
-    expect(station("sync")?.getAttribute("aria-pressed")).toBe("true");
-    expect(station("sync")?.title).toMatch(/\nPress again to show all$/);
+    expect(station("sync")?.querySelector(".fleet-hit")?.getAttribute("aria-pressed")).toBe("true");
+    expect(station("sync")?.querySelector(".fleet-hit")?.getAttribute("title")).toMatch(
+      /\nPress again to show all$/,
+    );
     expect(chip("sync")).not.toBeNull();
     await click(station("sync"));
     expect(route()).toEqual({ kind: "today" });
@@ -1233,15 +1363,15 @@ describe("the fleet flow's four marks", () => {
   it.each([
     [
       { state: "ready", version: "v0.35.5", lanes: 1, notRead: [] },
-      ["✓ Ready ›", "v0.35.5 · 1 lane busy"],
+      ["Ready", "v0.35.5 · 1 lane busy"],
       null,
     ],
     [
       { state: "ready", version: "v0.35.5", lanes: 0, notRead: ["partition"] },
-      ["✓ Ready ›", "v0.35.5"],
-      "Deployments not read on partition · opens Evidence",
+      ["Ready", "v0.35.5"],
+      "partition's deployment",
     ],
-    [{ state: "maintenance", notRead: [] }, ["Maintenance ›", undefined], null],
+    [{ state: "maintenance", notRead: [] }, ["Maintenance", undefined], null],
   ] as const)("Environment %j reads %j", async (environment, words, gap) => {
     const body = whole();
     const fleet = body.briefing.today?.fleet as Fleet;
@@ -1510,7 +1640,7 @@ describe("Forks on the 16 Nov sweep", () => {
     await render(body, "#today/forks");
     await click(station("sync"));
     expect(route()).toEqual({ kind: "today", tab: "forks", station: "sync" });
-    expect(station("sync")?.getAttribute("aria-pressed")).toBe("true");
+    expect(station("sync")?.querySelector(".fleet-hit")?.getAttribute("aria-pressed")).toBe("true");
     const columns = [...(section("forks")?.querySelectorAll<HTMLElement>("[data-column]") ?? [])];
     expect(columns.length).toBeGreaterThan(8);
     for (const column of columns)

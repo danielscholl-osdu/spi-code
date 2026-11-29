@@ -6,6 +6,14 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ViewSnapshot } from "@spi-code/contracts";
 import {
+  type FlowBoxes,
+  flowBoxFaults,
+  flowBoxProbeScript,
+  type RailProbe,
+  railFaults,
+  railProbeScript,
+} from "./smoke-flow-rail.js";
+import {
   captureTodayFrame,
   PENDING_URL,
   pendingThread,
@@ -25,7 +33,7 @@ type State = {
 };
 
 /** Quiet: Blocked and Waiting on you both empty, one line in their place. */
-function quiet(calm: ViewSnapshot) {
+function quiet(calm: ViewSnapshot, partial = false) {
   const snapshot = structuredClone(calm);
   snapshot.briefing.lines = [];
   const today = snapshot.briefing.today;
@@ -33,18 +41,41 @@ function quiet(calm: ViewSnapshot) {
   assert(fleet, "A quiet Today needs its fleet");
   fleet.forks.stopped = [];
   for (const station of fleet.stations) {
-    if (station.id === "upstream" && station.stopped.length) {
+    if (!partial && station.id !== "main") {
       station.count = 0;
       station.forks = [];
+      station.inProgress = [];
+      station.waitingOnClock = [];
+      station.waitingOnPerson = [];
+      if (station.id === "upstream") station.behind = [];
     }
     station.stopped = [];
     station.red = [];
+    if (!partial) station.notRead = [];
   }
+  if (!partial) fleet.environment.notRead = [];
+  if (!partial) fleet.environment.lanes = 0;
   const template = fleet.doors.find(({ id }) => id === "template");
   assert(template, "A quiet Today needs its Template door");
   template.count = 0;
   template.forks = [];
   delete template.owed;
+  if (!partial) {
+    for (const door of fleet.doors) {
+      door.count = 0;
+      door.forks = [];
+      delete door.target;
+    }
+    template.notRead = [];
+    template.coverage = {
+      target: "1a4730d",
+      merged: fleet.forks.yours.length + fleet.forks.rest.forks.length,
+      checking: 0,
+      of: fleet.forks.yours.length + fleet.forks.rest.forks.length,
+      read: true,
+      complete: true,
+    };
+  }
   const templateHistory = today.history.rows.find(({ workflow }) => workflow === "template");
   assert(templateHistory, "A quiet Today needs its Sync Template history");
   const merged = [...new Set(templateHistory.counts.flatMap(({ names }) => [...names]))];
@@ -81,6 +112,60 @@ function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
   main.stopped = main.forks.slice(0, 2);
   main.count = main.forks.length - 2;
   main.forks = main.forks.slice(2);
+  const line = snapshot.briefing.lines?.find(({ section }) => section === "blocked");
+  const fork = main.stopped[0];
+  const member = line?.members[0];
+  assert(line && fork && member, "Main red needs a Blocked line to become its Main row");
+  const { station: _station, ...base } = member;
+  const members = [
+    ...main.stopped.map((name, at) => ({
+      ...base,
+      id: `main:${name}`,
+      ids: [`main:${name}`],
+      fork: name,
+      cause: "Main is failing.",
+      effect: "",
+      steps: [],
+      ...(at ? { primary: undefined } : {}),
+    })),
+  ].map((item) => {
+    const { primary, ...rest } = item;
+    return primary ? item : rest;
+  });
+  snapshot.briefing.lines = [
+    ...(snapshot.briefing.lines ?? []),
+    {
+      ...structuredClone(line),
+      id: "blocked:main",
+      subject: "2 forks",
+      headline: "Main build failed",
+      status: [{ n: 2, word: "failing" }],
+      members,
+    },
+  ];
+  return snapshot;
+}
+
+function running(calm: ViewSnapshot) {
+  const snapshot = quiet(calm);
+  const fleet = snapshot.briefing.today?.fleet;
+  const main = fleet?.stations.find(({ id }) => id === "main");
+  const fork = main?.forks[0];
+  assert(fleet && main && fork, "A running capture needs a Main fork");
+  main.forks = main.forks.slice(1);
+  main.count = main.forks.length;
+  main.inProgress = [fork];
+  snapshot.briefing.today?.moving.push({
+    id: `main:${fork}`,
+    label: "Main",
+    place: "line",
+    time: "Now",
+    count: 1,
+    names: [fork],
+    noun: "Main",
+    station: "main",
+    fork,
+  });
   return snapshot;
 }
 
@@ -179,7 +264,7 @@ const STATES: readonly State[] = [
   {
     id: "today-quiet",
     hash: "#today",
-    morning: quiet,
+    morning: (calm) => quiet(calm),
     drawn:
       'document.querySelector(".today .today-calm")?.textContent.trim() === "No action needed"',
   },
@@ -188,14 +273,14 @@ const STATES: readonly State[] = [
     hash: "#today",
     morning: mainRed,
     drawn:
-      'document.querySelector(".today .fleet-cell[data-station=main] .fleet-value--bad")?.textContent.trim() === "2 red"',
+      'document.querySelector(".today .fleet-cell[data-station=main]")?.dataset.tone === "bad" && document.querySelector(".today .fleet-cell[data-station=main] .fleet-value")?.textContent.replace(/\\u00a0/g, " ").trim() === "2 failing"',
   },
   {
     id: "today-integration-filter",
     hash: "#today/yours/integration",
     morning: (_calm, busy) => busy,
     drawn:
-      'document.querySelector(".today .fleet-cell[data-station=integration][aria-pressed=true]") && /^Integration · /.test(document.querySelector(".today .today-filter-scope")?.textContent ?? "")',
+      'document.querySelector(".today .fleet-cell[data-station=integration] .fleet-hit[aria-pressed=true]") && /^Integration · /.test(document.querySelector(".today .today-filter-scope")?.textContent ?? "")',
   },
   {
     id: "today-pending-now",
@@ -337,4 +422,72 @@ export async function captureTodayShared(
     }
   }
   return files;
+}
+
+const FLOW_CENTRES = [
+  { name: "full", viewport: 1440 },
+  { name: "840", viewport: 1072 },
+  { name: "520", viewport: 752 },
+] as const;
+
+/** The five flow states at each shipped width, theme and palette, with fixed box sizes. */
+export async function captureTodayFlow(
+  context: TodayCaptureContext,
+  calm: ViewSnapshot,
+  busy: ViewSnapshot,
+  bad: ViewSnapshot,
+) {
+  const states = [
+    { id: "clean", snapshot: quiet(calm) },
+    { id: "partly-read", snapshot: quiet(bad, true) },
+    { id: "running", snapshot: running(calm) },
+    { id: "red", snapshot: mainRed(calm, busy) },
+    { id: "busy", snapshot: busy },
+  ] as const;
+  const files: string[] = [];
+  for (const centre of FLOW_CENTRES) {
+    context.window.setContentSize(centre.viewport, 800);
+    for (const appearance of ["light", "dark"] as const) {
+      for (const palette of ["warm", "neutral"] as const) {
+        let clean: FlowBoxes | null = null;
+        for (const state of states) {
+          await showToday(context, state.snapshot, "#today", appearance, centre.viewport, palette);
+          const boxes: FlowBoxes =
+            await context.window.webContents.executeJavaScript(flowBoxProbeScript);
+          if (state.id === "clean") clean = boxes;
+          else {
+            assert(clean, `No clean flow boxes for ${centre.name}/${appearance}/${palette}`);
+            assert.deepEqual(
+              flowBoxFaults(clean, boxes),
+              [],
+              `Flow boxes change in ${state.id}/${centre.name}/${appearance}/${palette}`,
+            );
+          }
+          if (centre.name === "520") {
+            const probe: RailProbe =
+              await context.window.webContents.executeJavaScript(railProbeScript);
+            assert.deepEqual(
+              railFaults(probe),
+              [],
+              `Flow rail in ${state.id}/520/${appearance}/${palette}`,
+            );
+          }
+          const file = `today-flow-${state.id}-${centre.name}-${appearance}-${palette}.png`;
+          await captureTodayFrame(context, join(context.output, file));
+          files.push(file);
+          console.log(`Packaged Today flow ${state.id}/${centre.name}/${appearance}/${palette}`);
+        }
+      }
+    }
+  }
+  await assertFlowAtFold(context, quiet(calm));
+  return files;
+}
+
+async function assertFlowAtFold(context: TodayCaptureContext, snapshot: ViewSnapshot) {
+  const viewport = 1177;
+  context.window.setContentSize(viewport, 800);
+  await showToday(context, snapshot, "#today", "light", viewport, "warm");
+  const boxes: FlowBoxes = await context.window.webContents.executeJavaScript(flowBoxProbeScript);
+  assert.deepEqual(flowBoxFaults(boxes, boxes), [], "Flow boxes overlap at the 945 px fold");
 }
