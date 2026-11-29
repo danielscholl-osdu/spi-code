@@ -61,6 +61,36 @@ function doorUnread(id: Door, home: ServiceHome | undefined) {
   );
 }
 
+/** A fork's open pull requests, when its pulls and every one of its PR doors were read. */
+function provenPulls(fleet: TodayFleet, fork: string, home: ServiceHome | undefined) {
+  const unread =
+    fleet.gaps?.some((gap) => gap.fork === fork && gap.parts.some((part) => part === "pulls")) ||
+    [...fleet.stations, ...fleet.doors].some(
+      ({ id, notRead }) => id !== "upstream" && id !== "main" && notRead.includes(fork),
+    ) ||
+    (Object.keys(DOORS) as Door[]).some(
+      (id) => home?.doors.find((door) => door.id === id)?.count == null,
+    );
+  return unread ? undefined : home?.openPrTotal;
+}
+
+/** "19" when every fork proves its own total, "19+" when some do, "?" when none does. */
+export function pullsTotal(snapshot: Pick<ViewSnapshot, "services">, fleet: TodayFleet) {
+  const forks = new Set([...fleet.forks.yours, ...fleet.forks.rest.forks]);
+  const totals = [...forks].map((fork) =>
+    provenPulls(fleet, fork, snapshot.services?.find(({ service }) => service === fork)?.home),
+  );
+  const proven = totals.filter((total) => total !== undefined);
+  return figure(
+    proven.reduce((n, total) => n + total, 0),
+    proven.length < totals.length,
+  );
+}
+
+/** The forks a rollout row owes work that it holds no member for. */
+const owedBy = ({ rollout, forks, members }: TodayLine) =>
+  rollout ? (forks ?? []).filter((fork) => !members.some((member) => member.fork === fork)) : [];
+
 /** Which of a fork's stations and doors were not read, and whether any part of it was not. */
 export function readFork(fleet: TodayFleet, fork: string, home: ServiceHome | undefined) {
   const stations = new Map(
@@ -117,9 +147,7 @@ export function sortForks(
   const homes = new Map(snapshot.services?.map(({ service, home }) => [service, home]));
   const members = new Set([
     ...todayMembers(snapshot.briefing).map(({ member }) => member.fork),
-    ...(snapshot.briefing.lines ?? []).flatMap(({ rollout, forks }) =>
-      rollout ? (forks ?? []) : [],
-    ),
+    ...(snapshot.briefing.lines ?? []).flatMap(owedBy),
   ]);
   const readings = new Map(
     [...yours, ...rest.forks].map((fork) => [fork, readFork(fleet, fork, homes.get(fork))]),
@@ -347,6 +375,16 @@ function Cell({
   );
 }
 
+function Reading({ line }: { line: TodayLine }) {
+  const blocked = line.section === "blocked";
+  return (
+    <span className="forks-reading" data-state={blocked ? "stopped" : "waiting-on-person"}>
+      <span className="visually-hidden">{blocked ? "Blocked: " : "To do: "}</span>
+      {plainTitle(line.headline)}
+    </span>
+  );
+}
+
 function OpenFork({
   snapshot,
   fork,
@@ -357,13 +395,14 @@ function OpenFork({
   unread: boolean;
 }) {
   const yours = todayMembers(snapshot.briefing).filter(({ member }) => member.fork === fork);
+  const owed = (snapshot.briefing.lines ?? []).filter((line) => owedBy(line).includes(fork));
   const causes =
     snapshot.briefing.today?.causes?.rows.flatMap((cause) =>
       cause.forks.filter((entry) => entry.fork === fork).map((entry) => ({ cause, entry })),
     ) ?? [];
   return (
     <>
-      {!yours.length && !unread && <p>Nothing to do.</p>}
+      {!yours.length && !owed.length && !unread && <p>Nothing to do.</p>}
       {unread && (
         <p className="today-not-read">
           Not read on {fork}.{" "}
@@ -372,19 +411,11 @@ function OpenFork({
           </button>
         </p>
       )}
-      {yours.length > 0 && (
+      {(yours.length > 0 || owed.length > 0) && (
         <ul className="forks-work" aria-label="Yours">
           {yours.map(({ line, member }) => (
             <li key={member.id} data-member={member.id}>
-              <span
-                className="forks-reading"
-                data-state={line.section === "blocked" ? "stopped" : "waiting-on-person"}
-              >
-                <span className="visually-hidden">
-                  {line.section === "blocked" ? "Blocked: " : "To do: "}
-                </span>
-                {plainTitle(line.headline)}
-              </span>
+              <Reading line={line} />
               {member.primary && (
                 <>
                   <LinkPill link={member.primary} />
@@ -392,6 +423,11 @@ function OpenFork({
                 </>
               )}
               {member.age && <span>{ageInOneUnit(member.age)}</span>}
+            </li>
+          ))}
+          {owed.map((line) => (
+            <li key={line.id} data-line={line.id}>
+              <Reading line={line} />
             </li>
           ))}
         </ul>
@@ -476,9 +512,6 @@ export function Forks({
   const { homes, readings, yours, holding, unread: unreadForks, folded } = sorted;
   const { rest } = fleet.forks;
   const services = new Set([...yours, ...rest.forks]);
-  const total = [...services].map((fork) => homes.get(fork)?.openPrTotal);
-  const knownTotal = total.reduce<number>((n, count) => n + (count ?? 0), 0);
-  const partial = total.some((count) => count === undefined);
   const open = selection?.kind === "fork" ? selection.id : undefined;
   const showFolded = unfolded || (open !== undefined && folded.includes(open));
   const headline = foldHeadline(sorted);
@@ -536,8 +569,8 @@ export function Forks({
   return (
     <section data-section="forks" aria-labelledby={id}>
       <h2 className="forks-head" id={id}>
-        {forksWord(total.length)}
-        <span className="forks-total">{figure(knownTotal, partial)} open pull requests</span>
+        {forksWord(services.size)}
+        <span className="forks-total">{pullsTotal(snapshot, fleet)} open pull requests</span>
       </h2>
       <div className="forks-scroll">
         <table>

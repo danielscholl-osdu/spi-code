@@ -1,23 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { TodayHistory, TodaySummary, ViewSnapshot } from "@spi-code/contracts";
+import type { TodayFleet, TodayHistory, TodaySummary, ViewSnapshot } from "@spi-code/contracts";
 import type { ReactNode } from "react";
-import { type Destination, FORKS, navigate } from "../../app/navigation.js";
+import { type Destination, type EvidenceSelection, FORKS, navigate } from "../../app/navigation.js";
+import { gapNames } from "../../components/evidence/today-gaps.js";
 import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { clockTime } from "../../time.js";
-import { flowCells, forksWord } from "./fleet.js";
-import {
-  Ago,
-  ForkName,
-  lengthOf,
-  PlaceLink,
-  Relative,
-  Row,
-  Status,
-  type StatusPair,
-} from "./parts.js";
+import { environmentGap, flowCells, forksWord, gapSelection } from "./fleet.js";
+import { Ago, ForkName, PlaceLink, Relative, Row, Status, type StatusPair } from "./parts.js";
 
 type Moving = TodaySummary["moving"][number];
 type Today = Pick<ViewSnapshot, "briefing">;
@@ -57,7 +49,7 @@ export type Job = {
   detail?: string | undefined;
   link?: Moving["link"] | undefined;
   age?: string | undefined;
-  notRead: readonly string[];
+  gap?: { text: string; selection: EvidenceSelection | null } | undefined;
 };
 
 const ICONS: Readonly<Record<string, IconName>> = {
@@ -76,13 +68,57 @@ const STATION_JOBS = {
   main: { what: "Main", place: "line" },
 } as const;
 
+type JobFigure = TodayFleet["stations"][number]["id"] | "template" | "environment";
+
+const JOB_FIGURES: Readonly<Record<string, JobFigure>> = {
+  "Upstream sync": "upstream",
+  "Sync PR": "sync",
+  "Integration PR": "integration",
+  Main: "main",
+  "Template sync": "template",
+  "Environment lane": "environment",
+};
+
+const ENVIRONMENT = "Environment";
+
+/** What was not read of a running job: its figure on its fork, or what core could not read of its row. */
+function jobGap(
+  fleet: TodayFleet | undefined,
+  id: JobFigure | undefined,
+  where: string,
+  notRead: readonly string[],
+): Job["gap"] {
+  const forkGap = fleet?.gaps?.find(({ fork }) => fork === where);
+  const selection: EvidenceSelection | null =
+    (fleet && id ? gapSelection(fleet, id, [where]) : null) ??
+    (forkGap ? { kind: "gap", id: forkGap.id } : null);
+  if (fleet && id === "environment") {
+    if (where === ENVIRONMENT) return environmentGap(fleet);
+    if (fleet.environment.notRead?.includes(where))
+      return { text: `${where}'s deployment`, selection };
+  }
+  const figure = [...(fleet?.stations ?? []), ...(fleet?.doors ?? [])].find(
+    (entry) => entry.id === id,
+  );
+  if (figure?.notRead.includes(where)) return { text: gapNames(figure.id, [where]), selection };
+  return notRead.length ? { text: notRead.join("; "), selection } : undefined;
+}
+
 /** Every job the flow shows running, each once, whichever part of core's read names it. */
 export function runningJobs({ briefing: { today, environment } }: Today): Job[] {
   const moving = (today?.moving ?? []).filter(({ at }) => at === undefined);
   const jobs: Job[] = [];
-  const add = (job: Omit<Job, "n" | "notRead"> & Partial<Pick<Job, "n" | "notRead">>) => {
+  const add = ({
+    figure: id,
+    notRead = [],
+    ...job
+  }: Omit<Job, "n" | "gap"> & {
+    n?: number;
+    figure?: JobFigure | undefined;
+    notRead?: readonly string[] | undefined;
+  }) => {
     if (jobs.some(({ what, where }) => what === job.what && where === job.where)) return;
-    jobs.push({ n: 1, notRead: [], ...job });
+    jobs.push({ n: 1, ...job, gap: jobGap(today?.fleet, id, job.where, notRead) });
   };
   for (const row of moving)
     if (row.fork)
@@ -94,27 +130,36 @@ export function runningJobs({ briefing: { today, environment } }: Today): Job[] 
         detail: row.detail,
         link: row.link,
         age: row.age,
-        notRead: row.notRead ?? [],
+        figure: row.station ?? JOB_FIGURES[row.noun ?? ""],
+        notRead: row.notRead,
       });
   const named = new Set(moving.map(({ station, fork }) => `${station}:${fork}`));
   for (const station of today?.fleet?.stations ?? [])
     for (const fork of station.inProgress) {
       const key = `${station.id}:${fork}`;
-      if (!named.has(key)) add({ key, where: fork, ...STATION_JOBS[station.id] });
+      if (!named.has(key))
+        add({ key, where: fork, figure: station.id, ...STATION_JOBS[station.id] });
     }
   const lanes = new Set([
     ...(environment.status?.live ?? []).map(({ fork }) => fork),
     ...(moving.find(({ id }) => id === "lanes")?.names ?? []),
   ]);
   for (const fork of lanes)
-    add({ key: `lane:${fork}`, what: "Environment lane", where: fork, place: "environment" });
+    add({
+      key: `lane:${fork}`,
+      what: "Environment lane",
+      where: fork,
+      place: "environment",
+      figure: "environment",
+    });
   const unnamed = (today?.fleet?.environment.lanes ?? 0) - lanes.size;
   if (unnamed > 0)
     add({
       key: "lanes",
       what: "Environment lane",
-      where: "Environment",
+      where: ENVIRONMENT,
       place: "environment",
+      figure: "environment",
       n: unnamed,
     });
   for (const row of moving)
@@ -122,18 +167,18 @@ export function runningJobs({ briefing: { today, environment } }: Today): Job[] 
       add({
         key: row.id,
         what: row.noun ?? row.label,
-        where: "Environment",
+        where: ENVIRONMENT,
         place: "environment",
         detail: row.detail,
         link: row.link,
         age: row.age,
-        notRead: row.notRead ?? [],
+        notRead: row.notRead,
       });
   return jobs;
 }
 
 function JobRow({ job, services }: { job: Job; services: Services }) {
-  const { notRead } = job;
+  const { gap } = job;
   return (
     <Row
       data={{ "data-row": job.key }}
@@ -145,9 +190,9 @@ function JobRow({ job, services }: { job: Job; services: Services }) {
       detail={job.detail}
       status={
         <Status
-          pairs={[{ n: figure(job.n, notRead.length > 0), word: "running" }]}
-          gap={notRead.length ? notRead.join("; ") : undefined}
-          selection={{ kind: "item", id: job.key }}
+          pairs={[{ n: figure(job.n, gap !== undefined), word: "running" }]}
+          gap={gap?.text}
+          selection={gap?.selection ?? undefined}
         />
       }
       open={job.link ? <LinkPill link={job.link} /> : <Place id={job.place} />}
@@ -239,8 +284,10 @@ export function activity({ briefing: { today } }: Today): Activity[] {
       .filter(({ kind, count }) => kind in RAN && count > 0)
       .sort((a, b) => RAN_ORDER.indexOf(a.kind) - RAN_ORDER.indexOf(b.kind));
     if (!ran.length) return [];
-    const unread = row.counts.find(({ kind }) => kind === "not-read")?.names ?? [];
-    const partial = unread.length > 0 || row.notRead.length > 0;
+    const notRead = row.counts.find(({ kind }) => kind === "not-read");
+    const unread = notRead?.names ?? [];
+    const count = Math.max(notRead?.count ?? 0, unread.length);
+    const partial = count > 0 || row.notRead.length > 0;
     const gap = today?.fleet?.gaps?.find(
       ({ fork, parts }) => unread.includes(fork) && (parts as readonly string[]).includes("runs"),
     );
@@ -259,9 +306,9 @@ export function activity({ briefing: { today } }: Today): Activity[] {
         })),
         gap: !partial
           ? undefined
-          : unread.length > 4
-            ? `${row.label} on ${forksWord(unread.length)}`
-            : unread.length
+          : count > 4 || count > unread.length
+            ? `${row.label} on ${forksWord(count)}`
+            : count
               ? `${row.label} on ${unread.join(", ")}`
               : row.notRead.join("; "),
         selection: gap && { kind: "gap", id: gap.id },
@@ -289,22 +336,33 @@ export function activityRows(snapshot: Today): ReactNode[] {
   });
 }
 
-/** The read window's length and its words. */
+/** A window's length in one unit; the seconds a sweep takes do not turn 24 hours into 23. */
+function windowLength(from: string, to: number): { length: string; words: string } {
+  const minutes = Math.max(1, Math.round((to - Date.parse(from)) / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const [n, unit] =
+    minutes < 60
+      ? ([minutes, "minute"] as const)
+      : hours < 48
+        ? ([hours, "hour"] as const)
+        : ([Math.floor(hours / 24), "day"] as const);
+  return { length: `${n}${unit.charAt(0)}`, words: n === 1 ? unit : `${n} ${unit}s` };
+}
+
+/** The read window's length, from its own start to its own end, and its words. */
 export function windowWords(
   history: TodayHistory,
   readAt: string,
 ): { length: string; words: string } {
-  const at = clockTime(history.from, { hint: false });
-  const length = lengthOf(history.from, Date.parse(history.asOf ?? readAt));
-  if (history.basis === "seen") return { length, words: `Since you last looked, ${at}` };
-  if (history.basis === "history-short")
-    return { length, words: `As far back as the runs read, ${at}` };
-  if (history.asOf)
-    return {
-      length: "24h",
-      words: `The 24 hours to ${clockTime(history.asOf, { hint: false })}`,
-    };
-  return { length: "24h", words: "The last 24 hours" };
+  const { basis, from, asOf } = history;
+  const at = clockTime(from, { hint: false });
+  const { length, words } = windowLength(from, Date.parse(asOf ?? readAt));
+  const end = asOf ? clockTime(asOf, { hint: false }) : undefined;
+  if (basis === "seen")
+    return { length, words: `Since you last looked, ${at}${end ? ` to ${end}` : ""}` };
+  if (basis === "history-short")
+    return { length, words: `As far back as the runs read, ${at}${end ? ` to ${end}` : ""}` };
+  return { length, words: end ? `The ${words} to ${end}` : `The last ${words}` };
 }
 
 export function ActivityWindow({ history, readAt }: { history: TodayHistory; readAt: string }) {

@@ -72,8 +72,8 @@
   .fleet-lane--doors { grid-template-columns: minmax(0, 1.1fr) minmax(0, .98fr) minmax(0, 1.22fr) minmax(0, 1.2fr); }
   .fleet-lane--doors .fleet-slot { align-items: start; }
   .fleet-lane--doors .fleet-track { flex: 1 1 8px; min-width: 10px; margin-top: 33px; margin-left: 0; }
-  .fleet-lane--stations .fleet-slot:last-child .fleet-track { margin-right: -10px; }
-  .fleet-lane--doors .fleet-slot:last-child .fleet-track { position: absolute; top: 33px; right: -10px; width: 18px; min-width: 18px; margin: 0; }
+  .fleet-lane--stations .fleet-slot:last-child .fleet-track { margin-right: -11px; }
+  .fleet-lane--doors .fleet-slot:last-child .fleet-track { position: absolute; top: 33px; right: -11px; width: 18px; min-width: 18px; margin: 0; }
   .fleet-legend { position: static; grid-column: 1 / -1; padding: 0 8px 2px; background: none; text-align: right; }
   .fleet-rail { position: absolute; top: 38px; right: 9px; bottom: 0; display: block; border-right: 1.5px solid var(--text-muted); }
   .fleet-join { grid-column: 1 / -1; height: 22px; }

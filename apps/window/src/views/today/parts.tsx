@@ -200,8 +200,6 @@ function span(ms: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-export const lengthOf = (from: string, to: number) => span(to - Date.parse(from));
-
 export const relative = (at: string, now: number) => {
   const ms = Date.parse(at) - now;
   return ms > 0 ? `in ${span(ms)}` : `${span(ms)} ago`;

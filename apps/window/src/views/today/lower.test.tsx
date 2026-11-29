@@ -12,6 +12,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
+import { todayGaps } from "../../components/evidence/today-gaps.js";
 import { clockTime } from "../../time.js";
 import { CanWait, causeRow } from "./CanWait.js";
 import { activity, activityRows, automationRows, runningJobs, windowWords } from "./Lower.js";
@@ -68,6 +69,12 @@ it.each([
     [],
     ["3+ forks", "3+ failed"],
   ],
+  [
+    "a fork not read that core did not name",
+    [of("failed", 3), of("not-read", 1)],
+    [],
+    ["3+ forks", "3+ failed"],
+  ],
   ["a step not read", [of("occupied", 2)], ["Failed step"], ["2+ forks", "2+ new"]],
 ] as const)("Activity draws only what ran: %s", (_case, counts, notRead, expected) => {
   const body = recorded();
@@ -97,18 +104,34 @@ it.each([
   expect(/ago$/.test(cells[0]?.[4] ?? "")).toBe(says);
 });
 
+const READ = "2026-11-16T20:04:00.000Z";
 it.each([
-  ["seen", undefined, "4m", "Since you last looked, {from}"],
-  ["fallback", undefined, "24h", "The last 24 hours"],
-  ["history-short", undefined, "4m", "As far back as the runs read, {from}"],
-  ["stale", "2026-11-16T20:02:00.000Z", "24h", "The 24 hours to {asOf}"],
+  ["seen", "2026-11-16T20:00:00.000Z", undefined, "4m", "Since you last looked, {from}"],
+  ["seen", "2026-11-15T14:04:00.000Z", undefined, "30h", "Since you last looked, {from}"],
+  ["seen", "2026-11-13T20:04:00.000Z", undefined, "3d", "Since you last looked, {from}"],
+  ["fallback", "2026-11-15T20:04:00.000Z", undefined, "24h", "The last 24 hours"],
+  ["fallback", "2026-11-15T20:04:14.000Z", undefined, "24h", "The last 24 hours"],
+  ["fallback", "2026-11-16T17:04:00.000Z", undefined, "3h", "The last 3 hours"],
+  ["fallback", "2026-11-16T19:04:00.000Z", undefined, "1h", "The last hour"],
+  [
+    "history-short",
+    "2026-11-16T18:02:00.000Z",
+    undefined,
+    "2h",
+    "As far back as the runs read, {from}",
+  ],
+  [
+    "stale",
+    "2026-11-15T08:00:00.000Z",
+    "2026-11-16T08:00:00.000Z",
+    "24h",
+    "The 24 hours to {asOf}",
+  ],
+  ["stale", "2026-11-16T02:00:00.000Z", "2026-11-16T08:00:00.000Z", "6h", "The 6 hours to {asOf}"],
 ] as const)(
-  "names a %s Activity window only as far as core vouches",
-  (basis, asOf, length, words) => {
-    const from = "2026-11-16T20:00:00.000Z";
-    expect(
-      windowWords({ basis, from, rows: [], ...(asOf ? { asOf } : {}) }, "2026-11-16T20:04:00.000Z"),
-    ).toEqual({
+  "names a %s Activity window from %s to %s as %s",
+  (basis, from, asOf, length, words) => {
+    expect(windowWords({ basis, from, rows: [], ...(asOf ? { asOf } : {}) }, READ)).toEqual({
       length,
       words: words
         .replace("{from}", clockTime(from, { hint: false }))
@@ -160,6 +183,66 @@ it("a running job read twice is one row, and every busy lane has one", () => {
     "Environment: Environment lane 2",
   ]);
   expect(automationRows(body, new Set()).live).toBe(true);
+});
+
+const GAP = {
+  id: "legal",
+  fork: "legal",
+  parts: ["runs" as const],
+  text: "legal's runs",
+};
+it.each([
+  ["all read", "main", [], [], "1 running", undefined],
+  ["Main not read on it", "main", ["legal"], [GAP], "1+ running", { kind: "gap", id: "legal" }],
+  ["Main not read elsewhere", "main", ["file"], [GAP], "1 running", undefined],
+  [
+    "Upstream not read on it",
+    "upstream",
+    ["legal"],
+    [GAP],
+    "1+ running",
+    { kind: "gap", id: "legal" },
+  ],
+  ["no gap named", "main", ["legal"], [], "1+ running", null],
+] as const)(
+  "a running job says when its station was not read on its fork: %s",
+  async (_case, id, notRead, gaps, status, selection) => {
+    const body = recorded();
+    const { fleet } = todayOf(body);
+    const station = fleet.stations.find((entry) => entry.id === id);
+    if (!station) throw new Error(`The fleet has ${id}`);
+    station.inProgress = ["legal"];
+    station.notRead = [...notRead];
+    fleet.gaps = gaps.map((gap) => ({ ...gap, parts: [...gap.parts] }));
+    const [job] = runningJobs(body);
+    expect(job?.gap?.selection).toEqual(selection);
+    const { cells } = await drawn(automationRows(body, new Set()).rows);
+    expect(cells[0]?.[2]).toBe(status.replace(" ", ""));
+    const held = todayGaps(body).map((gap) => gap.id);
+    if (selection) expect(held).toContain(selection.id);
+  },
+);
+
+it.each([
+  ["a fork's gap", [GAP], { kind: "gap", id: "legal" }],
+  ["no gap of its fork", [], null],
+] as const)("a running row core read in part opens %s", (_case, gaps, selection) => {
+  const body = recorded();
+  const today = todayOf(body);
+  today.fleet.gaps = gaps.map((gap) => ({ ...gap, parts: [...gap.parts] }));
+  today.moving = [
+    {
+      id: "rerun:legal",
+      label: "legal",
+      place: "line",
+      time: "Now",
+      count: 1,
+      names: ["legal"],
+      fork: "legal",
+      notRead: ["Failed step"],
+    },
+  ];
+  expect(runningJobs(body)[0]?.gap).toEqual({ text: "Failed step", selection });
 });
 
 it("Automation is not live with only scheduled work", () => {

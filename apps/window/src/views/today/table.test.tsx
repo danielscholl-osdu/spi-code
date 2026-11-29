@@ -2069,6 +2069,27 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(file?.nextElementSibling?.textContent).toContain("Nothing to do.");
   });
 
+  it("a fork owed a dispatch it has no member for opens on that work", async () => {
+    const body = whole();
+    const rollout = body.briefing.lines?.find(({ id }) => id === "waiting:rollout");
+    if (!rollout) throw new Error("16 Nov has its rollout row");
+    Object.assign(rollout, {
+      rollout: { withoutPr: [], tally: [] },
+      headline: "The template is not sent to 1 fork",
+      forks: ["file"],
+      members: [],
+      status: [{ n: 1, word: "to dispatch" }],
+    });
+    await render(body, "#today/forks");
+    const file = fork("file");
+    expect(file?.querySelector('[data-column="template"]')?.textContent).toBe("To dispatch");
+    await click(file?.querySelector("button[aria-expanded]"));
+    expect(file?.nextElementSibling?.querySelector('[aria-label="Yours"]')?.textContent).toBe(
+      "To do: The template is not sent to 1 fork",
+    );
+    expect(file?.nextElementSibling?.textContent).not.toContain("Nothing to do");
+  });
+
   /** A fork outside Yours as read as file: every station quiet, holding one release PR or none. */
   function addQuiet(body: ViewSnapshot, name: string, age?: string) {
     const file = body.services?.find(({ service }) => service === "file");

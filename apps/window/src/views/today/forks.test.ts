@@ -10,7 +10,7 @@ import {
 } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
-import { type ForkCell, forkCells, sortForks } from "./Forks.js";
+import { type ForkCell, forkCells, pullsTotal, sortForks } from "./Forks.js";
 
 const FORK = "legal";
 
@@ -218,4 +218,53 @@ it.each<[string, Change[], string]>([
   const state = quiet();
   for (const change of changes) change(state);
   expect(group(state)).toBe(expected);
+});
+
+const OTHER = "file";
+/** Two forks, both read: legal holds 3 open pull requests and file holds 4. */
+function two(): State & { other: ServiceHome } {
+  const state = quiet();
+  const other = state.body.services?.find(({ service }) => service === OTHER)?.home;
+  if (!other) throw new Error("6 Nov has file's home");
+  for (const door of other.doors) Object.assign(door, { count: 0, prs: [] });
+  state.home.openPrTotal = 3;
+  other.openPrTotal = 4;
+  state.fleet.gaps = [];
+  state.fleet.forks = {
+    ...state.fleet.forks,
+    yours: [FORK],
+    rest: { ...state.fleet.forks.rest, forks: [OTHER] },
+  };
+  return { ...state, other };
+}
+const pullsGap =
+  (...forks: string[]): Change =>
+  ({ fleet }) => {
+    fleet.gaps = forks.map((fork) => ({
+      id: fork,
+      fork,
+      parts: ["pulls"],
+      text: `${fork}'s pulls`,
+    }));
+  };
+const everyDoor =
+  (...forks: string[]): Change =>
+  ({ fleet }) => {
+    for (const figure of fleet.doors) figure.notRead = forks;
+  };
+
+it.each<[string, Change[], string]>([
+  ["every fork read", [], "7"],
+  ["a fork whose pulls were not read", [pullsGap(FORK)], "4+"],
+  ["a fork with a door not read", [notRead("dependabot")], "4+"],
+  ["a fork with a station's pull requests not read", [notRead("sync")], "4+"],
+  ["a fork with a door's count missing", [door("other", { count: null })], "4+"],
+  ["a fork whose total core did not send", [({ home }) => delete home.openPrTotal], "4+"],
+  ["Upstream alone not read", [notRead("upstream")], "7"],
+  ["no fork's pulls read", [pullsGap(FORK, OTHER)], "?"],
+  ["no fork's doors read", [everyDoor(FORK, OTHER)], "?"],
+])("the Forks total reads %s", (_case, changes, expected) => {
+  const state = two();
+  for (const change of changes) change(state);
+  expect(`${pullsTotal(state.body, state.fleet)}`).toBe(expected);
 });
