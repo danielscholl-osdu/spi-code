@@ -151,7 +151,16 @@ it("opens one row at a time, and only a row with something under it", async () =
 });
 
 it("marks a stage that was not read and says nothing was proved", async () => {
-  await render(snapshotOf());
+  await render(
+    snapshotOf(({ stages: { synced } }) => {
+      synced.cell = {
+        value: { count: { n: 0, atLeast: true }, word: "synced" },
+        sub: [],
+        gaps: [{ id: "g", text: "search's pull requests" }],
+      };
+      synced.fork = { calm: "partial", sections: [] };
+    }),
+  );
   await click('[data-station="synced"] .fleet-hit');
   expect(text('[data-station="synced"] .fleet-value')).toEqual(["? not read"]);
   expect(text(".today-calm")).toEqual(["No action found partial read"]);
