@@ -13,6 +13,7 @@ import {
   flowContentFaults,
   flowContentProbeScript,
   flowWidthProbeScript,
+  mainArrowFaults,
   type RailProbe,
   railFaults,
   railProbeScript,
@@ -130,10 +131,16 @@ function partlyRead(calm: ViewSnapshot) {
   const fleet = snapshot.briefing.today?.fleet;
   const history = snapshot.briefing.today?.history;
   assert(fleet && history && original, "A partly-read Today needs its fleet and history");
-  history.rows = original.history.rows;
   const main = fleet.stations.find(({ id }) => id === "main");
   assert(main, "A partly-read Today needs Main");
+  main.count = 12;
+  main.forks = main.forks.slice(0, 12);
   main.notRead = ["file"];
+  const originalTemplate = original.history.rows.find(({ workflow }) => workflow === "template");
+  assert(originalTemplate, "A partly-read Today needs its original Template history");
+  history.rows = history.rows.map((row) =>
+    row.workflow === "template" ? structuredClone(originalTemplate) : row,
+  );
   fleet.environment.notRead = ["file"];
   const text = "file's Main and deployment";
   fleet.gaps = [
@@ -158,7 +165,12 @@ function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
   main.forks = main.forks.slice(2);
   const fleet = snapshot.briefing.today?.fleet;
   assert(fleet, "Main red needs its fleet");
-  fleet.forks.stopped = main.stopped;
+  fleet.forks.stopped = [...new Set(fleet.stations.flatMap(({ stopped }) => stopped))];
+  assert.equal(
+    fleet.forks.stopped.length,
+    new Set(fleet.stations.flatMap(({ stopped }) => stopped)).size,
+    "The red capture names every stopped fork once",
+  );
   fleet.environment = {
     state: "maintenance",
     version: "v0.35.3",
@@ -211,6 +223,8 @@ function running(calm: ViewSnapshot) {
   const integration = fleet.stations.find(({ id }) => id === "integration");
   const template = fleet.doors.find(({ id }) => id === "template");
   assert(integration && template, "A running capture needs Integration and Template");
+  integration.count = 1;
+  integration.forks = ["search"];
   integration.inProgress = ["search"];
   snapshot.briefing.today?.moving.push(
     {
@@ -253,6 +267,7 @@ function busyFlow(busy: ViewSnapshot) {
   const snapshot = structuredClone(busy);
   const fleet = snapshot.briefing.today?.fleet;
   assert(fleet, "A busy flow needs its fleet");
+  fleet.environment.version = "v0.35.5";
   fleet.environment.lanes = 1;
   fleet.environment.notRead = ["file"];
   fleet.gaps = [
@@ -301,7 +316,7 @@ function longFlow(busy: ViewSnapshot) {
   Object.assign(main, {
     count: 12,
     forks: names.slice(0, 12),
-    stopped: [],
+    stopped: ["unit"],
     red: [],
     inProgress: [],
     waitingOnClock: [],
@@ -309,8 +324,8 @@ function longFlow(busy: ViewSnapshot) {
     notRead: ["file"],
   });
   fleet.environment = {
-    state: "maintenance",
-    version: "v0.35.3",
+    state: "ready",
+    version: "v0.35.5",
     lanes: 1,
     notRead: [],
   };
@@ -660,6 +675,13 @@ export async function captureTodayFlow(
             [],
             `Flow contents in ${state.id}/${centre.name}/${appearance}/${palette}`,
           );
+          const rail: RailProbe =
+            await context.window.webContents.executeJavaScript(railProbeScript);
+          assert.deepEqual(
+            mainArrowFaults(rail),
+            [],
+            `Main arrow in ${state.id}/${centre.name}/${appearance}/${palette}`,
+          );
           if (state.id === "clean") clean = boxes;
           else {
             assert(clean, `No clean flow boxes for ${centre.name}/${appearance}/${palette}`);
@@ -670,10 +692,8 @@ export async function captureTodayFlow(
             );
           }
           if (centre.name === "520") {
-            const probe: RailProbe =
-              await context.window.webContents.executeJavaScript(railProbeScript);
             assert.deepEqual(
-              railFaults(probe),
+              railFaults(rail),
               [],
               `Flow rail in ${state.id}/520/${appearance}/${palette}`,
             );
@@ -687,8 +707,10 @@ export async function captureTodayFlow(
     }
   }
   const longest = longFlow(busy);
-  await assertFlowAtWidth(context, longest, 1177, 897, "fold");
-  await assertFlowAtWidth(context, longest, 1225, 945, "945 px");
+  await assertFlowAtWidth(context, longest, 800, 520, "520 px", true);
+  await assertFlowAtWidth(context, longest, 1177, 897, "fold", true);
+  await assertFlowAtWidth(context, longest, 1225, 945, "945 px", true);
+  await assertFlowAtWidth(context, longest, 1440, 960, "full", true);
   return files;
 }
 
@@ -698,6 +720,7 @@ async function assertFlowAtWidth(
   viewport: number,
   expected: number,
   name: string,
+  longest = false,
 ) {
   await showTodayAtFlowWidth(context, snapshot, "light", viewport, "warm", expected);
   const boxes: FlowBoxes = await context.window.webContents.executeJavaScript(flowBoxProbeScript);
@@ -705,4 +728,9 @@ async function assertFlowAtWidth(
   const content: FlowCellProbes =
     await context.window.webContents.executeJavaScript(flowContentProbeScript);
   assert.deepEqual(flowContentFaults(content), [], `Flow contents fail at ${name}`);
+  if (longest) {
+    assert(content.main?.sub, `Long Main sub is missing at ${name}`);
+    assert(content.integration?.more, `Long Integration more is missing at ${name}`);
+    assert(content.integration?.gap, `Long Integration triangle is missing at ${name}`);
+  }
 }

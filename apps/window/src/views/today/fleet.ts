@@ -317,10 +317,10 @@ function stationCell(
     link = toPlace({ kind: "upstream" }, on, "Upstream");
   } else {
     const waits = id === "integration" ? cascadeWaits(figure).length : 0;
-    const open = figure.count > 0;
+    const countShown =
+      figure.count > running || (held.length > 0 && figure.count > 0) || figure.red.length > 0;
     read = reading({
-      red: figure.red.length ? plus(figure.count, partial) : undefined,
-      value: open
+      value: countShown
         ? plus(figure.count, partial)
         : waits
           ? `${plus(waits, partial)} waiting`
@@ -329,11 +329,14 @@ function stationCell(
       clear: "0",
       partial,
     });
-    if (open || read.value === "0") spoken = " open";
+    if (countShown || read.value === "0") spoken = " open";
     if (figure.red.length) more = `· ${plus(figure.red.length, partial)} failing`;
     link = figure.count ? toPlace(FORKS, on, "Forks") : undefined;
   }
-  const dataGap = fleetFlowGaps(fleet).find(({ id: gapId }) => gapId === "upstream:behind");
+  const dataGap =
+    id === "upstream"
+      ? fleetFlowGaps(fleet).find(({ id: gapId }) => gapId === "upstream:behind")
+      : undefined;
   const gap =
     gapOf(fleet, id, figure.notRead) ??
     (dataGap ? flowGap(fleet, "upstream:behind", dataGap.text) : undefined);
@@ -436,7 +439,7 @@ export function environmentGap(fleet: TodayFleet): FlowCell["gap"] | undefined {
 }
 
 function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
-  const { state, version, lanes, notRead } = fleet.environment;
+  const { state, version, lanes } = fleet.environment;
   const gap = environmentGap(fleet);
   const base = {
     id: "environment" as const,
@@ -458,9 +461,7 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
     };
   if (!gap && !lanes && version)
     return { ...base, ...go, tone: "ok", value: version, spoken: ", Ready" };
-  const sub = [version, lanes && notRead ? `${plural(lanes, "lane")} busy` : undefined]
-    .filter(Boolean)
-    .join(" · ");
+  const sub = [version, lanes ? `${lanes} busy` : undefined].filter(Boolean).join(" · ");
   return {
     ...base,
     ...go,

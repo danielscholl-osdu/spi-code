@@ -939,6 +939,32 @@ describe("the fleet flow filters Yours", () => {
     expect(station("integration")?.querySelector(".fleet-hit")).toBeNull();
   });
 
+  it("Integration shows running only when every open PR is running", async () => {
+    const body = whole();
+    body.briefing.lines = [];
+    const integration = body.briefing.today?.fleet?.stations.find(({ id }) => id === "integration");
+    if (!integration) throw new Error("16 Nov has its Integration figure");
+    Object.assign(integration, {
+      count: 1,
+      forks: ["search"],
+      stopped: [],
+      red: [],
+      notRead: [],
+      inProgress: ["search"],
+      waitingOnClock: [],
+      waitingOnPerson: [],
+    });
+    await render(body);
+    expect(value("integration")).toBe("1 running");
+    expect(station("integration")?.dataset.tone).toBe("work");
+  });
+
+  it("a held Integration failure keeps the failing suffix and takes the rows' amber tone", async () => {
+    await render(whole());
+    expect(value("integration")).toBe("8 · 6 failing");
+    expect(station("integration")?.dataset.tone).toBe("warn");
+  });
+
   it.each([
     ["one failing PR", []],
     ["one failing PR ahead of a cascade", ["unit"]],
@@ -962,7 +988,7 @@ describe("the fleet flow filters Yours", () => {
     expect(station("integration")?.querySelector(".fleet-hit")?.getAttribute("aria-label")).toBe(
       "Integration, 1 open, 1 failing",
     );
-    expect(station("integration")?.dataset.tone).toBe("bad");
+    expect(station("integration")?.dataset.tone).toBeUndefined();
   });
 
   it("a failing Main filters Yours to its own rows", async () => {
@@ -1105,7 +1131,7 @@ describe("the fleet flow filters Yours", () => {
     expect(chip("sync")?.getAttribute("data-tip")).toBe("Not read: indexer's sync PRs");
     expect(container.querySelector(".today-not-read")).toBeNull();
     expect(station("environment")?.textContent).toContain("Ready");
-    expect(station("environment")?.textContent).not.toMatch(/lanes? busy/);
+    expect(station("environment")?.textContent).toContain("v0.35.5 · 2 busy");
   });
 
   it("a known empty filter says nothing waits there", async () => {
@@ -1173,14 +1199,23 @@ describe("the fleet flow's read states", () => {
     });
   });
 
+  it("keeps an unknown Upstream behind triangle off Sync PR and Integration", async () => {
+    await render(whole());
+    expect(chip("upstream")?.getAttribute("data-tip")).toBe(
+      "Not read: how far each fork is behind",
+    );
+    expect(chip("sync")).toBeNull();
+    expect(chip("integration")).toBeNull();
+  });
+
   it.each<[string, (body: ViewSnapshot) => void, Record<string, string>]>([
     [
-      "as swept: action rows filter Yours, and stopped or failing cells stay red",
+      "as swept: action rows filter Yours and own the pull-request cells' tone",
       () => {},
       {
         upstream: "filter:bad",
         sync: "filter:warn",
-        integration: "filter:bad",
+        integration: "filter:warn",
         template: "filter:warn",
         release: "link:grey",
         dependabot: "link:grey",
@@ -1190,14 +1225,14 @@ describe("the fleet flow's read states", () => {
       },
     ],
     [
-      "no rows: red remains from the stopped state and complete zeroes stay green",
+      "no rows: stopped Upstream stays red and PR failure figures stay grey",
       (body) => {
         body.briefing.lines = [];
       },
       {
         upstream: "link:bad",
         sync: "link:grey",
-        integration: "link:bad",
+        integration: "link:grey",
         template: "link:grey",
         release: "link:grey",
         dependabot: "link:grey",
@@ -1496,7 +1531,7 @@ describe("the fleet flow's read states", () => {
   it.each([
     [
       { state: "ready", version: "v0.35.5", lanes: 1, notRead: [] },
-      ["Ready", "v0.35.5 · 1 lane busy"],
+      ["Ready", "v0.35.5 · 1 busy"],
       null,
     ],
     [

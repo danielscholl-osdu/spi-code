@@ -45,7 +45,11 @@ export interface FlowCellProbe {
   label: RailBox | null;
   value: RailBox | null;
   tile: RailBox | null;
-  overflow?: readonly ("label" | "value" | "tile")[];
+  sub: RailBox | null;
+  more: RailBox | null;
+  gap: RailBox | null;
+  present: readonly ("sub" | "more" | "gap")[];
+  overflow?: readonly ("label" | "value" | "tile" | "sub" | "more" | "gap")[];
 }
 export type FlowCellProbes = Record<FlowBox, FlowCellProbe | null>;
 
@@ -114,6 +118,16 @@ export function flowContentFaults(probe: FlowCellProbes): string[] {
         faults.push(`${id}'s ${part} at ${round(drawn)} is outside ${round(cell.box)}`);
     }
     for (const part of cell.overflow ?? []) faults.push(`${id}'s ${part} overflows its box`);
+    for (const part of ["sub", "more", "gap"] as const) {
+      if (!cell.present.includes(part)) continue;
+      const drawn = cell[part];
+      if (!drawn) {
+        faults.push(`${id} hides its ${part}`);
+        continue;
+      }
+      if (cell.box && !inside(cell.box, drawn))
+        faults.push(`${id}'s ${part} at ${round(drawn)} is outside ${round(cell.box)}`);
+    }
   }
   for (let at = 0; at < FLOW_BOXES.length; at += 1) {
     for (let next = at + 1; next < FLOW_BOXES.length; next += 1) {
@@ -123,6 +137,36 @@ export function flowContentFaults(probe: FlowCellProbes): string[] {
       const right = probe[two]?.label;
       if (left && right && overlaps(left, right)) faults.push(`${one} label overlaps ${two} label`);
     }
+  }
+  return faults;
+}
+
+/** The Main arrow ends on the Environment border, at the level of both boxes. */
+export function mainArrowFaults(
+  probe: Pick<RailProbe, "main" | "environment" | "right">,
+): string[] {
+  const faults: string[] = [];
+  const { main, environment } = probe;
+  const between = probe.right.filter(
+    (arrow) =>
+      arrow.left >= main.right - SLACK &&
+      arrow.right <= environment.left + 4 &&
+      middle(arrow) > main.top &&
+      middle(arrow) < main.bottom,
+  );
+  if (between.length !== 1) faults.push(`${between.length} → from Main to Environment, not one`);
+  for (const arrow of between) {
+    if (
+      Math.abs(middle(arrow) - middle(main)) > 4 ||
+      Math.abs(middle(arrow) - middle(environment)) > 4
+    )
+      faults.push(
+        `the → at ${round(arrow)} is not level with Main at ${round(main)} and Environment at ${round(environment)}`,
+      );
+    if (Math.abs(arrow.right - environment.left) > 2)
+      faults.push(
+        `the → at ${round(arrow)} does not stop at Environment's border ${Math.round(environment.left)}`,
+      );
   }
   return faults;
 }
@@ -178,22 +222,7 @@ export function railFaults(probe: RailProbe): string[] {
     if (turn && (drop.top > turn.bottom || drop.right < turn.left))
       faults.push(`the ↓ at ${round(drop)} is not fed by the turn at ${round(turn)}`);
   }
-  const between = probe.right.filter(
-    (arrow) =>
-      arrow.left >= main.right - SLACK &&
-      arrow.right <= environment.left + SLACK &&
-      middle(arrow) > main.top &&
-      middle(arrow) < main.bottom,
-  );
-  if (between.length !== 1) faults.push(`${between.length} → from Main to Environment, not one`);
-  for (const arrow of between)
-    if (
-      Math.abs(middle(arrow) - middle(main)) > 4 ||
-      Math.abs(middle(arrow) - middle(environment)) > 4
-    )
-      faults.push(
-        `the → at ${round(arrow)} is not level with Main at ${round(main)} and Environment at ${round(environment)}`,
-      );
+  faults.push(...mainArrowFaults({ main, environment, right: probe.right }));
   for (const arrow of [...probe.right, ...probe.down])
     for (const door of probe.doors.cells)
       if (overlaps(arrow, door))
@@ -270,18 +299,34 @@ export const flowContentProbeScript = `(() => {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     return { left, top, right, bottom };
   })() : null;
+  const text = (element) => {
+    const drawn = box(element);
+    if (!drawn) return null;
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { left, top, right, bottom } = range.getBoundingClientRect();
+    return { left, top, right, bottom };
+  };
   const shown = ${painted.toString()};
   return Object.fromEntries(${JSON.stringify(FLOW_BOXES)}.map(id => {
     const cell = document.querySelector(\`.today .fleet-cell[data-station="\${id}"], .today .fleet-cell[data-door="\${id}"]\`);
+    const detail = (selector) => cell?.querySelector(selector);
+    const sub = detail(".fleet-sub");
+    const more = detail(".fleet-more");
+    const gap = detail(".today-gap");
     return [id, cell ? {
       box: box(cell),
       label: box(cell.querySelector(".fleet-label")),
-      value: box(cell.querySelector(".fleet-value")),
+      value: text(cell.querySelector(".fleet-value")),
       tile: box(cell.querySelector(".today-tile")),
-      overflow: (() => {
-        const element = cell.querySelector(".fleet-value");
-        return element && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1) ? ["value"] : [];
-      })()
+      sub: text(sub),
+      more: text(more),
+      gap: box(gap),
+      present: [
+        ...(sub ? ["sub"] : []),
+        ...(more ? ["more"] : []),
+        ...(gap ? ["gap"] : [])
+      ]
     } : null];
   }));
 })()`;

@@ -7,6 +7,7 @@ import {
   type FlowBoxes,
   flowBoxFaults,
   flowContentFaults,
+  mainArrowFaults,
   painted,
   type RailBox,
   type RailProbe,
@@ -36,7 +37,7 @@ it("names exactly nine flow boxes", () => {
 
 const stationsEnd = box(481, 126, 492, 138);
 const doorsEnd = box(481, 197, 492, 209);
-const sep = box(248, 276, 260, 288);
+const sep = box(248, 276, 263, 288);
 const drop = box(41, 235, 49, 251);
 
 /** The narrowest-centre board as measured: three stations, four doors, the rail, its turn and ↓. */
@@ -82,17 +83,28 @@ it("requires every named box in clean and busy before comparing stable sizes", (
 });
 
 it("requires a visible label, value and tile inside every named box", () => {
-  const probe = Object.fromEntries(
-    FLOW_BOXES.map((id, at) => [
-      id,
-      {
-        box: box(at * 120, 0, at * 120 + 100, 50),
-        label: box(at * 120 + 10, 5, at * 120 + 90, 20),
-        value: box(at * 120 + 10, 25, at * 120 + 90, 45),
-        tile: box(at * 120, 10, at * 120 + 10, 20),
-      },
-    ]),
-  ) as Parameters<typeof flowContentFaults>[0];
+  const probe: Parameters<typeof flowContentFaults>[0] = {
+    upstream: null,
+    sync: null,
+    integration: null,
+    template: null,
+    release: null,
+    dependabot: null,
+    other: null,
+    main: null,
+    environment: null,
+  };
+  for (const [at, id] of FLOW_BOXES.entries())
+    probe[id] = {
+      box: box(at * 120, 0, at * 120 + 100, 50),
+      label: box(at * 120 + 10, 5, at * 120 + 90, 20),
+      value: box(at * 120 + 10, 25, at * 120 + 90, 45),
+      tile: box(at * 120, 10, at * 120 + 10, 20),
+      sub: null,
+      more: null,
+      gap: null,
+      present: [],
+    };
   const main = probe.main;
   if (!main) throw new Error("probe has Main");
   expect(flowContentFaults(probe)).toEqual([]);
@@ -115,6 +127,17 @@ it("requires a visible label, value and tile inside every named box", () => {
       main: { ...main, overflow: ["value"] },
     }),
   ).toEqual(["main's value overflows its box"]);
+  expect(
+    flowContentFaults({
+      ...probe,
+      main: {
+        ...main,
+        sub: box(850, 46, 930, 60),
+        more: null,
+        present: ["sub", "more"],
+      },
+    }),
+  ).toEqual(["main's sub at 850,46-930,60 is outside 840,0-940,50", "main hides its more"]);
 });
 
 it.each<[string, Partial<RailProbe>, string]>([
@@ -157,6 +180,11 @@ it.each<[string, Partial<RailProbe>, string]>([
     "0 → from Main to Environment, not one",
   ],
   [
+    "a → stopping short of Environment",
+    { right: [...restacked.right.slice(0, 4), box(248, 276, 260, 288)] },
+    "the → at 248,276-260,288 does not stop at Environment's border 263",
+  ],
+  [
     "an arrow on a door",
     { right: [...restacked.right, box(200, 197, 210, 209)] },
     "an arrow at 200,197-210,209 lies under the door at 122,180-233,226",
@@ -179,10 +207,20 @@ it.each<[string, Partial<RailProbe>, string]>([
   [
     "Environment below the → from Main",
     { environment: box(263, 314, 503, 370) },
-    "the → at 248,276-260,288 is not level with Main at 17,254-245,310 and Environment at 263,314-503,370",
+    "the → at 248,276-263,288 is not level with Main at 17,254-245,310 and Environment at 263,314-503,370",
   ],
 ])("faults %s", (_, change, fault) => {
   expect(railFaults({ ...restacked, ...change })).toContain(fault);
+});
+
+it("checks the Main arrow independently of a folded rail", () => {
+  expect(
+    mainArrowFaults({
+      main: restacked.main,
+      environment: restacked.environment,
+      right: restacked.right,
+    }),
+  ).toEqual([]);
 });
 
 const element = (
