@@ -22,7 +22,7 @@ function forkRow(fork: string, members: readonly UpstreamMember[]): UpstreamRow 
   const unreadEffect = shown.some(({ effect }) => effect === "not read");
   const pair = (readiness: Readiness): UpstreamPair => ({
     count: count(of(readiness).length, unread && readiness !== "not read"),
-    word: readiness,
+    word: readiness === "not read" ? "open" : readiness,
   });
   const action = ACTIONS.find((word) => shown.some(({ effect }) => effect === word));
   const gaps = [

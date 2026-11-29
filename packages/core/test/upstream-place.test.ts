@@ -338,7 +338,7 @@ it("draws Open upstream by fork from the constructed overlay", () => {
     [
       "review",
       [
-        ["schema", "3 not read", "MR !893", "schema's merge status"],
+        ["schema", "3 open", "MR !893", "schema's merge status"],
         [
           "indexer",
           "1+ in conflict, 1+ to upgrade",
@@ -346,9 +346,9 @@ it("draws Open upstream by fork from the constructed overlay", () => {
           "indexer's merge status, indexer's merge request diffs",
         ],
         ["file", "1 in review, 1 to upgrade", "MR !767", undefined],
-        ["search", "2 not read", "MR !910", "search's merge status"],
-        ["legal", "1 not read", "MR !796", "legal's merge status"],
-        ["crs-conversion", "2 not read", "MR !568", "crs-conversion's merge status"],
+        ["search", "2 open", "MR !910", "search's merge status"],
+        ["legal", "1 open", "MR !796", "legal's merge status"],
+        ["crs-conversion", "2 open", "MR !568", "crs-conversion's merge status"],
       ],
     ],
     [

@@ -42,7 +42,7 @@
     grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr) 30px minmax(0, 1fr);
   }
   .upstream-flow .fleet-sep {
-    padding-inline: 4px;
+    padding-inline: 4px 5px;
   }
 }
 @container fleet (width < 700px) {
@@ -51,7 +51,7 @@
     padding: 8px;
   }
   .upstream-flow .fleet-sep {
-    padding-inline: 1px;
+    padding-inline: 1px 5px;
   }
   .upstream-flow .fleet-cellwrap--boxed > .fleet-cell {
     align-content: start;
