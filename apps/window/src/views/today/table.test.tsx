@@ -138,7 +138,7 @@ const value = (id: string) =>
     .trim();
 const readout = (id: string) => [value(id), station(id)?.querySelector(".fleet-sub")?.textContent];
 const chip = (id: string) =>
-  (station(id) ?? door(id))?.parentElement?.querySelector<HTMLAnchorElement>(".fleet-gap");
+  (station(id) ?? door(id))?.parentElement?.querySelector<HTMLAnchorElement>(".today-gap");
 
 it("draws 16 Nov as 3 Blocked and 22 Waiting on you in 11 rows, with no verb", async () => {
   await render();
@@ -836,7 +836,9 @@ describe("the fleet flow filters Yours", () => {
     });
     await render(body, "#today/yours/integration");
     expect(value("integration")).toBe("1 waiting for cascade");
-    expect(chip("integration")?.title).toBe("Integration not read on file · opens Evidence");
+    expect(chip("integration")?.getAttribute("data-tip")).toBe(
+      "Not read: Integration not read on file",
+    );
     expect(container.querySelector(".today-filter-note")?.textContent).toBe(
       "Waiting for cascade on search.",
     );
@@ -857,7 +859,7 @@ describe("the fleet flow filters Yours", () => {
     Object.assign(main, { count: 11, forks: main.forks.slice(0, 11), notRead: ["file", "unit"] });
     await render(body);
     expect(readout("main")).toEqual(["11 green", undefined]);
-    expect(chip("main")?.title).toBe("Main not read on file and unit · opens Evidence");
+    expect(chip("main")?.getAttribute("data-tip")).toBe("Not read: Main not read on file and unit");
     await unmount();
     container.remove();
 
@@ -1016,6 +1018,19 @@ describe("the fleet flow's four marks", () => {
     body.briefing.lines = [];
   };
 
+  it("the bad morning's first Upstream triangle opens its first pull-request gap", async () => {
+    await render(loadFixture("snapshot-bad.json"));
+    const triangle =
+      station("upstream")?.parentElement?.querySelector<HTMLAnchorElement>(".today-gap");
+    expect(triangle?.getAttribute("href")).toBe("#evidence?sel=gap%7Epartition");
+    await click(triangle);
+    expect(route()).toEqual({
+      kind: "evidence",
+      from: { kind: "today" },
+      selection: { kind: "gap", id: "partition" },
+    });
+  });
+
   it.each<[string, (body: ViewSnapshot) => void, Record<string, string>]>([
     [
       "as swept: tinted where Yours holds a row, red over a Blocked row",
@@ -1155,15 +1170,38 @@ describe("the fleet flow's four marks", () => {
     const sync = body.briefing.today?.fleet?.stations.find(({ id }) => id === "sync");
     if (!sync) throw new Error("16 Nov has its Sync PR figure");
     sync.notRead = ["file", "indexer"];
+    const fleet = body.briefing.today?.fleet;
+    if (!fleet) throw new Error("16 Nov has its fleet");
+    fleet.gaps = [
+      {
+        id: "search",
+        fork: "search",
+        sources: ["pulls"],
+        text: "search's pull requests",
+      },
+      { id: "file", fork: "file", sources: ["pulls"], text: "file's pull requests" },
+      {
+        id: "indexer",
+        fork: "indexer",
+        sources: ["pulls"],
+        text: "indexer's pull requests",
+      },
+    ];
     await render(body);
     expect(station("sync")?.dataset.kind).toBe("link");
     expect(value("sync")).toBe(`${sync.count} open ›`);
-    expect(chip("sync")?.title).toBe("Sync PR not read on file and indexer · opens Evidence");
+    expect(chip("sync")?.getAttribute("data-tip")).toBe(
+      "Not read: Sync PR not read on file and indexer",
+    );
     await click(station("sync"));
     expect(route()).toEqual({ kind: "today", tab: "forks" });
     await act(async () => navigate({ kind: "today" }));
     await click(chip("sync"));
-    expect(route()?.kind).toBe("evidence");
+    expect(route()).toEqual({
+      kind: "evidence",
+      from: { kind: "today" },
+      selection: { kind: "gap", id: "file" },
+    });
   });
 
   it("a tinted value with a gap keeps its filter and its chip, and says so when pressed", async () => {
@@ -1197,7 +1235,9 @@ describe("the fleet flow's four marks", () => {
     fleet.environment = structuredClone(environment) as unknown as Fleet["environment"];
     await render(body);
     expect(readout("environment")).toEqual(words);
-    expect(chip("environment")?.title ?? null).toBe(gap);
+    expect(chip("environment")?.getAttribute("data-tip") ?? null).toBe(
+      gap ? `Not read: ${gap.replace(/ · opens Evidence$/, "")}` : gap,
+    );
     await click(station("environment"));
     expect(route()).toEqual({ kind: "environment" });
   });

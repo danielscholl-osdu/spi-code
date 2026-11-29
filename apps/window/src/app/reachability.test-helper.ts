@@ -106,6 +106,7 @@ const start = (name: string, route: Destination, surface: string = route.kind): 
 
 export const STARTS = {
   today: start("Today", { kind: "today" }),
+  evidence: start("Evidence", { kind: "evidence" }),
   strip: start("Footer sweep", { kind: "today" }, "strip"),
   forks: start("Today", { kind: "today", tab: "forks" }),
   upstream: start("Upstream", { kind: "upstream" }),
@@ -136,6 +137,7 @@ function home(name: string, from: Start, step?: Selector): Home {
 }
 
 const TODAY = home("Today", STARTS.today);
+const EVIDENCE = home("Evidence", STARTS.evidence);
 const PINS = home("Pinned", STARTS.today);
 const FORKS = home("Today, Forks", STARTS.forks);
 const UNFOLDED = home("Today, Forks unfolded", STARTS.forks, ".forks-fold");
@@ -1300,9 +1302,44 @@ function fleetCases(today: Summary, add: Add) {
         element.querySelector(".fleet-sub")?.textContent?.match(/(\d+) lanes? busy/)?.[1] ?? "0",
     });
   fleet.environment.notRead?.forEach((fork, at) => {
-    add(`${base}/environment/notRead/${at}`, fork, TODAY, `${environment} + .fleet-gap`, {
-      attribute: "title",
+    add(`${base}/environment/notRead/${at}`, fork, TODAY, `${environment} + .today-gap`, {
+      attribute: "data-tip",
       contains: true,
+    });
+  });
+  fleet.gaps?.forEach((gap, at) => {
+    const pointer = `${base}/gaps/${at}`;
+    const row: Selector = (root) =>
+      root.querySelectorAll<HTMLElement>(".evidence-not-read li")[at] ?? null;
+    add(`${pointer}/id`, gap.id, EVIDENCE, row, {
+      read: (element) => decodeURIComponent(element.id.replace(/^today-gap-/, "")),
+    });
+    add(`${pointer}/fork`, gap.fork, EVIDENCE, row, {
+      read: (element) => element.textContent?.replace(/^⌀ /, "").split("'s ")[0] ?? "",
+    });
+    const words: Record<(typeof gap.sources)[number], string> = {
+      upstream: "upstream",
+      pulls: "pull requests",
+      runs: "runs",
+      deployment: "deployment",
+      Upstream: "Upstream",
+      "Sync PR": "Sync PR",
+      "Sync PRs": "Sync PRs",
+      Integration: "Integration",
+      "Integration PRs": "Integration PRs",
+      Main: "Main",
+      "Template PRs": "Template PRs",
+      "Release PRs": "Release PRs",
+      "Dependabot PRs": "Dependabot PRs",
+      "Other PRs": "Other PRs",
+    };
+    gap.sources.forEach((source, sourceAt) => {
+      add(`${pointer}/sources/${sourceAt}`, source, EVIDENCE, row, {
+        read: (element) => (element.textContent?.includes(words[source]) ? source : ""),
+      });
+    });
+    add(`${pointer}/text`, gap.text, EVIDENCE, row, {
+      read: (element) => element.textContent?.replace(/^⌀ /, "").trim() ?? "",
     });
   });
   const names = fleet.notRead ?? [];

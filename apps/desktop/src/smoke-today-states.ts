@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ViewSnapshot } from "@spi-code/contracts";
 import {
@@ -27,6 +28,8 @@ type State = {
 function quiet(calm: ViewSnapshot) {
   const snapshot = structuredClone(calm);
   snapshot.briefing.lines = [];
+  const template = snapshot.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+  if (template) delete template.owed;
   snapshot.provenance = snapshot.provenance.filter(
     ({ path }) => !path.startsWith("/briefing/lines/"),
   );
@@ -225,6 +228,7 @@ export async function captureTodayShared(
     { id: "header", snapshot: snapshots.busy },
     { id: "calm-line", snapshot: quiet(snapshots.calm) },
     { id: "partly-read", snapshot: snapshots.bad },
+    { id: "partly-read-empty", snapshot: quiet(snapshots.bad) },
   ] as const;
   const files: string[] = [];
   for (const centre of SHARED_CENTRES) {
@@ -248,6 +252,42 @@ export async function captureTodayShared(
           files.push(file);
         }
       }
+    }
+  }
+  const window = context.window;
+  window.setContentSize(1440, 800);
+  for (const appearance of ["light", "dark"] as const) {
+    for (const from of ["pill", "triangle"] as const) {
+      await showToday(context, snapshots.bad, "#today", appearance, 1440);
+      if (from === "pill") {
+        await window.webContents.executeJavaScript(
+          'document.querySelector(".today-read-gap").click()',
+        );
+        await context.rendered(
+          'location.hash === "#evidence?from=today" && document.querySelectorAll(".evidence-not-read li").length === 13',
+        );
+      } else {
+        window.webContents.focus();
+        await window.webContents.executeJavaScript(
+          'document.querySelector(".fleet-slot .today-gap").click()',
+        );
+        await context.rendered("document.querySelector('[data-evidence-page]')");
+        const opened = await window.webContents.executeJavaScript(`({
+          hash: location.hash,
+          selection: document.querySelector(".evidence-not-read [aria-current=true]")?.id ?? ""
+        })`);
+        assert(
+          opened.hash.includes("sel=gap%7E") && opened.selection,
+          `Triangle did not open a selected Evidence row: ${JSON.stringify(opened)}`,
+        );
+        await window.webContents.executeJavaScript(
+          'document.querySelector(".evidence-not-read [aria-current=true]")?.focus({ preventScroll: true })',
+        );
+      }
+      const file = `today-evidence-${from}-full-${appearance}.png`;
+      writeFileSync(join(context.output, file), (await window.webContents.capturePage()).toPNG());
+      console.log(`Packaged Today Evidence ${from}/full/${appearance}`);
+      files.push(file);
     }
   }
   return files;

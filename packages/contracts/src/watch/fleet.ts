@@ -100,6 +100,28 @@ const DoorFigure = Figure.extend({
     })
     .optional(),
 });
+const GapSourceSchema = z.enum([
+  "upstream",
+  "pulls",
+  "runs",
+  "deployment",
+  "Upstream",
+  "Sync PR",
+  "Sync PRs",
+  "Integration",
+  "Integration PRs",
+  "Main",
+  "Template PRs",
+  "Release PRs",
+  "Dependabot PRs",
+  "Other PRs",
+]);
+export const TodayGapSchema = z.strictObject({
+  id: z.string(),
+  fork: z.string(),
+  sources: z.array(GapSourceSchema),
+  text: z.string(),
+});
 export const TodayFleetSchema = z.strictObject({
   stations: z.array(StationFigure),
   doors: z.array(DoorFigure),
@@ -114,6 +136,8 @@ export const TodayFleetSchema = z.strictObject({
   }),
   // What the flow did not read, one name per fork: "search's pull requests"; absent when not known.
   notRead: z.array(z.string()).optional(),
+  // One structured entry for each notRead name; absent in snapshots stored before it was drawn.
+  gaps: z.array(TodayGapSchema).optional(),
   forks: z.strictObject({
     // Row keys into services[].home, grouped in fleet order.
     yours: Forks,
@@ -128,4 +152,5 @@ export const TodayFleetSchema = z.strictObject({
 
 export type CanWaitCause = z.infer<typeof CauseSchema>;
 export type CanWaitCauses = z.infer<typeof CanWaitCausesSchema>;
+export type TodayGap = z.infer<typeof TodayGapSchema>;
 export type TodayFleet = z.infer<typeof TodayFleetSchema>;

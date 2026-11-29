@@ -55,7 +55,7 @@ export function TodayHome({
       upstream: () => navigate({ kind: "upstream" }),
       forks: () => navigate(FORKS),
       environment: () => navigate({ kind: "environment" }),
-      evidence: () => openEvidence(null),
+      evidence: (selection) => openEvidence(selection ?? null),
     });
   const stopped = fleet?.forks.stopped ?? [];
   const yours = splitWords(todayCounts(briefing));

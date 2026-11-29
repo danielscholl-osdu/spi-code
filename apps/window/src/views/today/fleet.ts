@@ -7,7 +7,7 @@ import {
   type TodayLine,
   type TodayMemberStation,
 } from "@spi-code/contracts";
-import { FORKS, type Route, routeHash } from "../../app/navigation.js";
+import { type EvidenceSelection, FORKS, type Route, routeHash } from "../../app/navigation.js";
 import { when } from "../../time.js";
 
 export type { Tone } from "./marks.js";
@@ -56,6 +56,32 @@ function forksTitle(lists: readonly [string, readonly string[] | undefined][]): 
   return named.length ? [...new Set(named)].join("\n") : undefined;
 }
 
+const GAP_SOURCES = {
+  upstream: ["upstream", "pulls", "runs", "Upstream"],
+  sync: ["pulls", "runs", "Sync PR", "Sync PRs"],
+  integration: ["pulls", "runs", "Integration", "Integration PRs"],
+  main: ["runs", "Main"],
+  template: ["pulls", "Template PRs"],
+  release: ["pulls", "Release PRs"],
+  dependabot: ["pulls", "Dependabot PRs"],
+  other: ["pulls", "Other PRs"],
+  environment: ["deployment"],
+} as const;
+
+/** A cell selects the first structured gap its own source proves. */
+function gapSelection(
+  fleet: TodayFleet,
+  id: FlowCell["id"],
+  forks: readonly string[],
+): { kind: "gap"; id: string } | null {
+  const gap = fleet.gaps?.find(
+    ({ fork, sources }) =>
+      forks.includes(fork) &&
+      sources.some((source) => (GAP_SOURCES[id] as readonly string[]).includes(source)),
+  );
+  return gap ? { kind: "gap", id: gap.id } : null;
+}
+
 const COUNTED: Readonly<Record<StationFigure["id"], string>> = {
   upstream: "Stopped",
   sync: "Open",
@@ -100,7 +126,7 @@ export type FlowCell = {
   /** The Can wait row a door's value opens. */
   target?: string;
   /** The ⌀ › chip's title on a cell with a value and a gap; the chip opens Evidence. */
-  gap?: string;
+  gap?: { text: string; selection: { kind: "gap"; id: string } | null };
 };
 
 export type FleetCells = {
@@ -112,7 +138,6 @@ export type FleetCells = {
   notRead: readonly string[];
 };
 
-const EVIDENCE = routeHash({ kind: "evidence" });
 const TODAY = routeHash({ kind: "today" });
 
 /** Where a value's › goes, with the words its hover adds. */
@@ -126,7 +151,7 @@ type Open = {
   upstream(): void;
   forks(): void;
   environment(): void;
-  evidence(): void;
+  evidence(selection?: EvidenceSelection | null): void;
 };
 
 /** Red when the cell holds a Blocked row, amber when it holds a Waiting on you row. */
@@ -145,6 +170,7 @@ function heldWord(held: readonly TodayLine[], tone: "error" | "warning") {
 
 /** A figure's cell: a filter when tinted, else its value as a link or plain text, else a dot or ⌀. */
 function cell(
+  fleet: TodayFleet,
   base: Pick<FlowCell, "id" | "label" | "title" | "more" | "target">,
   figure: { notRead: readonly string[] },
   value: string | undefined,
@@ -155,7 +181,10 @@ function cell(
   on: Open,
 ): FlowCell {
   const gap = figure.notRead.length
-    ? `${GAP_NOUNS[base.id]} not read on ${and(figure.notRead)}`
+    ? {
+        text: `${GAP_NOUNS[base.id]} not read on ${and(figure.notRead)}`,
+        selection: gapSelection(fleet, base.id, figure.notRead),
+      }
     : undefined;
   const tone = filter ? toneOf(held) : undefined;
   if (tone && filter) {
@@ -185,12 +214,12 @@ function cell(
   return gap ? { ...rest, ...unread(gap, on) } : { ...rest, kind: "dot" };
 }
 
-function unread(gap: string, on: Open) {
+function unread(gap: { text: string; selection: { kind: "gap"; id: string } | null }, on: Open) {
   return {
     kind: "not-read" as const,
-    title: `${gap} · opens Evidence`,
-    open: on.evidence,
-    href: EVIDENCE,
+    title: `${gap.text} · opens Evidence`,
+    open: () => on.evidence(gap.selection),
+    href: routeHash({ kind: "evidence", ...(gap.selection ? { selection: gap.selection } : {}) }),
   };
 }
 
@@ -215,14 +244,17 @@ function stationValue(figure: StationFigure): Pick<FlowCell, "value" | "more"> {
 }
 
 /** Main as a readout: green only when every fork was read green. */
-function mainCell(figure: StationFigure, forks: number, on: Open): FlowCell {
+function mainCell(fleet: TodayFleet, figure: StationFigure, forks: number, on: Open): FlowCell {
   const base = {
     id: figure.id,
     label: STATION_LABELS.main,
     ...titled(figure),
   };
   const gap = figure.notRead.length
-    ? `${GAP_NOUNS.main} not read on ${and(figure.notRead)}`
+    ? {
+        text: `${GAP_NOUNS.main} not read on ${and(figure.notRead)}`,
+        selection: gapSelection(fleet, "main", figure.notRead),
+      }
     : undefined;
   if (figure.stopped.length)
     return {
@@ -257,7 +289,8 @@ function titled(figure: StationFigure) {
 function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
   const { state, version, lanes, notRead } = fleet.environment;
   const base = { id: "environment" as const, label: "Environment" };
-  if (state === "unread") return { ...base, ...unread("Readiness not read", on) };
+  if (state === "unread")
+    return { ...base, ...unread({ text: "Readiness not read", selection: null }, on) };
   const sub = [version, lanes && notRead ? `${plural(lanes, "lane")} busy` : undefined]
     .filter(Boolean)
     .join(" · ");
@@ -270,7 +303,14 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
     open: on.environment,
     href: routeHash({ kind: "environment" }),
     ...(sub ? { sub } : {}),
-    ...(notRead?.length ? { gap: `${GAP_NOUNS.environment} not read on ${and(notRead)}` } : {}),
+    ...(notRead?.length
+      ? {
+          gap: {
+            text: `${GAP_NOUNS.environment} not read on ${and(notRead)}`,
+            selection: gapSelection(fleet, "environment", notRead),
+          },
+        }
+      : {}),
   };
 }
 
@@ -306,6 +346,7 @@ export function fleetCells(
     const behind = figure.id === "upstream" && !figure.stopped.length && value;
     return [
       cell(
+        fleet,
         {
           id: figure.id,
           label: STATION_LABELS[figure.id],
@@ -339,6 +380,7 @@ export function fleetCells(
           ? `${figure.count} open`
           : undefined;
     return cell(
+      fleet,
       {
         id: figure.id,
         label: DOOR_LABELS[figure.id],
@@ -366,7 +408,7 @@ export function fleetCells(
     stations,
     doors,
     main: main
-      ? mainCell(main, forks, on)
+      ? mainCell(fleet, main, forks, on)
       : { id: "main", label: STATION_LABELS.main, kind: "dot" },
     environment: environmentCell(fleet, on),
     notRead: fleet.notRead ?? flowNotRead(fleet),

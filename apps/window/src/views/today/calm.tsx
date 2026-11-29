@@ -12,15 +12,22 @@ export const CALM_PARTIAL = "No action found";
 
 export type CalmLine = { text: string; aside?: string; mark?: "tick" | "alert" };
 
-/** The one line that stands in for an empty Blocked and Waiting on you: first read, then reading again, then partly read, then complete. */
-export function calmLine(read: TodayRead): CalmLine | null {
+/** The one line for a proven empty Blocked and Waiting on you. */
+export function calmLine(
+  snapshot: ViewSnapshot | null | undefined,
+  read: TodayRead,
+): CalmLine | null {
   if (!read.sweptAt) return read.reading ? { text: "Reading the fleet." } : null;
+  const lines = snapshot?.briefing.lines;
+  if (!lines || lines.length > 0) return null;
   if (read.gaps.length > 0) return { text: CALM_PARTIAL, aside: "partial read", mark: "alert" };
-  return {
-    text: CALM,
-    mark: "tick",
-    ...(read.reading ? { aside: `as of ${clockTime(read.sweptAt, { hint: false })}` } : {}),
-  };
+  return todayCalm(snapshot, read)
+    ? {
+        text: CALM,
+        mark: "tick",
+        ...(read.reading ? { aside: `as of ${clockTime(read.sweptAt, { hint: false })}` } : {}),
+      }
+    : null;
 }
 
 /** True only from a saved, fully read sweep whose Blocked and To do counts are both zero. */
@@ -29,6 +36,8 @@ export function todayCalm(snapshot: ViewSnapshot | null | undefined, read: Today
     snapshot &&
       read.sweptAt &&
       read.gaps.length === 0 &&
+      snapshot.briefing.lines !== undefined &&
+      snapshot.briefing.lines.length === 0 &&
       todayCounts(snapshot.briefing).total === 0,
   );
 }

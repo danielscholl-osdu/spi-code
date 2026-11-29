@@ -6,8 +6,9 @@ import type {
   ReadRecord,
   SweepProgress,
   SweepStatus,
-  TodayLine,
+  ViewSnapshot,
 } from "@spi-code/contracts";
+import { useLayoutEffect, useRef } from "react";
 import {
   type EvidenceRoute,
   type EvidenceSelection,
@@ -17,6 +18,7 @@ import {
 } from "../../app/navigation.js";
 import { PaneTitle } from "../../app/title-row.js";
 import { clockTime } from "../../time.js";
+import { type TodayGapMark, todayGaps } from "../../views/today/read.js";
 import { EvidenceTable, SweepEvidence, sourceRow } from "./EvidenceTab.js";
 import { type PageEvidence, pageEvidence, type ReadGroup } from "./page-evidence.js";
 import type { SweepLineSnapshot } from "./SweepLine.js";
@@ -27,12 +29,52 @@ import "./evidence.css";
 
 export type EvidenceSnapshot = SweepLineSnapshot & {
   reads: readonly ReadRecord[];
-  briefing: { lines?: readonly TodayLine[] | undefined };
+  briefing: Pick<ViewSnapshot["briefing"], "lines" | "today">;
 };
 
 const count = (value: number) => value.toLocaleString("en-US");
 
 type ReadLine = { key: string; name: string; tone?: "warn" | "bad"; note?: string; time: string };
+
+function GapList({
+  gaps,
+  selected,
+}: {
+  gaps: readonly TodayGapMark[];
+  selected: string | undefined;
+}) {
+  const target = useRef<HTMLLIElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (selected) {
+      target.current?.scrollIntoView?.({ block: "center" });
+      target.current?.focus({ preventScroll: true });
+    } else if (
+      document.activeElement instanceof HTMLElement &&
+      list.current?.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+  }, [selected]);
+  return (
+    <section aria-label="Not read" data-evidence-part="not-read">
+      <h3>Not read</h3>
+      <ul className="evidence-list evidence-not-read" ref={list}>
+        {gaps.map((gap) => (
+          <li
+            key={gap.id ?? gap.text}
+            id={gap.id ? `today-gap-${encodeURIComponent(gap.id)}` : undefined}
+            ref={gap.id === selected ? target : undefined}
+            tabIndex={gap.id === selected ? -1 : undefined}
+            {...(gap.id === selected ? { "aria-current": "true" as const } : {})}
+          >
+            ⌀ {gap.text}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function readLine(
   { fork, record }: ReadGroup["records"][number],
@@ -197,9 +239,12 @@ export function EvidencePage({
   const from = route.from ?? { kind: "today" };
   const selection: EvidenceSelection | undefined = route.selection;
   const evidence =
-    selection && snapshot
+    selection && selection.kind !== "gap" && snapshot
       ? pageEvidence(selection, snapshot.briefing.lines ?? [], snapshot.reads)
       : null;
+  const gaps = snapshot ? todayGaps(snapshot) : [];
+  const gap = selection?.kind === "gap" ? gaps.find(({ id }) => id === selection.id) : undefined;
+  const gapSelected = gap?.id;
   return (
     <div className="evidence evidence-page" data-evidence-page="">
       <PaneTitle>
@@ -213,7 +258,7 @@ export function EvidencePage({
       >
         ‹ {routeLabel(from)}
       </button>
-      {selection ? (
+      {selection && selection.kind !== "gap" ? (
         <>
           <p className="evidence-lede">
             {evidence?.title ?? "This selection is no longer on Today"}
@@ -246,15 +291,18 @@ export function EvidencePage({
           )}
         </>
       ) : (
-        <SweepEvidence
-          snapshot={snapshot}
-          sweep={sweep}
-          progress={progress}
-          completed={completed}
-          {...(onOpenSettings ? { onOpenSettings } : {})}
-          observed
-          now={now}
-        />
+        <>
+          {gaps.length > 0 && <GapList gaps={gaps} selected={gapSelected} />}
+          <SweepEvidence
+            snapshot={snapshot}
+            sweep={sweep}
+            progress={progress}
+            completed={completed}
+            {...(onOpenSettings ? { onOpenSettings } : {})}
+            observed
+            now={now}
+          />
+        </>
       )}
     </div>
   );

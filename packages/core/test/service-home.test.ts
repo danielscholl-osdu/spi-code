@@ -1113,6 +1113,33 @@ describe("the fleet's behind, lanes and not-read names", () => {
       "file's upstream",
       "partition's deployment",
     ]);
+    expect(fleet.gaps).toEqual([
+      {
+        id: "search",
+        fork: "search",
+        sources: ["upstream", "deployment"],
+        text: "search's upstream and deployment",
+      },
+      {
+        id: "legal",
+        fork: "legal",
+        sources: ["pulls"],
+        text: "legal's pull requests",
+      },
+      {
+        id: "file",
+        fork: "file",
+        sources: ["upstream"],
+        text: "file's upstream",
+      },
+      {
+        id: "partition",
+        fork: "partition",
+        sources: ["deployment"],
+        text: "partition's deployment",
+      },
+    ]);
+    expect(fleet.gaps?.map(({ text }) => text)).toEqual(fleet.notRead);
     expect(fleet.environment.notRead).toEqual(["search", "partition"]);
   });
 

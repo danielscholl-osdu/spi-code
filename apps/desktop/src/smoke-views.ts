@@ -1471,7 +1471,7 @@ export async function captureSmokeViews(
             proof && rejects ? await brokenRuleProbe(window, proof, rejects) : undefined;
           const qualifiers: string[] = await window.webContents.executeJavaScript(`[
             document.getElementById(document.querySelector("[data-sweep-line]")?.getAttribute("aria-labelledby") ?? "")?.textContent ?? "",
-            (q => q?.title || q?.innerText?.replace(/\\s+/g, " ").trim() || "")(document.querySelector(${JSON.stringify(
+            (q => q?.getAttribute("data-tip") || q?.title || q?.innerText?.replace(/\\s+/g, " ").trim() || "")(document.querySelector(${JSON.stringify(
               surface.id.startsWith("settings-sweep-")
                 ? "[role=dialog].settings"
                 : surface.id.startsWith("evidence-header-")

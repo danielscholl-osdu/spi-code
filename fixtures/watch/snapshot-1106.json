@@ -1339,6 +1339,7 @@
           "notRead": []
         },
         "notRead": [],
+        "gaps": [],
         "forks": {
           "yours": [
             "partition",

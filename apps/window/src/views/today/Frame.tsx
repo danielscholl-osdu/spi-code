@@ -40,7 +40,7 @@ function ReadEnd({
   onReadAgain: () => void;
   onOpenEvidence: () => void;
 }) {
-  const gaps = `Not read: ${read.gaps.join(", ")}`;
+  const gaps = `Not read: ${read.gaps.map(({ text }) => text).join(", ")}`;
   return (
     <span className="today-read">
       {read.gaps.length > 0 && (

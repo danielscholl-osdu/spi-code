@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CanWaitCauses, TodayFleet } from "@spi-code/contracts";
+import type { CanWaitCauses, TodayFleet, TodayGap } from "@spi-code/contracts";
 import type { ServiceHome } from "@spi-code/contracts";
 import type { ForkDeployments } from "../model/index.js";
 import type { RolloutModel } from "../model/rollout.js";
@@ -64,24 +64,24 @@ const and = (words: readonly string[]) =>
 type Source = "upstream" | "pulls" | "runs";
 const SOURCE_NAMES: Readonly<Record<Source, string>> = Object.freeze({ upstream: "upstream", pulls: "pull requests", runs: "runs" });
 type FigureId = TodayFleet["stations"][number]["id"] | TodayFleet["doors"][number]["id"];
-const FIGURE_NAMES: Readonly<Record<FigureId, string>> = Object.freeze({
+const FIGURE_NAMES = Object.freeze({
   upstream: "Upstream", sync: "Sync PR", integration: "Integration", main: "Main",
   template: "Template PRs", release: "Release PRs", dependabot: "Dependabot PRs", other: "Other PRs",
-});
+} as const satisfies Readonly<Record<FigureId, string>>);
 // The sources a station's or door's reading stands on; a gap no failed source explains names the figure.
 const STANDS_ON: Readonly<Record<FigureId, readonly Source[]>> = Object.freeze({
   upstream: ["upstream", "pulls", "runs"], sync: ["pulls", "runs"], integration: ["pulls", "runs"], main: ["runs"],
   template: ["pulls"], release: ["pulls"], dependabot: ["pulls"], other: ["pulls"],
 });
 
-/** One name per fork for what the flow did not read on it, each source named once, in fleet order. */
-function notReadNames(
+/** One gap per fork for what the flow did not read, with its name and sources in fleet order. */
+function notReadGaps(
   forks: readonly string[],
   stations: TodayFleet["stations"],
   doors: TodayFleet["doors"],
   sources: FleetReads["sources"],
   deployments: readonly string[],
-): string[] {
+): TodayGap[] {
   return [...new Set([...forks, ...deployments])].flatMap((fork) => {
     const read = sources.find(({ service }) => service === fork);
     const failed = forks.includes(fork) && read
@@ -90,12 +90,19 @@ function notReadNames(
     const unexplained = [...stations, ...doors]
       .filter(({ id, notRead }) => notRead.includes(fork) && !STANDS_ON[id].some((source) => failed.includes(source)))
       .map(({ id }) => FIGURE_NAMES[id]);
+    const gapSources: TodayGap["sources"] = [
+      ...failed,
+      ...unexplained,
+      ...(deployments.includes(fork) ? (["deployment"] as const) : []),
+    ];
     const nouns = [
       ...failed.map((source) => SOURCE_NAMES[source]),
       ...unexplained,
       ...(deployments.includes(fork) ? ["deployment"] : []),
     ];
-    return nouns.length ? [`${fork}'s ${and(nouns)}`] : [];
+    return nouns.length
+      ? [{ id: fork, fork, sources: gapSources, text: `${fork}'s ${and(nouns)}` }]
+      : [];
   });
 }
 
@@ -170,6 +177,13 @@ export function todayFleet(
   const stopped = new Set(stations.flatMap((station) => station.stopped));
   const version = environment.facts.find(({ label }) => label === "Running")?.figure;
   const unread = reads.deployments.filter(({ read }) => read === "unread").map(({ fork }) => fork);
+  const gaps = notReadGaps(
+    homes.map(({ service }) => service),
+    stations,
+    doors,
+    reads.sources,
+    unread,
+  );
   const status = environment.status;
   const lanes = status?.state === "in-use" ? status.live?.length
     : status?.state === "idle" ? 0 : undefined;
@@ -182,7 +196,8 @@ export function todayFleet(
       ...(lanes !== undefined ? { lanes } : {}),
       notRead: unread,
     },
-    notRead: notReadNames(homes.map(({ service }) => service), stations, doors, reads.sources, unread),
+    notRead: gaps.map(({ text }) => text),
+    gaps,
     forks: {
       yours: yours.map(({ service }) => service),
       stopped: homes.filter(({ service }) => stopped.has(service)).map(({ service }) => service),

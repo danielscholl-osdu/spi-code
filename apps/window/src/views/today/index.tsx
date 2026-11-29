@@ -104,7 +104,7 @@ export default function Today({
   const sweepRequested = useStore(store, (state) => state.sweepRequest !== null);
   const [leaving, settle] = useHandOver(Boolean(snapshot), progress);
   const read = todayRead(snapshot?.body ?? null, progress, sweepRequested);
-  const calm = calmLine(read);
+  const calm = calmLine(snapshot?.body, read);
   const readAgain = async () => {
     const state = store.getState();
     if (state.sweepRequest !== null || state.progress?.outcome === "running") return;

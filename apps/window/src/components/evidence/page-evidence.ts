@@ -83,6 +83,7 @@ export function pageEvidence(
   lines: readonly TodayLine[],
   reads: readonly ReadRecord[],
 ): PageEvidence | null {
+  if (selection.kind === "gap") return null;
   const line =
     selection.kind === "line"
       ? lines.find(({ id }) => id === selection.id)

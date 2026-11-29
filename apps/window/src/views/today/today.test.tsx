@@ -7,12 +7,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import november6 from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
+import { EvidencePage } from "../../components/evidence/EvidencePage.js";
 import { midSweep, savedSweep, sweepEvent } from "../../components/sweep/test-helper.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
 import { clockTime, dayLine } from "../../time.js";
-import { todayCalm } from "./calm.js";
+import { CALM, CALM_PARTIAL, calmLine as makeCalmLine, todayCalm } from "./calm.js";
 import Today from "./index.js";
 import { todayGaps } from "./read.js";
 
@@ -172,7 +173,9 @@ describe("the header and the empty line", () => {
       return;
     }
     expect(chip(container)?.textContent).toBe(`${gaps.length} not read`);
-    expect(chip(container)?.getAttribute("data-tip")).toBe(`Not read: ${gaps.join(", ")}`);
+    expect(chip(container)?.getAttribute("data-tip")).toBe(
+      `Not read: ${gaps.map(({ text }) => text).join(", ")}`,
+    );
   });
 
   it("names each failed or partly read area in the chip's title and opens Evidence", async () => {
@@ -198,7 +201,130 @@ describe("the header and the empty line", () => {
     expect(onOpenEvidence).toHaveBeenCalledOnce();
   });
 
-  it("the calm predicate is false on a first read, any gap, or any action", () => {
+  it("counts the bad fixture's 13 gaps once in the pill and once in Evidence's Not read rows", async () => {
+    const body = morning("bad");
+    const { container } = await mount(body);
+    expect(chip(container)?.textContent).toBe("13 not read");
+    const evidence = document.createElement("div");
+    document.body.append(evidence);
+    const root = createRoot(evidence);
+    await act(async () =>
+      root.render(
+        <EvidencePage route={{ kind: "evidence" }} snapshot={body} sweep={null} now={Date.now()} />,
+      ),
+    );
+    cleanups.push(async () => {
+      await act(async () => root.unmount());
+      evidence.remove();
+    });
+    const rows = [...evidence.querySelectorAll(".evidence-not-read li")];
+    expect(rows).toHaveLength(13);
+    expect(rows.map(({ textContent }) => textContent?.trim())).toEqual(
+      body.briefing.today?.fleet?.notRead?.map((text) => `⌀ ${text}`),
+    );
+  });
+
+  it("counts one pull-request fork, an independent runs failure and one deployment as three distinct gaps", () => {
+    const body = morning("calm");
+    const fleet = body.briefing.today?.fleet;
+    const runs = body.areas.find(({ area }) => area === "runs");
+    if (!fleet || !runs) throw new Error("calm has its fleet and runs");
+    fleet.notRead = ["search's pull requests", "partition's deployment"];
+    fleet.gaps = [
+      {
+        id: "search",
+        fork: "search",
+        sources: ["pulls"],
+        text: "search's pull requests",
+      },
+      {
+        id: "partition",
+        fork: "partition",
+        sources: ["deployment"],
+        text: "partition's deployment",
+      },
+    ];
+    runs.envelope = {
+      source: "runs",
+      state: "failed",
+      observedAt: body.sweptAt,
+      completeness: { kind: "complete" },
+    };
+    expect(todayGaps(body).map(({ text }) => text)).toEqual([
+      "search's pull requests",
+      "partition's deployment",
+      "Workflow runs read failed",
+    ]);
+    expect(new Set(todayGaps(body).map(({ text }) => text)).size).toBe(3);
+  });
+
+  it.each([
+    ["no lines", undefined, [], null, false],
+    ["a zero-Status action", "action", [], null, false],
+    ["one gap", "clean", [{ id: "file", text: "file's upstream" }], CALM_PARTIAL, false],
+    ["first read", "first", [], null, false],
+    ["clean read", "clean", [], CALM, true],
+  ] as const)(
+    "the page and predicate agree on %s",
+    (_, state, gaps, expectedLine, expectedCalm) => {
+      const body = morning("calm");
+      if (state === undefined) delete body.briefing.lines;
+      else if (state === "clean" || state === "first") body.briefing.lines = [];
+      else {
+        const [line] = morning("busy").briefing.lines ?? [];
+        if (!line) throw new Error("busy has an action line");
+        body.briefing.lines = [{ ...line, status: [{ n: 0, word: "to review" }] }];
+      }
+      const read = {
+        sweptAt: state === "first" ? null : body.sweptAt,
+        reading: false,
+        count: null,
+        gaps: [...gaps],
+        forks: forkCount(body),
+      };
+      expect(todayCalm(state === "first" ? null : body, read)).toBe(expectedCalm);
+      expect(makeCalmLine(state === "first" ? null : body, read)?.text ?? null).toBe(expectedLine);
+    },
+  );
+
+  it("focuses and scrolls a proven gap row, but focuses no row without an identity", async () => {
+    const body = morning("bad");
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    const evidence = document.createElement("div");
+    document.body.append(evidence);
+    const root = createRoot(evidence);
+    await act(async () =>
+      root.render(
+        <EvidencePage
+          route={{ kind: "evidence", selection: { kind: "gap", id: "partition" } }}
+          snapshot={body}
+          sweep={null}
+          now={Date.now()}
+        />,
+      ),
+    );
+    const selected = evidence.querySelector<HTMLElement>('[aria-current="true"]');
+    expect(selected?.textContent).toContain("partition's pull requests");
+    expect(document.activeElement).toBe(selected);
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    await act(async () =>
+      root.render(
+        <EvidencePage
+          route={{ kind: "evidence", selection: { kind: "gap", id: "missing" } }}
+          snapshot={body}
+          sweep={null}
+          now={Date.now()}
+        />,
+      ),
+    );
+    expect(evidence.querySelector('[aria-current="true"]')).toBeNull();
+    expect(document.activeElement).not.toBe(selected);
+    await act(async () => root.unmount());
+    evidence.remove();
+    scroll.mockRestore();
+  });
+
+  it("the calm predicate is false on any action even when its Status totals zero", () => {
     const body = morning("calm");
     const read = {
       sweptAt: body.sweptAt,
@@ -207,11 +333,9 @@ describe("the header and the empty line", () => {
       gaps: [],
       forks: forkCount(body),
     };
-    body.briefing.lines = [];
-    expect(todayCalm(body, read)).toBe(true);
-    expect(todayCalm(null, { ...read, sweptAt: null })).toBe(false);
-    expect(todayCalm(body, { ...read, gaps: ["Upstream sync not read on file"] })).toBe(false);
-    body.briefing.lines = morning("busy").briefing.lines;
+    const [line] = morning("busy").briefing.lines ?? [];
+    if (!line) throw new Error("busy has an action line");
+    body.briefing.lines = [{ ...line, status: [{ n: 0, word: "to review" }] }];
     expect(todayCalm(body, read)).toBe(false);
   });
 });

@@ -60,7 +60,7 @@ export type ThreadRoute = { kind: "thread"; id: string };
 const THREAD_ID = /^[A-Za-z0-9-]+$/;
 
 /** What Evidence was opened for: a Today item, or a Today line with each of its members. */
-export type EvidenceSelection = { kind: "item" | "line"; id: string };
+export type EvidenceSelection = { kind: "item" | "line" | "gap"; id: string };
 
 /** What is open on a page: a Today row or a place's popover. */
 export type OpenSelection = { kind: string; id: string };
@@ -120,7 +120,7 @@ function decode(segment: string): string | undefined {
   }
 }
 
-const SELECTION = /^(item|line)~(.+)$/;
+const SELECTION = /^(item|line|gap)~(.+)$/;
 const OPEN = /^([a-z][a-z-]*)~(.+)$/;
 const sameSelection = (a: OpenSelection, b: OpenSelection) => a.kind === b.kind && a.id === b.id;
 
@@ -495,7 +495,14 @@ export function openEvidence(selection?: EvidenceSelection | null) {
     );
     return;
   }
-  navigate(evidenceRoute(current, subject, here?.selection ?? subject, here?.subject));
+  navigate(
+    evidenceRoute(
+      current,
+      subject,
+      here?.selection ?? (subject?.kind === "gap" ? null : subject),
+      here?.subject,
+    ),
+  );
 }
 
 /** The whole sweep, keeping the way back to the page and what was open on it. */
@@ -506,7 +513,7 @@ export function showWholeSweep(route: EvidenceRoute) {
 /** Back to the page Evidence came from, with what was open there. */
 export function leaveEvidence(route: EvidenceRoute) {
   navigate(route.from ?? { kind: "today" });
-  const open = route.open ?? route.selection;
+  const open = route.open ?? (route.selection?.kind === "gap" ? undefined : route.selection);
   if (open) setOpenSelection(open, route.about);
 }
 

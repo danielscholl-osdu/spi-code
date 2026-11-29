@@ -4,6 +4,7 @@
 import type { CSSProperties, MouseEvent } from "react";
 import { openEvidence, routeHash } from "../../app/navigation.js";
 import type { FleetCells, FlowCell } from "./fleet.js";
+import { GapMark } from "./marks.js";
 import "./fleet-flow.css";
 
 const follow = (open: () => void) => (event: MouseEvent) => {
@@ -103,17 +104,7 @@ function Slot({
   return (
     <span className={plain ? "fleet-slot fleet-slot--plain" : "fleet-slot"} style={style}>
       <Cell cell={cell} as={as} {...(big ? { big } : {})} />
-      {cell.gap && (
-        <a
-          className="fleet-gap"
-          href={routeHash({ kind: "evidence" })}
-          title={`${cell.gap} · opens Evidence`}
-          aria-label={`${cell.gap}, open Evidence`}
-          onClick={follow(() => openEvidence(null))}
-        >
-          <span>⌀</span> <span aria-hidden="true">›</span>
-        </a>
-      )}
+      {cell.gap && <GapMark what={cell.gap.text} selection={cell.gap.selection} />}
       {arrow && (
         <span className={`fleet-arrow fleet-arrow--${arrow}`} aria-hidden="true">
           →
