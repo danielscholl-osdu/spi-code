@@ -852,6 +852,79 @@ test("the Template door opens its filter while Yours holds a Template row, even 
   expect(quiet.doors.find(({ id }) => id === "template")).not.toHaveProperty("target");
 });
 
+test("Template coverage is complete only when every rollout fork was read and merged", () => {
+  const { facts } = handBuilt();
+  const { homes, briefing, causes, lines, model } = project(facts);
+  if (!model.rollout) throw new Error("recorded rollout");
+  const fleet = (rollout = model.rollout) =>
+    todayFleet(
+      [...homes].map(([service, home]) => ({ service, home })),
+      briefing.environment,
+      briefing.nextSyncAt,
+      causes,
+      lines,
+      {
+        upstream: model.upstream.forks,
+        deployments: model.forkDeployments,
+        sources: [],
+        rollout,
+      },
+    ).doors.find(({ id }) => id === "template")?.coverage;
+  const merged = structuredClone(model.rollout);
+  merged.forks = merged.forks.map((fork) => ({
+    ...fork,
+    unread: false,
+    onTarget: true,
+    pr: undefined,
+  }));
+  expect(fleet(merged)).toMatchObject({
+    merged: merged.forks.length,
+    checking: 0,
+    of: merged.forks.length,
+    read: true,
+    complete: true,
+  });
+  const checking = structuredClone(merged);
+  const checkingFork = checking.forks[0];
+  if (!checkingFork) throw new Error("rollout fork");
+  Object.assign(checkingFork, {
+    onTarget: false,
+    carries: true,
+    pr: { number: 1, url: "https://example.com/pr/1", headSha: "head" },
+    validation: { text: "running", tone: "run" },
+  });
+  expect(fleet(checking)).toMatchObject({
+    merged: merged.forks.length - 1,
+    checking: 1,
+    read: true,
+    complete: false,
+  });
+  const unread = structuredClone(merged);
+  const unreadFork = unread.forks[0];
+  if (!unreadFork) throw new Error("rollout fork");
+  Object.assign(unreadFork, { onTarget: false, unread: true, pr: undefined });
+  expect(fleet(unread)).toMatchObject({
+    merged: merged.forks.length - 1,
+    checking: 0,
+    read: false,
+    complete: false,
+  });
+  expect(
+    todayFleet(
+      [...homes].map(([service, home]) => ({ service, home })),
+      briefing.environment,
+      briefing.nextSyncAt,
+      causes,
+      lines,
+      {
+        upstream: model.upstream.forks,
+        deployments: model.forkDeployments,
+        sources: [],
+      },
+    ).doors.find(({ id }) => id === "template"),
+  ).not.toHaveProperty("coverage");
+});
+
 test("a station's red forks are its stopped forks holding a PR, never a stopped cascade", () => {
   const { facts } = handBuilt();
   const { homes, briefing, causes } = project(facts);

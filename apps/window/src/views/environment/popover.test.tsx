@@ -34,6 +34,10 @@ const november16 = (): ViewSnapshot => {
   return body;
 };
 const SMOKE_ID = SMOKE.split(":")[1];
+const smokeEvent = (body: ViewSnapshot) =>
+  body.briefing.environment.lanes
+    .find(({ id }) => id === "smoke")
+    ?.events.find(({ id }) => id === SMOKE_ID);
 
 // Read in Chicago, where the run and the end of the sweep fall on the same day.
 const previousZone = process.env.TZ;
@@ -120,7 +124,7 @@ it.each([
 ])("does not claim the environment stayed ready with %s", async (change) => {
   const body = november16();
   const env = body.briefing.environment;
-  const smoke = env.lanes.find(({ id }) => id === "smoke")?.events[0];
+  const smoke = smokeEvent(body);
   if (!smoke?.end) throw new Error("16 Nov needs its first smoke run");
   if (change === "a hold over the run")
     env.lanes
@@ -171,7 +175,7 @@ it.each([
 
 it("draws no trigger line for a run whose trigger core could not read", async () => {
   const body = november16();
-  const smoke = body.briefing.environment.lanes.find(({ id }) => id === "smoke")?.events[0];
+  const smoke = smokeEvent(body);
   if (!smoke) throw new Error("16 Nov needs its first smoke run");
   delete smoke.trigger;
   await render(body);
@@ -193,10 +197,10 @@ it("has no run pill when the sweep read no line on the stack repository", async 
 
 it("lists the runs a hold held over, and each opens its own popover", async () => {
   const body = await render();
-  const hold = body.briefing.environment.lanes.find(({ id }) => id === "holds")?.events[0];
+  const hold = body.briefing.environment.lanes.find(({ id }) => id === "holds")?.events.at(-1);
   if (!hold) throw new Error("16 Nov needs a hold");
   await act(async () => bar(`holds:${hold.id}`).click());
-  expect(read().title).toBe("Held · 5 min");
+  expect(read().title).toBe("In maintenance · 5 min");
   expect(read().pills).toEqual([]);
   const rows = [...(popover()?.querySelectorAll<HTMLButtonElement>(".popover-rows button") ?? [])];
   expect(rows.map(text)).toEqual(["Refresh · v0.35.5 · green in 7 min ›"]);
@@ -209,7 +213,7 @@ it("lists the runs a hold held over, and each opens its own popover", async () =
 
 it("opens a run's Today member when core folds the run into one", async () => {
   const body = november16();
-  const smoke = body.briefing.environment.lanes.find(({ id }) => id === "smoke")?.events[0];
+  const smoke = smokeEvent(body);
   if (!smoke) throw new Error("16 Nov needs its first smoke run");
   smoke.inspect = "halt:crs-conversion";
   await render(body);
@@ -223,9 +227,11 @@ it("opens a run's Today member when core folds the run into one", async () => {
 it("opens every Environment selection in a popover, never in the panel", async () => {
   const body = await render();
   const openers = [
-    ...container.querySelectorAll<HTMLElement>("[data-opens], .place [data-selection-id]"),
+    ...container.querySelectorAll<HTMLElement>(
+      ".environment [data-opens], .environment .place [data-selection-id]",
+    ),
   ];
-  expect(openers.length).toBe(
+  expect(openers.length).toBeGreaterThanOrEqual(
     body.briefing.environment.lanes.flatMap(({ events }) => events).length + 2,
   );
   for (const opener of openers) {

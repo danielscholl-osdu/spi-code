@@ -718,6 +718,7 @@ export const TodayHistorySchema = z.strictObject({
       workflow: z.enum(["sync", "template"]),
       label: IdentifierSchema,
       place: z.enum(["line", "engineering"]),
+      at: ObservedAtSchema.optional(),
       counts: z.array(TodayCountSchema),
       notRead: z.array(z.string()),
     }),
@@ -745,6 +746,11 @@ export const TodaySummarySchema = z.strictObject({
         at: ObservedAtSchema.optional(),
         count: z.int().nonnegative(),
         names: z.array(z.string()),
+        noun: z.string().optional(),
+        station: z
+          .enum(["upstream", "sync", "integration", "main", "template", "environment"])
+          .optional(),
+        detail: z.string().optional(),
         what: z.string().optional(),
         fork: z.string().optional(),
         link: LinkSchema.optional(),

@@ -11,6 +11,7 @@ import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { needsHuman } from "../model/work.js";
 import { releaseQueue } from "../readings/releases.js";
+import { securityPane } from "../security/index.js";
 import type { SweepReads } from "../sweep/index.js";
 import { stamp } from "../util.js";
 import type { FocusItem, Tone } from "./index.js";
@@ -43,6 +44,9 @@ export interface TodayMoving {
   at?: string;
   count: number;
   names: string[];
+  noun?: string;
+  station?: "upstream" | "sync" | "integration" | "main" | "template" | "environment";
+  detail?: string;
   what?: string;
   fork?: string;
   link?: TodayMember["primary"];
@@ -57,6 +61,7 @@ export interface TodayHistory {
     workflow: "sync" | "template";
     label: string;
     place: "line" | "engineering";
+    at?: string;
     counts: SummaryCount[];
     notRead: string[];
   }[];
@@ -226,6 +231,18 @@ function moving(input: Input): TodayMoving[] {
       time: "Now",
       count: 1,
       names: [member.fork],
+      noun:
+        member.station === "upstream"
+          ? "Upstream sync"
+          : member.station === "sync"
+            ? "Sync PR"
+            : member.station === "integration"
+              ? "Integration PR"
+              : member.station === "template"
+                ? "Template sync"
+                : (line.what ?? line.headline),
+      ...(member.station ? { station: member.station } : {}),
+      ...(line.detail ? { detail: line.detail } : {}),
       what: line.headline,
       fork: member.fork,
       ...(member.primary ? { link: member.primary } : {}),
@@ -236,17 +253,51 @@ function moving(input: Input): TodayMoving[] {
   const lanes = model.lines.filter((line) => line.stations.some((station) => station.id === "lane" &&
     stationSubstateOf(station, line, facts) === "in-progress"));
   if (lanes.length) rows.push({ id: "lanes", label: "Lanes", place: "line", time: "Now", count: lanes.length,
-    names: lanes.map((l) => l.fork.id) });
+    names: lanes.map((l) => l.fork.id), noun: "Environment lane", station: "environment" });
+  const stations = {
+    upstream: { noun: "Upstream sync", place: "upstream" },
+    sync: { noun: "Sync PR", place: "line" },
+    integration: { noun: "Integration PR", place: "line" },
+    main: { noun: "Main", place: "line" },
+  } as const;
+  for (const line of model.lines) {
+    for (const station of line.stations) {
+      if (
+        station.id === "lane" ||
+        stationSubstateOf(station, line, facts) !== "in-progress"
+      )
+        continue;
+      const figure = station.id === "cascade" ? "integration" : station.id;
+      if (figure !== "upstream" && figure !== "sync" && figure !== "integration" && figure !== "main")
+        continue;
+      const words = stations[figure];
+      if (rows.some((row) => row.station === figure && row.names.includes(line.fork.id)))
+        continue;
+      rows.push({
+        id: `${figure}:${line.fork.id}`,
+        label: words.noun,
+        place: words.place,
+        time: "Now",
+        count: 1,
+        names: [line.fork.id],
+        noun: words.noun,
+        station: figure,
+        fork: line.fork.id,
+      });
+    }
+  }
   const run = model.stack.inflight?.run;
-  if (run) rows.push({ id: "environment", label: run.kind, place: "environment", time: "Now", count: 1, names: [run.kind] });
+  if (run) rows.push({ id: "environment", label: run.kind, place: "environment", time: "Now",
+    count: 1, names: [run.kind], noun: run.kind, station: "environment" });
   const at = model.rollout?.schedule.template;
   if (at && Date.parse(at) > now.getTime()) rows.push({ id: "template", label: "Template sync", place: "engineering",
     time: stamp(at, now, context) ?? at, at, count: model.rollout?.schedule.templateOpens ?? 0,
-    names: model.rollout?.forks.filter((f) => !f.onTarget && !f.pr).map((f) => f.service) ?? [] });
+    names: model.rollout?.forks.filter((f) => !f.onTarget && !f.pr).map((f) => f.service) ?? [],
+    noun: "Template sync", station: "template" });
   const next = model.upstream.schedule.upstream;
   if (next && Date.parse(next) > now.getTime()) rows.push({ id: "sync", label: "Upstream sync", place: "upstream",
     time: stamp(next, now, context) ?? next, at: next, count: model.upstream.schedule.opens.length,
-    names: [...model.upstream.schedule.opens] });
+    names: [...model.upstream.schedule.opens], noun: "Upstream sync", station: "upstream" });
   const inFlight = rows.filter((row) => !row.at);
   const scheduled = rows.filter((row) => row.at)
     .sort((a, b) => Date.parse(a.at as string) - Date.parse(b.at as string))
@@ -269,7 +320,7 @@ export function todayHistory(model: Model, facts: Facts, since: Since | undefine
   const to = since?.asOf ?? model.sweptAt ?? now.toISOString();
   return { basis: since?.basis ?? "fallback", from, ...(since?.asOf ? { asOf: since.asOf } : {}),
     rows: ([ ["sync", "Sync Upstream", "line"], ["template", "Sync Template", "engineering"] ] as const)
-      .map(([workflow, label, place]) => {
+      .flatMap(([workflow, label, place]) => {
         const slots = since?.rows.find((r) => r.workflow === workflow)?.slots ?? [];
         const evidence = model.lines.map((line) => {
           const slot = slots.find((s) => s.service === line.fork.id);
@@ -277,11 +328,23 @@ export function todayHistory(model: Model, facts: Facts, since: Since | undefine
             model, facts, line.fork.id, workflow, from, to, slot?.state !== "not-read",
           ) };
         });
+        const finished = evidence.flatMap(({ line, evidence: proof }) => {
+          if (!proof.runsRead) return [];
+          return (facts.runs.data?.[line.fork.repo]?.[workflow] ?? [])
+            .filter((run) =>
+              run.status === "completed" &&
+              Date.parse(run.updatedAt) > Date.parse(from) &&
+              Date.parse(run.updatedAt) <= Date.parse(to),
+            )
+            .map(({ updatedAt }) => updatedAt);
+        }).sort();
+        const at = finished.at(-1);
+        if (!at) return [];
         const state = (entry: typeof evidence[number]) => {
           if (!entry.evidence.runsRead) return "not-read";
           return entry.slot?.state ?? "unknown";
         };
-        return { workflow, label, place,
+        return [{ workflow, label, place, at,
           counts: OUTCOMES.flatMap(([outcome, text, tone]) => {
             const matches = evidence.filter((e) => state(e) === outcome);
             const label = outcome === "occupied" && matches.length === 1 ? "new PR" : text;
@@ -289,11 +352,33 @@ export function todayHistory(model: Model, facts: Facts, since: Since | undefine
               matches.map((e) => ({ name: e.line.fork.id, url: "" })), tone)] : [];
           }),
           notRead: evidence.flatMap((e) => e.evidence.notRead),
-        };
+        }];
       }),
   };
 }
 
 export function todaySummary(input: Input) {
-  return { ...canWait(input), moving: moving(input), history: todayHistory(input.model, input.facts, input.since, input.now) };
+  const summary = canWait(input);
+  const alert = summary.causes.rows.find(({ kind }) => kind === "alert");
+  if (alert) {
+    const security = securityPane({
+      model: input.model,
+      facts: input.facts,
+      reads: input.reads ?? {},
+      context: input.context,
+      now: input.now,
+    });
+    const high = (id: "spi" | "upstream") => security.lanes.find((lane) => lane.id === id)?.high;
+    const spi = high("spi");
+    const upstream = high("upstream");
+    if (
+      spi &&
+      upstream &&
+      !spi.atLeast &&
+      !upstream.atLeast &&
+      spi.n + upstream.n === alert.count
+    )
+      alert.split = { spi: spi.n, upstream: upstream.n };
+  }
+  return { ...summary, moving: moving(input), history: todayHistory(input.model, input.facts, input.since, input.now) };
 }

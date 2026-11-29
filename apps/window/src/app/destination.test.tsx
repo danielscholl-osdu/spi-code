@@ -125,9 +125,16 @@ const openRows = (container: HTMLElement) => [
 it.each([
   ["halt:crs-conversion", "blocked:halt:crs-conversion", "halt:crs-conversion"],
   ["gate2:legal", "waiting:blocker:stack:lanes:gate2", "gate2:legal"],
-  ["port:legal", "waiting:port:entitlements", "port:entitlements"],
+  ["port:legal", "waiting:upgrade:os-core-common", "gate1:unit"],
 ])("opens a tray item's Today row in place: %s", async (item, line, member) => {
-  const container = await mount(nov16, "#upstream");
+  const snapshot = structuredClone(nov16);
+  if (item === "port:legal") {
+    snapshot.briefing.lines
+      ?.find(({ id }) => id === line)
+      ?.members.find(({ id }) => id === member)
+      ?.ids.push(item);
+  }
+  const container = await mount(ViewSnapshotSchema.parse(snapshot), "#upstream");
   const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   await act(async () => openDestination({ to: "today", item }));
   expect(window.location.hash).toBe("#today");
@@ -154,12 +161,12 @@ it.each([
   [
     "an alias on two lines",
     "halt:on-two-lines",
-    ["waiting:port:entitlements", "waiting:blocker:stack:lanes:gate2"],
+    ["waiting:upgrade:os-core-common", "waiting:blocker:stack:lanes:gate2"],
   ],
   [
     "a direct member also held on another line",
     "halt:crs-conversion",
-    ["waiting:port:entitlements"],
+    ["waiting:upgrade:os-core-common"],
   ],
 ])("goes to Today with nothing open for %s", async (_, item, aliasedOn) => {
   const snapshot = structuredClone(nov16);

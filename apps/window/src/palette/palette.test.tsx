@@ -181,7 +181,7 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
     "entitlements · Test External Contribution flow",
     "osdu-spi-stack · Feat: onboard Seismic Store V3",
     "osdu-spi-stack · Feat: add RAFS service",
-    "5 forks · Alerts in shipped code",
+    "5 forks · High alerts",
   ]);
 });
 

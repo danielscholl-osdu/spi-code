@@ -10,6 +10,7 @@ import type { Environment } from "./index.js";
 import type { forkReads } from "./service-home.js";
 import type { TodayLine } from "./lines.js";
 import { classifyRolloutForks } from "./rollout.js";
+import { short } from "../util.js";
 
 type ForkHome = { service: string; home?: ServiceHome | undefined };
 export type FleetReads = {
@@ -127,8 +128,22 @@ export function todayFleet(
     dispatch: states.filter((state) => state === "to-dispatch").length,
     review: states.filter((state) => state === "to-review").length,
   };
+  const coverage =
+    states?.length
+      ? {
+          target: short(reads.rollout?.target.sha ?? ""),
+          merged: states.filter((state) => state === "merged").length,
+          checking: states.filter((state) => state === "checking").length,
+          of: states.length,
+          read: states.every((state) => state !== "not-read"),
+          complete: states.every((state) => state === "merged"),
+        }
+      : undefined;
   const doors = doorFigures(homes).map((figure) => {
-    const door = figure.id === "template" && owed ? { ...figure, owed } : figure;
+    const door =
+      figure.id === "template" && (owed || coverage)
+        ? { ...figure, ...(owed ? { owed } : {}), ...(coverage ? { coverage } : {}) }
+        : figure;
     if (door.id === "template" && (door.count || templateHeld))
       return { ...door, target: { kind: "station", station: "template" } as const };
     if (!door.count) return door;

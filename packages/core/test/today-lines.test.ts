@@ -207,13 +207,15 @@ describe("Today's situation lines", () => {
     });
   });
 
-  test("the recorded 16 Nov snapshot keeps its old provider row on the count fallback", () => {
+  test("an old provider row uses the count fallback", () => {
     const snapshot = snapshotAt(SWEEP);
-    const port = snapshot.briefing.lines?.find(({ id }) => id === "waiting:port:entitlements");
-    expect(port).not.toHaveProperty("what");
-    expect(port).not.toHaveProperty("status");
-    expect(port).not.toHaveProperty("forks");
-    expect(todayCounts(snapshot.briefing).total).toBe(25);
+    const row = snapshot.briefing.lines?.[0];
+    if (!row) throw new Error("recorded Today row");
+    const provider = { ...row, subject: "Upstream" };
+    delete provider.what;
+    delete provider.status;
+    delete provider.forks;
+    expect(todayCounts({ lines: [provider] }).total).toBe(1);
   });
 
   test.each([
@@ -462,7 +464,12 @@ describe("Today's situation lines", () => {
       "indexer",
       "indexer-queue",
     ]);
-    expect(fleet?.environment).toEqual({ state: "ready", version: "v0.35.5", notRead: [] });
+    expect(fleet?.environment).toEqual({
+      state: "ready",
+      version: "v0.35.5",
+      lanes: 2,
+      notRead: [],
+    });
     const causes = snapshot.briefing.today?.causes?.rows ?? [];
     expect(
       fleet?.doors.map(({ id, count, target }) => [

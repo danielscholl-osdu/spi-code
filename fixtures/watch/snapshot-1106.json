@@ -1280,6 +1280,14 @@
             "owed": {
               "dispatch": 0,
               "review": 13
+            },
+            "coverage": {
+              "target": "7d269b5",
+              "merged": 0,
+              "checking": 0,
+              "of": 13,
+              "read": true,
+              "complete": false
             }
           },
           {
@@ -1434,6 +1442,7 @@
             "headline": "Release PRs",
             "count": 12,
             "forkCount": 12,
+            "age": "23d",
             "place": "releases",
             "remainder": {
               "blocked": 0,
@@ -1630,6 +1639,7 @@
             "headline": "Chore(notice): refresh NOTICE from Component Governance",
             "count": 1,
             "forkCount": 1,
+            "age": "1d 18h",
             "forks": [
               {
                 "fork": "partition",
@@ -1878,7 +1888,9 @@
           "time": "2026-11-07T00:00:00.000Z",
           "at": "2026-11-07T00:00:00.000Z",
           "count": 7,
-          "names": ["legal", "schema", "file", "search", "workflow", "unit", "crs-conversion"]
+          "names": ["legal", "schema", "file", "search", "workflow", "unit", "crs-conversion"],
+          "noun": "Upstream sync",
+          "station": "upstream"
         },
         {
           "id": "template",
@@ -1887,7 +1899,9 @@
           "time": "2026-11-07T08:00:00.000Z",
           "at": "2026-11-07T08:00:00.000Z",
           "count": 0,
-          "names": []
+          "names": [],
+          "noun": "Template sync",
+          "station": "template"
         }
       ],
       "history": {
@@ -1898,6 +1912,7 @@
             "workflow": "sync",
             "label": "Sync Upstream",
             "place": "line",
+            "at": "2026-11-06T00:32:15Z",
             "counts": [
               {
                 "kind": "due",
@@ -1937,6 +1952,7 @@
             "workflow": "template",
             "label": "Sync Template",
             "place": "engineering",
+            "at": "2026-11-06T08:17:32Z",
             "counts": [
               {
                 "kind": "occupied",

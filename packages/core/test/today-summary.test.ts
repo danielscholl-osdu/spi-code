@@ -372,6 +372,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
         dependabot: missing.filter(({ group }) => group === "fork").map(({ name }) => name),
         alert: piles[2]?.notRead,
       });
+      expect(causes.rows.find(({ kind }) => kind === "release")?.age).toBeUndefined();
     },
   );
 
@@ -603,6 +604,72 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     );
   });
 
+  test("moving carries one noun, station and detail per in-flight row and names every running fleet station", () => {
+    const flight = summary().moving.find((row) => row.id === "gate2:partition");
+    expect(flight).toMatchObject({
+      noun: "Integration PR",
+      station: "integration",
+      fork: "partition",
+    });
+    const source = lines.find(({ members }) =>
+      members.some(({ station }) => station === "integration"),
+    );
+    const member = source?.members.find(({ station }) => station === "integration");
+    if (!source || !member) throw new Error("recorded in-flight member");
+    const detailed = todaySummary({
+      model,
+      facts,
+      items,
+      lines,
+      flights: [
+        {
+          line: { ...source, detail: "deploy lane re-run" },
+          member: { ...member, id: "gate2:partition", fork: "partition" },
+        },
+      ],
+      since,
+      now,
+      context,
+    }).moving[0];
+    expect(detailed?.detail).toBe("deploy lane re-run");
+    const running = structuredClone(model);
+    const fork = running.lines[0];
+    if (!fork) throw new Error("a fleet fork");
+    fork.syncPr = undefined;
+    fork.cascadePr = undefined;
+    fork.stations = fork.stations.map((station) => ({
+      ...station,
+      state: ["upstream", "sync", "cascade", "main"].includes(station.id)
+        ? "moving"
+        : station.state,
+    }));
+    const read = structuredClone(facts);
+    for (const runs of Object.values(read.runs.data ?? {}))
+      Object.assign(runs, { sync: [], cascade: [], main: [] });
+    const rows = todaySummary({
+      model: running,
+      facts: read,
+      items: [],
+      lines: [],
+      flights: [],
+      since: undefined,
+      now,
+      context,
+    }).moving;
+    expect(rows.filter(({ station }) => station === "main")).toContainEqual(
+      expect.objectContaining({ noun: "Main", names: [fork.fork.id] }),
+    );
+    for (const [station, noun] of [
+      ["upstream", "Upstream sync"],
+      ["sync", "Sync PR"],
+      ["integration", "Integration PR"],
+      ["main", "Main"],
+    ] as const)
+      expect(rows).toContainEqual(
+        expect.objectContaining({ station, noun, names: [fork.fork.id] }),
+      );
+  });
+
   test("one history row per workflow with failed and unknown effects counted apart", () => {
     const history = summary().history;
     expect(history.basis).toBe("fallback");
@@ -615,6 +682,10 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(history.rows[0]?.counts.find((c) => c.kind === "unknown")?.count).toBeGreaterThan(0);
     for (const row of history.rows)
       expect(row.counts.reduce((n, c) => n + c.count, 0)).toBe(model.lines.length);
+    expect(history.rows.map(({ workflow, at }) => [workflow, at])).toEqual([
+      ["sync", "2026-11-17T00:32:40Z"],
+      ["template", "2026-11-16T22:34:17Z"],
+    ]);
   });
 
   test("a workflow whose runs were not read never claims zero failures", () => {
@@ -636,10 +707,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       );
     }
     const history = todayHistory(unreadModel, unread, since, now);
-    for (const row of history.rows) {
-      expect(row.counts).toEqual([expect.objectContaining({ kind: "not-read", count: 13 })]);
-      expect(row.notRead).toHaveLength(13);
-    }
+    expect(history.rows).toEqual([]);
   });
 
   function maintainerHistory() {
@@ -733,6 +801,10 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       }),
     ]);
     expect(history.rows[0]?.counts.some(({ kind }) => kind === "not-read")).toBe(false);
+    expect(history.rows.map(({ at }) => at)).toEqual([
+      "2026-11-17T00:10:00Z",
+      "2026-11-17T00:10:00Z",
+    ]);
     for (const service of complete.due) {
       const evidence = workflowEvidence(
         complete.model,
@@ -867,5 +939,106 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(history.basis).toBe("seen");
     expect(history.from).toBe("2026-11-16T20:00:00.000Z");
     expect(history.rows[0]?.counts.some((c) => c.kind === "unknown")).toBe(true);
+  });
+
+  test("history preserves short and stale coverage instead of claiming a newer finish", () => {
+    if (!since) throw new Error("recorded history");
+    for (const basis of ["history-short", "stale"] as const) {
+      const recorded = {
+        ...since,
+        basis,
+        from: "2026-11-16T23:00:00.000Z",
+        asOf: "2026-11-17T00:00:00.000Z",
+      };
+      const history = todayHistory(model, facts, recorded, now);
+      expect(history).toMatchObject({
+        basis,
+        from: recorded.from,
+        asOf: recorded.asOf,
+      });
+      for (const row of history.rows)
+        expect(Date.parse(row.at ?? "")).toBeLessThanOrEqual(Date.parse(recorded.asOf));
+    }
+  });
+
+  test("Backlog causes carry their oldest known age, but no age when one object lacks one", () => {
+    const positive = summary().causes.rows.find(({ kind }) => kind === "release");
+    expect(positive?.age).toBe("31d");
+    const input = sweep1116Facts();
+    const repository = input.github.data?.repos["Azure/osdu-spi-indexer"];
+    const issue = repository?.issues[0];
+    if (!repository || !issue) throw new Error("recorded issue");
+    (issue as { createdAt?: string }).createdAt = undefined;
+    const built = sweep1116Model(input);
+    const projected = todaySummary({
+      model: built,
+      facts: input,
+      items: [],
+      lines: [],
+      since,
+      now,
+      context,
+    });
+    const row = projected.causes.rows.find(({ forks }) =>
+      forks.some(({ objects }) => objects.some(({ id }) => id === issue.url)),
+    );
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty("age");
+  });
+
+  test("High alerts carry only an exact split of two fully read lanes", () => {
+    const security = Object.keys(facts.security.data ?? {}).map((repo) => ({
+      source: repo,
+      object: "security",
+      observedAt: now.toISOString(),
+      completeness: { kind: "complete" as const },
+    }));
+    const exact = todaySummary({
+      model,
+      facts,
+      items,
+      lines,
+      since,
+      now,
+      context,
+      reads: { security },
+    }).causes.rows.find(({ kind }) => kind === "alert");
+    expect(exact).toMatchObject({
+      headline: "High alerts",
+      split: { spi: 30, upstream: 109 },
+    });
+    const [firstRead] = security;
+    if (!firstRead) throw new Error("security read");
+    const partial = todaySummary({
+      model,
+      facts,
+      items,
+      lines,
+      since,
+      now,
+      context,
+      reads: { security: [{ ...firstRead, failure: "offline" }] },
+    }).causes.rows.find(({ kind }) => kind === "alert");
+    expect(partial).not.toHaveProperty("split");
+    const mismatchModel = structuredClone(model);
+    const shipped = mismatchModel.repositories.rows
+      .flatMap(({ alerts }) => alerts)
+      .find(
+        ({ reach, counts }) =>
+          reach === "shipped" && (counts.high ?? 0) + (counts.critical ?? 0) > 0,
+      );
+    if (!shipped) throw new Error("recorded shipped alert");
+    shipped.reach = "tests";
+    const mismatch = todaySummary({
+      model: mismatchModel,
+      facts,
+      items,
+      lines,
+      since,
+      now,
+      context,
+      reads: { security },
+    }).causes.rows.find(({ kind }) => kind === "alert");
+    expect(mismatch).not.toHaveProperty("split");
   });
 });

@@ -1121,6 +1121,11 @@ export function lowerCases(snapshot: ViewSnapshot): Reach[] {
       add(`${pointer}/names/${at}`, name, TODAY, words, { attribute: "title", contains: true });
     });
     if (entry.fork) add(`${pointer}/fork`, entry.fork, TODAY, words, { contains: true });
+    if (entry.noun) add(`${pointer}/noun`, entry.noun, TODAY, words, { attribute: "data-noun" });
+    if (entry.station)
+      add(`${pointer}/station`, entry.station, TODAY, words, { attribute: "data-station" });
+    if (entry.detail)
+      add(`${pointer}/detail`, entry.detail, TODAY, words, { attribute: "data-detail" });
     if (entry.what) add(`${pointer}/what`, entry.what, TODAY, words, { contains: true });
     if (entry.link)
       add(`${pointer}/link/url`, entry.link.url, TODAY, `${tr} .today-row-open a`, {
@@ -1160,6 +1165,10 @@ export function lowerCases(snapshot: ViewSnapshot): Reach[] {
       entry.place,
       `${tr} .today-row-label`,
     );
+    if (entry.at)
+      add(`${pointer}/at`, entry.at, TODAY, `${tr} .today-row-label`, {
+        attribute: "data-finished-at",
+      });
     counts(pointer, tr, entry.counts);
   });
   fleetCases(today, add);
@@ -1239,6 +1248,12 @@ function fleetCases(today: Summary, add: Add) {
     });
     forks(pointer, door, { forks: figure.forks, notRead: figure.notRead });
     const { owed, target } = figure;
+    if (figure.coverage) {
+      for (const field of ["target", "merged", "checking", "of", "read", "complete"] as const)
+        add(`${pointer}/coverage/${field}`, figure.coverage[field], TODAY, door, {
+          attribute: `data-coverage-${field}`,
+        });
+    }
     if (owed) {
       add(`${pointer}/owed/dispatch`, owed.dispatch, TODAY, door, {
         read: cellCount(/^(\d+) to dispatch/),
@@ -1339,6 +1354,15 @@ function causeCases(today: Summary, add: Add) {
     add(`${pointer}/forkCount`, legacy ? 0 : cause.forkCount, TODAY, tr, {
       attribute: "data-fork-count",
     });
+    if (cause.age) add(`${pointer}/age`, cause.age, TODAY, tr, { attribute: "data-age" });
+    if (cause.split) {
+      add(`${pointer}/split/spi`, cause.split.spi, TODAY, tr, {
+        attribute: "data-split-spi",
+      });
+      add(`${pointer}/split/upstream`, cause.split.upstream, TODAY, tr, {
+        attribute: "data-split-upstream",
+      });
+    }
     if (cause.place)
       add(`${pointer}/place`, cause.place, TODAY, `${tr} .today-row-place`, {
         attribute: "data-place",

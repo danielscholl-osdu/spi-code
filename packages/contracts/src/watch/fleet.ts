@@ -24,6 +24,8 @@ const CauseSchema = z.strictObject({
   headline: z.string(),
   count: Count,
   forkCount: Count,
+  age: z.string().optional(),
+  split: z.strictObject({ spi: Count, upstream: Count }).optional(),
   place: z.enum(["releases", "security"]).optional(),
   remainder: z.strictObject({ blocked: Count, waiting: Count }).optional(),
   forks: z.array(
@@ -86,6 +88,17 @@ const DoorFigure = Figure.extend({
     .optional(),
   // Template only: the rollout's forks owed a dispatch or a review, whether or not Yours holds its row.
   owed: z.strictObject({ dispatch: Count, review: Count }).optional(),
+  // Template only: proven rollout coverage and the one complete result shared by Today and its sidebar.
+  coverage: z
+    .strictObject({
+      target: z.string(),
+      merged: Count,
+      checking: Count,
+      of: Count,
+      read: z.boolean(),
+      complete: z.boolean(),
+    })
+    .optional(),
 });
 export const TodayFleetSchema = z.strictObject({
   stations: z.array(StationFigure),

@@ -291,6 +291,11 @@ describe("every item a removed Today block carried keeps one home on Today or it
         ),
       ),
     );
+    for (const row of body.briefing.today?.moving ?? [])
+      onToday.set(
+        row.id,
+        `[data-section="moving"] tr.today-row--place[data-row=${JSON.stringify(row.id)}]`,
+      );
     await start({ name: "Today", start: STARTS.today }, body);
     const objectRows = new Map<string, string[]>();
     for (const [index, line] of lines.entries()) {

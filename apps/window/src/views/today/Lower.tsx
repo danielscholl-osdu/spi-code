@@ -123,6 +123,9 @@ function movingRow(row: Moving) {
         <span
           className="today-row-moving"
           data-count={row.count}
+          data-noun={row.noun}
+          data-station={row.station}
+          data-detail={row.detail}
           {...(row.names.length ? { title: row.names.join(", ") } : {})}
         >
           {movingWords(row)}
@@ -159,7 +162,11 @@ function historyRow(row: TodayHistory["rows"][number]) {
       key={row.workflow}
       id={row.workflow}
       place={row.place}
-      first={<span className="today-row-label">{row.label}</span>}
+      first={
+        <span className="today-row-label" data-finished-at={row.at}>
+          {row.label}
+        </span>
+      }
       what={joined([
         plural(forks, "fork"),
         ...row.counts.map((count) => <CountText key={count.kind} count={count} />),

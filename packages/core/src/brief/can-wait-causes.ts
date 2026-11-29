@@ -89,9 +89,17 @@ export function canWaitCauses(
     const groups = [...grouped(entries, (entry) => entry.repo).values()];
     const counted = entries.filter(({ group, notRead }) => group === "fork" && !notRead);
     const programOnly = entries.every(({ group }) => group === "program");
+    const oldest =
+      notRead[kind].length === 0 &&
+      entries.every(({ since, group, notRead }) =>
+        !!since && group !== "unknown" && !notRead && Number.isFinite(Date.parse(since)),
+      )
+      ? [...entries].sort((a, b) => Date.parse(a.since ?? "") - Date.parse(b.since ?? ""))[0]?.since
+      : undefined;
     return {
       id, kind, headline: headline(title), count: countOf(programOnly ? entries : counted),
       forkCount: new Set(counted.map(({ repo }) => repo)).size,
+      ...(oldest ? { age: age(oldest, now) } : {}),
       forks: groups.map((members) => ({
         fork: members[0].fork, group: members[0].group, count: countOf(members),
         ...(members[0].notRead ? { notRead: true as const } : {}),
@@ -118,7 +126,7 @@ export function canWaitCauses(
     b.row.forkCount - a.row.forkCount || a.oldest - b.oldest || byName(a.row.id, b.row.id),
   ).map(({ row }) => row));
   if (objects.alert.length)
-    rows.push({ ...make("alert", "alert", "Alerts in shipped code", objects.alert), place: "security",
+    rows.push({ ...make("alert", "alert", "High alerts", objects.alert), place: "security",
       rules: topRules(objects.alert.filter(({ group }) => group === "fork")) });
   return { rows, notRead };
 }

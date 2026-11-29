@@ -272,6 +272,9 @@ export function CanWait({
                 data-row={cause.id}
                 data-cause={cause.kind}
                 data-fork-count={forkCount}
+                data-age={cause.age}
+                data-split-spi={cause.split?.spi}
+                data-split-upstream={cause.split?.upstream}
                 {...(opened ? { "data-open": "" } : {})}
               >
                 <td className="today-row-fork">
