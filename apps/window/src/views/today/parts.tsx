@@ -1,11 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { TodayLine } from "@spi-code/contracts";
+import type { Link, TodayLine, TodayMember } from "@spi-code/contracts";
 import { Fragment, type ReactNode, useId } from "react";
 import { type EvidenceSelection, navigate } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { Icon, type IconName } from "../../components/icons/Icon.js";
+import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
 import { dayClock } from "../../time.js";
 import { forksWord, type Tone } from "./fleet.js";
 import { GapMark, Tile } from "./marks.js";
@@ -137,6 +138,24 @@ export function PlaceLink({ label, onOpen }: { label: string; onOpen(): void }) 
     >
       {label} ›
     </button>
+  );
+}
+
+/** A member's own pill; a package's reads Package, as its row already names the package. */
+export function MemberPill({
+  member,
+  link,
+  title,
+}: {
+  member: Pick<TodayMember, "id"> | undefined;
+  link: Link;
+  title?: string;
+}) {
+  const words = linkPillText(link);
+  if (!member?.id.startsWith("security:dependabot:"))
+    return <LinkPill link={link} {...(title ? { title } : {})} />;
+  return (
+    <LinkPill link={link} label="Package" accessibleName={words} title={`${words}\n${link.url}`} />
   );
 }
 

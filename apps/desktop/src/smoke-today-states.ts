@@ -1049,7 +1049,8 @@ async function assertTodayRowBounds(
           faults.push(row.id + " Open label does not read whole");
         if (cut && pillStyle.textOverflow !== "ellipsis")
           faults.push(row.id + " Open label is cut without an ellipsis");
-        if (!pill.title.startsWith(label + "\\n"))
+        const whole = pill.getAttribute("aria-label") ?? label;
+        if (!pill.title.startsWith(whole + "\\n"))
           faults.push(row.id + " Open does not say its whole label on hover");
       }
       if (row.open && !visible(open)) faults.push(row.id + " Open is missing");

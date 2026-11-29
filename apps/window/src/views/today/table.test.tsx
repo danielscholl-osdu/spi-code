@@ -866,6 +866,44 @@ it("says an Open pill's whole label on hover", async () => {
   );
 });
 
+it.each([
+  ["security:dependabot:fixture-library", "fixture-library", "Package↗", "fixture-library"],
+  ["security:code:java/unsafe", "package java/unsafe", "package java/unsafe↗", null],
+])("the pill of %s is named from its id, not its label", async (id, label, text, name) => {
+  const body = loadFixture("snapshot-busy.json");
+  const found = body.briefing.lines?.find(({ members }) =>
+    members.some((m) => m.id === "security:dependabot:fixture-library"),
+  );
+  const [member] = found?.members ?? [];
+  if (!found || !member?.primary) throw new Error("The busy fixture has its package alert");
+  const url = member.primary.url;
+  const held = { ...member, id, ids: [id], fork: "search", primary: { ...member.primary, label } };
+  const other = { ...held, id: "security:code:other", ids: ["security:code:other"], fork: "legal" };
+  const pillOf = (root: Element | null | undefined) => {
+    const pill = root?.querySelector(`.kit-link[href="${url}"]`);
+    return [pill?.textContent, pill?.getAttribute("aria-label"), pill?.getAttribute("title")];
+  };
+  const drawn = [text, name, `${label}\n${url}`];
+
+  body.briefing.lines = [{ ...found, members: [held] }];
+  await render(body);
+  expect(pillOf(row(found.id))).toEqual(drawn);
+  await unmount();
+  container.remove();
+
+  body.briefing.lines = [{ ...found, members: [held, other] }];
+  await render(body);
+  await click(row(found.id).querySelector("button.yours-head-button"));
+  expect(pillOf(row(found.id, id))).toEqual(drawn);
+  await unmount();
+  container.remove();
+
+  await render(body, "#today/forks");
+  await click(section("forks")?.querySelector('tr[data-fork="search"] .forks-toggle'));
+  const inFork = pillOf(section("forks")?.querySelector(`[data-member="${id}"]`));
+  expect(inFork).toEqual(name ? drawn : [text, null, url]);
+});
+
 it("names what the Forks chip counts, and draws none when no fork is stopped", async () => {
   const body = whole();
   const fleet = body.briefing.today?.fleet;

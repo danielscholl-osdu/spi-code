@@ -24,7 +24,7 @@ import {
   useOpenSelection,
 } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
+import { linkPillText } from "../../components/kit/LinkPill.js";
 import {
   type BodyPlace,
   restatesHeadline,
@@ -44,6 +44,7 @@ import {
   ageInOneUnit,
   Due,
   ForkName,
+  MemberPill,
   Names,
   PlaceLink,
   Row as RowBox,
@@ -336,7 +337,11 @@ function LineRow({
       open={
         row.pill ? (
           <>
-            <LinkPill link={row.pill} title={`${linkPillText(row.pill)}\n${row.pill.url}`} />
+            <MemberPill
+              member={member}
+              link={row.pill}
+              title={`${linkPillText(row.pill)}\n${row.pill.url}`}
+            />
             <RequestOwner url={row.pill.url} compact />
           </>
         ) : (

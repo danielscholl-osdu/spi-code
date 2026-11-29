@@ -27,7 +27,7 @@ import { RequestOwner } from "../../threads/RequestOwner.js";
 import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
 import { figure } from "./Lower.js";
 import { GapMark } from "./marks.js";
-import { ageInOneUnit, ForkName } from "./parts.js";
+import { ageInOneUnit, ForkName, MemberPill } from "./parts.js";
 import "./forks.css";
 
 const DOORS = {
@@ -418,7 +418,7 @@ function OpenFork({
               <Reading line={line} />
               {member.primary && (
                 <>
-                  <LinkPill link={member.primary} />
+                  <MemberPill member={member} link={member.primary} />
                   <RequestOwner url={member.primary.url} compact />
                 </>
               )}
