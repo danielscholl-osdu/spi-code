@@ -7,8 +7,12 @@ import { join } from "node:path";
 import type { ViewSnapshot } from "@spi-code/contracts";
 import {
   type FlowBoxes,
+  type FlowCellProbes,
   flowBoxFaults,
   flowBoxProbeScript,
+  flowContentFaults,
+  flowContentProbeScript,
+  flowWidthProbeScript,
   type RailProbe,
   railFaults,
   railProbeScript,
@@ -55,6 +59,7 @@ function quiet(calm: ViewSnapshot, partial = false) {
   }
   if (!partial) fleet.environment.notRead = [];
   if (!partial) fleet.environment.lanes = 0;
+  if (!partial) today.moving = [];
   const template = fleet.doors.find(({ id }) => id === "template");
   assert(template, "A quiet Today needs its Template door");
   template.count = 0;
@@ -75,6 +80,21 @@ function quiet(calm: ViewSnapshot, partial = false) {
       read: true,
       complete: true,
     };
+  }
+  if (!partial) {
+    const names = [...fleet.forks.yours, ...fleet.forks.rest.forks];
+    const syncHistory = today.history.rows.find(({ workflow }) => workflow === "sync");
+    if (syncHistory)
+      syncHistory.counts = [
+        {
+          kind: "empty",
+          label: "nothing new",
+          count: names.length,
+          tone: "neutral",
+          names,
+          urls: [],
+        },
+      ];
   }
   const templateHistory = today.history.rows.find(({ workflow }) => workflow === "template");
   assert(templateHistory, "A quiet Today needs its Sync Template history");
@@ -104,6 +124,30 @@ function quiet(calm: ViewSnapshot, partial = false) {
   return snapshot;
 }
 
+function partlyRead(calm: ViewSnapshot) {
+  const original = structuredClone(calm.briefing.today);
+  const snapshot = quiet(calm);
+  const fleet = snapshot.briefing.today?.fleet;
+  const history = snapshot.briefing.today?.history;
+  assert(fleet && history && original, "A partly-read Today needs its fleet and history");
+  history.rows = original.history.rows;
+  const main = fleet.stations.find(({ id }) => id === "main");
+  assert(main, "A partly-read Today needs Main");
+  main.notRead = ["file"];
+  fleet.environment.notRead = ["file"];
+  const text = "file's Main and deployment";
+  fleet.gaps = [
+    {
+      id: "file",
+      fork: "file",
+      parts: ["Main", "deployment"],
+      text,
+    },
+  ];
+  fleet.notRead = [text];
+  return snapshot;
+}
+
 /** Main red on two forks, the rest green. */
 function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
   const snapshot = structuredClone(busy);
@@ -112,6 +156,15 @@ function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
   main.stopped = main.forks.slice(0, 2);
   main.count = main.forks.length - 2;
   main.forks = main.forks.slice(2);
+  const fleet = snapshot.briefing.today?.fleet;
+  assert(fleet, "Main red needs its fleet");
+  fleet.forks.stopped = main.stopped;
+  fleet.environment = {
+    state: "maintenance",
+    version: "v0.35.3",
+    lanes: 0,
+    notRead: [],
+  };
   const line = snapshot.briefing.lines?.find(({ section }) => section === "blocked");
   const fork = main.stopped[0];
   const member = line?.members[0];
@@ -155,17 +208,122 @@ function running(calm: ViewSnapshot) {
   main.forks = main.forks.slice(1);
   main.count = main.forks.length;
   main.inProgress = [fork];
-  snapshot.briefing.today?.moving.push({
-    id: `main:${fork}`,
-    label: "Main",
-    place: "line",
-    time: "Now",
-    count: 1,
-    names: [fork],
-    noun: "Main",
-    station: "main",
-    fork,
+  const integration = fleet.stations.find(({ id }) => id === "integration");
+  const template = fleet.doors.find(({ id }) => id === "template");
+  assert(integration && template, "A running capture needs Integration and Template");
+  integration.inProgress = ["search"];
+  snapshot.briefing.today?.moving.push(
+    {
+      id: `main:${fork}`,
+      label: "Main",
+      place: "line",
+      time: "Now",
+      count: 1,
+      names: [fork],
+      noun: "Main",
+      station: "main",
+      fork,
+    },
+    {
+      id: "integration:search",
+      label: "Integration",
+      place: "line",
+      time: "Now",
+      count: 1,
+      names: ["search"],
+      noun: "Integration",
+      station: "integration",
+      fork: "search",
+    },
+    {
+      id: "template:unit",
+      label: "Template sync",
+      place: "engineering",
+      time: "Now",
+      count: 1,
+      names: ["unit"],
+      noun: "Template sync",
+      fork: "unit",
+    },
+  );
+  return snapshot;
+}
+
+function busyFlow(busy: ViewSnapshot) {
+  const snapshot = structuredClone(busy);
+  const fleet = snapshot.briefing.today?.fleet;
+  assert(fleet, "A busy flow needs its fleet");
+  fleet.environment.lanes = 1;
+  fleet.environment.notRead = ["file"];
+  fleet.gaps = [
+    {
+      id: "file",
+      fork: "file",
+      parts: ["deployment"],
+      text: "file's deployment",
+    },
+  ];
+  fleet.notRead = ["file's deployment"];
+  return snapshot;
+}
+
+function longFlow(busy: ViewSnapshot) {
+  const snapshot = busyFlow(busy);
+  const fleet = snapshot.briefing.today?.fleet;
+  assert(fleet, "A long flow needs its fleet");
+  const names = [...fleet.forks.yours, ...fleet.forks.rest.forks].slice(0, 13);
+  assert.equal(names.length, 13, "A long flow needs 13 forks");
+  const upstream = fleet.stations.find(({ id }) => id === "upstream");
+  const integration = fleet.stations.find(({ id }) => id === "integration");
+  const main = fleet.stations.find(({ id }) => id === "main");
+  assert(upstream && integration && main, "A long flow needs all stations");
+  Object.assign(upstream, {
+    count: 13,
+    forks: names,
+    stopped: [],
+    red: [],
+    inProgress: [],
+    waitingOnClock: [],
+    waitingOnPerson: [],
+    behind: names,
+    notRead: [],
   });
+  Object.assign(integration, {
+    count: 12,
+    forks: names.slice(0, 12),
+    stopped: names.slice(0, 12),
+    red: names.slice(0, 12),
+    inProgress: [],
+    waitingOnClock: [],
+    waitingOnPerson: [],
+    notRead: ["file"],
+  });
+  Object.assign(main, {
+    count: 12,
+    forks: names.slice(0, 12),
+    stopped: [],
+    red: [],
+    inProgress: [],
+    waitingOnClock: [],
+    waitingOnPerson: [],
+    notRead: ["file"],
+  });
+  fleet.environment = {
+    state: "maintenance",
+    version: "v0.35.3",
+    lanes: 1,
+    notRead: [],
+  };
+  fleet.gaps = [
+    { id: "file-main", fork: "file", parts: ["Main"], text: "file's Main" },
+    {
+      id: "file-integration",
+      fork: "file",
+      parts: ["Integration"],
+      text: "file's Integration",
+    },
+  ];
+  fleet.notRead = fleet.gaps.map(({ text }) => text);
   return snapshot;
 }
 
@@ -426,8 +584,8 @@ export async function captureTodayShared(
 
 const FLOW_CENTRES = [
   { name: "full", viewport: 1440 },
-  { name: "840", viewport: 1072 },
-  { name: "520", viewport: 752 },
+  { name: "840", viewport: 1120 },
+  { name: "520", viewport: 800 },
 ] as const;
 
 /** The five flow states at each shipped width, theme and palette, with fixed box sizes. */
@@ -435,14 +593,14 @@ export async function captureTodayFlow(
   context: TodayCaptureContext,
   calm: ViewSnapshot,
   busy: ViewSnapshot,
-  bad: ViewSnapshot,
+  _bad: ViewSnapshot,
 ) {
   const states = [
     { id: "clean", snapshot: quiet(calm) },
-    { id: "partly-read", snapshot: quiet(bad, true) },
+    { id: "partly-read", snapshot: partlyRead(calm) },
     { id: "running", snapshot: running(calm) },
     { id: "red", snapshot: mainRed(calm, busy) },
-    { id: "busy", snapshot: busy },
+    { id: "busy", snapshot: busyFlow(busy) },
   ] as const;
   const files: string[] = [];
   for (const centre of FLOW_CENTRES) {
@@ -452,8 +610,23 @@ export async function captureTodayFlow(
         let clean: FlowBoxes | null = null;
         for (const state of states) {
           await showToday(context, state.snapshot, "#today", appearance, centre.viewport, palette);
+          const flowWidth: number =
+            await context.window.webContents.executeJavaScript(flowWidthProbeScript);
+          if (centre.name === "520")
+            assert.equal(Math.round(flowWidth), 520, "The 520 capture must measure its .fleet");
+          if (centre.name === "840")
+            assert.equal(Math.round(flowWidth), 840, "The 840 capture must measure its .fleet");
+          if (centre.name === "full")
+            assert.equal(Math.round(flowWidth), 960, "The full capture must measure its .fleet");
           const boxes: FlowBoxes =
             await context.window.webContents.executeJavaScript(flowBoxProbeScript);
+          const content: FlowCellProbes =
+            await context.window.webContents.executeJavaScript(flowContentProbeScript);
+          assert.deepEqual(
+            flowContentFaults(content),
+            [],
+            `Flow contents in ${state.id}/${centre.name}/${appearance}/${palette}`,
+          );
           if (state.id === "clean") clean = boxes;
           else {
             assert(clean, `No clean flow boxes for ${centre.name}/${appearance}/${palette}`);
@@ -480,14 +653,27 @@ export async function captureTodayFlow(
       }
     }
   }
-  await assertFlowAtFold(context, quiet(calm));
+  const longest = longFlow(busy);
+  await assertFlowAtWidth(context, longest, 1177, 897, "fold");
+  await assertFlowAtWidth(context, longest, 1225, 945, "945 px");
   return files;
 }
 
-async function assertFlowAtFold(context: TodayCaptureContext, snapshot: ViewSnapshot) {
-  const viewport = 1177;
+async function assertFlowAtWidth(
+  context: TodayCaptureContext,
+  snapshot: ViewSnapshot,
+  viewport: number,
+  expected: number,
+  name: string,
+) {
   context.window.setContentSize(viewport, 800);
   await showToday(context, snapshot, "#today", "light", viewport, "warm");
+  const flowWidth: number =
+    await context.window.webContents.executeJavaScript(flowWidthProbeScript);
+  assert.equal(Math.round(flowWidth), expected, `${name} must measure the ${expected} px .fleet`);
   const boxes: FlowBoxes = await context.window.webContents.executeJavaScript(flowBoxProbeScript);
-  assert.deepEqual(flowBoxFaults(boxes, boxes), [], "Flow boxes overlap at the 945 px fold");
+  assert.deepEqual(flowBoxFaults(boxes, boxes), [], `Flow boxes fail at ${name}`);
+  const content: FlowCellProbes =
+    await context.window.webContents.executeJavaScript(flowContentProbeScript);
+  assert.deepEqual(flowContentFaults(content), [], `Flow contents fail at ${name}`);
 }

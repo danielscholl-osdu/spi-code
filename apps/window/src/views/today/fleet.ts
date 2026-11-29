@@ -160,6 +160,50 @@ export type FleetCells = {
   environment: FlowCell;
 };
 
+export type FleetFlowGap = { id?: string; text: string };
+
+export function fleetFlowGaps(fleet: TodayFleet): FleetFlowGap[] {
+  const flow: FleetFlowGap[] =
+    fleet.gaps ??
+    fleet.notRead?.map((text) => ({ text })) ??
+    [...fleet.stations, ...fleet.doors].flatMap(({ id, notRead }) =>
+      notRead.length
+        ? [
+            {
+              text: gapNames(id, notRead),
+            },
+          ]
+        : [],
+    );
+  const upstream = fleet.stations.find(({ id }) => id === "upstream");
+  const template = fleet.doors.find(({ id }) => id === "template");
+  const gaps: FleetFlowGap[] = [
+    ...(upstream && upstream.behind === undefined && upstream.notRead.length === 0
+      ? [{ id: "upstream:behind", text: "how far each fork is behind" }]
+      : []),
+    ...(template?.coverage?.read === false && template.notRead.length === 0
+      ? [{ id: "template:coverage", text: "Template coverage not read" }]
+      : []),
+    ...(fleet.environment.state === "unread"
+      ? [{ id: "environment:readiness", text: "Readiness not read" }]
+      : fleet.environment.state === "ready" &&
+          (fleet.environment.lanes === undefined || fleet.environment.notRead === undefined)
+        ? [{ id: "environment:use", text: "the environment's use" }]
+        : []),
+  ];
+  return [...flow, ...gaps].filter(
+    (gap, at, all) =>
+      all.findIndex((other) => (other.id ?? other.text) === (gap.id ?? gap.text)) === at,
+  );
+}
+
+function flowGap(fleet: TodayFleet, id: string, text: string): FlowCell["gap"] {
+  return {
+    text,
+    selection: fleet.gaps === undefined ? null : { kind: "gap", id },
+  };
+}
+
 type Link = { open: () => void; href: string; says: string };
 const withTitle = (title: string | undefined, says: string) => (title ? `${title}\n${says}` : says);
 
@@ -273,12 +317,12 @@ function stationCell(
     link = toPlace({ kind: "upstream" }, on, "Upstream");
   } else {
     const waits = id === "integration" ? cascadeWaits(figure).length : 0;
-    const open = figure.count > running;
+    const open = figure.count > 0;
     read = reading({
-      red: figure.red.length ? `${plus(figure.count, partial)} open` : undefined,
+      red: figure.red.length ? plus(figure.count, partial) : undefined,
       value: open
-        ? `${plus(figure.count, partial)}`
-        : !running && waits
+        ? plus(figure.count, partial)
+        : waits
           ? `${plus(waits, partial)} waiting`
           : undefined,
       running,
@@ -286,10 +330,13 @@ function stationCell(
       partial,
     });
     if (open || read.value === "0") spoken = " open";
-    if (open && figure.red.length) more = `· ${plus(figure.red.length, partial)} failing`;
+    if (figure.red.length) more = `· ${plus(figure.red.length, partial)} failing`;
     link = figure.count ? toPlace(FORKS, on, "Forks") : undefined;
   }
-  const gap = gapOf(fleet, id, figure.notRead);
+  const dataGap = fleetFlowGaps(fleet).find(({ id: gapId }) => gapId === "upstream:behind");
+  const gap =
+    gapOf(fleet, id, figure.notRead) ??
+    (dataGap ? flowGap(fleet, "upstream:behind", dataGap.text) : undefined);
   return finish(
     {
       id,
@@ -384,7 +431,7 @@ export function environmentGap(fleet: TodayFleet): FlowCell["gap"] | undefined {
     return { text, selection: gapSelection(fleet, "environment", notRead) };
   }
   if (state === "ready" && (lanes === undefined || notRead === undefined))
-    return { text: "the environment's use", selection: null };
+    return flowGap(fleet, "environment:use", "the environment's use");
   return undefined;
 }
 
@@ -449,7 +496,7 @@ function doorCell(
   const partial = figure.notRead.length > 0 || coverageGap;
   const gap =
     gapOf(fleet, id, figure.notRead) ??
-    (coverageGap ? { text: "Template coverage not read", selection: null } : undefined);
+    (coverageGap ? flowGap(fleet, "template:coverage", "Template coverage not read") : undefined);
   const base = {
     id,
     label: DOOR_LABELS[id],

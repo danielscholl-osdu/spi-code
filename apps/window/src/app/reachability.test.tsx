@@ -171,6 +171,7 @@ describe("the fleet flow, Can wait, Moving without you and Last 24 hours, on eve
     "6 Nov": fixture,
     calm: () => structuredClone(calmSnapshot),
     busy: () => structuredClone(busySnapshot),
+    bad,
   };
   it.each(Object.entries(MORNINGS))(
     "has a case or a named exemption for every summary leaf on the %s morning, each within one click",

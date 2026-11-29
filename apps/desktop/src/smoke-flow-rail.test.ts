@@ -6,6 +6,7 @@ import {
   FLOW_BOXES,
   type FlowBoxes,
   flowBoxFaults,
+  flowContentFaults,
   painted,
   type RailBox,
   type RailProbe,
@@ -17,6 +18,20 @@ const box = (left: number, top: number, right: number, bottom: number): RailBox 
   top,
   right,
   bottom,
+});
+
+it("names exactly nine flow boxes", () => {
+  expect(FLOW_BOXES).toEqual([
+    "upstream",
+    "sync",
+    "integration",
+    "template",
+    "release",
+    "dependabot",
+    "other",
+    "main",
+    "environment",
+  ]);
 });
 
 const stationsEnd = box(481, 126, 492, 138);
@@ -64,6 +79,42 @@ it("requires every named box in clean and busy before comparing stable sizes", (
   expect(flowBoxFaults(boxes, { ...boxes, main: box(420, 0, 476, 50) })).toEqual([
     "main changes from 420,0-468,50 to 420,0-476,50",
   ]);
+});
+
+it("requires a visible label, value and tile inside every named box", () => {
+  const probe = Object.fromEntries(
+    FLOW_BOXES.map((id, at) => [
+      id,
+      {
+        box: box(at * 120, 0, at * 120 + 100, 50),
+        label: box(at * 120 + 10, 5, at * 120 + 90, 20),
+        value: box(at * 120 + 10, 25, at * 120 + 90, 45),
+        tile: box(at * 120, 10, at * 120 + 10, 20),
+      },
+    ]),
+  ) as Parameters<typeof flowContentFaults>[0];
+  const main = probe.main;
+  if (!main) throw new Error("probe has Main");
+  expect(flowContentFaults(probe)).toEqual([]);
+  expect(
+    flowContentFaults({
+      ...probe,
+      main: { ...main, value: box(850, 25, 948, 45) },
+    }),
+  ).toEqual(["main's value at 850,25-948,45 is outside 840,0-940,50"]);
+  expect(flowContentFaults({ ...probe, main: null })).toEqual(["missing the main cell"]);
+  expect(
+    flowContentFaults({
+      ...probe,
+      main: { ...main, label: box(850, 5, 930, 20), value: null },
+    }),
+  ).toEqual(["main hides its value"]);
+  expect(
+    flowContentFaults({
+      ...probe,
+      main: { ...main, overflow: ["value"] },
+    }),
+  ).toEqual(["main's value overflows its box"]);
 });
 
 it.each<[string, Partial<RailProbe>, string]>([

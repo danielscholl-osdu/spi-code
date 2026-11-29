@@ -19,13 +19,7 @@ function Hit({ cell }: { cell: FlowCell }) {
     .replace(", · ", ", ");
   const shared = { className: "fleet-hit", title: cell.title, "aria-label": name };
   return cell.filter ? (
-    <button
-      type="button"
-      {...shared}
-      data-filter={cell.filter}
-      aria-pressed={cell.pressed ?? false}
-      onClick={cell.open}
-    />
+    <button type="button" {...shared} aria-pressed={cell.pressed ?? false} onClick={cell.open} />
   ) : (
     <a {...shared} href={cell.href} onClick={follow(cell.open)} />
   );

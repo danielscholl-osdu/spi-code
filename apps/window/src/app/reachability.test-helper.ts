@@ -1228,15 +1228,22 @@ function fleetCases(today: Summary, add: Add) {
       waitingOnPerson,
       behind = [],
     } = figure;
-    forks(pointer, station, {
+    const listed = {
       forks: counted,
-      notRead,
       stopped,
       red,
       inProgress,
       waitingOnClock,
       waitingOnPerson,
       behind,
+    };
+    forks(pointer, station, listed);
+    notRead.forEach((fork, at) => {
+      const gap: Selector = (root) =>
+        [...root.querySelectorAll<HTMLElement>(".evidence-not-read li")].find((row) =>
+          row.textContent?.includes(fork),
+        );
+      add(`${pointer}/notRead/${at}`, fork, EVIDENCE, gap, { contains: true });
     });
   });
   fleet.doors.forEach((figure, index) => {
@@ -1244,9 +1251,16 @@ function fleetCases(today: Summary, add: Add) {
     const door = `.fleet-cell[data-door=${quote(figure.id)}]`;
     add(`${pointer}/id`, figure.id, TODAY, door, { attribute: "data-door" });
     add(`${pointer}/count`, figure.count, TODAY, door, {
-      read: cellCount(/^(\d+) (?:open|to review)/),
+      read: cellCount(/^(\d+)\+? (?:open|to dispatch|to review)/),
     });
-    forks(pointer, door, { forks: figure.forks, notRead: figure.notRead });
+    forks(pointer, door, { forks: figure.forks });
+    figure.notRead.forEach((fork, at) => {
+      const gap: Selector = (root) =>
+        [...root.querySelectorAll<HTMLElement>(".evidence-not-read li")].find((row) =>
+          row.textContent?.includes(fork),
+        );
+      add(`${pointer}/notRead/${at}`, fork, EVIDENCE, gap, { contains: true });
+    });
     const { owed, target, coverage } = figure;
     if (coverage) {
       const readTitle = (element: Element) =>
@@ -1269,20 +1283,16 @@ function fleetCases(today: Summary, add: Add) {
         read: (element) => String(readTitle(element).includes("coverage read")),
       });
       add(`${pointer}/coverage/complete`, coverage.complete, TODAY, door, {
-        read: (element) =>
-          String(
-            element.classList.contains("fleet-cell") &&
-              (element as HTMLElement).dataset.tone === "ok",
-          ),
+        read: (element) => String(readTitle(element).includes(", complete")),
       });
     }
     if (owed) {
       add(`${pointer}/owed/dispatch`, owed.dispatch, TODAY, door, {
-        read: cellCount(/^(\d+) to dispatch/),
+        read: cellCount(/^(\d+)\+? to dispatch/),
       });
       if (!owed.dispatch)
         add(`${pointer}/owed/review`, owed.review, TODAY, door, {
-          read: cellCount(/^(\d+) to review/),
+          read: cellCount(/^(\d+)\+? to review/),
         });
     }
     if (!target) return;
@@ -1333,6 +1343,16 @@ function fleetCases(today: Summary, add: Add) {
     add(`${base}/environment/notRead/${at}`, fork, TODAY, `${environment} .today-gap`, {
       attribute: "data-tip",
       contains: true,
+    });
+  });
+  fleet.notRead?.forEach((text, at) => {
+    const pointer = `${base}/notRead/${at}`;
+    const row: Selector = (root) =>
+      [...root.querySelectorAll<HTMLElement>(".evidence-not-read li")].find(
+        (element) => element.textContent?.replace(/^⌀ /, "").trim() === text,
+      );
+    add(pointer, text, EVIDENCE, row, {
+      read: (element) => element.textContent?.replace(/^⌀ /, "").trim() ?? "",
     });
   });
   fleet.gaps?.forEach((gap, at) => {

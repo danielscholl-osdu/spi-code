@@ -44,7 +44,15 @@ export function TodayHome({
     fleet &&
     fleetCells(fleet, snapshot, station, {
       filter: (next) =>
-        navigate(next === station ? filterRoute : { ...filterRoute, station: next }),
+        navigate(
+          next === station
+            ? next === "main"
+              ? { kind: "today" }
+              : filterRoute
+            : next === "main"
+              ? { kind: "today", station: next }
+              : { ...filterRoute, station: next },
+        ),
       cause: openCause,
       go: navigate,
     });
@@ -81,7 +89,7 @@ export function TodayHome({
                 navigate({
                   kind: "today",
                   ...(id !== "yours" ? { tab: id } : {}),
-                  ...(station ? { station } : {}),
+                  ...(station && !(id === "forks" && station === "main") ? { station } : {}),
                 })
               }
             >

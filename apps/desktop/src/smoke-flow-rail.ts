@@ -40,6 +40,14 @@ export const FLOW_BOXES = [
 ] as const;
 export type FlowBox = (typeof FLOW_BOXES)[number];
 export type FlowBoxes = Record<FlowBox, RailBox | null>;
+export interface FlowCellProbe {
+  box: RailBox | null;
+  label: RailBox | null;
+  value: RailBox | null;
+  tile: RailBox | null;
+  overflow?: readonly ("label" | "value" | "tile")[];
+}
+export type FlowCellProbes = Record<FlowBox, FlowCellProbe | null>;
 
 const SLACK = 1.5;
 const middle = (box: RailBox) => (box.top + box.bottom) / 2;
@@ -76,6 +84,44 @@ export function flowBoxFaults(clean: FlowBoxes, busy: FlowBoxes): string[] {
         if (overlaps(boxes[one] as RailBox, boxes[two] as RailBox))
           faults.push(`${one} overlaps ${two}`);
       }
+    }
+  }
+  return faults;
+}
+
+const inside = (outer: RailBox, inner: RailBox) =>
+  inner.left >= outer.left - SLACK &&
+  inner.top >= outer.top - SLACK &&
+  inner.right <= outer.right + SLACK &&
+  inner.bottom <= outer.bottom + SLACK;
+
+/** Fails hidden, overflowed or overlapping contents, including a box changed to visibility:hidden. */
+export function flowContentFaults(probe: FlowCellProbes): string[] {
+  const faults: string[] = [];
+  for (const id of FLOW_BOXES) {
+    const cell = probe[id];
+    if (!cell) {
+      faults.push(`missing the ${id} cell`);
+      continue;
+    }
+    for (const part of ["box", "label", "value", "tile"] as const) {
+      const drawn = cell[part];
+      if (!drawn) {
+        faults.push(`${id} hides its ${part}`);
+        continue;
+      }
+      if (part !== "box" && cell.box && !inside(cell.box, drawn))
+        faults.push(`${id}'s ${part} at ${round(drawn)} is outside ${round(cell.box)}`);
+    }
+    for (const part of cell.overflow ?? []) faults.push(`${id}'s ${part} overflows its box`);
+  }
+  for (let at = 0; at < FLOW_BOXES.length; at += 1) {
+    for (let next = at + 1; next < FLOW_BOXES.length; next += 1) {
+      const one = FLOW_BOXES[at] as FlowBox;
+      const two = FLOW_BOXES[next] as FlowBox;
+      const left = probe[one]?.label;
+      const right = probe[two]?.label;
+      if (left && right && overlaps(left, right)) faults.push(`${one} label overlaps ${two} label`);
     }
   }
   return faults;
@@ -209,10 +255,36 @@ export const railProbeScript = `(() => {
 
 /** Runs in the page: every named flow cell, including a null when a box is missing. */
 export const flowBoxProbeScript = `(() => {
-  const box = (element) => element ? (() => {
+  const shown = ${painted.toString()};
+  const box = (element) => element && shown(element) ? (() => {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     return { left, top, right, bottom };
   })() : null;
   return Object.fromEntries(${JSON.stringify(FLOW_BOXES)}.map(id =>
     [id, box(document.querySelector(\`.today .fleet-cell[data-station="\${id}"], .today .fleet-cell[data-door="\${id}"]\`))]));
 })()`;
+
+/** Runs in the page: each named cell's own identity, box, label, value and tile. */
+export const flowContentProbeScript = `(() => {
+  const box = (element) => element && shown(element) ? (() => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return { left, top, right, bottom };
+  })() : null;
+  const shown = ${painted.toString()};
+  return Object.fromEntries(${JSON.stringify(FLOW_BOXES)}.map(id => {
+    const cell = document.querySelector(\`.today .fleet-cell[data-station="\${id}"], .today .fleet-cell[data-door="\${id}"]\`);
+    return [id, cell ? {
+      box: box(cell),
+      label: box(cell.querySelector(".fleet-label")),
+      value: box(cell.querySelector(".fleet-value")),
+      tile: box(cell.querySelector(".today-tile")),
+      overflow: (() => {
+        const element = cell.querySelector(".fleet-value");
+        return element && (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1) ? ["value"] : [];
+      })()
+    } : null];
+  }));
+})()`;
+
+/** Runs in the page: the .fleet element's own width, not its centre or bordered flow. */
+export const flowWidthProbeScript = `document.querySelector(".today .fleet").getBoundingClientRect().width`;

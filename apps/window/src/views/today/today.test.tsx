@@ -271,6 +271,30 @@ describe("the header and the empty line", () => {
     expect(new Set(todayGaps(body).map(({ text }) => text)).size).toBe(3);
   });
 
+  it("names gaps for every flow triangle whose data was not sent", () => {
+    const body = morning("calm");
+    const fleet = body.briefing.today?.fleet;
+    const upstream = fleet?.stations.find(({ id }) => id === "upstream");
+    const template = fleet?.doors.find(({ id }) => id === "template");
+    if (!fleet || !upstream || !template?.coverage)
+      throw new Error("calm has Upstream and Template coverage");
+    delete upstream.behind;
+    upstream.notRead = [];
+    template.notRead = [];
+    template.coverage.read = false;
+    delete fleet.environment.lanes;
+    delete fleet.environment.notRead;
+    expect(
+      todayGaps(body).filter(({ id }) =>
+        ["upstream:behind", "template:coverage", "environment:use"].includes(id ?? ""),
+      ),
+    ).toEqual([
+      { id: "upstream:behind", text: "how far each fork is behind" },
+      { id: "template:coverage", text: "Template coverage not read" },
+      { id: "environment:use", text: "the environment's use" },
+    ]);
+  });
+
   it.each([
     ["no lines", undefined, [], null, false],
     ["a zero-Status action", "action", [], null, false],

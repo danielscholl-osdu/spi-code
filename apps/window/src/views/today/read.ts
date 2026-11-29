@@ -4,6 +4,7 @@
 import type { SweepProgress, TodayGap, ViewSnapshot } from "@spi-code/contracts";
 import { AREA_NAMES } from "../../components/evidence/words.js";
 import { settled } from "../../components/sweep/words.js";
+import { fleetFlowGaps } from "./fleet.js";
 
 /** Areas whose read failed or was cut this sweep, in the snapshot's area order. */
 export function caveatAreas(snapshot: Pick<ViewSnapshot, "areas">) {
@@ -13,20 +14,6 @@ export function caveatAreas(snapshot: Pick<ViewSnapshot, "areas">) {
   );
 }
 
-const GAP_NAMES = {
-  upstream: "Upstream sync",
-  sync: "Sync PRs",
-  integration: "Integration PRs",
-  main: "Main",
-  template: "Template PRs",
-  release: "Release PRs",
-  dependabot: "Dependabot PRs",
-  other: "Other PRs",
-} as const;
-
-const and = (words: readonly string[]) =>
-  words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
-
 export type TodayGapMark = TodayGap | { id?: string; text: string };
 type GapSnapshot = Pick<ViewSnapshot, "areas"> & {
   briefing: Pick<ViewSnapshot["briefing"], "today">;
@@ -35,23 +22,7 @@ type GapSnapshot = Pick<ViewSnapshot, "areas"> & {
 function namedGaps(snapshot: GapSnapshot): TodayGapMark[] {
   const fleet = snapshot.briefing.today?.fleet;
   if (!fleet) return [{ text: "the fleet's flow" }];
-  const flow: TodayGapMark[] =
-    fleet.gaps ??
-    fleet.notRead?.map((text) => ({ text })) ??
-    [...fleet.stations, ...fleet.doors].flatMap(({ id, notRead }) =>
-      notRead.length
-        ? [
-            {
-              text: `${GAP_NAMES[id]} not read on ${
-                notRead.length > 4 ? `${notRead.length} forks` : and(notRead)
-              }`,
-            },
-          ]
-        : [],
-    );
-  return fleet.environment.state === "unread"
-    ? [...flow, { id: "environment:readiness", text: "Readiness not read" }]
-    : flow;
+  return fleetFlowGaps(fleet);
 }
 
 /** Everything Today did not read, in the flow's order and then the remaining areas. */

@@ -873,7 +873,7 @@ describe("the fleet flow filters Yours", () => {
     Object.assign(integration, { stopped: ["unit"], red: ["unit"] });
     Object.assign(main, { stopped: ["search"] });
     await render(body);
-    expect(value("integration")).toBe("8 open · 1 failing");
+    expect(value("integration")).toBe("8 · 1 failing");
     expect(readout("main")).toEqual(["1+ failing", "11+ passing"]);
     expect(station("main")?.dataset.tone).toBe("bad");
     await unmount();
@@ -918,6 +918,53 @@ describe("the fleet flow filters Yours", () => {
     expect(station("upstream")?.dataset.tone).toBe("ok");
   });
 
+  it("Integration resolves an open count, then a waiting fork, then another fork's run", async () => {
+    const body = whole();
+    body.briefing.lines = [];
+    const integration = body.briefing.today?.fleet?.stations.find(({ id }) => id === "integration");
+    if (!integration) throw new Error("16 Nov has its Integration figure");
+    Object.assign(integration, {
+      count: 0,
+      forks: [],
+      stopped: [],
+      red: [],
+      notRead: [],
+      inProgress: ["unit"],
+      waitingOnClock: ["search"],
+      waitingOnPerson: [],
+    });
+    await render(body);
+    expect(value("integration")).toBe("1 waiting");
+    expect(station("integration")?.dataset.tone).toBeUndefined();
+    expect(station("integration")?.querySelector(".fleet-hit")).toBeNull();
+  });
+
+  it.each([
+    ["one failing PR", []],
+    ["one failing PR ahead of a cascade", ["unit"]],
+  ] as const)("always adds a failing count for %s", async (_, waitingOnClock) => {
+    const body = whole();
+    body.briefing.lines = [];
+    const integration = body.briefing.today?.fleet?.stations.find(({ id }) => id === "integration");
+    if (!integration) throw new Error("16 Nov has its Integration figure");
+    Object.assign(integration, {
+      count: 1,
+      forks: ["search"],
+      stopped: ["search"],
+      red: ["search"],
+      notRead: [],
+      inProgress: [],
+      waitingOnClock,
+      waitingOnPerson: [],
+    });
+    await render(body);
+    expect(value("integration")).toBe("1 · 1 failing");
+    expect(station("integration")?.querySelector(".fleet-hit")?.getAttribute("aria-label")).toBe(
+      "Integration, 1 open, 1 failing",
+    );
+    expect(station("integration")?.dataset.tone).toBe("bad");
+  });
+
   it("a failing Main filters Yours to its own rows", async () => {
     const body = whole();
     const figure = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
@@ -942,6 +989,36 @@ describe("the fleet flow filters Yours", () => {
     expect(route()).toEqual({ kind: "today", station: "main" });
     expect(memberIds()).toEqual(["main:search"]);
     expect(scope()).toBe("Main · 1 blocked");
+  });
+
+  it("a failing Main always moves from Forks to its Yours filter", async () => {
+    const body = whole();
+    const figure = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
+    const line = body.briefing.lines?.[0];
+    const member = line?.members[0];
+    if (!figure || !line || !member) throw new Error("16 Nov has Main and a line");
+    figure.stopped = ["search"];
+    line.id = "blocked:main";
+    line.section = "blocked";
+    line.headline = "Main build failed";
+    line.members = [
+      {
+        ...member,
+        id: "main:search",
+        ids: ["main:search"],
+        fork: "search",
+      },
+    ];
+    await render(body, "#today/forks");
+    await click(station("main"));
+    expect(route()).toEqual({ kind: "today", station: "main" });
+    expect(tab("yours")?.getAttribute("aria-selected")).toBe("true");
+    expect(memberIds()).toEqual(["main:search"]);
+    await click(station("main"));
+    expect(route()).toEqual({ kind: "today" });
+    await render(body, "#today/yours/main");
+    await click(tab("forks"));
+    expect(route()).toEqual({ kind: "today", tab: "forks" });
   });
 
   it.each([
@@ -1342,6 +1419,62 @@ describe("the fleet flow's read states", () => {
       kind: "evidence",
       from: { kind: "today" },
       selection: { kind: "gap", id: "environment:readiness" },
+    });
+  });
+
+  it.each([
+    [
+      "Upstream behind was not sent",
+      (body: ViewSnapshot) => {
+        const figure = body.briefing.today?.fleet?.stations.find(({ id }) => id === "upstream");
+        if (!figure) throw new Error("16 Nov has Upstream");
+        delete figure.behind;
+        figure.notRead = [];
+      },
+      "upstream",
+      "upstream:behind",
+    ],
+    [
+      "Template coverage was not read",
+      (body: ViewSnapshot) => {
+        const figure = body.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+        if (!figure) throw new Error("16 Nov has Template");
+        figure.notRead = [];
+        figure.coverage = {
+          target: "coverage-fix",
+          merged: 0,
+          checking: 0,
+          of: 1,
+          read: false,
+          complete: false,
+        };
+      },
+      "template",
+      "template:coverage",
+    ],
+    [
+      "Environment use was not sent",
+      (body: ViewSnapshot) => {
+        const fleet = body.briefing.today?.fleet;
+        if (!fleet) throw new Error("16 Nov has its fleet");
+        delete fleet.environment.lanes;
+        delete fleet.environment.notRead;
+      },
+      "environment",
+      "environment:use",
+    ],
+  ] as const)("opens %s as its one Evidence gap", async (_, change, id, gap) => {
+    const body = whole();
+    const fleet = body.briefing.today?.fleet;
+    if (!fleet) throw new Error("16 Nov has its fleet");
+    fleet.gaps = [];
+    change(body);
+    await render(body);
+    await click(chip(id));
+    expect(route()).toEqual({
+      kind: "evidence",
+      from: { kind: "today" },
+      selection: { kind: "gap", id: gap },
     });
   });
 
