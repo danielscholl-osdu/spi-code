@@ -502,13 +502,25 @@ async function focusDue(context: TodayCaptureContext) {
     (await window.webContents.executeJavaScript(
       `document.activeElement === ${BLOCKED_DUE}`,
     )) as boolean;
-  const tab = () => {
+  // sendInputEvent returns before the page moves focus, so a check made at once reads the last stop.
+  const tab = async () => {
+    await window.webContents.executeJavaScript("window.smokeFocus = document.activeElement; 0");
     window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Tab" });
     window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab" });
+    const moved = await window.webContents.executeJavaScript(`new Promise((resolve) => {
+      const end = performance.now() + 5000;
+      const look = () => {
+        const moved = document.activeElement !== window.smokeFocus;
+        if (moved || performance.now() > end) resolve(moved);
+        else setTimeout(look, 5);
+      };
+      look();
+    })`);
+    assert.equal(moved, true, "Tab moves the focus");
   };
-  for (let key = 0; key < 100 && !(await atHead()); key++) tab();
+  for (let key = 0; key < 100 && !(await atHead()); key++) await tab();
   assert.equal(await atHead(), true, "Tab reaches the Blocked row's headline");
-  for (let key = 0; key < 20 && !(await atDue()); key++) tab();
+  for (let key = 0; key < 20 && !(await atDue()); key++) await tab();
   assert.equal(await atDue(), true, "Tab reaches the Blocked row's deadline from its headline");
   await rendered(
     `document.activeElement === ${BLOCKED_DUE} && ${BLOCKED_DUE}.matches(":focus-visible")`,
