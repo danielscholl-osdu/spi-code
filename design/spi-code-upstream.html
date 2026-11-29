@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upstream</title>
+<style>
+/* Layout: the app window at real size under a one-line control strip. Tokens are the app's own. */
+:root{
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-md: 15px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --text-2xl: 24px;
+}
+:root,:root[data-palette="neutral"]{--chrome: #f4f4f5;
+  --sidebar: #efeff1;
+  --surface: #ffffff;
+  --surface-raised: #f4f4f5;
+  --border: #d4d4d8;
+  --border-soft: #e4e4e7;
+  --text: #27272a;
+  --text-strong: #09090b;
+  --text-muted: #52525b;
+  --placeholder-fill: #a1a1aa;
+  --placeholder: #6b6b74;
+  --accent: #1d7a6c;
+  --accent-text: #1c796b;
+  --accent-surface: #e3f1ed;
+  --error: #b42318;
+  --error-text: #b42318;
+  --error-surface: #fde4e1;
+  --warning: #94560a;
+  --warning-text: #94560a;
+  --warning-surface: #fdf0d5;
+  --success: #15803d;
+  --success-text: #157c3b;
+  --success-surface: #e3f5e8;
+  --agent: #7e4cba;
+  --agent-text: #7e4cba;
+  --upstream: #9a2680;
+  --upstream-text: #9a2680;
+  --upstream-surface: #f8e3f0;
+  --work: #0369a1;
+  --work-surface: #ddeefa;
+  --on-fill: #ffffff;
+  --hover: #e9e9ec;
+  --kbd: #f4f4f5;
+  --active: #ffffff;
+  --active-shadow: 0 0 0 1px #d4d4d8, 0 1px 2px rgba(0, 0, 0, 0.05);
+  --chart-1: #1d8a7a;
+  --chart-2: #a07b3a;
+  --chart-3: #8a5cc0;
+  --chart-4: #ca5e16;
+  --chart-5: #387ba8;
+  --chart-6: #566321;
+--lane-spi: #2a78d6;
+  --lane-upstream: #9a2680;
+  --lane-tests: #8b8b93;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--chrome: #141416;
+  --sidebar: #141416;
+  --surface: #0d0d0f;
+  --surface-raised: #1a1a1d;
+  --border: #27272a;
+  --border-soft: #1d1d20;
+  --text: #e4e4e7;
+  --text-strong: #fafafa;
+  --text-muted: #a1a1aa;
+  --placeholder-fill: #52525b;
+  --placeholder: #8b8b93;
+  --accent: #5cc4b2;
+  --accent-text: #5cc4b2;
+  --accent-surface: #14302b;
+  --error: #fca5a5;
+  --error-text: #fca5a5;
+  --error-surface: #311616;
+  --warning: #fcd34d;
+  --warning-text: #fcd34d;
+  --warning-surface: #2b2410;
+  --success: #6ee7a0;
+  --success-text: #6ee7a0;
+  --success-surface: #10291b;
+  --agent: #c4b5fd;
+  --agent-text: #c4b5fd;
+  --upstream: #c463aa;
+  --upstream-text: #c463aa;
+  --upstream-surface: #2d1727;
+  --work: #7dd3fc;
+  --work-surface: #0f2533;
+  --on-fill: #0d0d0f;
+  --hover: #232328;
+  --kbd: #1f1f23;
+  --active: #232328;
+  --active-shadow: 0 0 0 1px #2e2e33;
+  --chart-1: #3fb8a5;
+  --chart-2: #c9a05a;
+  --chart-3: #a884de;
+  --chart-4: #d66c5c;
+  --chart-5: #66aacc;
+  --chart-6: #d65c85;
+--lane-spi: #3987e5;
+  --lane-upstream: #c463aa;
+  --lane-tests: #6b6b74;
+}
+:root[data-palette="shore"]:not([data-theme="light"]){--chrome: #0f1a1b;
+  --sidebar: #132021;
+  --surface: #162324;
+  --surface-raised: #1d2d2e;
+  --border: #2b3d3d;
+  --border-soft: #213132;
+  --text: #e4dfd1;
+  --text-strong: #f6f2e6;
+  --text-muted: #a59d8a;
+  --placeholder-fill: #7d7666;
+  --placeholder: #9a927f;
+  --accent: #5cc4b2;
+  --accent-text: #5cc4b2;
+  --accent-surface: #173b37;
+  --error: #ec8a6e;
+  --error-text: #ec8a6e;
+  --error-surface: #3a211b;
+  --warning: #e2b45c;
+  --warning-text: #e2b45c;
+  --warning-surface: #33291a;
+  --success: #8fcf86;
+  --success-text: #8fcf86;
+  --agent: #c3a2e8;
+  --agent-text: #c3a2e8;
+  --upstream: #fabce0;
+  --upstream-text: #fabce0;
+  --upstream-surface: #302032;
+  --on-fill: #0f1a1b;
+  --chart-1: #3fb8a5;
+  --chart-2: #c9a05a;
+  --chart-3: #a884de;
+  --chart-4: #d66c5c;
+  --chart-5: #66aacc;
+  --chart-6: #d65c85;
+  --success-surface: #1b2e1d;
+  --work: #66aacc;
+  --work-surface: #15293a;
+  --hover: #22393a;
+  --kbd: #1d2d2e;
+  --active: #22393a;
+  --active-shadow: 0 0 0 1px #2b3d3d;
+--lane-spi: #3987e5;
+  --lane-upstream: #c463aa;
+  --lane-tests: #7d7666;
+}
+:root:not([data-theme="light"]){color-scheme:dark}}
+:root[data-palette="shore"][data-theme="light"],:root[data-palette="shore"]:not([data-theme]){--chrome: #f3efe4;
+  --sidebar: #ece6d7;
+  --surface: #fbf9f3;
+  --surface-raised: #f2ede1;
+  --border: #dcd3bf;
+  --border-soft: #e8e1d0;
+  --text: #23211c;
+  --text-strong: #15130f;
+  --text-muted: #665f4f;
+  --placeholder-fill: #8a8170;
+  --placeholder: #6c6557;
+  --accent: #1d7a6c;
+  --accent-text: #1b7366;
+  --accent-surface: #d9ece7;
+  --error: #bb4a2b;
+  --error-text: #ac4428;
+  --error-surface: #f4dfd6;
+  --warning: #a07b3a;
+  --warning-text: #80622e;
+  --warning-surface: #f3e8cf;
+  --success: #3a7633;
+  --success-text: #356c2f;
+  --agent: #8a5cc0;
+  --agent-text: #7e4cba;
+  --upstream: #a33182;
+  --upstream-text: #a33182;
+  --upstream-surface: #f5deee;
+  --on-fill: #ffffff;
+  --chart-1: #1d8a7a;
+  --chart-2: #a07b3a;
+  --chart-3: #8a5cc0;
+  --chart-4: #ca5e16;
+  --chart-5: #387ba8;
+  --chart-6: #566321;
+  --success-surface: #e1eedb;
+  --work: #2060bc;
+  --work-surface: #dcebf3;
+  --hover: #e3dccb;
+  --kbd: #f2ede1;
+  --active: #fbf9f3;
+  --active-shadow: 0 0 0 1px #dcd3bf;
+--lane-spi: #2a78d6;
+  --lane-upstream: #a33182;
+  --lane-tests: #8f887a;
+}
+@media (prefers-color-scheme:dark){:root[data-palette="shore"]:not([data-theme]){--chrome: #0f1a1b;
+  --sidebar: #132021;
+  --surface: #162324;
+  --surface-raised: #1d2d2e;
+  --border: #2b3d3d;
+  --border-soft: #213132;
+  --text: #e4dfd1;
+  --text-strong: #f6f2e6;
+  --text-muted: #a59d8a;
+  --placeholder-fill: #7d7666;
+  --placeholder: #9a927f;
+  --accent: #5cc4b2;
+  --accent-text: #5cc4b2;
+  --accent-surface: #173b37;
+  --error: #ec8a6e;
+  --error-text: #ec8a6e;
+  --error-surface: #3a211b;
+  --warning: #e2b45c;
+  --warning-text: #e2b45c;
+  --warning-surface: #33291a;
+  --success: #8fcf86;
+  --success-text: #8fcf86;
+  --agent: #c3a2e8;
+  --agent-text: #c3a2e8;
+  --upstream: #fabce0;
+  --upstream-text: #fabce0;
+  --upstream-surface: #302032;
+  --on-fill: #0f1a1b;
+  --chart-1: #3fb8a5;
+  --chart-2: #c9a05a;
+  --chart-3: #a884de;
+  --chart-4: #d66c5c;
+  --chart-5: #66aacc;
+  --chart-6: #d65c85;
+  --success-surface: #1b2e1d;
+  --work: #66aacc;
+  --work-surface: #15293a;
+  --hover: #22393a;
+  --kbd: #1d2d2e;
+  --active: #22393a;
+  --active-shadow: 0 0 0 1px #2b3d3d;
+--lane-spi: #3987e5;
+  --lane-upstream: #c463aa;
+  --lane-tests: #7d7666;
+}
+}
+:root[data-theme="dark"]{--chrome: #141416;
+  --sidebar: #141416;
+  --surface: #0d0d0f;
+  --surface-raised: #1a1a1d;
+  --border: #27272a;
+  --border-soft: #1d1d20;
+  --text: #e4e4e7;
+  --text-strong: #fafafa;
+  --text-muted: #a1a1aa;
+  --placeholder-fill: #52525b;
+  --placeholder: #8b8b93;
+  --accent: #5cc4b2;
+  --accent-text: #5cc4b2;
+  --accent-surface: #14302b;
+  --error: #fca5a5;
+  --error-text: #fca5a5;
+  --error-surface: #311616;
+  --warning: #fcd34d;
+  --warning-text: #fcd34d;
+  --warning-surface: #2b2410;
+  --success: #6ee7a0;
+  --success-text: #6ee7a0;
+  --success-surface: #10291b;
+  --agent: #c4b5fd;
+  --agent-text: #c4b5fd;
+  --upstream: #c463aa;
+  --upstream-text: #c463aa;
+  --upstream-surface: #2d1727;
+  --work: #7dd3fc;
+  --work-surface: #0f2533;
+  --on-fill: #0d0d0f;
+  --hover: #232328;
+  --kbd: #1f1f23;
+  --active: #232328;
+  --active-shadow: 0 0 0 1px #2e2e33;
+  --chart-1: #3fb8a5;
+  --chart-2: #c9a05a;
+  --chart-3: #a884de;
+  --chart-4: #d66c5c;
+  --chart-5: #66aacc;
+  --chart-6: #d65c85;
+--lane-spi: #3987e5;
+  --lane-upstream: #c463aa;
+  --lane-tests: #6b6b74;
+}
+:root[data-palette="shore"][data-theme="dark"]{--chrome: #0f1a1b;
+  --sidebar: #132021;
+  --surface: #162324;
+  --surface-raised: #1d2d2e;
+  --border: #2b3d3d;
+  --border-soft: #213132;
+  --text: #e4dfd1;
+  --text-strong: #f6f2e6;
+  --text-muted: #a59d8a;
+  --placeholder-fill: #7d7666;
+  --placeholder: #9a927f;
+  --accent: #5cc4b2;
+  --accent-text: #5cc4b2;
+  --accent-surface: #173b37;
+  --error: #ec8a6e;
+  --error-text: #ec8a6e;
+  --error-surface: #3a211b;
+  --warning: #e2b45c;
+  --warning-text: #e2b45c;
+  --warning-surface: #33291a;
+  --success: #8fcf86;
+  --success-text: #8fcf86;
+  --agent: #c3a2e8;
+  --agent-text: #c3a2e8;
+  --upstream: #fabce0;
+  --upstream-text: #fabce0;
+  --upstream-surface: #302032;
+  --on-fill: #0f1a1b;
+  --chart-1: #3fb8a5;
+  --chart-2: #c9a05a;
+  --chart-3: #a884de;
+  --chart-4: #d66c5c;
+  --chart-5: #66aacc;
+  --chart-6: #d65c85;
+  --success-surface: #1b2e1d;
+  --work: #66aacc;
+  --work-surface: #15293a;
+  --hover: #22393a;
+  --kbd: #1d2d2e;
+  --active: #22393a;
+  --active-shadow: 0 0 0 1px #2b3d3d;
+--lane-spi: #3987e5;
+  --lane-upstream: #c463aa;
+  --lane-tests: #7d7666;
+}
+:root[data-theme="dark"]{color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--chrome);color:var(--text);font:15px/1.5 var(--font-sans)}
+button{font:inherit;color:inherit;cursor:pointer}
+a{color:inherit;text-decoration:none}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.page{max-width:1400px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:14px 32px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:12px;font-size:13px;color:var(--text-muted)}
+.ctl div{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.ctl button{padding:2px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text)}
+.ctl button[aria-pressed=true]{border-color:var(--text-strong);color:var(--text-strong);font-weight:600}
+.win{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:820px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface)}
+.win.w840{width:888px}.win.w520{width:568px}.win.narrow{max-width:100%;grid-template-columns:minmax(0,1fr)}
+.win.narrow .side{display:none}
+@media (max-width:820px){.win{grid-template-columns:minmax(0,1fr)}.side{display:none}}
+.side{display:flex;flex-direction:column;background:var(--sidebar);border-right:1px solid var(--border);padding:10px 8px}
+.side .top{height:24px;padding:0 8px;color:var(--text-muted)}
+.find{display:flex;gap:8px;margin:8px 0}
+.find>span{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.find>span:first-child{flex:1}
+.find kbd{margin-left:auto;padding:0 5px;border-radius:4px;background:var(--kbd);border:1px solid var(--border);font:12px var(--font-sans)}
+.sb{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:8px}
+.sb svg{color:var(--text-muted)}.sb.cur{background:var(--active);box-shadow:var(--active-shadow);font-weight:600;color:var(--text-strong)}
+.sb .ok{margin-left:auto;line-height:0}.sb .ok svg{color:var(--success)}
+.sb .n{margin-left:auto;min-width:17px;padding:0 4px;border:1.75px solid var(--error);border-radius:9px;color:var(--error-text);font:650 11px/14px var(--font-sans);text-align:center}
+.unkq{color:var(--warning-text)}.sb .ok.w svg{color:var(--warning)}.sb .ok.k svg{color:var(--work)}.sb .n.w{border-color:var(--warning);color:var(--warning-text)}
+.grp{display:flex;justify-content:space-between;align-items:center;margin:12px 10px 4px;color:var(--text-muted);font-size:14px;font-weight:500}
+.foot{margin-top:auto;display:flex;justify-content:space-between;padding:10px;color:var(--text-muted);border-top:1px solid var(--border)}
+.hdr{display:flex;align-items:center;gap:9px;min-height:44px;padding:0 10px 0 17px;border-bottom:1px solid var(--border)}
+.hdr b{font-size:16px;font-weight:600;color:var(--text-strong)}.hdr .d{color:var(--text-muted)}
+.hdr .r{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--text-muted);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hdr .gap{height:22px;padding:0 8px;border:0;border-radius:11px;background:var(--warning-surface);color:var(--warning-text);font-weight:600}
+.hdr .again{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1px solid var(--border);border-radius:6px;background:none}.hdr .again:disabled{opacity:.5;cursor:default}
+.main{padding:20px 24px 40px;container:today/inline-size}
+.cap{max-width:960px}
+
+/* Tile: icon says which station or place, tone says its state. Beside a word, never alone. */
+.tile{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:8px;background:var(--surface-raised);color:var(--text-muted)}
+.tile[data-t=ok]{background:var(--success-surface);color:var(--success-text)}
+.tile[data-t=warn]{background:var(--warning-surface);color:var(--warning-text)}
+.tile[data-t=bad]{background:var(--error-surface);color:var(--error-text)}
+.tile[data-t=work]{background:var(--work-surface);color:var(--work)}
+
+
+/* Flow */
+.fleet{container:fleet/inline-size}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 0 164px 28px 189px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.lanes{position:relative;min-width:0}
+.lane{position:relative;display:grid;padding:14px 4px 10px 9px}
+.lane.st{grid-template-columns:repeat(3,1fr);padding-bottom:16px}.lane.st .track{flex:0 0 30px}
+.lane.dr{grid-template-columns:minmax(0,1.17fr) minmax(0,.9fr) minmax(0,1.14fr) minmax(0,1.34fr);padding-top:12px;border-top:1px dashed var(--border)}
+.leg{position:absolute;top:-10px;right:12px;padding:0 7px;background:var(--surface);color:var(--text-muted);font-size:13px;line-height:19px}
+.slot{position:relative;display:flex;align-items:center;min-width:0}
+.cell{position:relative;display:grid;grid-template-columns:auto minmax(0,auto);column-gap:9px;align-items:center;justify-content:start;min-width:0;margin:0 3px;padding:6px 8px;border:1.5px solid transparent;border-radius:8px;background:none;text-align:left}
+.cell .k{white-space:nowrap}
+.cell .tile{grid-row:1/3}
+.cell.sub .tile{grid-row:1/4}
+.dest .cell{column-gap:10px}
+.cell .k{color:var(--text-muted);font-size:13px;line-height:18px}
+.cell .v{color:var(--text-strong);font-size:15px;font-weight:600;line-height:21px}
+.cell .v.quiet,.cell .m{white-space:nowrap}.cell .v b{font-weight:inherit}
+.cell .v.nr{color:var(--warning-text)}
+.cell .v.bad{color:var(--error-text)}
+.cell .m,.cell .s{color:var(--text-muted);font-size:14px;font-weight:400}
+.cell .s{line-height:19px}
+a.cell:hover{background:var(--surface-raised)}
+.cell.boxed{border:1px solid var(--border);border-radius:10px}
+.cell.boxed.bad{border-color:var(--error)}.cell.boxed.warn{border-color:var(--warning)}
+.cell.bad .v,.cell.bad .m{color:var(--error-text)}.cell.warn .v,.cell.warn .m,.cell .v.warn{color:var(--warning-text)}
+button.cell:hover{background:var(--surface-raised)}
+.cell[aria-pressed=true]{outline:2px solid var(--text-strong);outline-offset:-1px}
+.cellwrap{position:relative;display:block;min-width:0}
+.lane.dr .cellwrap{flex:none}.lane.dr .track{flex:0 0 20px;min-width:20px;margin-left:auto}.lane.dr .v{white-space:nowrap}.lane.dr .v>b~.gapchip{margin-left:3px;padding:0 4px}
+.bx{flex:1}.bx>.cell{width:calc(100% - 6px);min-height:52px;align-content:center}.bx>.gapchip{position:absolute;top:-9px;right:-3px}
+.gapchip{flex:none;padding:0 6px;border:1px solid var(--warning);border-radius:10px;background:var(--warning-surface);color:var(--warning-text);font-size:13px;font-weight:600;line-height:18px}
+.track{flex:1;min-width:22px;margin-left:2px;height:1.5px;margin-right:8px;position:relative;background:var(--text-muted)}
+.track::after{content:"";position:absolute;right:0;top:50%;width:6px;height:6px;border:solid var(--text-muted);border-width:1.5px 1.5px 0 0;transform:translateY(-50%) rotate(45deg)}
+.dest{display:contents}
+.join::before{content:"";position:absolute;inset:10px auto 10px 0;border-left:1px solid var(--border-soft)}
+.dest :is(.v,.s){white-space:nowrap}
+.dest .slot{padding:0 0 0 8px}.dest .slot:last-child{padding:0 8px 0 0}.dest .cell{min-height:78px;padding:6px 10px}
+.join{position:relative}
+.sep{display:flex;align-items:center}.sep .track{margin-right:2px}
+.dest .tile{width:34px;height:34px;border-radius:10px}.dest .tile svg{width:19px;height:19px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.al{display:inline-flex;margin-right:4px;vertical-align:-2px;color:var(--warning)}.al svg{width:14px;height:14px;stroke-width:2;fill:var(--warning-surface)}.gap svg{width:14px;height:14px;margin-right:5px;vertical-align:-2px;stroke-width:2}
+[data-tip]{position:relative;cursor:pointer}.al::before{content:"";position:absolute;inset:-6px}
+[data-tip]:is(:hover,:focus-visible,.show)::after{content:attr(data-tip);position:absolute;z-index:9;top:calc(100% + 8px);left:-10px;width:max-content;max-width:250px;padding:5px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);box-shadow:0 4px 14px rgb(0 0 0/.14);color:var(--text);font-size:13px;font-weight:400;line-height:18px;text-align:left;white-space:normal}
+.gap[data-tip]:is(:hover,:focus-visible,.show)::after{left:auto;right:0}.dest .slot:last-child [data-tip]::after{left:auto!important;right:-10px}
+.cell .k .al{margin:0 0 0 5px}.cell .k .al svg{width:13px;height:13px}.unk,.unk .al{color:var(--warning-text)}.n2 .al{margin:0}.cell .v.un{color:var(--warning-text)}.gap .al,.nrline .al{margin-right:5px}.calm .al svg{width:20px;height:20px}
+.nrline{margin:10px 0 0;color:var(--text-muted)}.nrline a,.place{color:var(--accent-text)}
+.rail,.turn{display:none}
+
+/* Tabs */
+.tabrow{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;margin:18px 0 16px;border-bottom:1px solid var(--border)}
+.tab{display:inline-flex;gap:8px;align-items:center;margin-bottom:-1px;padding:7px 10px;border:0;border-bottom:2px solid transparent;background:none;color:var(--text-muted)}
+.tab[aria-selected=true]{border-color:var(--accent);color:var(--text-strong);font-weight:650}
+.cnt{padding:0 6px;border-radius:99px;font-size:13px;font-weight:500}
+.cnt.bad{background:var(--error-surface);color:var(--error-text)}.cnt.warn{background:var(--warning-surface);color:var(--warning-text)}
+
+/* Yours */
+.calm{display:flex;align-items:center;gap:11px;min-height:32px;margin:0 0 20px;color:var(--text-strong);font-size:18px;font-weight:500}
+.calm span:not(.tile){color:var(--text-muted);font-size:14px;font-weight:400}.calm .tile{border-radius:50%}
+.sec{margin-bottom:22px}
+.sec h2{display:flex;align-items:center;gap:7px;margin:0 0 6px;color:var(--text-muted);font-size:14px;font-weight:600}
+.sec h2 i{width:8px;height:8px;border-radius:50%;background:var(--text-muted)}
+.sec h2 span{font-weight:400}
+.sec.blocked h2 i{background:var(--error)}.sec.waiting h2 i{background:var(--warning)}.sec.moving.live h2 i{background:var(--work)}.sec.history h2 i{background:var(--text-muted)}
+.sec h2 .ck{z-index:1;cursor:default;border-radius:4px}.sec h2 .ck svg{width:13px;height:13px;margin-right:4px;vertical-align:-2px}.sec h2 .ck::after{top:-5px!important;left:calc(100% + 8px)!important}
+.box{border:1px solid var(--border);border-radius:10px}.box>.row:first-child{border-top-left-radius:9px;border-top-right-radius:9px}.box>.row:last-child{border-bottom-left-radius:9px;border-bottom-right-radius:9px}
+.row .tipn{cursor:default;border-radius:4px}.row .tipn::after{left:0!important}
+.sec.pending{margin-top:-12px}.sec.pending .box{border-style:dashed}
+.sec.blocked .box{border-color:var(--error)}
+.row{position:relative;display:grid;grid-template-columns:18px 124px minmax(0,1fr) 172px 176px 104px;column-gap:11px;align-items:start;padding:8px 12px}
+.row+.row{border-top:1px solid var(--border-soft)}
+.row:hover{background:var(--surface-raised)}
+.row .tile,.row .tile[data-t]{width:18px;height:23px;background:none}.row .tile[data-t=ok]{color:var(--text-muted)}.history .row .tile{color:var(--text-muted)!important}.row .tile svg{width:17px;height:17px}
+.row .new{position:absolute;left:3px;top:16px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.row .f{overflow-wrap:anywhere;color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}.row .f.strong{color:var(--text-strong);font-weight:600}
+.row .w{min-width:0}.row .w.mut{color:var(--text-muted)}
+.row .w small{display:block;color:var(--text-muted);font-size:15px}
+.row .w em{font-style:normal;color:var(--text-muted)}
+.row .chev{display:inline-flex;width:14px;margin-left:-14px;vertical-align:-1px}.row .chev svg{width:13px;height:13px;stroke-width:2.25}
+.due{display:inline-flex;align-items:center;gap:4px;margin-right:2px;padding:0 7px;border-radius:10px;background:var(--error-surface);color:var(--error-text);font-size:14px;font-weight:600;line-height:20px}.due.warn{background:var(--warning-surface);color:var(--warning-text)}.due svg{width:12px;height:12px}
+.row .st{line-height:23px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}.row .st{display:flex;flex-wrap:wrap;column-gap:8px}.n1{display:grid;grid-template-columns:26px auto;column-gap:6px}.n1 b{justify-self:end;font-weight:500;text-align:right}.n1 [class^=c-]{margin-left:-2px}.n2{color:var(--text-muted)}.cols>:nth-child(4){padding-left:32px}
+.sec h2{position:relative}.cols{position:absolute;inset:0;display:grid;grid-template-columns:18px 124px minmax(0,1fr) 172px 176px 104px;column-gap:11px;padding:0 13px;align-items:center;font-size:13px}.cols>:last-child{text-align:right}
+.row .l{font-size:14px;line-height:23px}.row .g{line-height:23px;color:var(--text-muted);font-size:14px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;white-space:nowrap;padding:0 9px;border:1px solid var(--accent);border-radius:12px;color:var(--accent-text);line-height:22px}
+.c-ok,.c-bad{padding:0 5px;border-radius:4px}.c-ok{background:var(--success-surface);color:var(--success-text)}.c-bad{background:var(--error-surface);color:var(--error-text)}
+.seg{display:flex;gap:3px;max-width:420px;margin-top:7px}.seg i{flex:1;height:7px;border-radius:2px;background:var(--success)}.seg i.o{background:none;border:1px solid var(--warning)}
+
+/* Forks */
+.sheet{border:1px solid var(--border);border-radius:10px;overflow-x:auto}
+.sheet table{width:100%;min-width:960px;border-collapse:separate;border-spacing:0;table-layout:fixed}
+.sheet :is(th,td){padding:7px 6px;text-align:left;font-size:14px;font-weight:400;white-space:nowrap;border-top:1px solid var(--border-soft)}
+.sheet thead th{border-top:0;color:var(--text-strong);font-size:13px;font-weight:500}
+.sheet :is(.x,.n){position:sticky;z-index:1;background:var(--surface)}.sheet .x{left:0;width:34px;padding-left:12px;color:var(--text-muted)}.sheet .x svg{width:13px;height:13px;vertical-align:-1px}.sheet .n{left:34px}
+.sheet .n{width:156px;padding-left:6px;color:var(--text-strong);font-size:15px;font-weight:600}.sheet thead .n{font-size:13px;font-weight:500}
+.sheet .t{border-left:1px dashed var(--border)}
+.sheet .q{color:var(--text-muted)}.sheet tbody tr:hover td{background:var(--surface-raised)}
+.sheet .chip{padding:1px 5px;border-radius:4px}
+.sheet .chip.work{background:var(--work-surface);color:var(--work)}.sheet .chip.ok{background:var(--success-surface);color:var(--success-text)}.sheet .chip.bad{background:var(--error-surface);color:var(--error-text)}.sheet .chip.warn{background:var(--warning-surface);color:var(--warning-text)}
+.fh{margin:0 0 8px;color:var(--text-muted);font-size:14px;font-weight:600}.fh b{color:var(--text-strong);margin-left:6px}
+
+@container fleet (width<945px){
+ .flow{grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr)}
+ .lanes{grid-column:1/-1;padding-right:20px}
+ .lane .cell{grid-template-columns:auto minmax(0,1fr);column-gap:5px;margin:0 1px;padding:5px}
+ .lane .tile{grid-row:1!important;width:22px;height:22px;border-radius:6px}.lane .tile svg{width:14px;height:14px}
+ .lane.dr{grid-template-columns:minmax(0,1.1fr) minmax(0,.98fr) minmax(0,1.22fr) minmax(0,1.2fr)}.lane .k .al{margin-left:3px}.lane .k .al svg{width:12px;height:12px}.lane.dr .track{flex:1 1 8px;min-width:8px}
+ .lane .cell .s{grid-column:1/-1}.lane.st .track{flex-basis:22px}
+ .lane .cell .v{grid-column:1/-1;font-size:14px}.lane .cell .k{font-size:13px}.lane.dr .track{min-width:10px;margin-left:0}.lane.dr .cellwrap{flex:none}
+ .lane.dr .slot{align-items:start}.lane.dr .track{margin-top:33px}
+ .lane .track{min-width:12px;margin-right:2px}
+ .lane.st .slot:last-child .track,.lane.dr .slot:last-child .track{margin-right:-8px}
+ .leg{position:static;grid-column:1/-1;padding:0 8px 2px;background:none;text-align:right}
+ .rail{position:absolute;display:block;top:42px;right:9px;bottom:0;border-right:1.5px solid var(--text-muted)}
+ .join::before{display:none}
+ .join{position:relative;grid-column:1/-1;height:22px;border:0;background:var(--surface)!important}
+ .turn{position:absolute;display:block;top:0;left:27px;right:9px;height:10px;border:solid var(--text-muted);border-width:0 1.5px 1.5px 0;border-bottom-right-radius:7px}
+ .turn::before{content:"";position:absolute;left:-1px;top:9px;width:1.5px;height:11px;background:var(--text-muted)}
+ .turn::after{content:"";position:absolute;left:-3.5px;top:12px;width:6px;height:6px;border:solid var(--text-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+ .dest>:not(.join){padding-block:10px}.dest .slot{padding-left:8px}
+}
+@container today (640px<=width<900px){.n2{flex-basis:100%;padding-left:18px}.n2:has(.c-ok,.c-bad){padding-left:13px}.row,.cols{grid-template-columns:18px 120px minmax(0,1fr) 112px 166px 98px!important;column-gap:9px!important}}
+@container today (width<640px){
+ .row{grid-template-columns:18px 134px minmax(0,1fr) auto;grid-template-rows:auto 1fr;row-gap:2px}.row .n2:not(:has(.al)){flex-basis:100%}.row .st .al{margin-right:0}
+ .row>.tile{grid-column:1;grid-row:1}.row .f{grid-column:2;grid-row:1}.row .w{grid-column:3;grid-row:1;padding-left:6px}.row .g{grid-column:4;grid-row:1}.row .st{grid-column:2;grid-row:1/3;padding-top:25px;align-content:start}.n1{grid-template-columns:auto auto}.row .l{grid-column:3/-1;grid-row:2;padding-left:6px;white-space:nowrap}.cols{display:none}
+ .hdr{flex-wrap:wrap}
+}
+.c-warn{padding:0 5px;border-radius:4px;background:var(--warning-surface);color:var(--warning-text)}
+/* Upstream: three stage cells in Today's boxed cell, and rows that open in place. */
+.flow.up{grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr) 44px minmax(0,1fr);padding:14px 12px}
+.up .sep{padding:0 10px 0 8px}.up .sep .track{margin:0}
+.up .cell{width:100%;min-height:78px;margin:0;padding:8px 12px;column-gap:11px;align-content:center;background:none}
+.up .cell .tile{width:34px;height:34px;border-radius:10px}.up .cell .tile svg{width:19px;height:19px}
+.up .cell .v,.up .cell .s{white-space:nowrap}.up .cell.boxed:not(.bad):not(.warn){border-color:var(--border)}
+.up .bx>.gapchip{right:6px}
+.up .cellwrap{width:100%}.up .cell{cursor:pointer}
+.hdr .again.pin{color:var(--accent-text)}.hdr .again.pin svg{fill:currentColor}
+.row,.cols{grid-template-columns:18px 124px minmax(0,1fr) 138px 176px 100px}
+.row .st{display:grid;align-content:start}.n1.two{color:var(--text-muted)}.n1.two b{font-weight:400}
+.cols>:nth-child(4){padding-left:32px}
+.row.can{cursor:pointer}.row .chev{padding:0;border:0;background:none;width:20px;height:23px;margin-left:-20px;align-items:center;justify-content:center;vertical-align:top}
+.row.on{background:var(--surface-raised)}.row.on .chev svg{transform:rotate(90deg)}
+.row .w small{font-size:14px;line-height:20px}
+.tipn{position:relative;cursor:default;border-radius:4px}.row .w .tipn::after{left:0!important}
+.more{padding:4px 14px 14px 41px;background:var(--surface-raised);border-top:1px solid var(--border-soft)}
+.more:last-child{border-bottom-left-radius:9px;border-bottom-right-radius:9px}
+.more h3{display:flex;align-items:center;gap:7px;margin:10px 0 2px;color:var(--text-muted);font-size:13px;font-weight:600}
+.more h3 i{width:7px;height:7px;border-radius:50%;background:var(--text-muted)}.more h3.a i{background:var(--warning)}.more h3.b i{background:var(--error)}
+.more h3 b{color:var(--text);font-weight:600}
+.ln{display:grid;grid-template-columns:124px minmax(0,1fr) auto;column-gap:12px;padding:3px 0;font-size:14px;line-height:21px}
+.ln+.ln{border-top:1px solid var(--border-soft)}
+.ln .t{min-width:0;overflow-wrap:anywhere}.ln .k{color:var(--text)}.ln .k.mut,.ln .g{color:var(--text-muted)}.ln .g{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ln .t em{font-style:normal;color:var(--text-muted);margin-left:8px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.act{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--border);border-radius:13px;background:var(--surface);font-size:14px;color:var(--text)}
+.act svg{width:14px;height:14px}
+.main>.cap>.tabrow:first-child{margin-top:0}
+@container fleet (width<945px){.flow.up{grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr) 30px minmax(0,1fr)}.up .sep{padding:0 7px 0 4px}}
+@container fleet (width<700px){
+ .flow.up{grid-template-columns:minmax(0,1.1fr) 20px minmax(0,1fr) 20px minmax(0,1fr);padding:10px 8px}
+ .up .sep{padding:0 6px 0 2px}.up .sep .track{min-width:12px}
+ .up .cell{grid-template-columns:auto minmax(0,1fr);column-gap:6px;padding:7px 8px;align-content:start}
+ .up .cell .tile{grid-row:1!important;width:22px;height:22px;border-radius:6px}.up .cell .tile svg{width:14px;height:14px}
+ .up .cell .v,.up .cell .s{grid-column:1/-1;white-space:normal}.up .cell .s{font-size:13px;line-height:17px}.up .cell .k{font-size:13px;white-space:normal;line-height:16px}
+}
+@container today (640px<=width<900px){.row,.cols{grid-template-columns:18px 120px minmax(0,1fr) 128px 166px 98px!important}}
+@container today (width<640px){
+ .row .st{padding-top:25px}.more{padding-left:14px}.ln{grid-template-columns:104px minmax(0,1fr) auto;column-gap:8px}
+ .row .w{padding-left:14px!important}.row .l{padding-left:14px!important}
+}
+.cellwrap>.gapal{position:absolute;top:0;left:59px;z-index:2;display:flex;align-items:center;gap:5px;font-size:13px;line-height:18px;height:100%;pointer-events:none;transform:translateY(-20px)}
+.gapal .ghost{visibility:hidden}.gapal .al{pointer-events:auto;margin:0}.gapal .al svg{width:13px;height:13px}.up .slot{align-items:stretch}.up .cellwrap,.up .cell{height:100%}
+.slot:last-child .gapal [data-tip]::after{left:auto!important;right:-10px}
+@container fleet (width<700px){.cellwrap>.gapal{left:38px;height:auto;top:9px;transform:none;line-height:16px}}
+@container today (width<640px){
+ .row{grid-template-columns:18px 134px minmax(0,1fr) auto;row-gap:2px}
+ .row .st{padding-top:25px;grid-template-columns:minmax(16px,max-content) auto;column-gap:6px;justify-content:start}.n1,.n1.two{grid-column:1/-1;grid-template-columns:subgrid}.n1 b{justify-self:start}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-search" viewBox="0 0 24 24"><path d="M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0 M21 21l-4.3-4.3"/></symbol><symbol id="i-panelLeft" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M9 3v18"/></symbol><symbol id="i-chevD" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-chevR" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0 M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 M6.34 17.66l-1.41 1.41 M19.07 4.93l-1.41 1.41"/></symbol><symbol id="i-server" viewBox="0 0 24 24"><path d="M4 2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M4 14h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z M6 6h.01 M6 18h.01"/></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z M22 17.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65 M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol><symbol id="i-upstream" viewBox="0 0 24 24"><path d="M12 17V3 M6 11l6 6 6-6 M19 21H5"/></symbol><symbol id="i-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z M7 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0 -1 0"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M9 12l2 2 4-4"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 6v6l4 2"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5"/></symbol><symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z M12 9v4 M12 17h.01"/></symbol><symbol id="i-tick" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol><symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol><symbol id="i-squarePen" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7 M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol><symbol id="i-messageCircle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol><symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z M3.3 7l8.7 5 8.7-5 M12 22V12"/></symbol><symbol id="i-fork" viewBox="0 0 24 24"><path d="M9 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M15 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9 M12 12v3"/></symbol><symbol id="i-merge" viewBox="0 0 24 24"><path d="M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M6 21V9a9 9 0 0 0 9 9"/></symbol><symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12 M15 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M18 9a9 9 0 0 1-9 9"/></symbol><symbol id="i-pr" viewBox="0 0 24 24"><path d="M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M13 6h3a2 2 0 0 1 2 2v7 M6 9v12"/></symbol><symbol id="i-syncPr" viewBox="0 0 24 24"><path d="M8 3L4 7l4 4 M4 7h16 M16 21l4-4-4-4 M20 17H4"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8 M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M2 14h2 M20 14h2 M15 13v2 M9 13v2"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol></svg>
+<div class="page">
+<div class="ctl" id="ctl"></div>
+<div class="win" id="win">
+ <aside class="side" id="side"></aside>
+ <section><div class="hdr" id="hdr"></div><div class="main" id="main"></div></section>
+</div>
+</div>
+<script>
+const I=n=>`<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const A=t=>`<span class="al" role="link" tabindex="0" aria-label="Not read: ${t}. Opens Evidence" data-tip="Not read: ${t}">${I('alert')}</span>`;
+const T=(n,t='')=>`<span class="tile" data-t="${t}" aria-hidden="true">${I(n)}</span>`;
+const S={state:'clean',stage:'open',lens:'fork',pal:'neutral',theme:'',width:'full',open:null};
+const K=(t,x)=>`<span class="ck" role="note" tabindex="0" aria-label="Last ${t}. ${x}" data-tip="${x}">${I('clock')}${t}</span>`;
+const due=(t,x='',w='')=>`<span class="due ${x}" title="${w}">${I('clock')}${t}</span>`;
+const P14=K('14d','The last 14 days'),P24=K('24h','The last 24 hours');
+/* a row: icon, tone, where, what, grey detail, status pairs, link, when; o: tip, open, al */
+const R=(ic,tone,where,what,d,st,link,when,o={})=>({ic,tone,where,what,d,st,link,when,...o});
+const STG=[['open','pr','Open upstream'],['queued','upstream','Queued'],['synced','merge','Synced']];
+/* opened parts */
+const g=(label,n,items,x='')=>({label,n,items,x});
+const FK={DR:'legal, entitlements, partition, schema, file, storage, indexer, search, workflow'};
+
+const ALL=['partition','entitlements','legal','schema','file','storage','indexer','search','workflow','indexer-queue','unit','crs-catalog','crs-conversion'];
+const list=(fs,k,d)=>({open:[g('',0,fs.split(', ').map(f=>[k,f,'',d||'']))]});
+/* Sample data is illustrative. */
+const M={
+ schema:[['!897','test: raise Sonar new-code coverage above quality gate','near merge','5d ago'],['!895','schema - delete api for development schemas','in review','1d ago','to upgrade'],['!889','build(deps): bump pyasn1 to 0.6.5 in schema-cleaner','in review','24d ago','to rule']],
+ entitlements:[['!979','test: raise Sonar new-code coverage above quality gate','near merge','5d ago']],
+ file:[['!773','Merge forward \'fix/obm-0.32.0-update\' (!772) from release/0.30','near merge','4d ago']],
+ 'crs-conversion':[['!574','fix: drop the Md_Incl_Azim case alias from the v4 inputKind enum','near merge','4d ago'],['!568','docs: document record ID support for point conversion and drop duplicate v4 tag','in review','23d ago']],
+ indexer:[['!1043','Update vulnerable Indexer dependencies and prepare shared Renovate','in review','1d ago','to rule'],['!1036','indexer - drop ES index on SchemaDeleted when a schema is removed','in review','1d ago','to upgrade'],['!1041','Route acceptance index checks through a hidden indexer probe','in review','1d ago']],
+ workflow:[['!683','fix(azure): upgrade core-lib-azure to 3.0.1','in review','3d ago']],
+ 'crs-catalog':[['!500','build(deps): bump requests to 2.33.0 in acceptance tests','in review','9d ago']],
+ storage:[['!1249','Use SHA-256 for the entitlements group cache key','in review','16d ago'],['!1245','Check access before downloading record payloads and fix read-path bugs','in review','25d ago']],
+ legal:[['!796','Use SHA-256 for the entitlements group cache key','in review','22d ago']],
+ search:[['!910','Use SHA-256 for the entitlements group cache key and check roles on core-plus cache hits','in review','22d ago'],['!898','[GONRG-15327] Remove Google Cloud provider and related configurations','in conflict','24d ago']]};
+const N={schema:9,entitlements:8,file:3,'crs-conversion':7,indexer:9,workflow:6,'crs-catalog':4,storage:14,legal:9,search:13};
+const mrs=f=>[g('',0,M[f].map(m=>['MR '+m[0],m[1],m[3],(m[2]==='not read'?'merge status not read':m[2])+(m[4]?' · '+m[4]:'')]))];
+const REST={schema:[4,2],entitlements:[3,4],file:[2,0],'crs-conversion':[3,2],indexer:[2,4],workflow:[2,3],'crs-catalog':[3,0],storage:[7,5],legal:[5,3],search:[6,5]};
+const openFork=(f,o={})=>{const L=M[f],has=w=>L.filter(m=>m[2]===w).length,un=L.some(m=>m[2]==='not read'),gap=f+'’s merge status',st=[];
+ for(const w of['near merge','in review','in conflict'])if(has(w))st.push([has(w)+(un?'+':''),w]);
+ if(un){if(!st.length)st.push([L.length,'open']);st[0]=[...st[0],'',gap];if(st.length>1)st.length=1}
+ const e=['to rule','to upgrade','to adapt'].find(w=>L.some(m=>m[4]===w));
+ if(e)st[1]=[L.filter(m=>m[4]===e).length,e];
+ const rest=REST[f].map((n,i)=>n?n+[' drafts',' quiet'][i]:'').filter(Boolean).join(' · ');
+ return R('pr','',f,L[0][1],'',st.slice(0,2),'MR '+L[0][0]+' ↗p',L[0][3],{open:mrs(f),rest,...o})};
+/* one merge request in By change */
+const one=(f,n,tone='')=>{const m=M[f].find(x=>x[0]===n),st=[m[2]==='not read'?[1,'open','',f+'’s merge status']:[1,m[2]]];if(m[4])st.push([1,m[4]]);return R('pr','',f,m[1],'',st,'MR '+n+' ↗p',m[3],{open:[g('',0,[['MR '+n,m[1],m[3],m[2]==='not read'?'merge status not read':m[2]+(m[4]?' · '+m[4]:'')]])]})};
+const BACKLOG=(d,q,df,qf,od,oq)=>['wait','Backlog','',[R('pr','',df+' forks','Drafts','',[[d,'open']],'',od),R('pr','',qf+' forks','Quiet merge requests','no update in 30d',[[q,'open']],'',oq)]];
+const openClean=()=>({fork:[['wait','Near merge','',['file','crs-conversion','schema','entitlements'].map(f=>openFork(f))],['wait','In review','',['indexer','workflow','crs-catalog','storage','legal','search'].map(f=>openFork(f))],BACKLOG(41,32,12,9,'12d ago','32d ago')],
+ change:[['wait','Near merge','',[one('file','!773'),one('crs-conversion','!574'),
+  R('pr','','2 forks','test: raise Sonar new-code coverage above quality gate','schema, entitlements',[[2,'near merge']],'','5d ago',{open:[g('',0,[['MR !897','schema','5d ago','near merge'],['MR !979','entitlements','5d ago','near merge']])]})]],
+ ['wait','In review','',[
+  R('pr','','2 forks','os-core-common 10.1.0','schema, indexer',[[2,'in review'],[2,'to upgrade']],'','1d ago',{open:[g('',0,[['MR !895','schema','1d ago','schema - delete api for development schemas'],['MR !1036','indexer','1d ago','indexer - drop ES index on SchemaDeleted when a schema is removed']])]}),
+  R('pr','','2 forks','renovate.json','indexer, schema · no filter rule',[[2,'in review'],[2,'to rule']],'','1d ago',{open:[g('',0,[['MR !1043','indexer','1d ago','Update vulnerable Indexer dependencies and prepare shared Renovate'],['MR !889','schema','24d ago','build(deps): bump pyasn1 to 0.6.5 in schema-cleaner']])]}),
+  one('indexer','!1041'),one('workflow','!683'),one('crs-catalog','!500'),
+  R('pr','','2 forks','Use SHA-256 for the entitlements group cache key','storage, legal',[[2,'in review']],'','16d ago',{open:[g('',0,[['MR !1249','storage','16d ago','in review'],['MR !796','legal','22d ago','in review']])]}),
+  one('search','!910'),one('crs-conversion','!568'),one('search','!898'),one('storage','!1245')]],
+ ['wait','Backlog','',[R('pr','','9 forks','[TEST] CImpl modular deploy and cimpl-stack core acceptance (do not merge)',FK.DR,[[9,'draft']],'','12d ago',list(FK.DR,'MR ↗','draft')),R('pr','','3 forks','TEST ONLY: CImpl acceptance with in-cluster tester credentials (do not merge)','unit, crs-catalog, crs-conversion',[[3,'draft']],'','12d ago',list('unit, crs-catalog, crs-conversion','MR ↗','draft')),R('pr','','11 forks','Single drafts','',[[29,'draft']],'','5d ago'),R('pr','','9 forks','Quiet merge requests','no update in 30d',[[32,'open']],'','32d ago')]]]});
+const OPEN_CLEAN=openClean();
+const runs13=()=>R('upstream','','13 forks','Upstream sync','',[[13,'unchanged']],'','6h ago',{open:[g('',0,ALL.map((f,i)=>['Run ↗',f,i?'21h ago':'6h ago','unchanged']))]});
+const Q_CLEAN={fork:[['moving','Automation','',[R('upstream','','13 forks','Upstream sync','',[[0,'behind']],'','in 4h',{tipw:'Sat 18:00'})]],['history','Activity',P24,[runs13()]]]};Q_CLEAN.change=Q_CLEAN.fork;
+const CH='feat(chart): add chart-owned HTTPRoute, remove VirtualService';
+/* fork, commits, sync PR, when, the non-merge commits of its range */
+const SY=[['workflow',2,91,'1d ago',['test(workflow): use random UUID for test password']],['indexer',6,85,'1d ago',['fix(indexer): copy the constant_keyword mapping instead of mutating the shared one','Fix Indexer SonarCloud Blocker and High findings',CH]],['search',2,95,'1d ago',[CH]],['indexer-queue',2,82,'1d ago',[CH]],['schema',4,112,'1d ago',['feat(core-plus): package shared schemas as a versioned bundle and port the bootstrap',CH]],['storage',4,97,'3d ago',['Resolve remaining metadata publication Sonar S2259',CH]],['crs-conversion',4,55,'3d ago',['fix: compute bin grid span in double to avoid int overflow',CH]],['crs-catalog',2,66,'3d ago',[CH]],['unit',2,75,'3d ago',[CH]],['file',2,115,'8d ago',['Fix null dataset metadata responses']],['legal',2,88,'11d ago',['[Venus] Fix Legal Blocker and High SonarCloud findings']],['partition',2,244,'11d ago',['Resolve Blocker/High SonarCloud findings (S2259, S4502)']],['entitlements',2,150,'11d ago',['Fix optional includeType REST parameter']]];
+const range=(n,it)=>[g('Commits between sync targets',n,it.map(t=>['Commit',t,''])),...(n>it.length?[g('Merge commits',n-it.length,[])]:[])];
+const syRow=([f,n,a,w,it],o={})=>R('branch','',f,n+' commits',it[0],[[1,'synced']],'PR #'+a+' ↗p',w,{open:range(n,it),...o});
+const HT=['indexer','search','indexer-queue','schema','storage','crs-conversion','crs-catalog','unit'];
+const Y_CLEAN={fork:[['history','Activity',P14,SY.map(x=>syRow(x))]],change:[['history','Activity',P14,[R('branch','','8 forks',CH,HT.join(', '),[[8,'synced']],'','1d ago',{open:[g('',0,HT.map(f=>{const x=SY.find(y=>y[0]===f);return['PR #'+x[2],f,x[3],'']}))]}),R('branch','','9 forks','Single changes','',[[10,'synced']],'','1d ago')]]]};
+const OK=['tick','ok','No action needed'];
+const clean={date:'Saturday 28 Nov',read:'Read 14:11 · 13 forks',stage:'open',
+ cells:{open:{v:'90',m:'· 4 near merge',s:'12 forks',vh:' open'},queued:{v:'0 behind',s:'sync in 4h',t:'ok'},synced:{v:'13 synced',s:'last 14d',t:'ok'}},
+ open:OPEN_CLEAN,queued:{calm:OK,...Q_CLEAN},synced:{calm:OK,...Y_CLEAN}};
+
+const ccommits=(a,b,c,m,o={})=>[...(a.length?[g('Needs action',a.length,a,'a')]:[]),g('Arrives',o.b||b.length,b),...(c.length?[g('Dropped',c.length,c)]:[]),g('Merge commits',m,[])];
+const tip=(a,b,c,m,o)=>[a&&a+' need action',b&&b+' arrive',c&&c+' dropped',m&&m+' merges','oldest '+o].filter(Boolean).join(' · ');
+const J25='M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)',J17='Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities',RM='chore: remove Azure provider and Azure CI/CD',NB='Update NOTICE for Spring Boot 4 dependencies';
+const snp=v=>`Update version of release branch to common: ${v}-SNAPSHOT`;
+const QB=[
+ R('upstream','bad','crs-conversion','13 commits','no filter rule for schemathesis-tests',[[1,'halted'],[1,'to review']],'Issue #44 ↗p',due('in 22h','','Tue 18:00 · open 6d'),{tip:tip(3,4,0,6,'60d'),pr:'PR #41',open:ccommits([['To rule','Schemathesis issues fix','6d ago'],['To upgrade',J17,'21d ago'],['To upgrade',J25,'6d ago']],[['Commit',snp('0.30.4'),'60d ago'],['Commit',NB,'21d ago'],['Commit',RM,'7d ago'],['Commit','Assert the expected Apache SIS version in CRS Converter acceptance tests','5d ago']],[],6)}),
+ R('upstream','bad','search','10 commits','9 in PR #77 · os-core-common',[[1,'failed'],[1,'to upgrade']],'Sync Upstream run ↗p','58m ago',{n:1,pr:'PR #77',tip:tip(2,3,0,5,'12d'),open:ccommits([['To upgrade',J25,'6d ago'],['To upgrade','Fix Search core SonarCloud security and reliability findings','7h ago']],[['Commit',snp('0.30.3'),'12d ago'],['Commit','Complete os-core-test library adoption','5d ago'],['Commit','Acceptance tests fix','4d ago']],[],5)}),
+ R('upstream','bad','indexer','Upstream sync','merge conflict in pom.xml',[[1,'failed']],'Issue #72 ↗p','33m ago',{open:[]})];
+const QT=[
+ R('syncPr','warn','unit','9 commits','os-core-common',[[1,'to upgrade']],'PR #50 ↗p','10d ago',{tip:tip(2,3,0,4,'59d'),open:ccommits([['To upgrade',J17,'21d ago'],['To upgrade',J25,'10d ago']],[['Commit',snp('0.30.4'),'59d ago'],['Commit',NB,'21d ago'],['Commit',RM,'7d ago']],[],4)}),
+ R('syncPr','warn','workflow','18 commits','os-core-common',[[1,'to upgrade']],'PR #60 ↗p','7d ago',{tip:tip(3,7,2,6,'54d'),open:ccommits([['To upgrade',J17,'21d ago'],['To upgrade',J25,'15d ago'],['To upgrade','Use released os-core-common 10.0.0','12d ago']],[['Commit',snp('0.30.5'),'54d ago'],['Commit',NB,'21d ago'],['Commit','Upgrade jsoup to 1.23.2 and commons-io to 2.22.0','20d ago'],['Commit','Update NOTICE','14d ago'],['Commit','Bump Spring Boot 4.0.9, Tomcat 11.0.27, Jackson 2.21.8/3.1.8 for new CVEs','13d ago'],['Commit',RM,'7d ago'],['Commit','chore: regenerate NOTICE after master merge','6d ago']],[['Commit','Use alpine/curl base for core-plus bootstrap image','19d ago'],['Commit','Use released APD 1.0.1 plugin','11d ago']],6)}),
+ R('syncPr','warn','crs-catalog','9 commits','os-core-common',[[1,'to upgrade']],'PR #54 ↗p','7d ago',{tip:tip(1,4,0,4,'12d'),open:ccommits([['To upgrade',J25,'6d ago']],[['Commit',snp('0.30.6'),'12d ago'],['Commit',RM,'7d ago'],['Commit','fix: store community v3 OpenAPI as YAML','5d ago'],['Commit','Update NOTICE','5d ago']],[],4)})];
+const mem=a=>[g('',0,a)];
+const QUP=[['PR #60','workflow','12d ago','to upgrade'],['PR #50','unit','10d ago','to upgrade'],['PR #77','search','6d ago','to upgrade'],['PR #54','crs-catalog','6d ago','to upgrade'],['PR #41','crs-conversion','6d ago','to upgrade']];
+const yb=(f,n,d,w,pr,when,it)=>R('merge','warn',f,n+' commits',d,[[1,w]],'PR #'+pr+' ↗p',when,{open:range(n,it)});
+const BS=(f,n,pr,when,it)=>R('branch','',f,n+' commits',it[0],[[1,'synced']],'PR #'+pr+' ↗p',when,{open:range(n,it)});
+const JS='Upgrade jsoup to 1.23.2 and commons-io to 2.22.0',JB='Bump jackson-bom to 2.21.8';
+const busyOpen=(f,n,title,st,mr,when,more)=>R('pr','',f,title,'',st,'MR '+mr+' ↗p',when,{open:[g('',0,more)]});
+const busy={date:'Monday 16 Nov',read:'Read 19:06 · 13 forks',stage:'queued',side:3,
+ cells:{open:{v:'87',m:'· 5 near merge',s:'12 forks',vh:' open'},queued:{v:'3 stopped',s:'59 commits · 5 forks',t:'bad'},synced:{v:'6 failing',s:'2 to approve',t:'warn'}},
+ open:{fork:[['wait','Near merge','',[
+   busyOpen('storage',3,'Fix Storage Blocker and High Sonar findings',[[2,'near merge'],[1,'to upgrade']],'!1252','2h ago',[['MR !1252','Fix Storage Blocker and High Sonar findings','2h ago','near merge · to upgrade'],['MR !1249','Use SHA-256 for the entitlements group cache key','4d ago','near merge'],['MR !1245','Check access before downloading record payloads and fix read-path bugs','13d ago','in review']]),
+   busyOpen('indexer',3,'Fix Indexer SonarCloud Blocker and High findings',[[1,'near merge'],[1,'to upgrade']],'!1034','3h ago',[['MR !1034','Fix Indexer SonarCloud Blocker and High findings','3h ago','near merge · to upgrade'],['MR !1036','delete api for development schemas','1h ago','in review · to adapt'],['MR !1035','Require service.search.admin authorization on internal task-handler worker endpoints','3d ago','in review']]),
+   busyOpen('file',1,'Fix null dataset metadata responses',[[1,'near merge'],[1,'to upgrade']],'!767','5h ago',[['MR !767','Fix null dataset metadata responses','5h ago','near merge · to upgrade']]),
+   busyOpen('legal',1,'Use SHA-256 for the entitlements group cache key',[[1,'near merge']],'!796','4d ago',[['MR !796','Use SHA-256 for the entitlements group cache key','4d ago','near merge']])]],
+  ['wait','In review','',[
+   busyOpen('schema',2,'delete api for development schemas',[[2,'in review'],[1,'to adapt']],'!895','1h ago',[['MR !895','delete api for development schemas','1h ago','in review · to adapt'],['MR !893','feat(core-plus): package shared schemas as a versioned bundle and port the bootstrap','6h ago','in review']]),
+   busyOpen('search',1,'Use SHA-256 for the entitlements group cache key and check roles on core-plus cache hits',[[1,'in review']],'!910','10d ago',[['MR !910','Use SHA-256 for the entitlements group cache key and check roles on core-plus cache hits','10d ago','in review']]),
+   busyOpen('crs-conversion',1,'Upgrade Apache SIS to 1.7',[[1,'in conflict']],'!556','19d ago',[['MR !556','Upgrade Apache SIS to 1.7','19d ago','in conflict']])]],
+  BACKLOG(19,56,12,10,'9h ago','30d ago')],
+  change:[['wait','Near merge','',[
+   R('pr','','3 forks','os-core-common 10.0.1','storage, indexer, file',[[3,'near merge'],[3,'to upgrade']],'','2h ago',{open:mem([['MR !1252','storage','2h ago','near merge · Fix Storage Blocker and High Sonar findings'],['MR !1034','indexer','3h ago','near merge · Fix Indexer SonarCloud Blocker and High findings'],['MR !767','file','5h ago','near merge · Fix null dataset metadata responses']])}),
+   R('pr','','2 forks','Use SHA-256 for the entitlements group cache key','storage, legal',[[2,'near merge']],'','4d ago',{open:mem([['MR !1249','storage','4d ago','near merge'],['MR !796','legal','4d ago','near merge']])})]],
+  ['wait','In review','',[
+   R('pr','','2 forks','delete api for development schemas','schema, indexer',[[2,'in review'],[2,'to adapt']],'','1h ago',{open:mem([['MR !895','schema','1h ago','in review'],['MR !1036','indexer','1h ago','in review']])}),
+   R('pr','','schema','feat(core-plus): package shared schemas as a versioned bundle and port the bootstrap','',[[1,'in review']],'MR !893 ↗p','6h ago',{open:[g('',0,[['MR !893','feat(core-plus): package shared schemas as a versioned bundle and port the bootstrap','6h ago','in review']])]}),
+   R('pr','','indexer','Require service.search.admin authorization on internal task-handler worker endpoints','',[[1,'in review']],'MR !1035 ↗p','3d ago',{open:[g('',0,[['MR !1035','Require service.search.admin authorization on internal task-handler worker endpoints','3d ago','in review']])]}),
+   R('pr','','search','Use SHA-256 for the entitlements group cache key and check roles on core-plus cache hits','',[[1,'in review']],'MR !910 ↗p','10d ago',{open:[g('',0,[['MR !910','Use SHA-256 for the entitlements group cache key and check roles on core-plus cache hits','10d ago','in review']])]}),
+   R('pr','','storage','Check access before downloading record payloads and fix read-path bugs','',[[1,'in review']],'MR !1245 ↗p','13d ago',{open:[g('',0,[['MR !1245','Check access before downloading record payloads and fix read-path bugs','13d ago','in review']])]}),
+   R('pr','','crs-conversion','Upgrade Apache SIS to 1.7','',[[1,'in conflict']],'MR !556 ↗p','19d ago',{open:[g('',0,[['MR !556','Upgrade Apache SIS to 1.7','19d ago','in conflict']])]})]],
+  BACKLOG(19,56,12,10,'9h ago','30d ago')]},
+ queued:{chips:[['bad','3 blocked'],['warn','5 to do']],fork:[['blocked','Blocked','',QB],['waiting','To do','',QT],['moving','Automation','',[R('upstream','','7 forks','Upstream sync','',[[0,'behind']],'','in 22h',{tipw:'Tue 18:00'})]],['history','Activity',P24,[R('upstream','','13 forks','Upstream sync','',[[3,'failed','bad'],[10,'unchanged']],'','33m ago',{open:[g('',0,[...['indexer','search','crs-conversion'].map((f,i)=>['Run ↗',f,['33m ago','58m ago','58m ago'][i],'failed']),...ALL.filter(f=>!['indexer','search','crs-conversion'].includes(f)).map(f=>['Run ↗',f,'1h ago','unchanged'])])]})]]],
+  change:[['waiting','To do','',[
+   R('upstream','warn','5 forks','os-core-common 10.0.0',QUP.map(x=>x[1]).join(', '),[[5,'to upgrade']],'','6d ago',{open:mem(QUP)}),
+   R('upstream','warn','3 forks','os-core-common 8.5.0','workflow, unit, crs-conversion',[[3,'to upgrade']],'','21d ago',{open:mem([['PR #60','workflow','21d ago'],['PR #50','unit','21d ago'],['PR #41','crs-conversion','21d ago']])})]],
+  ['moving','Automation','',[
+   R('upstream','','2 forks','Update NOTICE','workflow, crs-catalog',[[2,'arriving']],'','5d ago',list('workflow, crs-catalog','PR ↗')),
+   R('upstream','','4 forks',RM,'workflow, unit, crs-catalog, crs-conversion',[[4,'arriving']],'','7d ago',list('workflow, unit, crs-catalog, crs-conversion','PR ↗')),
+   R('upstream','','3 forks',NB,'workflow, unit, crs-conversion',[[3,'arriving']],'','21d ago',list('workflow, unit, crs-conversion','PR ↗')),
+   R('upstream','','2 forks',snp('0.30.4'),'unit, crs-conversion',[[2,'arriving']],'','59d ago',list('unit, crs-conversion','PR ↗')),
+   R('upstream','','4 forks','Single changes','',[[15,'queued']],'','7h ago')]]]},
+ synced:{chips:[['warn','8 to do']],fork:[['waiting','To do','',[
+   yb('indexer-queue',2,'deploy lane','failing',67,'9d ago',[JB]),yb('legal',6,'deploy lane','failing',90,'58m ago',[J25,NB,'Fix legal tag expiry job']),yb('storage',5,'Validation Summary','failing',83,'54m ago',[J25,NB,'Fix record version paging']),yb('entitlements',4,'deploy lane','failing',152,'42m ago',[J25,NB]),yb('schema',4,'deploy lane','failing',104,'38m ago',[JS,'Update NOTICE']),yb('indexer',6,'deploy lane','failing',73,'33m ago',[J25,NB,'Fix indexer null attribute mapping']),yb('search',4,'','to approve',76,'6d ago',[JS,'Fix cursor paging after a refresh']),yb('partition',5,'','to approve',248,'46m ago',[J25,NB,'Fix partition cache eviction'])]],
+  ['history','Activity',P14,[BS('file',3,107,'4h ago',[JB,'Fix signed URL expiry']),BS('crs-catalog',3,40,'11d ago',['Fix catalog search by authority','Update acceptance test data']),BS('unit',2,39,'12d ago',['Fix unit catalog load order']),R('branch','','2 forks','Upstream sync','workflow, crs-conversion',[[0,'synced']],'','')]]],
+  change:[['history','Activity',P14,[
+   R('branch','','5 forks',J25,'indexer, entitlements, storage, legal, partition',[[5,'synced']],'','33m ago',{open:mem([['PR #58','indexer','33m ago'],['PR #150','entitlements','42m ago'],['PR #244','partition','46m ago'],['PR #76','storage','54m ago'],['PR #88','legal','58m ago']])}),
+   R('branch','','5 forks',NB,'indexer, entitlements, storage, legal, partition',[[5,'synced']],'','33m ago',list('indexer, entitlements, partition, storage, legal','PR ↗')),
+   R('branch','','2 forks',JS,'schema, search',[[2,'synced']],'','38m ago',list('schema, search','PR ↗')),
+   R('branch','','2 forks',JB,'file, indexer-queue',[[2,'synced']],'','4h ago',list('file, indexer-queue','PR ↗')),
+   R('branch','','9 forks','Single changes','',[[10,'synced']],'','33m ago')]]]}};
+const ACTT=['history','Activity',P24,[runs13()]];
+const behind={date:'Tuesday 24 Nov',read:'Read 15:10 · 13 forks',stage:'queued',
+ cells:{...clean.cells,queued:{v:'1 to rule',s:'14 commits · 3 forks',t:'warn'}},open:OPEN_CLEAN,synced:clean.synced,
+ queued:{chips:[['warn','1 to do']],fork:[['waiting','To do','',[R('upstream','warn','partition','8 commits','no filter rule for schemathesis-tests',[[1,'to rule']],'',due('in 2h','warn','Tue 18:00 · oldest 20h'),{tip:tip(1,2,0,5,'20h'),open:[g('Same rule missing',2,[['legal','no filter rule for schemathesis-tests',''],['indexer','no filter rule for schemathesis-tests','']]),...ccommits([['To rule','Add schemathesis API contract tests','6h ago']],[['Commit','Fix partition cache eviction on tenant delete','20h ago'],['Commit','Bump jackson-bom to 2.21.8','19h ago']],[],5)]})]],
+  ['moving','Automation','',[R('upstream','','storage','4 commits','Check access before downloading record payloads',[[1,'waiting']],'','in 2h',{tip:tip(0,2,0,2,'6h'),open:ccommits([],[['Commit','Fix ACL hash-collision bypass in record ingestion with skipdupes=true','6h ago'],['Commit','Check access before downloading record payloads','3h ago']],[],2)}),R('upstream','','legal','2 commits','Fix legal-tag revival reactivating user-deleted records',[[1,'waiting']],'','in 2h',{tip:tip(0,1,1,0,'4h'),open:ccommits([],[['Commit','Fix legal-tag revival reactivating user-deleted records','3h ago']],[['Commit','Update AWS provider IAM policy','4h ago']],0)}),R('upstream','','10 forks','Upstream sync','',[[0,'behind']],'','in 2h',{tipw:'Tue 18:00'})]],ACTT],
+  change:[['waiting','To do','',[R('upstream','warn','partition','Add schemathesis API contract tests','no filter rule for schemathesis-tests',[[1,'to rule']],'',due('in 2h','warn','Tue 18:00'))]],['moving','Automation','',[R('upstream','','3 forks','Single changes','',[[6,'queued']],'','in 2h')]]]}};
+const running={...clean,cells:{...clean.cells,queued:{v:'1 running',s:'0 behind',t:'work'}},
+ queued:{calm:OK,fork:[['moving','Automation','',[R('upstream','work','legal','Upstream sync','',[[1,'running']],'Sync Upstream run ↗p','1m ago'),R('upstream','','12 forks','Upstream sync','',[[0,'behind']],'','in 4h',{tipw:'Sat 18:00'})]],ACTT]}};
+running.queued.change=running.queued.fork;
+const reading={...clean,read:'Read 14:11 · reading 5 of 13'};
+for(const k of['queued','synced'])reading[k]={...clean[k],calm:['tick','ok','No action needed','as of 14:11']};
+const keep=JSON.stringify(M);
+M.legal[0][2]='not read';M.indexer[2][2]='not read';
+const OPEN_PART=openClean();Object.assign(M,JSON.parse(keep));
+const SG='storage’s merge requests';
+const partChange=OPEN_PART.change.map(([c,h,x,rs])=>[c,h,x,rs.filter(r=>r.where!=='storage').map(r=>{
+ if(!/forks$/.test(r.where))return r;
+ if(/^Use SHA/.test(r.what))return R('pr','','legal',r.what,'',[[1,'open','','legal’s merge status']],'MR !796 ↗p','22d ago',{open:[g('',0,[['MR !796',r.what,'22d ago','merge status not read']])]});
+ const n={'9 forks':8,'11 forks':10}[r.where]&&/storage|Single|Quiet/.test(r.d+r.what)?{'9 forks':8,'11 forks':10}[r.where]:parseInt(r.where),
+  k=/^\[TEST/.test(r.what)?8:r.what==='Single drafts'?23:r.what==='Quiet merge requests'?27:r.st[0][0];
+ return{...r,where:n+'+ forks',d:r.d.replace(' storage,',''),st:[[k+'+',r.st[0][1],'',SG],...r.st.slice(1).map(p=>[p[0]+'+',p[1]])],open:r.open&&/^\[TEST/.test(r.what)?list(FK.DR.replace(' storage,',''),'MR ↗','draft').open:r.open}})]);
+const partial={...clean,read:'Read 14:11',gap:'6 not read',nr:"Not read: storage's merge requests, legal's merge status, indexer's merge status, unit's upstream queue, search's pull requests, file's sync range",
+ cells:{open:{v:'76+',m:'· 4+ near merge',s:'11+ forks',vh:' open',gap:'storage’s merge requests, legal’s merge status, indexer’s merge status'},queued:{un:1,s:'sync in 4h',gap:'unit’s upstream queue'},synced:{v:'12+ synced',s:'last 14d',gap:'search’s pull requests'}},
+ open:{fork:OPEN_PART.fork.map(([c,h,x,rs])=>[c,h,x,h==='Backlog'?[R('pr','','11+ forks','Drafts','',[['34+','open','',SG]],'','12d ago'),R('pr','','8+ forks','Quiet merge requests','no update in 30d',[['27+','open','',SG]],'','32d ago')]:[...rs.filter(r=>r.where!=='storage'),...(h==='In review'?[R('pr','','storage','Merge requests','',[['?','open','',SG]],'','')]:[])]]),change:partChange},
+ queued:{calm:['alert','warn','No action found','partial read'],fork:[['moving','Automation','',[R('upstream','','unit','Upstream sync','',[['?','behind','','unit’s upstream queue']],'','in 4h'),R('upstream','','12 forks','Upstream sync','',[[0,'behind']],'','in 4h')]],ACTT]},
+ synced:{calm:['alert','warn','No action found','partial read'],fork:[['history','Activity',P14,[...SY.filter(x=>x[0]!=='search').map(x=>x[0]==='file'?R('branch','','file','range not read','',[[1,'synced','','file’s sync range']],'PR #115 ↗p','8d ago'):syRow(x)),R('branch','','search','Upstream sync','',[['?','synced','','search’s pull requests']],'','')]]],change:Y_CLEAN.change.map(([c,h,x,rs])=>[c,h,x,[{...rs[0],where:'7+ forks',d:rs[0].d.replace(' search,',''),st:[['7+','synced','','search’s pull requests, file’s sync range']],open:[g('',0,rs[0].open[0].items.filter(i=>i[1]!=='search'))]},{...rs[1],where:'8+ forks',st:[['9+','synced','','search’s pull requests, file’s sync range']]}]])}};
+partial.queued.change=partial.queued.fork;
+const first={date:'Saturday 28 Nov',read:'Reading 5 of 13',stage:'open',first:1};
+const W={clean,behind,running,busy,partial,reading,first};
+
+function cell([id,ic,label],c){
+ const tone=c.gap&&c.t==='ok'?'':c.t||'',cls=`cell boxed sub ${/bad|warn/.test(tone)?tone:''}`;
+ const val=c.un?`<span class="v un"><b>?</b><span class="vh"> not read</span></span>`:`<span class="v ${/bad|warn/.test(tone)?tone:''}"><b>${c.v}</b>${c.vh?`<span class="vh">${c.vh}</span>`:''}${c.m?` <span class="m">${c.m}</span>`:''}</span>`;
+ return`<span class="cellwrap"><button class="${cls}" data-stage="${id}" aria-pressed="${S.stage===id}">${T(ic,tone)}<span class="k">${label}</span>${val}<span class="s">${c.s}</span></button>${c.gap?`<span class="gapal"><span class="ghost" aria-hidden="true">${label}</span>${A(c.gap)}</span>`:''}</span>`}
+function flow(w){const tr='<span class="sep"><span class="track"></span></span>';
+ return`<div class="fleet cap"><div class="flow up" role="group" aria-label="How upstream changes reach the forks">${STG.map((s,n)=>`${n?tr:''}<span class="slot">${cell(s,w.cells[s[0]])}</span>`).join('')}</div></div>`}
+const word=(t,w)=>t?`<span class="c-${t}">${w}</span>`:w;
+const pair=([n,w,t,al],i)=>`<span class="n1 ${i?'two':''}"><b ${n==='?'?'class="unkq"':''}>${n}</b><span>${word(t,w)}${al?' '+A(al):''}</span></span>`;
+function more(r,id){
+ const solo=r.open.length===1&&r.open[0].items.length===1&&r.open[0].items[0][1]===r.what;
+ const gs=r.open.map(x=>(x.label?`<h3 class="${x.x}"><i></i>${x.label}${x.n?` <b>${x.n}</b>`:''}</h3>`:'')+x.items.map(([k,t,wh,d])=>`<div class="ln"><span class="k">${/^(MR|PR|Issue) /.test(k)?`<a class="place" href="#">${k.replace(/ ↗$/,'')} ↗</a>`:k==='Commit'?`<a class="place" href="#">Commit ↗</a>`:/ ↗$/.test(k)?`<a class="place" href="#">${k}</a>`:k}</span><span class="t">${solo?`<em style="margin:0">${d}</em>`:t+(d?`<em>${d}</em>`:'')}</span><span class="g">${solo?'':wh||''}</span></div>`).join('')).join('');
+ const rest=r.rest?`<div class="ln"><span class="k mut">Backlog</span><span class="t"><em style="margin:0">${r.rest}</em></span><span class="g"></span></div>`:'';
+ const multi=/^\d/.test(r.where);
+ return`<div class="more">${gs}${rest}${multi?'':`<div class="acts">${r.pr?`<a class="act" href="#">${r.pr} ↗</a>`:''}<button class="act">${I('messageCircle')}Ask about this</button></div>`}</div>`}
+function row(r,id){const l=r.link||'',p=l.endsWith('p')&&l.includes('↗'),one=!/^\d/.test(r.where),can=!!r.open,on=can&&S.open===id;
+ const what=r.tip?`<span class="tipn" role="note" tabindex="0" aria-label="${r.what}: ${r.tip}" data-tip="${r.tip}">${r.what}</span>`:r.what;
+ return`<div class="row ${can?'can':''} ${on?'on':''}" ${can?`data-row="${id}"`:''}>${r.n?'<span class="new" title="New"></span>':''}${T(r.ic,r.tone)}<span class="f ${one?'strong':''}">${r.where.replace(/-/g,'‑')}</span><span class="w">${can?`<button class="chev" ${can?`data-row="${id}"`:''} aria-expanded="${on}" aria-label="${r.where}, ${r.what}">${I('chevR')}</button>`:''}${what}${r.d?`<small>${r.d}</small>`:''}</span><span class="st">${r.st.map(pair).join('')}</span><span class="l">${p?`<a class="pill" href="#">${l.slice(0,-1)}</a>`:''}</span><span class="g" ${r.tipw?`title="${r.tipw}"`:''}>${r.when}</span></div>${on?more(r,id):''}`}
+function body(w){const v=w[S.stage],secs=v[S.lens];let k=0;
+ return`<div class="cap">${v.calm?`<p class="calm">${T(v.calm[0],v.calm[1])}${v.calm[2]}${v.calm[3]?` <span>${v.calm[3]}</span>`:''}</p>`:''}${secs.map(([c,h,x,rs],n)=>`<section class="sec ${c} ${rs.some(r=>r.tone==='work')?'live':''}"><h2><i></i>${h} ${x||''}${n?'':'<span class="cols"><span></span><span></span><span>What</span><span>Status</span><span>Open</span><span>When</span></span>'}</h2><div class="box">${rs.map(r=>row(r,'r'+k++)).join('')}</div></section>`).join('')}</div>`}
+const MK={ok:t=>`<span class="ok" role="img" aria-label="${t}" title="${t}">${I('check')}</span>`,nr:t=>`<span class="ok w" role="img" aria-label="${t}" title="${t}">${I('alert')}</span>`};
+function draw(){const w=W[S.state],r=document.documentElement;r.dataset.palette=S.pal;if(S.theme)r.dataset.theme=S.theme;
+ win.className='win'+(S.width!=='full'?' narrow w'+S.width:'');
+ const G=[['State',[['clean','Clean'],['behind','Behind'],['running','Running'],['busy','Busy'],['partial','Partly read'],['reading','Reading'],['first','First read']],'state'],['Palette',[['neutral','Neutral'],['shore','Shore']],'pal'],['Theme',[['light','Light'],['dark','Dark']],'theme'],['Centre',[['full','Full'],['840','840 px'],['520','520 px']],'width']];
+ ctl.innerHTML=G.map(([l,o,k])=>`<div>${l} ${o.map(([v,t])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${S[k]===v}">${t}</button>`).join('')}</div>`).join('');
+ const b=S.state==='busy',P=S.state==='partial',bh=S.state==='behind',f=w.first;
+ side.innerHTML=`<div class="top">${I('panelLeft')}</div><div class="find"><span>${I('search')}Find or ask<kbd>⌘K</kbd></span><span>${I('squarePen')}</span></div><a class="sb">${I('sun')}Today${f?'':b?'<span class="n" role="img" aria-label="3 blocked, 22 to do" title="3 blocked, 22 to do">25</span>':bh?'<span class="n w">1</span>':P?MK.nr('No action found, 3 not read'):MK.ok('No action needed')}</a><a class="sb">${I('server')}Environment${f?'':MK.ok('Ready')}</a><a class="sb">${I('layers')}Template${f?'':b?'<span class="n w">7</span>':MK.ok('13 forks on 1a4730d')}</a><div class="grp">Pinned ${I('chevD')}</div><a class="sb cur">${I('upstream')}Upstream${b?'<span class="n" role="img" aria-label="3 stopped" title="3 stopped">3</span>':''}</a><a class="sb">${I('tag')}Releases</a><a class="sb">${I('shield')}Security</a><div class="foot">${I('gear')}${I('refresh')}</div>`;
+ hdr.innerHTML=`<b>Upstream</b><span class="d">${w.date}</span><span class="r">${w.gap?`<button class="gap" data-tip="${w.nr}">${I('alert')}${w.gap}</button>`:''}${w.read}<button class="again" aria-label="Read again" ${/eading/.test(w.read)?'disabled':''}>${I('refresh')}</button><button class="again pin" aria-label="Unpin Upstream" title="Unpin">${I('pin')}</button></span>`;
+ if(f){main.innerHTML='<div class="cap"><p class="calm">Reading the fleet.</p></div>';return}
+ const ch=(w[S.stage].chips||[]).map(([t,x])=>`<span class="cnt ${t}">${x}</span>`).join('');
+ main.innerHTML=flow(w)+`<div class="tabrow cap" role="tablist" aria-label="${STG.find(s=>s[0]===S.stage)[2]}"><button class="tab" role="tab" data-k="lens" data-v="fork" aria-selected="${S.lens==='fork'}">By fork${ch}</button><button class="tab" role="tab" data-k="lens" data-v="change" aria-selected="${S.lens==='change'}">By change</button></div>`+body(w)}
+const [win,ctl,side,hdr,main]=['win','ctl','side','hdr','main'].map(x=>document.getElementById(x));
+function set(k,v){S[k]=v;S.open=null;if(k==='state'){S.stage=W[v].stage;S.lens='fork'}if(k==='stage')S.lens='fork'}
+function hash(){for(const p of location.hash.slice(1).split('-')){const m={clean:'state',behind:'state',running:'state',busy:'state',partial:'state',reading:'state',first:'state',open:'stage',queued:'stage',synced:'stage',fork:'lens',change:'lens',shore:'pal',dark:'theme',light:'theme',520:'width',840:'width'}[p];if(m)set(m,p);else if(/^r\d+$/.test(p))S.open=p}}
+hash();
+document.addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b){set(b.dataset.k,b.dataset.v);return draw()}
+ if(e.target.closest('.al,.tipn')&&!e.target.closest('.row')){return}
+ const s=e.target.closest('[data-stage]');if(s){set('stage',s.dataset.stage);return draw()}
+ if(e.target.closest('a,.al')){e.preventDefault();return}
+ const r=e.target.closest('[data-row]');if(r){S.open=S.open===r.dataset.row?null:r.dataset.row;draw()}});
+draw();
+</script>
+</body>
+</html>
