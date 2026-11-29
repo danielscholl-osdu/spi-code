@@ -17,6 +17,7 @@ import type { SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertMorningEvidence,
   DRAWN_MEMBERS,
+  EXPECTED_TODAY_COUNTS,
   lineMembersText,
   MORNING_SURFACES,
   type Morning,
@@ -376,7 +377,8 @@ export async function captureMornings(
             tab: tab ?? "",
             pressed: pressed ?? "",
             todayCount: todayCount ?? "",
-            expectedTodayCount: todayCounts(snapshot.briefing).total,
+            coreTodayCount: todayCounts(snapshot.briefing).total,
+            expectedTodayCount: EXPECTED_TODAY_COUNTS[surface.morning],
             viewportHeight: page.height,
             scrollHeight: page.scrollHeight,
             clientHeight: page.clientHeight,

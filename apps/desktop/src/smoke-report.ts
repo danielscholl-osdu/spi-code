@@ -7,6 +7,7 @@ import { assertSmokeGeometry, type SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertDrawnMembers,
   assertMorningEvidence,
+  EXPECTED_TODAY_COUNTS,
   MORNING_SURFACES,
   type MorningEvidence,
 } from "./smoke-mornings.js";
@@ -481,13 +482,12 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
 }
 
 /**
- * Qualifiers 2 to 6: Today's calm sentence, the sidebar's Today count, the member rows Blocked and
+ * Qualifiers 2 to 7: Today's calm sentence, the sidebar's Today count, the member rows Blocked and
  * Waiting on you draw, the members of the fixture's lines, and "acknowledged <cursor> · seen
- * <cursor> · since <n>" from the acknowledgement and the snapshot.
+ * <cursor> · since <n>" from the acknowledgement and the snapshot, then core's count.
  */
 function assertAcknowledgedToday(qualifiers: readonly string[]): void {
-  const [, , verdict = "", pip = "", drawn = "", members = "", seen = "", expected = ""] =
-    qualifiers;
+  const [, , verdict = "", pip = "", drawn = "", members = "", seen = "", core = ""] = qualifiers;
   assert(
     /^acknowledged (\d+) · seen \1 · since 0$/.test(seen),
     `Today is not after an acknowledgement with nothing new: ${seen}`,
@@ -495,8 +495,10 @@ function assertAcknowledgedToday(qualifiers: readonly string[]): void {
   assert.equal(verdict, "", `Today says nothing is yours above its rows: ${verdict}`);
   assert(/^\d*$/.test(pip), `Missing Today count: ${pip}`);
   assertDrawnMembers(drawn, members, "today-acknowledged");
-  assert(/^\d+$/.test(expected), `Missing expected Today count: ${expected}`);
-  assert.equal(pip, expected, `Sidebar Today count ${pip} differs from core Status ${expected}`);
+  assert(/^\d+$/.test(core), `Missing core Today count: ${core}`);
+  const expected = String(EXPECTED_TODAY_COUNTS.acknowledged);
+  assert.equal(pip, expected, `Sidebar Today count ${pip} differs from literal Status ${expected}`);
+  assert.equal(core, expected, `Core Today count ${core} differs from literal Status ${expected}`);
 }
 
 export function assertSmokeViews(value: unknown): asserts value is SmokeShot[] {

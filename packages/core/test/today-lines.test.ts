@@ -173,17 +173,7 @@ describe("Today's situation lines", () => {
         forks: expect.arrayContaining([]),
       });
     }
-    const port = snapshotAt(SWEEP).briefing.lines?.find(
-      ({ id }) => id === "waiting:port:entitlements",
-    );
-    expect(port).toMatchObject({
-      what: "Provider changes",
-      status: [{ n: 23, word: "to port" }],
-      forks: expect.arrayContaining(["entitlements", "storage"]),
-    });
-    expect(
-      snapshotAt(SWEEP).briefing.lines?.find(({ id }) => id === "waiting:rollout"),
-    ).toMatchObject({
+    expect(lineWith("rollout")).toMatchObject({
       what: "Template sync",
       status: [{ n: 7, word: "to dispatch" }],
       forks: expect.arrayContaining(["indexer", "crs-conversion"]),
@@ -215,6 +205,15 @@ describe("Today's situation lines", () => {
       what: "Label configuration changed in the template",
       status: [{ n: 1, word: "to do" }],
     });
+  });
+
+  test("the recorded 16 Nov snapshot keeps its old provider row on the count fallback", () => {
+    const snapshot = snapshotAt(SWEEP);
+    const port = snapshot.briefing.lines?.find(({ id }) => id === "waiting:port:entitlements");
+    expect(port).not.toHaveProperty("what");
+    expect(port).not.toHaveProperty("status");
+    expect(port).not.toHaveProperty("forks");
+    expect(todayCounts(snapshot.briefing).total).toBe(25);
   });
 
   test.each([
@@ -1137,6 +1136,19 @@ describe("Today's situation lines", () => {
     if (!stop) throw new Error("The unverified snapshot has a stopped rollout");
     const entry = blocked.find(({ line }) => line.id === "blocked:rollout");
     expect(entry?.line.members).toHaveLength(1);
+    expect(entry?.line.forks).toEqual([
+      "entitlements",
+      "schema",
+      "file",
+      "storage",
+      "indexer",
+      "search",
+      "workflow",
+      "indexer-queue",
+      "unit",
+      "crs-catalog",
+      "crs-conversion",
+    ]);
     expect(entry?.member).toMatchObject({
       id: "rollout",
       fork: "fleet",

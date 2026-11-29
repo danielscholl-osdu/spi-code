@@ -38,6 +38,7 @@ import { captureForks } from "./smoke-forks.js";
 import { assertSmokeGeometry, type SmokeGeometry } from "./smoke-geometry.js";
 import {
   DRAWN_MEMBERS,
+  EXPECTED_TODAY_COUNTS,
   lineMembersText,
   MORNING_SURFACES,
   type Morning,
@@ -1485,7 +1486,13 @@ export async function captureSmokeViews(
                         : "main :is(.place-qualifier, .today-read-gap)",
             )}))
           ]`);
-          if (seen !== undefined)
+          if (seen !== undefined) {
+            const coreTodayCount = todayCounts(acknowledged.briefing).total;
+            assert.equal(
+              coreTodayCount,
+              EXPECTED_TODAY_COUNTS.acknowledged,
+              "Today core Status differs from the acknowledged fixture's literal count",
+            );
             qualifiers.push(
               ...(await window.webContents.executeJavaScript(`[
                 document.querySelector(".today .today-table-calm")?.textContent.trim() ?? "",
@@ -1494,8 +1501,9 @@ export async function captureSmokeViews(
               membersText(await window.webContents.executeJavaScript(DRAWN_MEMBERS)),
               lineMembersText(acknowledged.briefing.lines),
               seen,
-              String(todayCounts(acknowledged.briefing).total),
+              String(coreTodayCount),
             );
+          }
           if (surface.id === "environment") await rendered(window, ENVIRONMENT_HEAD);
           const file = `${surface.id}-${viewportWidth}-${appearance}.png`;
           const path = join(output, file);

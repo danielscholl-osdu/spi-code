@@ -9,6 +9,7 @@ import { readGenerated } from "../../../scripts/watch-generated.mjs";
 import type { SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertMorningEvidence,
+  EXPECTED_TODAY_COUNTS,
   lineMembersText,
   MORNING_FIXTURES,
   MORNING_SURFACES,
@@ -60,11 +61,11 @@ const acknowledgedQualifiers = [
   "swept 08:02 · 1 failed",
   "Upstream radar read failed; items may be missing.",
   "",
-  "7",
+  String(EXPECTED_TODAY_COUNTS.acknowledged),
   "blocked · waiting rollout",
   "blocked · waiting rollout",
   "acknowledged 1 · seen 1 · since 0",
-  "7",
+  String(EXPECTED_TODAY_COUNTS.acknowledged),
 ];
 const scheduledQualifiers: Record<string, string[]> = {
   "settings-sweep-idle": [
@@ -409,7 +410,8 @@ function morningShot(
       tab: "yours",
       pressed: surface.view === "sync" ? "sync" : "",
       todayCount: String(todayCounts({ lines: morningLines(surface.morning) }).total),
-      expectedTodayCount: todayCounts({ lines: morningLines(surface.morning) }).total,
+      coreTodayCount: todayCounts({ lines: morningLines(surface.morning) }).total,
+      expectedTodayCount: EXPECTED_TODAY_COUNTS[surface.morning],
       viewportHeight: 800,
       scrollHeight: 1594,
       clientHeight: 692,
@@ -865,11 +867,12 @@ it("requires Today after acknowledgement at every width and appearance", () => {
 it.each([
   [2, "Nothing is yours to move today.", "says nothing is yours above its rows"],
   [3, "one", "Missing Today count"],
-  [3, "3", "Sidebar Today count 3 differs from core Status 7"],
+  [3, "3", "Sidebar Today count 3 differs from literal Status 27"],
   [4, "blocked conflict:entitlements:121 · waiting", 'Today draws "blocked conflict'],
   [4, "blocked · waiting conflict:entitlements:121 rollout", "Today draws"],
   [5, "blocked · waiting", "Missing line members"],
-  [7, "", "Missing expected Today count"],
+  [7, "", "Missing core Today count"],
+  [7, "26", "Core Today count 26 differs from literal Status 27"],
   [6, "acknowledged 1 · seen 1 · since 1", "not after an acknowledgement"],
   [6, "acknowledged 1 · seen 2 · since 0", "not after an acknowledgement"],
   [6, "", "not after an acknowledgement"],
@@ -1316,6 +1319,11 @@ it("fails a morning without its fixture, design sections, headline, opened row o
       "Missing expected Today count",
     ],
     [
+      "today-calm",
+      (shot) => evidence(shot, { coreTodayCount: undefined }),
+      "Missing core Today count",
+    ],
+    [
       "today-busy-open",
       (shot) => evidence(shot, { opened: undefined }),
       "Missing row opened in place",
@@ -1355,8 +1363,9 @@ it("compares the sidebar with core membership when a morning regroups", () => {
     ...evidence(shot, {
       members,
       lineMembers: members,
-      todayCount: "2",
-      expectedTodayCount: 2,
+      todayCount: String(EXPECTED_TODAY_COUNTS.busy),
+      coreTodayCount: EXPECTED_TODAY_COUNTS.busy,
+      expectedTodayCount: EXPECTED_TODAY_COUNTS.busy,
     }),
   };
   expect(() => assertMorningEvidence(surface, regrouped)).not.toThrow();
@@ -1365,7 +1374,13 @@ it("compares the sidebar with core membership when a morning regroups", () => {
       ...regrouped,
       ...evidence(regrouped, { todayCount: "3" }),
     }),
-  ).toThrow("Sidebar Today count differs from core Status");
+  ).toThrow("Sidebar Today count differs from literal Status");
+  expect(() =>
+    assertMorningEvidence(surface, {
+      ...regrouped,
+      ...evidence(regrouped, { coreTodayCount: 17 }),
+    }),
+  ).toThrow("Core Today count differs from literal Status");
 });
 
 it("names the settled Today design's rulings per morning, width and opened row", () => {

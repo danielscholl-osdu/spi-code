@@ -12,6 +12,13 @@ export const MORNING_FIXTURES: Readonly<Record<Morning, string>> = {
   bad: "snapshot-bad.json",
 };
 
+export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", number>> = {
+  calm: 2,
+  busy: 18,
+  bad: 19,
+  acknowledged: 27,
+};
+
 export const TODAY_SECTIONS = ["blocked", "waiting"] as const;
 
 /** Each section's member ids as "blocked <ids> · waiting <ids>", in the order Today lists them. */
@@ -172,6 +179,9 @@ export interface MorningEvidence {
   pressed: string;
   /** The sidebar's Today count, empty when it draws none. */
   todayCount: string;
+  /** The count core's Status rules derive. */
+  coreTodayCount: number;
+  /** The count read independently from this fixture's Blocked and Waiting lines. */
   expectedTodayCount: number;
   viewportHeight: number;
   scrollHeight: number;
@@ -208,7 +218,8 @@ export function assertMorningEvidence(
     `Wrong decision sections: ${label}`,
   );
   assert.equal(evidence.headline, "", `Wrong headline: ${label}`);
-  const { members, lineMembers, filtered, todayCount, expectedTodayCount } = evidence;
+  const { members, lineMembers, filtered, todayCount, coreTodayCount, expectedTodayCount } =
+    evidence;
   if (surface.view === "sync") {
     assertDrawnMembers(filtered, filtered, `${label} filtered`);
     assert.notEqual(filtered, lineMembers, `Filter keeps every row: ${label}`);
@@ -224,10 +235,24 @@ export function assertMorningEvidence(
       expectedTodayCount >= 0,
     `Missing expected Today count: ${label}`,
   );
+  assert(
+    typeof coreTodayCount === "number" && Number.isInteger(coreTodayCount) && coreTodayCount >= 0,
+    `Missing core Today count: ${label}`,
+  );
+  assert.equal(
+    expectedTodayCount,
+    EXPECTED_TODAY_COUNTS[surface.morning],
+    `Wrong literal expected Today count: ${label}`,
+  );
   assert.equal(
     todayCount,
     String(expectedTodayCount),
-    `Sidebar Today count differs from core Status: ${label}`,
+    `Sidebar Today count differs from literal Status: ${label}`,
+  );
+  assert.equal(
+    coreTodayCount,
+    expectedTodayCount,
+    `Core Today count differs from literal Status: ${label}`,
   );
   const qualifiers = shot.qualifiers;
   assert(

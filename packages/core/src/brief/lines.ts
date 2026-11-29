@@ -420,18 +420,16 @@ function describe(
         ...words("Environment lane", "failed"),
         headline: "lane deploy failed",
       };
-    case "rollout":
+    case "rollout": {
+      const offTarget = model.rollout?.forks.filter((fork) => !fork.onTarget);
       return {
         ...base,
-        ...words(
-          "Template sync",
-          "to sync",
-          undefined,
-          model.rollout?.forks.filter((f) => !f.onTarget).length ?? n,
-        ),
-        subject: plural(model.rollout?.forks.filter((f) => !f.onTarget).length ?? 0, "fork"),
+        ...words("Template sync", "to sync", undefined, offTarget?.length ?? n),
+        forks: offTarget?.map(({ service }) => service) ?? [],
+        subject: plural(offTarget?.length ?? 0, "fork"),
         headline: `template ${short(model.rollout?.target.sha ?? "")} not synced yet`,
       };
+    }
     case "port":
       return {
         ...base,
