@@ -312,7 +312,7 @@ function moving(input: Input): TodayMoving[] {
   const run = model.stack.inflight?.run;
   if (run) rows.push({ id: "environment", label: run.kind, place: "environment", time: "Now",
     count: 1, names: [run.kind], noun: run.kind, station: "environment" });
-  const at = model.rollout?.schedule.template;
+  const at = model.template.nextSync;
   if (at && Date.parse(at) > now.getTime()) rows.push({ id: "template", label: "Template sync", place: "engineering",
     time: stamp(at, now, context) ?? at, at, count: model.rollout?.schedule.templateOpens ?? 0,
     names: model.rollout?.forks.filter((f) => !f.onTarget && !f.pr).map((f) => f.service) ?? [],

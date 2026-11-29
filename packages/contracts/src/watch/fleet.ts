@@ -86,7 +86,8 @@ const DoorFigure = Figure.extend({
       z.strictObject({ kind: z.literal("cause"), row: z.string() }),
     ])
     .optional(),
-  // Template only: the rollout's forks owed a dispatch or a review, whether or not Yours holds its row.
+  // Template only: the rollout's forks owed a dispatch or a review, whether or not Yours holds its row;
+  // zeros with no rollout once every fork's position was read, absent when one was not.
   owed: z.strictObject({ dispatch: Count, review: Count }).optional(),
   // Template only: proven rollout coverage and the one complete result shared by Today and its sidebar.
   coverage: z

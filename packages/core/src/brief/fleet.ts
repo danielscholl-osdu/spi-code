@@ -133,10 +133,6 @@ export function todayFleet(
   const stations = stationFigures(homes, reads.upstream);
   const templateHeld = lines.some(({ members }) => members.some(({ station }) => station === "template"));
   const states = reads.rollout ? classifyRolloutForks(reads.rollout).map(({ state }) => state) : undefined;
-  const owed = states && {
-    dispatch: states.filter((state) => state === "to-dispatch").length,
-    review: states.filter((state) => state === "to-review").length,
-  };
   const coverage = states?.length
       ? {
           target: short(reads.rollout?.target.sha ?? ""),
@@ -160,6 +156,12 @@ export function todayFleet(
             reads.template.rows.every((row) => !row.pr),
         }
       : undefined;
+  const owed = states
+    ? {
+        dispatch: states.filter((state) => state === "to-dispatch").length,
+        review: states.filter((state) => state === "to-review").length,
+      }
+    : coverage?.read ? { dispatch: 0, review: 0 } : undefined;
   const doors = doorFigures(homes).map((figure) => {
     const door =
       figure.id === "template" && (owed || coverage)

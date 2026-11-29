@@ -935,6 +935,7 @@ test("Template coverage is complete only when every rollout fork was read and me
 test.each([
   ["every fork on target 30 hours later", "settled", true, true],
   ["one open template PR on target", "open", false, true],
+  ["one fork behind by changes that reach no fork", "behind", false, true],
   ["one template row not read", "unread", false, false],
 ] as const)("steady Template coverage: %s", (_label, state, complete, read) => {
   const { facts } = handBuilt();
@@ -948,6 +949,7 @@ test.each([
   const [first] = template.rows;
   if (!first) throw new Error("template row");
   if (state === "open") first.pr = pr(900, "sync-template");
+  if (state === "behind") first.behind = 3;
   if (state === "unread") first.behind = undefined;
   const fleet = todayFleet(
     [...homes].map(([service, home]) => ({ service, home })),
@@ -962,12 +964,35 @@ test.each([
       template,
     },
   );
-  expect(fleet.doors.find(({ id }) => id === "template")?.coverage).toMatchObject({
-    merged: template.rows.length - (state === "unread" ? 1 : 0),
+  const door = fleet.doors.find(({ id }) => id === "template");
+  expect(door?.coverage).toMatchObject({
+    merged: template.rows.length - (state === "unread" || state === "behind" ? 1 : 0),
     of: template.rows.length,
     read,
     complete,
   });
+  expect(door?.owed).toEqual(read ? { dispatch: 0, review: 0 } : undefined);
+});
+
+test.each([
+  ["template main", { head: undefined }],
+  ["the fleet's template rows", { rows: [] }],
+])("with no rollout and %s not read, Template sends no count to dispatch", (_case, unread) => {
+  const { homes, briefing, causes, lines, model } = project(handBuilt().facts);
+  const fleet = todayFleet(
+    [...homes].map(([service, home]) => ({ service, home })),
+    briefing.environment,
+    briefing.nextSyncAt,
+    causes,
+    lines,
+    {
+      upstream: model.upstream.forks,
+      deployments: model.forkDeployments,
+      sources: [],
+      template: { ...model.template, ...unread },
+    },
+  );
+  expect(fleet.doors.find(({ id }) => id === "template")).not.toHaveProperty("owed");
 });
 
 test.each(["main", "cascade"] as const)(
