@@ -347,10 +347,14 @@ it("a deadline is a chip on its row, red in Blocked and amber in To do, with its
   const chip = row(halt.id).querySelector(".yours-when .yours-due");
   expect(chip?.getAttribute("data-tone")).toBe("bad");
   expect(chip?.getAttribute("aria-label")).toBe(
-    "in 1d. Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
+    process.env.TZ === "UTC"
+      ? "in 1d. Wed 00:00 · open 6d. Before the next upstream sync, 11-18 00:00"
+      : "in 1d. Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
   );
   expect(chip?.getAttribute("data-tip")).toBe(
-    "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
+    process.env.TZ === "UTC"
+      ? "Wed 00:00 · open 6d. Before the next upstream sync, 11-18 00:00"
+      : "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
   );
   expect(chip?.getAttribute("tabindex")).toBe("0");
   expect(chip?.textContent).toBe("in 1d");
