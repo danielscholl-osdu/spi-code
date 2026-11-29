@@ -963,6 +963,10 @@ async function assertTodayRowBounds(
       detail,
       pairs: line.status?.length ?? 1,
       open: !!single?.primary || !!line.rollout,
+      packageTitle:
+        single?.id.startsWith("security:dependabot:") && single.primary?.kind === "other"
+          ? `${single.primary.label}\n${single.primary.url}`
+          : undefined,
       gap: line.members.some(({ evidence }) => evidence.notRead.length > 0),
       when: !!line.deadline || !!line.age,
     };
@@ -1049,8 +1053,10 @@ async function assertTodayRowBounds(
           faults.push(row.id + " Open label does not read whole");
         if (cut && pillStyle.textOverflow !== "ellipsis")
           faults.push(row.id + " Open label is cut without an ellipsis");
-        const whole = pill.getAttribute("aria-label") ?? label;
-        if (!pill.title.startsWith(whole + "\\n"))
+        if (row.packageTitle) {
+          if (pill.title !== row.packageTitle)
+            faults.push(row.id + " Open does not say its whole package on hover");
+        } else if (!pill.title.startsWith(label + "\\n"))
           faults.push(row.id + " Open does not say its whole label on hover");
       }
       if (row.open && !visible(open)) faults.push(row.id + " Open is missing");

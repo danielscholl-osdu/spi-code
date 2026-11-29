@@ -867,9 +867,16 @@ it("says an Open pill's whole label on hover", async () => {
 });
 
 it.each([
-  ["security:dependabot:fixture-library", "fixture-library", "Package↗", "fixture-library"],
-  ["security:code:java/unsafe", "package java/unsafe", "package java/unsafe↗", null],
-])("the pill of %s is named from its id, not its label", async (id, label, text, name) => {
+  [
+    "security:dependabot:fixture-library",
+    "other",
+    "fixture-library",
+    "Package↗",
+    "fixture-library",
+  ],
+  ["security:dependabot:fixture-library", "pr", "PR #67", "PR #67↗", null],
+  ["security:code:java/unsafe", "other", "package java/unsafe", "package java/unsafe↗", null],
+] as const)("the pill of %s (%s) is named from its id", async (id, kind, label, text, name) => {
   const body = loadFixture("snapshot-busy.json");
   const found = body.briefing.lines?.find(({ members }) =>
     members.some((m) => m.id === "security:dependabot:fixture-library"),
@@ -877,7 +884,8 @@ it.each([
   const [member] = found?.members ?? [];
   if (!found || !member?.primary) throw new Error("The busy fixture has its package alert");
   const url = member.primary.url;
-  const held = { ...member, id, ids: [id], fork: "search", primary: { ...member.primary, label } };
+  const primary = { ...member.primary, kind, label };
+  const held = { ...member, id, ids: [id], fork: "search", primary };
   const other = { ...held, id: "security:code:other", ids: ["security:code:other"], fork: "legal" };
   const pillOf = (root: Element | null | undefined) => {
     const pill = root?.querySelector(`.kit-link[href="${url}"]`);

@@ -152,7 +152,7 @@ export function MemberPill({
   title?: string;
 }) {
   const words = linkPillText(link);
-  if (!member?.id.startsWith("security:dependabot:"))
+  if (!member?.id.startsWith("security:dependabot:") || link.kind !== "other")
     return <LinkPill link={link} {...(title ? { title } : {})} />;
   return (
     <LinkPill link={link} label="Package" accessibleName={words} title={`${words}\n${link.url}`} />
