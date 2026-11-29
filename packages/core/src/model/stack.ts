@@ -88,6 +88,8 @@ export interface StackModel {
   lifecycle: Record<LifecycleKind, LifecycleStat>;
   // Workflows whose runs were not read; their lifecycle stats are empty, not proven idle.
   unread: LifecycleKind[];
+  // The app reads resets and did not read them, so no run in flight is not proven.
+  resetsUnread?: true;
   // Workflows whose runs a failed listing kept, with when that listing was read (null: unknown).
   retainedFrom?: Partial<Record<LifecycleKind, string | null>>;
   bumpPr?: PrFact;
@@ -182,6 +184,16 @@ const UPGRADE_JOBS: ReadonlyArray<[RegExp, string]> = Object.freeze([
   [/^verify$/, "verify"],
 ]);
 
+const RESET_JOBS: ReadonlyArray<[RegExp, string]> = Object.freeze([
+  [/^declare$/, "declare"],
+  [/^verify-release$/, "verify-release"],
+  [/^detect-existing-environment$/, "detect-existing-environment"],
+  [/^quiesce-and-drain$/, "quiesce-and-drain"],
+  [/^teardown$/, "teardown"],
+  [/^provision$/, "provision"],
+  [/^verify$/, "verify"],
+]);
+
 const REFRESH_STEPS: ReadonlyArray<[RegExp, string]> = Object.freeze([
   [/^Quiesce/, "quiesce"],
   [/^spi reconcile$/, "reconcile"],
@@ -199,8 +211,8 @@ function worst(states: StageState[]): StageState {
   return "waits";
 }
 
-function upgradeStages(jobs: readonly JobDetail[]): Stage[] {
-  const out: Stage[] = UPGRADE_JOBS.map(([re, label]) => {
+function jobStages(jobs: readonly JobDetail[], named: typeof UPGRADE_JOBS): Stage[] {
+  const out: Stage[] = named.map(([re, label]) => {
     const job = jobs.find((j) => re.test(j.name));
     if (!job) return { label, state: "waits" };
     return {
@@ -243,7 +255,8 @@ function refreshStages(jobs: readonly JobDetail[]): Stage[] {
 function stageLabel(kind: LifecycleKind, job: JobDetail, step: StepFact | undefined): string {
   if (kind === "upgrade" || kind === "reset") {
     if (step && CLEAR_STEP.test(step.name)) return "clear";
-    return UPGRADE_JOBS.find(([re]) => re.test(job.name))?.[1] ?? job.name;
+    const named = kind === "reset" ? RESET_JOBS : UPGRADE_JOBS;
+    return named.find(([re]) => re.test(job.name))?.[1] ?? job.name;
   }
   return (step && REFRESH_STEPS.find(([re]) => re.test(step.name))?.[1]) ?? job.name;
 }
@@ -295,7 +308,7 @@ export function viewRun(run: LifecycleRun): RunView {
   const jobs = run.jobs ?? [];
   const built =
     run.kind === "upgrade" || run.kind === "reset"
-      ? upgradeStages(jobs)
+      ? jobStages(jobs, run.kind === "reset" ? RESET_JOBS : UPGRADE_JOBS)
       : run.kind === "refresh"
         ? refreshStages(jobs)
         : [];
@@ -581,7 +594,7 @@ export function buildStack(
   const reset = opts.reset ? lifecycle?.reset : undefined;
   const both = [...refresh, ...upgrade];
   const held = [...both, ...(reset ?? [])];
-  const inflightRun = both
+  const inflightRun = held
     .filter((r) => r.status !== "completed")
     .sort((a, b) => byCreated(b, a))[0];
   const completed = both.filter((r) => r.status === "completed").sort((a, b) => byCreated(b, a));
@@ -641,7 +654,7 @@ export function buildStack(
     inflight,
     lastGreen,
     attempts,
-    usual: usualFor(inflight, both),
+    usual: usualFor(inflight, held),
     recent: completed.slice(0, 6).map(viewRun),
     lifecycle: {
       refresh: stat(refresh, now),
@@ -656,6 +669,7 @@ export function buildStack(
     ),
     unread: (["refresh", "reset", "upgrade", "smoke", "sweeper"] as const).filter((kind) =>
       kind === "reset" ? !reset : !lifecycle?.[kind]),
+    ...(opts.reset && !reset ? { resetsUnread: true as const } : {}),
     ...(lifecycle?.retainedFrom ? { retainedFrom: lifecycle.retainedFrom } : {}),
     schedules,
     history: {
@@ -696,6 +710,11 @@ export function stoppedAttempts(stack: StackModel): RunView[] {
   );
 }
 
+/** Maintenance is set and every run that could clear it was read, with none in flight. */
+export function nothingClears(stack: StackModel): boolean {
+  return stack.maintenance.state === "set" && !stack.inflight && !stack.resetsUnread;
+}
+
 // The step in flight has run past every green run of its kind, with room for noise.
 export function overdue(stack: StackModel, now: Date): boolean {
   const started = stack.inflight?.at?.startedAt;
@@ -728,12 +747,12 @@ export function runResult(run: LifecycleRun): string {
   return run.conclusion === "timed_out" ? "timed out" : "failed";
 }
 
-// "verify › Wait for Flux Kustomizations to be Ready" for an upgrade; a refresh
+// "verify › Wait for Flux Kustomizations to be Ready" for an upgrade or a reset; a refresh
 // is one job, so its step alone.
 export function runWhere(view: RunView): string | undefined {
   const at = view.at;
   if (!at) return view.failedAt;
-  if (view.run.kind !== "upgrade") return at.step ?? at.stage;
+  if (view.run.kind !== "upgrade" && view.run.kind !== "reset") return at.step ?? at.stage;
   return at.step ? `${at.stage} › ${at.step}` : at.stage;
 }
 

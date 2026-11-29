@@ -82,6 +82,7 @@ function maintenance(ctx: CoreContext, since: string | undefined) {
   model.stack.maintenance = { state: "set", since, run };
   model.stack.attempts = [];
   delete model.stack.inflight;
+  delete model.stack.resetsUnread;
   model.queue = queue(model, ctx);
   const item = model.queue.items.find(({ id }) => id === "stack:maintenance");
   if (!item) throw new Error("Synthetic maintenance must reach the queue");
@@ -144,10 +145,14 @@ describe.each(["clock", "instant"] as const)("%s style", (style) => {
     const app = context(style, "app");
     const { item, model } = maintenance(app, "2026-11-06T13:00:00Z");
     const boards = maintenance(ctx, "2026-11-06T13:00:00Z").item;
-    expect(item.text).toBe(boards.text.replace(/^maintenance held/, "in maintenance"));
+    expect(item.text).toBe(
+      boards.text
+        .replace(/^maintenance held/, "in maintenance")
+        .replace("no lifecycle run in flight", "nothing running to clear it"),
+    );
     expect(item.cause).toEqual(boards.cause);
     expect(maintenance(app, undefined).item.text).toBe(
-      "in maintenance with no lifecycle run in flight",
+      "in maintenance with nothing running to clear it",
     );
     const focus = buildBriefing(model, { state: "clear", problems: [] }, now, app).focus.find((f) =>
       f.ids.includes(item.id),

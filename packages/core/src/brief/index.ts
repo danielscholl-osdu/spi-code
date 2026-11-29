@@ -1370,7 +1370,7 @@ function heldReason(model: Model, now: Date, context: CoreContext): string | und
   const run = stack.maintenance.run;
   const at = stamp(stack.maintenance.since, now, context);
   return run
-    ? `maintenance set${at ? ` at ${at}` : ""} by ${runName(run)}, no run in flight`
+    ? `maintenance set${at ? ` at ${at}` : ""} by ${runName(run)}${stack.resetsUnread ? "" : ", no run in flight"}`
     : "maintenance is set";
 }
 

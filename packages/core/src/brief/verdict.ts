@@ -31,6 +31,8 @@ export interface VerdictInput {
     | {
         ms?: number | undefined;
         run?: { kind: string; target?: string | undefined } | undefined;
+        /** Set when a run that could clear it may be in flight unread. */
+        unread?: true | undefined;
         itemId?: string | undefined;
       }
     | undefined;
@@ -64,7 +66,8 @@ function article(word: string): string {
 function holdSentence(hold: NonNullable<VerdictInput["hold"]>): string {
   const held = span(hold.ms);
   const state = held ? `has been in maintenance for ${held}` : "is in maintenance";
-  if (!hold.run) return `The environment ${state}, and nothing is running to clear it.`;
+  if (!hold.run)
+    return `The environment ${state}${hold.unread ? "" : ", and nothing is running to clear it"}.`;
   const what = `${hold.run.kind}${hold.run.target ? ` to ${hold.run.target}` : ""}`;
   return `The environment ${state} while ${article(what)} ${what} runs.`;
 }

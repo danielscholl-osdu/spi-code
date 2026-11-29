@@ -21,7 +21,7 @@ One line, then one facts line. The three tiles go.
 
 | State | When | Line |
 |---|---|---|
-| In maintenance | a hold is open | `In maintenance 1 d 4 h` then, muted, the run that likely set it: `Refresh v0.35.5 failed 22:08 Tue` |
+| In maintenance | a hold is open | `In maintenance 1 d 4 h` then, muted, the run in flight with its current job, `Reset running 13:05, at teardown`, or else the run that likely set it: `Refresh v0.35.5 failed 22:08 Tue` |
 | In use | a fork deployment to the lane is in progress | `In use 1 h 21 min` then, muted, the forks borrowing now; each name opens its live borrow |
 | Usage unknown | no borrow in progress and a fork's deployments were not read | `Usage unknown` then, muted, the forks not read by name (`legal, file not read`), or a count above three (`5 forks not read`); never "n of m" |
 | Idle | otherwise | `Idle 3 h 12 min` then, muted, the last borrow: `last: search, green 09:00`; with no known last borrow, `Idle` and no length |

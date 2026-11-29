@@ -48,9 +48,10 @@ function headlineOf(model: Model, now: Date, context?: CoreContext): string {
   if (stack.deployable.state === "no") {
     const a = stack.availability;
     const held = a?.heldNow && a.since !== undefined ? span(now.getTime() - a.since) : undefined;
+    const idle = stack.resetsUnread ? "" : ", no run in flight";
     return held
-      ? `${subject} in maintenance for ${held}, no run in flight.`
-      : `${subject} is in maintenance, no run in flight.`;
+      ? `${subject} in maintenance for ${held}${idle}.`
+      : `${subject} is in maintenance${idle}.`;
   }
   if (stack.deployable.state === "yes") {
     const green = stamp(stack.running?.at ?? stack.lastGreen?.updatedAt, now, context);

@@ -318,3 +318,16 @@ it.each([
     expect([...named].sort()).toEqual([...new Set(owed)].sort());
   },
 );
+
+it.each([
+  [undefined, /for 2 d, and nothing is running to clear it\.$/],
+  [true, /for 2 d; its resets were not read\.$/],
+] as const)("claims nothing is running only when the resets were read (%s)", (unread, label) => {
+  const body = environment(fixture(), { tone: "bad", sub: "held", figure: "v0.35.3" }, "2 d");
+  const fleet = body.briefing.today?.fleet;
+  if (!fleet) throw new Error("the recorded morning has its fleet");
+  if (unread) fleet.environment.resetsNotRead = unread;
+  const strip = selectStrip(body).environment;
+  expect(strip.classification).toBe("maintenance");
+  expect(strip.label).toMatch(label);
+});

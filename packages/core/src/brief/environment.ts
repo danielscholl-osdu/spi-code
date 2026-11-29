@@ -208,13 +208,14 @@ function statusOf(
   const at = (iso: string) => environmentAt(iso, now, context);
   const hold = lanes.find(({ id }) => id === "holds")?.events.find(({ end }) => !end);
   if (hold) {
-    const run = model.stack.maintenance.run;
+    const live = model.stack.inflight;
+    const run = live?.run ?? model.stack.maintenance.run;
     const what = run?.kind === "upgrade" ? "Upgrade" : run?.kind === "reset" ? "Reset" : "Refresh";
     return {
       state: "maintenance",
       label: "In maintenance",
       length: usageLength(to - Date.parse(hold.start)),
-      ...(run ? { reason: `${what}${run.target ? ` ${run.target}` : ""} ${runResult(run)} ${at(run.status === "completed" ? run.updatedAt : run.createdAt)}`.trim() } : {}),
+      ...(run ? { reason: `${what}${run.target ? ` ${run.target}` : ""} ${runResult(run)} ${at(run.status === "completed" ? run.updatedAt : run.createdAt)}`.trim() + (live?.current ? `, at ${live.current}` : "") } : {}),
     };
   }
   const live = borrows.filter(({ result }) => result === "running");

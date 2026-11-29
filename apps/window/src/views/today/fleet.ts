@@ -364,12 +364,13 @@ function mainCell(
 }
 
 export function environmentGap(fleet: TodayFleet): FlowCell["gap"] | undefined {
-  const { state, lanes, notRead } = fleet.environment;
+  const { state, lanes, notRead, resetsNotRead } = fleet.environment;
   if (state === "unread")
     return {
       text: "the environment's readiness",
       selection: { kind: "gap", id: "environment:readiness" },
     };
+  if (resetsNotRead) return flowGap(fleet, "environment:resets", "the environment's resets");
   if (notRead?.length) {
     const text =
       notRead.length > 4

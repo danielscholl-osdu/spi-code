@@ -1745,6 +1745,22 @@ describe("the fleet flow's read states", () => {
       "environment",
       "environment:use",
     ],
+    [
+      "the environment's resets were not read in maintenance",
+      (body: ViewSnapshot) => {
+        const fleet = body.briefing.today?.fleet;
+        if (!fleet) throw new Error("16 Nov has its fleet");
+        fleet.environment = {
+          state: "maintenance",
+          version: "v0.35.5",
+          lanes: 0,
+          notRead: [],
+          resetsNotRead: true,
+        };
+      },
+      "environment",
+      "environment:resets",
+    ],
   ] as const)("opens %s as its one Evidence gap", async (_, change, id, gap) => {
     const body = whole();
     const fleet = body.briefing.today?.fleet;

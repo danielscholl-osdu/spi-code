@@ -95,6 +95,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
       rollout: model.rollout,
       template: model.template,
       templateReads: (input.envelopeReads ?? input.reads).template,
+      stack: model.stack,
     },
   );
   briefing.today.moving = todaySummary({

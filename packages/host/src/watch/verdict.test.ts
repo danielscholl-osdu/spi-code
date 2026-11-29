@@ -168,6 +168,23 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
       );
     });
 
+    it("with resets unread it does not say nothing is running, and Today's flow marks them", () => {
+      const claim = "nothing is running to clear it";
+      const unread = projectWatch(appStyle(held(calmInput(), "failed"))).briefing;
+      expect(unread.verdict?.text).toMatch(
+        /^The environment has been in maintenance for 6\u00a0h\./,
+      );
+      expect(JSON.stringify(unread)).not.toContain(claim);
+      expect(unread.today?.fleet?.environment.resetsNotRead).toBe(true);
+
+      const input = held(calmInput(), "failed");
+      if (!input.facts.lifecycle.data) throw new Error("Fixture lacks lifecycle runs");
+      input.facts.lifecycle.data.reset = [];
+      const read = projectWatch(appStyle(input)).briefing;
+      expect(read.verdict?.text).toContain(claim);
+      expect(read.today?.fleet?.environment).not.toHaveProperty("resetsNotRead");
+    });
+
     it("with lifecycle runs unread it says nothing about a hold, and the reading says not read", () => {
       const input = held(calmInput(), "failed");
       delete input.facts.lifecycle.data;

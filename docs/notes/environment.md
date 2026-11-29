@@ -1,6 +1,7 @@
 # Environment
 
 - Resets enter the maintenance replay only under the app context (`buildModel` passes `reset` to `buildStack` when `words` is `app`); the default context stays the rib's, which never reads `env-reset.yml`.
+- Under the app context a queued or running reset is also `stack.inflight`, the newest across refresh, upgrade and reset. `attempts`, `lastGreen` and `completed` stay refresh and upgrade. `stack.resetsUnread` is set when that listing is absent; read `nothingClears(stack)`, not `!stack.inflight`, before saying that nothing is running.
 - `facts.lifecycle.data.smoke` and `.reset` are absent, not empty, when their listing failed with nothing retained. Missed nightly slots and the Reset lane both read that absence as not read.
 - A lane's `cadence` and its last-run date are computed in `context.timeZone`, so they are wall-clock text even under the instant time style; the host's no-clock guard skips `cadence` for that reason.
 - `fixtures/watch/snapshot-1106.json` is over Biome's 1 MiB limit; format it with `pnpm biome format --files-max-size=4000000 --write fixtures/watch/snapshot-1106.json`.
@@ -9,3 +10,4 @@
 - Core cuts the 7 days in `context.timeZone` and sends them as `environment.days`; the window draws headings and opens days only from those, so a cached view read after a zone change still finds each day's `lane.lasts` entry by its `from` and `to`. A day is half-open, `[start, end)`, in core and the window alike (`inRange` in contracts).
 - Packaged smoke projects the recorded Nov 6 sweep in `America/Chicago`, the renderer's emulated zone. It captures that projection as supplied and uses a separate scene for the synthetic live borrow and Stack examples.
 - Every word the Environment place draws comes from core under the app context: the place's own words in `environment.words`, and each Stack run's `trigger`, `meaning` and `meaningReady` (the meaning the window shows only once its reads prove the running environment stayed ready). The default context sends none of them, so a default-context snapshot draws times and markers without words. `words.test.tsx` marks every core string and fails on any word the view writes itself.
+- Packaged smoke's reset captures are core's own projections: `packages/host/test/watch/reset-fixture.ts` writes `fixtures/watch/generated/reset/`, a subfolder so the window's every-morning text tests don't walk them.

@@ -99,18 +99,30 @@ export function OpenedBody({ content, selection, origin, rowUrl, onClose }: Open
           </time>
         </p>
       )}
-      {cause && !restatesHeadline(cause, content.title) && <p>{cause}</p>}
+      {cause && !restatesHeadline(cause, content.title) && (
+        <p>
+          <TimedText text={cause} hint={false} />
+        </p>
+      )}
       {effect && !/^Nothing (?:else )?waits(?: on it)?[.!]?$/i.test(effect.trim()) && (
-        <p className="opened-body-effect">{effect}</p>
+        <p className="opened-body-effect">
+          <TimedText text={effect} hint={false} />
+        </p>
       )}
       {steps.length > 1 ? (
         <ol>
           {steps.map((step) => (
-            <li key={step}>{step}</li>
+            <li key={step}>
+              <TimedText text={step} hint={false} />
+            </li>
           ))}
         </ol>
       ) : (
-        steps[0] && <p className="opened-body-step">{steps[0]}</p>
+        steps[0] && (
+          <p className="opened-body-step">
+            <TimedText text={steps[0]} hint={false} />
+          </p>
+        )
       )}
       {(sources.length > 0 || ask) && (
         <nav className="opened-body-sources" aria-label="Sources">

@@ -23,6 +23,7 @@ import type { AlertGroup, RepoRow, ReposModel } from "./repos.js";
 import type { RolloutModel } from "./rollout.js";
 import {
   attemptText,
+  nothingClears,
   overdue,
   runName,
   runWhere,
@@ -228,8 +229,7 @@ function stackItems(
   const stopped = stoppedAttempts(stack);
   const heldWithoutCause =
     stopped.length === 0 &&
-    !stack.inflight &&
-    stack.maintenance.state === "set" &&
+    nothingClears(stack) &&
     stack.maintenance.run;
   const first = stopped[0];
   const last = stack.attempts[stack.attempts.length - 1];
@@ -300,7 +300,10 @@ function stackItems(
       kind: "maintenance",
       rung: 0,
       scope: "Environment",
-      text: `${context.words === "app" ? "in maintenance" : "maintenance held"}${timeClause(stack.maintenance.since, now, context, " since ")} with no lifecycle run in flight`,
+      text:
+        context.words === "app"
+          ? `in maintenance${timeClause(stack.maintenance.since, now, context, " since ")} with nothing running to clear it`
+          : `maintenance held${timeClause(stack.maintenance.since, now, context, " since ")} with no lifecycle run in flight`,
       since: stack.maintenance.since,
       url: stack.maintenance.run.url,
       effects: [],

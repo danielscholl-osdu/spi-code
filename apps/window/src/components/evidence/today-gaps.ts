@@ -58,6 +58,9 @@ export function fleetFlowGaps(fleet: TodayFleet): FleetFlowGap[] {
           (fleet.environment.lanes === undefined || fleet.environment.notRead === undefined)
         ? [{ id: "environment:use", text: "the environment's use" }]
         : []),
+    ...(fleet.environment.resetsNotRead
+      ? [{ id: "environment:resets", text: "the environment's resets" }]
+      : []),
   ];
   return [...flow, ...gaps].filter(
     (gap, at, all) =>

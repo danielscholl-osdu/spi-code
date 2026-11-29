@@ -414,6 +414,12 @@ function describe(
             : "Integration PR has a failed check",
       };
     }
+    case "maintenance":
+      return {
+        ...base,
+        ...words("Maintenance", "blocked", "nothing is running to clear it"),
+        headline: "maintenance: nothing is running to clear it",
+      };
     case "lane-deploy":
       return {
         ...base,

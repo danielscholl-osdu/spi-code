@@ -118,6 +118,7 @@ function holdOf(model: Model, now: Date): VerdictInput["hold"] {
     run: run
       ? { kind: run.kind, target: run.target !== stack.running?.version ? run.target : undefined }
       : undefined,
+    ...(stack.resetsUnread ? { unread: true } : {}),
     itemId: model.queue.items.find((item) => item.kind === "stack" || item.kind === "maintenance")
       ?.id,
   };

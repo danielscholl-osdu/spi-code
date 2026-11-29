@@ -206,7 +206,9 @@ function environmentState(snapshot: ViewSnapshot): StripState {
       "Environment",
       hold?.label ? `Maintenance ${hold.label}` : "Maintenance",
       "bad",
-      `${held}, and nothing is running to clear it.`,
+      snapshot.briefing.today?.fleet?.environment.resetsNotRead
+        ? `${held}; its resets were not read.`
+        : `${held}, and nothing is running to clear it.`,
       "maintenance",
     );
   if (deployable === "yes")

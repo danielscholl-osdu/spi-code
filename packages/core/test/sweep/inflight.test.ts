@@ -144,15 +144,16 @@ function toRunFact(raw: ReturnType<typeof templateRun>): RunFact {
 
 interface Seed {
   upgrade?: LifecycleRun[];
+  reset?: LifecycleRun[];
   template?: RunFact[];
   reads?: SweepReads;
 }
 
-function seeded({ upgrade = [inflightRun()], template = [], reads }: Seed) {
+function seeded({ upgrade = [inflightRun()], reset, template = [], reads }: Seed) {
   const facts = emptyFacts();
   facts.lifecycle = {
     at: at(0),
-    data: { refresh: [], upgrade, smoke: [], sweeper: [] },
+    data: { refresh: [], upgrade, smoke: [], sweeper: [], ...(reset ? { reset } : {}) },
   };
   facts.runs = {
     at: at(0),
@@ -170,7 +171,11 @@ function seeded({ upgrade = [inflightRun()], template = [], reads }: Seed) {
 
 type Route = (path: string) => unknown;
 
-function harness(seed: Seed, route: Route, opts: { exec?: Exec; stackRepo?: string } = {}) {
+function harness(
+  seed: Seed,
+  route: Route,
+  opts: { exec?: Exec; stackRepo?: string; words?: "app" } = {},
+) {
   let time = T0;
   let log = "";
   const calls: string[] = [];
@@ -181,6 +186,7 @@ function harness(seed: Seed, route: Route, opts: { exec?: Exec; stackRepo?: stri
     ]),
     clock,
     ...(opts.stackRepo ? { stackRepo: opts.stackRepo } : {}),
+    ...(opts.words ? { words: opts.words } : {}),
   });
   const exec =
     opts.exec ??
@@ -361,6 +367,27 @@ test("a failed poll keeps the last state with a failure record and its retained 
     },
   ]);
   expect(fork.sweeper.hasInflight()).toBe(true);
+});
+
+test("a polled reset is in flight until it finishes, and its clear step then clears the hold", async () => {
+  const state = { done: false };
+  const { target: _target, ...run } = inflightRun();
+  const reset: LifecycleRun = { ...run, kind: "reset", name: "Environment Reset" };
+  const h = harness({ upgrade: [], reset: [reset] }, stackRoute(state), { words: "app" });
+  h.advance(15_000);
+  await h.sweeper.pollInflight();
+  expect(h.sweeper.model?.stack.inflight?.run).toMatchObject({ id: RUN, kind: "reset" });
+  expect(h.sweeper.hasInflight()).toBe(true);
+  state.done = true;
+  h.advance(15_000);
+  await h.sweeper.pollInflight();
+  expect(h.sweeper.facts.lifecycle.data?.reset?.[0]).toMatchObject({
+    kind: "reset",
+    status: "completed",
+  });
+  expect(h.sweeper.model?.stack.inflight).toBeUndefined();
+  expect(h.sweeper.model?.stack.maintenance.state).toBe("clear");
+  expect(h.sweeper.hasInflight()).toBe(false);
 });
 
 test("nothing is polled when nothing is in flight", async () => {

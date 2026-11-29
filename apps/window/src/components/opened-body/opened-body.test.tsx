@@ -412,3 +412,19 @@ it("localises an instant inside the deadline reason", async () => {
   });
   expect(container.querySelector("time")?.textContent).toBe("Before the next upstream sync, 08:00");
 });
+
+it("localises an instant inside the cause, the effect and a step", async () => {
+  const at = "2026-11-17T08:00:00.000Z";
+  const { deadline: _deadline, ...content } = halt;
+  const { container } = await mount({
+    ...content,
+    cause: `In maintenance since ${at} with nothing running to clear it.`,
+    effect: `Four lanes wait since ${at}.`,
+    steps: [`Read the run of ${at}.`],
+  });
+  expect([...container.querySelectorAll("p")].map((node) => node.textContent)).toEqual([
+    "In maintenance since 08:00 with nothing running to clear it.",
+    "Four lanes wait since 08:00.",
+    "Read the run of 08:00.",
+  ]);
+});

@@ -55,6 +55,7 @@ import {
   VIEW_WIDTHS,
 } from "./smoke-report.js";
 import { captureRepositories } from "./smoke-repositories.js";
+import { captureResets } from "./smoke-reset.js";
 import { captureRollout } from "./smoke-rollout.js";
 import { captureSecurity } from "./smoke-security.js";
 import { withServiceLists } from "./smoke-service-lists.js";
@@ -1806,6 +1807,7 @@ export async function captureSmokeViews(
       mornings.busy.snapshot,
       mornings.bad.snapshot,
     );
+    await captureResets(todayContext, fixturePath);
     section("Today states");
     await captureForks(
       {
