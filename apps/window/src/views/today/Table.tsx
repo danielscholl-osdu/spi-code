@@ -39,7 +39,6 @@ import { CanWait } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
 import { FIGURE_ICONS, filterLines, forksWord } from "./fleet.js";
 import { type LowerSection, lowerSections } from "./Lower.js";
-import { GapMark } from "./marks.js";
 import {
   Ago,
   ageInOneUnit,
@@ -269,7 +268,9 @@ function LineRow({
   const detail: ReactNode[] = row.sub
     ? []
     : [
-        (line.detail ?? line.proved) && <span key="detail">{line.detail ?? line.proved}</span>,
+        (line.detail ?? line.proved) !== forks.join(", ") && (line.detail ?? line.proved) && (
+          <span key="detail">{line.detail ?? line.proved}</span>
+        ),
         forks.length > 0 && <Names key="forks" names={forks} />,
         port && <span key="port">counted on Upstream</span>,
       ].filter(Boolean);
@@ -323,7 +324,15 @@ function LineRow({
           </>
         )
       }
-      status={row.sub ? null : <Status pairs={pairsOf(line)} />}
+      status={
+        row.sub ? null : (
+          <Status
+            pairs={pairsOf(line)}
+            gap={row.gaps.length ? row.gaps.join("; ") : undefined}
+            selection={row.selection}
+          />
+        )
+      }
       open={
         row.pill ? (
           <>
@@ -338,35 +347,38 @@ function LineRow({
         )
       }
       when={
-        <>
-          {row.gaps.length > 0 && (
-            <span className="yours-gap">
-              <GapMark what={row.gaps.join("; ")} selection={row.selection} />
-            </span>
-          )}
-          {row.deadline ? (
-            <Due
-              at={row.deadline.at}
-              tone={tone}
-              reason={plainTitle(timedText(row.deadline.reason, { hint: false }))}
-              age={row.age}
-            />
-          ) : (
-            <Ago
-              age={row.age}
-              since={
-                member?.since ??
-                line.members.reduce<string | undefined>(
-                  (oldest, held) =>
-                    held.since && (!oldest || Date.parse(held.since) < Date.parse(oldest))
-                      ? held.since
-                      : oldest,
-                  undefined,
-                )
-              }
-            />
-          )}
-        </>
+        row.deadline ? (
+          <Due
+            at={row.deadline.at}
+            tone={tone}
+            reason={plainTitle(timedText(row.deadline.reason, { hint: false }))}
+            age={row.age}
+            since={
+              member?.since ??
+              line.members.reduce<string | undefined>(
+                (oldest, held) =>
+                  held.since && (!oldest || Date.parse(held.since) < Date.parse(oldest))
+                    ? held.since
+                    : oldest,
+                undefined,
+              )
+            }
+          />
+        ) : (
+          <Ago
+            age={row.age}
+            since={
+              member?.since ??
+              line.members.reduce<string | undefined>(
+                (oldest, held) =>
+                  held.since && (!oldest || Date.parse(held.since) < Date.parse(oldest))
+                    ? held.since
+                    : oldest,
+                undefined,
+              )
+            }
+          />
+        )
       }
     />
   );

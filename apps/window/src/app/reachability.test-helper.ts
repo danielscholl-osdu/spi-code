@@ -1021,18 +1021,16 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
     if (line.age)
       add(
         `${pointer}/age`,
-        line.deadline
-          ? ageInOneUnit(line.age)
-          : currentAge(
-              line.age,
-              line.members.reduce<string | undefined>(
-                (oldest, member) =>
-                  member.since && (!oldest || Date.parse(member.since) < Date.parse(oldest))
-                    ? member.since
-                    : oldest,
-                undefined,
-              ),
-            ),
+        currentAge(
+          line.age,
+          line.members.reduce<string | undefined>(
+            (oldest, member) =>
+              member.since && (!oldest || Date.parse(member.since) < Date.parse(oldest))
+                ? member.since
+                : oldest,
+            undefined,
+          ),
+        ),
         TODAY,
         `${head} .yours-${line.deadline ? "due" : "when"}`,
         { contains: true, ...(line.deadline ? { attribute: "data-tip" } : {}) },
@@ -1091,7 +1089,7 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       if (member.age)
         add(
           `${base}/age`,
-          single && line.deadline ? ageInOneUnit(member.age) : currentAge(member.age, member.since),
+          currentAge(member.age, member.since),
           TODAY,
           `${row} .yours-${single && line.deadline ? "due" : "when"}`,
           {

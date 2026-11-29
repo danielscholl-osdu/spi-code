@@ -23,6 +23,7 @@ import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
 import { when } from "../../time.js";
 import { TodayHome } from "./Home.js";
+import { rowWhere } from "./parts.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
 import { ageInOneUnit, todayRowOf } from "./Table.js";
 
@@ -31,6 +32,7 @@ const lines = recorded.lines ?? [];
 const items = [...recorded.focus, ...recorded.rest];
 const summary1116 = recorded.today;
 const loadFixture = fixtureLoader(readFixture);
+const previousZone = process.env.TZ;
 
 /** The 16 Nov lines and summary over a recorded snapshot's forks; the table reads nothing else from it. */
 function nov16(): ViewSnapshot {
@@ -69,6 +71,8 @@ afterEach(async () => {
   harness.restore();
   window.location.hash = "";
   vi.useRealTimers();
+  if (previousZone === undefined) delete process.env.TZ;
+  else process.env.TZ = previousZone;
 });
 
 async function render(snapshot: ViewSnapshot = nov16(), hash = "#today") {
@@ -208,7 +212,7 @@ it("counts the 6 Nov rollout PRs in Yours and opens the group and each PR separa
   const group = lines.find(({ rollout }) => rollout);
   if (!group) throw new Error("6 Nov has template sync PRs");
   await render(snapshot);
-  expect(chips("yours")).toEqual(["bad 1+ blocked", "warn 26+ to do"]);
+  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 26+ to do"]);
   await expand(group.id);
   for (const member of group.members) {
     expect(todayRowOf(lines, member.id)).toEqual({ kind: "item", id: member.id });
@@ -267,10 +271,21 @@ it("an opened row never repeats its own pill, and ⌘↵ opens the row's pill on
   expect(harness.spi.openExternal).not.toHaveBeenCalled();
 });
 
+it("keeps a fleet operation's subject as Where instead of saying 0 forks", () => {
+  const source = lines[0];
+  if (!source) throw new Error("Recorded Today has a line");
+  const line = structuredClone(source);
+  line.subject = "7 forks";
+  line.forks = ["fleet"];
+  line.members = line.members.map((member) => ({ ...member, fork: "fleet" }));
+  expect(rowWhere(line)).toBe("7 forks");
+});
+
 it("one triangle opens Evidence for a row's own source, and a member repeats no group gap", async () => {
   await render();
   const storage = row("waiting:gate2:storage");
-  expect(storage.querySelector(".today-gap svg")).not.toBeNull();
+  expect(storage.querySelector(".yours-status .today-gap svg")).not.toBeNull();
+  expect(storage.querySelector(".yours-when .today-gap")).toBeNull();
   expect(storage.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
     /^Not read: Validation Summary job/,
   );
@@ -335,32 +350,58 @@ it("a member's age refreshes from its object's time, without another sweep", asy
   }
 });
 
-it("a deadline is a chip on its row, red in Blocked and amber in To do, with its reason", async () => {
+it.each([
+  ["America/Chicago", "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00"],
+  ["UTC", "Wed 00:00 · open 6d. Before the next upstream sync, 11-18 00:00"],
+  ["Asia/Kathmandu", "Wed 05:45 · open 6d. Before the next upstream sync, 11-18 05:45"],
+  ["Pacific/Kiritimati", "Wed 14:00 · open 6d. Before the next upstream sync, 11-18 14:00"],
+])("a deadline is a chip with exact words in controlled TZ=%s", async (zone, expectedTip) => {
+  process.env.TZ = zone;
+  vi.resetModules();
   vi.useFakeTimers();
   vi.setSystemTime("2026-11-17T00:00:00.000Z");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { TodayTable } = await import("./Table.js");
   const body = nov16();
   const waiting = body.briefing.lines?.find(({ id }) => id === "waiting:release-approval");
   const halt = body.briefing.lines?.find(({ id }) => id === "blocked:halt:crs-conversion");
   if (!waiting || !halt?.deadline) throw new Error("16 Nov has a halt with a deadline");
   waiting.deadline = { at: "2026-11-17T02:00:00Z", reason: "Dispatch before the scheduled sync" };
-  await render(body);
+  container = document.createElement("div");
+  container.className = "today";
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<TodayTable snapshot={body} />));
+  unmount = () => act(async () => root.unmount());
   const chip = row(halt.id).querySelector(".yours-when .yours-due");
-  const offset = new Date(halt.deadline.at).getTimezoneOffset();
-  const at =
-    offset === 0
-      ? "Wed 00:00 · open 6d. Before the next upstream sync, 11-18 00:00"
-      : offset === 360
-        ? "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00"
-        : "Wed 14:00 · open 6d. Before the next upstream sync, 11-18 14:00";
   expect(chip?.getAttribute("data-tone")).toBe("bad");
-  expect(chip?.getAttribute("aria-label")).toBe(`in 1d. ${at}`);
-  expect(chip?.getAttribute("data-tip")).toBe(at);
+  expect(chip?.getAttribute("aria-label")).toBe(`in 1d. ${expectedTip}`);
+  expect(chip?.getAttribute("data-tip")).toBe(expectedTip);
   expect(chip?.getAttribute("tabindex")).toBe("0");
   expect(chip?.textContent).toBe("in 1d");
   const amber = row(waiting.id).querySelector(".yours-due");
   expect(amber?.getAttribute("data-tone")).toBe("warn");
   expect(amber?.getAttribute("aria-label")).toContain("Dispatch before the scheduled sync");
   expect(row("blocked:sync-run:indexer").querySelector(".yours-due")).toBeNull();
+});
+
+it("refreshes the deadline age on its countdown tick and says overdue deadlines are due", async () => {
+  process.env.TZ = "UTC";
+  vi.useFakeTimers();
+  vi.setSystemTime("2026-11-17T00:00:00.000Z");
+  const body = nov16();
+  const halt = body.briefing.lines?.find(({ id }) => id === "blocked:halt:crs-conversion");
+  if (!halt) throw new Error("16 Nov has its halt");
+  halt.deadline = { at: "2026-11-17T00:01:00.000Z", reason: "Act now" };
+  for (const member of halt.members) member.since = "2026-11-16T00:01:00.000Z";
+  await render(body);
+  const chip = () => row(halt.id).querySelector(".yours-due");
+  expect(chip()?.textContent).toBe("in 1m");
+  expect(chip()?.getAttribute("data-tip")).toContain("open 23h");
+  await act(async () => vi.advanceTimersByTime(60_000));
+  expect(chip()?.textContent).toBe("due");
+  expect(chip()?.getAttribute("aria-label")).toMatch(/^due\./);
+  expect(chip()?.getAttribute("data-tip")).toContain("open 1d");
 });
 
 it("a group stays collapsed and names its forks; one chevron button opens it, and one row at a time", async () => {
@@ -669,7 +710,7 @@ it("adds at least to only the split whose source was not read", async () => {
   integration.notRead = [];
   upstream.notRead = ["search"];
   await render(body);
-  expect(chips("yours")).toEqual(["bad 3+ blocked", "warn 22 to do"]);
+  expect(chips("yours")).toEqual(["bad 3+ blocked", "warn 22+ to do"]);
   await unmount();
   container.remove();
 
@@ -677,6 +718,28 @@ it("adds at least to only the split whose source was not read", async () => {
   release.notRead = ["legal"];
   await render(body);
   expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 to do"]);
+});
+
+it.each([
+  ["fleet", "3+ blocked", "22+ to do"],
+  ["github", "3+ blocked", "22+ to do"],
+  ["runs", "3+ blocked", "22+ to do"],
+  ["approvals", "3 blocked", "22+ to do"],
+  ["lifecycle", "3+ blocked", "22+ to do"],
+  ["details", "3 blocked", "22 to do"],
+  ["upstream", "3+ blocked", "22+ to do"],
+  ["radar", "3 blocked", "22+ to do"],
+  ["template", "3+ blocked", "22+ to do"],
+  ["auth", "3 blocked", "22 to do"],
+  ["security", "3 blocked", "22+ to do"],
+] as const)("maps an unread %s source to its Today sections", async (area, blocked, todo) => {
+  const body = whole();
+  for (const source of body.areas) source.envelope.state = "fresh";
+  const source = body.areas.find((entry) => entry.area === area);
+  if (!source) throw new Error(`Fixture needs ${area}`);
+  source.envelope.state = "unread";
+  await render(body);
+  expect(chips("yours")).toEqual([`bad ${blocked}`, `warn ${todo}`]);
 });
 
 it("names what the Forks chip counts, and draws none when no fork is stopped", async () => {

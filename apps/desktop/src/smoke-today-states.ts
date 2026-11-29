@@ -232,6 +232,19 @@ function twoPairBusy(busy: ViewSnapshot) {
   return snapshot;
 }
 
+function longWhere(snapshot: ViewSnapshot) {
+  const line = snapshot.briefing.lines?.find(
+    ({ members, rollout }) => members.length === 1 && !rollout,
+  );
+  const member = line?.members[0];
+  assert(line && member, "The row capture has a single-fork row for a long Where name");
+  const fork = "storage-with-an-unbroken-long-service-name";
+  line.subject = fork;
+  line.forks = [fork];
+  member.fork = fork;
+  return snapshot;
+}
+
 /** One integration source is not read on the busy fleet; all other reads stay complete. */
 function oneUnreadBusy(busy: ViewSnapshot) {
   const snapshot = twoPairBusy(busy);
@@ -453,13 +466,29 @@ function blockedDue(_calm: ViewSnapshot, busy: ViewSnapshot) {
 }
 
 const BLOCKED_DUE = `document.querySelector('.today [data-section=blocked] .yours-due[data-tone="bad"]')`;
+const BLOCKED_HEAD =
+  "document.querySelector('.today [data-section=blocked] .yours-what .yours-head-button')";
 
 /** Tabs to the red chip from its row's headline and checks its reason shows on focus. */
 async function focusDue(context: TodayCaptureContext) {
   const { window, rendered } = context;
-  // A hidden window's page is unfocused, and :focus-visible matches only in a focused page.
   window.webContents.focus();
-  await window.webContents.executeJavaScript(`${BLOCKED_DUE}.focus()`);
+  const atHead = async () =>
+    (await window.webContents.executeJavaScript(
+      `document.activeElement === ${BLOCKED_HEAD}`,
+    )) as boolean;
+  const atDue = async () =>
+    (await window.webContents.executeJavaScript(
+      `document.activeElement === ${BLOCKED_DUE}`,
+    )) as boolean;
+  const tab = () => {
+    window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Tab" });
+    window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab" });
+  };
+  for (let key = 0; key < 100 && !(await atHead()); key++) tab();
+  assert.equal(await atHead(), true, "Tab reaches the Blocked row's headline");
+  for (let key = 0; key < 20 && !(await atDue()); key++) tab();
+  assert.equal(await atDue(), true, "Tab reaches the Blocked row's deadline from its headline");
   await rendered(
     `document.activeElement === ${BLOCKED_DUE} && ${BLOCKED_DUE}.matches(":focus-visible")`,
   );
@@ -635,14 +664,110 @@ export async function captureTodayShared(
 }
 
 /** Every visible row mark stays inside the row and its box at the requested centre widths. */
-async function assertTodayRowBounds(context: TodayCaptureContext, centre: string) {
+async function assertTodayRowBounds(
+  context: TodayCaptureContext,
+  centre: string,
+  snapshot: ViewSnapshot,
+) {
+  const expected = (snapshot.briefing.lines ?? []).map((line) => {
+    const single = line.members.length === 1 && !line.rollout ? line.members[0] : undefined;
+    const dispatch = line.rollout?.tally?.find(({ state }) => state === "to-dispatch")?.forks;
+    const forks = single
+      ? []
+      : dispatch?.length
+        ? dispatch
+        : [...new Set(line.members.map(({ fork }) => fork))].filter((fork) => fork !== "fleet");
+    const source = line.detail ?? line.proved;
+    const detail = [
+      ...(source && source !== forks.join(", ") ? [source] : []),
+      ...(forks.length ? [forks.join(", ")] : []),
+      ...(single?.ids.some((id) => id.startsWith("port:")) ? ["counted on Upstream"] : []),
+    ].join(" · ");
+    return {
+      id: line.id,
+      what: (line.what ?? line.headline).replace(/[.!?]$/, ""),
+      detail,
+      pairs: line.status?.length ?? 1,
+      open: !!single?.primary || !!line.rollout,
+      when: !!line.deadline || !!line.age,
+    };
+  });
   const faults: string[] = await context.window.webContents.executeJavaScript(`(() => {
+    const expected = ${JSON.stringify(expected)};
     const faults = [];
+    const rows = [...document.querySelectorAll(".today .yours-row:not(.yours-row--sub)")];
+    const visible = (part) => {
+      if (!part) return false;
+      const style = getComputedStyle(part);
+      return !!part.getClientRects().length && part.getBoundingClientRect().width > 0 &&
+        part.getBoundingClientRect().height > 0 && style.visibility === "visible" &&
+        style.display !== "none" && !part.closest("[hidden]");
+    };
+    const textRanges = (part) => {
+      const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+      const ranges = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        ranges.push(...range.getClientRects());
+      }
+      return ranges.filter(({ width, height }) => width > 0 && height > 0);
+    };
+    for (const row of expected) {
+      const drawn = rows.find((candidate) => candidate.dataset.lineId === row.id);
+      if (!drawn) {
+        faults.push(row.id + " row is missing");
+        continue;
+      }
+      const required = {
+        icon: drawn.querySelector(":scope > .today-tile svg"),
+        where: drawn.querySelector(":scope > .yours-where"),
+        what: drawn.querySelector(":scope > .yours-what"),
+        status: drawn.querySelector(":scope > .yours-status"),
+      };
+      for (const [name, part] of Object.entries(required)) {
+        if (!visible(part)) faults.push(row.id + " " + name + " is not visible");
+      }
+      const whereName = required.where?.querySelector(".today-fork-name");
+      const whereText = whereName?.textContent?.trim() ?? "";
+      if (${JSON.stringify(centre)} === "520" && whereText.length > 24) {
+        const nameStyle = getComputedStyle(whereName);
+        if (nameStyle.overflow !== "hidden" || nameStyle.textOverflow !== "ellipsis")
+          faults.push(row.id + " long Where is not ellipsized");
+        if (whereName.title !== whereText)
+          faults.push(row.id + " long Where does not expose its full name on hover");
+        if (whereName.scrollWidth <= whereName.clientWidth)
+          faults.push(row.id + " long Where fixture does not overflow");
+      }
+      const head = required.what?.querySelector(".yours-head-button")?.textContent?.trim() ?? "";
+      if (head !== row.what) faults.push(row.id + " What changed from " + row.what + " to " + head);
+      const detail = required.what?.querySelector("small")?.textContent?.trim() ?? "";
+      if (detail !== row.detail)
+        faults.push(row.id + " detail changed from " + row.detail + " to " + detail);
+      if (row.pairs > 1 && !drawn.querySelector(".yours-status .yours-n2:not(.yours-n2--gap)"))
+        faults.push(row.id + " second Status pair is missing");
+      const open = drawn.querySelector(":scope > .yours-open")?.querySelector("a,button");
+      if (row.open && !visible(open)) faults.push(row.id + " Open is missing");
+      if (!row.open && open) faults.push(row.id + " Open should be absent");
+      if (
+        ${JSON.stringify(centre)} === "full" &&
+        open?.matches(".kit-link") &&
+        open.scrollWidth > open.clientWidth + 1
+      )
+        faults.push(row.id + " Open label is clipped");
+      const when = drawn.querySelector(":scope > .yours-when");
+      if (!when) faults.push(row.id + " When column is missing");
+      if (row.when && !visible(when)) faults.push(row.id + " When text is not visible");
+      if (!row.when && when?.textContent?.trim())
+        faults.push(row.id + " When text is unexpected");
+    }
     for (const row of document.querySelectorAll(".today .yours-row")) {
       const rowBox = row.getBoundingClientRect();
       const box = row.closest(".yours-box")?.getBoundingClientRect();
       if (!box) continue;
-      for (const part of row.querySelectorAll(":scope > *, :scope .today-gap, :scope .yours-due, :scope .yours-name, :scope .yours-chevron, :scope .kit-link, :scope button, :scope a")) {
+      const parts = row.querySelectorAll(":scope > *, :scope .today-gap, :scope .yours-due, :scope .yours-name, :scope .yours-chevron, :scope .kit-link, :scope button, :scope a");
+      for (const part of parts) {
         for (const rect of part.getClientRects()) {
           if (!rect.width || !rect.height) continue;
           const name = part.className || part.tagName;
@@ -652,6 +777,16 @@ async function assertTodayRowBounds(context: TodayCaptureContext, centre: string
           if (rect.left < box.left - .5 || rect.right > box.right + .5 ||
               rect.top < box.top - .5 || rect.bottom > box.bottom + .5)
             faults.push(name + " crosses its box");
+        }
+      }
+      for (const part of row.querySelectorAll(":scope > .yours-what, :scope > .yours-status, :scope > .yours-open, :scope > .yours-when")) {
+        for (const rect of textRanges(part)) {
+          if (rect.left < rowBox.left - .5 || rect.right > rowBox.right + .5 ||
+              rect.top < rowBox.top - .5 || rect.bottom > rowBox.bottom + .5)
+            faults.push((part.className || part.tagName) + " text crosses its row");
+          if (rect.left < box.left - .5 || rect.right > box.right + .5 ||
+              rect.top < box.top - .5 || rect.bottom > box.bottom + .5)
+            faults.push((part.className || part.tagName) + " text crosses its box");
         }
       }
       const where = row.querySelector(":scope > .yours-where")?.getBoundingClientRect();
@@ -687,11 +822,11 @@ export async function captureTodayRows(
   context: TodayCaptureContext,
   snapshots: { calm: ViewSnapshot; busy: ViewSnapshot },
 ) {
-  const busy = twoPairBusy(snapshots.busy);
+  const busy = longWhere(twoPairBusy(snapshots.busy));
   const surfaces = [
     { id: "busy", snapshot: busy },
     { id: "red", snapshot: mainRed(snapshots.calm, busy) },
-    { id: "busy-one-unread", snapshot: oneUnreadBusy(snapshots.busy) },
+    { id: "busy-one-unread", snapshot: longWhere(oneUnreadBusy(snapshots.busy)) },
   ] as const;
   const files: string[] = [];
   for (const centre of SHARED_CENTRES) {
@@ -708,7 +843,7 @@ export async function captureTodayRows(
             palette,
           );
           await context.rendered('document.querySelector(".today .yours-row .yours-status")');
-          await assertTodayRowBounds(context, centre.name);
+          await assertTodayRowBounds(context, centre.name, surface.snapshot);
           const file = `today-rows-${surface.id}-${centre.name}-${appearance}-${palette}.png`;
           await captureTodayFrame(context, join(context.output, file));
           files.push(file);

@@ -137,13 +137,10 @@ export function Status({
       )}
       {rest.map((pair) => (
         <span key={pair.word} className="yours-n2" title={pair.title}>
-          {pair.tone ? (
-            <span className={`yours-word-${pair.tone}`}>
-              {pair.n} {pair.word}
-            </span>
-          ) : (
-            `${pair.n} ${pair.word}`
-          )}
+          <b>{pair.n}</b>
+          <span>
+            <Word pair={pair} />
+          </span>
         </span>
       ))}
       {gap && (
@@ -191,6 +188,7 @@ export function rowWhere(line: Pick<TodayLine, "forks" | "members" | "subject">)
   const forks = [...new Set(line.forks ?? line.members.map(({ fork }) => fork))].filter(
     (fork) => fork !== "fleet",
   );
+  if (forks.length === 0) return line.subject;
   return forks.length === 1 ? (forks[0] ?? line.subject) : forksWord(forks.length);
 }
 
@@ -220,17 +218,6 @@ export function ageInOneUnit(age: string | undefined): string | undefined {
     parts[3] === undefined ? Number(parts[1]) * 24 + Number(parts[2]) : Number(parts[3]);
   if (hours < 24) return `${hours}h`;
   return `${Math.round(hours / 24)}d`;
-}
-
-const AGE_UNIT_SECONDS: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
-
-/** Core's ages ("40s", "25m", "21h", "4d", "4d 12h") in seconds; anything else is unknown. */
-export function ageInSeconds(age: string | undefined) {
-  if (!age || !/^(?:\d+d(?: \d+h)?|\d+[hms])$/.test(age)) return undefined;
-  let seconds = 0;
-  for (const [, count, unit] of age.matchAll(/(\d+)([dhms])/g))
-    seconds += Number(count) * (AGE_UNIT_SECONDS[unit ?? ""] ?? 0);
-  return seconds;
 }
 
 function span(ms: number): string {
@@ -276,16 +263,23 @@ export function Due({
   tone,
   reason,
   age,
+  since,
 }: {
   at: string;
   tone: "bad" | "warn";
   reason?: string | undefined;
   age?: string | undefined;
+  since?: string | undefined;
 }) {
   const now = useNow(60_000);
-  const words = [`${dayClock(at)}${age ? ` · open ${ageInOneUnit(age)}` : ""}`, reason]
+  const open =
+    since && Number.isFinite(Date.parse(since))
+      ? relative(since, now).replace(/ ago$/, "")
+      : age && ageInOneUnit(age);
+  const words = [`${dayClock(at)}${open ? ` · open ${open}` : ""}`, reason]
     .filter(Boolean)
     .join(". ");
+  const countdown = Date.parse(at) > now ? relative(at, now) : "due";
   return (
     <span
       className="yours-due today-tipped"
@@ -293,11 +287,11 @@ export function Due({
       role="note"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: the reason shows on focus as on hover
       tabIndex={0}
-      aria-label={`${relative(at, now)}. ${words}`}
+      aria-label={`${countdown}. ${words}`}
       data-tip={words}
     >
       <Icon name="clock" size={12} />
-      {Date.parse(at) > now ? relative(at, now) : "due"}
+      {countdown}
     </span>
   );
 }

@@ -21,9 +21,11 @@ afterEach(async () => {
 });
 
 it.each([
-  ["America/Chicago", "18:00"],
-  ["UTC", "11-07 00:00"],
-])("reads a Today deadline's instant under TZ=%s", async (zone) => {
+  ["America/Chicago", "Fri 18:00 · open 21h. Before the next upstream sync, 18:00"],
+  ["UTC", "Sat 00:00 · open 21h. Before the next upstream sync, 11-07 00:00"],
+  ["Asia/Kathmandu", "Sat 05:45 · open 21h. Before the next upstream sync, 11-07 05:45"],
+  ["Pacific/Kiritimati", "Sat 14:00 · open 21h. Before the next upstream sync, 14:00"],
+])("reads a Today deadline's instant under TZ=%s", async (zone, expected) => {
   process.env.TZ = zone;
   vi.resetModules();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -43,9 +45,5 @@ it.each([
   };
   await act(async () => root.render(<TodayTable snapshot={body} />));
   const today = container.querySelector(".yours-due")?.getAttribute("data-tip");
-  expect(today).toBe(
-    zone === "UTC"
-      ? "Sat 00:00 · open 21h. Before the next upstream sync, 11-07 00:00"
-      : "Fri 18:00 · open 21h. Before the next upstream sync, 18:00",
-  );
+  expect(today).toBe(expected);
 });
