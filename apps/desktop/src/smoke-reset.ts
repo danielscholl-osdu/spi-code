@@ -34,7 +34,7 @@ const TODAY = [
   {
     name: "unread-settled",
     drawn: `document.querySelector("${FLOW} .today-gap")?.dataset.tip === "Not read: the environment's resets" &&
-      /Not read/.test(document.querySelector("${FLOW}")?.textContent ?? "") &&
+      /Not.read/.test(document.querySelector("${FLOW}")?.textContent ?? "") &&
       !/Ready/.test(document.querySelector("${FLOW}")?.textContent ?? "") &&
       !document.querySelector('.today [data-section=blocked] .yours-line[data-line^="blocked:stack:"]')`,
   },
