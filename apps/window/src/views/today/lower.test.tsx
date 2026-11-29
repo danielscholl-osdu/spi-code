@@ -278,7 +278,7 @@ it("a scheduled row whose figure core did not send is not zero", async () => {
 
 it.each([
   ["every fork read", true, "0to dispatch"],
-  ["a fork not read", false, "?to dispatch"],
+  ["a capped template compare", false, "?to dispatch"],
 ])("the scheduled Template sync keeps its row with no rollout: %s", async (_case, read, says) => {
   const body = recorded();
   const { fleet } = todayOf(body);

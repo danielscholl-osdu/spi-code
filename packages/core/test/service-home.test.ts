@@ -10,6 +10,7 @@ import { rolloutVisual } from "../src/brief/place-visuals";
 import { forkReads, serviceHome, versionBump } from "../src/brief/service-home";
 import { serviceWork } from "../src/brief/service-work";
 import { todaySummary } from "../src/brief/today-summary";
+import { TEMPLATE_REPO } from "../src/config";
 import type { DeploymentFact, Facts, IssueFact, PastPrFact, PrFact, RunFact } from "../src/facts";
 import type { DismissEntry } from "../src/model/dismiss";
 import { buildModel } from "../src/model/index";
@@ -937,6 +938,7 @@ test.each([
   ["one open template PR on target", "open", false, true],
   ["one fork behind by changes that reach no fork", "behind", false, true],
   ["one template row not read", "unread", false, false],
+  ["no template read on record", "no records", false, false],
 ] as const)("steady Template coverage: %s", (_label, state, complete, read) => {
   const { facts } = handBuilt();
   const { homes, briefing, causes, lines, model } = project(facts);
@@ -962,6 +964,17 @@ test.each([
       deployments: model.forkDeployments,
       sources: [],
       template,
+      templateReads:
+        state === "no records"
+          ? []
+          : [
+              {
+                source: TEMPLATE_REPO,
+                object: `repos/${TEMPLATE_REPO}/compare/marker...head`,
+                observedAt: sweep.toISOString(),
+                completeness: { kind: "complete" },
+              },
+            ],
     },
   );
   const door = fleet.doors.find(({ id }) => id === "template");
