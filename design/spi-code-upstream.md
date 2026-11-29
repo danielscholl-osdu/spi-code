@@ -30,11 +30,11 @@ Three cells, always boxed and always the same shape, in the order a change trave
 |---|---|---|---|
 | Open upstream | “90 · 4 near merge” | “12 forks” | Always grey |
 | Queued | “3 stopped”, else “1 to rule”, “1 to upgrade” or “1 to review”, else “1 running”, else “13 behind”, else “0 behind” | Commits and forks, or “sync in 4h” | Red, amber, blue, grey, green, in that order |
-| Synced | “6 failing”, else “2 to approve”, else “13 synced” | The rest, or “last 14d” | Red only for a stopped integration, amber for failing or to approve, else green |
+| Synced | “2 stopped”, else “6 failing”, else “2 to approve”, else “13 synced” | The rest, or “last 14d” | Red only for a stopped integration, amber for failing or to approve, else green |
 
-Synced's failing and to approve counts are Today's Integration members. Failing is amber, as on Today's Integration cell. Synced is green only when GitHub was fully read and no integration member is Blocked or To do. A cascade that only waits is a figure, never a row.
+Synced's stopped, failing and to approve counts are Today's Integration members. Failing is amber, as on Today's Integration cell. Synced is green only when GitHub was fully read and no integration member is Blocked or To do. A cascade that only waits is a figure, never a row.
 
-The place opens on Queued when it is red or amber, else on Synced when it is red or amber, else on Open upstream. The chosen stage and tab last for the session, and a selection survives a sweep.
+The opening stage is Queued when it is red or amber, else Synced when it is red or amber, else Open upstream. The pinned row opens the stage last chosen this session, else the opening stage. Today's Upstream cell always opens Queued. The chosen stage and tab last for the session, and a selection survives a sweep.
 
 ## Tabs
 
@@ -44,7 +44,7 @@ By fork, then By change. By fork opens first. Its chips, “3 blocked” and “
 
 - In Queued and Synced, By fork has one row per fork. A Today row that groups forks is split into its members, each with its own Status, and the section's sum does not change. Forks that share one passive state, such as “0 behind” or “0 synced”, share a row.
 - A row for a Today member keeps Today's id and Status.
-- What prints the commits, with the cause in grey beneath: “13 commits” over “no filter rule for schemathesis-tests”. It never prints Today's What.
+- What prints the commits, with the cause in grey beneath: “13 commits” over “no filter rule for schemathesis-tests”. It never prints Today's What. Synced's Blocked and To do rows name commits only as Synced says.
 - A fork in two sections is one row in the more urgent one. Its second Status pair counts in that pair's own section: “1 halted” over “1 to review” is one blocked and one to do.
 
 ## Open upstream
@@ -62,13 +62,13 @@ Readiness is GitLab's own merge status. The first that applies wins:
 | Near merge | GitLab reports `mergeable` |
 | In review | Every other status, an unknown one included |
 
-A fork's row names its readiest merge request, newest first, with readiness as its first pair. What an open change would do is the second pair, in Today's words: to upgrade, to rule, to adapt. With no such change the second pair is the next readiness. Drafts and quiet merge requests are one row each in Backlog.
+A fork's row names its readiest merge request, newest first, with readiness as its first pair. What an open change would do is the second pair, in Today's words: to upgrade, to rule, to adapt. With no such change the second pair is the next readiness. Drafts and quiet merge requests are one row each in Backlog, whose When is the row's oldest age.
 
 No merge date is predicted, and no approval is claimed that was not read.
 
 ## Queued
 
-The sections are Blocked, To do, Automation, Backlog and Activity. An empty section is not drawn.
+The sections are Blocked, To do, Automation and Activity. An empty section is not drawn. Queued draws no Backlog until a source names what it holds.
 
 | Section | Holds |
 |---|---|
@@ -87,9 +87,9 @@ Hovering the commits gives the split: “3 need action · 4 arrive · 6 merges �
 
 The sections are Blocked, To do and Activity.
 
-Blocked and To do are Today's Integration and cascade members, with Today's Status. They are how the place shows what is stuck before main.
+Blocked and To do are Today's Integration and cascade members, with Today's Status. They are how the place shows what is stuck before main. Such a row names a commit count only when core ties its PR to the fork's latest sync; otherwise What is the cause alone. A fork with a Blocked or To do row has no Activity row.
 
-An Activity row is a fork's latest sync PR merged in the last 14 days: “14 commits”, “1 synced”, “4d ago”. A fork with a Blocked or To do row has no Activity row. The place says synced and never “on main”, because core cannot prove main for one sync. The fork's page and Today's Main cell show main.
+An Activity row is a fork's latest sync PR merged in the last 14 days: “14 commits”, “1 synced”, “4d ago”. The place says synced and never “on main”, because core cannot prove main for one sync. The fork's page and Today's Main cell show main.
 
 A sync's commits are the GitLab compare between the upstream commit its title names and the one the sync before it names, labelled “Commits between sync targets”. They have titles and parents only, so a synced commit has no effect word. Without that compare the row reads “range not read” and still counts as a sync.
 
@@ -101,14 +101,16 @@ Every change has one key, the first that applies: the halt entry, the Java versi
 
 A halt or toolchain group is named by its entry or value: “renovate.json”, “os-core-common 10.0.0”. A title group takes its newest title. So “os-core-common 10.0.0” is one row on the five forks whose queues carry it, and “os-core-common 10.0.1” joins the open changes of file, storage and indexer, though their titles differ.
 
-In Open upstream each listed change in one fork has its own row, and the rows sum to the cell. In Queued and Synced, changes in one fork share one “Single changes” row, and the rows need not sum: a fork whose sync failed may have no row here. By fork is the complete list.
+A group never crosses stages. In Open upstream it sits in the section of its readiest member. Its first pair is that readiness and how many members have it, and its second the effect or nothing. Opened, each member says its own.
+
+In Open upstream each listed change in one fork has its own row, every open merge request is in exactly one row, and the members sum to the cell. In Queued and Synced, changes in one fork share one “Single changes” row, and the rows need not sum: a fork whose sync failed may have no row here. By fork is the complete list.
 
 ## Opened rows
 
 - **Open upstream** lists the fork's merge requests with readiness and effect, then its drafts and quiet ones as counts. A single merge request does not repeat its title.
 - **Queued** has, in order: forks missing the same rule, Needs action with an amber dot, Arrives, Dropped, Merge commits, then the action and pills.
-- **Synced** has the commits between sync targets, then Merge commits.
-- **By change** lists each member with its fork and its link.
+- **Synced** has the commits between sync targets, then Merge commits. A row whose PR core does not tie to that sync has neither.
+- **By change** lists each member with its fork and its link, and in Open upstream its own readiness and effect.
 
 Ask about this ends a fork's row and the row of one merge request or a one-fork group. A group on several forks has none. What Copilot is told is in [threads](spi-code-threads.md).
 
@@ -132,7 +134,7 @@ On a first read the place says “Reading the fleet.” and draws no flow.
 
 ## Sidebar
 
-The pinned row's mark is Today's.
+The pinned row's mark is Today's, and where it lands is under Flow.
 
 ## Narrowest centre
 
