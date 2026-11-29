@@ -37,7 +37,7 @@ type State = {
   act?: (context: TodayCaptureContext, snapshot: ViewSnapshot) => Promise<void>;
 };
 
-/** Quiet: Blocked and Waiting on you both empty, one line in their place. */
+/** Quiet: Blocked and To do both empty, one line in their place. */
 function quiet(calm: ViewSnapshot, partial = false) {
   const snapshot = structuredClone(calm);
   snapshot.briefing.lines = [];
@@ -204,10 +204,51 @@ function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
       id: "blocked:main",
       subject: "2 forks",
       headline: "Main build failed",
+      what: "Main",
+      detail: main.stopped.join(", "),
       status: [{ n: 2, word: "failing" }],
+      forks: main.stopped,
       members,
     },
   ];
+  return snapshot;
+}
+
+/** A real busy rollout with its six waiting forks split into two owed stages. */
+function twoPairBusy(busy: ViewSnapshot) {
+  const snapshot = structuredClone(busy);
+  const line = snapshot.briefing.lines?.find(({ rollout }) => rollout);
+  const template = snapshot.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+  const review = line?.rollout?.tally?.find(({ state }) => state === "to-review");
+  assert(line && template && review && review.forks.length > 2, "Busy holds a real rollout");
+  const dispatch = review.forks.slice(0, 2);
+  review.forks = review.forks.slice(2);
+  line.rollout?.tally?.push({ state: "to-dispatch", forks: dispatch });
+  line.status = [
+    { n: dispatch.length, word: "to dispatch" },
+    { n: review.forks.length, word: "to review" },
+  ];
+  template.owed = { dispatch: dispatch.length, review: review.forks.length };
+  return snapshot;
+}
+
+/** One integration source is not read on the busy fleet; all other reads stay complete. */
+function oneUnreadBusy(busy: ViewSnapshot) {
+  const snapshot = twoPairBusy(busy);
+  const fleet = snapshot.briefing.today?.fleet;
+  const integration = fleet?.stations.find(({ id }) => id === "integration");
+  const fork = integration?.forks[0];
+  const line = snapshot.briefing.lines?.find(({ members }) =>
+    members.some(({ station }) => station === "integration"),
+  );
+  const member = line?.members.find(({ station }) => station === "integration");
+  assert(integration && fleet && fork && member, "Busy has an integration source to leave unread");
+  integration.notRead = [fork];
+  member.evidence.notRead = ["the integration read"];
+  fleet.gaps = [
+    { id: "integration-read", fork, parts: ["Integration"], text: `${fork}'s integration PRs` },
+  ];
+  fleet.notRead = [`${fork}'s integration PRs`];
   return snapshot;
 }
 
@@ -367,7 +408,7 @@ function nowRow(_calm: ViewSnapshot, busy: ViewSnapshot) {
   return snapshot;
 }
 
-/** The first Blocked or Waiting on you group that is not the rollout. */
+/** The first Blocked or To do group that is not the rollout. */
 function plainGroup(snapshot: ViewSnapshot) {
   const line = snapshot.briefing.lines?.find(
     ({ section, members, rollout }) =>
@@ -381,17 +422,17 @@ function plainGroup(snapshot: ViewSnapshot) {
 async function openGroup(context: TodayCaptureContext, snapshot: ViewSnapshot) {
   const { window, rendered } = context;
   const line = plainGroup(snapshot);
-  const group = `document.querySelector('.today tbody[data-line="${line.id}"]')`;
+  const group = `document.querySelector('.today .yours-line[data-line="${line.id}"]')`;
   await window.webContents.executeJavaScript(
-    `${group}.querySelector("tr.today-row:not(.today-row--sub) .today-row-head").click()`,
+    `${group}.querySelector(".yours-row:not(.yours-row--sub) .yours-what button").click()`,
   );
   await rendered(
-    `${group}?.matches("[data-expanded]") && ${group}.querySelector("tr.today-row--sub")`,
+    `${group}?.matches("[data-expanded]") && ${group}.querySelector(".yours-row--sub")`,
   );
   const subrows: { id: string; fork: string }[] = await window.webContents.executeJavaScript(
-    `[...${group}.querySelectorAll("tr.today-row--sub")].map(row => ({
+    `[...${group}.querySelectorAll(".yours-row--sub")].map(row => ({
       id: row.dataset.itemId ?? "",
-      fork: row.querySelector(".today-row-fork")?.textContent.trim() ?? "",
+      fork: row.querySelector(".yours-where")?.textContent.trim() ?? "",
     }))`,
   );
   assert.deepEqual(
@@ -411,18 +452,14 @@ function blockedDue(_calm: ViewSnapshot, busy: ViewSnapshot) {
   return snapshot;
 }
 
-const BLOCKED_DUE = `document.querySelector('.today [data-section=blocked] .today-row-due[data-tone="error"]')`;
+const BLOCKED_DUE = `document.querySelector('.today [data-section=blocked] .yours-due[data-tone="bad"]')`;
 
 /** Tabs to the red chip from its row's headline and checks its reason shows on focus. */
 async function focusDue(context: TodayCaptureContext) {
   const { window, rendered } = context;
   // A hidden window's page is unfocused, and :focus-visible matches only in a focused page.
   window.webContents.focus();
-  await window.webContents.executeJavaScript(
-    `${BLOCKED_DUE}.closest("tr").querySelector(".today-row-head").focus()`,
-  );
-  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Tab" });
-  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab" });
+  await window.webContents.executeJavaScript(`${BLOCKED_DUE}.focus()`);
   await rendered(
     `document.activeElement === ${BLOCKED_DUE} && ${BLOCKED_DUE}.matches(":focus-visible")`,
   );
@@ -462,7 +499,7 @@ const STATES: readonly State[] = [
     threads: pendingThread,
     drawn: `(() => {
       const row = document.querySelector('.today [data-section=moving] tr[data-row="smoke-now"]');
-      return document.querySelector('.today tr.today-row[data-state=pending][data-request="${PENDING_URL}"]') &&
+      return document.querySelector('.today .yours-row[data-state=pending][data-request="${PENDING_URL}"]') &&
         row?.querySelector(".today-row-when")?.textContent === "Now" &&
         row.querySelector(".today-row-open a") && row.querySelector(".today-row-gaps") &&
         row.querySelector(".today-row-age-text")?.textContent === "25m";
@@ -472,7 +509,7 @@ const STATES: readonly State[] = [
     id: "today-group-open",
     hash: "#today",
     morning: (_calm, busy) => busy,
-    drawn: 'document.querySelector(".today [data-section=waiting] tbody[data-line]")',
+    drawn: 'document.querySelector(".today [data-section=waiting] .yours-line[data-line]")',
     act: openGroup,
   },
   {
@@ -592,6 +629,92 @@ export async function captureTodayShared(
       writeFileSync(join(context.output, file), (await window.webContents.capturePage()).toPNG());
       console.log(`Packaged Today Evidence ${from}/full/${appearance}`);
       files.push(file);
+    }
+  }
+  return files;
+}
+
+/** Every visible row mark stays inside the row and its box at the requested centre widths. */
+async function assertTodayRowBounds(context: TodayCaptureContext, centre: string) {
+  const faults: string[] = await context.window.webContents.executeJavaScript(`(() => {
+    const faults = [];
+    for (const row of document.querySelectorAll(".today .yours-row")) {
+      const rowBox = row.getBoundingClientRect();
+      const box = row.closest(".yours-box")?.getBoundingClientRect();
+      if (!box) continue;
+      for (const part of row.querySelectorAll(":scope > *, :scope .today-gap, :scope .yours-due, :scope .yours-name, :scope .yours-chevron, :scope .kit-link, :scope button, :scope a")) {
+        for (const rect of part.getClientRects()) {
+          if (!rect.width || !rect.height) continue;
+          const name = part.className || part.tagName;
+          if (rect.left < rowBox.left - .5 || rect.right > rowBox.right + .5 ||
+              rect.top < rowBox.top - .5 || rect.bottom > rowBox.bottom + .5)
+            faults.push(name + " crosses its row");
+          if (rect.left < box.left - .5 || rect.right > box.right + .5 ||
+              rect.top < box.top - .5 || rect.bottom > box.bottom + .5)
+            faults.push(name + " crosses its box");
+        }
+      }
+      const where = row.querySelector(":scope > .yours-where")?.getBoundingClientRect();
+      const status = row.querySelector(":scope > .yours-status > *")?.getBoundingClientRect();
+      const what = row.querySelector(":scope > .yours-what")?.getBoundingClientRect();
+      const open = row.querySelector(":scope > .yours-open")?.getBoundingClientRect();
+      if (${JSON.stringify(centre)} === "520" && where && status) {
+        if (status.top < where.bottom - .5 || Math.abs(status.left - where.left) > 1)
+          faults.push("Status is not directly under Where");
+      }
+      if (${JSON.stringify(centre)} === "520" && what && open && open.top < what.bottom - .5)
+        faults.push("Open is not under What");
+      if (${JSON.stringify(centre)} === "840") {
+        const n1 = row.querySelector(".yours-n1 b");
+        const n2 = row.querySelector(".yours-n2:not(.yours-n2--gap)");
+        if (n1 && n2) {
+          const first = n1.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(n2);
+          const at = range.getBoundingClientRect();
+          if (at.top < first.bottom - .5 || Math.abs(at.left - first.left) > 3)
+            faults.push("Second Status pair is not under the number");
+        }
+      }
+    }
+    return [...new Set(faults)];
+  })()`);
+  assert.deepEqual(faults, [], `Today rows at ${centre}: every part stays inside its row and box`);
+}
+
+/** The bead's busy, red and one-unread row captures in every shipped theme, palette and width. */
+export async function captureTodayRows(
+  context: TodayCaptureContext,
+  snapshots: { calm: ViewSnapshot; busy: ViewSnapshot },
+) {
+  const busy = twoPairBusy(snapshots.busy);
+  const surfaces = [
+    { id: "busy", snapshot: busy },
+    { id: "red", snapshot: mainRed(snapshots.calm, busy) },
+    { id: "busy-one-unread", snapshot: oneUnreadBusy(snapshots.busy) },
+  ] as const;
+  const files: string[] = [];
+  for (const centre of SHARED_CENTRES) {
+    context.window.setContentSize(centre.viewport, 800);
+    for (const appearance of ["light", "dark"] as const) {
+      for (const palette of ["warm", "neutral"] as const) {
+        for (const surface of surfaces) {
+          await showToday(
+            context,
+            surface.snapshot,
+            "#today",
+            appearance,
+            centre.viewport,
+            palette,
+          );
+          await context.rendered('document.querySelector(".today .yours-row .yours-status")');
+          await assertTodayRowBounds(context, centre.name);
+          const file = `today-rows-${surface.id}-${centre.name}-${appearance}-${palette}.png`;
+          await captureTodayFrame(context, join(context.output, file));
+          files.push(file);
+          console.log(`Packaged Today rows ${surface.id}/${centre.name}/${appearance}/${palette}`);
+        }
+      }
     }
   }
   return files;

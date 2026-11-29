@@ -68,7 +68,7 @@ function pinStateOf(id: string, pins: readonly string[]): PinState {
 }
 
 /**
- * Find (PS-12): Go to, Services, and Today's Blocked, Waiting on you and Can wait rows. The shell
+ * Find (PS-12): Go to, Services, and Today's Blocked, To do and Can wait rows. The shell
  * opens it from ⌘K or Ctrl+K (through PanelControls' shortcuts) and from the sidebar's field. ⏎
  * opens a result; ⌘↩ (Ctrl+Enter) opens a place or a service and pins it, leaving a pin where it
  * is; the sidebar's fixed block opens unpinned. ⌘⇧P (Ctrl+Shift+P) pins or unpins the highlighted result in place, as its pointer-only

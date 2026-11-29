@@ -934,16 +934,24 @@ export function briefingItems(briefing: ViewSnapshot["briefing"]) {
 /** A member's row: its line's own row when it is the only member, else its sub-row. */
 export const memberRow = (line: string, member: number, single: boolean) =>
   single
-    ? `tr.today-row:not(.today-row--sub)${at(line)}`
-    : `tr.today-row--sub${at(`${line}/members/${member}`)}`;
+    ? `.yours-row:not(.yours-row--sub)${at(line)}`
+    : `.yours-row--sub${at(`${line}/members/${member}`)}`;
 
 /** Where a member sits before anything opens: its own row, or its collapsed group's row. */
 export const memberHome = (line: string, member: number, single: boolean, id: string) =>
   single
     ? memberRow(line, member, single)
-    : `tr.today-row:not(.today-row--sub)${at(line)}[data-member-ids~=${quote(id)}]`;
+    : `.yours-row:not(.yours-row--sub)${at(line)}[data-member-ids~=${quote(id)}]`;
 
-/** Today's Blocked and Waiting on you: each line's row, and a sub-row per member of a group. */
+function currentAge(fallback: string, since: string | undefined): string {
+  if (!since) return ageInOneUnit(fallback) ?? fallback;
+  const minutes = Math.max(1, Math.floor(Math.abs(Date.now() - Date.parse(since)) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+/** Today's Blocked and To do: each line's row, and a sub-row per member of a group. */
 export function tableCases(snapshot: ViewSnapshot): Reach[] {
   const cases: Reach[] = [];
   const add: Add = (pointer, value, where, selector, extra = {}) => {
@@ -952,7 +960,7 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
   const items = briefingItems(snapshot.briefing);
   (snapshot.briefing.lines ?? []).forEach((line, index) => {
     const pointer = `/briefing/lines/${index}`;
-    const head = `tr.today-row:not(.today-row--sub)${at(pointer)}`;
+    const head = `.yours-row:not(.yours-row--sub)${at(pointer)}`;
     const single = line.members.length === 1 && !line.rollout;
     add(`${pointer}/id`, line.id, TODAY, head, { attribute: "data-line-id" });
     add(
@@ -962,44 +970,88 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       (root) => root.querySelector(head)?.closest("section"),
       { attribute: "data-section" },
     );
-    add(`${pointer}/subject`, line.subject, TODAY, `${head} .today-fork-name`);
-    add(`${pointer}/headline`, plainTitle(line.headline), TODAY, `${head} .today-row-what button`);
+    const names = [...new Set(line.forks ?? line.members.map(({ fork }) => fork))].filter(
+      (fork) => fork !== "fleet",
+    );
+    const where =
+      names.length === 1
+        ? (names[0] ?? line.subject)
+        : `${names.length} ${names.length === 1 ? "fork" : "forks"}`;
+    add(`${pointer}/subject`, where, TODAY, `${head} .today-fork-name`);
+    add(`${pointer}/headline`, plainTitle(line.headline), TODAY, `${head} .yours-what button`, {
+      attribute: "title",
+    });
+    add(
+      `${pointer}/what`,
+      plainTitle(line.what ?? line.headline),
+      TODAY,
+      `${head} .yours-what button`,
+    );
+    line.status?.forEach(({ n, word }, status) => {
+      const pair =
+        status === 0 ? `${head} .yours-status .yours-n1` : `${head} .yours-status .yours-n2`;
+      if (status === 0) add(`${pointer}/status/${status}/n`, n, TODAY, `${pair} b`);
+      add(`${pointer}/status/${status}/word`, status === 0 ? word : `${n} ${word}`, TODAY, pair, {
+        contains: true,
+      });
+    });
     if (line.rollout) {
       const item = items.find(([, entry]) => entry.id === "rollout");
       if (item?.[1].origin)
         add(`${item[0]}/origin`, item[1].origin, TODAY, head, {
           attribute: "data-origin",
           opens: {
-            click: `${head} .today-row-what button`,
-            opened: `${head}[data-open] + tr .opened-body`,
+            click: `${head} .yours-what button`,
+            opened: `${head}[data-open] + .yours-body .opened-body`,
           },
         });
     }
     line.rollout?.withoutPr.forEach((fork, at_) => {
-      const open = home("Today, rollout", STARTS.today, `${head} .today-row-what button`);
+      const open = home("Today, rollout", STARTS.today, `${head} .yours-what button`);
       add(
         `${pointer}/rollout/withoutPr/${at_}`,
         fork,
         open,
-        `${head} + tr .today-rollout-detail span`,
+        `${head} + .yours-body .today-rollout-detail span`,
         {
           contains: true,
         },
       );
     });
     if (line.age)
-      add(`${pointer}/age`, ageInOneUnit(line.age), TODAY, `${head} .today-row-age-text`);
+      add(
+        `${pointer}/age`,
+        line.deadline
+          ? ageInOneUnit(line.age)
+          : currentAge(
+              line.age,
+              line.members.reduce<string | undefined>(
+                (oldest, member) =>
+                  member.since && (!oldest || Date.parse(member.since) < Date.parse(oldest))
+                    ? member.since
+                    : oldest,
+                undefined,
+              ),
+            ),
+        TODAY,
+        `${head} .yours-${line.deadline ? "due" : "when"}`,
+        { contains: true, ...(line.deadline ? { attribute: "data-tip" } : {}) },
+      );
     if (line.deadline)
       add(
         `${pointer}/deadline/reason`,
         plainTitle(timedText(line.deadline.reason, { hint: false })),
         TODAY,
-        `${head} .today-row-due`,
+        `${head} .yours-due`,
         {
           attribute: "aria-label",
+          contains: true,
         },
       );
-    if (line.proved) add(`${pointer}/proved`, line.proved, TODAY, `${head} .today-row-proved`);
+    if (line.detail ?? line.proved)
+      add(`${pointer}/detail`, line.detail ?? line.proved, TODAY, `${head} .yours-what small`, {
+        contains: true,
+      });
     line.rollout?.tally?.forEach(({ state, forks }, at_) => {
       forks.forEach((fork, i) => {
         const segment = `${head} .today-rollout-seg[data-fork=${quote(fork)}]`;
@@ -1014,7 +1066,7 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
     });
     const opened = single
       ? TODAY
-      : home(`Today, ${line.id} opened`, STARTS.today, `${head} .today-row-what button`);
+      : home(`Today, ${line.id} opened`, STARTS.today, `${head} .yours-what button`);
     line.members.forEach((member, at_) => {
       const base = `${pointer}/members/${at_}`;
       const row = memberRow(pointer, at_, single);
@@ -1022,8 +1074,8 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       add(`${base}/id`, member.id, TODAY, row, { attribute: "data-item-id" });
       const fork = single ? line.subject : member.fork;
       const opens = {
-        click: `${row} .today-row-what button`,
-        opened: `${row}[data-open] + tr.today-row-body .opened-body`,
+        click: `${row} .yours-what button`,
+        opened: `${row}[data-open] + .yours-body .opened-body`,
       };
       for (const [item, entry] of items) {
         if (entry.id !== member.id && !member.ids.includes(entry.id)) continue;
@@ -1037,11 +1089,20 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
           add(`${item}/scope`, entry.scope, TODAY, `${row} .today-fork-name`, { opens });
       }
       if (member.age)
-        add(`${base}/age`, ageInOneUnit(member.age), TODAY, `${row} .today-row-age-text`);
+        add(
+          `${base}/age`,
+          single && line.deadline ? ageInOneUnit(member.age) : currentAge(member.age, member.since),
+          TODAY,
+          `${row} .yours-${single && line.deadline ? "due" : "when"}`,
+          {
+            contains: true,
+            ...(single && line.deadline ? { attribute: "data-tip" } : {}),
+          },
+        );
       if (member.station)
         add(`${base}/station`, member.station, TODAY, row, { attribute: "data-station" });
       if (member.primary)
-        add(`${base}/primary/url`, member.primary.url, TODAY, `${row} .today-row-open a`, {
+        add(`${base}/primary/url`, member.primary.url, TODAY, `${row} .yours-open a`, {
           attribute: "href",
         });
     });
@@ -1841,15 +1902,9 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       "spicode-djg.9: these line fields show only in a row's opened body (spicode-djg.8), or are core's join keys",
   },
   "today-row-words": {
-    patterns: [
-      "/briefing/lines/#/what",
-      "/briefing/lines/#/detail",
-      "/briefing/lines/#/status/#/n",
-      "/briefing/lines/#/status/#/word",
-      "/briefing/lines/#/forks/#",
-    ],
+    patterns: ["/briefing/lines/#/forks/#"],
     reason:
-      "spicode-mknz.3: core sends Today's row words; spicode-mknz.5 draws them in What, Status and Where",
+      "Where draws core's fork total or one fork; the individual fork names are only needed when a group opens",
   },
   transport: {
     patterns: [

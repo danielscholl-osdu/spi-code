@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type TodayCounts, todayCounts, type ViewSnapshot } from "@spi-code/contracts";
+import { todayCounts, type ViewSnapshot } from "@spi-code/contracts";
 import { useId } from "react";
 import { navigate, type TodayFilter, type TodayTab } from "../../app/navigation.js";
 import { ariaShortcut } from "../../app/shortcuts.js";
@@ -9,6 +9,7 @@ import { openCause } from "./CanWait.js";
 import { FleetFlow } from "./FleetFlow.js";
 import { Forks } from "./Forks.js";
 import { FILTER_NAMES, filterFigure, filterLines, fleetCells } from "./fleet.js";
+import { caveatAreas } from "./read.js";
 import { TodayTable } from "./Table.js";
 
 const TABS = [
@@ -16,11 +17,46 @@ const TABS = [
   { id: "forks", label: "Forks" },
 ] as const satisfies readonly { id: "yours" | TodayTab; label: string }[];
 
-/** The split a count reads as words: "3 blocked", "15 waiting", a count of none left out. */
-export function splitWords(counts: TodayCounts): { tone: "bad" | "warn"; text: string }[] {
+type PresentedCount = { n: number; atLeast: boolean };
+
+const FLOW_AREAS = new Set(["github", "runs", "upstream"]);
+
+function yoursCounts(snapshot: ViewSnapshot, station?: TodayFilter) {
+  const counts = todayCounts({
+    lines: filterLines(snapshot.briefing.lines ?? [], station),
+  });
+  const fleet = snapshot.briefing.today?.fleet;
+  const unread = (...ids: string[]) =>
+    [...(fleet?.stations ?? []), ...(fleet?.doors ?? [])].some(
+      (figure) =>
+        ids.includes(figure.id) &&
+        figure.notRead.length > 0 &&
+        (station === undefined || station === figure.id),
+    ) ||
+    (ids.includes("template") &&
+      fleet?.doors.find(({ id }) => id === "template")?.coverage?.read === false &&
+      (station === undefined || station === "template"));
+  const outside =
+    station === undefined && caveatAreas(snapshot).some(({ area }) => !FLOW_AREAS.has(area));
+  const shown = (n: number, partial: boolean): PresentedCount => ({
+    n,
+    atLeast: outside || partial,
+  });
+  return {
+    blocked: shown(counts.blocked, unread("upstream", "main")),
+    todo: shown(counts.waiting, unread("sync", "integration", "template")),
+  };
+}
+
+export const countText = ({ n, atLeast }: PresentedCount) => `${n}${atLeast ? "+" : ""}`;
+
+function countWords({
+  blocked,
+  todo,
+}: ReturnType<typeof yoursCounts>): { tone: "bad" | "warn"; text: string }[] {
   return [
-    ...(counts.blocked ? [{ tone: "bad" as const, text: `${counts.blocked} blocked` }] : []),
-    ...(counts.waiting ? [{ tone: "warn" as const, text: `${counts.waiting} waiting` }] : []),
+    ...(blocked.n ? [{ tone: "bad" as const, text: `${countText(blocked)} blocked` }] : []),
+    ...(todo.n ? [{ tone: "warn" as const, text: `${countText(todo)} to do` }] : []),
   ];
 }
 
@@ -57,14 +93,12 @@ export function TodayHome({
       go: navigate,
     });
   const stopped = fleet?.forks.stopped ?? [];
-  const yours = splitWords(todayCounts(briefing));
+  const yours = countWords(yoursCounts(snapshot));
   const scope =
     station &&
     [
       FILTER_NAMES[station],
-      ...splitWords(todayCounts({ lines: filterLines(briefing.lines ?? [], station) })).map(
-        ({ text }) => text,
-      ),
+      ...countWords(yoursCounts(snapshot, station)).map(({ text }) => text),
     ].join(" · ");
   const { notRead, cascade } = station
     ? filterFigure(fleet, station)
@@ -72,7 +106,7 @@ export function TodayHome({
   return (
     <>
       {flow && <FleetFlow cells={flow} />}
-      <div className="today-tabrow">
+      <div className="today-tabrow" data-tab={active}>
         <div className="today-tabs" role="tablist" aria-label="Today tabs">
           {TABS.map(({ id, label }) => (
             <button
@@ -132,7 +166,7 @@ export function TodayHome({
             <TodayTable
               snapshot={snapshot}
               station={station}
-              {...(station ? { calm: notRead.length ? null : "Nothing waiting on you here." } : {})}
+              {...(station ? { calm: notRead.length ? null : "No action here" } : {})}
             />
           </>
         )}

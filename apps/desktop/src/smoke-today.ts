@@ -44,7 +44,7 @@ const SCROLLER = 'document.querySelector(".today-frame").closest(".centre-body >
 
 const blocksScript = `(() => {
   const frame = document.querySelector(".today-frame");
-  return [...frame.querySelectorAll(".fleet, .today-calm, .today-section[data-section]")]
+  return [...frame.querySelectorAll(".fleet, .today-calm, .yours-section[data-section], .today-section[data-section]")]
     .map(item => {
       const { y, height } = item.getBoundingClientRect();
       const name = item.dataset.section ??
@@ -160,25 +160,43 @@ export function pendingThread(snapshot: ViewSnapshot) {
 }
 
 /**
- * At a narrow centre: Yours rows whose What cell is narrower than half the centre or whose Link
- * sits beside What rather than under it, and pending requests drawn outside the four-column grid.
+ * At a narrow centre, every visible glyph, word and arrow stays inside its row and box. Status
+ * starts below Where and Open below What; pending requests use the same six-column row.
  */
 const narrowRowsScript = `(() => {
   const centre = document.querySelector(".centre-body").getBoundingClientRect().width;
   const faults = [];
-  for (const row of document.querySelectorAll('.today .today-section:not([data-section="forks"]) tr.today-row')) {
+  for (const row of document.querySelectorAll(".today .yours-row")) {
     const where = row.closest("[data-section]")?.dataset.section ?? row.dataset.state ?? "row";
-    const what = row.querySelector(":scope > td.today-row-what")?.getBoundingClientRect();
-    const link = row.querySelector(":scope > td.today-row-open")?.getBoundingClientRect();
-    if (!what) continue;
-    if (what.width < centre / 2) faults.push(\`\${where}: What \${Math.round(what.width)}px\`);
-    if (link && link.top < what.bottom - 0.5) faults.push(\`\${where}: Link beside What, not under it\`);
+    const rowBox = row.getBoundingClientRect();
+    const box = row.closest(".yours-box")?.getBoundingClientRect();
+    const what = row.querySelector(":scope > .yours-what")?.getBoundingClientRect();
+    const whereBox = row.querySelector(":scope > .yours-where")?.getBoundingClientRect();
+    const status = row.querySelector(":scope > .yours-status > *")?.getBoundingClientRect();
+    const open = row.querySelector(":scope > .yours-open")?.getBoundingClientRect();
+    if (!what || !whereBox || !status || !open || !box) continue;
+    if (status.top < whereBox.bottom - 0.5) faults.push(\`\${where}: Status is beside Where, not under it\`);
+    if (Math.abs(status.left - whereBox.left) > 1) faults.push(\`\${where}: Status does not align with Where\`);
+    if (open.top < what.bottom - 0.5) faults.push(\`\${where}: Open beside What, not under it\`);
+    const parts = row.querySelectorAll(":scope > .today-tile, :scope > .yours-where, :scope > .yours-what, :scope > .yours-status, :scope > .yours-open, :scope > .yours-when, :scope .today-gap, :scope .yours-due, :scope .yours-name, :scope .yours-chevron, :scope .kit-link, :scope button, :scope a");
+    for (const part of parts) {
+      for (const rect of part.getClientRects()) {
+        if (!rect.width || !rect.height) continue;
+        if (rect.left < rowBox.left - 0.5 || rect.right > rowBox.right + 0.5 ||
+            rect.top < rowBox.top - 0.5 || rect.bottom > rowBox.bottom + 0.5)
+          faults.push(\`\${where}: \${part.className} crosses its row\`);
+        if (rect.left < box.left - 0.5 || rect.right > box.right + 0.5 ||
+            rect.top < box.top - 0.5 || rect.bottom > box.bottom + 0.5)
+          faults.push(\`\${where}: \${part.className} crosses its box\`);
+      }
+    }
   }
-  const pending = [...document.querySelectorAll('.today [data-state="pending"]')];
+  const pending = [...document.querySelectorAll('.today .yours-row[data-state="pending"]')];
   for (const request of pending) {
     const cells = [...request.children].map(cell => cell.className).join(" ");
-    if (!request.matches(".today-section tr.today-row") || cells !== "today-row-fork today-row-what today-row-open today-row-age")
-      faults.push(\`pending \${request.dataset.request}: outside the Fork, What, Link and Age grid\`);
+    if (!request.matches(".yours-section .yours-row") ||
+        cells !== "today-tile yours-where yours-where--one yours-what yours-status yours-open yours-when")
+      faults.push(\`pending \${request.dataset.request}: outside the six-column row\`);
   }
   return { faults, pending: pending.length };
 })()`;
@@ -292,13 +310,13 @@ export async function captureMornings(
         let opened: string | undefined;
         if (surface.open) {
           await window.webContents.executeJavaScript(
-            'document.querySelector(".today [data-section] tr.today-row .today-row-what button").click()',
+            'document.querySelector(".today [data-section] .yours-row .yours-what button").click()',
           );
           await rendered(
-            'document.querySelector(".today tr.today-row[data-open] + tr.today-row-body[data-open] .opened-body")',
+            'document.querySelector(".today .yours-row[data-open] + .yours-body[data-open] .opened-body")',
           );
           opened = await window.webContents.executeJavaScript(
-            `(() => { const button = document.querySelector(".today tr.today-row[data-open] .today-row-what button");
+            `(() => { const button = document.querySelector(".today .yours-row[data-open] .yours-what button");
               return button.getAttribute("aria-label") ?? button.textContent.trim(); })()`,
           );
         }

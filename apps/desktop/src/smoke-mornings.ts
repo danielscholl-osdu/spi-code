@@ -49,7 +49,7 @@ export function lineMembersText(
  * id or a group's `data-member-ids`. Opened subrows are skipped; the group-open capture checks them.
  */
 export const DRAWN_MEMBERS = `Object.fromEntries(${JSON.stringify(TODAY_SECTIONS)}.map(section => [section,
-  [...document.querySelectorAll(".today [data-section=" + section + "] tr.today-row:not(.today-row--sub)")].flatMap(row => row.dataset.itemId ? [row.dataset.itemId] : (row.dataset.memberIds || "").split(" ").filter(Boolean))]))`;
+  [...document.querySelectorAll(".today [data-section=" + section + "] .yours-row:not(.yours-row--sub)")].flatMap(row => row.dataset.itemId ? [row.dataset.itemId] : (row.dataset.memberIds || "").split(" ").filter(Boolean))]))`;
 
 /** Throws unless Today's collapsed rows carry exactly the members of core's lines, each in its section. */
 export function assertDrawnMembers(drawn: unknown, members: unknown, label: string): void {
@@ -66,6 +66,7 @@ export const TODAY_BLOCKS = [
   "calm",
   "blocked",
   "waiting",
+  "pending",
   "moving",
   "can-wait",
   "history",
@@ -127,12 +128,12 @@ export type MorningSurface = (typeof MORNING_SURFACES)[number];
 const DESIGN = {
   flow: "Today, Fleet flow and D6: Upstream, Sync PR, Integration and Main with the four doors and Environment",
   yours:
-    "Today, Yours: Blocked, Waiting on you, Moving without you, Can wait by cause and Last 24 hours in one grid; D5: no On Today chip or place link",
-  rows: "X4: Today is a table (Fork, What, Open, Age)",
+    "Today, Yours: Blocked, To do, pending, Automation, Backlog and Activity, in the shared six-column rows; no On Today chip or place link",
+  rows: "X4: Today uses icon, Where, What, Status, Open and When",
   filter:
     "Today, Filter: Sync PR pressed keeps its rows and group members in Yours, names its scope and count on the tab row, and hides every other section",
   bad: "Z4: what the sweep did not read opens Evidence",
-  narrow: "Today's table at a narrow centre",
+  narrow: "Today's six-column rows at a narrow centre",
   open: "Today, Yours: a headline expands its row in place",
 } as const;
 

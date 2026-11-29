@@ -312,7 +312,7 @@ export const VIEW_SURFACES = [
     name: "Today / Back after acknowledgement, its rows still drawn",
     route: "today",
     place: "Today",
-    selector: ".today [data-section] tr.today-row",
+    selector: ".today [data-section] .yours-row",
     designSection: "decision.md draft 7: Headline; PRD PS-03, PS-19, AU-09",
     qualified: true,
   },
@@ -483,7 +483,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
 
 /**
  * Qualifiers 2 to 7: Today's calm sentence, the sidebar's Today count, the member rows Blocked and
- * Waiting on you draw, the members of the fixture's lines, and "acknowledged <cursor> · seen
+ * To do draw, the members of the fixture's lines, and "acknowledged <cursor> · seen
  * <cursor> · since <n>" from the acknowledgement and the snapshot, then core's count.
  */
 function assertAcknowledgedToday(qualifiers: readonly string[]): void {

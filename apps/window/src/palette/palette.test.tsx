@@ -154,7 +154,7 @@ it("ignores Ctrl+K with the legacy IME keyCode 229", async () => {
 
 it("lists Go to, Services and Today's rows from the routes and the snapshot, without lenses or Actions", async () => {
   await act(async () => findField()?.click());
-  expect(labels()).toEqual(["Go to", "Services", "Blocked", "Waiting on you", "Can wait"]);
+  expect(labels()).toEqual(["Go to", "Services", "Blocked", "To do", "Can wait"]);
   expect(palette()?.textContent).not.toMatch(/Actions/);
   expect(rows("go-to")).toEqual([
     "Todaypage",
@@ -168,12 +168,10 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
   expect(rows("services")).toEqual(["partition", "1entitlements", "1legal", "schema", "file"]);
   expect(rows("lenses")).toEqual([]);
   expect(palette()?.querySelector('[data-group="lenses"]')).toBeNull();
-  expect(rows("blocked")).toEqual([
-    "entitlements · Sync halted: no filter rule for schemathesis-tests",
-  ]);
+  expect(rows("blocked")).toEqual(["entitlements · Upstream sync"]);
   expect(rows("waiting")).toEqual([
-    "legal · Sync PR has a failed check",
-    "Upstream · 3 upstream provider changes to port",
+    "legal · Sync PR",
+    "2 forks · Provider changes",
     "osdu-spi-stack · 1 outside PR waits for workflow approval",
   ]);
   expect(rows("can-wait")).toEqual([
@@ -194,10 +192,12 @@ it.each(WATCH_SNAPSHOTS)(
     const drawn = (selector: string) =>
       [...container.querySelectorAll(selector)].map(
         (row) =>
-          `${row.querySelector(".today-row-fork")?.textContent} · ${row.querySelector(".today-row-what button")?.textContent}`,
+          `${row.querySelector(".today-fork-name")?.textContent} · ${row.querySelector(".yours-what button, .today-row-what button")?.textContent}`,
       );
     const lines = (section: string) =>
-      drawn(`[data-section=${section}] tbody[data-line] > tr.today-row:not(.today-row--sub)`);
+      drawn(
+        `[data-section=${section}] :is(.yours-line > .yours-row:not(.yours-row--sub), tbody[data-line] > tr.today-row:not(.today-row--sub))`,
+      );
     const causes = drawn("tr.today-row--cause");
     await shortcut({ ctrlKey: true });
     const blocked = rows("blocked");
@@ -293,9 +293,9 @@ it("moves with the arrows, opens with Enter, and filters as the operator types",
   expect(highlighted()).toBe("Upstreampage");
 
   await type("legal");
-  expect(labels()).toEqual(["Services", "On legal", "Waiting on you", "Can wait", "Ask"]);
+  expect(labels()).toEqual(["Services", "On legal", "To do", "Can wait", "Ask"]);
   expect(rows("services")).toEqual(["1legal"]);
-  expect(rows("waiting")).toEqual(["legal · Sync PR has a failed check"]);
+  expect(rows("waiting")).toEqual(["legal · Sync PR", "2 forks · Provider changes"]);
   expect(highlighted()).toBe("1legal");
   await key("Enter");
   expect(palettes()).toHaveLength(0);
@@ -518,11 +518,11 @@ it.each([
   await act(async () => option?.click());
   expect(palettes()).toHaveLength(0);
   expect(window.location.hash).toBe("#today");
-  const open = [...container.querySelectorAll<HTMLElement>("tr.today-row[data-open]")];
+  const open = [...container.querySelectorAll<HTMLElement>(".yours-row[data-open]")];
   expect(open).toHaveLength(1);
   expect(open[0]?.dataset.lineId).toBe(line);
   expect(open[0]?.dataset.itemId).toBe(member);
-  expect(open[0]?.classList.contains("today-row--sub")).toBe(false);
+  expect(open[0]?.classList.contains("yours-row--sub")).toBe(false);
   expect(scrolled.mock.contexts).toContain(open[0]);
   expect(selectionStore.getState().selected).toBeNull();
 });
@@ -539,11 +539,11 @@ it("opens a rollout line of one fork on its group row, as Today draws it", async
   await shortcut({ ctrlKey: true });
   await type("not synced yet");
   await key("Enter");
-  const open = [...container.querySelectorAll<HTMLElement>("tr.today-row[data-open]")];
+  const open = [...container.querySelectorAll<HTMLElement>(".yours-row[data-open]")];
   expect(open).toHaveLength(1);
   expect(open[0]?.dataset.lineId).toBe(rollout?.id);
   expect(open[0]?.dataset.itemId).toBeUndefined();
-  expect(open[0]?.classList.contains("today-row--sub")).toBe(false);
+  expect(open[0]?.classList.contains("yours-row--sub")).toBe(false);
 });
 
 it("opens a Can wait row in place on Today", async () => {
@@ -564,7 +564,7 @@ it("lands on Today with nothing open when the chosen line has gone", async () =>
   await act(async () => openTodayLine(body.briefing.lines, "waiting:gone"));
   expect(window.location.hash).toBe("#today");
   expect(openSelection()).toBeNull();
-  expect(container.querySelector("tr.today-row[data-open]")).toBeNull();
+  expect(container.querySelector(".yours-row[data-open]")).toBeNull();
 });
 
 it("lands on Today with nothing open when activating a stale Can wait result", async () => {
@@ -619,6 +619,7 @@ it("ranks the best match class first and keeps group order on ties", () => {
     "on:entitlements",
     "blocked",
     "can-wait",
+    "waiting",
   ]);
   expect(
     filterPaletteGroups(groups, "flow").flatMap(({ items }) => items.map((i) => i.label)),

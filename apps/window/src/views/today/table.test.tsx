@@ -19,8 +19,9 @@ import {
   useOpenSelection,
 } from "../../app/navigation.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
+import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
-import { timedText, when } from "../../time.js";
+import { when } from "../../time.js";
 import { TodayHome } from "./Home.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
 import { ageInOneUnit, todayRowOf } from "./Table.js";
@@ -67,6 +68,7 @@ afterEach(async () => {
   threadStore.setState(initialThreadState, true);
   harness.restore();
   window.location.hash = "";
+  vi.useRealTimers();
 });
 
 async function render(snapshot: ViewSnapshot = nov16(), hash = "#today") {
@@ -82,12 +84,12 @@ async function render(snapshot: ViewSnapshot = nov16(), hash = "#today") {
 
 const section = (id: string) => container.querySelector(`[data-section=${id}]`);
 const row = (lineId: string, itemId?: string) => {
-  const found = [...container.querySelectorAll<HTMLTableRowElement>("tr.today-row")].find(
+  const found = [...container.querySelectorAll<HTMLElement>(".yours-row")].find(
     (tr) =>
       tr.dataset.lineId === lineId &&
       (itemId === undefined
-        ? !tr.classList.contains("today-row--sub")
-        : tr.dataset.itemId === itemId && tr.classList.contains("today-row--sub")),
+        ? !tr.classList.contains("yours-row--sub")
+        : tr.dataset.itemId === itemId && tr.classList.contains("yours-row--sub")),
   );
   if (!found) throw new Error(`Missing row ${lineId} ${itemId ?? ""}`);
   return found;
@@ -104,24 +106,21 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
   act(async () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, ...init }));
   });
-const opened = () => [...container.querySelectorAll("tr.today-row-body")];
+const opened = () => [...container.querySelectorAll(".yours-body")];
 const bodyAfter = (tr: Element) =>
-  tr.nextElementSibling?.classList.contains("today-row-body") ? tr.nextElementSibling : null;
+  tr.nextElementSibling?.classList.contains("yours-body") ? tr.nextElementSibling : null;
 
-const yoursRows = () =>
-  container.querySelectorAll(
-    "tr.today-row:not(.today-row--sub, .today-row--place, .today-row--cause)",
-  );
+const yoursRows = () => container.querySelectorAll(".yours-row:not(.yours-row--sub)");
 /** Every member Yours draws, a collapsed group's members by its row's data-member-ids. */
 const memberIds = () =>
   [
     ...container.querySelectorAll<HTMLElement>(
-      "[data-section] tr.today-row:not(.today-row--sub):is([data-item-id], [data-member-ids])",
+      "[data-section] .yours-row:not(.yours-row--sub):is([data-item-id], [data-member-ids])",
     ),
   ].flatMap(({ dataset }) =>
     dataset.itemId ? [dataset.itemId] : (dataset.memberIds?.split(" ") ?? []),
   );
-const expand = (lineId: string) => click(row(lineId).querySelector(".today-row-what button"));
+const expand = (lineId: string) => click(row(lineId).querySelector(".yours-what button"));
 const station = (id: string) =>
   container.querySelector<HTMLElement>(`.fleet-cell[data-station=${id}]`);
 const door = (id: string) => container.querySelector<HTMLElement>(`.fleet-cell[data-door=${id}]`);
@@ -131,8 +130,7 @@ const chips = (id: string) =>
   [...(tab(id)?.querySelectorAll<HTMLElement>(".today-tab-count") ?? [])].map(
     (chip) => `${chip.dataset.tone} ${chip.textContent}`,
   );
-const headCount = (id: string) =>
-  section(id)?.querySelector(".today-section-head .today-section-count")?.textContent;
+const headCount = (id: string) => section(id)?.querySelector(".yours-head h2")?.textContent;
 const scope = () => container.querySelector(".today-tabrow .today-filter-scope")?.textContent;
 const value = (id: string) => {
   const visible = (station(id) ?? door(id))?.querySelector(".fleet-value")?.cloneNode(true) as
@@ -147,12 +145,13 @@ const readout = (id: string) => [value(id), station(id)?.querySelector(".fleet-s
 const chip = (id: string) =>
   (station(id) ?? door(id))?.querySelector<HTMLAnchorElement>(".today-gap");
 
-it("draws 16 Nov as 3 Blocked and 22 Waiting on you in 11 rows, with no verb", async () => {
+it("draws 16 Nov as 3 Blocked and 22 To do in 11 rows, with no verb", async () => {
   await render();
-  expect(section("blocked")?.querySelector(".today-section-count")?.textContent).toBe("3");
-  expect(section("waiting")?.querySelector(".today-section-count")?.textContent).toBe("22");
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 to do"]);
+  expect(section("blocked")?.querySelector("h2")?.textContent).toBe("Blocked");
+  expect(section("waiting")?.querySelector("h2")?.textContent).toBe("To do");
   expect(yoursRows()).toHaveLength(11);
-  expect(container.querySelectorAll("tr.today-row--sub")).toHaveLength(0);
+  expect(container.querySelectorAll(".yours-row--sub")).toHaveLength(0);
   const verbs = new Set(items.map(({ verb }) => verb).filter(Boolean));
   expect(verbs.size).toBeGreaterThan(3);
   for (const verb of verbs) expect(container.textContent).not.toContain(verb);
@@ -164,42 +163,40 @@ it("a group's headline opens the group's body, a member's expander opens that me
   const member = group?.members[1];
   if (!group || !member) throw new Error("The red PRs are a group");
   const header = row(group.id);
-  await click(header.querySelector(".today-row-what button"));
+  await click(header.querySelector(".yours-what button"));
   expect(opened()).toHaveLength(1);
   const body = bodyAfter(header);
   expect([...(body?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(
     group.steps,
   );
   expect(body?.textContent).not.toContain(member.fork);
-  expect(header.querySelector(".today-row-what button")?.getAttribute("aria-expanded")).toBe(
-    "true",
-  );
+  expect(header.querySelector(".yours-what button")?.getAttribute("aria-expanded")).toBe("true");
 
   const sub = row(group.id, member.id);
-  await click(sub.querySelector(".today-row-what button"));
+  await click(sub.querySelector(".yours-what button"));
   expect(opened()).toHaveLength(1);
   expect(bodyAfter(header)).toBeNull();
   expect(bodyAfter(sub)?.querySelector(".opened-body")).not.toBeNull();
   expect(bodyAfter(sub)?.querySelector("a[href='#today'], a[href^='#service']")).toBeNull();
 
-  await click(sub.querySelector(".today-row-what button"));
+  await click(sub.querySelector(".yours-what button"));
   expect(opened()).toHaveLength(0);
 });
 
 it("a fork's name opens its service page and opens no row; a subject that is no fork is words", async () => {
   await render();
   const halt = row("blocked:halt:crs-conversion");
-  await click(halt.querySelector(".today-row-fork button"));
+  await click(halt.querySelector(".yours-where button"));
   expect(route()).toEqual({ kind: "service", id: "crs-conversion" });
   expect(opened()).toHaveLength(0);
   await act(async () => navigate({ kind: "today" }));
   await expand("waiting:blocker:stack:lanes:gate2");
   const sub = row("waiting:blocker:stack:lanes:gate2", "gate2:legal");
-  await click(sub.querySelector(".today-row-fork button"));
+  await click(sub.querySelector(".yours-where button"));
   expect(route()).toEqual({ kind: "service", id: "legal" });
   await act(async () => navigate({ kind: "today" }));
   for (const id of ["waiting:rollout", "waiting:blocker:stack:lanes:gate2"]) {
-    const fork = row(id).querySelector(".today-row-fork");
+    const fork = row(id).querySelector(".yours-where");
     expect(fork?.querySelector("button")).toBeNull();
     expect(fork?.querySelector("span.today-fork-name")).not.toBeNull();
   }
@@ -211,18 +208,18 @@ it("counts the 6 Nov rollout PRs in Yours and opens the group and each PR separa
   const group = lines.find(({ rollout }) => rollout);
   if (!group) throw new Error("6 Nov has template sync PRs");
   await render(snapshot);
-  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 26 waiting"]);
+  expect(chips("yours")).toEqual(["bad 1+ blocked", "warn 26+ to do"]);
   await expand(group.id);
   for (const member of group.members) {
     expect(todayRowOf(lines, member.id)).toEqual({ kind: "item", id: member.id });
-    expect(row(group.id, member.id).querySelector(".today-row-open a")?.getAttribute("href")).toBe(
+    expect(row(group.id, member.id).querySelector(".yours-open a")?.getAttribute("href")).toBe(
       member.primary?.url,
     );
   }
   await act(async () => navigate({ kind: "today", station: "template" }));
   expect(row(group.id).dataset.memberIds?.split(" ")).toEqual(group.members.map(({ id }) => id));
   expect(todayRowOf(lines, "rollout")).toEqual({ kind: "line", id: group.id });
-  await click(row(group.id).querySelector(".today-row-what button"));
+  await click(row(group.id).querySelector(".yours-what button"));
   expect(
     [...container.querySelectorAll<HTMLElement>(`[data-line="${group.id}"] [data-item-id]`)].map(
       ({ dataset }) => dataset.itemId,
@@ -236,13 +233,13 @@ it("counts the 6 Nov rollout PRs in Yours and opens the group and each PR separa
 it("Esc closes the open row and a click elsewhere on Today closes it", async () => {
   await render();
   const halt = row("blocked:halt:crs-conversion");
-  await click(halt.querySelector(".today-row-what button"));
+  await click(halt.querySelector(".yours-what button"));
   expect(opened()).toHaveLength(1);
   await press("Escape");
   expect(opened()).toHaveLength(0);
-  expect(document.activeElement).toBe(halt.querySelector(".today-row-what button"));
+  expect(document.activeElement).toBe(halt.querySelector(".yours-what button"));
 
-  await click(halt.querySelector(".today-row-what button"));
+  await click(halt.querySelector(".yours-what button"));
   await act(async () => {
     section("waiting")?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   });
@@ -255,8 +252,8 @@ it("an opened row never repeats its own pill, and ⌘↵ opens the row's pill on
   const pill = halt?.members[0]?.primary;
   if (!halt || !pill) throw new Error("The halt row has its issue");
   const tr = row(halt.id);
-  expect(tr.querySelector(".today-row-open a")?.getAttribute("href")).toBe(pill.url);
-  await click(tr.querySelector(".today-row-what button"));
+  expect(tr.querySelector(".yours-open a")?.getAttribute("href")).toBe(pill.url);
+  await click(tr.querySelector(".yours-what button"));
   const sources = [...(bodyAfter(tr)?.querySelectorAll(".opened-body-sources a") ?? [])];
   expect(sources.map((a) => a.getAttribute("href"))).not.toContain(pill.url);
   await press("Enter", { metaKey: true });
@@ -264,20 +261,21 @@ it("an opened row never repeats its own pill, and ⌘↵ opens the row's pill on
 
   harness.spi.openExternal.mockClear();
   const group = row("waiting:blocker:stack:lanes:gate2");
-  expect(group.querySelector(".today-row-open a")).toBeNull();
-  await click(group.querySelector(".today-row-what button"));
+  expect(group.querySelector(".yours-open a")).toBeNull();
+  await click(group.querySelector(".yours-what button"));
   await press("Enter", { metaKey: true });
   expect(harness.spi.openExternal).not.toHaveBeenCalled();
 });
 
-it("⌀ n opens Evidence for its row; a member marks only a gap its group doesn't", async () => {
+it("one triangle opens Evidence for a row's own source, and a member repeats no group gap", async () => {
   await render();
   const storage = row("waiting:gate2:storage");
-  expect(storage.querySelector(".today-row-gaps")?.textContent).toBe("⌀ 1 ›");
-  expect(storage.querySelector(".today-row-gaps")?.getAttribute("aria-label")).toMatch(
-    / not read, open Evidence$/,
+  expect(storage.querySelector(".today-gap svg")).not.toBeNull();
+  expect(storage.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
+    /^Not read: Validation Summary job/,
   );
-  await click(storage.querySelector(".today-row-gaps"));
+  expect(storage.querySelector(".today-gap")?.textContent).toBe("");
+  await click(storage.querySelector(".today-gap"));
   expect(opened()).toHaveLength(0);
   expect(route()).toMatchObject({
     kind: "evidence",
@@ -287,29 +285,34 @@ it("⌀ n opens Evidence for its row; a member marks only a gap its group doesn'
 
   await act(async () => navigate({ kind: "today" }));
   const group = row("waiting:blocker:stack:lanes:gate2");
-  expect(group.querySelector(".today-row-gaps")?.textContent).toBe("⌀ 1 ›");
+  expect(group.querySelector(".today-gap")).not.toBeNull();
   await expand("waiting:blocker:stack:lanes:gate2");
   const subs = container.querySelectorAll(
-    'tr.today-row--sub[data-line-id="waiting:blocker:stack:lanes:gate2"]',
+    '.yours-row--sub[data-line-id="waiting:blocker:stack:lanes:gate2"]',
   );
   expect(subs).toHaveLength(5);
-  for (const sub of subs) expect(sub.querySelector(".today-row-gaps")).toBeNull();
-  await click(group.querySelector(".today-row-gaps"));
+  for (const sub of subs) expect(sub.querySelector(".today-gap")).toBeNull();
+  await click(group.querySelector(".today-gap"));
   expect(route()).toMatchObject({
     kind: "evidence",
     selection: { kind: "line", id: "waiting:blocker:stack:lanes:gate2" },
   });
 });
 
-it("a member's age is the age of its object, in one unit", async () => {
+it("a member's age refreshes from its object's time, without another sweep", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime("2026-11-17T00:02:00.000Z");
   await render();
   await expand("waiting:upgrade:os-core-common");
   const unit = row("waiting:upgrade:os-core-common", "gate1:unit");
-  expect(unit.querySelector(".today-row-age")?.textContent).toBe("10d");
+  expect(unit.querySelector(".yours-when")?.textContent).toBe("10d ago");
   expect(
     [...container.querySelectorAll("table")].map((table) => table.textContent).join(" "),
   ).not.toContain("59d");
-  expect(row("waiting:release-approval").querySelector(".today-row-age")?.textContent).toBe("7d");
+  expect(row("waiting:release-approval").querySelector(".yours-when")?.textContent).toBe("7d ago");
+  vi.setSystemTime("2026-11-18T00:02:00.000Z");
+  await act(async () => vi.advanceTimersByTime(60_000));
+  expect(unit.querySelector(".yours-when")?.textContent).toBe("11d ago");
   for (const [raw, shown] of [
     ["12s", "12s"],
     ["33m", "33m"],
@@ -332,23 +335,29 @@ it("a member's age is the age of its object, in one unit", async () => {
   }
 });
 
-it("a deadline is a chip on its row, red in Blocked and amber in Waiting on you, with its reason", async () => {
+it("a deadline is a chip on its row, red in Blocked and amber in To do, with its reason", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime("2026-11-17T00:00:00.000Z");
   const body = nov16();
   const waiting = body.briefing.lines?.find(({ id }) => id === "waiting:release-approval");
   const halt = body.briefing.lines?.find(({ id }) => id === "blocked:halt:crs-conversion");
   if (!waiting || !halt?.deadline) throw new Error("16 Nov has a halt with a deadline");
   waiting.deadline = { at: "2026-11-17T02:00:00Z", reason: "Dispatch before the scheduled sync" };
   await render(body);
-  const chip = row(halt.id).querySelector(".today-row-what .today-row-due");
-  expect(chip?.getAttribute("data-tone")).toBe("error");
-  expect(chip?.getAttribute("aria-label")).toBe(timedText(halt.deadline.reason, { hint: false }));
-  expect(chip?.getAttribute("data-tip")).toBe(chip?.getAttribute("aria-label"));
+  const chip = row(halt.id).querySelector(".yours-when .yours-due");
+  expect(chip?.getAttribute("data-tone")).toBe("bad");
+  expect(chip?.getAttribute("aria-label")).toBe(
+    "in 1d. Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
+  );
+  expect(chip?.getAttribute("data-tip")).toBe(
+    "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
+  );
   expect(chip?.getAttribute("tabindex")).toBe("0");
-  expect(chip?.textContent).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/);
-  const amber = row(waiting.id).querySelector(".today-row-due");
-  expect(amber?.getAttribute("data-tone")).toBe("warning");
-  expect(amber?.getAttribute("aria-label")).toBe("Dispatch before the scheduled sync");
-  expect(row("blocked:sync-run:indexer").querySelector(".today-row-due")).toBeNull();
+  expect(chip?.textContent).toBe("in 1d");
+  const amber = row(waiting.id).querySelector(".yours-due");
+  expect(amber?.getAttribute("data-tone")).toBe("warn");
+  expect(amber?.getAttribute("aria-label")).toContain("Dispatch before the scheduled sync");
+  expect(row("blocked:sync-run:indexer").querySelector(".yours-due")).toBeNull();
 });
 
 it("a group stays collapsed and names its forks; one chevron button opens it, and one row at a time", async () => {
@@ -356,47 +365,41 @@ it("a group stays collapsed and names its forks; one chevron button opens it, an
   const group = lines.find(({ id }) => id === "waiting:blocker:stack:lanes:gate2");
   if (!group) throw new Error("16 Nov has the red lanes group");
   const head = row(group.id);
-  const button = head.querySelector(".today-row-what button");
-  expect(head.querySelectorAll(".today-row-what button")).toHaveLength(1);
-  expect(button?.querySelector(".today-row-chevron svg")).not.toBeNull();
+  const button = head.querySelector(".yours-what button");
+  expect(head.querySelectorAll(".yours-what button")).toHaveLength(1);
+  expect(button?.querySelector(".yours-chevron svg")).not.toBeNull();
   expect(button?.textContent).toBe(group.headline);
   expect(button?.getAttribute("aria-expanded")).toBe("false");
-  expect(head.querySelector(".today-row-forks")?.textContent).toBe(
+  expect(head.querySelector(".yours-what small")?.textContent).toBe(
     [...new Set(group.members.map(({ fork }) => fork))].join(", "),
   );
-  expect(container.querySelectorAll(`tr.today-row--sub[data-line-id="${group.id}"]`)).toHaveLength(
-    0,
-  );
+  expect(container.querySelectorAll(`.yours-row--sub[data-line-id="${group.id}"]`)).toHaveLength(0);
   await click(button);
   expect(button?.getAttribute("aria-expanded")).toBe("true");
-  expect(head.querySelector(".today-row-forks")).toBeNull();
-  const after = [...container.querySelectorAll(`[data-line="${group.id}"] tr`)];
+  expect(head.querySelector(".yours-what small")).toBeNull();
+  const after = [...container.querySelectorAll(`[data-line="${group.id}"] > *`)];
   expect(after[0]).toBe(head);
-  expect(after[1]?.classList.contains("today-row-body")).toBe(true);
+  expect(after[1]?.classList.contains("yours-body")).toBe(true);
   expect(after.slice(2).map((tr) => (tr as HTMLElement).dataset.itemId)).toEqual(
     group.members.map(({ id }) => id),
   );
   const halt = row("blocked:halt:crs-conversion");
-  await click(halt.querySelector(".today-row-what button"));
+  await click(halt.querySelector(".yours-what button"));
   expect(opened()).toHaveLength(1);
   expect(bodyAfter(halt)).not.toBeNull();
-  expect(container.querySelectorAll(`tr.today-row--sub[data-line-id="${group.id}"]`)).toHaveLength(
-    0,
-  );
+  expect(container.querySelectorAll(`.yours-row--sub[data-line-id="${group.id}"]`)).toHaveLength(0);
   expect(button?.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("a cause the read proved follows the headline in muted text", async () => {
+it("core's noun and detail read in What, with the proved headline available on hover", async () => {
   const body = loadFixture("snapshot-bad.json");
-  const line = body.briefing.lines?.find(({ proved }) => proved);
-  if (!line?.proved) throw new Error("The bad morning reads a failed check");
+  const line = body.briefing.lines?.find(({ what, detail }) => what && detail);
+  if (!line?.what || !line.detail) throw new Error("The bad morning supplies core row words");
   await render(body);
-  const what = row(line.id).querySelector(".today-row-what");
-  expect(what?.querySelector("button")?.nextElementSibling?.className).toBe("today-row-proved");
-  expect(what?.querySelector(".today-row-proved")?.textContent).toBe(line.proved);
-  expect(container.querySelectorAll(".today-row-proved")).toHaveLength(
-    body.briefing.lines?.filter(({ proved }) => proved).length ?? 0,
-  );
+  const what = row(line.id).querySelector(".yours-what");
+  expect(what?.querySelector("button")?.textContent).toBe(line.what);
+  expect(what?.querySelector("button")?.getAttribute("title")).toBe(plainTitle(line.headline));
+  expect(what?.querySelector("small")?.textContent).toBe(line.detail);
 });
 
 describe("a new dot marks a row only against a seen time", () => {
@@ -418,12 +421,12 @@ describe("a new dot marks a row only against a seen time", () => {
       }
     return body;
   };
-  const dots = () => [...container.querySelectorAll(".today-row-new")];
+  const dots = () => [...container.querySelectorAll(".yours-new")];
 
   it("seen with a later since gives the dot, named for the time", async () => {
     await render(morning("seen", "2026-11-16T09:00:00Z"));
     expect(dots()).toHaveLength(1);
-    expect(row("blocked:halt:crs-conversion").querySelector(".today-row-new")).not.toBeNull();
+    expect(row("blocked:halt:crs-conversion").querySelector(".yours-new")).not.toBeNull();
     expect(dots()[0]?.getAttribute("aria-label")).toMatch(/^New since /);
   });
 
@@ -484,12 +487,10 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
       "search:not-started",
       "indexer:not-read",
     ]);
-    expect(head.querySelector(".today-row-forks")?.textContent).toBe(
-      "legal, file · 1 merged · 1 checking · 2 not started · 1 not read",
-    );
+    expect(head.querySelector(".yours-what small")?.textContent).toBe("legal, file");
   });
 
-  it("the Template row's tally names the forks to dispatch, and the review group then draws no bar", async () => {
+  it("each Template row keeps its tally, while the group names the forks to dispatch", async () => {
     const { body, line } = rollout([
       { state: "merged", forks: ["partition", "legal"] },
       { state: "to-review", forks: ["file"] },
@@ -500,13 +501,11 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     line.subject = "1 fork";
     lines.push({ ...line, id: `${line.id}:template`, subject: "Template", members: [] });
     await render(body);
-    expect(row(line.id).querySelector(".today-rollout-bar")).toBeNull();
-    expect(row(line.id).querySelector(".today-row-forks")?.textContent).toBe("file");
+    expect(row(line.id).querySelectorAll(".today-rollout-seg")).toHaveLength(5);
+    expect(row(line.id).querySelector(".yours-what small")?.textContent).toBe("unit, search");
     const template = row(`${line.id}:template`);
     expect(template.querySelectorAll(".today-rollout-seg")).toHaveLength(5);
-    expect(template.querySelector(".today-row-forks")?.textContent).toBe(
-      "2 merged · 1 to review · 2 to dispatch: unit, search",
-    );
+    expect(template.querySelector(".yours-what small")?.textContent).toBe("unit, search");
   });
 
   it.each([
@@ -543,19 +542,27 @@ it("an opened row on Today says one sentence, then its steps", async () => {
   expect(opened1?.textContent).not.toContain("queue behind it");
 });
 
-it("keeps every row of every section and the opened body in the four shared columns", async () => {
+it("keeps each actionable row in six columns and its opened body under the row", async () => {
   await render();
-  const spans = (tr: Element) => [...tr.children].map((td) => (td as HTMLTableCellElement).colSpan);
-  for (const table of container.querySelectorAll("table"))
-    expect(table.querySelectorAll("colgroup col")).toHaveLength(4);
-  for (const tr of container.querySelectorAll("tr.today-row"))
-    expect(spans(tr)).toEqual([1, 1, 1, 1]);
+  for (const row of container.querySelectorAll(".yours-row"))
+    expect(
+      [...row.children]
+        .filter((child) => !child.classList.contains("yours-new"))
+        .map((child) => child.className),
+    ).toEqual([
+      "today-tile",
+      expect.stringContaining("yours-where"),
+      "yours-what",
+      "yours-status",
+      "yours-open",
+      "yours-when",
+    ]);
   expect(container.querySelectorAll("tr.today-row--place")).toHaveLength(5);
-  await click(row("waiting:upgrade:os-core-common").querySelector(".today-row-what button"));
+  await click(row("waiting:upgrade:os-core-common").querySelector(".yours-what button"));
   const [body] = opened();
-  expect([...(body?.children ?? [])].map((td) => (td as HTMLTableCellElement).colSpan)).toEqual([
-    1, 3,
-  ]);
+  expect(body?.closest(".yours-line")).toBe(
+    row("waiting:upgrade:os-core-common").closest(".yours-line"),
+  );
 });
 
 it("keeps the shared calm line with no actionable rows, then draws lower sections without them", async () => {
@@ -582,11 +589,11 @@ it("keeps the shared calm line with no actionable rows, then draws lower section
   expect(container.querySelector("[role=tabpanel]")?.textContent).toBe("");
 });
 
-it("has two tabs, and Yours holds every section in order under one set of columns", async () => {
+it("has two tabs, and Yours holds every section in order", async () => {
   await render();
   expect(
     [...container.querySelectorAll<HTMLElement>("[data-today-tab]")].map((t) => t.textContent),
-  ).toEqual(["Yours3 blocked22 waiting", "Forks8 stopped"]);
+  ).toEqual(["Yours3 blocked22 to do", "Forks8 stopped"]);
   expect(tab("activity")).toBeNull();
   expect(sections()).toEqual(["blocked", "waiting", "moving", "can-wait", "history"]);
   expect(container.querySelectorAll("[data-section=moving] tr")).toHaveLength(3);
@@ -608,38 +615,65 @@ it("counts Yours and each section with the shared count, whole and filtered", as
   if (!group || !moved) throw new Error("16 Nov has the os-core-common group");
   moved.station = "integration";
   await render(body);
-  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 waiting"]);
-  expect([headCount("blocked"), headCount("waiting")]).toEqual(["3", "22"]);
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 to do"]);
+  expect([headCount("blocked"), headCount("waiting")]).toEqual(["Blocked", "To do"]);
   expect(scope()).toBeUndefined();
 
   await act(async () => navigate({ kind: "today", station: "sync" }));
-  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 waiting"]);
-  expect(scope()).toBe("Sync PR · 4 waiting");
-  expect([headCount("blocked"), headCount("waiting")]).toEqual([undefined, "4"]);
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 to do"]);
+  expect(scope()).toBe("Sync PR · 4 to do");
+  expect([headCount("blocked"), headCount("waiting")]).toEqual([undefined, "To do"]);
 
   await act(async () => navigate({ kind: "today", station: "integration" }));
-  expect(scope()).toBe("Integration · 10 waiting");
-  expect(headCount("waiting")).toBe("10");
+  expect(scope()).toBe("Integration · 10 to do");
+  expect(headCount("waiting")).toBe("To do");
 
   await act(async () => navigate({ kind: "today", station: "template" }));
-  expect(scope()).toBe("Template · 7 waiting");
-  expect(headCount("waiting")).toBe("7");
+  expect(scope()).toBe("Template · 7 to do");
+  expect(headCount("waiting")).toBe("To do");
 
   await act(async () => navigate({ kind: "today", station: "upstream" }));
   expect(scope()).toBe("Upstream · 3 blocked");
-  expect([headCount("blocked"), headCount("waiting")]).toEqual(["3", undefined]);
+  expect([headCount("blocked"), headCount("waiting")]).toEqual(["Blocked", undefined]);
 });
 
 it("draws only the split that has a count, and no chip when both have none", async () => {
   const body = nov16();
   body.briefing.lines = lines.filter(({ section }) => section === "waiting");
   await render(body);
-  expect(chips("yours")).toEqual(["warn 22 waiting"]);
+  expect(chips("yours")).toEqual(["warn 22 to do"]);
   await unmount();
   container.remove();
   body.briefing.lines = lines.filter(({ section }) => section === "blocked");
   await render(body);
   expect(chips("yours")).toEqual(["bad 3 blocked"]);
+});
+
+it("adds at least to only the split whose source was not read", async () => {
+  const body = whole();
+  const fleet = body.briefing.today?.fleet;
+  const upstream = fleet?.stations.find(({ id }) => id === "upstream");
+  const integration = fleet?.stations.find(({ id }) => id === "integration");
+  const release = fleet?.doors.find(({ id }) => id === "release");
+  if (!upstream || !integration || !release) throw new Error("The fleet has all count sources");
+
+  integration.notRead = ["indexer"];
+  await render(body);
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22+ to do"]);
+  await unmount();
+  container.remove();
+
+  integration.notRead = [];
+  upstream.notRead = ["search"];
+  await render(body);
+  expect(chips("yours")).toEqual(["bad 3+ blocked", "warn 22 to do"]);
+  await unmount();
+  container.remove();
+
+  upstream.notRead = [];
+  release.notRead = ["legal"];
+  await render(body);
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 to do"]);
 });
 
 it("names what the Forks chip counts, and draws none when no fork is stopped", async () => {
@@ -659,7 +693,7 @@ it("names what the Forks chip counts, and draws none when no fork is stopped", a
 });
 
 const sections = () =>
-  [...container.querySelectorAll<HTMLElement>(".today-section")].map(
+  [...container.querySelectorAll<HTMLElement>("[data-section]")].map(
     ({ dataset }) => dataset.section,
   );
 const lowerRow = (section: string, id: string) => {
@@ -779,7 +813,7 @@ describe("the fleet flow filters Yours", () => {
       expect(memberIds().length).toBeGreaterThan(0);
       expect(section("can-wait")).toBeNull();
       for (const hidden of ["moving", "can-wait", "history"]) expect(section(hidden)).toBeNull();
-      expect(scope()).toMatch(/^(Upstream|Sync PR|Integration|Template) · \d+ (blocked|waiting)$/);
+      expect(scope()).toMatch(/^(Upstream|Sync PR|Integration|Template) · \d+ (blocked|to do)$/);
       expect(container.querySelector(".today-filter button")?.textContent).toBe("Show all");
       await click(container.querySelector(".today-filter button"));
       expect(route()).toEqual({ kind: "today" });
@@ -805,9 +839,7 @@ describe("the fleet flow filters Yours", () => {
     expect(memberIds().sort()).toEqual(atStation(body, "sync").sort());
     await expand("waiting:upgrade:os-core-common");
     expect(
-      container.querySelectorAll(
-        'tr.today-row--sub[data-line-id="waiting:upgrade:os-core-common"]',
-      ),
+      container.querySelectorAll('.yours-row--sub[data-line-id="waiting:upgrade:os-core-common"]'),
     ).toHaveLength(kept.length);
   });
 
@@ -819,7 +851,7 @@ describe("the fleet flow filters Yours", () => {
       if (!group) throw new Error("16 Nov has the os-core-common group");
       for (const member of group.members.slice(kept)) member.station = "integration";
       await render(body, "#today/yours/sync");
-      const head = container.querySelector(`tr.today-row[data-line-id="${id}"] .today-fork-name`);
+      const head = container.querySelector(`.yours-row[data-line-id="${id}"] .today-fork-name`);
       if (kept === 1) {
         expect(head?.tagName).toBe("BUTTON");
         expect(head?.textContent).toBe(group.members[0]?.fork);
@@ -1139,9 +1171,7 @@ describe("the fleet flow filters Yours", () => {
     body.briefing.lines = [];
     await render(body, "#today/yours/sync");
     expect(container.querySelector(".today-not-read")).toBeNull();
-    expect(container.querySelector(".today-calm")?.textContent).toBe(
-      "Nothing waiting on you here.",
-    );
+    expect(container.querySelector(".today-calm")?.textContent).toBe("No action here");
   });
 });
 
@@ -1692,16 +1722,23 @@ describe("Forks on the 16 Nov sweep", () => {
     const swap = await render(unswept);
     expect(marks()).toEqual({ pending: 1, owned: 0 });
     const pending = container.querySelector(`[data-request="${primary.url}"]`);
-    expect(pending?.textContent).toContain("pending · not yet in a sweep");
-    expect(pending?.closest("[data-section]")).toBeNull();
+    expect(pending?.textContent).toContain(
+      `${member.fork}Pull request #42Fix the request1pendingThread ›`,
+    );
+    expect(pending?.closest("[data-section]")?.getAttribute("data-section")).toBe("pending");
+    expect(pending?.closest("section")?.getAttribute("aria-label")).toBe(
+      "Pull requests threads opened, not yet read",
+    );
     expect([...(pending?.children ?? [])].map(({ className }) => className)).toEqual([
-      "today-row-fork",
-      "today-row-what",
-      "today-row-open",
-      "today-row-age",
+      "today-tile",
+      "yours-where yours-where--one",
+      "yours-what",
+      "yours-status",
+      "yours-open",
+      "yours-when",
     ]);
-    expect(pending?.querySelector(".today-row-fork")?.textContent).toBe(member.fork);
-    const block = pending?.closest(".today-section");
+    expect(pending?.querySelector(".yours-where")?.textContent).toBe(member.fork);
+    const block = pending?.closest(".yours-section");
     expect(block?.previousElementSibling?.getAttribute("data-section")).toMatch(
       /^(blocked|waiting)$/,
     );
@@ -2145,9 +2182,9 @@ describe("Can wait by cause", () => {
         ".today-row-what button",
       ),
     );
-    expect(opened()).toHaveLength(1);
+    expect(container.querySelectorAll("tr.today-row-body")).toHaveLength(1);
     await press("Escape");
-    expect(opened()).toHaveLength(0);
+    expect(container.querySelectorAll("tr.today-row-body")).toHaveLength(0);
   });
 
   it.each([
@@ -2272,7 +2309,7 @@ describe("Can wait by cause", () => {
     [0, 1],
     [2, 0],
     [3, 4],
-  ])("shows only the nonzero remainders (%i Blocked, %i Waiting)", async (blocked, waiting) => {
+  ])("shows only the nonzero remainders (%i Blocked, %i To do)", async (blocked, waiting) => {
     const snapshot = current();
     const release = snapshot.briefing.today?.causes?.rows.find(({ id }) => id === "release");
     if (!release) throw new Error("6 Nov has its Release cause");
@@ -2284,7 +2321,7 @@ describe("Can wait by cause", () => {
       blocked ? `${blocked} more in Blocked` : undefined,
     );
     expect(body?.querySelector("[data-remainder=waiting]")?.textContent).toBe(
-      waiting ? `${waiting} more in Waiting on you` : undefined,
+      waiting ? `${waiting} more in To do` : undefined,
     );
   });
 });

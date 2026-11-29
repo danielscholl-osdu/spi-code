@@ -1,19 +1,19 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import {
-  type Briefing,
-  type CanWaitCauses,
-  type FocusItem,
-  type Link,
-  type TodayDeadline,
-  type TodayHistory,
-  type TodayLine,
-  type TodayMember,
-  todayCounts,
-  type ViewSnapshot,
+import type {
+  Briefing,
+  CanWaitCauses,
+  FocusItem,
+  Link,
+  TodayDeadline,
+  TodayHistory,
+  TodayLine,
+  TodayMember,
+  ViewSnapshot,
 } from "@spi-code/contracts";
-import { Fragment, type MouseEvent, useCallback, useEffect, useRef } from "react";
+import { todayCounts } from "@spi-code/contracts";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef } from "react";
 import {
   type EvidenceSelection,
   navigate,
@@ -23,7 +23,7 @@ import {
   type TodayFilter,
   useOpenSelection,
 } from "../../app/navigation.js";
-import { Octicon } from "../../components/icons/Octicon.js";
+import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import {
   type BodyPlace,
@@ -34,17 +34,29 @@ import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
 import { plainTitle } from "../../text.js";
 import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
-import { clockTime, dayClock, timedText } from "../../time.js";
+import { clockTime, timedText } from "../../time.js";
 import { CanWait } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
-import { filterLines, forksWord } from "./fleet.js";
+import { FIGURE_ICONS, filterLines, forksWord } from "./fleet.js";
 import { type LowerSection, lowerSections } from "./Lower.js";
-import { ageInOneUnit, ForkName, Section } from "./parts.js";
+import { GapMark } from "./marks.js";
+import {
+  Ago,
+  ageInOneUnit,
+  Due,
+  ForkName,
+  Names,
+  PlaceLink,
+  Row as RowBox,
+  rowWhere,
+  Section,
+  Status,
+} from "./parts.js";
 import "./table.css";
 
 const SECTIONS = [
   { id: "blocked", label: "Blocked" },
-  { id: "waiting", label: "Waiting on you" },
+  { id: "waiting", label: "To do" },
 ] as const;
 
 export { ageInOneUnit };
@@ -57,6 +69,7 @@ type Row = {
   key: string;
   selection: EvidenceSelection;
   fork: string;
+  where: string;
   headline?: { text: string; pointer: string };
   pill?: Link | undefined;
   age?: string | undefined;
@@ -84,6 +97,12 @@ function rowsOf(line: TodayLine, index: number, whole: TodayLine = line): Row[] 
         : kept.length === 1
           ? (kept[0] ?? line.subject)
           : forksWord(kept.length),
+    where:
+      line.members.length === whole.members.length
+        ? rowWhere(line)
+        : kept.length === 1
+          ? (kept[0] ?? line.subject)
+          : forksWord(kept.length),
     headline: { text: plainTitle(line.headline), pointer: `${pointer}/headline` },
     pill: single?.primary,
     age: ageInOneUnit(line.age),
@@ -97,18 +116,21 @@ function rowsOf(line: TodayLine, index: number, whole: TodayLine = line): Row[] 
   if (single) return [head];
   return [
     head,
-    ...line.members.map((member) => ({
-      key: `${line.id}/${member.id}`,
-      selection: { kind: "item", id: member.id } as const,
-      fork: member.fork,
-      pill: member.primary,
-      age: ageInOneUnit(member.age),
-      gaps: distinct(member.evidence.notRead).filter((gap) => !lineGaps.includes(gap)),
-      sub: true,
-      pointer: `${pointer}/members/${whole.members.indexOf(member)}`,
-      line,
-      member,
-    })),
+    ...line.members
+      .filter(({ fork }) => fork !== "fleet")
+      .map((member) => ({
+        key: `${line.id}/${member.id}`,
+        selection: { kind: "item", id: member.id } as const,
+        fork: member.fork,
+        where: member.fork,
+        pill: member.primary,
+        age: ageInOneUnit(member.age),
+        gaps: distinct(member.evidence.notRead).filter((gap) => !lineGaps.includes(gap)),
+        sub: true,
+        pointer: `${pointer}/members/${whole.members.indexOf(member)}`,
+        line,
+        member,
+      })),
   ];
 }
 
@@ -136,79 +158,50 @@ const STAGE = {
 
 type Tally = NonNullable<NonNullable<TodayLine["rollout"]>["tally"]>;
 
-const Chevron = () => (
-  <span className="today-row-chevron">
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      width="10"
-      height="10"
-      viewBox="0 0 10 10"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3.5 2 6.5 5 3.5 8" />
-    </svg>
-  </span>
-);
+function iconOf(line: TodayLine, member: TodayMember | undefined) {
+  const held = member ?? line.members[0];
+  if (line.what === "Main") return "branch" as const;
+  if (held?.station) return FIGURE_ICONS[held.station];
+  if (held?.home === "security") return "shield" as const;
+  if (held?.home === "environment") return "server" as const;
+  if (held?.home === "engineering") return "layers" as const;
+  if (held?.home === "upstream") return "upstream" as const;
+  return "pr" as const;
+}
 
-/** One segment per fork, by stage, with the tally beneath. */
-function RolloutBar({ tally, rest }: { tally: Tally; rest: string }) {
+function pairsOf(line: TodayLine) {
+  if (line.status) return line.status;
+  return [
+    {
+      n: todayCounts({ lines: [line] })[line.section],
+      word: line.section === "blocked" ? "blocked" : "to do",
+    },
+  ];
+}
+
+/** One segment per fork, by stage. */
+function RolloutBar({ tally }: { tally: Tally }) {
   const forks = tally.reduce((n, { forks }) => n + forks.length, 0);
   return (
-    <>
-      <span
-        className="today-rollout-bar"
-        role="img"
-        aria-label={`Rollout across ${forksWord(forks)}: ${tally.map(({ state, forks }) => `${forks.length} ${STAGE[state]}`).join(", ")}`}
-      >
-        {tally.flatMap(({ state, forks }) =>
-          forks.map((fork) => (
-            <span key={fork} className="today-rollout-seg" data-state={state} data-fork={fork} />
-          )),
-        )}
-      </span>
-      {rest && <span className="today-row-forks">{rest}</span>}
-    </>
+    <span
+      className="today-rollout-bar"
+      role="img"
+      aria-label={`Rollout across ${forksWord(forks)}: ${tally.map(({ state, forks }) => `${forks.length} ${STAGE[state]}`).join(", ")}`}
+    >
+      {tally.flatMap(({ state, forks }) =>
+        forks.map((fork) => (
+          <span key={fork} className="today-rollout-seg" data-state={state} data-fork={fork} />
+        )),
+      )}
+    </span>
   );
 }
 
-/** A group's second line: its forks, and on a rollout the bar and what the forks' stages add. */
-function SecondLine({ row, open }: { row: Row; open: boolean }) {
-  const { line } = row;
-  const tally = line.rollout?.tally;
-  const forks = distinct(line.members.map(({ fork }) => fork));
-  const review = line.members.some(({ id }) => id.startsWith("rollout:"));
-  if (tally && !review)
-    return (
-      <RolloutBar
-        tally={tally}
-        rest={tally
-          .map(({ state, forks }) =>
-            state === "to-dispatch"
-              ? `${forks.length} ${STAGE[state]}: ${forks.join(", ")}`
-              : `${forks.length} ${STAGE[state]}`,
-          )
-          .join(" · ")}
-      />
-    );
-  if (tally && !tally.some(({ state }) => state === "to-dispatch"))
-    return (
-      <RolloutBar
-        tally={tally}
-        rest={[
-          forks.join(", "),
-          ...tally
-            .filter(({ state }) => state !== "to-review")
-            .map(({ state, forks }) => `${forks.length} ${STAGE[state]}`),
-        ].join(" · ")}
-      />
-    );
-  if (open || row.member || (forks.length < 2 && !review)) return null;
-  return <span className="today-row-forks">{forks.join(", ")}</span>;
+/** A group's forks, or a rollout's forks still owed something. */
+function groupForks(line: TodayLine): string[] {
+  const dispatch = line.rollout?.tally?.find(({ state }) => state === "to-dispatch")?.forks;
+  if (dispatch?.length) return [...dispatch];
+  return distinct(line.members.map(({ fork }) => fork)).filter((fork) => fork !== "fleet");
 }
 
 /**
@@ -246,7 +239,7 @@ export function openTodayLine(lines: readonly TodayLine[] | undefined, id: strin
   setOpenSelection(line ? (rowsOf(line, index)[0]?.selection ?? null) : null);
 }
 
-function RowCells({
+function LineRow({
   row,
   origin,
   open,
@@ -264,162 +257,163 @@ function RowCells({
   onToggle(row: Row, event: MouseEvent): void;
 }) {
   const toggle = (event: MouseEvent) => onToggle(row, event);
-  const reason = row.deadline && plainTitle(timedText(row.deadline.reason, { hint: false }));
-  const fresh = isNew(row.member ? [row.member] : row.line.members, history);
-  const gaps = row.gaps.join("; ");
+  const { line, member } = row;
+  const group = !row.sub && !member;
+  const tone = line.section === "blocked" ? ("bad" as const) : ("warn" as const);
+  const fresh = isNew(member ? [member] : line.members, history);
+  const since = history && `New since ${clockTime(history.from, { hint: false })}`;
+  const where = row.where;
+  const forks = group && !expanded ? groupForks(line) : [];
+  const tally = row.sub ? undefined : line.rollout?.tally;
+  const port = member?.ids.some((id) => id.startsWith("port:"));
+  const detail: ReactNode[] = row.sub
+    ? []
+    : [
+        (line.detail ?? line.proved) && <span key="detail">{line.detail ?? line.proved}</span>,
+        forks.length > 0 && <Names key="forks" names={forks} />,
+        port && <span key="port">counted on Upstream</span>,
+      ].filter(Boolean);
   return (
-    <tr
-      className={row.sub ? "today-row today-row--sub" : "today-row"}
-      data-pointer={row.pointer}
-      data-line-id={row.line.id}
-      {...(row.member ? { "data-item-id": row.member.id } : {})}
-      {...(!row.sub && !row.member
-        ? { "data-member-ids": row.line.members.map(({ id }) => id).join(" ") }
-        : {})}
-      {...(row.member?.station ? { "data-station": row.member.station } : {})}
-      {...(origin ? { "data-origin": origin } : {})}
-      {...(open ? { "data-open": "" } : {})}
-    >
-      <td className="today-row-fork">
-        {fresh && history && (
-          <span
-            className="today-row-new"
-            role="img"
-            aria-label={`New since ${clockTime(history.from, { hint: false })}`}
-            title={`New since ${clockTime(history.from, { hint: false })}`}
-          />
-        )}
-        <ForkName fork={row.fork} services={services} />
-      </td>
-      <td className="today-row-what">
-        <span className="today-row-l1">
-          {row.headline ? (
-            <button
-              type="button"
-              className="today-row-head"
-              aria-expanded={expanded}
-              data-pointer={row.headline.pointer}
-              onClick={toggle}
-            >
-              <Chevron />
-              {row.headline.text}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="today-row-head today-row-expand"
-              aria-expanded={open}
-              aria-label={`${row.fork}: ${plainTitle(row.line.headline)}`}
-              onClick={toggle}
-            >
-              <Chevron />
-            </button>
-          )}
-          {row.headline && row.line.proved && (
-            <span className="today-row-proved">{row.line.proved}</span>
-          )}
-          {row.deadline && reason && (
-            <span
-              className="today-row-due"
-              data-tone={row.line.section === "blocked" ? "error" : "warning"}
-              role="img"
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: the reason shows on focus as on hover
-              tabIndex={0}
-              aria-label={reason}
-              data-tip={reason}
-            >
-              <Octicon name="clock" />
-              <span aria-hidden="true">{dayClock(row.deadline.at)}</span>
+    <RowBox
+      className={row.sub ? "yours-row--sub" : undefined}
+      data={{
+        "data-pointer": row.pointer,
+        "data-line-id": line.id,
+        "data-item-id": member?.id,
+        "data-member-ids": group ? line.members.map(({ id }) => id).join(" ") : undefined,
+        "data-station": member?.station,
+        "data-origin": origin,
+        "data-open": open ? "" : undefined,
+      }}
+      icon={iconOf(line, member)}
+      tone={tone}
+      fresh={
+        fresh && since && <span className="yours-new" role="img" aria-label={since} title={since} />
+      }
+      strong={!/^\d+ forks?$/.test(where)}
+      where={<ForkName fork={where} services={services} />}
+      what={
+        <button
+          type="button"
+          className="yours-head-button"
+          aria-expanded={expanded}
+          data-pointer={row.headline?.pointer}
+          aria-label={row.sub ? `${row.fork}: ${plainTitle(line.headline)}` : undefined}
+          title={row.headline?.text}
+          onClick={toggle}
+        >
+          {group && (
+            <span className="yours-chevron">
+              <Icon name="chevR" size={13} stroke={2.25} />
             </span>
           )}
-          {row.member?.ids.some((id) => id.startsWith("port:")) && (
-            <span className="service-tag today-row-tag">Counted on Upstream</span>
+          {row.sub ? "" : plainTitle(line.what ?? line.headline)}
+          {row.sub && (
+            <span className="yours-chevron">
+              <Icon name="chevR" size={13} stroke={2.25} />
+            </span>
           )}
-        </span>
-        {!row.sub && <SecondLine row={row} open={expanded} />}
-      </td>
-      <td className="today-row-open">
-        {row.pill && (
+        </button>
+      }
+      detail={
+        (tally || detail.length > 0) && (
+          <>
+            {tally && <RolloutBar tally={tally} />}
+            {detail.map((part, at) => [at > 0 && " · ", part])}
+          </>
+        )
+      }
+      status={row.sub ? null : <Status pairs={pairsOf(line)} />}
+      open={
+        row.pill ? (
           <>
             <LinkPill link={row.pill} />
             <RequestOwner url={row.pill.url} compact />
           </>
-        )}
-      </td>
-      <td className="today-row-age">
-        {row.gaps.length > 0 && (
-          <button
-            type="button"
-            className="today-row-gaps"
-            aria-label={`${gaps} not read, open Evidence`}
-            title={`${gaps} not read · opens Evidence`}
-            onClick={(event) => {
-              event.stopPropagation();
-              openEvidence(row.selection);
-            }}
-          >
-            ⌀ {row.gaps.length} ›
-          </button>
-        )}
-        {row.age && <span className="today-row-age-text">{row.age}</span>}
-      </td>
-    </tr>
+        ) : (
+          group &&
+          line.rollout && (
+            <PlaceLink label="Template" onOpen={() => navigate({ kind: "engineering-system" })} />
+          )
+        )
+      }
+      when={
+        <>
+          {row.gaps.length > 0 && (
+            <span className="yours-gap">
+              <GapMark what={row.gaps.join("; ")} selection={row.selection} />
+            </span>
+          )}
+          {row.deadline ? (
+            <Due
+              at={row.deadline.at}
+              tone={tone}
+              reason={plainTitle(timedText(row.deadline.reason, { hint: false }))}
+              age={row.age}
+            />
+          ) : (
+            <Ago
+              age={row.age}
+              since={
+                member?.since ??
+                line.members.reduce<string | undefined>(
+                  (oldest, held) =>
+                    held.since && (!oldest || Date.parse(held.since) < Date.parse(oldest))
+                      ? held.since
+                      : oldest,
+                  undefined,
+                )
+              }
+            />
+          )}
+        </>
+      }
+    />
   );
 }
 
-/** Requests threads opened that no sweep holds yet: dashed rows under the same four columns, not members. */
-function Pending({ snapshot }: { snapshot: ViewSnapshot | null | undefined }) {
+/** Requests threads opened that no sweep holds yet, not members of any line. */
+function Pending({ snapshot, head }: { snapshot: ViewSnapshot | null | undefined; head: boolean }) {
   const shown = usePendingRequests(snapshot);
   if (!shown.length) return null;
   return (
-    <section className="today-section today-pending" aria-label="Opened by threads">
-      <div className="today-section-box">
-        <table>
-          <colgroup>
-            <col className="today-col-fork" />
-            <col />
-            <col className="today-col-open" />
-            <col className="today-col-age" />
-          </colgroup>
-          <tbody>
-            {shown.map(({ thread, request }) => {
-              const github = request.forge === "github";
-              const open = () => navigate({ kind: "thread", id: thread.id });
-              return (
-                <tr
-                  key={request.url}
-                  className="today-row"
-                  data-state="pending"
-                  data-request={request.url}
-                >
-                  <td className="today-row-fork">
-                    <span className="today-fork-name">{thread.thread.scope}</span>
-                  </td>
-                  <td className="today-row-what">
-                    <span className="today-row-l1">
-                      <button type="button" title={request.url} onClick={open}>
-                        {thread.thread.title ?? "Untitled thread"} · {github ? "#" : "!"}
-                        {request.requestNumber}
-                      </button>
-                    </span>
-                    <span className="today-row-forks">
-                      {github ? "pull request" : "merge request"} opened by the thread · pending ·
-                      not yet in a sweep
-                    </span>
-                  </td>
-                  <td className="today-row-open">
-                    <button type="button" className="today-row-place" onClick={open}>
-                      Thread ›
-                    </button>
-                  </td>
-                  <td className="today-row-age" />
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <Section id="pending" head={head}>
+      {shown.map(({ thread, request }) => {
+        const github = request.forge === "github";
+        return (
+          <RowBox
+            key={request.url}
+            data={{ "data-state": "pending", "data-request": request.url }}
+            icon="messageCircle"
+            where={<span className="today-fork-name">{thread.thread.scope}</span>}
+            strong
+            what={
+              <span title={request.url}>
+                {github ? "Pull request #" : "Merge request !"}
+                {request.requestNumber}
+              </span>
+            }
+            detail={thread.thread.title ?? "Untitled thread"}
+            status={<Status pairs={[{ n: 1, word: "pending" }]} />}
+            open={
+              <PlaceLink
+                label="Thread"
+                onOpen={() => navigate({ kind: "thread", id: thread.id })}
+              />
+            }
+          />
+        );
+      })}
+    </Section>
+  );
+}
+
+function Lower({ section, head }: { section: LowerSection | undefined; head: boolean }) {
+  if (!section) return null;
+  return (
+    <Section id={section.id} label={section.label} head={head} layout="legacy">
+      <tbody>{section.rows}</tbody>
+    </Section>
   );
 }
 
@@ -431,19 +425,10 @@ export function drawnCauses(
   return briefing.lines && !station ? briefing.today?.causes : undefined;
 }
 
-function Lower({ section }: { section: LowerSection | undefined }) {
-  if (!section) return null;
-  return (
-    <Section id={section.id} label={section.label}>
-      <tbody>{section.rows}</tbody>
-    </Section>
-  );
-}
-
 /**
- * Yours: Blocked and Waiting on you as core's situation lines whose rows open in place, one at a
- * time, then pending requests, Moving without you, Can wait by cause and the history. A station
- * keeps only its rows and members, and hides every other section.
+ * Yours: Blocked and To do as core's situation lines whose rows open in place, one at a time, then
+ * pending requests, Automation, Backlog by cause and Activity. A station keeps only its rows and
+ * members, and hides every other section.
  */
 export function TodayTable({
   snapshot,
@@ -457,11 +442,12 @@ export function TodayTable({
 }) {
   const { briefing } = snapshot;
   const lines = briefing.lines;
+  const pending = usePendingRequests(snapshot);
   const open = useOpenSelection();
   const table = useRef<HTMLDivElement>(null);
   const openers = useRef(new Map<string, HTMLButtonElement | null>());
   const close = useCallback(() => setOpenSelection(null), []);
-  const shown = lines && station ? filterLines(lines, station) : (lines ?? []);
+  const shown = filterLines(lines ?? [], station);
   const rows = shown.flatMap((line) => {
     const index = lines?.findIndex(({ id }) => id === line.id) ?? -1;
     return rowsOf(line, index, lines?.[index]);
@@ -485,28 +471,16 @@ export function TodayTable({
   const openKey = openRow?.key;
   useEffect(() => {
     if (openKey) {
-      const row = table.current?.querySelector(`tr[data-open]`);
+      const row = table.current?.querySelector(`.yours-row[data-open]`);
       row?.scrollIntoView?.({ block: "nearest" });
     }
   }, [openKey]);
 
-  const lower = station ? [] : lowerSections(briefing.today);
-  const lowerOf = (id: LowerSection["id"]) => lower.find((section) => section.id === id);
-  if (!lines) {
-    if (lower.length === 0) return null;
-    return (
-      <div ref={table} className="today-table">
-        <Lower section={lowerOf("moving")} />
-        <Lower section={lowerOf("history")} />
-      </div>
-    );
-  }
-
   const causes = drawnCauses(briefing, station);
-  const counts = todayCounts({ lines: shown });
-
   const services = new Set(snapshot.stations.map(({ service }) => service));
   const history = briefing.today?.history;
+  const lower = station ? [] : lowerSections(briefing.today);
+  const lowerOf = (id: LowerSection["id"]) => lower.find((section) => section.id === id);
   const items: FocusItem[] = [...briefing.focus, ...briefing.rest];
   const originOf = (row: Row) => {
     if (!row.member && row.line.rollout) return items.find(({ id }) => id === "rollout")?.origin;
@@ -534,57 +508,63 @@ export function TodayTable({
     // An opened row on Today says one sentence before its steps.
     if (content.cause && !restatesHeadline(content.cause, content.title)) delete content.effect;
     return (
-      <tr className="today-row-body" data-open="">
-        <td />
-        <td colSpan={3}>
-          <OpenedBody
-            content={content}
-            selection={row.selection}
-            origin="today"
-            {...(row.pill ? { rowUrl: row.pill.url } : {})}
-            onClose={() => {
-              close();
-              openers.current.get(row.key)?.focus();
-            }}
-          />
-          {rollout && (
-            <div className="today-rollout-detail">
-              {rollout.withoutPr.length > 0 && (
-                <p>
-                  No open template sync PR on <span>{rollout.withoutPr.join(", ")}</span>.
-                </p>
-              )}
-              <nav aria-label="Rollout">
-                <a href={routeHash({ kind: "engineering-system" })}>Template ›</a>
-                <a
-                  href={routeHash({ kind: "evidence", selection: row.selection })}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    openEvidence(row.selection);
-                  }}
-                >
-                  Evidence ›
-                </a>
-              </nav>
-            </div>
-          )}
-        </td>
-      </tr>
+      <div className="yours-body" data-open="" key={`${row.key}/body`}>
+        <OpenedBody
+          content={content}
+          selection={row.selection}
+          origin="today"
+          {...(row.pill ? { rowUrl: row.pill.url } : {})}
+          onClose={() => {
+            close();
+            openers.current.get(row.key)?.focus();
+          }}
+        />
+        {rollout && (
+          <div className="today-rollout-detail">
+            {rollout.withoutPr.length > 0 && (
+              <p>
+                No open template sync PR on <span>{rollout.withoutPr.join(", ")}</span>.
+              </p>
+            )}
+            <nav aria-label="Rollout">
+              <a href={routeHash({ kind: "engineering-system" })}>Template ›</a>
+              <a
+                href={routeHash({ kind: "evidence", selection: row.selection })}
+                onClick={(event) => {
+                  event.preventDefault();
+                  openEvidence(row.selection);
+                }}
+              >
+                Evidence ›
+              </a>
+            </nav>
+          </div>
+        )}
+      </div>
     );
   };
 
+  const drawn = [
+    ...SECTIONS.map(({ id }) => ({ id, held: shown.some(({ section }) => section === id) })),
+    { id: "pending", held: !station && pending.length > 0 },
+    { id: "moving", held: lower.some(({ id }) => id === "moving") },
+    { id: "can-wait", held: !!causes },
+    { id: "history", held: lower.some(({ id }) => id === "history") },
+  ];
+  const first = drawn.find(({ held }) => held)?.id;
   return (
     <div ref={table} className="today-table">
-      {shown.length === 0 && <YoursCalm calm={calm} />}
+      {lines && shown.length === 0 && <YoursCalm calm={calm} />}
       {SECTIONS.map(({ id, label }) => {
         const held = shown.filter((line) => line.section === id);
         if (held.length === 0) return null;
         return (
-          <Section key={id} id={id} label={label} count={counts[id]} head>
+          <Section key={id} id={id} label={label} head={first === id}>
             {held.map((line) => {
               const expanded = openRow?.line === line;
               return (
-                <tbody
+                <div
+                  className="yours-line"
                   key={line.id}
                   data-line={line.id}
                   {...(expanded ? { "data-expanded": "" } : {})}
@@ -594,7 +574,7 @@ export function TodayTable({
                     .flatMap((row) => {
                       const opened = row === openRow;
                       return [
-                        <RowCells
+                        <LineRow
                           key={row.key}
                           row={row}
                           origin={originOf(row)}
@@ -604,21 +584,19 @@ export function TodayTable({
                           history={history}
                           onToggle={toggle}
                         />,
-                        ...(opened
-                          ? [<Fragment key={`${row.key}/body`}>{body(row)}</Fragment>]
-                          : []),
+                        ...(opened ? [body(row)] : []),
                       ];
                     })}
-                </tbody>
+                </div>
               );
             })}
           </Section>
         );
       })}
-      {!station && <Pending snapshot={snapshot} />}
-      <Lower section={lowerOf("moving")} />
+      {!station && <Pending snapshot={snapshot} head={first === "pending"} />}
+      <Lower section={lowerOf("moving")} head={first === "moving"} />
       {causes && <CanWait causes={causes} snapshot={snapshot} services={services} />}
-      <Lower section={lowerOf("history")} />
+      <Lower section={lowerOf("history")} head={first === "history"} />
     </div>
   );
 }

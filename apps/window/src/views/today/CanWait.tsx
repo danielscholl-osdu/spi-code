@@ -207,9 +207,7 @@ function CauseBody({
         </div>
       )}
       {!!remainder?.blocked && <p data-remainder="blocked">{remainder.blocked} more in Blocked</p>}
-      {!!remainder?.waiting && (
-        <p data-remainder="waiting">{remainder.waiting} more in Waiting on you</p>
-      )}
+      {!!remainder?.waiting && <p data-remainder="waiting">{remainder.waiting} more in To do</p>}
     </div>
   );
 }
@@ -251,7 +249,7 @@ export function CanWait({
   );
   if (causes.rows.length === 0 && unread.length === 0) return null;
   return (
-    <Section id="can-wait" label="Can wait">
+    <Section id="can-wait" label="Can wait" layout="legacy">
       <tbody>
         {causes.rows.map((cause) => {
           const opened = isCause(open, cause.id);

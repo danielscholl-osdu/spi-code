@@ -62,7 +62,12 @@ import { withSmokeServiceRuns } from "./smoke-service-runs.js";
 import { captureSidebarPins } from "./smoke-sidebar.js";
 import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
 import { captureMornings, loadMornings, type TodayCaptureContext } from "./smoke-today.js";
-import { captureTodayFlow, captureTodayShared, captureTodayStates } from "./smoke-today-states.js";
+import {
+  captureTodayFlow,
+  captureTodayRows,
+  captureTodayShared,
+  captureTodayStates,
+} from "./smoke-today-states.js";
 import { captureTopRowPins, PIN_END_PROBE } from "./smoke-top-row.js";
 
 const sweepSchedule = {
@@ -1761,6 +1766,10 @@ export async function captureSmokeViews(
       busy: mornings.busy.snapshot,
       bad: mornings.bad.snapshot,
     });
+    await captureTodayRows(todayContext, {
+      calm: mornings.calm.snapshot,
+      busy: mornings.busy.snapshot,
+    });
     await captureTodayFlow(
       todayContext,
       mornings.calm.snapshot,
@@ -1927,7 +1936,7 @@ Each image is the whole Today frame: the window is 800 px tall, and Today's pane
 strip as it scrolls and joined, so sections below the fold are in the image. Beside the pane, the sidebar
 continues its last row below the window's height. The blocks line under each image is the DOM evidence:
 each block's top and height in the image, in CSS pixels. Yours is the tab Today opens on; Row opened
-clicks the first Blocked or Waiting on you headline, which opens in place under the row. Sync PR pressed
+clicks the first Blocked or To do headline, which opens in place under the row. Sync PR pressed
 loads #today/yours/sync on the busy morning, also at a 520 px centre where the scope wraps under the tabs.
 Design: spi-code-today.md (Tabs, Yours, Filter) and spi-code-service-home.md (rulings D5, D6) win over their mocks.
 Record match or mismatch per surface against the rulings named under it.</p>

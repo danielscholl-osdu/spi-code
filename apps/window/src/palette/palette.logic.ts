@@ -37,6 +37,7 @@ import { scopeLabel } from "../threads/scopes.js";
 import type { ThreadSummary } from "../threads/store.js";
 import { TABS } from "../views/service/tabs.js";
 import { causeReading } from "../views/today/CanWait.js";
+import { rowWhere } from "../views/today/parts.js";
 import { drawnCauses } from "../views/today/Table.js";
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from "./search.js";
 
@@ -182,12 +183,12 @@ export function askGroup(query: string, scope: string): PaletteGroup | undefined
   };
 }
 
-/** Today's Blocked, Waiting on you and Can wait rows, in Today's order and words. */
+/** Today's Blocked, To do and Can wait rows, in Today's order and words. */
 function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGroup[] {
   const lines = briefing?.lines ?? [];
   const sections = [
     { value: "blocked", label: "Blocked" },
-    { value: "waiting", label: "Waiting on you" },
+    { value: "waiting", label: "To do" },
   ] as const;
   const groups: PaletteGroup[] = sections.map(({ value, label }) => ({
     value,
@@ -196,9 +197,15 @@ function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGro
       .filter(({ section }) => section === value)
       .map((line) => ({
         value: `line:${line.id}`,
-        label: `${line.subject} · ${plainTitle(line.headline)}`,
+        label: `${rowWhere(line)} · ${plainTitle(line.what ?? line.headline)}`,
         kind: "",
-        keywords: [...new Set(line.members.map(({ fork }) => fork))],
+        keywords: [
+          ...new Set([
+            plainTitle(line.headline),
+            ...(line.detail ? [line.detail] : []),
+            ...(line.forks ?? line.members.map(({ fork }) => fork)),
+          ]),
+        ],
         target: { kind: "line", id: line.id },
       })),
   }));
@@ -218,7 +225,7 @@ function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGro
 }
 
 /**
- * Go to, Services, Threads, then Today's Blocked, Waiting on you and Can wait, from the registered
+ * Go to, Services, Threads, then Today's Blocked, To do and Can wait, from the registered
  * routes, the snapshot and the host's threads; empty groups and routes with no registered view are
  * left out.
  */

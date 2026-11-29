@@ -12,7 +12,7 @@ export const CALM_PARTIAL = "No action found";
 
 export type CalmLine = { text: string; aside?: string; mark?: "tick" | "alert" };
 
-/** The one line for a proven empty Blocked and Waiting on you. */
+/** The one line for a proven empty Blocked and To do. */
 export function calmLine(
   snapshot: ViewSnapshot | null | undefined,
   read: TodayRead,

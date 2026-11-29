@@ -153,7 +153,7 @@ it("cleans a Today line's headline of its job emoji", async () => {
   if (!body || !line) throw new Error("Missing recorded release line");
   await open(body);
   const headline = container.querySelector(
-    `tr[data-line-id="${line.id}"]:not(.today-row--sub) .today-row-what button`,
+    `.yours-row[data-line-id="${line.id}"]:not(.yours-row--sub) .yours-what button`,
   );
   expect(line.headline).toContain("📊");
   expect(headline?.textContent).toBe("Release PR #89 fails Code Coverage");

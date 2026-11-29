@@ -10,7 +10,7 @@ import { watchStore } from "../store/watch.js";
 import { installSpi } from "../test-utils/harness.js";
 import snapshot1116 from "../views/today/snapshot-1116.json?raw";
 import { openDestination, parseDestination } from "./destination.js";
-import { navigate, openSelection, parseRoute, setOpenSelection } from "./navigation.js";
+import { openSelection, parseRoute, setOpenSelection } from "./navigation.js";
 import { Shell } from "./Shell.js";
 
 it("accepts only the closed set of window destinations", () => {
@@ -119,7 +119,7 @@ afterEach(async () => {
 });
 
 const openRows = (container: HTMLElement) => [
-  ...container.querySelectorAll<HTMLElement>("tr.today-row[data-open]"),
+  ...container.querySelectorAll<HTMLElement>(".yours-row[data-open]"),
 ];
 
 it.each([
