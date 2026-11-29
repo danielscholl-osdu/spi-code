@@ -59,6 +59,7 @@ function recording(
     merged?: boolean;
     allDiffs?: boolean;
     headSha?: string;
+    mrs?: object[];
   } = {},
 ) {
   const paths: string[] = [];
@@ -110,7 +111,10 @@ function recording(
           const page = Number(/[?&]page=(\d+)/.exec(path)?.[1]);
           data = options.many
             ? Array.from({ length: page === 1 ? 100 : 3 }, (_, i) => mr((page - 1) * 100 + i + 1))
-            : [{ ...mr(1), ...(options.headSha ? { sha: options.headSha } : {}) }, mr(2)];
+            : (options.mrs ?? [
+                { ...mr(1), ...(options.headSha ? { sha: options.headSha } : {}) },
+                mr(2),
+              ]);
         }
       } else if (path.includes("/merge_requests/") && path.includes("/diffs?")) {
         if (path.includes("/3/")) {
@@ -210,6 +214,7 @@ test("MR fields, paths and pom lines survive replay; failed diffs stay unread, n
     });
     expect(result.services.partition?.mrs[1]).toMatchObject({ draft: true });
     expect(result.services.partition?.mrs[1]?.paths).toBeUndefined();
+    expect(result.services.partition?.mrs[1]?.cut).toBeUndefined();
     expect(result.services.partition?.queued[0]?.paths).toEqual(["schemathesis-tests/run.sh"]);
     expect(result.filters.partition).toEqual({
       sha: "blob1",
@@ -229,6 +234,61 @@ test("MR fields, paths and pom lines survive replay; failed diffs stay unread, n
   const replay = recorded.replay();
   expect(await run(replay)).toEqual(expected);
   replay.assertExhausted();
+});
+
+test.each([
+  [undefined, undefined],
+  ["unchecked", undefined],
+  ["checking", undefined],
+  ["preparing", undefined],
+  ...[
+    "approvals_syncing",
+    "ci_must_pass",
+    "ci_still_running",
+    "commits_status",
+    "conflict",
+    "discussions_not_resolved",
+    "draft_status",
+    "jira_association_missing",
+    "mergeable",
+    "merge_request_blocked",
+    "merge_time",
+    "need_rebase",
+    "not_approved",
+    "not_open",
+    "requested_changes",
+    "security_policy_pipeline_check",
+    "security_policy_violations",
+    "status_checks_must_pass",
+    "locked_paths",
+    "locked_lfs_files",
+    "title_regex",
+    "future_status",
+  ].map((status): [string, string] => [status, status]),
+])("reads GitLab merge status %s as %s", async (raw, expected) => {
+  const source = recording({
+    mrs: [
+      {
+        ...mr(1),
+        detailed_merge_status: raw,
+        has_conflicts: raw === "conflict",
+        head_pipeline: { status: "success" },
+      },
+      mr(2),
+    ],
+  });
+  const result = await readRadar(
+    new Gh(source.exec),
+    new Glab(source.exec),
+    {},
+    emptyRadarState(),
+    ctx,
+  );
+  const [read, missing] = result.services.partition?.mrs ?? [];
+  expect(read?.mergeStatus).toBe(expected);
+  expect(read?.hasConflicts).toBe(raw === "conflict");
+  expect(read).not.toHaveProperty("pipeline");
+  expect(missing?.hasConflicts).toBeUndefined();
 });
 
 test("each diff is cached by immutable head or commit; failed reads are retried", async () => {
@@ -425,6 +485,57 @@ test("a failed MR list keeps the last good list with the time it was read", asyn
   expect(await legacy(result.reads)).toBe(FIXTURE_NOW.toISOString());
   expect(await legacy(listOf(result.reads).map(({ retainedFrom: _, ...r }) => r))).toBeUndefined();
 });
+
+test.each([
+  { retained: true, anotherListSucceeds: true, refresh: true },
+  { retained: false, anotherListSucceeds: true, refresh: false },
+  { retained: true, anotherListSucceeds: false, refresh: false },
+])(
+  "refreshes the queue and filter after a list failure only with retained MRs and another good list ($retained, $anotherListSucceeds)",
+  async ({ retained, anotherListSucceeds, refresh }) => {
+    const other = { id: "other", repo: "owner/other", upstream: "osdu/other" };
+    const context = createContext({ fleet: fleetOf([fork, other]), clock: ctx.clock });
+    const state = emptyRadarState();
+    const source = recording();
+    const previous = retained
+      ? await readRadar(new Gh(source.exec), new Glab(source.exec), {}, state, ctx)
+      : undefined;
+    const next = routed((path) => {
+      if (anotherListSucceeds && path.includes("other/merge_requests?state=opened")) return [];
+      if (path.includes("/repository/commits/q1/diff")) return [changeOf("fresh.java", "+x")];
+      if (path.endsWith("partition/contents/.github/upstream-filter.yml"))
+        return { ...filterFile("fresh filter"), sha: "fresh-filter" };
+      return undefined;
+    });
+    const result = await readRadar(
+      new Gh(next.exec),
+      new Glab(next.exec),
+      {
+        partition: {
+          service: "partition",
+          commits: upstream.partition.commits.map((commit) => ({ ...commit, merge: true })),
+        },
+      },
+      state,
+      context,
+      [],
+      previous,
+    );
+    expect(result.services.partition?.mrs).toEqual(previous?.services.partition?.mrs);
+    expect(result.services.partition?.queued).toEqual(
+      refresh
+        ? [expect.objectContaining({ sha: "q1", merge: true, paths: ["fresh.java"] })]
+        : previous?.services.partition?.queued,
+    );
+    expect(result.filters.partition?.sha).toBe(
+      refresh ? "fresh-filter" : previous?.filters.partition?.sha,
+    );
+    expect(next.paths.some((path) => path.includes("/repository/commits/q1/diff"))).toBe(refresh);
+    expect(
+      next.paths.some((path) => path.endsWith("partition/contents/.github/upstream-filter.yml")),
+    ).toBe(refresh);
+  },
+);
 
 test.each(["too_large", "collapsed"] as const)(
   "%s non-hunk paths still Halt and their diffs are cached",
@@ -668,6 +779,8 @@ test.each(["too_large", "collapsed"] as const)(
       "pom.xml",
     ]);
     expect(result.services.partition?.mrs[0]?.hunks).toBeUndefined();
+    expect(result.services.partition?.mrs[0]?.cut).toBe(true);
+    expect(result.services.partition?.queued[0]?.cut).toBe(true);
     expect(state.mrDiffs).toEqual({});
     expect(state.commitDiffs).toEqual({});
     for (const object of ["merge_requests/1/diffs", "repository/commits/q1/diff"]) {

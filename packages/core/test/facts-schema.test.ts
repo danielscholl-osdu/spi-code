@@ -8,6 +8,7 @@ import type { Exec } from "../src/exec/port.js";
 import { type AuthFacts, emptyFacts, type Facts } from "../src/facts.js";
 import { factsSchema } from "../src/facts-schema.js";
 import { type SweepArea, Sweeper, type SweepState } from "../src/sweep/sweeper.js";
+import { upstream1116Overlay } from "./fixtures/upstream-1116-overlay.js";
 import { fixtureFacts } from "./harness";
 
 const cacheSchema = z.strictObject({});
@@ -62,6 +63,29 @@ describe("factsSchema", () => {
     const facts = fixtureFacts();
     expect(factsSchema.parse(structuredClone(facts))).toEqual(facts);
     expect(factsSchema.parse(emptyFacts())).toEqual(emptyFacts());
+  });
+
+  it("keeps upstream readiness, merge flags, cut diffs and sync ranges and loads an old MR", () => {
+    const facts = upstream1116Overlay();
+    expect(factsSchema.parse(facts)).toEqual(facts);
+    const mr = facts.radar.data?.services.indexer?.mrs.find((entry) => entry.iid === 1036);
+    if (!mr) throw new Error("Missing recorded MR");
+    const legacy = structuredClone(facts);
+    const legacyMr = legacy.radar.data?.services.indexer?.mrs.find((entry) => entry.iid === 1036);
+    if (!legacyMr) throw new Error("Missing legacy MR");
+    Object.assign(legacyMr, {
+      pipeline: "success",
+      cut: undefined,
+      mergeStatus: undefined,
+      hasConflicts: undefined,
+    });
+    const parsed = factsSchema.parse(legacy);
+    const loaded = parsed.radar.data?.services.indexer?.mrs.find((entry) => entry.iid === 1036);
+    expect(loaded?.iid).toBe(mr.iid);
+    expect(loaded?.cut).toBeUndefined();
+    expect(loaded?.mergeStatus).toBeUndefined();
+    expect(loaded?.hasConflicts).toBeUndefined();
+    expect(loaded).not.toHaveProperty("pipeline");
   });
 
   it("keeps a code alert's help, tags and flags, and parses one written before the sweep read them", () => {

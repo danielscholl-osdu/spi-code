@@ -233,15 +233,27 @@ const lifecycleRun = runFact.extend({
   target: z.string().optional(),
 });
 
+const upstreamCommit = z.object({
+  sha: z.string(),
+  title: z.string(),
+  at: z.string(),
+  url: z.string(),
+  merge: z.boolean().optional(),
+});
+
 const upstreamFact = z.object({
   service: z.string(),
   head: z.object({ sha: z.string(), at: z.string(), url: z.string() }).optional(),
   synced: z.string().optional(),
   evaluated: z.string().optional(),
   lag: z.number().optional(),
-  commits: z.array(
-    z.object({ sha: z.string(), title: z.string(), at: z.string(), url: z.string() }),
-  ),
+  commits: z.array(upstreamCommit),
+  syncRange: z.object({
+    pr: z.number(),
+    fromSha: z.string(),
+    toSha: z.string(),
+    commits: z.array(upstreamCommit),
+  }).optional(),
 });
 
 const templateChange = z.object({
@@ -276,13 +288,10 @@ const authFacts = z.object({
   glab: z.object({ ok: z.boolean(), detail: z.string() }),
 });
 
-const diffFact = z.object({
-  sha: z.string(),
-  title: z.string(),
-  at: z.string(),
-  url: z.string(),
+const diffFact = upstreamCommit.extend({
   paths: strings.optional(),
   hunks: hunks.optional(),
+  cut: z.literal(true).optional(),
 });
 
 const mrFact = z.object({
@@ -295,9 +304,11 @@ const mrFact = z.object({
   updatedAt: z.string(),
   headSha: z.string(),
   url: z.string(),
-  pipeline: z.string().optional(),
+  mergeStatus: z.string().optional(),
+  hasConflicts: z.boolean().optional(),
   paths: strings.optional(),
   hunks: hunks.optional(),
+  cut: z.literal(true).optional(),
 });
 
 const mergedMrFact = z.object({
@@ -308,6 +319,7 @@ const mergedMrFact = z.object({
   headSha: z.string(),
   paths: strings.optional(),
   deleted: strings.optional(),
+  cut: z.literal(true).optional(),
 });
 
 const libraryPins = z.object({

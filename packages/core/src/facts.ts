@@ -244,13 +244,29 @@ export interface LifecycleRun extends RunFact {
   target?: string;
 }
 
+export interface UpstreamCommit {
+  sha: string;
+  title: string;
+  at: string;
+  url: string;
+  merge?: boolean;
+}
+
+export interface SyncRange {
+  pr: number;
+  fromSha: string;
+  toSha: string;
+  commits: UpstreamCommit[];
+}
+
 export interface UpstreamFact {
   service: string;
   head?: { sha: string; at: string; url: string };
   synced?: string;
   evaluated?: string;
   lag?: number;
-  commits: { sha: string; title: string; at: string; url: string }[];
+  commits: UpstreamCommit[];
+  syncRange?: SyncRange;
 }
 
 export interface TemplateChange {
@@ -301,14 +317,11 @@ export interface Measured<T> {
 }
 
 // An upstream change's paths; undefined until its diff was read, never an empty stand-in.
-export interface DiffFact {
-  sha: string;
-  title: string;
-  at: string;
-  url: string;
+export interface DiffFact extends UpstreamCommit {
   paths?: string[];
   // The + and - lines of each pom.xml and .fossa.yml it changes.
   hunks?: Record<string, string[]>;
+  cut?: true;
 }
 
 export interface MrFact {
@@ -321,9 +334,11 @@ export interface MrFact {
   updatedAt: string;
   headSha: string;
   url: string;
-  pipeline?: string;
+  mergeStatus?: string;
+  hasConflicts?: boolean;
   paths?: string[];
   hunks?: Record<string, string[]>;
+  cut?: true;
 }
 
 // An upstream MR merged to master since the fork was seeded.
@@ -335,6 +350,7 @@ export interface MergedMrFact {
   headSha: string;
   paths?: string[];
   deleted?: string[];
+  cut?: true;
 }
 
 export interface LibraryPins {

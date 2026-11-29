@@ -2,20 +2,34 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from "vitest";
-import { readUpstream, type UpstreamCompares } from "../../src/collect/upstream.js";
-import { fleetOf } from "../../src/config.js";
+import {
+  matchingSyncRange,
+  readUpstream,
+  type UpstreamCompares,
+  verifiedLatestSync,
+} from "../../src/collect/upstream.js";
+import { fleetOf, PAST_PR_PAGE } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
+import type { ReadRecord } from "../../src/evidence/index.js";
 import type { Exec } from "../../src/exec/index.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
-import { emptyFacts } from "../../src/facts.js";
+import { emptyFacts, type PastPrFact, type RepoFact } from "../../src/facts.js";
 import { Glab } from "../../src/forge.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import fixture from "../fixtures/upstream.json";
 import { FIXTURE_NOW } from "../harness.js";
 
-const fork = { id: "partition", repo: "Azure/osdu-spi-partition", upstream: "osdu/partition" };
+const fork = {
+  id: "partition",
+  repo: "Azure/osdu-spi-partition",
+  upstream: "osdu/partition",
+} as const;
 const ctx = createContext({ fleet: fleetOf([fork]), clock: { now: () => FIXTURE_NOW } });
-const expected = fixture.upstream.data.partition;
+const recordedFact = fixture.upstream.data.partition;
+const expected = {
+  ...recordedFact,
+  commits: recordedFact.commits.map((commit, index) => ({ ...commit, merge: index === 1 })),
+};
 const repos = fixture.github.data.repos;
 
 function recording(timeout = false, failCompare = false) {
@@ -35,6 +49,7 @@ function recording(timeout = false, failCompare = false) {
               title: c.title,
               created_at: c.at,
               web_url: c.url,
+              parent_ids: c.merge ? ["first", "second"] : ["first"],
             })),
             compare_timeout: timeout,
           }
@@ -209,6 +224,243 @@ test("pruning keeps a reused compare and evicts the least recently used, legacy 
   expect(kept.filter((k) => k.startsWith("old-"))).toEqual(
     Array.from({ length: 39 }, (_, i) => `old-${i + 6}`),
   );
+});
+
+test("a loaded compare without parent metadata is refreshed once, then reused", async () => {
+  const key = `${repos[fork.repo].upstreamSha.sha}...${expected.head.sha}`;
+  const cache = cacheSchema.parse({
+    ...emptyCache(),
+    upstream: { [key]: recordedFact.commits },
+  });
+  expect(cache.upstream[key]?.commits).toEqual(recordedFact.commits);
+
+  const source = recording();
+  for (let sweep = 0; sweep < 2; sweep++) {
+    const read = await readUpstream(new Glab(source.exec), repos, cache.upstream, ctx);
+    expect(read.upstream.partition?.commits).toEqual(expected.commits);
+  }
+  expect(source.calls.filter((path) => path.includes("/compare?"))).toHaveLength(1);
+  expect(cache.upstream[key]?.commits).toEqual(expected.commits);
+});
+
+const fromSha = "deadbee0";
+const toSha = "f00dbabe";
+const marker = { sha: toSha.padEnd(40, "0"), at: "" };
+const sync = (number: number, sha: string, mergedAt: string): PastPrFact => ({
+  number,
+  title: `⬆️ Sync with upstream ${sha} (Updated)`,
+  url: `https://github.test/pull/${number}`,
+  head: `sync/upstream-${number}`,
+  base: "fork_integration",
+  createdAt: mergedAt,
+  updatedAt: mergedAt,
+  mergedAt,
+});
+const latest = sync(22, toSha, "2026-10-09T12:00:00Z");
+const earlier = sync(18, fromSha, "2026-09-23T12:00:00Z");
+const syncRepo: RepoFact = {
+  ...repos[fork.repo],
+  upstreamSha: marker,
+  // GitHub returns recently updated PRs first. The older merge was updated more recently.
+  pastPrs: [{ ...earlier, updatedAt: "2026-10-11T12:00:00Z" }, latest],
+};
+function capped(otherUpdate: string, prs: PastPrFact[] = syncRepo.pastPrs ?? []): PastPrFact[] {
+  return [
+    ...prs,
+    ...Array.from({ length: PAST_PR_PAGE - prs.length }, (_, index) => ({
+      ...latest,
+      number: 100 + index,
+      head: "change",
+      updatedAt: otherUpdate,
+      mergedAt: undefined,
+    })),
+  ];
+}
+
+const githubRead: ReadRecord = {
+  source: "github",
+  object: fork.repo,
+  observedAt: FIXTURE_NOW.toISOString(),
+  completeness: { kind: "complete" },
+};
+const cut: ReadRecord["completeness"] = { kind: "cut", reason: "pastPrs", read: 1, total: 2 };
+
+test.each([
+  { row: "current complete page", latest: 22, lowerBound: false },
+  {
+    row: "other repo",
+    latest: undefined,
+    lowerBound: true,
+    read: { ...githubRead, object: "owner/other" },
+  },
+  {
+    row: "failed read",
+    latest: undefined,
+    lowerBound: true,
+    read: { ...githubRead, failure: "offline" },
+  },
+  {
+    row: "retained read",
+    latest: undefined,
+    lowerBound: true,
+    read: { ...githubRead, retainedFrom: earlier.createdAt },
+  },
+  {
+    row: "cut history",
+    latest: undefined,
+    lowerBound: true,
+    read: { ...githubRead, completeness: cut },
+  },
+  {
+    row: "another list was cut",
+    latest: 22,
+    lowerBound: false,
+    read: { ...githubRead, completeness: { ...cut, reason: "prs" } },
+  },
+  { row: "missing record", latest: undefined, lowerBound: true, read: undefined },
+  { row: "failed area", latest: undefined, lowerBound: true, failed: true },
+  { row: "unread page", latest: undefined, lowerBound: true, past: undefined },
+  { row: "no sync on a short page", latest: undefined, lowerBound: false, past: [earlier] },
+  {
+    row: "no sync on a covering full page",
+    latest: undefined,
+    lowerBound: false,
+    past: capped("2026-09-27T00:00:00Z", []),
+  },
+  {
+    row: "no sync on a short history",
+    latest: undefined,
+    lowerBound: true,
+    past: capped(latest.createdAt, []),
+  },
+  {
+    row: "only the latest proven on a full page",
+    latest: 22,
+    lowerBound: true,
+    past: capped("2026-10-06T00:00:00Z"),
+  },
+  {
+    row: "a potentially newer merge is missing",
+    latest: undefined,
+    lowerBound: true,
+    past: capped(latest.createdAt),
+  },
+  {
+    row: "the latest merge cannot be ordered",
+    latest: undefined,
+    lowerBound: true,
+    past: [latest, { ...earlier, mergedAt: latest.mergedAt }],
+  },
+])("verifies the latest sync and count coverage for $row", (row) => {
+  const repo = "past" in row ? { ...syncRepo, pastPrs: row.past } : syncRepo;
+  const read = "read" in row ? row.read : githubRead;
+  const verified = verifiedLatestSync(
+    repo,
+    read,
+    "failed" in row && row.failed === true,
+    FIXTURE_NOW,
+  );
+  expect(verified.latest?.number).toBe(row.latest);
+  expect(verified.lowerBound).toBe(row.lowerBound);
+});
+
+test.each([
+  { row: "valid SHAs and a short page", range: true, compares: 1 },
+  { row: "equal SHAs", range: true, compares: 0, earlier: { ...earlier, title: latest.title } },
+  {
+    row: "latest title has no SHA",
+    range: false,
+    compares: 0,
+    latest: { ...latest, title: "Sync with upstream" },
+  },
+  {
+    row: "earlier title has no SHA",
+    range: false,
+    compares: 0,
+    earlier: { ...earlier, title: "Sync with upstream" },
+  },
+  {
+    row: "newest title does not match its marker",
+    range: false,
+    compares: 0,
+    marker: { sha: "bad".repeat(13), at: "" },
+  },
+  {
+    row: "only the marker would be a prefix",
+    range: false,
+    compares: 0,
+    marker: { sha: toSha.slice(0, -1), at: "" },
+  },
+  {
+    row: "latest is outside the window",
+    range: false,
+    compares: 0,
+    latest: sync(22, toSha, "2026-09-27T00:00:00Z"),
+  },
+  { row: "cut compare", range: false, compares: 2, timeout: true },
+  { row: "failed compare", range: false, compares: 2, failCompare: true },
+  {
+    row: "full page reaches before the earlier merge",
+    range: true,
+    compares: 1,
+    past: capped("2026-09-22T00:00:00Z"),
+  },
+  {
+    row: "full page ends at the earlier merge",
+    range: false,
+    compares: 0,
+    past: capped(earlier.createdAt),
+  },
+])("collects a last-sync range for $row", async (row) => {
+  const repo = {
+    ...syncRepo,
+    upstreamSha: row.marker ?? marker,
+    pastPrs: row.past ?? [row.earlier ?? earlier, row.latest ?? latest],
+  };
+  const source = recording(row.timeout, row.failCompare);
+  const cache: UpstreamCompares = {};
+  const history = verifiedLatestSync(repo, githubRead, false, FIXTURE_NOW);
+  for (let sweep = 0; sweep < 2; sweep++) {
+    const result = await readUpstream(new Glab(source.exec), { [fork.repo]: repo }, cache, ctx, {
+      [fork.repo]: expected.head.sha,
+    });
+    const fact = result.upstream.partition;
+    expect(fact?.lag).toBe(0);
+    if (row.range) {
+      expect(fact?.syncRange).toEqual({
+        pr: 22,
+        fromSha: row.compares ? fromSha : toSha,
+        toSha,
+        commits: row.compares ? expected.commits : [],
+      });
+      expect(matchingSyncRange(history, fact?.syncRange)).toEqual(fact?.syncRange);
+    } else {
+      expect(fact?.syncRange).toBeUndefined();
+      expect(cache).toEqual({});
+    }
+    if (row.timeout) expect(result.reads.at(-1)?.completeness.kind).toBe("cut");
+    if (row.failCompare) expect(result.reads.at(-1)?.failure).toContain("compare unavailable");
+  }
+  const comparePaths = source.calls.filter((path) => path.includes("/compare?"));
+  expect(comparePaths).toEqual(
+    Array(row.compares).fill(
+      `projects/osdu%2Fpartition/repository/compare?from=${fromSha}&to=${toSha}`,
+    ),
+  );
+});
+
+test.each([
+  ["PR number", { pr: 23 }],
+  ["earlier title SHA", { fromSha: "c0fefe00" }],
+  ["latest title SHA", { toSha: "c0fefe00" }],
+])("a stored range is hidden when the latest sync changes its %s", (_row, stale) => {
+  const range = { pr: latest.number, fromSha, toSha, commits: expected.commits };
+  const history = verifiedLatestSync(syncRepo, githubRead, false, FIXTURE_NOW);
+  expect(matchingSyncRange(history, range)).toBe(range);
+  expect(matchingSyncRange(history, { ...range, ...stale })).toBeUndefined();
+  expect(
+    matchingSyncRange(verifiedLatestSync(syncRepo, undefined, false, FIXTURE_NOW), range),
+  ).toBeUndefined();
 });
 
 test("persisted upstream recency must be a timestamp", () => {

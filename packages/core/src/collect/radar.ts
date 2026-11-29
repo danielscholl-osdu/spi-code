@@ -30,7 +30,8 @@ interface RawMr {
   updated_at: string;
   sha: string;
   web_url: string;
-  head_pipeline?: { status?: string } | null;
+  detailed_merge_status?: string | null;
+  has_conflicts?: boolean | null;
 }
 
 interface RawDiff {
@@ -47,6 +48,8 @@ export interface DiffEntry {
   hunks?: Record<string, string[]>;
   deleted?: string[];
 }
+
+type DiffRead = DiffEntry & { cut?: true };
 
 export interface RadarState {
   mrDiffs: Record<string, DiffEntry>;
@@ -115,8 +118,19 @@ export function mrKey(project: string, iid: number, sha: string): string {
   return `${project}!${iid}@${sha}`;
 }
 
-function withDiff<T extends object>(fact: T, entry: DiffEntry | undefined): T {
-  return entry ? { ...fact, paths: entry.paths, ...(entry.hunks ? { hunks: entry.hunks } : {}) } : fact;
+function withDiff<T extends object>(fact: T, entry: DiffRead | undefined): T {
+  return entry ? {
+    ...fact, paths: entry.paths, ...(entry.hunks ? { hunks: entry.hunks } : {}),
+    ...(entry.cut ? { cut: entry.cut } : {}),
+  } : fact;
+}
+
+function mrReadiness(m: RawMr): Pick<MrFact, "mergeStatus" | "hasConflicts"> {
+  const status = m.detailed_merge_status;
+  return {
+    ...(typeof status === "string" && status && !["unchecked", "checking", "preparing"].includes(status) ? { mergeStatus: status } : {}),
+    ...(typeof m.has_conflicts === "boolean" ? { hasConflicts: m.has_conflicts } : {}),
+  };
 }
 
 // A nested Azure reactor keeps its pom in the module the injected azure profile builds, under the owned tree.
@@ -151,7 +165,7 @@ export async function readRadar(
   async function cachedDiff(
     prefix: "mr" | "commit", cache: Record<string, DiffEntry>, key: string, source: string, object: string,
     full?: FullRead,
-  ): Promise<DiffEntry | undefined> {
+  ): Promise<DiffRead | undefined> {
     const recordKey = `${prefix}:${key}`;
     const known = cache[key];
     const prior = state.records[recordKey];
@@ -183,7 +197,7 @@ export async function readRadar(
             read: diffs.length - missingHunks.length, total: diffs.length,
           },
         });
-        return entry;
+        return { ...entry, cut: true };
       }
       const read = record(source, object);
       cache[key] = entry;
@@ -199,15 +213,15 @@ export async function readRadar(
   const ports = await readPortPrs(gh, state.ledgers, ctx);
   out.reads.push(...merged.reads, ...ports.reads);
   out.portRead = ports.read;
-  await pool(ctx.fleet.forks, 3, async (fork) => {
+  const lists = await pool(ctx.fleet.forks, 3, async (fork) => {
     const project = encodeProject(fork.upstream);
     const object = "merge_requests?state=opened&target_branch=master";
-    let raw: RawMr[];
     try {
-      raw = await glab.restAll<RawMr>(`projects/${project}/${object}`);
+      const raw = await glab.restAll<RawMr>(`projects/${project}/${object}`);
       const read = record(fork.upstream, object);
       state.records[`list:${fork.upstream}`] = read;
       out.reads.push(read);
+      return { fork, raw };
     } catch (error) {
       const last = previous?.services[fork.id];
       if (last) out.services[fork.id] = last;
@@ -217,38 +231,50 @@ export async function readRadar(
         previousReads.find((r) => r.source === fork.upstream && r.object === object)) : undefined;
       out.reads.push({ ...record(fork.upstream, object), failure: errorText(error),
         ...(prior ? { retainedFrom: prior } : {}) });
-      return;
+      return { fork, raw: undefined };
     }
-    const mrs = await pool(raw, 3, async (m): Promise<MrFact> => withDiff({
+  });
+  const anyListRead = lists.some(({ raw }) => raw !== undefined);
+  await pool(lists, 3, async ({ fork, raw }) => {
+    const retained = out.services[fork.id];
+    if (!raw && (!retained || !anyListRead)) return;
+    const mrs = raw && await pool(raw, 3, async (m): Promise<MrFact> => withDiff({
       iid: m.iid, title: m.title, author: m.author?.username ?? "",
       draft: m.draft ?? m.work_in_progress ?? false, labels: m.labels ?? [],
       createdAt: m.created_at, updatedAt: m.updated_at, headSha: m.sha, url: m.web_url,
-      ...(m.head_pipeline?.status ? { pipeline: m.head_pipeline.status } : {}),
+      ...mrReadiness(m),
     }, await cachedDiff(
       "mr", state.mrDiffs, mrKey(fork.upstream, m.iid, m.sha),
       fork.upstream, `merge_requests/${m.iid}/diffs`, fullChanges(m.iid, m.sha),
     )));
     const queued = await pool(upstream[fork.id]?.commits ?? [], 3, async (c): Promise<DiffFact> =>
-      withDiff({ sha: c.sha, title: c.title, at: c.at, url: c.url }, await cachedDiff(
+      withDiff({ ...c }, await cachedDiff(
         "commit", state.commitDiffs, c.sha, fork.upstream, `repository/commits/${c.sha}/diff`,
       )));
-    const list = merged.merged[fork.id];
-    const landed = list ? await pool(list, 3, async (m) => {
-      const entry = await cachedDiff(
-        "mr", state.mrDiffs, mrKey(fork.upstream, m.iid, m.headSha),
-        fork.upstream, `merge_requests/${m.iid}/diffs`, fullChanges(m.iid, m.headSha),
-      );
-      return entry ? { ...m, paths: entry.paths, deleted: entry.deleted ?? [] } : m;
-    }) : undefined;
-    const forkPrs = ports.prs[fork.id];
-    const pins = await readUpstreamPins(glab, fork.upstream, upstream[fork.id]?.head?.sha, state.pins, ctx,
-      upstreamReads.find((r) => r.source === fork.upstream && r.object === "repository/branches/master"));
-    out.reads.push(...pins.reads);
-    out.services[fork.id] = {
-      project: fork.upstream, mrs, queued,
-      ...(landed ? { merged: landed } : {}), ...(forkPrs ? { forkPrs } : {}),
-      ...(pins.pins ? { pins: { upstream: pins.pins } } : {}),
-    };
+    if (mrs) {
+      const list = merged.merged[fork.id];
+      const landed = list ? await pool(list, 3, async (m) => {
+        const entry = await cachedDiff(
+          "mr", state.mrDiffs, mrKey(fork.upstream, m.iid, m.headSha),
+          fork.upstream, `merge_requests/${m.iid}/diffs`, fullChanges(m.iid, m.headSha),
+        );
+        return entry ? {
+          ...m, paths: entry.paths, deleted: entry.deleted ?? [],
+          ...(entry.cut ? { cut: entry.cut } : {}),
+        } : m;
+      }) : undefined;
+      const forkPrs = ports.prs[fork.id];
+      const pins = await readUpstreamPins(glab, fork.upstream, upstream[fork.id]?.head?.sha, state.pins, ctx,
+        upstreamReads.find((r) => r.source === fork.upstream && r.object === "repository/branches/master"));
+      out.reads.push(...pins.reads);
+      out.services[fork.id] = {
+        project: fork.upstream, mrs, queued,
+        ...(landed ? { merged: landed } : {}), ...(forkPrs ? { forkPrs } : {}),
+        ...(pins.pins ? { pins: { upstream: pins.pins } } : {}),
+      };
+    } else if (retained) {
+      out.services[fork.id] = { ...retained, queued };
+    }
     try {
       const file = await readFilterFile(gh, fork.repo);
       state.filters[file.sha] = file.text;
