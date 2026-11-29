@@ -157,6 +157,40 @@ test("puts failing workflows first and folds only known automation", () => {
   ]);
 });
 
+test.each([
+  { name: "Cascade Monitor", path: ".github/workflows/cascade.yml", event: "push", branch: "main" },
+  {
+    name: "Dependabot Validation",
+    path: ".github/workflows/dependabot.yml",
+    event: "pull_request",
+    branch: "dependabot/maven",
+  },
+])("keeps the present tab's $name row without a per-workflow read", (workflow) => {
+  const run = serviceRun.parse({
+    id: 1,
+    workflowId: 1,
+    attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    createdAt: later,
+    url: `https://github.com/${repo}/actions/runs/1`,
+    ...workflow,
+  });
+  const page = fact({ cut: false, runs: [run], failures: [], workflows: [] });
+  page.workflowReads = [{ ...page.read, object: `repos/${repo}/actions/workflows?per_page=100` }];
+  expect(schema.parse(serviceRuns(page))).toMatchObject({
+    count: 0,
+    workflows: [
+      {
+        id: 1,
+        name: workflow.name,
+        runs: [{ id: 1, result: "success" }],
+        label: { result: "success", branch: workflow.branch },
+      },
+    ],
+  });
+});
+
 test("Q3 raises and clears Sync failed from the dedicated sync read", () => {
   const facts = sweep1116Facts();
   const forkRuns = facts.runs.data?.[repo];

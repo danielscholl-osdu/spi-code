@@ -8,7 +8,7 @@ import { ForgeError, type Gh } from "../forge.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
 import {
   attemptKey, branchRun, decisiveRun, latestResult, mainRun, runOrder, serviceRun, type ServiceRun,
-  type ServiceRunsFact, serviceWorkflow, unfinishedRun, type WorkflowHistory,
+  type ServiceRunsFact, serviceWorkflow, unfinishedRun, workflowGroups, type WorkflowHistory,
 } from "../service-runs.js";
 import { errorText, pool } from "../util.js";
 import { jobsKey, type LifecycleState, readRunJobs, settledJobReads } from "./lifecycle.js";
@@ -46,13 +46,19 @@ const pageSchema = z.object({
 }).refine(({ total, runs }) => total >= runs.length && new Set(runs.map(({ id }) => id)).size === runs.length,
   "Run counts or IDs are inconsistent");
 
-type Page = z.infer<typeof pageSchema>;
+type Page = { total: number; runs: ServiceRun[] };
 const complete = Object.freeze({ kind: "complete" } as const);
 const oldest = (page: Page) => Math.min(...page.runs.map(({ createdAt }) => Date.parse(createdAt)));
 const overlaps = (page: Page, at: number) => page.total === page.runs.length || oldest(page) <= at;
 const notFound = (error: unknown) => error instanceof ForgeError && /\bHTTP 404\b/.test(error.message);
-const isEligible = ({ name, path, state }: z.infer<typeof serviceWorkflow>) =>
-  state === "active" && !path.startsWith("dynamic/") && !HOUSEKEEPING.has(name);
+const automation = ({ name, path }: z.infer<typeof serviceWorkflow>) =>
+  path.startsWith("dynamic/") || HOUSEKEEPING.has(name);
+
+function pageCompleteness(page: Page, limit: number, reason: string): ReadRecord["completeness"] {
+  // A full page is the Runs tab's designed bound, not a short read; only a short page is incomplete.
+  return page.runs.length < limit && page.total > page.runs.length ?
+    { kind: "cut", reason, read: page.runs.length, total: page.total } : complete;
+}
 
 async function readPage(gh: Gh, object: string, limit: number, workflowId?: number): Promise<Page> {
   const page = pageSchema.parse(await gh.rest<unknown>(object, PAGE_JQ));
@@ -92,6 +98,52 @@ async function readFailure(
   return { run, job: job?.name.trim() || undefined, step: job?.step?.trim() || undefined };
 }
 
+type WorkflowRead =
+  | { kind: "skipped" | "failed" | "missing" }
+  | { kind: "page"; page: Page; branchOnly: boolean; observedAt: string; earlier?: ServiceRun };
+
+const inScope = (run: ServiceRun, scope: WorkflowHistory["scope"], carriedBranch?: string) =>
+  scope === "main" && mainRun(run) || branchRun(run) && (scope === "off-main" || run.branch === carriedBranch);
+
+export function decideWorkflow(
+  state: WorkflowHistory, runs: ServiceRun[], recent: Page | undefined, read: WorkflowRead, cutoff: number,
+  sameScope = true,
+): WorkflowHistory | undefined {
+  if (read.kind === "missing") return undefined;
+
+  const prior = state.result;
+  const standing = prior && workflowRunFailed(prior) ? prior : undefined;
+  const candidates = runs.filter((run) => inScope(run, state.scope, standing?.branch));
+  const joinPage = read.kind === "page" && !read.branchOnly ? read.page : recent;
+  const joined = sameScope && !!state.lastReadAt && !!joinPage && overlaps(joinPage, Date.parse(state.lastReadAt));
+  const fresh = new Set((read.kind === "page" ? read.page : recent)?.runs);
+  if (read.kind === "page" && read.earlier) fresh.add(read.earlier);
+  const canPass = (run: ServiceRun) => read.kind === "failed" ? run === prior : joined || fresh.has(run);
+  const possible = [...(prior && (standing || inScope(prior, state.scope)) ? [prior] : []), ...candidates];
+  const passesOrFails = possible.filter((run) => workflowRunFailed(run) ||
+    (canPass(run) && (!standing || run.branch === standing.branch)));
+  let result = latestResult(passesOrFails);
+  if (result && state.scope === "main" && result.branch !== "main" && !workflowRunFailed(result))
+    result = latestResult(possible.filter((run) => mainRun(run) && (workflowRunFailed(run) || canPass(run))));
+  const pass = result && !workflowRunFailed(result) ? result : undefined;
+  if (read.kind !== "failed" && pass && candidates.some((run) => runOrder(run, pass) > 0 &&
+    run.attempt > 1 && !decisiveRun(run) &&
+    candidates.filter((earlier) => earlier.id === run.id && earlier.attempt < run.attempt).length < run.attempt - 1))
+    result = undefined;
+
+  let wholeSince = state.wholeSince ? Math.max(cutoff, Date.parse(state.wholeSince)) : Infinity;
+  if (read.kind === "page") {
+    const { page, branchOnly } = read;
+    const covered = state.scope && page.runs.every((run) => run.event && (run.event.startsWith("pull_request") || run.branch));
+    const older = joined ? wholeSince : Infinity;
+    wholeSince = !covered ? Infinity : branchOnly ? older :
+      overlaps(page, cutoff) ? cutoff : Math.max(cutoff, Math.min(oldest(page), older));
+  }
+  return { ...state, result, lastReadAt: read.kind === "page" ? read.observedAt : state.lastReadAt,
+    unread: read.kind === "failed" ? true : state.unread,
+    wholeSince: Number.isFinite(wholeSince) ? new Date(wholeSince).toISOString() : undefined };
+}
+
 async function collectWorkflow(input: {
   gh: Gh; repo: string; workflow: z.infer<typeof serviceWorkflow>; prior?: WorkflowHistory;
   recent?: Page; priorRuns: ReadonlyMap<string, ServiceRun>; now: number; cutoff: number; observed: Map<string, ServiceRun>; read: ReadRecord;
@@ -112,18 +164,16 @@ async function collectWorkflow(input: {
     recent.runs.some((run) => run.workflowId === id && mainRun(run) &&
       (run.attempt > 1 || Date.parse(run.createdAt) >= checked) && !priorRuns.has(attemptKey(run)));
   const state: WorkflowHistory = { ...prior, ...workflow };
-  if (state.wholeSince && Date.parse(state.wholeSince) < cutoff)
-    state.wholeSince = new Date(cutoff).toISOString();
-  if (!refreshMain && !standing && !heldUnfinished && !prior?.unread) return state;
+  const decide = (outcome: WorkflowRead) =>
+    decideWorkflow(state, runs(), recent, outcome, cutoff, prior?.scope === state.scope);
+  if (!refreshMain && !standing && !heldUnfinished && !prior?.unread) return decide({ kind: "skipped" });
 
   const object = `repos/${repo}/actions/workflows/${id}/runs`;
   let page: Page;
   let branchOnly = false;
   let target = `${object}?branch=main&per_page=${WORKFLOW_LIMIT}`;
   const savePage = (page: Page) => {
-    records.push({ ...read, object: target, completeness: overlaps(page, cutoff) ? complete : {
-      kind: "cut", reason: "Workflow runs history limited", read: page.runs.length, total: page.total,
-    } });
+    records.push({ ...read, object: target, completeness: pageCompleteness(page, WORKFLOW_LIMIT, "Workflow runs history limited") });
   };
   const readBranch = async () => {
     branchOnly = !!carriedBranch;
@@ -154,61 +204,57 @@ async function collectWorkflow(input: {
     if (notFound(error)) {
       records.push({ ...read, object: target });
       for (const run of held) observed.delete(attemptKey(run));
-      return undefined;
+      return decide({ kind: "missing" });
     }
     records.push({
       ...read, object: target, failure: errorText(error), ...(prior?.lastReadAt ? { retainedFrom: prior.lastReadAt } : {}),
     });
-    return { ...state, unread: true };
+    if (!state.scope && held.some(mainRun)) state.scope = "main";
+    return decide({ kind: "failed" });
   }
 
   if (state.scope === "off-main" && page.runs.some(mainRun)) {
     state.scope = "main";
     state.mainReadAt = undefined;
   }
-  const eligible = state.scope === "main" ? mainRun : state.scope === "off-main" ? branchRun : () => false;
-  const covered = state.scope && page.runs.every((run) => run.event && (run.event.startsWith("pull_request") || run.branch));
-  const joined = prior?.scope === state.scope && prior?.lastReadAt &&
-    overlaps(branchOnly && recent ? recent : page, Date.parse(prior.lastReadAt));
-  if (covered) {
-    const older = joined && prior.wholeSince ? Date.parse(prior.wholeSince) : Infinity;
-    const from = branchOnly ? older : overlaps(page, cutoff) ? cutoff : Math.min(oldest(page), older);
-    state.wholeSince = Number.isFinite(from) ? new Date(Math.max(cutoff, from)).toISOString() : undefined;
-  } else state.wholeSince = undefined;
-  state.lastReadAt = read.observedAt;
-  delete state.unread;
   for (const run of page.runs) observed.set(attemptKey(run), run);
-  const inScope = (run: ServiceRun) => eligible(run) || (branchRun(run) && run.branch === carriedBranch);
-  const candidates = () => runs().filter((run) => inScope(run) &&
-    (!standing || run.branch === standing.branch || workflowRunFailed(run)));
-  const decide = () => latestResult([
-    ...(result && inScope(result) ? [result] : []), ...candidates(),
-  ]);
-  const possible = decide();
-  const retry = candidates().filter((run) =>
-    run.attempt > 1 && (possible?.id === run.id && workflowRunFailed(possible) ||
-      !decisiveRun(run) && (!possible || runOrder(run, possible) > 0)),
-  ).sort(runOrder).at(-1);
-  const earlier = retry && { ...retry, attempt: retry.attempt - 1 };
-  const earlierSeen = earlier && observed.get(attemptKey(earlier));
-  if (earlier && (!earlierSeen || unfinishedRun(earlierSeen)) && !prior?.missingAttempts?.includes(attemptKey(earlier))) {
+  const outcome: WorkflowRead = { kind: "page", page, branchOnly, observedAt: read.observedAt };
+  const possible = decide(outcome)?.result;
+  const retries = runs().filter((run) => inScope(run, state.scope, carriedBranch) && run.attempt > 1 &&
+    (possible?.id === run.id && workflowRunFailed(possible) ||
+      !decisiveRun(run) && (!possible || runOrder(run, possible) > 0))).sort((a, b) => runOrder(b, a));
+  const missing = new Set(prior?.missingAttempts);
+  let earlier: ServiceRun | undefined;
+  for (const retry of retries) {
+    for (let attempt = retry.attempt - 1; attempt > 0; attempt--) {
+      const candidate = { ...retry, attempt };
+      const key = attemptKey(candidate);
+      const seen = observed.get(key);
+      if (!missing.has(key) && (!seen || unfinishedRun(seen))) {
+        earlier = candidate;
+        break;
+      }
+    }
+    if (earlier) break;
+  }
+  delete state.unread;
+  if (earlier) {
     const attemptRead = { ...read, object: `repos/${repo}/actions/runs/${earlier.id}/attempts/${earlier.attempt}` };
     try {
       const run = observedRun.parse(await gh.rest<unknown>(attemptRead.object, RUN_FIELDS));
       if (attemptKey(run) !== attemptKey(earlier) || run.workflowId !== id || run.branch !== earlier.branch ||
           run.event !== earlier.event) throw new Error("Unexpected earlier workflow attempt");
       observed.set(attemptKey(run), run);
+      outcome.earlier = run;
       records.push(attemptRead);
     } catch (error) {
-      if (notFound(error)) state.missingAttempts = [...(prior?.missingAttempts ?? []), attemptKey(earlier)];
+      if (notFound(error)) state.missingAttempts = [...missing, attemptKey(earlier)];
+      else state.unread = true;
       records.push({ ...attemptRead, failure: errorText(error) });
     }
   }
 
-  const decision = decide();
-  state.result = decision && state.scope === "main" && decision.branch !== "main" && !workflowRunFailed(decision)
-    ? latestResult(runs().filter(mainRun)) : decision;
-  return state;
+  return decide(outcome);
 }
 
 export async function readServiceRuns(
@@ -228,15 +274,23 @@ export async function readServiceRuns(
     let recent: Page | undefined;
     try {
       recent = await readPage(gh, object, LIMIT);
-      if (!overlaps(recent, cutoff)) read = { ...base, completeness: {
-        kind: "cut", reason: "Recent workflow runs history limited", read: recent.runs.length, total: recent.total,
-      } };
+      read = { ...base, completeness: pageCompleteness(recent, LIMIT, "Recent workflow runs history limited") };
     } catch (error) {
       const last = previous[repo]?.read;
       const retainedFrom = prior && last ? last.retainedFrom ?? (last.failure ? undefined : last.observedAt) : undefined;
       read = { ...base, failure: errorText(error), ...(retainedFrom ? { retainedFrom } : {}) };
     }
+    const observed = new Map(
+      [...(prior?.runs ?? []).filter((run) => Date.parse(run.createdAt) >= cutoff), ...(recent?.runs ?? [])]
+        .map((run) => [attemptKey(run), run]),
+    );
     const known = new Map(prior?.workflows?.map((state) => [state.id, state]));
+    const legacy = new Set(prior?.failures.map(({ run }) => run.workflowId)
+      .filter((id) => !known.get(id)?.lastReadAt));
+    const latest = new Map(workflowGroups([...observed.values()]).flatMap((group) => {
+      const run = latestResult(group.filter(({ event }) => event && !event.startsWith("pull_request")));
+      return run ? [[run.workflowId, run] as const] : [];
+    }));
     const selected = new Map<number, z.infer<typeof serviceWorkflow>>();
     const listRead = { ...base, object: `repos/${repo}/actions/workflows?per_page=100` };
     let incompleteList = false;
@@ -249,7 +303,11 @@ export async function readServiceRuns(
       } } : listRead);
       for (const workflow of list.workflows) {
         listed.add(workflow.id);
-        if (isEligible(workflow)) selected.set(workflow.id, workflow);
+        const result = known.get(workflow.id)?.result;
+        const newest = latest.get(workflow.id);
+        if (legacy.has(workflow.id) || (result && workflowRunFailed(result)) ||
+            (automation(workflow) ? newest && workflowRunFailed(newest) : workflow.state === "active"))
+          selected.set(workflow.id, workflow);
       }
     } catch (error) {
       incompleteList = true;
@@ -259,31 +317,35 @@ export async function readServiceRuns(
       if (!selected.has(id) && (incompleteList && !listed.has(id) || state.result && workflowRunFailed(state.result)))
         selected.set(id, state);
 
-    const observed = new Map(
-      [...(prior?.runs ?? []).filter((run) => Date.parse(run.createdAt) >= cutoff), ...(recent?.runs ?? [])]
-        .map((run) => [attemptKey(run), run]),
-    );
+    if (!recent && !prior?.workflows && workflowReads[0]?.failure)
+      return [repo, { history: prior, read, jobs, workflowReads }];
     const previousFailures = new Map(prior?.failures.map((failure) => [attemptKey(failure.run), failure]));
     const failures: NonNullable<ServiceRunsFact["history"]>["failures"] = [];
     const workflows: WorkflowHistory[] = [];
+    if (!incompleteList) for (const id of legacy.keys()) if (!listed.has(id)) legacy.delete(id);
     const priorRuns = new Map(prior?.runs.map((run) => [attemptKey(run), run]));
     for (const workflow of selected.values()) {
       const state = await collectWorkflow({
         gh, repo, workflow, prior: known.get(workflow.id), recent, priorRuns, now: now.getTime(), cutoff,
         observed, read: base, records: workflowReads,
       });
+      if (!state || state.lastReadAt) legacy.delete(workflow.id);
       if (!state) continue;
       workflows.push(state);
-      if (!state.result || !workflowRunFailed(state.result)) continue;
+      if (legacy.has(workflow.id) || !state.result || !workflowRunFailed(state.result)) continue;
       const run = { ...state.result, path: state.result.path ?? workflow.path };
       const existing = previousFailures.get(attemptKey(run));
-      failures.push(existing ? { ...existing, run } : await readFailure(gh, ctx, repo, run, jobCache, jobs));
+      const jobObject = `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs`;
+      const failedJobRead = previous[repo]?.jobs.some(({ object, failure }) =>
+        failure && (object === jobObject || object.startsWith(`${jobObject}?`)));
+      failures.push(existing && !failedJobRead ? { ...existing, run } : await readFailure(gh, ctx, repo, run, jobCache, jobs));
     }
     if (!recent && !prior && workflows.length === 0) return [repo, { read, jobs, workflowReads }];
-    const cut = !!read.failure || read.completeness.kind === "cut" || incompleteList ||
+    const cut = !recent || !overlaps(recent, cutoff) || incompleteList ||
       workflows.some(({ wholeSince }) => !wholeSince || Date.parse(wholeSince) > cutoff) ||
       workflowReads.some(({ failure }) => !!failure);
     const runs = [...observed.values()].filter((run) => Date.parse(run.createdAt) >= cutoff);
+    failures.push(...(prior?.failures.filter(({ run }) => legacy.has(run.workflowId)) ?? []));
     return [repo, { history: { cut, runs, failures, workflows }, read, jobs, workflowReads }];
   });
   return Object.fromEntries(results);

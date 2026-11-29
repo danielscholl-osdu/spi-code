@@ -5,7 +5,7 @@ import type { RunFact } from "../facts.js";
 import type { MainFailure } from "../model/lines.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
 import {
-  branchRun, mainRun as onMain, readRunHistory, type ServiceRun, type ServiceRunsFact,
+  readRunHistory, type ServiceRun, type ServiceRunsFact,
   unfinishedRun, workflowGroups, workflowPath,
 } from "../service-runs.js";
 
@@ -48,6 +48,7 @@ export function serviceRuns(fact: ServiceRunsFact | undefined, mainRed?: Pick<Ma
   if (!history) return { kind: "unread", count: null } as const;
   const mainRun: RunFact | undefined = mainRed?.run;
   const { cut, failures, runs } = history;
+  const listRead = fact?.workflowReads?.find(({ object }) => object.endsWith("/actions/workflows?per_page=100"));
   const states = new Map(history.workflows?.map((state) => [state.id, state]));
   const known = [...runs, ...failures.map(({ run }) => run)];
   const mainPath = workflowPath(mainRun?.path);
@@ -70,15 +71,11 @@ export function serviceRuns(fact: ServiceRunsFact | undefined, mainRed?: Pick<Ma
   const workflows = workflowGroups([...runs, ...earlierAttempts]).flatMap((group) => {
     const id = group[0]?.workflowId;
     const state = id === undefined ? undefined : states.get(id);
-    const bars = history.workflows ? group.filter((run) =>
-      unfinishedRun(run) ? !group.some((other) => other.id === run.id && other.attempt > run.attempt)
-        : state?.scope === "main" ? onMain(run) : branchRun(run),
-    ) : group;
-    const sorted = attemptsInOrder(bars);
+    const sorted = attemptsInOrder(group);
     const newest = sorted.at(-1);
     if (!newest) return [];
     const result = state?.result && displayObserved(state.result);
-    const label = !history.workflows ? stripLabel(sorted) : result ? {
+    const label = !history.workflows || (!state && listRead && !listRead.failure) ? stripLabel(sorted) : result ? {
       result: result.result, tone: result.tone,
       at: result.updatedAt ?? result.startedAt ?? result.createdAt,
       ...(result.branch ? { branch: result.branch } : {}),

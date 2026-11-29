@@ -3,11 +3,11 @@
 
 import { expect, test } from "vitest";
 import { serviceRuns } from "../../src/brief/service-runs.js";
-import { readServiceRuns } from "../../src/collect/service-runs.js";
+import { decideWorkflow, readServiceRuns } from "../../src/collect/service-runs.js";
 import { fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { factsSchema } from "../../src/facts-schema.js";
-import type { ServiceRun, ServiceRunsFact } from "../../src/service-runs.js";
+import type { ServiceRun, ServiceRunsFact, WorkflowHistory } from "../../src/service-runs.js";
 import {
   actionGh,
   actionPage,
@@ -52,6 +52,7 @@ const jobs = {
 };
 
 async function sweep({
+  list = { total: 1, workflows: [actionWorkflow(1)] },
   recent = actionPage(pass),
   main = actionPage(pass),
   any = empty,
@@ -61,6 +62,7 @@ async function sweep({
   previous = {} as Record<string, ServiceRunsFact>,
   atMs = at,
 }: {
+  list?: { total: number; workflows: ReturnType<typeof actionWorkflow>[] } | Error;
   recent?: { total: number; runs: unknown[] } | Error;
   main?: ReturnType<typeof actionPage> | Error;
   any?: ReturnType<typeof actionPage> | Error;
@@ -72,11 +74,11 @@ async function sweep({
 } = {}) {
   const paths: string[] = [];
   const gh = actionGh((path, jq) => {
-    if (path === listPath) return { total: 1, workflows: [actionWorkflow(1)] };
+    if (path === listPath) return list;
     if (path === mainPath) return main;
     if (path === anyPath) return any;
     if (path === branchPath) return branch;
-    if (path === earlierPath) return earlier;
+    if (/\/runs\/\d+\/attempts\/\d+$/.test(path)) return earlier;
     if (path.includes("/jobs?")) return typeof job === "function" ? job(path) : job;
     if (path.startsWith(`repos/${repo}/actions/runs?per_page=60&created=`)) {
       for (const field of [
@@ -118,7 +120,7 @@ test.each(["pull_request", "pull_request_target", "pull_request_review"])(
     expect(fact?.history?.runs).toContainEqual(pr);
     expect(view).toMatchObject({
       count: 1,
-      workflows: [{ runs: [{ id: 1 }], label: { result: "failure", branch: "main" } }],
+      workflows: [{ runs: [{ id: 1 }, { id: 2 }], label: { result: "failure", branch: "main" } }],
       failing: [{ run: { id: 1 }, job: "Build", step: "Run Maven" }],
     });
   },
@@ -129,7 +131,7 @@ test("a PR failure cannot stand on a working main, or make a fork branch called 
   const valid = await sweep({ recent: actionPage(pr), main: actionPage(pr, pass) });
   expect(valid.view).toMatchObject({
     count: 0,
-    workflows: [{ runs: [{ id: 1 }], label: { result: "success" } }],
+    workflows: [{ runs: [{ id: 1 }, { id: 2 }], label: { result: "success" } }],
   });
   const onlyPr = await sweep({ recent: actionPage(pr), main: actionPage(pr) });
   expect(onlyPr.workflow?.scope).toBeUndefined();
@@ -151,7 +153,10 @@ test("positive empty main history proves off main, but a Dependabot PR never dec
   expect(paths).toEqual([listPath, mainPath, anyPath]);
   expect(workflow).toMatchObject({ scope: "off-main", wholeSince: "2026-11-02T09:00:00.000Z" });
   expect(workflow?.result).toBeUndefined();
-  expect(view).toMatchObject({ count: 0, workflows: [] });
+  expect(view).toMatchObject({
+    count: 0,
+    workflows: [{ runs: [{ id: 2 }], label: { result: "unknown" } }],
+  });
 });
 
 test("an off-main failure is reread on its named branch, where a decisive pass clears it", async () => {
@@ -276,6 +281,7 @@ test("a standing failure is reread while the recent page overlaps and finds a re
         runs: [
           { id: 1, attempt: 1, tone: "error" },
           { id: 1, attempt: 2, tone: "work" },
+          { id: 2, attempt: 1, tone: "success" },
         ],
       },
     ],
@@ -334,13 +340,15 @@ test("an overlapping page carries whole history, a gap, newer run or six hours r
   expect(idle.view).toMatchObject({ cut: false, workflows: [] });
 });
 
-test("a failed job read keeps the standing result without guessing the cause", async () => {
-  const { fact, view } = await sweep({
-    main: actionPage(red),
-    job: new Error("HTTP 403 Forbidden"),
-  });
-  expect(view).toMatchObject({ count: 1, failing: [{ job: undefined, step: undefined }] });
-  expect(fact?.jobs[0]?.failure).toContain("Forbidden");
+test("a failed job read keeps the standing result and retries the same attempt", async () => {
+  const first = await sweep({ main: actionPage(red), job: new Error("HTTP 403 Forbidden") });
+  expect(first.view).toMatchObject({ count: 1, failing: [{ job: undefined, step: undefined }] });
+  expect(first.fact?.jobs[0]?.failure).toContain("Forbidden");
+  const next = await sweep({ previous: first.facts, main: actionPage(red), atMs: at + 1000 });
+  expect(next.paths).toEqual([listPath, mainPath, jobPath]);
+  expect(next.fact?.jobs).toEqual([expect.objectContaining({ object: jobPath })]);
+  expect(next.fact?.jobs[0]?.failure).toBeUndefined();
+  expect(next.view).toMatchObject({ count: 1, failing: [{ job: "Build", step: "Run Maven" }] });
 });
 
 test("the four-fork overlay pins list, per-workflow and retry requests across two sweeps", async () => {
@@ -489,4 +497,471 @@ test("a later main pass does not clear an already carried failure on its named b
   expect(cleared.paths).toEqual([listPath, branchPath]);
   expect(cleared.workflow?.result).toMatchObject({ branch: "main", conclusion: "success" });
   expect(cleared.view).toMatchObject({ count: 0 });
+});
+
+const forbidden = new Error("HTTP 403 Forbidden");
+const missing = new Error("HTTP 404 Not Found");
+const laterRed = run(2, { conclusion: "failure", createdAt: later });
+const nextPass = run(3, { createdAt: "2026-11-16T10:00:00Z" });
+const cancelledRetry = { ...laterRed, attempt: 2, conclusion: "cancelled" };
+const cancelled = run(4, { conclusion: "cancelled", createdAt: "2026-11-17T09:00:00Z" });
+const gapPage = { total: 200, runs: [cancelled] };
+const cutoff = Date.parse("2026-11-02T09:00:00Z");
+const fullWindow = new Date(cutoff).toISOString();
+const state: WorkflowHistory = {
+  ...actionWorkflow(1),
+  scope: "main",
+  lastReadAt: now,
+  wholeSince: fullWindow,
+  result: pass,
+};
+const pageRead = (page: ReturnType<typeof actionPage>, branchOnly = false) => ({
+  kind: "page" as const,
+  page,
+  branchOnly,
+  observedAt: now,
+});
+const release = (value: ServiceRun) => ({ ...value, branch: "release/next" });
+
+test.each<{
+  label: string;
+  prior?: Partial<WorkflowHistory>;
+  runs: ServiceRun[];
+  recent?: ReturnType<typeof actionPage>;
+  read: Parameters<typeof decideWorkflow>[3];
+  result?: ServiceRun;
+  unread?: true;
+  wholeSince?: string;
+}>([
+  {
+    label: "a keeps a failure through an unrelated pass",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [nextPass],
+    read: pageRead(actionPage(nextPass)),
+    result: release(red),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "a lets a later pass on the failing branch clear it",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [release(nextPass)],
+    read: pageRead(actionPage(release(nextPass))),
+    result: release(nextPass),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "a lets a later failure in scope replace a failure",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [laterRed],
+    read: pageRead(actionPage(laterRed)),
+    result: laterRed,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "a keeps a failure through a gap",
+    prior: { result: red },
+    runs: [red, cancelled],
+    read: pageRead(gapPage),
+    result: red,
+    wholeSince: new Date(cancelled.createdAt).toISOString(),
+  },
+  {
+    label: "a removes a failure on 404",
+    prior: { result: red },
+    runs: [red],
+    read: { kind: "missing" },
+  },
+  {
+    label: "b drops both the prior and a distinct retained pass across a gap",
+    runs: [pass, nextPass, cancelled],
+    read: pageRead(gapPage),
+    wholeSince: new Date(cancelled.createdAt).toISOString(),
+  },
+  {
+    label: "b can use a pass in the new page across a gap",
+    runs: [pass, cancelled, nextPass],
+    read: pageRead({ total: 200, runs: [cancelled, nextPass] }),
+    result: nextPass,
+    wholeSince: new Date(nextPass.createdAt).toISOString(),
+  },
+  {
+    label: "b keeps a held pass after the page overlaps",
+    runs: [pass],
+    read: pageRead(empty),
+    result: pass,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "b keeps a held pass when a skipped read overlaps",
+    runs: [pass],
+    recent: empty,
+    read: { kind: "skipped" },
+    result: pass,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "c suppresses an older pass while a retry's earlier attempt is missing",
+    runs: [pass, cancelledRetry],
+    read: pageRead(actionPage(cancelledRetry, pass)),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "c keeps a pass once the retry's earlier attempt is known",
+    runs: [pass, { ...laterRed, conclusion: "cancelled" }, cancelledRetry],
+    read: pageRead(actionPage(cancelledRetry, pass)),
+    result: pass,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "c keeps a standing failure through an unresolved retry",
+    prior: { result: red },
+    runs: [red, cancelledRetry],
+    read: pageRead(actionPage(cancelledRetry)),
+    result: red,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "d promotes a held off-main failure on a skipped read",
+    prior: { scope: "off-main", result: release(pass) },
+    runs: [release(pass), release(laterRed)],
+    recent: actionPage(release(laterRed)),
+    read: { kind: "skipped" },
+    result: release(laterRed),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "d promotes a held main failure on a failed read",
+    runs: [pass, laterRed],
+    read: { kind: "failed" },
+    result: laterRed,
+    unread: true,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "d keeps the held pass on a failed read",
+    runs: [pass, nextPass],
+    read: { kind: "failed" },
+    result: pass,
+    unread: true,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "d keeps a whole read failure through an unread pass",
+    prior: { result: red },
+    runs: [red, nextPass],
+    read: { kind: "failed" },
+    result: red,
+    unread: true,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "d never creates a pass on a failed read",
+    prior: { result: undefined },
+    runs: [nextPass],
+    read: { kind: "failed" },
+    unread: true,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "e joins a branch-only page through recent coverage",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [release(red)],
+    recent: empty,
+    read: pageRead(actionPage(release(red)), true),
+    result: release(red),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "e cannot join a branch-only page through a recent gap",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [release(red)],
+    recent: gapPage,
+    read: pageRead(actionPage(release(red)), true),
+    result: release(red),
+  },
+  {
+    label: "e cannot join a branch-only page without a recent read",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [release(red)],
+    read: pageRead(actionPage(release(red)), true),
+    result: release(red),
+  },
+])("workflow decision $label", ({ prior, runs, recent, read, result, unread, wholeSince }) => {
+  const decided = decideWorkflow({ ...state, ...prior }, runs, recent, read, cutoff);
+  if (read.kind === "missing") expect(decided).toBeUndefined();
+  else {
+    expect(decided).toBeDefined();
+    expect(decided?.result).toEqual(result);
+    expect(decided?.unread).toBe(unread);
+    expect(decided?.wholeSince).toBe(wholeSince);
+  }
+});
+
+test.each([
+  {
+    label: "cold unfinished with a 403",
+    retry: { ...cancelledRetry, status: "in_progress", conclusion: undefined },
+    earlier: forbidden,
+    warm: false,
+    unread: true,
+  },
+  {
+    label: "cold cancelled with a 403",
+    retry: cancelledRetry,
+    earlier: forbidden,
+    warm: false,
+    unread: true,
+  },
+  {
+    label: "warm cancelled with a 403",
+    retry: cancelledRetry,
+    earlier: forbidden,
+    warm: true,
+    unread: true,
+  },
+  { label: "cold cancelled with a 404", retry: cancelledRetry, earlier: missing, warm: false },
+  {
+    label: "cold cancelled with attempt 1 still unobserved",
+    retry: { ...cancelledRetry, attempt: 3 },
+    earlier: cancelledRetry,
+    warm: false,
+  },
+])(
+  "an unread earlier attempt leaves an older pass unknown ($label)",
+  async ({ retry, earlier, warm, unread }) => {
+    const first = warm ? await sweep() : undefined;
+    const page = actionPage(retry, pass);
+    const result = await sweep({ recent: page, main: page, earlier, previous: first?.facts });
+    const attempt = (n: number) => `repos/${repo}/actions/runs/2/attempts/${n}`;
+    expect(result.paths).toEqual([listPath, mainPath, attempt(retry.attempt - 1)]);
+    expect(result.workflow?.result).toBeUndefined();
+    expect(result.workflow?.unread).toBe(unread);
+    expect(result.view).toMatchObject({ count: 0, workflows: [{ label: { result: "unknown" } }] });
+    if (earlier === forbidden || retry.attempt === 3) {
+      const next = await sweep({
+        previous: result.facts,
+        recent: page,
+        main: page,
+        earlier: laterRed,
+        atMs: at + (retry.attempt === 3 ? 6 * 60 * 60_000 : 1000),
+      });
+      expect(next.paths).toContain(attempt(1));
+      expect(next.view).toMatchObject({ count: 1, failing: [{ run: { id: 2, attempt: 1 } }] });
+    }
+  },
+);
+
+test.each([pass, red])(
+  "a 2.7-day gap moves coverage forward and carries only a failure ($conclusion)",
+  async (prior) => {
+    const first = await sweep({ recent: actionPage(prior), main: actionPage(prior) });
+    const runs = Array.from({ length: 30 }, (_, i) => ({ ...cancelled, id: i + 2 }));
+    const page = { total: 200, runs };
+    const next = await sweep({
+      recent: page,
+      main: page,
+      previous: first.facts,
+      atMs: at + 2.7 * 86_400_000,
+    });
+    expect(next.paths).toEqual([listPath, mainPath]);
+    expect(next.workflow?.wholeSince).toBe(new Date(cancelled.createdAt).toISOString());
+    expect(next.workflow?.result?.conclusion).toBe(prior === red ? "failure" : undefined);
+    expect(next.view).toMatchObject({
+      count: Number(prior === red),
+      workflows: [{ label: { result: prior === red ? "failure" : "unknown" } }],
+    });
+  },
+);
+
+test.each([
+  { label: "off-main history skips its read", onMain: false, unread: undefined },
+  { label: "main history fails its read", onMain: true, unread: true },
+])("a newer held failure becomes standing when $label", async ({ onMain, unread }) => {
+  const initial = onMain ? pass : release(pass);
+  const first = await sweep({
+    recent: actionPage(initial),
+    main: onMain ? actionPage(initial) : empty,
+    any: actionPage(initial),
+  });
+  const failed = { ...(onMain ? laterRed : release(laterRed)), createdAt: nextPass.createdAt };
+  const next = await sweep({
+    previous: first.facts,
+    recent: actionPage(failed, initial),
+    main: forbidden,
+    atMs: at + 2 * 60 * 60_000,
+  });
+  expect(next.paths).toEqual([
+    listPath,
+    ...(onMain ? [mainPath] : []),
+    jobPath.replace("runs/1", "runs/2"),
+  ]);
+  expect(next.workflow?.unread).toBe(unread);
+  expect(next.view).toMatchObject({ count: 1, failing: [{ run: { id: 2 } }] });
+});
+
+test.each([
+  {
+    label: "failed list",
+    list: forbidden,
+    recent: empty,
+    main: empty,
+    count: 1,
+    read: "read",
+    paths: [listPath],
+  },
+  {
+    label: "failed workflow read",
+    list: { total: 1, workflows: [actionWorkflow(1, "Cascade Monitor")] },
+    recent: empty,
+    main: forbidden,
+    count: 1,
+    read: "read",
+    paths: [listPath, mainPath],
+  },
+  {
+    label: "failed list and recent read",
+    list: forbidden,
+    recent: forbidden,
+    main: empty,
+    count: null,
+    read: "unread",
+    paths: [listPath],
+  },
+  {
+    label: "complete list without the workflow",
+    list: { total: 0, workflows: [] },
+    recent: empty,
+    main: empty,
+    count: 0,
+    read: "read",
+    paths: [listPath],
+  },
+  {
+    label: "workflow 404",
+    list: undefined,
+    recent: empty,
+    main: missing,
+    count: 0,
+    read: "read",
+    paths: [listPath, mainPath],
+  },
+  {
+    label: "successful first workflow read",
+    list: undefined,
+    recent: empty,
+    main: actionPage(nextPass),
+    count: 0,
+    read: "read",
+    paths: [listPath, mainPath],
+  },
+])(
+  "legacy failure survives only until read or removed ($label)",
+  async ({ list, recent, main, count, read, paths }) => {
+    const first = await sweep();
+    const legacyRun = { ...red, event: undefined };
+    if (!first.fact) throw new Error("Expected a prior read");
+    const previous = {
+      [repo]: {
+        ...first.fact,
+        history: {
+          cut: false,
+          runs: [legacyRun],
+          failures: [{ run: legacyRun, job: "Build", step: "Run Maven" }],
+        },
+        workflowReads: undefined,
+      },
+    };
+    const next = await sweep({ list, recent, main, previous });
+    expect(next.paths).toEqual(paths);
+    expect(next.view).toMatchObject({ kind: read, count });
+    expect(next.fact?.history?.failures).toHaveLength(count === 0 ? 0 : 1);
+    if (main === forbidden) {
+      const held = await sweep({ list, recent, main, previous: next.facts, atMs: at + 1000 });
+      expect(held.view).toMatchObject({
+        count: 1,
+        failing: [{ run: { id: 1 }, step: "Run Maven" }],
+      });
+    }
+  },
+);
+
+test.each([60, 620])(
+  "holds a full page of 60 as the tab's bound when total is %i",
+  async (total) => {
+    const runs = Array.from({ length: 60 }, (_, i) => run(i + 1));
+    const { fact, view, paths } = await sweep({
+      recent: { total, runs },
+      main: { total, runs: runs.slice(30) },
+    });
+    expect(paths).toEqual([listPath, mainPath]);
+    expect(fact?.read.completeness).toEqual({ kind: "complete" });
+    expect(fact?.workflowReads?.find(({ object }) => object === mainPath)?.completeness).toEqual({
+      kind: "complete",
+    });
+    expect(view).toMatchObject({ kind: "read", cut: true, count: 0 });
+    expect(view.kind === "read" && view.workflows[0]?.runs).toHaveLength(60);
+  },
+);
+
+test("reports a short page as cut and preserves the history cut", async () => {
+  const short = { total: 1, runs: [] };
+  const { fact, view } = await sweep({ recent: short, main: short });
+  expect(fact?.read.completeness).toMatchObject({ kind: "cut", read: 0, total: 1 });
+  expect(
+    fact?.workflowReads?.find(({ object }) => object === mainPath)?.completeness,
+  ).toMatchObject({ kind: "cut", read: 0, total: 1 });
+  expect(view).toMatchObject({ kind: "read", cut: true, workflows: [] });
+});
+
+test("a branch-only read after a failed recent page cannot claim 14 days of coverage", async () => {
+  const failed = release(red);
+  const first = await sweep({ recent: actionPage(failed), main: empty, any: actionPage(failed) });
+  const next = await sweep({
+    previous: first.facts,
+    recent: forbidden,
+    main: empty,
+    branch: actionPage(failed),
+    atMs: at + 86_400_000,
+  });
+  expect(next.paths).toEqual([listPath, mainPath, branchPath]);
+  expect(next.workflow?.wholeSince).toBeUndefined();
+  expect(next.view).toMatchObject({ count: 1, cut: true });
+});
+
+test.each([
+  actionWorkflow(1, "Cascade Monitor"),
+  { ...actionWorkflow(1, "CodeQL"), path: "dynamic/codeql.yml" },
+])("$name stays in Failing now until its latest failure clears", async (workflow) => {
+  const list = { total: 1, workflows: [workflow] };
+  const failed = { ...red, name: workflow.name, path: workflow.path };
+  const first = await sweep({ list, recent: actionPage(failed), main: actionPage(failed) });
+  expect(first.paths).toEqual([listPath, mainPath, jobPath]);
+  expect(first.view).toMatchObject({ count: 1, failing: [{ run: { id: 1 } }] });
+  const passed = { ...failed, id: 2, conclusion: "success", createdAt: later };
+  const hold = await sweep({
+    list,
+    previous: first.facts,
+    recent: actionPage(passed),
+    main: forbidden,
+  });
+  expect(hold.paths).toEqual([listPath, mainPath]);
+  expect(hold.view).toMatchObject({ count: 1 });
+  const clear = await sweep({
+    list,
+    previous: hold.facts,
+    recent: actionPage(passed),
+    main: actionPage(passed),
+  });
+  expect(clear.paths).toEqual([listPath, mainPath]);
+  expect(clear.view).toMatchObject({ count: 0 });
+  const pr = {
+    ...failed,
+    id: 3,
+    event: "pull_request",
+    branch: "pull-request",
+    createdAt: nextPass.createdAt,
+  };
+  const idle = await sweep({ list, previous: clear.facts, recent: actionPage(pr, passed, failed) });
+  expect(idle.paths).toEqual([listPath]);
+  expect(idle.view).toMatchObject({ count: 0, workflows: [{ label: { result: "success" } }] });
 });
