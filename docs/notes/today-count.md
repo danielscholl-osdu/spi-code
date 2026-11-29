@@ -4,7 +4,7 @@
 
 Rollout classification is per fork: merged, to review, checking, to dispatch, not started or not read. Open PRs to review form an “n forks” line. A dispatch owed is one “Template” line, even when both kinds exist. A fork with unread data is neither review nor dispatch. Ports are one “Upstream” operation.
 
-A member leaves its line only when its own re-run is proven in flight or its own check was read as running. It becomes a Now row under Moving without you with its fork, link, age and not-read evidence, and no longer contributes to the count. Unknown or unrelated running results leave it on its original counted line. In-flight rows are never capped; only the first three scheduled rows are kept.
+A member leaves its line only when its own re-run is proven in flight or its own check was read as running. It becomes a row under Automation with its fork, link, age and not-read evidence, and no longer contributes to the count. Unknown or unrelated running results leave it on its original counted line. In-flight rows are never capped; only the first three scheduled rows are kept.
 
 The hidden sidebar toggle's dot still counts Interrupts (`countInterrupts` in `apps/window/src/views/today/selectors.ts`): its label is "Something needs you now", and the packaged smoke asserts that a mid-sweep calm snapshot shows only the sweep's tone.
 
