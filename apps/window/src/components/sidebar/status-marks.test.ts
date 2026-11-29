@@ -198,9 +198,10 @@ const places: [string, Change[], StatusPin, StatusMark | undefined][] = [
   ],
   ["a triangle before a run", [partial, syncing], "place:engineering-system", TRIANGLE],
   [
-    "a coverage not read",
+    "a coverage the template compare did not prove, with nothing owed sent",
     [
       template({
+        owed: undefined,
         coverage: {
           target: "7d269b5",
           merged: 13,

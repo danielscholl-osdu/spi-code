@@ -1462,6 +1462,24 @@ describe("the fleet flow's read states", () => {
       },
     ],
     [
+      "nothing counted, every fork on the target and the template compare capped: no zero, no green",
+      (body) => {
+        clear(body, []);
+        const figure = body.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+        if (!figure) throw new Error("16 Nov has its Template door");
+        delete figure.owed;
+        figure.coverage = {
+          target: "1a4730d",
+          merged: 13,
+          checking: 0,
+          of: 13,
+          read: false,
+          complete: false,
+        };
+      },
+      { template: "unknown:grey" },
+    ],
+    [
       "nothing counted and a fork not read: a question and a triangle, never a bare zero",
       (body) => clear(body, ["file"]),
       Object.fromEntries([...IDS, "main"].map((id) => [id, "unknown:grey"])),

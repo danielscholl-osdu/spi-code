@@ -38,24 +38,36 @@ export interface EngineeringReading<T extends EngineeringItem> extends PlaceRead
   };
 }
 
+/** Whether the reads a Template figure stands on were made, and whether any failed or was cut. */
+export function templateReads(
+  area: "template" | "github" | "runs",
+  records: readonly ReadRecord[] | undefined,
+  rows: readonly { repo: string }[],
+): { made: boolean; failed: boolean; cut: boolean } {
+  const repos = new Set([TEMPLATE_REPO, ...rows.map((row) => row.repo)]);
+  const contributing = (records ?? []).filter(
+    (read) =>
+      repos.has(read.source) ||
+      repos.has(read.object) ||
+      (read.source === area && read.object === area),
+  );
+  return {
+    made: contributing.length > 0,
+    failed: contributing.some((read) => read.failure !== undefined),
+    cut: contributing.some((read) => read.completeness.kind === "cut"),
+  };
+}
+
 function qualifierFor(
   model: Model,
   reads: EngineeringReadingInput<EngineeringItem>["reads"],
 ): string | undefined {
-  const repos = new Set([TEMPLATE_REPO, ...model.template.rows.map((row) => row.repo)]);
   const parts = ([
     ["template", "GitHub template reads"],
     ["github", "GitHub repository reads"],
     ["runs", "GitHub Actions reads"],
   ] as const).flatMap(([area, source]) => {
-    const contributing = (reads[area] ?? []).filter(
-      (read) =>
-        repos.has(read.source) ||
-        repos.has(read.object) ||
-        (read.source === area && read.object === area),
-    );
-    const failed = contributing.some((read) => read.failure !== undefined);
-    const cut = contributing.some((read) => read.completeness.kind === "cut");
+    const { failed, cut } = templateReads(area, reads[area], model.template.rows);
     return failed || cut
       ? [`${source} ${failed && cut ? "failed or were incomplete" : failed ? "failed" : "were incomplete"}`]
       : [];

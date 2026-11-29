@@ -3,10 +3,12 @@
 
 import type { CanWaitCauses, TodayFleet, TodayGap } from "@spi-code/contracts";
 import type { ServiceHome } from "@spi-code/contracts";
+import type { ReadRecord } from "../evidence/index.js";
 import type { ForkDeployments } from "../model/index.js";
 import type { RolloutModel } from "../model/rollout.js";
 import type { TemplateModel } from "../model/template.js";
 import type { UpFork } from "../model/upstream.js";
+import { templateReads } from "../readings/engineering.js";
 import type { Environment } from "./index.js";
 import type { forkReads } from "./service-home.js";
 import type { TodayLine } from "./lines.js";
@@ -21,6 +23,8 @@ export type FleetReads = {
   sources: readonly ({ service: string } & ReturnType<typeof forkReads>)[];
   rollout?: RolloutModel | undefined;
   template?: Pick<TemplateModel, "head" | "rows"> | undefined;
+  /** The template area's records; without a rollout, coverage is read only when they prove it. */
+  templateReads?: readonly ReadRecord[] | undefined;
 };
 const STATIONS = Object.freeze(["upstream", "sync", "integration", "main"] as const satisfies readonly TodayFleet["stations"][number]["id"][]);
 const DOORS = Object.freeze(["template", "release", "dependabot", "other"] as const satisfies readonly TodayFleet["doors"][number]["id"][]);
@@ -133,6 +137,11 @@ export function todayFleet(
   const stations = stationFigures(homes, reads.upstream);
   const templateHeld = lines.some(({ members }) => members.some(({ station }) => station === "template"));
   const states = reads.rollout ? classifyRolloutForks(reads.rollout).map(({ state }) => state) : undefined;
+  const templateRows = reads.template?.rows ?? [];
+  const compared = templateReads("template", reads.templateReads, templateRows);
+  const templateRead =
+    compared.made && !compared.failed && !compared.cut &&
+    templateRows.every((row) => row.behind !== undefined);
   const coverage = states?.length
       ? {
           target: short(reads.rollout?.target.sha ?? ""),
@@ -144,16 +153,14 @@ export function todayFleet(
             states.every((state) => state === "merged") &&
             reads.rollout?.forks.every((fork) => !fork.pr) === true,
         }
-    : reads.template?.head && reads.template.rows.length
+    : reads.template?.head && templateRows.length
       ? {
           target: short(reads.template.head.sha),
-          merged: reads.template.rows.filter((row) => row.behind === 0).length,
-          checking: reads.template.rows.filter((row) => row.behind !== 0 && row.pr).length,
-          of: reads.template.rows.length,
-          read: reads.template.rows.every((row) => row.behind !== undefined),
-          complete:
-            reads.template.rows.every((row) => row.behind === 0) &&
-            reads.template.rows.every((row) => !row.pr),
+          merged: templateRows.filter((row) => row.behind === 0).length,
+          checking: templateRows.filter((row) => row.behind !== 0 && row.pr).length,
+          of: templateRows.length,
+          read: templateRead,
+          complete: templateRead && templateRows.every((row) => row.behind === 0 && !row.pr),
         }
       : undefined;
   const owed = states
