@@ -15,7 +15,7 @@ const RAW_TIME = "/\\d{4}-\\d{2}-\\d{2}T\\d{2}:/";
 const TODAY = [
   {
     name: "running",
-    drawn: `/reset/i.test(document.querySelector('.today [data-section=moving] .yours-row[data-row="environment"]')?.textContent ?? "") &&
+    drawn: `/Reset/.test(document.querySelector('.today [data-section=moving] .yours-row[data-row="environment"]')?.textContent ?? "") &&
       /Maintenance/.test(document.querySelector("${FLOW}")?.textContent ?? "") &&
       !document.querySelector('${ROW}')`,
   },
@@ -30,6 +30,13 @@ const TODAY = [
     name: "unread",
     drawn: `document.querySelector("${FLOW} .today-gap")?.dataset.tip === "Not read: the environment's resets" &&
       !document.querySelector(".today").textContent.includes("nothing is running")`,
+  },
+  {
+    name: "unread-settled",
+    drawn: `document.querySelector("${FLOW} .today-gap")?.dataset.tip === "Not read: the environment's resets" &&
+      /Not read/.test(document.querySelector("${FLOW}")?.textContent ?? "") &&
+      !/Ready/.test(document.querySelector("${FLOW}")?.textContent ?? "") &&
+      !document.querySelector('.today [data-section=blocked] .yours-line[data-line^="blocked:stack:"]')`,
   },
 ] as const;
 
@@ -56,7 +63,10 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
       await window.webContents.executeJavaScript(
         `document.querySelector('${ROW} button[aria-expanded]')?.click()`,
       );
-      await rendered(`document.querySelector(".today .opened-body")`);
+      await rendered(
+        `document.querySelector(".today .opened-body")?.textContent.includes("Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance.") &&
+          !document.querySelector(".today .opened-body").textContent.includes("with nothing running")`,
+      );
       assert.equal(
         await window.webContents.executeJavaScript(raw),
         false,
@@ -67,7 +77,7 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
   }
   await showToday(context, read("running"), "#today", "light", 1440);
   await window.webContents.executeJavaScript('location.hash = "#environment"');
-  const place = `/Reset running .*at teardown/.test(document.querySelector(".environment .env-status")?.textContent ?? "")`;
+  const place = `/Reset running since .*, at teardown/.test(document.querySelector(".environment .env-status")?.textContent ?? "")`;
   await rendered(place);
   await rendered(place);
   const frame = (await window.webContents.capturePage()).toPNG();

@@ -5,7 +5,7 @@ import { LIFECYCLE_WORKFLOWS, shortRepo, STACK_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { LaneLoad } from "../model/lanes.js";
 import type { LaneRun, QueueItem } from "../model/queue.js";
-import { runName, type StackModel, stoppedAttempts } from "../model/stack.js";
+import { RESETS_UNREAD, runName, type StackModel, stoppedAttempts } from "../model/stack.js";
 import { plural, stamp } from "../util.js";
 import type { AreaName } from "../facts.js";
 import { APP_VOICE, type Voice } from "../voice.js";
@@ -87,6 +87,13 @@ export interface LaneOptions {
   context?: Pick<CoreContext, "timeStyle">;
 }
 
+/** A reset may be running unseen, so nothing that a run in flight refuses is offered. */
+function unseenRun(stack: StackModel): string | undefined {
+  return stack.resetsUnread && !stack.inflight
+    ? `${RESETS_UNREAD}, so one may be in flight`
+    : undefined;
+}
+
 function waitedSince(at: string, opts: LaneOptions): string {
   const since = stamp(at, opts.now, opts.context);
   return since ? ` since ${since}` : "";
@@ -141,15 +148,17 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
       ), from),
     ];
   }
+  const unseen = unseenRun(stack);
   const disabled =
     opts.blocked ??
+    unseen ??
     (!opts.ops
       ? voice.noOps
       : opts.waiting
         ? `already waiting${waitedSince(opts.waiting.at, opts)} as op ${opts.waiting.id}${voice.existingWaitSuffix ?? ""}`
         : undefined);
   const wait = (action: ActionItem) =>
-    sourced({ ...action, type: WAIT_ACTION }, opts.blocked ? blockedFrom : []);
+    sourced({ ...action, type: WAIT_ACTION }, opts.blocked ? blockedFrom : unseen ? ["lifecycle"] : []);
   return [
     wait(
       verbAction(RERUN_LANES, binding, {
@@ -188,7 +197,7 @@ export function dispatchActions(
   const stackRepo = opts.stackRepo ?? STACK_REPO;
   const busy = stack.inflight
     ? `${runName(stack.inflight.run)} is ${stack.inflight.run.status === "queued" ? "queued" : "running"} in concurrency group env-shared`
-    : undefined;
+    : unseenRun(stack);
   const disabled = opts.blocked ?? busy;
   const from: AreaName[] = opts.blocked ? [] : ["lifecycle"];
   const primary = primaryKind(item, stack);

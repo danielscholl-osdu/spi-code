@@ -6,6 +6,7 @@ import { FLEET_RELEASE_WORKFLOW, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { LaneLoad } from "../model/lanes.js";
 import type { EnvRerun, RolloutFork, RolloutModel } from "../model/rollout.js";
+import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
 import { RERUN_LANES } from "./rerun.js";
 import { paced, paceText, ROLL_OUT, SYNC_FORKS } from "./rollout.js";
@@ -170,7 +171,11 @@ function rerunAction(r: RolloutModel, swept: string, item: string, enabled: bool
   if (!enabled) {
     return waiting(
       `Re-run ${names(r.envReruns.map((e) => e.service))} once`,
-      r.held ? "after the environment reads deployable" : "after the other lanes drain",
+      r.held === RESETS_UNREAD
+        ? RESETS_UNREAD
+        : r.held
+          ? "after the environment reads deployable"
+          : "after the other lanes drain",
     );
   }
   return verbAction(
@@ -275,7 +280,9 @@ export function flowActions(
     case "env":
       primary = disabled(
         `Waiting for the environment · ${r.held ?? "held"}`,
-        "merges, dispatches and re-runs resume once it reads deployable",
+        r.held === RESETS_UNREAD
+          ? `${RESETS_UNREAD}; merges, dispatches and re-runs resume once they are and it reads deployable`
+          : "merges, dispatches and re-runs resume once it reads deployable",
       );
       break;
     case "stopped":
@@ -309,7 +316,8 @@ export function flowActions(
       );
     }
   } else if (r.phase !== "done") {
-    const env = r.held ? "waits for the environment" : undefined;
+    const env =
+      r.held === RESETS_UNREAD ? RESETS_UNREAD : r.held ? "waits for the environment" : undefined;
     if (r.next !== "merge") {
       const ready = r.forks.filter((f) => f.ready && !f.onTarget);
       secondary.push(

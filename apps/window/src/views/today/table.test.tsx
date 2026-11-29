@@ -18,6 +18,7 @@ import {
   setOpenSelection,
   useOpenSelection,
 } from "../../app/navigation.js";
+import { fleetFlowGaps } from "../../components/evidence/today-gaps.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
@@ -252,6 +253,45 @@ it("Esc closes the open row and a click elsewhere on Today closes it", async () 
     section("waiting")?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   });
   expect(opened()).toHaveLength(0);
+});
+
+it("an opened Maintenance row keeps its step and does not repeat that nothing is running", async () => {
+  const body = nov16();
+  const halt = lines.find(({ id }) => id === "blocked:halt:crs-conversion");
+  const [first] = halt?.members ?? [];
+  if (!halt || !first) throw new Error("The halt row has its member");
+  const { deadline: _, ...member } = first;
+  const words = {
+    cause: "In maintenance since 07:50 with nothing running to clear it.",
+    effect: "Nothing else waits on it.",
+    steps: ["Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance."],
+  };
+  body.briefing.lines = [
+    {
+      ...halt,
+      ...words,
+      id: "blocked:stack:maintenance",
+      subject: "Environment",
+      headline: "Maintenance: nothing is running to clear it",
+      what: "Maintenance",
+      detail: "nothing is running to clear it",
+      members: [
+        {
+          ...member,
+          ...words,
+          id: "stack:maintenance",
+          ids: ["stack:maintenance"],
+          fork: "Environment",
+        },
+      ],
+    },
+  ];
+  await render(body);
+  const tr = row("blocked:stack:maintenance");
+  await click(tr.querySelector(".yours-what button"));
+  expect(
+    [...(bodyAfter(tr)?.querySelectorAll(".opened-body p") ?? [])].map((p) => p.textContent),
+  ).toEqual(words.steps);
 });
 
 it("an opened row never repeats its own pill, and ⌘↵ opens the row's pill only when it has one", async () => {
@@ -1757,6 +1797,27 @@ describe("the fleet flow's read states", () => {
           notRead: [],
           resetsNotRead: true,
         };
+      },
+      "environment",
+      "environment:resets",
+    ],
+    [
+      "readiness the unread resets leave unproven",
+      (body: ViewSnapshot) => {
+        const fleet = body.briefing.today?.fleet;
+        if (!fleet) throw new Error("16 Nov has its fleet");
+        fleet.environment = {
+          state: "unread",
+          version: "v0.35.5",
+          lanes: 0,
+          notRead: [],
+          resetsNotRead: true,
+        };
+        expect(
+          fleetFlowGaps(fleet).flatMap((entry) =>
+            entry.id?.startsWith("environment:") ? [entry.id] : [],
+          ),
+        ).toEqual(["environment:resets"]);
       },
       "environment",
       "environment:resets",

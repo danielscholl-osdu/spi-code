@@ -6,7 +6,7 @@ import type { ServiceHome } from "@spi-code/contracts";
 import type { ReadRecord } from "../evidence/index.js";
 import type { ForkDeployments } from "../model/index.js";
 import type { RolloutModel } from "../model/rollout.js";
-import type { StackModel } from "../model/stack.js";
+import { resetsHideReady, type StackModel } from "../model/stack.js";
 import type { TemplateModel } from "../model/template.js";
 import type { UpFork } from "../model/upstream.js";
 import { templateReads } from "../readings/engineering.js";
@@ -26,7 +26,7 @@ export type FleetReads = {
   template?: Pick<TemplateModel, "head" | "rows"> | undefined;
   /** The template area's records; without a rollout, coverage is read only when they prove it. */
   templateReads?: readonly ReadRecord[] | undefined;
-  stack?: Pick<StackModel, "inflight" | "resetsUnread"> | undefined;
+  stack?: Pick<StackModel, "deployable" | "inflight" | "resetsUnread"> | undefined;
 };
 const STATIONS = Object.freeze(["upstream", "sync", "integration", "main"] as const satisfies readonly TodayFleet["stations"][number]["id"][]);
 const DOORS = Object.freeze(["template", "release", "dependabot", "other"] as const satisfies readonly TodayFleet["doors"][number]["id"][]);
@@ -206,7 +206,9 @@ export function todayFleet(
       ...(version && version !== "?" ? { version } : {}),
       ...(lanes !== undefined ? { lanes } : {}),
       notRead: unread,
-      ...(environment.deployable === "no" && reads.stack?.resetsUnread && !reads.stack.inflight
+      ...(reads.stack &&
+      (resetsHideReady(reads.stack) ||
+        (environment.deployable === "no" && reads.stack.resetsUnread && !reads.stack.inflight))
         ? { resetsNotRead: true as const }
         : {}),
     },

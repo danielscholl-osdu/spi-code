@@ -162,6 +162,8 @@ export function recordedInput(): WatchInput {
     ...emptyFacts(),
     ...json<Partial<Facts>>(join(recordedRoot, "upstream-1106.json")),
   };
+  // The recording predates the reset listing; the sweep is given one that found no reset.
+  if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
   const { radar } = json<{ radar: ReadRecord[] }>(join(recordedRoot, "upstream-1106-reads.json"));
   const now = facts.sweep?.at;
   if (!now) throw new Error("Recorded sweep must carry its start time");

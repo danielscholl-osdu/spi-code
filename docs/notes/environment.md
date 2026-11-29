@@ -1,7 +1,7 @@
 # Environment
 
 - Resets enter the maintenance replay only under the app context (`buildModel` passes `reset` to `buildStack` when `words` is `app`); the default context stays the rib's, which never reads `env-reset.yml`.
-- Under the app context a queued or running reset is also `stack.inflight`, the newest across refresh, upgrade and reset. `attempts`, `lastGreen` and `completed` stay refresh and upgrade. `stack.resetsUnread` is set when that listing is absent; read `nothingClears(stack)`, not `!stack.inflight`, before saying that nothing is running.
+- Under the app context a queued or running reset is also `stack.inflight`: an in-progress run before a queued one, then the newest, across refresh, upgrade and reset. `attempts`, `lastGreen` and `completed` stay refresh and upgrade. `stack.resetsUnread` is set when that listing is absent; read `nothingClears(stack)`, not `!stack.inflight`, before saying that nothing is running. With it set, readiness that would be proven is unknown (`resetsHideReady`) and `heldText` is `RESETS_UNREAD`, so nothing that a run in flight refuses is offered; a fixture that should read ready needs `reset: []`.
 - `facts.lifecycle.data.smoke` and `.reset` are absent, not empty, when their listing failed with nothing retained. Missed nightly slots and the Reset lane both read that absence as not read.
 - A lane's `cadence` and its last-run date are computed in `context.timeZone`, so they are wall-clock text even under the instant time style; the host's no-clock guard skips `cadence` for that reason.
 - `fixtures/watch/snapshot-1106.json` is over Biome's 1 MiB limit; format it with `pnpm biome format --files-max-size=4000000 --write fixtures/watch/snapshot-1106.json`.

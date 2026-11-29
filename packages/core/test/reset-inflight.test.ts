@@ -3,7 +3,8 @@
 
 import { describe, expect, test } from "vitest";
 import "./utc";
-import { dispatchActions } from "../src/act/rerun";
+import { flowActions } from "../src/act/flow";
+import { dispatchActions, laneActions } from "../src/act/rerun";
 import { buildBriefing, todayFleet } from "../src/brief/index";
 import { todayLines } from "../src/brief/lines";
 import { createContext, defaultContext } from "../src/context";
@@ -97,6 +98,7 @@ function lifecycle(facts: Facts) {
 function withResets(resets: LifecycleRun[] | undefined): Facts {
   const facts = settled(fixtureFacts());
   if (resets) lifecycle(facts).reset = resets;
+  else delete lifecycle(facts).reset;
   return facts;
 }
 
@@ -205,7 +207,7 @@ describe("a reset in flight", () => {
   test("the Environment place names it and its current job, even when an earlier run set maintenance", () => {
     expect(project(withResets([runningReset()])).env.status).toMatchObject({
       state: "maintenance",
-      reason: `Reset running ${at(0)}, at teardown`,
+      reason: `Reset running since ${at(0)}, at teardown`,
     });
     const facts = withResets([runningReset()]);
     const [refresh] = lifecycle(facts).refresh;
@@ -222,25 +224,48 @@ describe("a reset in flight", () => {
     ];
     const { model, env } = project(facts);
     expect(model.stack.maintenance.run?.kind).toBe("refresh");
-    expect(env.status?.reason).toBe(`Reset running ${at(0)}, at teardown`);
+    expect(env.status?.reason).toBe(`Reset running since ${at(0)}, at teardown`);
   });
 
-  test("the newest of the runs in flight is chosen, whatever its kind", () => {
+  test.each([
+    ["an older queued upgrade", "queued", -60, "reset"],
+    ["a newer queued upgrade", "queued", 60, "reset"],
+    ["a newer upgrade waiting for approval", "waiting", 60, "reset"],
+    ["an older upgrade in progress", "in_progress", -60, "reset"],
+    ["a newer upgrade in progress", "in_progress", 60, "upgrade"],
+  ])("beside %s, the run in progress is chosen, then the newest", (_, status, seconds, kind) => {
     const facts = withResets([runningReset()]);
     const [upgrade] = lifecycle(facts).upgrade;
     if (!upgrade) throw new Error("fixture has an upgrade");
-    const queued = (seconds: number): LifecycleRun => ({
-      ...upgrade,
-      id: 7,
-      status: "queued",
-      createdAt: at(seconds),
-      jobs: [],
-    });
-    lifecycle(facts).upgrade = [queued(-60), ...lifecycle(facts).upgrade];
-    expect(project(facts).model.stack.inflight?.run.kind).toBe("reset");
-    lifecycle(facts).upgrade[0] = queued(60);
-    expect(project(facts).model.stack.inflight?.run.kind).toBe("upgrade");
+    lifecycle(facts).upgrade = [
+      { ...upgrade, id: 7, status, createdAt: at(seconds), jobs: [] },
+      ...lifecycle(facts).upgrade,
+    ];
+    const { model, env } = project(facts);
+    expect(model.stack.inflight?.run.kind).toBe(kind);
+    if (kind === "reset")
+      expect(env.status?.reason).toBe(`Reset running since ${at(0)}, at teardown`);
+    lifecycle(facts).reset = [reset(undefined, { status: "queued" })];
+    if (status === "queued")
+      expect(project(facts).model.stack.inflight?.run.kind).toBe(seconds > 0 ? "upgrade" : "reset");
   });
+
+  test.each([
+    ["queued", "queued"],
+    ["pending", "queued"],
+    ["waiting", "waiting"],
+  ])(
+    "a %s run on its own blocks the gates and the lead never says it is running",
+    (status, word) => {
+      const { model, env } = project(stuck([reset(undefined, { status, createdAt: at(300) })]));
+      expect(model.stack.deployable.state).toBe("no");
+      expect(env.status?.reason).toBe(`Reset ${word} since ${at(300)}`);
+      for (const action of dispatchActions({ ...hold, kind: "maintenance" }, model.stack, {
+        swept: "s",
+      }))
+        expect(action.disabled).toBe(true);
+    },
+  );
 
   test("its step in flight is measured against the same step on green resets", () => {
     const green = reset([job("teardown", -4000, -3400, [["spi down", "success", -4000, -3400]])], {
@@ -326,6 +351,10 @@ describe("maintenance with nothing running", () => {
     expect(fleet.environment).not.toHaveProperty("resetsNotRead");
     const { items, env } = project(stuck([]));
     const item = items.find(({ id }) => id === "stack:maintenance");
+    expect(item?.next).toBe(
+      "Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance.",
+    );
+    expect(line?.members[0]?.steps).toEqual([item?.next]);
     expect(item?.title).toBe(`In maintenance since ${at(0)} with nothing running to clear it`);
     expect(JSON.stringify([items, env])).not.toContain("lifecycle run in flight");
   });
@@ -348,5 +377,127 @@ describe("maintenance with nothing running", () => {
     const { model, env } = project(stuck([]));
     expect(env.headline).toMatch(/no run in flight\.$/);
     expect(headline(model, stuck([]))).toMatch(/, no run in flight\.$/);
+  });
+});
+
+/** A refresh that ended as given, after the newest green run, without setting maintenance. */
+function refreshEnded(resets: LifecycleRun[] | undefined, conclusion: string): Facts {
+  const facts = withResets(resets);
+  const [refresh] = lifecycle(facts).refresh;
+  if (!refresh) throw new Error("fixture has a refresh");
+  lifecycle(facts).refresh = [
+    {
+      ...refresh,
+      createdAt: at(0),
+      updatedAt: at(120),
+      status: "completed",
+      conclusion,
+      jobs: [job("refresh", 10, 120, [["Wait for Flux", conclusion, 20, 30]])],
+    },
+    ...lifecycle(facts).refresh,
+  ];
+  return facts;
+}
+
+const UNSEEN = "resets not read, so one may be in flight";
+const lanesItem = {
+  ...hold,
+  id: "stack:lanes",
+  kind: "lanes" as const,
+  lanes: [
+    {
+      repo: "Azure/osdu-spi-schema",
+      service: "schema",
+      pr: 37,
+      runId: 38224682332,
+      headSha: "abc",
+    },
+  ],
+};
+const gates = (model: Model) => ({
+  lanes: laneActions(lanesItem, model.stack, { swept: "s", now: NOW, ops: true }),
+  dispatch: dispatchActions({ ...hold, kind: "stack" }, model.stack, { swept: "s" }),
+});
+
+describe("resets not read", () => {
+  test.each([
+    ["a settled environment", () => withResets(undefined)],
+    ["a cancelled refresh", () => refreshEnded(undefined, "cancelled")],
+  ])("%s is not proven ready: unknown, with the resets as the gap", (_, build) => {
+    const facts = build();
+    const { model, env } = project(facts);
+    expect(model.stack.deployable).toEqual({ state: "unknown", reason: "resets not read" });
+    expect(model.queue.items.filter(({ kind }) => kind === "stack")).toEqual([]);
+    expect(env.headline).toBe("Readiness is unknown; resets not read.");
+    expect(env.facts[0]).toMatchObject({
+      tone: "neutral",
+      sub: expect.stringMatching(/^readiness unread/),
+    });
+    expect(headline(model, facts)).toMatch(/: resets not read, so readiness is unclear\.$/);
+    const { lines, fleet } = today(facts);
+    expect(environmentLines(lines)).toEqual([]);
+    expect(fleet.environment).toMatchObject({ state: "unread", resetsNotRead: true });
+    expect(heldText(model.stack)).toBe("resets not read");
+  });
+
+  test("a refresh that failed stays a known failure, and Blocked", () => {
+    const facts = refreshEnded(undefined, "failure");
+    const { model } = project(facts);
+    expect(model.stack.deployable).toEqual(
+      project(refreshEnded([], "failure")).model.stack.deployable,
+    );
+    expect(model.queue.items.filter(({ kind }) => kind === "stack")).toHaveLength(1);
+    expect(environmentLines(today(facts).lines)).toMatchObject([{ section: "blocked" }]);
+    expect(today(facts).fleet.environment).not.toHaveProperty("resetsNotRead");
+    expect(heldText(model.stack)).toBe("resets not read");
+  });
+
+  test.each([
+    ["settled", (resets?: LifecycleRun[]) => withResets(resets)],
+    ["a failed refresh", (resets?: LifecycleRun[]) => refreshEnded(resets, "failure")],
+    ["a hold", (resets?: LifecycleRun[]) => stuck(resets)],
+  ])("%s: every action that checks for a run in flight names the unread resets", (_, build) => {
+    const unread = gates(project(build()).model);
+    expect(unread.dispatch).toHaveLength(2);
+    for (const action of [...unread.lanes, ...unread.dispatch])
+      expect(action).toMatchObject({ disabled: true, reason: UNSEEN });
+    const read = gates(project(build([])).model);
+    for (const action of [...read.lanes, ...read.dispatch]) expect(action.disabled).toBeUndefined();
+  });
+
+  test("a run known to be in flight keeps its own reason", () => {
+    const facts = withResets(undefined);
+    const [refresh] = lifecycle(facts).refresh;
+    if (!refresh) throw new Error("fixture has a refresh");
+    lifecycle(facts).refresh = [
+      { ...refresh, status: "in_progress", createdAt: at(0), jobs: [] },
+      ...lifecycle(facts).refresh,
+    ];
+    const { stack } = project(facts).model;
+    expect(stack.deployable).toEqual({ state: "no", reason: "env-refresh in flight" });
+    expect(heldText(stack)).toBe("env-refresh in flight");
+    expect(dispatchActions({ ...hold, kind: "stack" }, stack, { swept: "s" })[0]?.reason).toMatch(
+      /^env-refresh .*is running in concurrency group env-shared$/,
+    );
+  });
+
+  test("the fleet's merges, dispatches and re-runs wait, naming the resets", () => {
+    const { model } = project(withResets(undefined));
+    expect(model.rollout).toMatchObject({ next: "env", held: "resets not read" });
+    expect(model.upstream.envHeld).toBe("resets not read");
+    if (!model.rollout) throw new Error("fixture has a rollout");
+    const flow = flowActions(model.rollout, {
+      swept: "s",
+      item: "rollout",
+      load: model.lanes,
+      now: NOW,
+    });
+    expect(flow.primary).toMatchObject({
+      disabled: true,
+      reason: expect.stringMatching(/^resets not read;/),
+    });
+    const read = project(withResets([])).model;
+    expect(read.rollout?.held).toBeUndefined();
+    expect(read.upstream.envHeld).toBeUndefined();
   });
 });

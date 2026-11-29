@@ -310,8 +310,11 @@ function moving(input: Input): TodayMoving[] {
     }
   }
   const run = model.stack.inflight?.run;
-  if (run) rows.push({ id: "environment", label: run.kind, place: "environment", time: "Now",
-    count: 1, names: [run.kind], noun: run.kind, station: "environment" });
+  if (run) {
+    const kind = run.kind.charAt(0).toUpperCase() + run.kind.slice(1);
+    rows.push({ id: "environment", label: kind, place: "environment", time: "Now",
+      count: 1, names: [kind], noun: kind, station: "environment" });
+  }
   const at = model.template.nextSync;
   if (at && Date.parse(at) > now.getTime()) rows.push({ id: "template", label: "Template sync", place: "engineering",
     time: stamp(at, now, context) ?? at, at, count: model.rollout?.schedule.templateOpens ?? 0,

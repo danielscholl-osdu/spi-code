@@ -3,6 +3,7 @@
 
 import type { CoreContext } from "../context.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
+import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
 
 export type RolloutForkState =
@@ -201,7 +202,7 @@ export function nextWhy(r: RolloutModel): string {
   const parts: string[] = [];
   if (r.next === "env") {
     parts.push(
-      `Every merge, dispatch and re-run deploys to the shared environment, so each waits until it reads deployable${r.envReruns.length > 0 ? "; a re-run now would spend its one attempt on the hold" : ""}.`,
+      `Every merge, dispatch and re-run deploys to the shared environment, so each waits until it reads deployable${r.envReruns.length > 0 && r.held !== RESETS_UNREAD ? "; a re-run now would spend its one attempt on the hold" : ""}.`,
     );
   }
   if (r.next === "merge") {

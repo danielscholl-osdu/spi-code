@@ -41,8 +41,10 @@ import type { Verdict } from "../model/radar.js";
 import { toolchainScopes } from "../model/toolchain.js";
 import { nextFire, toCrons } from "../model/schedule.js";
 import {
+  RESETS_UNREAD,
   type RunView,
   replayHolds,
+  resetsHideReady,
   runName,
   runResult,
   runWhere,
@@ -603,9 +605,15 @@ function splitOf(model: Model, item: QueueItem): SyncSplit | undefined {
   return split.next > 0 || heldRadar(item, model) ? split : { held: 0, next: split.held };
 }
 
-function radarNext(model: Model, item: QueueItem, voice: Voice): string {
+function radarNext(
+  model: Model,
+  item: QueueItem,
+  voice: Voice,
+  words?: CoreContext["words"],
+): string {
   const pr = splitOf(model, item)?.pr;
-  if (pr === undefined || item.cls !== "TOOLCHAIN") return sentence(nextText(item, [], voice));
+  if (pr === undefined || item.cls !== "TOOLCHAIN")
+    return sentence(nextText(item, [], voice, words));
   const value = fact(item, "value") ?? "the toolchain move";
   const java = /^Java (\d+)$/.exec(value)?.[1];
   return java
@@ -826,7 +834,7 @@ function focusOf(
       sub,
       cause: causeOf(item),
       effect: effectOf(item, stuck, next, split),
-      next: radarNext(model, item, voice),
+      next: radarNext(model, item, voice, context.words),
       verb: verbOf(item),
       evidence: evidenceOf([item]),
       ...(ago ? { age: ago } : {}),
@@ -1393,6 +1401,7 @@ function envHeadline(
     return `${what} is running${live.current ? `, at ${live.current}` : ""}.`;
   }
   if (held) return sentence(`The environment is ${app ? "in maintenance" : "held"}: ${held}`);
+  if (resetsHideReady(stack)) return `Readiness is unknown; ${RESETS_UNREAD}.`;
   if (stack.deployable.state !== "yes") {
     const last = stoppedAttempts(stack).at(-1);
     return last
@@ -1474,7 +1483,9 @@ function envFacts(
   if (held) {
     running.sub = `${app ? "in maintenance" : "held"} · ${held}${declares}`;
     running.tone = "bad";
-  } else if (!stack.inflight && stack.deployable.state !== "yes" && stopped) {
+  } else if (
+    !stack.inflight && stack.deployable.state !== "yes" && !resetsHideReady(stack) && stopped
+  ) {
     running.sub = `${app ? "not ready" : "not deployable"} · ${attemptLine(stopped)}${declares}`;
     running.tone = "bad";
   }

@@ -52,7 +52,7 @@ export function fleetFlowGaps(fleet: TodayFleet): FleetFlowGap[] {
     ...(template?.coverage?.read === false && template.notRead.length === 0
       ? [{ id: "template:coverage", text: "Template coverage not read" }]
       : []),
-    ...(fleet.environment.state === "unread"
+    ...(fleet.environment.state === "unread" && !fleet.environment.resetsNotRead
       ? [{ id: "environment:readiness", text: "Readiness not read" }]
       : fleet.environment.state === "ready" &&
           (fleet.environment.lanes === undefined || fleet.environment.notRead === undefined)

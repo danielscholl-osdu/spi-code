@@ -200,6 +200,11 @@ function environmentAt(iso: string, now: Date, context: CoreContext): string {
     : when(iso, { now: now.getTime(), timeZone: context.timeZone ?? "UTC" });
 }
 
+function liveState({ status }: LifecycleRun): string {
+  if (status === "in_progress") return "running";
+  return status === "waiting" ? "waiting" : "queued";
+}
+
 function statusOf(
   model: Model, lanes: readonly EnvLane[], borrows: readonly EnvBorrow[],
   note: string | undefined, now: Date, context: CoreContext,
@@ -215,7 +220,10 @@ function statusOf(
       state: "maintenance",
       label: "In maintenance",
       length: usageLength(to - Date.parse(hold.start)),
-      ...(run ? { reason: `${what}${run.target ? ` ${run.target}` : ""} ${runResult(run)} ${at(run.status === "completed" ? run.updatedAt : run.createdAt)}`.trim() + (live?.current ? `, at ${live.current}` : "") } : {}),
+      ...(run ? { reason: `${what}${run.target ? ` ${run.target}` : ""} ${
+        live ? `${liveState(live.run)} since ${at(run.createdAt)}${live.current ? `, at ${live.current}` : ""}`
+          : `${runResult(run)} ${at(run.updatedAt)}`
+      }`.trim() } : {}),
     };
   }
   const live = borrows.filter(({ result }) => result === "running");

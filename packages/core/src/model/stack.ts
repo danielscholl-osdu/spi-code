@@ -88,7 +88,7 @@ export interface StackModel {
   lifecycle: Record<LifecycleKind, LifecycleStat>;
   // Workflows whose runs were not read; their lifecycle stats are empty, not proven idle.
   unread: LifecycleKind[];
-  // The app reads resets and did not read them, so no run in flight is not proven.
+  // The app reads resets and did not read them, so neither readiness nor an idle environment is proven.
   resetsUnread?: true;
   // Workflows whose runs a failed listing kept, with when that listing was read (null: unknown).
   retainedFrom?: Partial<Record<LifecycleKind, string | null>>;
@@ -139,6 +139,9 @@ export interface StackModel {
     }
   >;
 }
+
+/** Why readiness is unknown, and the environment held, while the resets were not read. */
+export const RESETS_UNREAD = "resets not read";
 
 const SET_STEP = /set maintenance/i;
 const CLEAR_STEP = /^Clear maintenance$/i;
@@ -594,9 +597,11 @@ export function buildStack(
   const reset = opts.reset ? lifecycle?.reset : undefined;
   const both = [...refresh, ...upgrade];
   const held = [...both, ...(reset ?? [])];
+  const resetsUnread = opts.reset && !reset;
+  const started = (run: LifecycleRun) => Number(run.status === "in_progress");
   const inflightRun = held
     .filter((r) => r.status !== "completed")
-    .sort((a, b) => byCreated(b, a))[0];
+    .sort((a, b) => (opts.reset ? started(b) - started(a) : 0) || byCreated(b, a))[0];
   const completed = both.filter((r) => r.status === "completed").sort((a, b) => byCreated(b, a));
   const lastGreen = completed.find((r) => r.conclusion === "success");
   const sinceGreen = lastGreen ? Date.parse(lastGreen.createdAt) : Number.NEGATIVE_INFINITY;
@@ -620,7 +625,9 @@ export function buildStack(
   } else if (maintenance.state === "set") {
     deployable = { state: "no", reason: "The environment is in maintenance." };
   } else if (maintenance.state === "clear" && !failed) {
-    deployable = { state: "yes", reason: "maintenance clear after the last lifecycle run" };
+    deployable = resetsUnread
+      ? { state: "unknown", reason: RESETS_UNREAD }
+      : { state: "yes", reason: "maintenance clear after the last lifecycle run" };
   } else {
     deployable = { state: "unknown", reason: "no lifecycle run in the window says" };
   }
@@ -669,7 +676,7 @@ export function buildStack(
     ),
     unread: (["refresh", "reset", "upgrade", "smoke", "sweeper"] as const).filter((kind) =>
       kind === "reset" ? !reset : !lifecycle?.[kind]),
-    ...(opts.reset && !reset ? { resetsUnread: true as const } : {}),
+    ...(resetsUnread ? { resetsUnread: true as const } : {}),
     ...(lifecycle?.retainedFrom ? { retainedFrom: lifecycle.retainedFrom } : {}),
     schedules,
     history: {
@@ -708,6 +715,11 @@ export function stoppedAttempts(stack: StackModel): RunView[] {
   return stack.attempts.filter(
     (a) => a.run.status === "completed" && a.run.conclusion !== "success",
   );
+}
+
+/** The other lifecycle runs prove the environment ready; only the resets, not read, could say otherwise. */
+export function resetsHideReady({ deployable }: Pick<StackModel, "deployable">): boolean {
+  return deployable.state === "unknown" && deployable.reason === RESETS_UNREAD;
 }
 
 /** Maintenance is set and every run that could clear it was read, with none in flight. */
@@ -776,7 +788,7 @@ export function attemptText(view: RunView, maintenanceRun?: number): string {
 
 // Why the environment takes no new lane: "env-upgrade in verify", or undefined when it may.
 export function heldText(stack: StackModel): string | undefined {
-  if (stack.deployable.state !== "no") return undefined;
+  if (stack.deployable.state !== "no") return stack.resetsUnread ? RESETS_UNREAD : undefined;
   const run = stack.inflight;
   if (!run) return "maintenance mode";
   return `env-${run.run.kind} ${run.current ? `in ${run.current}` : "in flight"}`;

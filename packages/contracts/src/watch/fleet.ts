@@ -134,7 +134,7 @@ export const TodayFleetSchema = z.strictObject({
     lanes: Count.optional(),
     // Forks whose deployments were not read; absent in a snapshot stored before it was drawn.
     notRead: Forks.optional(),
-    // In maintenance with no run seen and the resets not read, so one may be running.
+    // The resets were not read, so readiness is not proven, or a run may be clearing maintenance.
     resetsNotRead: z.literal(true).optional(),
   }),
   // What the flow did not read, one name per fork: "search's pull requests"; absent when not known.

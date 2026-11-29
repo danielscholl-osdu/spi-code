@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
+import { resetInput } from "../../test/watch/reset-fixture.js";
 import {
   appStyle,
   badInput,
@@ -170,7 +171,9 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
 
     it("with resets unread it does not say nothing is running, and Today's flow marks them", () => {
       const claim = "nothing is running to clear it";
-      const unread = projectWatch(appStyle(held(calmInput(), "failed"))).briefing;
+      const missing = held(calmInput(), "failed");
+      delete missing.facts.lifecycle.data?.reset;
+      const unread = projectWatch(appStyle(missing)).briefing;
       expect(unread.verdict?.text).toMatch(
         /^The environment has been in maintenance for 6\u00a0h\./,
       );
@@ -183,6 +186,32 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
       const read = projectWatch(appStyle(input)).briefing;
       expect(read.verdict?.text).toContain(claim);
       expect(read.today?.fleet?.environment).not.toHaveProperty("resetsNotRead");
+    });
+
+    it("with a refresh queued behind a running reset, Today and Environment name the reset", () => {
+      const input = resetInput("running");
+      const lifecycle = input.facts.lifecycle.data;
+      const refresh = lifecycle?.refresh[0];
+      if (!lifecycle || !refresh) throw new Error("Fixture lacks a refresh");
+      lifecycle.refresh = [
+        {
+          ...refresh,
+          id: 99_000_002,
+          status: "queued",
+          createdAt: "2026-11-06T14:00:00Z",
+          jobs: [],
+        },
+        ...lifecycle.refresh,
+      ];
+      const { briefing } = projectWatch(appStyle(input));
+      expect(briefing.today?.moving.find(({ id }) => id === "environment")).toMatchObject({
+        label: "Reset",
+        names: ["Reset"],
+        noun: "Reset",
+      });
+      expect(briefing.verdict?.text).toMatch(/ while a reset runs\./);
+      expect(briefing.environment.status?.reason).toMatch(/^Reset running since \S+, at teardown$/);
+      expect(briefing.environment.facts[0]?.sub).toBe("reset running · at teardown");
     });
 
     it("with lifecycle runs unread it says nothing about a hold, and the reading says not read", () => {

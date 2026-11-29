@@ -24,6 +24,7 @@ import type { RolloutModel } from "./rollout.js";
 import {
   attemptText,
   nothingClears,
+  resetsHideReady,
   overdue,
   runName,
   runWhere,
@@ -233,7 +234,7 @@ function stackItems(
     stack.maintenance.run;
   const first = stopped[0];
   const last = stack.attempts[stack.attempts.length - 1];
-  if (first && last && stack.deployable.state !== "yes") {
+  if (first && last && stack.deployable.state !== "yes" && !resetsHideReady(stack)) {
     const setter = stack.maintenance.run?.id;
     const effects: Effect[] = stack.attempts
       .filter((a) => a !== last)
@@ -347,7 +348,7 @@ function stackItems(
       cause: [
         {
           label: "environment",
-          value: `${stack.deployable.state === "yes" ? "deployable" : "not deployable"} · ${stack.deployable.reason}`,
+          value: `${ready ? "deployable" : resetsHideReady(stack) ? "readiness unknown" : "not deployable"} · ${stack.deployable.reason}`,
         },
         {
           label: "first failure",

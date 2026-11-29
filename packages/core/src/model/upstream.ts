@@ -11,6 +11,7 @@ import type { LineModel } from "./lines.js";
 import type { RadarModel } from "./radar.js";
 import type { Cell, CellTone } from "./rollout.js";
 import { nextFire, toCrons } from "./schedule.js";
+import { RESETS_UNREAD } from "./stack.js";
 
 // The plan's inspector item, and the prefix of one fork's.
 export const UPSTREAM_ITEM = "upstream";
@@ -588,7 +589,7 @@ export function buildUpstream(input: {
     if (f.templatePr) return `template first: #${f.templatePr.number} is open`;
     if (f.heldBy.length > 0)
       return `after ${f.heldBy.join(", ")} ${f.heldBy.length === 1 ? "is" : "are"} on main`;
-    if (input.held) return "the environment is held";
+    if (input.held) return envWait(input.held);
     if (lanes.inflight.some((l) => l.repo === f.repo)) return "its lane is in flight";
     return undefined;
   };
@@ -608,12 +609,12 @@ export function buildUpstream(input: {
       if (why) f.wait = why;
     } else if (f.phase === "merged") {
       f.verb = "dispatch";
-      if (input.held) f.wait = "the environment is held";
+      if (input.held) f.wait = envWait(input.held);
     } else if (f.phase === "stopped") {
       f.verb = "rerun";
       if (f.stop?.fixLanded === null) f.wait = "fork_integration not read yet";
       else if (!f.stop?.fixLanded) f.wait = "once a fix lands on fork_integration";
-      else if (input.held) f.wait = "the environment is held";
+      else if (input.held) f.wait = envWait(input.held);
     } else if (
       f.phase === "review" &&
       (f.toMain?.review === "REVIEW_REQUIRED" || f.toMain?.review === "CHANGES_REQUESTED")
@@ -749,6 +750,11 @@ export type PlanStepKind =
   | "early"
   | "wait";
 
+// Why a fork waits on the environment: it is held, or its resets were not read.
+function envWait(held: string): string {
+  return held === RESETS_UNREAD ? `the environment's ${RESETS_UNREAD}` : "the environment is held";
+}
+
 // The plan's one next press, in the order the line runs; the board and its button both read it.
 export function planStep(u: UpstreamModel): { kind: PlanStepKind; forks: UpFork[] } {
   if (u.startNext.length > 0) return { kind: "start", forks: u.startNext };
@@ -757,9 +763,9 @@ export function planStep(u: UpstreamModel): { kind: PlanStepKind; forks: UpFork[
   if (u.reruns.length > 0) return { kind: "rerun", forks: u.reruns };
   if (u.paused) return { kind: "paused", forks: [] };
   const env = u.forks.filter(
-    (f) => f.verb === "start" && !f.held && f.wait === "the environment is held",
+    (f) => f.verb === "start" && !f.held && u.envHeld && f.wait === envWait(u.envHeld),
   );
-  if (u.envHeld && env.length > 0) return { kind: "env", forks: env };
+  if (env.length > 0) return { kind: "env", forks: env };
   if (u.prepareLater.length > 0) return { kind: "early", forks: u.prepareLater };
   return { kind: "wait", forks: u.startWaits };
 }

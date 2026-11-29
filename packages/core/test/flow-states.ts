@@ -109,8 +109,9 @@ export function job(environment: string[], attempt = 1): JobDetail {
 const FORKS = ["partition", "entitlements", "legal", "schema", "file"];
 
 // The recorded env-upgrade, still in verify at the fixture's clock, finishes green two minutes
-// before it: the environment reads deployable again.
+// before it, and its resets are read: the environment reads deployable again.
 export function settled(f: Facts): Facts {
+  if (f.lifecycle.data) f.lifecycle.data.reset ??= [];
   const at = new Date(FIXTURE_NOW.getTime() - 2 * MIN).toISOString();
   for (const kind of ["refresh", "upgrade", "smoke", "sweeper", "reset"] as const) {
     for (const run of f.lifecycle.data?.[kind] ?? []) {

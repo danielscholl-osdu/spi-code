@@ -6,8 +6,13 @@ import type { LifecycleRun } from "@spi-code/core";
 import { projectWatch, type WatchInput } from "../../src/watch/project.js";
 import { appStyle, calmInput } from "./snapshot-fixture.js";
 
-export type ResetFixture = "running" | "stuck" | "unread";
-export const RESET_FIXTURES: readonly ResetFixture[] = ["running", "stuck", "unread"];
+export const RESET_FIXTURES = Object.freeze([
+  "running",
+  "stuck",
+  "unread",
+  "unread-settled",
+] as const);
+export type ResetFixture = (typeof RESET_FIXTURES)[number];
 
 export const resetFixturePath = (name: ResetFixture) =>
   fileURLToPath(
@@ -116,15 +121,17 @@ function stoppedRefresh(green: LifecycleRun): LifecycleRun {
 
 /**
  * The calm morning with a reset deleting the environment, with a reset that failed and left
- * maintenance set, or with maintenance left by a refresh and no reset listing read.
+ * maintenance set, or with no reset listing read: maintenance left by a refresh, or settled.
  */
 export function resetInput(name: ResetFixture): WatchInput {
   const input = calmInput();
   const lifecycle = input.facts.lifecycle.data;
   const green = lifecycle?.refresh.find(({ conclusion, jobs }) => conclusion === "success" && jobs);
   if (!lifecycle || !green) throw new Error("The calm morning must carry a green refresh");
-  if (name === "unread") lifecycle.refresh = [stoppedRefresh(green), ...lifecycle.refresh];
-  else lifecycle.reset = [reset(name === "stuck")];
+  if (name === "unread" || name === "unread-settled") {
+    delete lifecycle.reset;
+    if (name === "unread") lifecycle.refresh = [stoppedRefresh(green), ...lifecycle.refresh];
+  } else lifecycle.reset = [reset(name === "stuck")];
   return input;
 }
 

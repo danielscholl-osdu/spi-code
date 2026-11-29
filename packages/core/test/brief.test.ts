@@ -584,6 +584,7 @@ describe("the environment", () => {
     const facts = fixtureFacts();
     const run = facts.lifecycle.data?.upgrade?.find((r) => r.id === IN_FLIGHT);
     if (!run) throw new Error("fixture lost its in-flight upgrade");
+    if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
     Object.assign(run, { status: "completed", conclusion: "success" });
     for (const job of run.jobs ?? []) {
       Object.assign(job, { status: "completed", conclusion: "success" });

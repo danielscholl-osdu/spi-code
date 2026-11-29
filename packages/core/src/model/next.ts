@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { CoreContext } from "../context.js";
 import type { Judgement } from "../rollout.js";
 import type { FailureClass } from "./attribution.js";
 import type { ItemKind, QueueItem } from "./queue.js";
@@ -177,6 +178,7 @@ export function nextText(
   item: QueueItem,
   listed: readonly ListedEntry[] = [],
   voice: Voice = APP_VOICE,
+  words?: CoreContext["words"],
 ): string {
   if (item.judgement && (item.kind === "lanes" || item.kind === "template-red")) {
     return judgedNext(item, item.judgement, voice);
@@ -192,7 +194,9 @@ export function nextText(
         ? "Wait for the run in flight; if it fails, fix its cause and re-dispatch"
         : "Fix the cause the last attempt names, then re-dispatch it";
     case "maintenance":
-      return "Re-dispatch the lifecycle run that clears maintenance";
+      return words === "app"
+        ? "Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance"
+        : "Re-dispatch the lifecycle run that clears maintenance";
     case "lanes":
       return item.note
         ? "Re-run the fork lanes that failed while the stack was down"

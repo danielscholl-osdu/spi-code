@@ -4,6 +4,7 @@
 import type { CoreContext } from "../context.js";
 import type { AreaName } from "../facts.js";
 import { type LaneLoad, laneRoom } from "../model/lanes.js";
+import { RESETS_UNREAD } from "../model/stack.js";
 import {
   planStep,
   UPSTREAM_ITEM,
@@ -156,7 +157,9 @@ export function planActions(
     case "env":
       primary = disabled(
         `Waiting for the environment · ${u.envHeld}`,
-        "Start resumes once it reads deployable",
+        u.envHeld === RESETS_UNREAD
+          ? `${RESETS_UNREAD}; Start resumes once they are and it reads deployable`
+          : "Start resumes once it reads deployable",
         ENV,
       );
       break;

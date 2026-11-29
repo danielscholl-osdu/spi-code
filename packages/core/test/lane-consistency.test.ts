@@ -29,6 +29,7 @@ function mixedLanes() {
     ];
   }
   facts.runs.data = {};
+  if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
   return facts;
 }
 

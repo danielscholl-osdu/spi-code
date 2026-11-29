@@ -6,7 +6,7 @@ import { shortRepo } from "../config.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { Facts } from "../facts.js";
 import type { Model } from "../model/index.js";
-import { runResult, stoppedAttempts } from "../model/stack.js";
+import { RESETS_UNREAD, resetsHideReady, runResult, stoppedAttempts } from "../model/stack.js";
 import type { WorkRow } from "../model/work.js";
 import { plural, span, stamp } from "../util.js";
 import {
@@ -57,6 +57,7 @@ function headlineOf(model: Model, now: Date, context?: CoreContext): string {
     const green = stamp(stack.running?.at ?? stack.lastGreen?.updatedAt, now, context);
     return `${subject} is ready${green ? `, green since ${green}` : ""}.`;
   }
+  if (resetsHideReady(stack)) return `${subject}: ${RESETS_UNREAD}, so readiness is unclear.`;
   if (!stack.history.held) return `The environment is ${NOT_READ}.`;
   const last = stoppedAttempts(stack).at(-1);
   if (last) return `${subject}: the last ${last.run.kind} ${runResult(last.run)}, so readiness is unclear.`;

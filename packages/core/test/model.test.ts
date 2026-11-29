@@ -155,6 +155,7 @@ describe("the fleet on 12 October", () => {
       ...lc,
       refresh: lc.refresh.filter((r) => Date.parse(r.createdAt) < cut),
       upgrade: lc.upgrade.filter((r) => Date.parse(r.createdAt) < cut),
+      reset: [],
     };
     const items = buildModel(f, FIXTURE_NOW, {}, fixtureContext).queue.items;
     const lanes = items.find((i) => i.id === "stack:lanes");
