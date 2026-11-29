@@ -1370,13 +1370,6 @@ function fleetCases(today: Summary, add: Add) {
       read: (element) => element.textContent?.replace(/^⌀ /, "").trim() ?? "",
     });
   });
-  const names = fleet.notRead ?? [];
-  names.forEach((name, at) => {
-    add(`${base}/notRead/${at}`, name, TODAY, ".fleet > .today-not-read", {
-      ...(names.length > 4 ? { attribute: "title" } : {}),
-      contains: true,
-    });
-  });
 }
 
 /** Can wait on Yours: a row per cause, and in its opened body the forks, packages and rules. */
