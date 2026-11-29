@@ -104,5 +104,10 @@ export function snapshotProvenance(
       areas: ["fleet", "github", "radar", "template", "security"],
       attributed: "sweep",
     },
+    {
+      path: "/upstreamPlace",
+      areas: ["fleet", "github", "runs", "lifecycle", "details", "upstream", "radar"],
+      attributed: "sweep",
+    },
   ];
 }

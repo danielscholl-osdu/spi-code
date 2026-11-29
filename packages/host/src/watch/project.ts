@@ -30,6 +30,7 @@ import { type SeenBaseline, seenState } from "./seen.js";
 import { projectServices, projectStations } from "./services.js";
 import { snapshotProvenance } from "./snapshot-provenance.js";
 import { treeOf } from "./tree.js";
+import { projectUpstream } from "./upstream-place.js";
 
 export { appActions } from "./actions.js";
 export { projectReleases, readNotes } from "./releases.js";
@@ -145,6 +146,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     stations,
     services,
     security: projectSecurity(model, input, now),
+    upstreamPlace: projectUpstream(model, input, briefing, now),
     tree: treeOf(input, now),
     reads: [
       ...Object.values(input.reads).flat(),

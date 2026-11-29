@@ -60,6 +60,7 @@ export * from "./readings/index.js";
 
 export * from "./readings/security.js";
 export * from "./security/index.js";
+export { type UpstreamSource, upstreamPlace } from "./upstream/index.js";
 export * from "./readings/environment.js";
 export * from "./readings/releases.js";
 export * from "./readings/engineering.js";

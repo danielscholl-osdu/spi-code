@@ -27840,6 +27840,634 @@
       }
     ]
   },
+  "upstreamPlace": {
+    "opens": "open",
+    "gaps": [
+      {
+        "id": "upstream:partition:merge-status",
+        "text": "partition's merge status"
+      },
+      {
+        "id": "upstream:legal:merge-status",
+        "text": "legal's merge status"
+      },
+      {
+        "id": "upstream:schema:merge-status",
+        "text": "schema's merge status"
+      },
+      {
+        "id": "upstream:file:merge-status",
+        "text": "file's merge status"
+      },
+      {
+        "id": "upstream:storage:merge-status",
+        "text": "storage's merge status"
+      },
+      {
+        "id": "upstream:indexer:merge-status",
+        "text": "indexer's merge status"
+      },
+      {
+        "id": "upstream:search:merge-status",
+        "text": "search's merge status"
+      },
+      {
+        "id": "upstream:workflow:merge-status",
+        "text": "workflow's merge status"
+      },
+      {
+        "id": "upstream:crs-catalog:merge-status",
+        "text": "crs-catalog's merge status"
+      },
+      {
+        "id": "upstream:crs-conversion:merge-status",
+        "text": "crs-conversion's merge status"
+      },
+      {
+        "id": "upstream:queued",
+        "text": "Queued"
+      },
+      {
+        "id": "upstream:synced",
+        "text": "Synced"
+      }
+    ],
+    "stages": {
+      "open": {
+        "id": "open",
+        "label": "Open upstream",
+        "cell": {
+          "value": {
+            "count": {
+              "n": 93,
+              "atLeast": false
+            },
+            "word": "open",
+            "spoken": true
+          },
+          "more": {
+            "count": {
+              "n": 0,
+              "atLeast": true
+            },
+            "word": "near merge"
+          },
+          "sub": [
+            {
+              "count": {
+                "n": 12,
+                "atLeast": false
+              },
+              "word": "forks"
+            }
+          ],
+          "gaps": [
+            {
+              "id": "upstream:partition:merge-status",
+              "text": "partition's merge status"
+            },
+            {
+              "id": "upstream:legal:merge-status",
+              "text": "legal's merge status"
+            },
+            {
+              "id": "upstream:schema:merge-status",
+              "text": "schema's merge status"
+            },
+            {
+              "id": "upstream:file:merge-status",
+              "text": "file's merge status"
+            },
+            {
+              "id": "upstream:storage:merge-status",
+              "text": "storage's merge status"
+            },
+            {
+              "id": "upstream:indexer:merge-status",
+              "text": "indexer's merge status"
+            },
+            {
+              "id": "upstream:search:merge-status",
+              "text": "search's merge status"
+            },
+            {
+              "id": "upstream:workflow:merge-status",
+              "text": "workflow's merge status"
+            },
+            {
+              "id": "upstream:crs-catalog:merge-status",
+              "text": "crs-catalog's merge status"
+            },
+            {
+              "id": "upstream:crs-conversion:merge-status",
+              "text": "crs-conversion's merge status"
+            }
+          ]
+        },
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": true
+          },
+          "todo": {
+            "n": 0,
+            "atLeast": true
+          }
+        },
+        "fork": {
+          "sections": [
+            {
+              "id": "review",
+              "label": "In review",
+              "rows": [
+                {
+                  "id": "upstream:open:legal",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "legal"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 2,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to rule"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:legal:merge-status",
+                      "text": "legal's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !794",
+                    "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/794",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T13:46:53.411Z"
+                },
+                {
+                  "id": "upstream:open:indexer",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "indexer"
+                  },
+                  "what": "fix: default ActiveProcessorCount=8 and remove the unused collaborations toggle",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:indexer:merge-status",
+                      "text": "indexer's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1032",
+                    "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1032",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T11:49:15.309Z"
+                },
+                {
+                  "id": "upstream:open:storage",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "storage"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 5,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-status",
+                      "text": "storage's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1242",
+                    "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1242",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T08:30:16.191Z"
+                },
+                {
+                  "id": "upstream:open:partition",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "partition"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:partition:merge-status",
+                      "text": "partition's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !840",
+                    "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/840",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T08:30:12.804Z"
+                },
+                {
+                  "id": "upstream:open:workflow",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "workflow"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:workflow:merge-status",
+                      "text": "workflow's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !711",
+                    "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/711",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T08:30:05.759Z"
+                },
+                {
+                  "id": "upstream:open:crs-conversion",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "crs-conversion"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 4,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to rule"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:crs-conversion:merge-status",
+                      "text": "crs-conversion's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !566",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/566",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T08:29:52.483Z"
+                },
+                {
+                  "id": "upstream:open:file",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "file"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:file:merge-status",
+                      "text": "file's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !766",
+                    "url": "https://community.opengroup.org/osdu/platform/system/file/-/merge_requests/766",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T07:14:11.593Z"
+                },
+                {
+                  "id": "upstream:open:crs-catalog",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "crs-catalog"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:crs-catalog:merge-status",
+                      "text": "crs-catalog's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !497",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/497",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T07:13:50.085Z"
+                },
+                {
+                  "id": "upstream:open:search",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "search"
+                  },
+                  "what": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:search:merge-status",
+                      "text": "search's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !909",
+                    "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/909",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T07:13:46.264Z"
+                },
+                {
+                  "id": "upstream:open:schema",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "schema"
+                  },
+                  "what": "Merge forward 'fix-for-security-release-0.30' (!881) from release/0.30",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "not read"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:schema:merge-status",
+                      "text": "schema's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !890",
+                    "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/890",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-05T15:08:36.449Z"
+                }
+              ]
+            },
+            {
+              "id": "backlog",
+              "label": "Backlog",
+              "rows": [
+                {
+                  "id": "upstream:open:drafts",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 12,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Drafts",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 40,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "at": "2026-11-06T13:14:24.950Z"
+                },
+                {
+                  "id": "upstream:open:quiet",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 9,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Quiet merge requests",
+                  "detail": "no update in 30d",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 31,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "at": "2026-09-30T16:41:36.844Z"
+                }
+              ]
+            }
+          ]
+        },
+        "change": {
+          "calm": "partial",
+          "sections": []
+        }
+      },
+      "queued": {
+        "id": "queued",
+        "label": "Queued",
+        "cell": {
+          "value": {
+            "count": {
+              "n": 0,
+              "atLeast": true
+            },
+            "word": ""
+          },
+          "sub": [],
+          "gaps": [
+            {
+              "id": "upstream:queued",
+              "text": "Queued"
+            }
+          ]
+        },
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": true
+          },
+          "todo": {
+            "n": 0,
+            "atLeast": true
+          }
+        },
+        "fork": {
+          "calm": "partial",
+          "sections": []
+        },
+        "change": {
+          "calm": "partial",
+          "sections": []
+        }
+      },
+      "synced": {
+        "id": "synced",
+        "label": "Synced",
+        "cell": {
+          "value": {
+            "count": {
+              "n": 0,
+              "atLeast": true
+            },
+            "word": ""
+          },
+          "sub": [],
+          "gaps": [
+            {
+              "id": "upstream:synced",
+              "text": "Synced"
+            }
+          ]
+        },
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": true
+          },
+          "todo": {
+            "n": 0,
+            "atLeast": true
+          }
+        },
+        "fork": {
+          "calm": "partial",
+          "sections": []
+        },
+        "change": {
+          "calm": "partial",
+          "sections": []
+        }
+      }
+    }
+  },
   "tree": [
     {
       "id": "today",
@@ -38187,6 +38815,11 @@
     {
       "path": "/security",
       "areas": ["fleet", "github", "radar", "template", "security"],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/upstreamPlace",
+      "areas": ["fleet", "github", "runs", "lifecycle", "details", "upstream", "radar"],
       "attributed": "sweep"
     }
   ],

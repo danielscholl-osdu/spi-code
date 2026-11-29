@@ -1,0 +1,142 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { z } from "zod";
+import { LinkSchema, TodayDeadlineSchema } from "./briefing.js";
+import { IdentifierSchema, ObservedAtSchema } from "./evidence.js";
+
+export const UpstreamStageIdSchema = z.enum(["open", "queued", "synced"]);
+
+/** Drawn "12+" when an unread source could raise it, and "?" when that leaves nothing found. */
+export const UpstreamCountSchema = z.strictObject({
+  n: z.int().nonnegative(),
+  atLeast: z.boolean(),
+});
+/** A count and its unit: "12 forks". */
+export const UpstreamFigureSchema = z.strictObject({
+  count: UpstreamCountSchema,
+  word: z.string(),
+});
+/** One source this sweep did not read. */
+export const UpstreamGapSchema = z.strictObject({ id: IdentifierSchema, text: z.string() });
+
+/** One Status pair. `section` puts its count in that chip, whichever section draws the row. */
+export const UpstreamPairSchema = UpstreamFigureSchema.extend({
+  tone: z.enum(["ok", "bad"]).optional(),
+  title: z.string().optional(),
+  section: z.enum(["blocked", "waiting"]).optional(),
+  /** The Today member this pair is the Status of. */
+  member: IdentifierSchema.optional(),
+});
+
+/** One change in an opened row. */
+export const UpstreamItemSchema = z.strictObject({
+  id: IdentifierSchema,
+  /** Drawn before the title: a fork's name where the group is one change. */
+  lead: z.string().optional(),
+  link: LinkSchema.optional(),
+  title: z.string(),
+  detail: z.string().optional(),
+  at: ObservedAtSchema.optional(),
+});
+export const UpstreamGroupSchema = z.strictObject({
+  id: IdentifierSchema,
+  label: z.string().optional(),
+  tone: z.enum(["warn"]).optional(),
+  count: UpstreamCountSchema.optional(),
+  items: z.array(UpstreamItemSchema),
+});
+
+/** One row of any section in either lens. */
+export const UpstreamRowSchema = z.strictObject({
+  /** Today's member id when the row is one, so its selection resolves here. */
+  id: IdentifierSchema,
+  /** Every other id that resolves to this row. */
+  ids: z.array(IdentifierSchema).optional(),
+  icon: z.enum(["pr", "upstream", "syncPr", "merge", "branch", "clock", "refresh", "server"]),
+  tone: z.enum(["ok", "warn", "bad", "work"]).optional(),
+  where: z.union([
+    z.strictObject({ fork: z.string() }),
+    z.strictObject({ figure: UpstreamFigureSchema }),
+    z.strictObject({ text: z.string() }),
+  ]),
+  what: z.union([z.string(), UpstreamFigureSchema]),
+  /** What's hover. */
+  split: z.string().optional(),
+  /** In grey beneath What: the cause, else the forks. */
+  detail: z.string().optional(),
+  names: z.array(z.string()).optional(),
+  status: z.array(UpstreamPairSchema).max(2),
+  gaps: z.array(UpstreamGapSchema).optional(),
+  link: LinkSchema.optional(),
+  at: ObservedAtSchema.optional(),
+  age: z.string().optional(),
+  deadline: TodayDeadlineSchema.optional(),
+  /** Opened: the groups, then one grey line, then further pills. */
+  groups: z.array(UpstreamGroupSchema).optional(),
+  rest: z.string().optional(),
+  also: z.array(LinkSchema).optional(),
+});
+
+export const UpstreamSectionSchema = z.strictObject({
+  id: z.enum(["near", "review", "blocked", "waiting", "moving", "backlog", "history"]),
+  label: z.string(),
+  /** The span the section covers: "24h" or "14d". */
+  window: z.enum(["24h", "14d"]).optional(),
+  rows: z.array(UpstreamRowSchema),
+});
+export const UpstreamLensSchema = z.strictObject({
+  /** The line above the sections when nothing in them needs action. */
+  calm: z.enum(["clear", "partial"]).optional(),
+  sections: z.array(UpstreamSectionSchema),
+});
+export const UpstreamCellSchema = z.strictObject({
+  tone: z.enum(["ok", "warn", "bad", "work"]).optional(),
+  /** A word left out of the figure is only spoken: "87", spoken "87 open". */
+  value: UpstreamFigureSchema.extend({ spoken: z.literal(true).optional() }),
+  more: UpstreamFigureSchema.optional(),
+  sub: z.array(
+    z.union([
+      UpstreamFigureSchema,
+      z.strictObject({ text: z.string(), at: ObservedAtSchema.optional() }),
+    ]),
+  ),
+  title: z.string().optional(),
+  gaps: z.array(UpstreamGapSchema),
+});
+export const UpstreamStageSchema = z.strictObject({
+  id: UpstreamStageIdSchema,
+  label: z.string(),
+  cell: UpstreamCellSchema,
+  /** The sums of By fork's Status pairs by section. */
+  chips: z.strictObject({ blocked: UpstreamCountSchema, todo: UpstreamCountSchema }),
+  /** Lines above By fork's sections that are no row: a passive cascade wait. */
+  notes: z.array(z.string()).optional(),
+  fork: UpstreamLensSchema,
+  change: UpstreamLensSchema,
+});
+
+export const UpstreamPlaceSchema = z.strictObject({
+  /** The stage the place opens on. */
+  opens: UpstreamStageIdSchema,
+  gaps: z.array(UpstreamGapSchema),
+  stages: z.strictObject({
+    open: UpstreamStageSchema,
+    queued: UpstreamStageSchema,
+    synced: UpstreamStageSchema,
+  }),
+});
+
+export type UpstreamStageId = z.infer<typeof UpstreamStageIdSchema>;
+export type UpstreamCount = z.infer<typeof UpstreamCountSchema>;
+export type UpstreamFigure = z.infer<typeof UpstreamFigureSchema>;
+export type UpstreamGap = z.infer<typeof UpstreamGapSchema>;
+export type UpstreamPair = z.infer<typeof UpstreamPairSchema>;
+export type UpstreamItem = z.infer<typeof UpstreamItemSchema>;
+export type UpstreamGroup = z.infer<typeof UpstreamGroupSchema>;
+export type UpstreamRow = z.infer<typeof UpstreamRowSchema>;
+export type UpstreamSection = z.infer<typeof UpstreamSectionSchema>;
+export type UpstreamLens = z.infer<typeof UpstreamLensSchema>;
+export type UpstreamCell = z.infer<typeof UpstreamCellSchema>;
+export type UpstreamStage = z.infer<typeof UpstreamStageSchema>;
+export type UpstreamPlace = z.infer<typeof UpstreamPlaceSchema>;

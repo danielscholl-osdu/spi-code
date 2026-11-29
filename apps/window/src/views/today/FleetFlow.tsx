@@ -11,21 +11,24 @@ const follow = (open: () => void) => (event: MouseEvent) => {
   open();
 };
 
-function Hit({ cell }: { cell: FlowCell }) {
+/** A cell of Today's flow, or of a place that draws the same boxes under its own ids. */
+export type BoxCell = Omit<FlowCell, "id"> & { id: string };
+
+function Hit({ cell }: { cell: BoxCell }) {
   if (!cell.open) return null;
   const name = [cell.label, `${cell.value}${cell.spoken ?? ""}`, cell.more, cell.sub]
     .filter(Boolean)
     .join(", ")
     .replace(", · ", ", ");
   const shared = { className: "fleet-hit", title: cell.title, "aria-label": name };
-  return cell.filter ? (
+  return cell.filter || cell.pressed !== undefined ? (
     <button type="button" {...shared} aria-pressed={cell.pressed ?? false} onClick={cell.open} />
   ) : (
     <a {...shared} href={cell.href} onClick={follow(cell.open)} />
   );
 }
 
-function Cell({ cell, as }: { cell: FlowCell; as: "station" | "door" }) {
+export function Cell({ cell, as }: { cell: BoxCell; as: "station" | "door" }) {
   const hidden = cell.open ? { "aria-hidden": true as const } : {};
   const className = [
     "fleet-cell",
@@ -68,7 +71,7 @@ function Cell({ cell, as }: { cell: FlowCell; as: "station" | "door" }) {
   );
 }
 
-const Track = () => (
+export const Track = () => (
   <span className="fleet-track" aria-hidden="true">
     <span className="fleet-arrow" />
   </span>

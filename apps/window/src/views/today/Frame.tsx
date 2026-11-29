@@ -34,11 +34,13 @@ function ReadEnd({
   sweeping,
   onReadAgain,
   onOpenEvidence,
+  children,
 }: {
   read: TodayRead;
   sweeping: boolean;
   onReadAgain: () => void;
   onOpenEvidence: () => void;
+  children?: ReactNode;
 }) {
   const gaps = `Not read: ${read.gaps.map(({ text }) => text).join(", ")}`;
   return (
@@ -66,18 +68,24 @@ function ReadEnd({
       >
         <Icon name="refresh" size={14} />
       </button>
+      {children}
     </span>
   );
 }
 
-/** Today top to bottom: the title row with the date and the read, then its body. */
+/** A place top to bottom: the title row with the date and the read, then its body. */
 export function TodayFrame({
+  name = "Today",
+  end: control,
   read,
   sweeping,
   onReadAgain,
   onOpenEvidence,
   children,
 }: {
+  name?: string;
+  /** A control after Read again: the place's pin. */
+  end?: ReactNode;
   read: TodayRead;
   sweeping: boolean;
   onReadAgain: () => void;
@@ -90,11 +98,13 @@ export function TodayFrame({
       sweeping={sweeping}
       onReadAgain={onReadAgain}
       onOpenEvidence={onOpenEvidence}
-    />
+    >
+      {control}
+    </ReadEnd>
   );
   const title = (
     <PaneTitle end={end}>
-      <h1 data-place>Today</h1>
+      <h1 data-place>{name}</h1>
       {read.sweptAt ? (
         <time className="today-date" dateTime={read.sweptAt}>
           {dayLine(read.sweptAt)}
@@ -112,9 +122,9 @@ export function TodayFrame({
       </>
     );
   return (
-    <section className="place" aria-label="Today">
+    <section className="place" aria-label={name}>
       {title}
-      <section className="place-reading today-frame" aria-label="Today reading">
+      <section className="place-reading today-frame" aria-label={`${name} reading`}>
         {children}
       </section>
     </section>

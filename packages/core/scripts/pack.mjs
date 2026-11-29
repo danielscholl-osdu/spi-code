@@ -84,6 +84,14 @@ try {
       source: "watch/security/words",
       module: "security/words",
     },
+    {
+      bindings: [
+        "export type { UpstreamCell, UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamItem, UpstreamLens, UpstreamPair, UpstreamPlace, UpstreamRow, UpstreamSection, UpstreamStage, UpstreamStageId }",
+      ],
+      source: "watch/upstream-place",
+      module: "upstream-place",
+      typeOnly: true,
+    },
     ...["base", "by-repo", "by-rule", "opened-rule", "top"].map((name) => ({
       bindings: [],
       source: `watch/security/${name}`,

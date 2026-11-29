@@ -21,6 +21,7 @@ import { ServiceUpstreamSecuritySchema } from "./service-upstream.js";
 import { ServiceWorkSchema } from "./service-work.js";
 import { ServiceReleaseSchema, ServiceRunSchema, StationsSchema } from "./stations.js";
 import { SelectionIdSchema, TreeStatusSchema } from "./tree.js";
+import { UpstreamPlaceSchema } from "./upstream-place.js";
 
 export const ReleasesPaneSchema = z.strictObject({
   lines: z.array(ReleaseLineSchema),
@@ -64,6 +65,7 @@ export const ViewSnapshotSchema = z
       )
       .optional(),
     security: SecurityPaneSchema.optional(),
+    upstreamPlace: UpstreamPlaceSchema.optional(),
     tree: TreeStatusSchema,
     reads: z.array(ReadRecordSchema),
     areas: z.array(AreaEnvelopeSchema),

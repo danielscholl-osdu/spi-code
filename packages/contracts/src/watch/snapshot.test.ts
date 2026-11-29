@@ -21,6 +21,16 @@ describe("ViewSnapshot areas and provenance", () => {
     expect(snapshot.provenance.length).toBeGreaterThan(0);
   });
 
+  it("loads a snapshot saved before the Upstream place", () => {
+    const { upstreamPlace, ...saved } = snapshot;
+    expect(upstreamPlace).toBeDefined();
+    const old = {
+      ...saved,
+      provenance: saved.provenance.filter(({ path }) => path !== "/upstreamPlace"),
+    };
+    expect(ViewSnapshotSchema.parse(old)).toEqual(old);
+  });
+
   it("rejects a missing area", () => {
     const areas = snapshot.areas.filter(({ area }) => area !== "auth");
     expect(messages({ ...snapshot, areas })).toContain("Area auth has no envelope");

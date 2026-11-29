@@ -16,3 +16,4 @@ export * from "./setup.js";
 export * from "./snapshot.js";
 export * from "./stations.js";
 export * from "./tree.js";
+export * from "./upstream-place.js";

@@ -24,8 +24,8 @@ import {
 import { syncSplit } from "../model/upstream.js";
 import type { SweepReads } from "../sweep/index.js";
 
-const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
-const MR_LIST = "merge_requests?state=opened&target_branch=master";
+export const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
+export const MR_LIST = "merge_requests?state=opened&target_branch=master";
 const PORT_READS =
   /^(merge_requests\?state=opened&target_branch=master|merged MRs|port PRs|pulls\/\d+\/commits|merge_requests\/\d+\/(diffs|changes)\b.*|\.github\/upstream-filter\.yml)$/;
 const GROUP_ORDER = Object.freeze({ spi: 0, upstream: 1, tests: 2 });

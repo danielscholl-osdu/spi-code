@@ -1,0 +1,179 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { TodayLine } from "../brief/lines.js";
+import { IDLE_MS, MR_LIST, readOf } from "../brief/service-upstream.js";
+import { FILTER_PATH } from "../collect/filters.js";
+import type { CoreContext } from "../context.js";
+import type { DiffFact, Facts, MrFact } from "../facts.js";
+import { parseFilter, type UpstreamFilter } from "../model/filter.js";
+import type { Model } from "../model/index.js";
+import { diffVerdicts } from "../model/radar.js";
+import { newerVersion } from "../model/repos.js";
+import type { SweepReads } from "../sweep/index.js";
+import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "./contract.js";
+
+export type Readiness = "draft" | "quiet" | "not read" | "in conflict" | "near merge" | "in review";
+/** What the next sync does with a change; "not read" when its diff or the fork's filter was not. */
+export type UpstreamEffect = "to rule" | "to upgrade" | "to adapt" | "arrives" | "dropped" | "not read";
+export interface UpstreamKey {
+  kind: "halt" | "java" | "library" | "enforcer" | "title";
+  value: string;
+}
+
+/** One open merge request or one queued commit. */
+export interface UpstreamMember {
+  id: string;
+  fork: string;
+  stage: "open" | "queued";
+  title: string;
+  /** When it last changed. */
+  at: string;
+  link: NonNullable<UpstreamRow["link"]>;
+  effect: UpstreamEffect;
+  key: UpstreamKey;
+  /** Its own list was read this sweep; a row held from an earlier sweep is outside every count. */
+  read: boolean;
+  readiness?: Readiness;
+  /** A queued merge commit; absent when its parents were not read. */
+  merge?: boolean;
+}
+
+/** A fork and which of its own sources were read this sweep. */
+export interface UpstreamFork {
+  id: string;
+  repo: string;
+  upstream: string;
+  read: Readonly<Record<"list" | "filter" | "queue", boolean>>;
+}
+
+export interface UpstreamSource {
+  model: Model;
+  facts: Facts;
+  reads: SweepReads;
+  context: CoreContext;
+  now: Date;
+  /** Today's rows, whose members keep their id and Status here. */
+  lines: readonly TodayLine[];
+  nextSyncAt?: string | undefined;
+}
+
+export interface UpstreamInput extends UpstreamSource {
+  forks: readonly UpstreamFork[];
+  members: readonly UpstreamMember[];
+}
+
+export const count = (n: number, atLeast = false): UpstreamCount => ({ n, atLeast });
+
+export const forks = (n: number, atLeast = false): UpstreamFigure => ({
+  count: count(n, atLeast),
+  word: n === 1 && !atLeast ? "fork" : "forks",
+});
+
+/** The one gap for a fork's source, so each place that marks it names it alike. */
+export const gapOf = (fork: string, source: string): UpstreamGap => ({
+  id: `upstream:${fork}:${source.replace(/ /g, "-")}`,
+  text: `${fork}'s ${source}`,
+});
+
+export const newestFirst = (a: { at: string; id: string }, b: { at: string; id: string }) =>
+  Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id);
+
+/** GitLab's own merge status in one word, the first that applies; a status it does not name is in review. */
+export function readinessOf(mr: MrFact, now: Date): Readiness {
+  if (mr.draft) return "draft";
+  if (now.getTime() - Date.parse(mr.updatedAt) > IDLE_MS) return "quiet";
+  if (!mr.mergeStatus) return "not read";
+  if (mr.hasConflicts || mr.mergeStatus === "conflict" || mr.mergeStatus === "need_rebase") return "in conflict";
+  return mr.mergeStatus === "mergeable" ? "near merge" : "in review";
+}
+
+const titleKey = (title: string): UpstreamKey => ({
+  kind: "title",
+  value: title.replace(/^\s*draft:/i, "").trim().replace(/\s+/g, " ").toLowerCase(),
+});
+
+const highest = (values: readonly string[]) =>
+  values.reduce<string | undefined>((best, value) => (best && !newerVersion(value, best) ? best : value), undefined);
+
+function toolchainKey(values: readonly string[]): UpstreamKey | undefined {
+  const java = highest(values.filter((value) => /^Java \d+$/.test(value)));
+  if (java) return { kind: "java", value: java };
+  const libraries = [...new Set(values.filter((value) => value.startsWith("os-core-common ")))];
+  const releases = libraries.filter((value) => !/SNAPSHOT/i.test(value));
+  const library = highest(releases) ?? (libraries.length === 1 ? libraries[0] : undefined);
+  if (library) return { kind: "library", value: library };
+  const enforcer = values.find((value) => value === "Java enforcer rule");
+  return enforcer ? { kind: "enforcer", value: enforcer } : undefined;
+}
+
+/** A change's effect and its one key: halt entry, Java, os-core-common, enforcer rule, then title. */
+export function effectOf(
+  title: string,
+  diff: Pick<DiffFact, "paths" | "hunks" | "cut"> | undefined,
+  filter: UpstreamFilter | undefined,
+): Pick<UpstreamMember, "effect" | "key"> {
+  if (!filter || !diff?.paths || diff.cut) return { effect: "not read", key: titleKey(title) };
+  const verdicts = diffVerdicts(filter, diff);
+  const has = (bucket: (typeof verdicts)[number]["bucket"]) => verdicts.some((verdict) => verdict.bucket === bucket);
+  const halt = verdicts.flatMap(({ bucket, entry }) => (bucket === "Halt" && entry ? [entry] : [])).sort()[0];
+  const effect = has("Halt")
+    ? "to rule"
+    : has("Toolchain")
+      ? "to upgrade"
+      : has("Interface")
+        ? "to adapt"
+        : verdicts.length > 0 && verdicts.every(({ bucket }) => bucket === "Port" || bucket === "Filtered")
+          ? "dropped"
+          : "arrives";
+  const key = halt
+    ? ({ kind: "halt", value: halt } as const)
+    : toolchainKey(verdicts.flatMap(({ value }) => (value ? [value] : [])));
+  return { effect, key: key ?? titleKey(title) };
+}
+
+/** Every open merge request and queued commit once, in one stage, with what was read for each fork. */
+export function classifyUpstream(source: UpstreamSource): UpstreamInput {
+  const { facts, reads, context } = source;
+  const members: UpstreamMember[] = [];
+  const forks = context.fleet.forks.map(({ id, repo, upstream }): UpstreamFork => {
+    const radar = facts.radar.data?.services[id];
+    const file = facts.radar.data?.filters[id];
+    const queue = facts.upstream.data?.[id];
+    const read = {
+      list: readOf(facts.radar, reads.radar, (r) => r.source === upstream && r.object === MR_LIST, !!radar).read,
+      filter: readOf(facts.radar, reads.radar, (r) => r.source === repo && r.object === FILTER_PATH, !!file).read,
+      queue: readOf(facts.upstream, reads.upstream, (r) => r.source === upstream, queue?.lag !== undefined).read,
+    };
+    const filter = read.filter && file ? parseFilter(file.text) : undefined;
+    for (const mr of radar?.mrs ?? []) {
+      members.push({
+        id: `mr:${upstream}!${mr.iid}`,
+        fork: id,
+        stage: "open",
+        title: mr.title,
+        at: mr.updatedAt,
+        link: { kind: "mr", label: `MR !${mr.iid}`, url: mr.url },
+        read: read.list,
+        readiness: readinessOf(mr, source.now),
+        ...effectOf(mr.title, mr, filter),
+      });
+    }
+    const diffs = new Map(radar?.queued.map((commit) => [commit.sha, commit]));
+    for (const commit of queue?.commits ?? []) {
+      members.push({
+        id: `commit:${id}:${commit.sha}`,
+        fork: id,
+        stage: "queued",
+        title: commit.title,
+        at: commit.at,
+        link: { kind: "commit", label: commit.sha.slice(0, 7), url: commit.url },
+        read: read.queue,
+        ...(commit.merge === undefined ? {} : { merge: commit.merge }),
+        ...effectOf(commit.title, diffs.get(commit.sha), filter),
+      });
+    }
+    return { id, repo, upstream, read };
+  });
+  return { ...source, forks, members };
+}
