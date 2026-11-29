@@ -3,7 +3,7 @@
 
 import type { Verdict } from "../model/radar.js";
 import { plural } from "../util.js";
-import { count, type UpstreamMember } from "./classify.js";
+import { count, counted, forks, type UpstreamFork, type UpstreamMember } from "./classify.js";
 import type { UpstreamCount, UpstreamGroup, UpstreamItem } from "./contract.js";
 
 const LEADS: Readonly<Partial<Record<UpstreamMember["effect"], string>>> = Object.freeze({
@@ -11,6 +11,7 @@ const LEADS: Readonly<Partial<Record<UpstreamMember["effect"], string>>> = Objec
   "to upgrade": "To upgrade",
   "to adapt": "To adapt",
 });
+const ORDER = Object.freeze(Object.keys(LEADS));
 
 type Part = "action" | "arrives" | "dropped" | "merge" | "not read";
 
@@ -49,12 +50,36 @@ export function queuedSplit(members: readonly UpstreamMember[], behind: Upstream
   ].join(" · ");
 }
 
+/** The other forks with no rule for a queued halt's entry, from the filters that were read whole. */
+function sameRule(fork: string, certain: readonly Verdict[], fleet: readonly UpstreamFork[]): UpstreamGroup[] {
+  const others = fleet.filter(({ id }) => id !== fork);
+  const whole = new Set(others.filter(({ read }) => read.filter === "read").map(({ id }) => id));
+  const atLeast = whole.size < others.length;
+  const lacking = new Map<string, Set<string>>();
+  for (const { bucket, entry, elsewhere = [] } of certain) {
+    const found = elsewhere.filter((id) => whole.has(id));
+    if (bucket !== "Halt" || !entry || !found.length) continue;
+    lacking.set(entry, new Set([...(lacking.get(entry) ?? []), ...found]));
+  }
+  const items = [...lacking].flatMap(([entry, ids]): UpstreamItem[] => {
+    const title = `no filter rule for ${entry}`;
+    const id = `rule:${fork}:${entry}`;
+    const names = [...ids];
+    if (names.length < 4) return names.map((lead) => ({ id: `${id}:${lead}`, lead, title }));
+    const figure = forks(names.length, atLeast);
+    return [{ id, lead: `${counted(figure.count)} ${figure.word}`, title, detail: names.join(", ") }];
+  });
+  const n = [...lacking.values()].reduce((sum, ids) => sum + ids.size, 0);
+  return n ? [{ id: `${fork}:rule`, label: "Same rule missing", count: count(n, atLeast), items }] : [];
+}
+
 /** What a Queued row opens to, in order; a group with nothing in it is left out. */
 export function queuedGroups(
   fork: string,
   members: readonly UpstreamMember[],
   behind: UpstreamCount | undefined,
   certain: readonly Verdict[],
+  fleet: readonly UpstreamFork[],
 ): UpstreamGroup[] {
   const { action, arrives, dropped, merges, unread } = partsOf(members);
   const item = ({ id, link, title, at }: UpstreamMember): UpstreamItem => ({ id, link, title, at });
@@ -62,28 +87,16 @@ export function queuedGroups(
     n
       ? [{ id: `${fork}:${id}`, label, ...(tone ? { tone } : {}), count: count(n, !!behind?.atLeast), items }]
       : [];
-  const ruled = [
-    ...new Map(
-      certain.flatMap(({ bucket, entry, elsewhere }) =>
-        bucket === "Halt" && entry && members.length
-          ? (elsewhere ?? []).map((other) => [`${other}:${entry}`, { other, entry }] as const)
-          : [],
-      ),
-    ).values(),
-  ].map(({ other, entry }) => ({
-    id: `rule:${fork}:${other}:${entry}`,
-    lead: other,
-    title: `no filter rule for ${entry}`,
-  }));
   return [
-    ...(ruled.length
-      ? [{ id: `${fork}:rule`, label: "Same rule missing", count: count(ruled.length), items: ruled }]
-      : []),
+    ...(members.length ? sameRule(fork, certain, fleet) : []),
     ...group(
       "action",
       "Needs action",
       action.length,
-      action.map((member) => ({ ...item(member), lead: LEADS[member.effect] ?? "" })),
+      ORDER.flatMap((effect) => action.filter((member) => member.effect === effect)).map((member) => ({
+        ...item(member),
+        lead: LEADS[member.effect] ?? "",
+      })),
       "warn",
     ),
     ...group("arrives", "Arrives", arrives.length, arrives.map(item)),

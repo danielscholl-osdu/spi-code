@@ -103,10 +103,29 @@ const COMMITS = [
   },
 ];
 
+interface Commit {
+  title: string;
+  at: string;
+  merge?: boolean;
+  paths: string[];
+  hunks?: Record<string, string[]>;
+}
+const RULE = {
+  title: "Add contract tests",
+  at: "2026-11-16T22:06:00Z",
+  merge: false,
+  paths: ["contract-tests/hooks.py"],
+};
+const action = (title: string, hour: string, paths: string[], line?: string): Commit => ({
+  title,
+  at: `2026-11-16T${hour}:06:00Z`,
+  merge: false,
+  paths,
+  ...(line ? { hunks: { "pom.xml": [line] } } : {}),
+});
+
 /** storage behind by these commits, each with its own diff. */
-function behind(
-  commits: { title: string; at: string; merge?: boolean; paths: string[] }[] = COMMITS,
-): Sweep {
+function behind(commits: Commit[] = COMMITS): Sweep {
   const sweep = clean();
   const { upstream, id } = forkOf("storage");
   const queue = sweep.facts.upstream.data?.[id];
@@ -120,7 +139,7 @@ function behind(
     observedAt: "2026-11-17T01:00:00.000Z",
     completeness: { kind: "complete" },
   });
-  queue.commits = commits.map(({ paths: _, ...commit }, n) => ({
+  queue.commits = commits.map(({ paths: _, hunks: __, ...commit }, n) => ({
     ...commit,
     sha: String(n).repeat(40),
     url: `https://gitlab.example/storage/-/commit/${n}`,
@@ -128,7 +147,7 @@ function behind(
   radar.queued = queue.commits.map((commit, n) => ({
     ...commit,
     paths: commits[n]?.paths ?? [],
-    hunks: {},
+    hunks: commits[n]?.hunks ?? {},
   }));
   const compare = read(`repository/compare?from=${queue.synced}&to=${queue.head.sha}`);
   const diffs = queue.commits.map(({ sha }) => read(`repository/commits/${sha}/diff`));
@@ -591,14 +610,8 @@ describe("a fork Today says nothing of", () => {
     );
   });
 
-  it("needs a rule when a commit brings a path no rule covers, and names the forks that lack it too", () => {
-    const rule = {
-      title: "Add contract tests",
-      at: "2026-11-16T22:06:00Z",
-      merge: false,
-      paths: ["contract-tests/hooks.py"],
-    };
-    const stage = queued(behind([...COMMITS, rule]));
+  it("needs a rule when a commit brings a path no rule covers", () => {
+    const stage = queued(behind([...COMMITS, RULE]));
     const row = rowOf(stage, "storage");
     expect([pairs(row), row.detail, row.split]).toEqual([
       "1 to rule",
@@ -610,16 +623,125 @@ describe("a fork Today says nothing of", () => {
       tone: "warn",
       chips: "0 blocked, 1 to do",
     });
-    const [same, action] = row.groups ?? [];
-    expect([same?.label, action?.label, action?.tone]).toEqual([
+    expect(row.groups?.map(({ label, tone }) => [label, tone])).toEqual([
+      ["Same rule missing", undefined],
+      ["Needs action", "warn"],
+      ["Arrives", undefined],
+      ["Dropped", undefined],
+      ["Merge commits", undefined],
+    ]);
+  });
+
+  const others = Object.keys(at1116().facts.radar.data?.filters ?? {}).filter(
+    (id) => id !== "storage",
+  );
+  const ruled = ({ facts }: Sweep, ids: readonly string[]) => {
+    for (const id of ids) {
+      const filter = facts.radar.data?.filters[id];
+      if (!filter) throw new Error(`No filter of ${id}`);
+      filter.text = filter.text.replace(/^top_level:\n/m, "$&  contract-tests: keep\n");
+    }
+  };
+  const unfiltered = (sweep: Sweep, ids: readonly string[], change: Partial<ReadRecord>) => {
+    for (const id of ids) reading(sweep, "radar", FILTER, forkOf(id).repo, change);
+  };
+  const line = "no filter rule for contract-tests";
+
+  it.each<[string, string, Commit[], (sweep: Sweep) => void, string, string[]]>([
+    [
+      "one line for every other fork",
       "Same rule missing",
+      [RULE],
+      () => {},
+      "12",
+      [`12 forks | ${line} | ${others.join(", ")}`],
+    ],
+    [
+      "a line each for three forks",
+      "Same rule missing",
+      [RULE],
+      (sweep) => ruled(sweep, others.slice(3)),
+      "3",
+      others.slice(0, 3).map((id) => `${id} | ${line}`),
+    ],
+    [
+      "one line for four forks",
+      "Same rule missing",
+      [RULE],
+      (sweep) => ruled(sweep, others.slice(4)),
+      "4",
+      [`4 forks | ${line} | ${others.slice(0, 4).join(", ")}`],
+    ],
+    [
+      "a line for each rule",
+      "Same rule missing",
+      [RULE, { ...RULE, paths: ["load-tests/a.py"] }],
+      (sweep) => ruled(sweep, others.slice(1)),
+      "13",
+      [`${others[0]} | ${line}`, `12 forks | no filter rule for load-tests | ${others.join(", ")}`],
+    ],
+    [
+      "no fork whose filter failed",
+      "Same rule missing",
+      [RULE],
+      (sweep) => unfiltered(sweep, others.slice(0, 1), FAILED),
+      "11+",
+      [`11+ forks | ${line} | ${others.slice(1).join(", ")}`],
+    ],
+    [
+      "no fork whose filter was kept from an earlier sweep",
+      "Same rule missing",
+      [RULE],
+      (sweep) => unfiltered(sweep, others.slice(0, 1), RETAINED),
+      "11+",
+      [`11+ forks | ${line} | ${others.slice(1).join(", ")}`],
+    ],
+    [
+      "only the forks whose filter was read whole",
+      "Same rule missing",
+      [RULE],
+      (sweep) => unfiltered(sweep, others.slice(3), cut("page limit")),
+      "3+",
+      others.slice(0, 3).map((id) => `${id} | ${line}`),
+    ],
+    [
+      "no group when no other filter was read",
+      "Same rule missing",
+      [RULE],
+      (sweep) => unfiltered(sweep, others, FAILED),
+      "",
+      [],
+    ],
+    [
+      "to rule, to upgrade, then to adapt, newest first within each",
       "Needs action",
-      "warn",
-    ]);
-    expect(action?.items.map(({ lead, title }) => `${lead} ${title}`)).toEqual([
-      "To rule Add contract tests",
-    ]);
-    expect(same?.items.map(({ lead }) => lead)).not.toContain("storage");
+      [
+        action("Adapt", "23", ["storage-core/src/provider/interfaces/A.java"]),
+        action("Older upgrade", "20", ["pom.xml"], "+<java.version>25</java.version>"),
+        action("Newer upgrade", "22", ["pom.xml"], "+<java.version>25</java.version>"),
+        action("Older rule", "19", ["contract-tests/a.py"]),
+        action("Newer rule", "21", ["contract-tests/b.py"]),
+      ],
+      () => {},
+      "5",
+      [
+        "To rule | Newer rule",
+        "To rule | Older rule",
+        "To upgrade | Newer upgrade",
+        "To upgrade | Older upgrade",
+        "To adapt | Adapt",
+      ],
+    ],
+  ])("opens to %s", (_, label, commits, change, total, lines) => {
+    const sweep = behind(commits);
+    change(sweep);
+    const group = rowOf(queued(sweep), "storage").groups?.find((one) => one.label === label);
+    expect(group?.count ? text(group.count) : "").toBe(total);
+    expect(
+      (group?.items ?? []).map(({ lead, title, detail }) =>
+        [lead, title, ...(detail ? [detail] : [])].join(" | "),
+      ),
+    ).toEqual(lines);
   });
 
   it("runs while its sync does, and not when its runs were kept from an earlier sweep", () => {

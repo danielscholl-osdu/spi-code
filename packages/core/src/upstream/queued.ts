@@ -101,7 +101,7 @@ function statusOf(held: readonly Held[]): UpstreamPair[] {
 
 /** What every row of a fork shares: the commits, their split on hover, its marks and what opens. */
 function base({ id, up, members, behind, gaps }: Queue, input: UpstreamInput) {
-  const groups = queuedGroups(id, members, behind, input.model.radar?.services[id]?.certain ?? []);
+  const groups = queuedGroups(id, members, behind, input.model.radar?.services[id]?.certain ?? [], input.forks);
   const split = behind && behind.n > 0 ? queuedSplit(members, behind, input.now) : undefined;
   return {
     id: rowId(id),
