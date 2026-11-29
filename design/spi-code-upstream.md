@@ -1,6 +1,6 @@
 # Upstream
 
-The mock is [spi-code-upstream.html](spi-code-upstream.html). Open it directly from the file; its controls switch state, palette, theme and width, and a hash such as `#busy-queued-change-r0-dark-520` selects a state, stage, tab, opened row, theme and width. Sample data is illustrative.
+The mock is [spi-code-upstream.html](spi-code-upstream.html). Open it directly from the file; its controls switch state, palette, theme and width, and a hash such as `#busy-queued-change-dark-520-r0` selects a state, stage, tab, opened row, theme and width. Sample data is illustrative.
 
 This page owns the Upstream place: its header, its three stages, its two tabs, its rows, what opens under them and what it says when something was not read. Where the mock and this page differ, this page wins. What it does not restate about the parts it takes from Today is in [Today](spi-code-today.md).
 
@@ -87,7 +87,7 @@ Hovering the commits gives the split: “3 need action · 4 arrive · 6 merges �
 
 The sections are Blocked, To do and Activity.
 
-Blocked and To do are Today's Integration and cascade members, with Today's Status. They are how the place shows what is stuck before main. Such a row names a commit count only when core ties its PR to the fork's latest sync; otherwise What is the cause alone. A fork with a Blocked or To do row has no Activity row.
+Blocked and To do are Today's Integration and cascade members, with Today's Status. They are how the place shows what is stuck before main. Such a row names a commit count only when core ties its PR to the fork's latest sync; otherwise What is the cause alone, or “Integration PR” on a To do row with no cause. A fork with a Blocked or To do row has no Activity row.
 
 An Activity row is a fork's latest sync PR merged in the last 14 days: “14 commits”, “1 synced”, “4d ago”. The place says synced and never “on main”, because core cannot prove main for one sync. The fork's page and Today's Main cell show main.
 
