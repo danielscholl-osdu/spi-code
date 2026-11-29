@@ -276,6 +276,23 @@ it("a scheduled row whose figure core did not send is not zero", async () => {
   expect(cells.map(([, , status]) => status)).toEqual(["?behind", "?to dispatch"]);
 });
 
+it.each([
+  ["every fork read", true, "0to dispatch"],
+  ["a fork not read", false, "?to dispatch"],
+])("the scheduled Template sync keeps its row with no rollout: %s", async (_case, read, says) => {
+  const body = recorded();
+  const { fleet } = todayOf(body);
+  const door = fleet.doors.find(({ id }) => id === "template");
+  if (!door?.coverage) throw new Error("6 Nov has its Template coverage");
+  Object.assign(door, { count: 0, forks: [], coverage: { ...door.coverage, merged: 12, read } });
+  if (read) door.owed = { dispatch: 0, review: 0 };
+  else delete door.owed;
+  body.briefing.lines = [];
+  const { cells, tips } = await drawn(automationRows(body, new Set()).rows);
+  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(says);
+  expect(tips.some((tip) => tip?.includes("Template coverage not read"))).toBe(!read);
+});
+
 const held = (fork: string, change: Partial<CanWaitCause["forks"][number]> = {}) =>
   ({ fork, group: "fork", count: 1, objects: [], ...change }) as CanWaitCause["forks"][number];
 const cause = (change: Partial<CanWaitCause>): CanWaitCause => ({

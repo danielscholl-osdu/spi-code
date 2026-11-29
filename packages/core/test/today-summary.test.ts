@@ -604,6 +604,45 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     );
   });
 
+  test.each([
+    ["scheduled, no rollout", true, true],
+    ["scheduled, template main not read", false, true],
+    ["no schedule read", true, false],
+  ])(
+    "Automation's Template sync needs its schedule, not a rollout: %s",
+    (_case, head, scheduled) => {
+      const steady = sweep1116Facts();
+      const { files } = steady.template.data ?? {};
+      const repos = steady.github.data?.repos;
+      const template = repos?.[TEMPLATE_REPO];
+      if (!files || !repos || !template) throw new Error("the recorded template read");
+      for (const sha of Object.keys(files)) files[sha] = ["docs/index.md"];
+      if (!head) delete template.head;
+      if (!scheduled) for (const repo of Object.values(repos)) delete repo.syncCrons;
+      const current = sweep1116Model(steady);
+      expect(current.rollout).toBeUndefined();
+      const row = todaySummary({
+        model: current,
+        facts: steady,
+        items: [],
+        lines: [],
+        flights: [],
+        since: undefined,
+        now,
+        context,
+      }).moving.find(({ id }) => id === "template");
+      if (!scheduled) expect(row).toBeUndefined();
+      else
+        expect(row).toMatchObject({
+          noun: "Template sync",
+          place: "engineering",
+          at: "2026-11-17T08:00:00.000Z",
+          count: 0,
+          names: [],
+        });
+    },
+  );
+
   test("moving carries one noun, station and detail per in-flight row and names every running fleet station", () => {
     const integration = {
       stations: [{ id: "integration", inProgress: ["partition"] }],
