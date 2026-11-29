@@ -5,14 +5,14 @@ import type { TodayLine } from "../brief/lines.js";
 import { IDLE_MS, MR_LIST } from "../brief/service-upstream.js";
 import { FILTER_PATH } from "../collect/filters.js";
 import type { CoreContext } from "../context.js";
-import type { DiffFact, Facts, MrFact, UpstreamFact } from "../facts.js";
+import type { DiffFact, Facts, MrFact } from "../facts.js";
 import { parseFilter, type UpstreamFilter } from "../model/filter.js";
 import type { Model } from "../model/index.js";
 import { diffVerdicts } from "../model/radar.js";
 import { newerVersion } from "../model/repos.js";
 import type { SweepReads } from "../sweep/index.js";
 import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "./contract.js";
-import { type SourceRead, sourceRead } from "./source-read.js";
+import { diffRead, queueRead, type SourceRead, sourceRead } from "./source-read.js";
 
 export type Readiness = "draft" | "quiet" | "not read" | "in conflict" | "near merge" | "in review";
 /** What the next sync does with a change; "not read" when its diff or the fork's filter was not. */
@@ -154,17 +154,6 @@ function once<T>(items: readonly T[], key: (item: T) => string | number): T[] {
   return items.filter((item) => !seen.has(key(item)) && seen.add(key(item)));
 }
 
-const BRANCH = "repository/branches/master";
-
-/** The queue rests on the branch, and on the compare when the branch moved past what was synced or evaluated. */
-function queueRead(records: SweepReads["upstream"], upstream: string, fact: UpstreamFact | undefined): SourceRead {
-  const head = fact?.head?.sha ?? "";
-  const at = [fact?.synced, fact?.evaluated].some((sha) => sha && (head.startsWith(sha) || sha.startsWith(head)));
-  const compare = `repository/compare?from=${fact?.synced}&to=${head}`;
-  const read = sourceRead(records, upstream, at ? [BRANCH] : [BRANCH, compare], head !== "");
-  return read === "read" && fact?.lag === undefined ? "not read" : read;
-}
-
 /** Every open merge request and queued commit once, in one stage, with what was read for each fork. */
 export function classifyUpstream(source: UpstreamSource): UpstreamInput {
   const { facts, reads, context } = source;
@@ -180,8 +169,7 @@ export function classifyUpstream(source: UpstreamSource): UpstreamInput {
     };
     const filter = read.filter === "read" && file ? parseFilter(file.text) : undefined;
     const judged = (title: string, object: string, fact: Pick<DiffFact, "paths" | "hunks" | "cut"> | undefined) => {
-      const own = sourceRead(reads.radar, upstream, [object], !!fact?.paths);
-      const diff: SourceRead = own === "read" && fact?.cut ? "partial" : own;
+      const diff = diffRead(reads.radar, upstream, object, fact);
       return { diff, ...effectOf(title, diff === "read" ? fact : undefined, filter) };
     };
     const mrs = [...(radar?.mrs ?? [])].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));

@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ReadRecord } from "../src/evidence/index";
-import type { Facts, MrFact } from "../src/facts";
+import type { Facts, MrFact, UpstreamFact } from "../src/facts";
 import { parseFilter } from "../src/model/filter";
 import type { SweepReads } from "../src/sweep/index";
 import { openingStage, type UpstreamSectionResult, upstreamStage } from "../src/upstream/cells";
@@ -22,7 +22,7 @@ import type {
   UpstreamRow,
 } from "../src/upstream/contract";
 import { upstreamPlace } from "../src/upstream/index";
-import { sourceRead } from "../src/upstream/source-read";
+import { diffRead, queueRead, sourceRead } from "../src/upstream/source-read";
 import { upstream1116Overlay } from "./fixtures/upstream-1116-overlay";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116";
 
@@ -46,14 +46,13 @@ const STORAGE = "osdu/platform/system/storage";
 const SEARCH = "osdu/platform/system/search-service";
 
 const INDEXER_QUEUE = "osdu/platform/system/indexer-queue";
+const SCHEMA = "osdu/platform/system/schema-service";
 const UNIT = "osdu/platform/system/reference/unit-service";
 const FILE = "osdu/platform/system/file";
 const FILTER = ".github/upstream-filter.yml";
 const SEARCH_COMPARE =
   "repository/compare?from=0b0fde4f4a1cbbe54c963837afc43200591cbf44&to=491fc060aa3758c1e6a6ef99aeb7d8e23e89baf1";
 const BRANCH = "repository/branches/master";
-const QUEUED = "a6d57bff9a6db7d4d6e81354c73619e47b403875";
-const QUEUED_DIFF = `repository/commits/${QUEUED}/diff`;
 const repoOf = (fork: string) =>
   sweep1116Context.fleet.forks.find(({ id }) => id === fork)?.repo ?? "";
 
@@ -130,9 +129,7 @@ describe("upstream members over the 16 Nov sweep", () => {
     });
     expect(members).toHaveLength(146);
     expect(new Set(members.map(({ id }) => id)).size).toBe(146);
-  });
 
-  it("keeps one of a change two list pages repeat: the newest merge request, the one commit", () => {
     const facts = sweep1116Facts();
     const mrs = facts.radar.data?.services.file?.mrs ?? [];
     const first = mrs[0] as MrFact;
@@ -140,10 +137,9 @@ describe("upstream members over the 16 Nov sweep", () => {
     mrs.push({ ...first, title: "Older", updatedAt: "2026-01-01T00:00:00Z" });
     const commits = facts.upstream.data?.search?.commits ?? [];
     commits.push({ ...(commits[0] as (typeof commits)[number]) });
-    const { members } = classifyUpstream(source(facts));
-    expect(members).toHaveLength(146);
-    expect(new Set(members.map(({ id }) => id)).size).toBe(146);
-    expect(members.flatMap((m) => (m.id === `mr:${FILE}!${first.iid}` ? [m.title] : []))).toEqual([
+    const repeated = classifyUpstream(source(facts)).members;
+    expect(repeated).toHaveLength(146);
+    expect(repeated.flatMap((m) => (m.id === `mr:${FILE}!${first.iid}` ? [m.title] : []))).toEqual([
       "Newer",
     ]);
   });
@@ -349,46 +345,68 @@ const record = (change: Partial<ReadRecord> = {}): ReadRecord => ({
   ...change,
 });
 
-const COMPARE = record({ object: "compare" });
+const of = (records: readonly ReadRecord[] | undefined, held = true, objects = ["list"]) =>
+  sourceRead(records, "osdu/a", objects, held);
+const branch = (change?: Partial<ReadRecord>) => record({ object: BRANCH, ...change });
+const compare = (change?: Partial<ReadRecord>) =>
+  record({ object: "repository/compare?from=aaaa&to=bbbb", ...change });
+const queue = (records: readonly ReadRecord[], change: Partial<UpstreamFact> = {}) =>
+  queueRead(records, "osdu/a", {
+    service: "a",
+    head: { sha: "bbbb", at: "", url: "" },
+    synced: "aaaa",
+    lag: 1,
+    commits: [],
+    ...change,
+  });
+const diff = (change: Partial<ReadRecord> | undefined, fact: Parameters<typeof diffRead>[3]) =>
+  diffRead(change && [record(change)], "osdu/a", "list", fact);
+const PATHS = { paths: ["pom.xml"] };
 
 it.each([
-  ["a good record", [record()], true, "read"],
+  ["a good record", of([record()]), "read"],
+  ["an old record", of([record({ observedAt: "2026-01-01T00:00:00Z" })]), "read"],
+  ["a cut record", of([record(CUT)]), "partial"],
+  ["a failed record", of([record(FAILED)]), "not read"],
+  ["a cut record that failed", of([record({ ...CUT, ...FAILED })]), "not read"],
+  ["a retained record", of([record(RETAINED)]), "not read"],
+  ["a cut record that was retained", of([record({ ...CUT, ...RETAINED })]), "not read"],
+  ["an inferred record", of([record(INFERRED)]), "not read"],
+  ["no records", of(undefined), "not read"],
+  ["another object's record", of([record({ object: "filter" })]), "not read"],
+  ["another source's record", of([record({ source: "osdu/b" })]), "not read"],
+  ["another object's failure", of([record(), record({ object: "filter", ...FAILED })]), "read"],
+  ["another source's cut", of([record(), record({ source: "osdu/b", ...CUT })]), "read"],
+  ["a good record beside a failed one", of([record(), record(FAILED)]), "not read"],
+  ["a good record beside a cut one", of([record(CUT), record()]), "partial"],
+  ["a good record of nothing held", of([record()], false), "not read"],
+  ["a queue", queue([branch(), compare()]), "read"],
+  ["a queue, compare cut", queue([branch(), compare(CUT)]), "partial"],
   [
-    "a record kept from an earlier sweep",
-    [record({ observedAt: "2026-01-01T00:00:00Z" })],
-    true,
-    "read",
+    "a queue, compare cut and no lag",
+    queue([branch(), compare(CUT)], { lag: undefined }),
+    "partial",
   ],
-  ["a cut record", [record(CUT)], true, "partial"],
-  ["a failed record", [record(FAILED)], true, "not read"],
-  ["a cut record that failed", [record({ ...CUT, ...FAILED })], true, "not read"],
-  ["a retained record", [record(RETAINED)], true, "not read"],
-  ["a cut record that was retained", [record({ ...CUT, ...RETAINED })], true, "not read"],
-  ["an inferred record", [record(INFERRED)], true, "not read"],
-  ["no records", undefined, true, "not read"],
-  ["another object's record", [record({ object: "filter" })], true, "not read"],
-  ["another source's record", [record({ source: "osdu/b" })], true, "not read"],
-  ["another object's failure", [record(), record({ object: "filter", ...FAILED })], true, "read"],
-  ["another source's cut", [record(), record({ source: "osdu/b", ...CUT })], true, "read"],
-  ["a good record beside a failed one", [record(), record(FAILED)], true, "not read"],
-  ["a good record beside a cut one", [record(CUT), record()], true, "partial"],
-  ["a good record of nothing held", [record()], false, "not read"],
-  ["two objects' records", [record(), COMPARE], true, "read", ["list", "compare"]],
-  ["one of two objects' records", [record()], true, "not read", ["list", "compare"]],
-  ["two objects' records, one cut", [record(CUT), COMPARE], true, "partial", ["list", "compare"]],
-  [
-    "two objects' records, one retained",
-    [record(RETAINED), COMPARE],
-    true,
-    "not read",
-    ["list", "compare"],
-  ],
-] as const)(
-  "reads a source from %s",
-  (_, records, held, read, objects: readonly string[] = ["list"]) => {
-    expect(sourceRead(records, "osdu/a", objects, held)).toBe(read);
-  },
-);
+  ["a queue, compare cut, branch retained", queue([branch(RETAINED), compare(CUT)]), "not read"],
+  ["a queue, no compare", queue([branch()]), "not read"],
+  ["a queue, no branch", queue([compare()]), "not read"],
+  ["a queue, another compare", queue([branch(), compare()], { synced: "cccc" }), "not read"],
+  ["a queue, nothing synced", queue([branch()], { synced: undefined, lag: undefined }), "not read"],
+  ["a queue, no lag held", queue([branch(), compare()], { lag: undefined }), "not read"],
+  ["a queue, no branch held", queue([branch(), compare()], { head: undefined }), "not read"],
+  ["a branch at what was synced", queue([branch()], { synced: "bbbb0", lag: 0 }), "read"],
+  ["a branch at what was evaluated", queue([branch()], { evaluated: "bb", lag: 0 }), "read"],
+  ["a diff", diff({}, PATHS), "read"],
+  ["a diff, its record cut", diff(CUT, PATHS), "partial"],
+  ["a diff, its record failed", diff(FAILED, PATHS), "not read"],
+  ["a diff, its record retained", diff(RETAINED, PATHS), "not read"],
+  ["a diff, no record", diff(undefined, PATHS), "not read"],
+  ["a diff, its fact cut", diff({}, { ...PATHS, cut: true }), "partial"],
+  ["a diff, no paths", diff({}, {}), "not read"],
+  ["a diff of nothing held", diff({}, undefined), "not read"],
+] as const)("%s proves what its own records do", (_, proven, read) => {
+  expect(proven).toBe(read);
+});
 
 describe("what was not read", () => {
   const open = (place: ReturnType<typeof upstreamPlace>) => place.stages.open;
@@ -423,71 +441,22 @@ describe("what was not read", () => {
     expect(perFork(list.members, "queued").search).toBe(10);
     expect(perFork(list.members, "open").search).toBeUndefined();
 
-    const compare = classifyUpstream(
-      source(sweep1116Facts(), failing("upstream", SEARCH, SEARCH_COMPARE)),
-    );
-    expect(perFork(compare.members, "queued").search).toBeUndefined();
-    expect(perFork(compare.members, "open").search).toBe(12);
-  });
-
-  it.each([
-    ["a good queue", BRANCH, {}, "read", 10],
-    ["a cut compare", SEARCH_COMPARE, CUT, "partial", 10],
-    ["a retained compare", SEARCH_COMPARE, RETAINED, "not read", undefined],
-    ["no compare", SEARCH_COMPARE, undefined, "not read", undefined],
-    ["an inferred branch", BRANCH, INFERRED, "not read", undefined],
-    ["no branch", BRANCH, undefined, "not read", undefined],
-  ] as const)("reads search's queue from %s", (_, object, change, read, queued) => {
-    const { forks, members } = classifyUpstream(
-      source(sweep1116Facts(), reading("upstream", SEARCH, object, change)),
-    );
-    const of = (fork: string) => forks.find(({ id }) => id === fork)?.read;
-    expect(of("search")).toEqual({ list: "read", filter: "read", queue: read });
-    expect(perFork(members, "queued")).toEqual({
-      ...(queued ? { search: queued } : {}),
-      workflow: 18,
-      "crs-catalog": 9,
-      unit: 9,
-      "crs-conversion": 13,
-    });
-    expect(perFork(members, "open").search).toBe(12);
-  });
-
-  it.each([
-    ["a branch at what was synced", {}, "read"],
-    ["a branch at what was evaluated", { synced: "0000000", evaluated: "606c103b" }, "read"],
-    ["a branch with nothing synced", { synced: undefined, lag: undefined }, "not read"],
-    ["a branch past what was synced and no compare", { synced: "0000000" }, "not read"],
-    ["no branch held", { head: undefined }, "not read"],
-    ["no lag held", { lag: undefined }, "not read"],
-  ] as const)("reads an empty queue from %s", (_, change, read) => {
-    const facts = sweep1116Facts();
-    Object.assign(facts.upstream.data?.["indexer-queue"] ?? {}, change);
-    const { forks } = classifyUpstream(source(facts));
-    expect(forks.find(({ id }) => id === "indexer-queue")?.read.queue).toBe(read);
-  });
-
-  it.each([
-    ["a cut list", CUT, "partial", 16],
-    ["a cut list that failed", { ...CUT, ...FAILED }, "not read", undefined],
-    ["a retained list", RETAINED, "not read", undefined],
-    ["an inferred list", INFERRED, "not read", undefined],
-    ["no list record", undefined, "not read", undefined],
-  ] as const)("reads storage's merge requests from %s", (_, change, read, storage) => {
-    const { forks, members } = classifyUpstream(
-      source(sweep1116Facts(), reading("radar", STORAGE, LIST, change)),
-    );
-    expect(forks.flatMap((fork) => (fork.read.list === "read" ? [] : [fork.id]))).toEqual([
-      "storage",
+    const compare = (change: Partial<ReadRecord>) => {
+      const { forks, members } = classifyUpstream(
+        source(sweep1116Facts(), reading("upstream", SEARCH, SEARCH_COMPARE, change)),
+      );
+      return [
+        forks.find(({ id }) => id === "search")?.read,
+        perFork(members, "queued").search,
+        perFork(members, "open").search,
+      ];
+    };
+    expect(compare(FAILED)).toEqual([
+      { list: "read", filter: "read", queue: "not read" },
+      undefined,
+      12,
     ]);
-    expect(forks.find(({ id }) => id === "storage")?.read).toEqual({
-      list: read,
-      filter: "read",
-      queue: "read",
-    });
-    const { storage: own, ...others } = perFork(members, "open");
-    expect(own).toBe(storage);
-    expect(Object.values(others).reduce((n, count) => n + count, 0)).toBe(71);
+    expect(compare(CUT)).toEqual([{ list: "read", filter: "read", queue: "partial" }, 10, 12]);
   });
 
   it("leaves Open upstream as it is when GitHub was not read", () => {
@@ -505,136 +474,98 @@ describe("what was not read", () => {
     expect(where(open(place).fork.sections[0]?.rows[0] as UpstreamRow)).toBe("13 forks");
   });
 
-  it.each([
-    ["a filter that failed", FAILED],
-    ["a cut filter", CUT],
-    ["a retained filter", RETAINED],
-    ["no filter record", undefined],
-  ] as const)("reads no effect from %s, and keys by title", (_, change) => {
+  it("reads no effect without the fork's whole filter, and keys by title", () => {
     const { members } = classifyUpstream(
-      source(sweep1116Facts(), reading("radar", repoOf("search"), FILTER, change)),
+      source(sweep1116Facts(), reading("radar", repoOf("search"), FILTER, CUT)),
     );
-    const of = (fork: string) => members.filter((m) => m.fork === fork);
-    expect(of("search")).toHaveLength(22);
-    expect([...new Set(of("search").map((m) => `${m.read} ${m.effect} ${m.key.kind}`))]).toEqual([
-      "true not read title",
-    ]);
-    expect(of("unit").some((m) => m.effect === "to upgrade")).toBe(true);
-  });
-
-  it.each([
-    ["its own record", {}, {}, "read to upgrade library"],
-    [
-      "a record kept from an earlier sweep",
-      { observedAt: "2026-11-01T00:00:00Z" },
-      {},
-      "read to upgrade library",
-    ],
-    ["a cut record", CUT, {}, "partial not read title"],
-    ["a failed record", FAILED, {}, "not read not read title"],
-    ["a retained record", RETAINED, {}, "not read not read title"],
-    ["no record", undefined, {}, "not read not read title"],
-    ["a good record and a cut fact", {}, { cut: true }, "partial not read title"],
-    ["a good record and no paths", {}, { paths: undefined }, "not read not read title"],
-  ] as const)("reads a diff held with its paths from %s", (_, change, fact, drawnMember) => {
-    const of = (object: string, id: string) => {
-      const facts = upstream1116Overlay();
-      const { mrs } = facts.radar.data?.services.file ?? { mrs: [] };
-      Object.assign(mrs.find(({ iid }) => iid === 767) ?? {}, fact);
-      Object.assign(
-        facts.radar.data?.services.search?.queued.find(({ sha }) => sha === QUEUED) ?? {},
-        fact,
+    const of = (fork: string) =>
+      new Set(
+        members.flatMap((m) => (m.fork === fork ? [`${m.read} ${m.effect} ${m.key.kind}`] : [])),
       );
-      const at = object === QUEUED_DIFF ? SEARCH : FILE;
-      const { members } = classifyUpstream(source(facts, reading("radar", at, object, change)));
-      const member = members.find((m) => m.id === id);
-      return `${member?.diff} ${member?.effect} ${member?.key.kind}`;
-    };
-    expect(of("merge_requests/767/diffs", `mr:${FILE}!767`)).toBe(drawnMember);
-    expect(of(QUEUED_DIFF, `commit:search:${QUEUED}`)).toBe(drawnMember);
+    expect([...of("search")]).toEqual(["true not read title"]);
+    expect(of("unit").has("true to upgrade library")).toBe(true);
   });
 });
 
-it("draws Open upstream by fork from the constructed overlay", () => {
-  const place = upstreamPlace(source(upstream1116Overlay()));
-  expect(drawn(place)).toEqual([
-    ["near", [["storage", "1+ near merge, 1 to upgrade", "MR !1252", "storage's merge status"]]],
-    [
-      "review",
-      [
-        ["schema", "3 open", "MR !893", "schema's merge status"],
-        [
-          "indexer",
-          "1+ in conflict, 1+ to upgrade",
-          "MR !1036",
-          "indexer's merge status, indexer's merge request diffs",
-        ],
-        ["file", "1 in review, 1 to upgrade", "MR !767", undefined],
-        ["search", "2 open", "MR !910", "search's merge status"],
-        ["legal", "1 open", "MR !796", "legal's merge status"],
-        ["crs-conversion", "2 open", "MR !568", "crs-conversion's merge status"],
-      ],
-    ],
-    [
-      "backlog",
-      [
-        ["12 forks", "39 open", undefined, undefined],
-        ["9 forks", "32 open", undefined, undefined],
-      ],
-    ],
-  ]);
-  expect(place.stages.open.cell.more).toEqual({
-    count: { n: 1, atLeast: true },
-    word: "near merge",
-  });
-  expect(place.stages.open.cell.tone).toBeUndefined();
-});
-
-const OVERLAY_GAPS = ["legal", "schema", "storage", "indexer", "search", "crs-conversion"].map(
+const STATUS_GAPS = ["legal", "schema", "storage", "indexer", "search", "crs-conversion"].map(
   (fork) => `${fork}'s merge status`,
 );
 const EXACT = ["87 open", "1+ near merge", "12 forks"];
 const BACKLOG = [
-  ["12 forks", "39 open", undefined, undefined],
-  ["9 forks", "32 open", undefined, undefined],
+  ["backlog", "12 forks", "39 open", undefined, undefined],
+  ["backlog", "9 forks", "32 open", undefined, undefined],
 ];
-const statuses =
-  (fork: string, ...given: (string | undefined)[]) =>
-  (facts: Facts) => {
-    const rows = facts.radar.data?.services[fork]?.mrs.filter((m) =>
-      [893, 895, 889].includes(m.iid),
-    );
-    rows?.forEach((m, at) => {
-      if (given[at]) m.mergeStatus = given[at];
-    });
-  };
+
 const none = () => {};
+const schema =
+  (...given: (string | undefined)[]) =>
+  (facts: Facts) => {
+    const mrs = facts.radar.data?.services.schema?.mrs ?? [];
+    for (const [at, iid] of [893, 895, 889].entries()) {
+      const found = mrs.find((m) => m.iid === iid);
+      if (found && given[at]) found.mergeStatus = given[at];
+    }
+  };
+const everyStatus = (facts: Facts) => {
+  for (const { mrs } of Object.values(facts.radar.data?.services ?? {}))
+    for (const m of mrs) m.mergeStatus ??= "not_approved";
+};
 
 it.each([
+  [
+    "the constructed overlay",
+    recorded,
+    none,
+    EXACT,
+    STATUS_GAPS,
+    undefined,
+    [
+      ["near", "storage", "1+ near merge, 1 to upgrade", "MR !1252", "storage's merge status"],
+      ["review", "schema", "3 open", "MR !893", "schema's merge status"],
+      [
+        "review",
+        "indexer",
+        "1+ in conflict, 1+ to upgrade",
+        "MR !1036",
+        "indexer's merge status, indexer's merge request diffs",
+      ],
+      ["review", "file", "1 in review, 1 to upgrade", "MR !767", undefined],
+      ["review", "search", "2 open", "MR !910", "search's merge status"],
+      ["review", "legal", "1 open", "MR !796", "legal's merge status"],
+      ["review", "crs-conversion", "2 open", "MR !568", "crs-conversion's merge status"],
+      ...BACKLOG,
+    ],
+  ],
   [
     "storage's list cut",
     reading("radar", STORAGE, LIST, CUT),
     none,
     ["87+ open", "1+ near merge", "12 forks"],
-    ["storage's merge requests", ...OVERLAY_GAPS],
+    ["storage's merge requests", ...STATUS_GAPS],
     "storage",
-    [["near", "1+ near merge, 1+ to upgrade", "storage's merge requests, storage's merge status"]],
     [
-      ["12 forks", "39+ open", undefined, "storage's merge requests"],
-      ["9 forks", "32+ open", undefined, "storage's merge requests"],
+      [
+        "near",
+        "storage",
+        "1+ near merge, 1+ to upgrade",
+        "MR !1252",
+        "storage's merge requests, storage's merge status",
+      ],
+      ["backlog", "12 forks", "39+ open", undefined, "storage's merge requests"],
+      ["backlog", "9 forks", "32+ open", undefined, "storage's merge requests"],
     ],
   ],
   [
     "schema's list cut, every status unread",
-    reading("radar", "osdu/platform/system/schema-service", LIST, CUT),
+    reading("radar", SCHEMA, LIST, CUT),
     none,
     ["87+ open", "1+ near merge", "12 forks"],
-    ["schema's merge requests", ...OVERLAY_GAPS],
+    ["schema's merge requests", ...STATUS_GAPS],
     "schema",
-    [["review", "3+ open", "schema's merge requests, schema's merge status"]],
     [
-      ["12 forks", "39+ open", undefined, "schema's merge requests"],
-      ["9 forks", "32+ open", undefined, "schema's merge requests"],
+      ["review", "schema", "3+ open", "MR !893", "schema's merge requests, schema's merge status"],
+      ["backlog", "12 forks", "39+ open", undefined, "schema's merge requests"],
+      ["backlog", "9 forks", "32+ open", undefined, "schema's merge requests"],
     ],
   ],
   [
@@ -642,12 +573,12 @@ it.each([
     reading("radar", UNIT, LIST, CUT),
     none,
     ["87+ open", "1+ near merge", "12 forks"],
-    ["unit's merge requests", ...OVERLAY_GAPS],
+    ["unit's merge requests", ...STATUS_GAPS],
     "unit",
-    [["review", "0+ open", "unit's merge requests"]],
     [
-      ["12 forks", "39+ open", undefined, "unit's merge requests"],
-      ["9+ forks", "32+ open", undefined, "unit's merge requests"],
+      ["review", "unit", "0+ open", undefined, "unit's merge requests"],
+      ["backlog", "12 forks", "39+ open", undefined, "unit's merge requests"],
+      ["backlog", "9+ forks", "32+ open", undefined, "unit's merge requests"],
     ],
   ],
   [
@@ -655,103 +586,79 @@ it.each([
     reading("radar", INDEXER_QUEUE, LIST, CUT),
     none,
     ["87+ open", "1+ near merge", "12+ forks"],
-    ["indexer-queue's merge requests", ...OVERLAY_GAPS],
+    ["indexer-queue's merge requests", ...STATUS_GAPS],
     "indexer-queue",
-    [["review", "0+ open", "indexer-queue's merge requests"]],
     [
-      ["12+ forks", "39+ open", undefined, "indexer-queue's merge requests"],
-      ["9+ forks", "32+ open", undefined, "indexer-queue's merge requests"],
+      ["review", "indexer-queue", "0+ open", undefined, "indexer-queue's merge requests"],
+      ["backlog", "12+ forks", "39+ open", undefined, "indexer-queue's merge requests"],
+      ["backlog", "9+ forks", "32+ open", undefined, "indexer-queue's merge requests"],
     ],
   ],
   [
-    "file's filter failed",
-    reading("radar", repoOf("file"), FILTER, FAILED),
+    "file's diff failed",
+    reading("radar", FILE, "merge_requests/767/diffs", FAILED),
     none,
     EXACT,
-    [...OVERLAY_GAPS, "file's filter"],
+    STATUS_GAPS,
     "file",
-    [["review", "1 in review", "file's filter"]],
-    BACKLOG,
+    [["review", "file", "1 in review", "MR !767", "file's merge request diffs"], ...BACKLOG],
   ],
   [
     "file's filter failed, every status read",
     reading("radar", repoOf("file"), FILTER, FAILED),
-    (facts: Facts) => {
-      for (const { mrs } of Object.values(facts.radar.data?.services ?? {}))
-        for (const m of mrs) m.mergeStatus ??= "not_approved";
-    },
+    everyStatus,
     ["87 open", "1 near merge", "12 forks"],
     ["file's filter"],
     "file",
-    [["review", "1 in review", "file's filter"]],
-    BACKLOG,
-  ],
-  [
-    "file's filter and one of its diffs failed",
-    {
-      ...recorded,
-      radar: [
-        ...(reading("radar", repoOf("file"), FILTER, FAILED).radar ?? []),
-        record({ source: FILE, object: "merge_requests/767/diffs", ...FAILED }),
-      ],
-    },
-    none,
-    EXACT,
-    [...OVERLAY_GAPS, "file's filter"],
-    "file",
-    [["review", "1 in review", "file's filter, file's merge request diffs"]],
-    BACKLOG,
+    [["review", "file", "1 in review", "MR !767", "file's filter"], ...BACKLOG],
   ],
   [
     "a filter whose fork draws no second pair",
     reading("radar", repoOf("unit"), FILTER, FAILED),
     none,
     EXACT,
-    OVERLAY_GAPS,
+    STATUS_GAPS,
     "unit",
-    [],
     BACKLOG,
   ],
   [
     "read and unread statuses with no effect",
     recorded,
-    statuses("schema", "not_approved", undefined, "conflict"),
+    schema("not_approved", undefined, "conflict"),
     EXACT,
-    OVERLAY_GAPS,
+    STATUS_GAPS,
     "schema",
-    [["review", "1+ in review", "schema's merge status"]],
-    BACKLOG,
+    [["review", "schema", "1+ in review", "MR !893", "schema's merge status"], ...BACKLOG],
   ],
   [
     "every status read and no effect",
     recorded,
-    statuses("schema", "not_approved", "not_approved", "conflict"),
+    schema("not_approved", "not_approved", "conflict"),
     EXACT,
-    OVERLAY_GAPS.filter((gap) => !gap.startsWith("schema")),
+    STATUS_GAPS.filter((gap) => gap !== "schema's merge status"),
     "schema",
-    [["review", "2 in review, 1 in conflict", undefined]],
-    BACKLOG,
+    [["review", "schema", "2 in review, 1 in conflict", "MR !893", undefined], ...BACKLOG],
   ],
-] as const)("draws Open upstream over %s", (_, reads, change, cell, gaps, fork, rows, backlog) => {
+] as const)("draws Open upstream by fork from %s", (_, reads, change, cell, gaps, fork, rows) => {
   const facts = upstream1116Overlay();
   change(facts);
   const place = upstreamPlace(source(facts, reads));
-  const { value, more, sub, gaps: marks } = place.stages.open.cell;
+  const { value, more, sub, gaps: marks, tone } = place.stages.open.cell;
   expect([
     `${text(value.count)} ${value.word}`,
     `${text(more?.count as UpstreamCount)} ${more?.word}`,
     ...sub.map((part) => ("word" in part ? `${text(part.count)} ${part.word}` : part.text)),
   ]).toEqual(cell);
+  expect(tone).toBeUndefined();
   expect(marks.map((gap) => gap.text)).toEqual(gaps);
-  const header = place.gaps.map((gap) => gap.text);
-  expect(header).toEqual(expect.arrayContaining([...gaps]));
-  const lines = drawn(place).flatMap(([id, of]) =>
-    (of as [string, string, unknown, string | undefined][]).map((row) => ({ id, row })),
-  );
-  expect(lines.flatMap(({ id, row }) => (row[0] === fork ? [[id, row[1], row[3]]] : []))).toEqual(
-    rows,
-  );
-  expect(lines.flatMap(({ id, row }) => (id === "backlog" ? [row] : []))).toEqual(backlog);
+  expect(place.gaps.map((gap) => gap.text)).toEqual(expect.arrayContaining([...gaps]));
+  expect(
+    drawn(place).flatMap(([id, of]) =>
+      (of as unknown[][]).flatMap((row) =>
+        !fork || id === "backlog" || row[0] === fork ? [[id, ...row]] : [],
+      ),
+    ),
+  ).toEqual(rows);
 });
 
 describe("a stage from its section", () => {
