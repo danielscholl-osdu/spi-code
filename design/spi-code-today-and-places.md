@@ -6,6 +6,8 @@ The place the council called Engineering system is named Template, as the window
 
 For Today, [spi-code-today.md](spi-code-today.md) now owns its header, flow, marks, counts, row schema and section names. Read the older names below as Blocked, **To do**, pending, **Automation**, **Backlog** and **Activity**, in that order. The historical place rulings and ⌀ rules on other pages still stand.
 
+For the Upstream place, [spi-code-upstream.md](spi-code-upstream.md) wins over the rulings below, its ports, popovers, ⌀ and pill colour included.
+
 The rulings read newest first: Z (draft 6 and later) overrides X (the operator's pass), which overrides the older rulings further down. Where an older ruling says "Detail", read it as the opened row on Today or the popover on a place (Z2, Z3).
 
 ## Draft 4: the operator's pass
@@ -206,4 +208,4 @@ Not read first, when core says so. Then the reads of the selection's fork (objec
 
 ## Out of this round
 
-Upstream, Security and Releases keep their pages; Today and Detail link to them. The shell is settled.
+Security and Releases keep their pages, and Upstream has [its own](spi-code-upstream.md); Today and Detail link to them. The shell is settled.

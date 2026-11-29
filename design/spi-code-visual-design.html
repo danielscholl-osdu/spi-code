@@ -891,7 +891,8 @@ exit 0 · 38 s</div>
         <tr><td><b>A rollout rung</b></td><td>A popover with the rung's stage, the Sync Template run it read and, for a to-dispatch rung, the dispatch member naming all its forks</td></tr>
         <tr><td><b>An environment run or hold</b></td><td>A popover with the run's result and times, the runs a hold held over, and whether anything on Today waits on it</td></tr>
         <tr><td><b>A repository line</b></td><td>A popover with the line and its source; a line off Today says "Not on Today. Counted under Can wait." only when core counts its URL under Can wait, and otherwise "Not on Today."</td></tr>
-        <tr><td><b>An Upstream hold or theme</b>, <b>a release month</b>, <b>a service station or row</b></td><td>A popover with the same body; a release month adds its document, a station that is a Line column opens that Line cell</td></tr>
+        <tr><td><b>An Upstream row</b></td><td>Opens in place (<a href="spi-code-upstream.md">Upstream</a>)</td></tr>
+        <tr><td><b>A release month</b>, <b>a service station or row</b></td><td>A popover with the same body; a release month adds its document, a station that is a Line column opens that Line cell</td></tr>
       </tbody>
     </table></div>
     <p><b>Actions.</b> A source opens as an outlined pill marked ↗; the primary source is the first pill and the ⌘↵ target. The accent-tinted, pill-sized button with ▸ is kept for SPI Code operations ("Queue the re-run of all 5 lanes"), which take no space until M4 Act gives the window a request to send; until then the step reads as a sentence. A move the operator makes by hand is a sentence naming the file or MR it touches. There are no Copilot actions: how a row or popover starts a thread is a separate design (Z7). The popover hangs under what was clicked, flips above when it would leave the window and stays inside it; Escape or a click outside closes it, except the footer sweep, which opens Evidence for it, and focus returns to the opener.</p>
@@ -1022,7 +1023,7 @@ exit 0 · 38 s</div>
   <section>
     <h2>Palettes in semantic roles</h2>
     <p>Two palettes, each in a light and a dark appearance: <b>Neutral</b>, zinc greys after T3 Code's, and <b>Warm</b>, Keelson's Shore. Neutral is the default; Settings › Appearance offers Warm beside it, and the theme follows the system unless Settings pins one. Palette and theme are independent, so the window has four looks, and every role below is defined in all four. Components name a role, after T3 Code's <code>themePalettes.ts</code>, cut to the roles this app uses plus success, agent, upstream and work, never a colour of their own.</p>
-    <p><code>upstream</code> marks what is coming from upstream GitLab: the On the horizon block, upstream chips with ⇣, an upstream wait's slot, the Upstream pin's clock when the next upstream sync is near, and on Security the Shipped upstream code bar, whose fix arrives by sync, and nothing else. A pin's line icon is never drawn in it, the Upstream pin's included; every pin icon is muted, and the clock is a mark beside it. Chips, thread rows, the Thread tab and the toggles draw from the roles below.</p>
+    <p><code>upstream</code> marks what is coming from upstream GitLab: the On the horizon block, upstream chips with ⇣, an upstream wait's slot, the Upstream pin's clock when the next upstream sync is near, and on Security the Shipped upstream code bar, whose fix arrives by sync, and nothing else. The <a href="spi-code-upstream.md">Upstream</a> place draws nothing in it. A pin's line icon is never drawn in it, the Upstream pin's included; every pin icon is muted, and the clock is a mark beside it. Chips, thread rows, the Thread tab and the toggles draw from the roles below.</p>
     <h3>Neutral, the default</h3>
     <div class="tblwrap"><table class="tbl compact">
       <thead><tr><th style="width:17%">Role</th><th style="width:37%">Used for</th><th style="width:15%">Light</th><th style="width:15%">Dark</th><th>Tint, light · dark</th></tr></thead>
@@ -1384,8 +1385,8 @@ exit 0 · 38 s</div>
           <tr><td><code>approvals</code></td><td>Run approvals</td><td>Waiting-for-approval items</td></tr>
           <tr><td><code>lifecycle</code></td><td>Stack lifecycle runs</td><td>The environment facts and lanes, the stack lane station</td></tr>
           <tr><td><code>details</code></td><td>Run details</td><td>Failure attribution on queue items</td></tr>
-          <tr><td><code>upstream</code></td><td>Upstream GitLab</td><td>Behind counts, carries, themes</td></tr>
-          <tr><td><code>radar</code></td><td>Upstream radar</td><td>Port and toolchain items, Horizon</td></tr>
+          <tr><td><code>upstream</code></td><td>Upstream GitLab</td><td>Behind counts, carries, the Upstream place's Queued and sync ranges</td></tr>
+          <tr><td><code>radar</code></td><td>Upstream radar</td><td>Port and toolchain items, the Upstream place's Open upstream and effects</td></tr>
           <tr><td><code>template</code></td><td>Template</td><td>The template fact, rollout items</td></tr>
           <tr><td><code>auth</code></td><td>Sign-in</td><td>Setup</td></tr>
           <tr><td><code>security</code></td><td>Security alerts</td><td>Vulnerabilities and code scanning on repositories</td></tr>
