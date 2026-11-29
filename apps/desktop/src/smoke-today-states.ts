@@ -776,7 +776,13 @@ async function assertTodayRowBounds(
         const [firstText, ...restText] = textRanges(pill);
         if (restText.some(({ top }) => top >= firstText.bottom - 1))
           faults.push(row.id + " Open pill is not one line");
-        if (pill.scrollWidth > pill.clientWidth && getComputedStyle(pill).textOverflow !== "ellipsis")
+        const pillStyle = getComputedStyle(pill);
+        const inside = pill.getBoundingClientRect().right -
+          parseFloat(pillStyle.paddingRight) - parseFloat(pillStyle.borderRightWidth);
+        const cut = Math.max(...textRanges(pill).map(({ right }) => right)) > inside + .1;
+        if (cut && ${JSON.stringify(centre)} === "full")
+          faults.push(row.id + " Open label does not read whole");
+        if (cut && pillStyle.textOverflow !== "ellipsis")
           faults.push(row.id + " Open label is cut without an ellipsis");
         if (!pill.title.startsWith(label + "\\n"))
           faults.push(row.id + " Open does not say its whole label on hover");
