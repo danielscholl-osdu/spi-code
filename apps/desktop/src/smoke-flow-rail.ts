@@ -141,7 +141,8 @@ export function flowContentFaults(probe: FlowCellProbes): string[] {
   return faults;
 }
 
-/** The farthest an arrowhead may stop from the box it points at. */
+/** The nearest and the farthest an arrowhead may stop from the box it points at. */
+const NEAR = 1;
 const SHORT = 12;
 
 /** One head between two boxes, stopping short of the second one's border. */
@@ -163,6 +164,10 @@ function headFaults(name: string, heads: RailBox[], from: RailBox, to: RailBox):
     if (head.right > to.left)
       faults.push(
         `the → from ${name} at ${round(head)} crosses the next box's border ${Math.round(to.left)}`,
+      );
+    else if (to.left - head.right < NEAR)
+      faults.push(
+        `the → from ${name} at ${round(head)} touches the next box's border ${Math.round(to.left)}`,
       );
     if (to.left - head.right > SHORT)
       faults.push(
@@ -198,6 +203,10 @@ export function mainArrowFaults(
           faults.push(
             `the ${name} lane's → at ${round(head)} crosses Main's border ${Math.round(main.left)}`,
           );
+        else if (main.left - head.right < NEAR)
+          faults.push(
+            `the ${name} lane's → at ${round(head)} touches Main's border ${Math.round(main.left)}`,
+          );
     }
   return faults;
 }
@@ -205,7 +214,7 @@ export function mainArrowFaults(
 /** What the restacked flow draws wrong; empty when it lands on Main by one rail. */
 export function railFaults(probe: RailProbe): string[] {
   const faults: string[] = [];
-  const { rail, turn, main, environment } = probe;
+  const { rail, turn, main } = probe;
   if (probe.sideways.flow > 0) faults.push(`the flow scrolls ${probe.sideways.flow}px sideways`);
   if (probe.sideways.centre > 0)
     faults.push(`the centre scrolls ${probe.sideways.centre}px sideways`);
@@ -284,15 +293,39 @@ export function painted(element: PaintedElement | null): boolean {
   return true;
 }
 
+interface StrokedElement {
+  ownerDocument: {
+    defaultView: {
+      getComputedStyle(element: StrokedElement): {
+        borderRightWidth: string;
+        borderRightStyle: string;
+        borderRightColor: string;
+      };
+    } | null;
+  };
+}
+
+/** Runs in the page: whether an arrowhead's stroke, the right border every head draws, can be seen. */
+export function stroked(element: StrokedElement | null): boolean {
+  const style = element?.ownerDocument.defaultView?.getComputedStyle(element);
+  if (style?.borderRightStyle !== "solid") return false;
+  if (!(Number.parseFloat(style.borderRightWidth) > 0)) return false;
+  if (style.borderRightColor === "transparent") return false;
+  const alpha = /(?:\/|^rgba\(.*,)\s*([\d.]+%?)\s*\)$/.exec(style.borderRightColor)?.[1];
+  return alpha === undefined || Number.parseFloat(alpha) > 0;
+}
+
 /** Runs in the page: measures the flow for railFaults. */
 export const railProbeScript = `(() => {
   const box = (element) => { const { left, top, right, bottom } = element.getBoundingClientRect(); return { left, top, right, bottom }; };
   const shown = ${painted.toString()};
+  const stroke = ${stroked.toString()};
+  const drawn = (head) => shown(head) && stroke(head);
   const flow = document.querySelector(".today .fleet-flow");
-  const heads = (root) => [...root.querySelectorAll(".fleet-track > .fleet-arrow")].filter(shown).map(box);
+  const heads = (root) => [...root.querySelectorAll(".fleet-track > .fleet-arrow")].filter(drawn).map(box);
   const drops = [...flow.querySelectorAll(".fleet-down")].flatMap(stem => {
     const head = stem.querySelector(":scope > .fleet-arrow");
-    if (!shown(stem) || !shown(head)) return [];
+    if (!shown(stem) || !drawn(head)) return [];
     const [line, tip] = [box(stem), box(head)];
     return [{ left: Math.min(line.left, tip.left), top: line.top, right: Math.max(line.right, tip.right), bottom: Math.max(line.bottom, tip.bottom) }];
   });

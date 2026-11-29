@@ -12,6 +12,7 @@ import {
   type RailBox,
   type RailProbe,
   railFaults,
+  stroked,
 } from "./smoke-flow-rail.js";
 
 const box = (left: number, top: number, right: number, bottom: number): RailBox => ({
@@ -264,6 +265,59 @@ it("checks the Main arrow independently of a folded rail", () => {
     "the doors lane's → at 481,197-492,209 crosses Main's border 490",
   ]);
 });
+
+it.each([
+  [
+    "crosses",
+    663.2,
+    "the → from Main to Environment at 653,183-664,194 crosses the next box's border 663",
+  ],
+  [
+    "touches",
+    663.5,
+    "the → from Main to Environment at 653,183-664,194 touches the next box's border 664",
+  ],
+  [
+    "half a pixel short of",
+    664,
+    "the → from Main to Environment at 653,183-664,194 touches the next box's border 664",
+  ],
+  ["a pixel short of", 664.5, undefined],
+])("a head that %s the next border", (_case, left, fault) => {
+  const faults = mainArrowFaults({
+    ...restacked,
+    main: box(500, 150, 645, 228),
+    environment: box(left, 150, 860, 228),
+    right: [box(652.5, 183, 663.5, 194)],
+  });
+  expect(faults.filter((text) => text.includes("from Main"))).toEqual(fault ? [fault] : []);
+});
+
+it.each<[string, Partial<Record<"width" | "style" | "color", string>>, boolean]>([
+  ["a solid stroke", {}, true],
+  ["a thin stroke", { width: "1px" }, true],
+  ["no border", { width: "0px" }, false],
+  ["a border of no style", { style: "none" }, false],
+  ["a transparent border", { color: "rgba(0, 0, 0, 0)" }, false],
+  ["a transparent modern colour", { color: "color(srgb 0.1 0.2 0.3 / 0)" }, false],
+  ["a faint border", { color: "rgba(94, 92, 77, 0.6)" }, true],
+])(
+  "judges whether %s is seen",
+  (_case, { width = "1.5px", style = "solid", color = "rgb(94, 92, 77)" }, seen) => {
+    const head: NonNullable<Parameters<typeof stroked>[0]> = {
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => ({
+            borderRightWidth: width,
+            borderRightStyle: style,
+            borderRightColor: color,
+          }),
+        },
+      },
+    };
+    expect(stroked(head)).toBe(seen);
+  },
+);
 
 const element = (
   styles: { visibility?: string; opacity?: string },

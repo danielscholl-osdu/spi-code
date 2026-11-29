@@ -166,11 +166,6 @@ function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
   const fleet = snapshot.briefing.today?.fleet;
   assert(fleet, "Main red needs its fleet");
   fleet.forks.stopped = [...new Set(fleet.stations.flatMap(({ stopped }) => stopped))];
-  assert.equal(
-    fleet.forks.stopped.length,
-    new Set(fleet.stations.flatMap(({ stopped }) => stopped)).size,
-    "The red capture names every stopped fork once",
-  );
   fleet.environment = {
     state: "maintenance",
     version: "v0.35.3",
@@ -899,12 +894,28 @@ export async function captureTodayLower(
     }
     const rail: RailProbe = await context.window.webContents.executeJavaScript(railProbeScript);
     assert.deepEqual(mainArrowFaults(rail), [], `Arrowheads in ${capture.id}`);
+    if (capture.id === "red-full")
+      assert.equal(
+        await context.window.webContents.executeJavaScript(
+          'document.querySelector(".today [data-today-tab=forks] .today-tab-count")?.innerText',
+        ),
+        "4 stopped",
+      );
     if (capture.id === "empty-partly-read-full")
       assert.equal(
         await context.window.webContents.executeJavaScript(
           'document.querySelector(".today .today-calm")?.textContent.trim()',
         ),
         "No action found partial read",
+      );
+    if (capture.id === "empty-partly-read-full")
+      assert.deepEqual(
+        await context.window.webContents.executeJavaScript(`(() => {
+          const row = document.querySelector('.today [data-row="history:template"]');
+          const mark = row?.querySelector(".yours-status .today-gap");
+          return [row?.querySelector(".yours-n1")?.innerText.replace(/\\s+/g, " "), !!mark?.checkVisibility({ visibilityProperty: true, opacityProperty: true })];
+        })()`),
+        ["12+ merged", true],
       );
     const file = `today-lower-${capture.id}.png`;
     await captureTodayFrame(context, join(context.output, file));
