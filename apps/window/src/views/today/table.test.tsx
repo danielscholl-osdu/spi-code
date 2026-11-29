@@ -345,17 +345,16 @@ it("a deadline is a chip on its row, red in Blocked and amber in To do, with its
   waiting.deadline = { at: "2026-11-17T02:00:00Z", reason: "Dispatch before the scheduled sync" };
   await render(body);
   const chip = row(halt.id).querySelector(".yours-when .yours-due");
-  expect(chip?.getAttribute("data-tone")).toBe("bad");
-  expect(chip?.getAttribute("aria-label")).toBe(
-    Intl.DateTimeFormat().resolvedOptions().timeZone === "UTC"
-      ? "in 1d. Wed 00:00 · open 6d. Before the next upstream sync, 11-18 00:00"
-      : "in 1d. Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
-  );
-  expect(chip?.getAttribute("data-tip")).toBe(
-    Intl.DateTimeFormat().resolvedOptions().timeZone === "UTC"
+  const offset = new Date(halt.deadline.at).getTimezoneOffset();
+  const at =
+    offset === 0
       ? "Wed 00:00 · open 6d. Before the next upstream sync, 11-18 00:00"
-      : "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00",
-  );
+      : offset === 360
+        ? "Tue 18:00 · open 6d. Before the next upstream sync, 11-17 18:00"
+        : "Wed 14:00 · open 6d. Before the next upstream sync, 11-18 14:00";
+  expect(chip?.getAttribute("data-tone")).toBe("bad");
+  expect(chip?.getAttribute("aria-label")).toBe(`in 1d. ${at}`);
+  expect(chip?.getAttribute("data-tip")).toBe(at);
   expect(chip?.getAttribute("tabindex")).toBe("0");
   expect(chip?.textContent).toBe("in 1d");
   const amber = row(waiting.id).querySelector(".yours-due");
