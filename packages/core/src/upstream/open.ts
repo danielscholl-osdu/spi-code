@@ -2,16 +2,24 @@
 // SPDX-License-Identifier: MIT
 
 import type { UpstreamSectionResult } from "./cells.js";
-import { count, forks as forksFigure, gapOf, newestFirst, type Readiness, type UpstreamInput, type UpstreamMember } from "./classify.js";
+import { count, forks as forksFigure, gapOf, newestFirst, type Readiness, type UpstreamFork, type UpstreamInput, type UpstreamMember } from "./classify.js";
 import type { UpstreamGap, UpstreamPair, UpstreamRow, UpstreamSection } from "./contract.js";
 
 const SHOWN: readonly Readiness[] = Object.freeze(["near merge", "in review", "in conflict", "not read"]);
 const ACTIONS = Object.freeze(["to rule", "to upgrade", "to adapt"] as const);
 
-const forksOf = (members: readonly UpstreamMember[]) => new Set(members.map(({ fork }) => fork)).size;
+/** The forks of these changes, at least when a list not read whole is of a fork not among them. */
+function forksFigureOf(members: readonly UpstreamMember[], lists: readonly UpstreamFork[]) {
+  const ids = new Set(members.map(({ fork }) => fork));
+  return forksFigure(ids.size, lists.some(({ id }) => !ids.has(id)));
+}
+
+const rowId = (id: string) => `upstream:open:${id}`;
+const listGap = (fork: string) => gapOf(fork, "merge requests");
+const filterGap = (fork: string) => gapOf(fork, "filter");
 
 /** One fork's non-draft merge requests that moved in 30 days: the readiest first, then what they would do. */
-function forkRow(fork: string, members: readonly UpstreamMember[]): UpstreamRow | undefined {
+function forkRow({ id: fork, read }: UpstreamFork, members: readonly UpstreamMember[]): UpstreamRow | undefined {
   const of = (readiness: Readiness) => members.filter((member) => member.readiness === readiness);
   const present = SHOWN.filter((readiness) => of(readiness).length > 0);
   const [first, second] = present;
@@ -19,26 +27,29 @@ function forkRow(fork: string, members: readonly UpstreamMember[]): UpstreamRow 
   const lead = of(first).sort(newestFirst)[0] as UpstreamMember;
   const shown = members.filter(({ readiness }) => readiness && SHOWN.includes(readiness));
   const unread = shown.some(({ readiness }) => readiness === "not read");
+  const cut = read.list === "partial";
   const unreadEffect = shown.some(({ effect }) => effect === "not read");
   const pair = (readiness: Readiness): UpstreamPair => ({
-    count: count(of(readiness).length, unread && readiness !== "not read"),
+    count: count(of(readiness).length, cut || (unread && readiness !== "not read")),
     word: readiness === "not read" ? "open" : readiness,
   });
   const action = ACTIONS.find((word) => shown.some(({ effect }) => effect === word));
   const gaps = [
+    ...(cut ? [listGap(fork)] : []),
     ...(unread ? [gapOf(fork, "merge status")] : []),
-    ...(unreadEffect ? [gapOf(fork, "merge request diffs")] : []),
+    ...(read.filter === "read" ? [] : [filterGap(fork)]),
+    ...(shown.some(({ diff }) => diff !== "read") ? [gapOf(fork, "merge request diffs")] : []),
   ];
   return {
-    id: `upstream:open:${fork}`,
+    id: rowId(fork),
     icon: "pr",
     where: { fork },
     what: lead.title,
     status: [
       pair(first),
       ...(action
-        ? [{ count: count(shown.filter(({ effect }) => effect === action).length, unreadEffect), word: action }]
-        : second
+        ? [{ count: count(shown.filter(({ effect }) => effect === action).length, cut || unreadEffect), word: action }]
+        : second && !unread
           ? [pair(second)]
           : []),
     ],
@@ -50,7 +61,7 @@ function forkRow(fork: string, members: readonly UpstreamMember[]): UpstreamRow 
 
 function unreadRow(where: UpstreamRow["where"], id: string, gaps: UpstreamGap[]): UpstreamRow {
   return {
-    id: `upstream:open:${id}`,
+    id: rowId(id),
     icon: "pr",
     where,
     what: "Merge requests",
@@ -64,20 +75,20 @@ function backlogRow(
   what: string,
   detail: string | undefined,
   members: readonly UpstreamMember[],
-  gaps: readonly UpstreamGap[],
+  lists: readonly UpstreamFork[],
 ): UpstreamRow[] {
   const [newest] = [...members].sort(newestFirst);
   if (!newest) return [];
-  const atLeast = gaps.length > 0;
+  const atLeast = lists.length > 0;
   return [
     {
-      id: `upstream:open:${id}`,
+      id: rowId(id),
       icon: "pr",
-      where: { figure: forksFigure(forksOf(members), atLeast) },
+      where: { figure: forksFigureOf(members, lists) },
       what,
       ...(detail ? { detail } : {}),
       status: [{ count: count(members.length, atLeast), word: "open" }],
-      ...(atLeast ? { gaps: [...gaps] } : {}),
+      ...(atLeast ? { gaps: lists.map((fork) => listGap(fork.id)) } : {}),
       at: newest.at,
     },
   ];
@@ -86,17 +97,18 @@ function backlogRow(
 export function openSection({ forks, members }: UpstreamInput): UpstreamSectionResult {
   const open = members.filter(({ stage, read }) => stage === "open" && read);
   const of = (readiness: Readiness) => open.filter((member) => member.readiness === readiness);
-  const unread = forks.filter(({ read }) => !read.list);
-  const lists = unread.map(({ id }) => gapOf(id, "merge requests"));
+  const lists = forks.filter(({ read }) => read.list !== "read");
   const rows = forks
-    .flatMap(({ id }) => forkRow(id, open.filter(({ fork }) => fork === id)) ?? [])
+    .flatMap((fork) => forkRow(fork, open.filter((member) => member.fork === fork.id)) ?? [])
     .sort((a, b) => newestFirst({ at: a.at ?? "", id: a.id }, { at: b.at ?? "", id: b.id }));
   const near = rows.filter(({ status }) => status[0]?.word === "near merge");
   const review = rows.filter((row) => !near.includes(row));
+  const drawn = new Set(rows.map(({ id }) => id));
+  const bare = lists.filter(({ id }) => !drawn.has(rowId(id)));
   const unreadRows =
-    unread.length > 1 && unread.length === forks.length
-      ? [unreadRow({ figure: forksFigure(forks.length) }, "unread", lists)]
-      : unread.map(({ id }) => unreadRow({ fork: id }, id, [gapOf(id, "merge requests")]));
+    bare.length > 1 && bare.length === forks.length
+      ? [unreadRow({ figure: forksFigure(forks.length) }, "unread", bare.map(({ id }) => listGap(id)))]
+      : bare.map(({ id }) => unreadRow({ fork: id }, id, [listGap(id)]));
   const sections = [
     { id: "near", label: "Near merge", rows: near },
     { id: "review", label: "In review", rows: [...review, ...unreadRows] },
@@ -110,17 +122,21 @@ export function openSection({ forks, members }: UpstreamInput): UpstreamSectionR
     },
   ] satisfies UpstreamSection[];
   const shown = sections.filter(({ rows }) => rows.length > 0);
-  const statuses = of("not read").map(({ fork }) => gapOf(fork, "merge status"));
-  const gaps = [...new Map([...lists, ...statuses].map((gap) => [gap.id, gap])).values()];
+  const counted = [
+    ...lists.map(({ id }) => listGap(id)),
+    ...of("not read").map(({ fork }) => gapOf(fork, "merge status")),
+  ];
+  const filters = forks.filter(({ id, read }) => read.filter !== "read" && drawn.has(rowId(id)));
+  const gaps = [...counted, ...filters.map(({ id }) => filterGap(id))];
   const complete = rows.every((row) => !row.gaps) && lists.length === 0;
   return {
     cell: {
       value: { count: count(open.length, lists.length > 0), word: "open", spoken: true },
       ...(open.length > 0 || lists.length === 0
-        ? { more: { count: count(of("near merge").length, gaps.length > 0), word: "near merge" } }
+        ? { more: { count: count(of("near merge").length, counted.length > 0), word: "near merge" } }
         : {}),
-      sub: [forksFigure(forksOf(open), lists.length > 0)],
-      gaps,
+      sub: [forksFigureOf(open, lists)],
+      gaps: [...new Map(gaps.map((gap) => [gap.id, gap])).values()],
     },
     complete,
     fork: { ...(shown.length === 0 ? { calm: complete ? "clear" : "partial" } : {}), sections: shown },
