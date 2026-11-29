@@ -585,6 +585,9 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         if (lane.cadence) add(`${pointer}/cadence`, lane.cadence, place, `${row} .env-cadence`);
       }
       const last = lastOf(lane, range);
+      const none = range.week || range.day ? "none" : "noneDay";
+      if (words && !lane.events.length && !last && first(`words:${none}`))
+        add(`${base}/words/${none}`, words[none], place, `${row} .env-none`);
       const lastPointer =
         last && last === lane.last
           ? `${pointer}/last`
@@ -2099,14 +2102,12 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "environment-quiet-words": {
     patterns: [
       "/briefing/environment/words/now",
-      "/briefing/environment/words/none",
-      "/briefing/environment/words/noneDay",
       "/briefing/environment/words/upstream",
       "/briefing/environment/words/states/running",
       "/briefing/environment/words/states/cancelled",
     ],
     reason:
-      "The recorded week has no open run or hold, no lane without a run or a last run, no upstream stack line and no running or cancelled run.",
+      "The recorded week has no open run or hold, no upstream stack line and no running or cancelled run.",
     when: (_value, { pointer, snapshot }) => {
       const env = snapshot.briefing.environment;
       const events = env.lanes.flatMap(({ events }) => events);
@@ -2116,11 +2117,9 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
         return !events.some(
           ({ state }) => state === (word === "running" ? "running" : "cancelled"),
         );
-      if (word === "upstream")
-        return !snapshot.briefing.repositories.rows.some(({ sections }) =>
-          sections.some(({ lines }) => lines.some(({ upstream }) => upstream)),
-        );
-      return env.lanes.every(({ events, last, lasts }) => events.length > 0 || !!last || !!lasts);
+      return !snapshot.briefing.repositories.rows.some(({ sections }) =>
+        sections.some(({ lines }) => lines.some(({ upstream }) => upstream)),
+      );
     },
   },
   "environment-activity-partition": {

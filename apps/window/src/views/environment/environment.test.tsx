@@ -643,7 +643,9 @@ it("opens an environment reading item in a popover under it", async () => {
 
 it("draws a Reset row only when core sends the Reset lane", async () => {
   const unread = mixedSnapshot(recorded);
-  expect(unread.briefing.environment.lanes.some(({ id }) => id === "reset")).toBe(false);
+  unread.briefing.environment.lanes = unread.briefing.environment.lanes.filter(
+    ({ id }) => id !== "reset",
+  );
   const without = await renderRecorded(unread);
   try {
     expect(without.page.querySelector('[data-lane="reset"]')).toBeNull();
@@ -652,7 +654,11 @@ it("draws a Reset row only when core sends the Reset lane", async () => {
     await without.done();
   }
   const read = mixedSnapshot(recorded);
-  read.briefing.environment.lanes.splice(1, 0, { id: "reset", label: "Reset", events: [] });
+  expect(read.briefing.environment.lanes).toContainEqual({
+    id: "reset",
+    label: "Reset",
+    events: [],
+  });
   const withReset = await renderRecorded(read);
   try {
     expect(withReset.page.querySelector('[data-lane="reset"]')).not.toBeNull();
