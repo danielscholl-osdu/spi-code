@@ -30,6 +30,17 @@ const MORNINGS = {
 type Morning = keyof typeof MORNINGS;
 const morning = (name: Morning) => structuredClone(MORNINGS[name]);
 const NAMES = Object.keys(MORNINGS) as Morning[];
+const BAD_GAP_TIP =
+  "Not read: partition's pull requests, entitlements's pull requests, legal's pull requests, schema's pull requests, file's pull requests, storage's pull requests, indexer's pull requests, search's pull requests, workflow's pull requests, indexer-queue's pull requests, unit's pull requests, crs-catalog's pull requests, crs-conversion's pull requests";
+const GAP_EXPECTATIONS = {
+  calm: null,
+  busy: null,
+  "snapshot-1106": {
+    count: 3,
+    tip: "Not read: Run approvals not read, Upstream radar read failed, Security alerts not read",
+  },
+  bad: { count: 13, tip: BAD_GAP_TIP },
+} as const;
 const cleanups: (() => Promise<void>)[] = [];
 
 async function mount(body: ViewSnapshot, completed: SweepProgress | null = null) {
@@ -164,18 +175,16 @@ describe("the header and the empty line", () => {
   it.each(NAMES)("on the %s morning the chip names every gap Today can prove", async (name) => {
     const body = morning(name);
     const { container } = await mount(body);
-    const gaps = todayGaps(body);
-    if (gaps.length === 0) {
+    const expected = GAP_EXPECTATIONS[name];
+    if (!expected) {
       expect(chip(container)).toBeNull();
       expect(container.querySelector(".place-header")?.textContent).not.toMatch(
         /not read|read failed|in part|⌀/,
       );
       return;
     }
-    expect(chip(container)?.textContent).toBe(`${gaps.length} not read`);
-    expect(chip(container)?.getAttribute("data-tip")).toBe(
-      `Not read: ${gaps.map(({ text }) => text).join(", ")}`,
-    );
+    expect(chip(container)?.textContent).toBe(`${expected.count} not read`);
+    expect(chip(container)?.getAttribute("data-tip")).toBe(expected.tip);
   });
 
   it("names each failed or partly read area in the chip's title and opens Evidence", async () => {
@@ -192,10 +201,10 @@ describe("the header and the empty line", () => {
     security.envelope = { source: "security", state: "unread" };
     const { container, onOpenEvidence } = await mount(body);
     const gap = chip(container);
-    expect(gap?.textContent).toBe(`${todayGaps(body).length} not read`);
-    expect(gap?.getAttribute("data-tip")).toContain("partition's pull requests");
-    expect(gap?.getAttribute("data-tip")).toContain("Upstream radar read only in part");
-    expect(gap?.getAttribute("data-tip")).toContain("Security alerts not read");
+    expect(gap?.textContent).toBe("15 not read");
+    expect(gap?.getAttribute("data-tip")).toBe(
+      `${BAD_GAP_TIP}, Upstream radar read only in part, Security alerts not read`,
+    );
     expect(gap?.getAttribute("aria-label")).toContain("Opens Evidence for the whole sweep");
     await act(async () => gap?.click());
     expect(onOpenEvidence).toHaveBeenCalledOnce();
@@ -234,13 +243,13 @@ describe("the header and the empty line", () => {
       {
         id: "search",
         fork: "search",
-        sources: ["pulls"],
+        parts: ["pulls"],
         text: "search's pull requests",
       },
       {
         id: "partition",
         fork: "partition",
-        sources: ["deployment"],
+        parts: ["deployment"],
         text: "partition's deployment",
       },
     ];

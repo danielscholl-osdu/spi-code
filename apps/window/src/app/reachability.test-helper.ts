@@ -1317,7 +1317,7 @@ function fleetCases(today: Summary, add: Add) {
     add(`${pointer}/fork`, gap.fork, EVIDENCE, row, {
       read: (element) => element.textContent?.replace(/^⌀ /, "").split("'s ")[0] ?? "",
     });
-    const words: Record<(typeof gap.sources)[number], string> = {
+    const words: Record<(typeof gap.parts)[number], string> = {
       upstream: "upstream",
       pulls: "pull requests",
       runs: "runs",
@@ -1333,9 +1333,9 @@ function fleetCases(today: Summary, add: Add) {
       "Dependabot PRs": "Dependabot PRs",
       "Other PRs": "Other PRs",
     };
-    gap.sources.forEach((source, sourceAt) => {
-      add(`${pointer}/sources/${sourceAt}`, source, EVIDENCE, row, {
-        read: (element) => (element.textContent?.includes(words[source]) ? source : ""),
+    gap.parts.forEach((part, partAt) => {
+      add(`${pointer}/parts/${partAt}`, part, EVIDENCE, row, {
+        read: (element) => (element.textContent?.includes(words[part]) ? part : ""),
       });
     });
     add(`${pointer}/text`, gap.text, EVIDENCE, row, {

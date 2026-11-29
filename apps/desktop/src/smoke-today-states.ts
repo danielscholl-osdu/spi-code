@@ -28,8 +28,45 @@ type State = {
 function quiet(calm: ViewSnapshot) {
   const snapshot = structuredClone(calm);
   snapshot.briefing.lines = [];
-  const template = snapshot.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
-  if (template) delete template.owed;
+  const today = snapshot.briefing.today;
+  const fleet = today?.fleet;
+  assert(fleet, "A quiet Today needs its fleet");
+  fleet.forks.stopped = [];
+  for (const station of fleet.stations) {
+    if (station.id === "upstream" && station.stopped.length) {
+      station.count = 0;
+      station.forks = [];
+    }
+    station.stopped = [];
+    station.red = [];
+  }
+  const template = fleet.doors.find(({ id }) => id === "template");
+  assert(template, "A quiet Today needs its Template door");
+  template.count = 0;
+  template.forks = [];
+  delete template.owed;
+  const templateHistory = today.history.rows.find(({ workflow }) => workflow === "template");
+  assert(templateHistory, "A quiet Today needs its Sync Template history");
+  const merged = [...new Set(templateHistory.counts.flatMap(({ names }) => [...names]))];
+  templateHistory.counts = [
+    {
+      kind: "done",
+      label: "merged",
+      count: merged.length,
+      tone: "ok",
+      names: merged,
+      urls: [],
+    },
+  ];
+  const engineering = snapshot.briefing.places?.find(({ place }) => place === "engineering");
+  if (engineering?.visual?.kind !== "rollout")
+    throw new Error("A quiet Today needs its Template rollout");
+  const rollout = engineering.visual;
+  rollout.slots = rollout.slots.map((slot) => ({
+    ...slot,
+    state: "done",
+    text: `${slot.service}: verified on ${rollout.target}`,
+  }));
   snapshot.provenance = snapshot.provenance.filter(
     ({ path }) => !path.startsWith("/briefing/lines/"),
   );
@@ -274,14 +311,23 @@ export async function captureTodayShared(
         await context.rendered("document.querySelector('[data-evidence-page]')");
         const opened = await window.webContents.executeJavaScript(`({
           hash: location.hash,
-          selection: document.querySelector(".evidence-not-read [aria-current=true]")?.id ?? ""
+          selection: document.querySelector(".evidence-not-read [aria-current=true]")?.id ?? "",
+          focused: (() => {
+            const row = document.querySelector(".evidence-not-read [aria-current=true]");
+            const rect = row?.getBoundingClientRect();
+            return document.activeElement === row && !!rect &&
+              rect.top >= 0 && rect.bottom <= innerHeight &&
+              rect.left >= 0 && rect.right <= innerWidth;
+          })()
         })`);
         assert(
           opened.hash.includes("sel=gap%7E") && opened.selection,
           `Triangle did not open a selected Evidence row: ${JSON.stringify(opened)}`,
         );
-        await window.webContents.executeJavaScript(
-          'document.querySelector(".evidence-not-read [aria-current=true]")?.focus({ preventScroll: true })',
+        assert.equal(
+          opened.focused,
+          true,
+          `Triangle did not focus and reveal its Evidence row: ${JSON.stringify(opened)}`,
         );
       }
       const file = `today-evidence-${from}-full-${appearance}.png`;

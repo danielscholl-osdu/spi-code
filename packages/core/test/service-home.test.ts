@@ -1117,25 +1117,25 @@ describe("the fleet's behind, lanes and not-read names", () => {
       {
         id: "search",
         fork: "search",
-        sources: ["upstream", "deployment"],
+        parts: ["upstream", "deployment"],
         text: "search's upstream and deployment",
       },
       {
         id: "legal",
         fork: "legal",
-        sources: ["pulls"],
+        parts: ["pulls"],
         text: "legal's pull requests",
       },
       {
         id: "file",
         fork: "file",
-        sources: ["upstream"],
+        parts: ["upstream"],
         text: "file's upstream",
       },
       {
         id: "partition",
         fork: "partition",
-        sources: ["deployment"],
+        parts: ["deployment"],
         text: "partition's deployment",
       },
     ]);

@@ -119,7 +119,7 @@ const GapSourceSchema = z.enum([
 export const TodayGapSchema = z.strictObject({
   id: z.string(),
   fork: z.string(),
-  sources: z.array(GapSourceSchema),
+  parts: z.array(GapSourceSchema),
   text: z.string(),
 });
 export const TodayFleetSchema = z.strictObject({

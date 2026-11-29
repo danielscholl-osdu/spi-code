@@ -74,7 +74,7 @@ const STANDS_ON: Readonly<Record<FigureId, readonly Source[]>> = Object.freeze({
   template: ["pulls"], release: ["pulls"], dependabot: ["pulls"], other: ["pulls"],
 });
 
-/** One gap per fork for what the flow did not read, with its name and sources in fleet order. */
+/** One gap per fork for what the flow did not read, with its name and parts in fleet order. */
 function notReadGaps(
   forks: readonly string[],
   stations: TodayFleet["stations"],
@@ -90,7 +90,7 @@ function notReadGaps(
     const unexplained = [...stations, ...doors]
       .filter(({ id, notRead }) => notRead.includes(fork) && !STANDS_ON[id].some((source) => failed.includes(source)))
       .map(({ id }) => FIGURE_NAMES[id]);
-    const gapSources: TodayGap["sources"] = [
+    const gapParts: TodayGap["parts"] = [
       ...failed,
       ...unexplained,
       ...(deployments.includes(fork) ? (["deployment"] as const) : []),
@@ -101,7 +101,7 @@ function notReadGaps(
       ...(deployments.includes(fork) ? ["deployment"] : []),
     ];
     return nouns.length
-      ? [{ id: fork, fork, sources: gapSources, text: `${fork}'s ${and(nouns)}` }]
+      ? [{ id: fork, fork, parts: gapParts, text: `${fork}'s ${and(nouns)}` }]
       : [];
   });
 }

@@ -1176,14 +1176,14 @@ describe("the fleet flow's four marks", () => {
       {
         id: "search",
         fork: "search",
-        sources: ["pulls"],
+        parts: ["pulls"],
         text: "search's pull requests",
       },
-      { id: "file", fork: "file", sources: ["pulls"], text: "file's pull requests" },
+      { id: "file", fork: "file", parts: ["pulls"], text: "file's pull requests" },
       {
         id: "indexer",
         fork: "indexer",
-        sources: ["pulls"],
+        parts: ["pulls"],
         text: "indexer's pull requests",
       },
     ];
@@ -1201,6 +1201,19 @@ describe("the fleet flow's four marks", () => {
       kind: "evidence",
       from: { kind: "today" },
       selection: { kind: "gap", id: "file" },
+    });
+  });
+
+  it("Environment's unread readiness opens its gap in Evidence", async () => {
+    const body = whole();
+    const fleet = body.briefing.today?.fleet as Fleet;
+    fleet.environment = { state: "unread", version: "v0.35.5", lanes: 2, notRead: [] };
+    await render(body);
+    await click(station("environment"));
+    expect(route()).toEqual({
+      kind: "evidence",
+      from: { kind: "today" },
+      selection: { kind: "gap", id: "environment:readiness" },
     });
   });
 

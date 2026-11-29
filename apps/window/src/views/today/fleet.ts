@@ -75,9 +75,9 @@ function gapSelection(
   forks: readonly string[],
 ): { kind: "gap"; id: string } | null {
   const gap = fleet.gaps?.find(
-    ({ fork, sources }) =>
+    ({ fork, parts }) =>
       forks.includes(fork) &&
-      sources.some((source) => (GAP_SOURCES[id] as readonly string[]).includes(source)),
+      parts.some((part) => (GAP_SOURCES[id] as readonly string[]).includes(part)),
   );
   return gap ? { kind: "gap", id: gap.id } : null;
 }
@@ -290,7 +290,13 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
   const { state, version, lanes, notRead } = fleet.environment;
   const base = { id: "environment" as const, label: "Environment" };
   if (state === "unread")
-    return { ...base, ...unread({ text: "Readiness not read", selection: null }, on) };
+    return {
+      ...base,
+      ...unread(
+        { text: "Readiness not read", selection: { kind: "gap", id: "environment:readiness" } },
+        on,
+      ),
+    };
   const sub = [version, lanes && notRead ? `${plural(lanes, "lane")} busy` : undefined]
     .filter(Boolean)
     .join(" · ");

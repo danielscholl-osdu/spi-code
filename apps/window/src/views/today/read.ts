@@ -57,11 +57,11 @@ function namedGaps(snapshot: GapSnapshot): TodayGapMark[] {
 /** Everything Today did not read, in the flow's order and then the remaining areas. */
 export function todayGaps(snapshot: GapSnapshot): TodayGapMark[] {
   const flow = namedGaps(snapshot);
-  const sources = new Set(flow.flatMap((gap) => ("sources" in gap ? gap.sources : [])));
+  const parts = new Set(flow.flatMap((gap) => ("parts" in gap ? gap.parts : [])));
   const sourceOf = { github: "pulls", runs: "runs", upstream: "upstream" } as const;
   const areas = caveatAreas(snapshot).flatMap(({ area, envelope }) => {
     const source = sourceOf[area as keyof typeof sourceOf];
-    if (source && sources.has(source)) return [];
+    if (source && parts.has(source)) return [];
     const word =
       envelope.state === "failed"
         ? "read failed"
