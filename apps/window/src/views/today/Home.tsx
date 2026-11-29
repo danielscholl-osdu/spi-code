@@ -8,7 +8,7 @@ import { ariaShortcut } from "../../app/shortcuts.js";
 import { openCause } from "./CanWait.js";
 import { FleetFlow } from "./FleetFlow.js";
 import { Forks } from "./Forks.js";
-import { FILTER_NAMES, filterFigure, filterLines, fleetCells } from "./fleet.js";
+import { FILTER_NAMES, type FigureId, filterFigure, filterLines, fleetCells } from "./fleet.js";
 import { caveatAreas } from "./read.js";
 import { TodayTable } from "./Table.js";
 
@@ -20,72 +20,77 @@ const TABS = [
 type PresentedCount = { n: number; atLeast: boolean };
 
 type CountSection = TodayLine["section"];
-type CountSource = {
-  area: AreaName;
-  blocked: boolean;
-  todo: boolean;
-  lines: string;
+type Hides = Readonly<Record<CountSection, readonly (TodayFilter | "elsewhere")[]>>;
+
+// The rows an unread source can hide, by the station that holds them; "elsewhere" is on none.
+// Read from MEMBER_STATION in core's brief/lines.ts and the rungs and facts in model/queue.ts.
+const AREA_HIDES: Readonly<Record<AreaName, Hides>> = {
+  fleet: {
+    blocked: ["upstream", "sync", "integration", "main", "template", "elsewhere"],
+    waiting: ["upstream", "sync", "integration", "template", "elsewhere"],
+  },
+  github: {
+    blocked: ["upstream", "sync", "integration", "template"],
+    waiting: ["sync", "integration", "template", "elsewhere"],
+  },
+  runs: {
+    blocked: ["upstream", "main", "template"],
+    waiting: ["integration", "template"],
+  },
+  approvals: { blocked: [], waiting: ["elsewhere"] },
+  lifecycle: {
+    blocked: ["sync", "integration", "elsewhere"],
+    waiting: ["sync", "integration"],
+  },
+  details: {
+    blocked: ["sync", "integration"],
+    waiting: ["integration", "template", "elsewhere"],
+  },
+  upstream: { blocked: ["upstream"], waiting: ["upstream"] },
+  radar: { blocked: [], waiting: ["upstream", "elsewhere"] },
+  template: { blocked: ["template"], waiting: ["template", "elsewhere"] },
+  auth: { blocked: [], waiting: [] },
+  security: { blocked: [], waiting: ["elsewhere"] },
 };
 
-// This table follows the producer rungs and cases in packages/core/src/brief/lines.ts:
-// a missed rung can add rows only to the sections named here.
-const COUNT_SOURCES: readonly CountSource[] = [
-  { area: "fleet", blocked: true, todo: true, lines: "fleet discovery" },
-  { area: "github", blocked: true, todo: true, lines: "cascade 458; gate1 363; gate2 376" },
-  { area: "runs", blocked: true, todo: true, lines: "main 456; lane-deploy 417" },
-  { area: "approvals", blocked: false, todo: true, lines: "default 497" },
-  { area: "lifecycle", blocked: true, todo: true, lines: "blocker 279; default 497" },
-  { area: "details", blocked: false, todo: false, lines: "detail evidence only" },
-  { area: "upstream", blocked: true, todo: true, lines: "halt 340; port 433" },
-  { area: "radar", blocked: false, todo: true, lines: "radar 478" },
-  { area: "template", blocked: true, todo: true, lines: "template-run 466; rollout 423" },
-  { area: "auth", blocked: false, todo: false, lines: "no row producer" },
-  { area: "security", blocked: false, todo: true, lines: "security 489" },
-];
-
-const FLOW_SECTIONS: Readonly<Record<string, readonly CountSection[]>> = {
-  upstream: ["blocked", "waiting"],
-  sync: ["waiting"],
-  integration: ["waiting"],
-  main: ["blocked"],
-  template: ["waiting"],
+const FIGURE_HIDES: Readonly<Record<FigureId, Hides>> = {
+  upstream: { blocked: ["upstream"], waiting: ["upstream"] },
+  sync: { blocked: ["sync"], waiting: ["sync"] },
+  integration: { blocked: ["integration"], waiting: ["integration"] },
+  main: { blocked: ["main"], waiting: [] },
+  template: { blocked: ["template"], waiting: ["template"] },
+  release: { blocked: [], waiting: ["elsewhere"] },
+  dependabot: { blocked: [], waiting: ["elsewhere"] },
+  other: { blocked: [], waiting: ["elsewhere"] },
+  environment: { blocked: [], waiting: ["integration"] },
 };
 
-function incompleteSections(snapshot: ViewSnapshot, station?: TodayFilter) {
-  const sections = new Set<CountSection>();
+function unreadHides(snapshot: ViewSnapshot): Hides[] {
   const fleet = snapshot.briefing.today?.fleet;
-  const figures = [...(fleet?.stations ?? []), ...(fleet?.doors ?? [])];
-  for (const figure of figures) {
-    if (station !== undefined && figure.id !== station) continue;
-    if (
-      figure.notRead.length > 0 ||
-      (figure.id === "template" && figure.coverage?.read === false)
-    ) {
-      for (const section of FLOW_SECTIONS[figure.id] ?? []) sections.add(section);
-    }
-  }
-  if (station !== undefined) return sections;
-  for (const { area } of caveatAreas(snapshot)) {
-    const source = COUNT_SOURCES.find((candidate) => candidate.area === area);
-    if (source?.blocked) sections.add("blocked");
-    if (source?.todo) sections.add("waiting");
-  }
-  return sections;
+  const figures = [...(fleet?.stations ?? []), ...(fleet?.doors ?? [])].filter(
+    (figure) =>
+      figure.notRead.length > 0 || (figure.id === "template" && figure.coverage?.read === false),
+  );
+  return [
+    ...caveatAreas(snapshot).map(({ area }) => AREA_HIDES[area]),
+    ...figures.map(({ id }) => FIGURE_HIDES[id]),
+    ...(fleet?.environment.notRead?.length ? [FIGURE_HIDES.environment] : []),
+    ...(fleet?.environment.state === "unread" ? [AREA_HIDES.lifecycle] : []),
+  ];
 }
 
 function yoursCounts(snapshot: ViewSnapshot, station?: TodayFilter) {
   const counts = todayCounts({
     lines: filterLines(snapshot.briefing.lines ?? [], station),
   });
-  const incomplete = incompleteSections(snapshot, station);
-  const shown = (n: number, partial: boolean): PresentedCount => ({
-    n,
-    atLeast: partial,
+  const unread = unreadHides(snapshot);
+  const shown = (section: CountSection): PresentedCount => ({
+    n: counts[section],
+    atLeast: unread.some((hides) =>
+      station ? hides[section].includes(station) : hides[section].length > 0,
+    ),
   });
-  return {
-    blocked: shown(counts.blocked, incomplete.has("blocked")),
-    todo: shown(counts.waiting, incomplete.has("waiting")),
-  };
+  return { blocked: shown("blocked"), todo: shown("waiting") };
 }
 
 export const countText = ({ n, atLeast }: PresentedCount) => `${n}${atLeast ? "+" : ""}`;

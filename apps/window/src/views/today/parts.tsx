@@ -135,6 +135,7 @@ export function Status({
       ) : (
         lead
       )}
+      {gap && <GapMark what={gap} selection={selection ?? null} />}
       {rest.map((pair) => (
         <span key={pair.word} className="yours-n2" title={pair.title}>
           <b>{pair.n}</b>
@@ -143,11 +144,6 @@ export function Status({
           </span>
         </span>
       ))}
-      {gap && (
-        <span className="yours-n2 yours-n2--gap">
-          <GapMark what={gap} selection={selection ?? null} />
-        </span>
-      )}
     </>
   );
 }

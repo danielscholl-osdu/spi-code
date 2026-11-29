@@ -61,10 +61,12 @@ export interface LinkPillProps {
   filled?: boolean;
   /** Its accessible name, where the visible words leave out what the place knows. */
   accessibleName?: string;
+  /** Its hover text, where the place may cut the visible words short; the URL otherwise. */
+  title?: string;
 }
 
 /** An outlined pill that opens a link's source and does nothing else. */
-export function LinkPill({ link, label, filled, accessibleName }: LinkPillProps) {
+export function LinkPill({ link, label, filled, accessibleName, title }: LinkPillProps) {
   const kind = link.kind ?? "other";
   const { icon, tone } = KINDS[kind];
   const open = (event: MouseEvent) => {
@@ -79,7 +81,7 @@ export function LinkPill({ link, label, filled, accessibleName }: LinkPillProps)
       {...(filled ? { "data-filled": "" } : {})}
       {...(accessibleName ? { "aria-label": accessibleName } : {})}
       href={link.url}
-      title={link.url}
+      title={title ?? link.url}
       onClick={open}
     >
       {icon && <Octicon name={icon} />}

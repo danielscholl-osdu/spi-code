@@ -232,7 +232,16 @@ function twoPairBusy(busy: ViewSnapshot) {
   return snapshot;
 }
 
-function longWhere(snapshot: ViewSnapshot) {
+function rowProbe(busy: ViewSnapshot) {
+  const snapshot = twoPairBusy(busy);
+  const rollout = snapshot.briefing.lines?.find((line) => line.rollout);
+  const [source] = rollout?.members ?? [];
+  assert(rollout && source, "The row probe has a rollout with a source");
+  rollout.status = [
+    { n: 12, word: "to dispatch" },
+    { n: 4, word: "to review" },
+  ];
+  source.evidence.notRead = ["the template read"];
   const line = snapshot.briefing.lines?.find(
     ({ members, rollout }) => members.length === 1 && !rollout,
   );
@@ -689,6 +698,7 @@ async function assertTodayRowBounds(
       detail,
       pairs: line.status?.length ?? 1,
       open: !!single?.primary || !!line.rollout,
+      gap: line.members.some(({ evidence }) => evidence.notRead.length > 0),
       when: !!line.deadline || !!line.age,
     };
   });
@@ -745,9 +755,32 @@ async function assertTodayRowBounds(
       const detail = required.what?.querySelector("small")?.textContent?.trim() ?? "";
       if (detail !== row.detail)
         faults.push(row.id + " detail changed from " + row.detail + " to " + detail);
-      if (row.pairs > 1 && !drawn.querySelector(".yours-status .yours-n2:not(.yours-n2--gap)"))
+      if (row.pairs > 1 && !drawn.querySelector(".yours-status .yours-n2"))
         faults.push(row.id + " second Status pair is missing");
       const open = drawn.querySelector(":scope > .yours-open")?.querySelector("a,button");
+      const mark = drawn.querySelector(".yours-status .today-gap");
+      const firstPair = drawn.querySelector(".yours-status .yours-n1");
+      if (row.gap !== !!mark) faults.push(row.id + " not-read mark is " + (mark ? "unexpected" : "missing"));
+      if (mark && firstPair) {
+        const markBox = mark.getBoundingClientRect();
+        const line = firstPair.getBoundingClientRect();
+        const word = textRanges(firstPair.querySelector(":scope > span")).at(-1);
+        if (markBox.top < line.top - .5 || markBox.bottom > line.bottom + .5)
+          faults.push(row.id + " not-read mark is not on the first pair's line");
+        if (!word || markBox.left < word.right || markBox.left > word.right + 10)
+          faults.push(row.id + " not-read mark is not right after the first pair's word");
+      }
+      const pill = drawn.querySelector(":scope > .yours-open > .kit-link");
+      if (pill) {
+        const label = pill.textContent.replace("↗", "").trim();
+        const [firstText, ...restText] = textRanges(pill);
+        if (restText.some(({ top }) => top >= firstText.bottom - 1))
+          faults.push(row.id + " Open pill is not one line");
+        if (pill.scrollWidth > pill.clientWidth && getComputedStyle(pill).textOverflow !== "ellipsis")
+          faults.push(row.id + " Open label is cut without an ellipsis");
+        if (!pill.title.startsWith(label + "\\n"))
+          faults.push(row.id + " Open does not say its whole label on hover");
+      }
       if (row.open && !visible(open)) faults.push(row.id + " Open is missing");
       if (!row.open && open) faults.push(row.id + " Open should be absent");
       if (
@@ -799,17 +832,21 @@ async function assertTodayRowBounds(
       }
       if (${JSON.stringify(centre)} === "520" && what && open && open.top < what.bottom - .5)
         faults.push("Open is not under What");
-      if (${JSON.stringify(centre)} === "840") {
-        const n1 = row.querySelector(".yours-n1 b");
-        const n2 = row.querySelector(".yours-n2:not(.yours-n2--gap)");
-        if (n1 && n2) {
-          const first = n1.getBoundingClientRect();
-          const range = document.createRange();
-          range.selectNodeContents(n2);
-          const at = range.getBoundingClientRect();
-          if (at.top < first.bottom - .5 || Math.abs(at.left - first.left) > 3)
-            faults.push("Second Status pair is not under the number");
-        }
+      const n1 = row.querySelector(".yours-n1");
+      for (const n2 of row.querySelectorAll(".yours-n2")) {
+        const edges = (pair) => ({
+          box: pair.getBoundingClientRect(),
+          number: textRanges(pair.querySelector("b"))[0],
+          word: textRanges(pair.querySelector(":scope > span"))[0],
+        });
+        const first = edges(n1);
+        const second = edges(n2);
+        if (second.box.top < first.box.bottom - .5)
+          faults.push("Second Status pair is not under the first");
+        if (Math.abs(first.number.right - second.number.right) > .5)
+          faults.push("Status numbers end at " + first.number.right + " and " + second.number.right);
+        if (Math.abs(first.word.left - second.word.left) > .5)
+          faults.push("Status words start at " + first.word.left + " and " + second.word.left);
       }
     }
     return [...new Set(faults)];
@@ -822,15 +859,19 @@ export async function captureTodayRows(
   context: TodayCaptureContext,
   snapshots: { calm: ViewSnapshot; busy: ViewSnapshot },
 ) {
-  const busy = longWhere(twoPairBusy(snapshots.busy));
+  const probe = rowProbe(snapshots.busy);
+  const busy = twoPairBusy(snapshots.busy);
   const surfaces = [
     { id: "busy", snapshot: busy },
     { id: "red", snapshot: mainRed(snapshots.calm, busy) },
-    { id: "busy-one-unread", snapshot: longWhere(oneUnreadBusy(snapshots.busy)) },
+    { id: "busy-one-unread", snapshot: oneUnreadBusy(snapshots.busy) },
   ] as const;
   const files: string[] = [];
   for (const centre of SHARED_CENTRES) {
     context.window.setContentSize(centre.viewport, 800);
+    await showToday(context, probe, "#today", "light", centre.viewport);
+    await context.rendered('document.querySelector(".today .yours-row .yours-status")');
+    await assertTodayRowBounds(context, centre.name, probe);
     for (const appearance of ["light", "dark"] as const) {
       for (const palette of ["warm", "neutral"] as const) {
         for (const surface of surfaces) {

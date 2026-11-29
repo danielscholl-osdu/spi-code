@@ -693,53 +693,157 @@ it("draws only the split that has a count, and no chip when both have none", asy
   expect(chips("yours")).toEqual(["bad 3 blocked"]);
 });
 
-it("adds at least to only the split whose source was not read", async () => {
+it.each([
+  ["release", "3 blocked", "22+ to do"],
+  ["dependabot", "3 blocked", "22+ to do"],
+  ["other", "3 blocked", "22+ to do"],
+] as const)("maps an unread %s door to its Today sections", async (id, blocked, todo) => {
+  const body = whole();
+  const door = body.briefing.today?.fleet?.doors.find((entry) => entry.id === id);
+  if (!door) throw new Error(`The fleet has ${id}`);
+  door.notRead = ["legal"];
+  await render(body);
+  expect(chips("yours")).toEqual([`bad ${blocked}`, `warn ${todo}`]);
+});
+
+it("maps the Environment figure's unread sources to their Today sections", async () => {
   const body = whole();
   const fleet = body.briefing.today?.fleet;
-  const upstream = fleet?.stations.find(({ id }) => id === "upstream");
-  const integration = fleet?.stations.find(({ id }) => id === "integration");
-  const release = fleet?.doors.find(({ id }) => id === "release");
-  if (!upstream || !integration || !release) throw new Error("The fleet has all count sources");
-
-  integration.notRead = ["indexer"];
+  if (!fleet) throw new Error("16 Nov has its fleet");
+  fleet.environment.notRead = ["legal"];
   await render(body);
   expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22+ to do"]);
   await unmount();
   container.remove();
 
-  integration.notRead = [];
-  upstream.notRead = ["search"];
+  fleet.environment = { state: "unread", notRead: [] };
   await render(body);
   expect(chips("yours")).toEqual(["bad 3+ blocked", "warn 22+ to do"]);
-  await unmount();
-  container.remove();
+});
 
-  upstream.notRead = [];
-  release.notRead = ["legal"];
+/** One Blocked and one To do row on each of the five filters. */
+function everyStation(): ViewSnapshot {
+  const body = whole();
+  const all = body.briefing.lines ?? [];
+  const blocked = all.find(({ id }) => id === "blocked:halt:crs-conversion");
+  const waiting = all.find(({ id }) => id === "waiting:gate2:storage");
+  if (!blocked || !waiting) throw new Error("16 Nov has a halt and an integration review");
+  body.briefing.lines = [blocked, waiting].flatMap((line) =>
+    STATIONS.map((station) => {
+      const copy = structuredClone(line);
+      copy.id = `${line.section}:${station}`;
+      for (const member of copy.members) {
+        member.id = `${station}:${line.section}`;
+        member.ids = [member.id];
+        if (station === "main") delete member.station;
+        else member.station = station;
+      }
+      return copy;
+    }),
+  );
+  return body;
+}
+
+const STATIONS = ["upstream", "sync", "integration", "main", "template"] as const;
+const EXACT = "1 blocked · 1 to do";
+const BLOCKED = "1+ blocked · 1 to do";
+const TODO = "1 blocked · 1+ to do";
+const BOTH = "1+ blocked · 1+ to do";
+
+async function filtered() {
+  const texts: string[] = [];
+  for (const station of STATIONS) {
+    await act(async () => navigate({ kind: "today", station }));
+    texts.push(scope()?.split(" · ").slice(1).join(" · ") ?? "");
+  }
+  return texts;
+}
+
+it.each([
+  ["upstream", "5+ blocked", "5+ to do", [BOTH, EXACT, EXACT, EXACT, EXACT]],
+  ["sync", "5+ blocked", "5+ to do", [EXACT, BOTH, EXACT, EXACT, EXACT]],
+  ["integration", "5+ blocked", "5+ to do", [EXACT, EXACT, BOTH, EXACT, EXACT]],
+  ["main", "5+ blocked", "5 to do", [EXACT, EXACT, EXACT, BLOCKED, EXACT]],
+  ["template", "5+ blocked", "5+ to do", [EXACT, EXACT, EXACT, EXACT, BOTH]],
+] as const)(
+  "maps an unread %s station to its Today sections, whole and filtered",
+  async (id, blocked, todo, scopes) => {
+    const body = everyStation();
+    const fleet = body.briefing.today?.fleet;
+    const figure = [...(fleet?.stations ?? []), ...(fleet?.doors ?? [])].find((f) => f.id === id);
+    if (!figure) throw new Error(`The fleet has ${id}`);
+    figure.notRead = ["legal"];
+    await render(body);
+    expect(chips("yours")).toEqual([`bad ${blocked}`, `warn ${todo}`]);
+    expect(await filtered()).toEqual(scopes);
+  },
+);
+
+it("reads unread template coverage as an unread Template station", async () => {
+  const body = everyStation();
+  const door = body.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+  if (!door) throw new Error("16 Nov has its Template door");
+  door.coverage = { target: "", merged: 0, checking: 0, of: 0, read: false, complete: false };
   await render(body);
-  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 to do"]);
+  expect(chips("yours")).toEqual(["bad 5+ blocked", "warn 5+ to do"]);
+  expect(await filtered()).toEqual([EXACT, EXACT, EXACT, EXACT, BOTH]);
 });
 
 it.each([
-  ["fleet", "3+ blocked", "22+ to do"],
-  ["github", "3+ blocked", "22+ to do"],
-  ["runs", "3+ blocked", "22+ to do"],
-  ["approvals", "3 blocked", "22+ to do"],
-  ["lifecycle", "3+ blocked", "22+ to do"],
-  ["details", "3 blocked", "22 to do"],
-  ["upstream", "3+ blocked", "22+ to do"],
-  ["radar", "3 blocked", "22+ to do"],
-  ["template", "3+ blocked", "22+ to do"],
-  ["auth", "3 blocked", "22 to do"],
-  ["security", "3 blocked", "22+ to do"],
-] as const)("maps an unread %s source to its Today sections", async (area, blocked, todo) => {
+  ["fleet", "5+ blocked", "5+ to do", [BOTH, BOTH, BOTH, BLOCKED, BOTH]],
+  ["github", "5+ blocked", "5+ to do", [BLOCKED, BOTH, BOTH, EXACT, BOTH]],
+  ["runs", "5+ blocked", "5+ to do", [BLOCKED, EXACT, TODO, BLOCKED, BOTH]],
+  ["approvals", "5 blocked", "5+ to do", [EXACT, EXACT, EXACT, EXACT, EXACT]],
+  ["lifecycle", "5+ blocked", "5+ to do", [EXACT, BOTH, BOTH, EXACT, EXACT]],
+  ["details", "5+ blocked", "5+ to do", [EXACT, BLOCKED, BOTH, EXACT, TODO]],
+  ["upstream", "5+ blocked", "5+ to do", [BOTH, EXACT, EXACT, EXACT, EXACT]],
+  ["radar", "5 blocked", "5+ to do", [TODO, EXACT, EXACT, EXACT, EXACT]],
+  ["template", "5+ blocked", "5+ to do", [EXACT, EXACT, EXACT, EXACT, BOTH]],
+  ["auth", "5 blocked", "5 to do", [EXACT, EXACT, EXACT, EXACT, EXACT]],
+  ["security", "5 blocked", "5+ to do", [EXACT, EXACT, EXACT, EXACT, EXACT]],
+] as const)(
+  "maps an unread %s source to its Today sections, whole and filtered",
+  async (area, blocked, todo, scopes) => {
+    const body = everyStation();
+    for (const source of body.areas) source.envelope.state = "fresh";
+    const source = body.areas.find((entry) => entry.area === area);
+    if (!source) throw new Error(`Fixture needs ${area}`);
+    source.envelope.state = "unread";
+    await render(body);
+    expect(chips("yours")).toEqual([`bad ${blocked}`, `warn ${todo}`]);
+    expect(await filtered()).toEqual(scopes);
+  },
+);
+
+it("draws the not-read mark after the first status pair, before the second", async () => {
   const body = whole();
-  for (const source of body.areas) source.envelope.state = "fresh";
-  const source = body.areas.find((entry) => entry.area === area);
-  if (!source) throw new Error(`Fixture needs ${area}`);
-  source.envelope.state = "unread";
+  const rollout = body.briefing.lines?.find(({ id }) => id === "waiting:rollout");
+  if (!rollout?.members[0]) throw new Error("16 Nov has its rollout");
+  rollout.status = [
+    { n: 12, word: "to dispatch" },
+    { n: 4, word: "to review" },
+  ];
+  rollout.members[0].evidence.notRead = ["the template read"];
   await render(body);
-  expect(chips("yours")).toEqual([`bad ${blocked}`, `warn ${todo}`]);
+  const status = container.querySelector('[data-line-id="waiting:rollout"] > .yours-status');
+  expect(
+    [...(status?.children ?? [])].map(
+      (part) => part.getAttribute("aria-label") ?? part.textContent,
+    ),
+  ).toEqual([
+    "12to dispatch",
+    expect.stringMatching(/^Not read: the template read\./),
+    "4to review",
+  ]);
+});
+
+it("says an Open pill's whole label on hover", async () => {
+  await render(whole());
+  const pill = container.querySelector('[data-line-id="waiting:gate2:storage"] .kit-link');
+  expect(pill?.textContent).toBe("PR #83↗");
+  expect(pill?.getAttribute("title")).toBe(
+    "PR #83\nhttps://github.com/Azure/osdu-spi-storage/pull/83",
+  );
 });
 
 it("names what the Forks chip counts, and draws none when no fork is stopped", async () => {

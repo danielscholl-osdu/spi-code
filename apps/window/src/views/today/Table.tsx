@@ -24,7 +24,7 @@ import {
   useOpenSelection,
 } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { LinkPill } from "../../components/kit/LinkPill.js";
+import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
 import {
   type BodyPlace,
   restatesHeadline,
@@ -336,7 +336,7 @@ function LineRow({
       open={
         row.pill ? (
           <>
-            <LinkPill link={row.pill} />
+            <LinkPill link={row.pill} title={`${linkPillText(row.pill)}\n${row.pill.url}`} />
             <RequestOwner url={row.pill.url} compact />
           </>
         ) : (
