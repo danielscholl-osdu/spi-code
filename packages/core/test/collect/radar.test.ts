@@ -286,7 +286,7 @@ test.each([
   );
   const [read, missing] = result.services.partition?.mrs ?? [];
   expect(read?.mergeStatus).toBe(expected);
-  expect(read?.hasConflicts).toBe(raw === "conflict");
+  expect(read?.hasConflicts).toBe(expected === undefined ? undefined : raw === "conflict");
   expect(read).not.toHaveProperty("pipeline");
   expect(missing?.hasConflicts).toBeUndefined();
 });

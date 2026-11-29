@@ -1326,6 +1326,99 @@ test("partial upstream failures retain queued commits and retry the failed fork 
   expect(sweeper.facts.radar.at).toBe(h.options.ctx.clock.now().toISOString());
 });
 
+test("a failed sync range keeps the fork's freshly read head and queue", async () => {
+  const h = harness();
+  const project = "osdu/platform/system/partition";
+  const fromSha = "aaaaaaaa";
+  const toSha = "bbbbbbbb";
+  const firstHead = "1111111100";
+  const nextHead = "2222222200";
+  const rangeObject = `projects/${encodeURIComponent(project)}/repository/compare?from=${fromSha}&to=${toSha}`;
+  let head = firstHead;
+  const ok = (data: object): ExecOutput => ({ stdout: JSON.stringify(data), stderr: "", exit: 0 });
+  h.setRoute((cmd, args) => {
+    if (cmd === "gh" && args.some((arg) => arg.startsWith("query=") && arg.includes("r_fork0:"))) {
+      const nodes =
+        head === firstHead
+          ? []
+          : [fromSha, toSha].map((sha, i) => ({
+              number: i + 1,
+              title: `Sync with upstream ${sha}`,
+              url: `https://github.com/owner/partition/pull/${i + 1}`,
+              createdAt: `2026-10-1${i}T00:00:00.000Z`,
+              mergedAt: `2026-10-1${i}T00:00:00.000Z`,
+              headRefName: `sync/upstream-${sha}`,
+              baseRefName: "main",
+            }));
+      return ok({
+        data: {
+          r_fork0: {
+            nameWithOwner: "owner/partition",
+            url: "https://github.com/owner/partition",
+            pastPrs: { nodes },
+            upstreamLog: {
+              target: {
+                history: { nodes: [{ message: `Upstream-Sha: ${toSha}`, committedDate: START }] },
+              },
+            },
+          },
+          spicodeBudget: { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" },
+        },
+      });
+    }
+    if (cmd !== "glab") return;
+    const path = args.at(-1) ?? "";
+    if (path.endsWith("/repository/branches/master"))
+      return ok({ commit: { id: head, committed_date: START } });
+    if (path === rangeObject) return { stdout: "", stderr: "range unavailable", exit: 1 };
+    if (path.endsWith(`/repository/compare?from=${toSha}&to=${head}`)) {
+      const commit = (id: string) => ({
+        id,
+        title: id,
+        created_at: START,
+        web_url: `https://gitlab/commit/${id}`,
+        parent_ids: [toSha],
+      });
+      return ok({
+        commits: head === firstHead ? [commit(firstHead)] : [commit(firstHead), commit(nextHead)],
+      });
+    }
+  });
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  expect(sweeper.facts.upstream.data?.partition).toMatchObject({
+    head: { sha: firstHead },
+    commits: [{ sha: firstHead }],
+    lag: 1,
+  });
+
+  head = nextHead;
+  h.advance(1);
+  await sweeper.sweep({ force: true });
+  const fresh = sweeper.facts.upstream.data?.partition;
+  expect(fresh).toMatchObject({
+    head: { sha: nextHead },
+    commits: [{ sha: firstHead }, { sha: nextHead }],
+    lag: 2,
+  });
+  expect(fresh?.syncRange).toBeUndefined();
+  const reads = sweeper.reads.upstream ?? [];
+  expect(reads.filter((read) => read.source === project)).toEqual(
+    ["repository/branches/master", `repository/compare?from=${toSha}&to=${nextHead}`].map(
+      (object) => ({
+        source: project,
+        object,
+        observedAt: h.options.ctx.clock.now().toISOString(),
+        completeness: { kind: "complete" },
+      }),
+    ),
+  );
+  expect(reads.find((read) => read.source === "sync-range")).toMatchObject({
+    object: rangeObject,
+    failure: expect.stringContaining("range unavailable"),
+  });
+});
+
 test("a fork GitHub answers 502 twice keeps its last-good repo while the other fork reads", async () => {
   const h = harness();
   const rate = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };

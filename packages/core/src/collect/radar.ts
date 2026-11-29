@@ -127,8 +127,9 @@ function withDiff<T extends object>(fact: T, entry: DiffRead | undefined): T {
 
 function mrReadiness(m: RawMr): Pick<MrFact, "mergeStatus" | "hasConflicts"> {
   const status = m.detailed_merge_status;
+  if (typeof status !== "string" || !status || ["unchecked", "checking", "preparing"].includes(status)) return {};
   return {
-    ...(typeof status === "string" && status && !["unchecked", "checking", "preparing"].includes(status) ? { mergeStatus: status } : {}),
+    mergeStatus: status,
     ...(typeof m.has_conflicts === "boolean" ? { hasConflicts: m.has_conflicts } : {}),
   };
 }

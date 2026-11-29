@@ -420,6 +420,7 @@ test.each([
   const source = recording(row.timeout, row.failCompare);
   const cache: UpstreamCompares = {};
   const history = verifiedLatestSync(repo, githubRead, false, FIXTURE_NOW);
+  const comparePath = `projects/osdu%2Fpartition/repository/compare?from=${fromSha}&to=${toSha}`;
   for (let sweep = 0; sweep < 2; sweep++) {
     const result = await readUpstream(new Glab(source.exec), { [fork.repo]: repo }, cache, ctx, {
       [fork.repo]: expected.head.sha,
@@ -438,15 +439,27 @@ test.each([
       expect(fact?.syncRange).toBeUndefined();
       expect(cache).toEqual({});
     }
-    if (row.timeout) expect(result.reads.at(-1)?.completeness.kind).toBe("cut");
-    if (row.failCompare) expect(result.reads.at(-1)?.failure).toContain("compare unavailable");
+    expect(result.reads.filter((read) => read.source === fork.upstream)).toEqual([
+      {
+        source: fork.upstream,
+        object: "repository/branches/master",
+        observedAt: FIXTURE_NOW.toISOString(),
+        completeness: { kind: "complete" },
+      },
+    ]);
+    if (row.compares > 0) {
+      const read = result.reads.at(-1);
+      expect(read).toMatchObject({
+        source: "sync-range",
+        object: comparePath,
+        completeness: { kind: row.timeout ? "cut" : "complete" },
+      });
+      if (row.failCompare) expect(read?.failure).toContain("compare unavailable");
+      else expect(read?.failure).toBeUndefined();
+    }
   }
   const comparePaths = source.calls.filter((path) => path.includes("/compare?"));
-  expect(comparePaths).toEqual(
-    Array(row.compares).fill(
-      `projects/osdu%2Fpartition/repository/compare?from=${fromSha}&to=${toSha}`,
-    ),
-  );
+  expect(comparePaths).toEqual(Array(row.compares).fill(comparePath));
 });
 
 test.each([

@@ -124,19 +124,18 @@ export async function readUpstream(
   await pool(ctx.fleet.forks, 3, async (fork) => {
     const project = encodeProject(fork.upstream);
     let object = "repository/branches/master";
-    const record = (): ReadRecord => ({
-      source: fork.upstream, object, observedAt: ctx.clock.now().toISOString(),
+    const record = (target = object, source = fork.upstream): ReadRecord => ({
+      source, object: target, observedAt: ctx.clock.now().toISOString(),
       completeness: { kind: "complete" },
     });
-    async function compare(from: string, to: string, key: string): Promise<UpstreamCommit[] | undefined> {
-      object = `repository/compare?from=${from}&to=${to}`;
+    async function compare(path: string, key: string, read: () => ReadRecord): Promise<UpstreamCommit[] | undefined> {
       let commits = compares[key]?.commits;
       if (!commits || commits.some((commit) => commit.merge === undefined)) {
-        const result = await glab.rest<RawCompare>(`projects/${project}/${object}`);
+        const result = await glab.rest<RawCompare>(path);
         if (!result.commits) throw new Error("compare response has no commits");
         if (result.compare_timeout) {
           reads.push({
-            ...record(),
+            ...read(),
             completeness: {
               kind: "cut", reason: "GitLab compare timed out; total is a lower bound",
               read: result.commits.length, total: result.commits.length + 1,
@@ -150,19 +149,19 @@ export async function readUpstream(
         }));
       }
       compares[key] = { commits, usedAt };
-      reads.push(record());
+      reads.push(read());
       return commits;
     }
+    const repo = repos[fork.repo];
+    const synced = repo?.upstreamSha?.sha;
+    const lastEvaluated = evaluated[fork.repo];
+    const fact: UpstreamFact = {
+      service: fork.id,
+      synced,
+      ...(lastEvaluated ? { evaluated: lastEvaluated } : {}),
+      commits: [],
+    };
     try {
-      const repo = repos[fork.repo];
-      const synced = repo?.upstreamSha?.sha;
-      const lastEvaluated = evaluated[fork.repo];
-      const fact: UpstreamFact = {
-        service: fork.id,
-        synced,
-        ...(lastEvaluated ? { evaluated: lastEvaluated } : {}),
-        commits: [],
-      };
       const branch = await glab.rest<RawBranch>(`projects/${project}/${object}`);
       const headSha = branch.commit.id;
       fact.head = {
@@ -174,7 +173,8 @@ export async function readUpstream(
       if ((synced && sameSha(headSha, synced)) || (lastEvaluated && sameSha(headSha, lastEvaluated))) {
         fact.lag = 0;
       } else if (synced) {
-        const commits = await compare(synced, headSha, `${synced}...${headSha}`);
+        object = `repository/compare?from=${synced}&to=${headSha}`;
+        const commits = await compare(`projects/${project}/${object}`, `${synced}...${headSha}`, record);
         if (commits) {
           const evaluatedAt = lastEvaluated
             ? commits.findIndex((commit) => sameSha(commit.sha, lastEvaluated))
@@ -183,19 +183,27 @@ export async function readUpstream(
           fact.lag = fact.commits.length;
         }
       }
-      upstream[fork.id] = fact;
-      const past = repo?.pastPrs;
-      if (!repo || !past) return;
-      const syncs = mergedSyncs(past, now);
-      const latest = latestInWindow(syncs, now);
-      const range = latest && rangeKey(repo, past, latest, syncs);
-      if (!range) return;
-      const { fromSha, toSha } = range;
-      const commits = fromSha === toSha ? []
-        : await compare(fromSha, toSha, `${project}:${fromSha}...${toSha}`);
-      if (commits) fact.syncRange = { ...range, commits };
     } catch (error) {
       reads.push({ ...record(), failure: errorText(error) });
+      return;
+    }
+    upstream[fork.id] = fact;
+
+    const past = repo?.pastPrs;
+    if (!repo || !past) return;
+    const syncs = mergedSyncs(past, now);
+    const latest = latestInWindow(syncs, now);
+    const range = latest && rangeKey(repo, past, latest, syncs);
+    if (!range) return;
+    const { fromSha, toSha } = range;
+    const rangePath = `projects/${project}/repository/compare?from=${fromSha}&to=${toSha}`;
+    const rangeRead = () => record(rangePath, "sync-range");
+    try {
+      const commits = fromSha === toSha ? []
+        : await compare(rangePath, `${project}:${fromSha}...${toSha}`, rangeRead);
+      if (commits) fact.syncRange = { ...range, commits };
+    } catch (error) {
+      reads.push({ ...rangeRead(), failure: errorText(error) });
     }
   });
   return { upstream, reads };
