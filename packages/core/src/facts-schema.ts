@@ -5,6 +5,7 @@ import { z } from "zod";
 import { LIFECYCLE_WORKFLOWS, type LifecycleKind } from "./config.js";
 import type { Facts } from "./facts.js";
 import { serviceRunsFactSchema } from "./service-runs.js";
+import { readRecordSchema } from "./sweep/record.js";
 
 // Facts in facts.ts is the source of truth. The top level is closed; nested
 // objects drop keys the type does not name, so an older snapshot still loads.
@@ -146,7 +147,22 @@ const repoFact = z.object({
   syncCrons: strings.optional(),
 });
 
+const githubList = <T extends z.ZodType>(row: T) => z.object({
+  read: readRecordSchema,
+  data: z.object({
+    rows: z.array(row),
+    total: z.int().nonnegative().optional(),
+    wholeSince: z.iso.datetime({ offset: true }).nullable().optional(),
+  }).optional(),
+});
+
 const githubFacts = z.object({
+  lists: z.record(z.string(), z.object({
+    pullRequests: githubList(prFact),
+    issues: githubList(issueFact),
+    pastPrs: githubList(pastPrFact),
+    closedIssues: githubList(issueFact.extend({ closedAt: z.string().optional() })),
+  })).optional(),
   repos: z.record(z.string(), repoFact),
   planned: z.record(z.string(), z.boolean()),
   rate: z

@@ -53,9 +53,9 @@ interface RawPr {
   reviewRequests?: { totalCount?: number; nodes?: ({ requestedReviewer?: { login?: string; slug?: string } | null } | null)[] } | null;
   latestReviews?: { totalCount?: number; nodes?: ({ author?: { login?: string } | null; state: string } | null)[] } | null;
   headRef?: { target?: { file?: { object?: { text?: string } | null } | null } } | null;
-  labels?: { nodes?: { name: string }[] };
+  labels?: { nodes?: ({ name: string } | null)[] };
   commits?: {
-    nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { nodes?: RawCheck[] } } | null } }[];
+    nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { nodes?: (RawCheck | null)[] } } | null } }[];
   };
 }
 
@@ -67,7 +67,7 @@ interface RawIssue {
   updatedAt: string;
   author?: { __typename?: string; login?: string } | null;
   authorAssociation?: string;
-  labels?: { nodes?: { name: string }[] };
+  labels?: { nodes?: ({ name: string } | null)[] };
   comments?: { totalCount?: number };
   body?: string | null;
   closedAt?: string | null;
@@ -79,8 +79,8 @@ interface RawRepo {
   autoMergeAllowed?: boolean;
   defaultBranchRef?: { target?: { oid?: string; committedDate?: string } } | null;
   latestRelease?: { tagName: string; publishedAt: string; url: string } | null;
-  pullRequests?: { totalCount?: number; nodes?: RawPr[] };
-  issues?: { totalCount?: number; nodes?: RawIssue[] };
+  pullRequests?: { totalCount?: number; nodes?: (RawPr | null)[] };
+  issues?: { totalCount?: number; nodes?: (RawIssue | null)[] };
   closedIssues?: { nodes?: (RawIssue | null)[] } | null;
   marker?: { text?: string } | null;
   upstreamLog?: {
@@ -100,7 +100,7 @@ interface RawRepo {
   declaration?: { text?: string } | null;
   syncTemplate?: { text?: string } | null;
   pastPrs?: {
-    nodes?: {
+    nodes?: ({
       number: number;
       title: string;
       url: string;
@@ -111,16 +111,16 @@ interface RawRepo {
       headRefName: string;
       baseRefName: string;
       author?: { login?: string } | null;
-    }[];
+    } | null)[];
   };
   pastIssues?: {
-    nodes?: {
+    nodes?: ({
       number: number;
       url: string;
       createdAt: string;
       closedAt?: string | null;
-      labels?: { nodes?: { name: string }[] };
-    }[];
+      labels?: { nodes?: ({ name: string } | null)[] };
+    } | null)[];
   };
   releases?: {
     nodes?: { tagName: string; publishedAt?: string | null; url: string; isDraft?: boolean }[];
@@ -128,10 +128,10 @@ interface RawRepo {
   [workflow: `wf_${string}`]: { text?: string } | null | undefined;
 }
 
-function parseChecks(nodes: RawCheck[] | undefined): CheckFact[] {
+function parseChecks(nodes: (RawCheck | null)[] | undefined): CheckFact[] {
   const out: CheckFact[] = [];
   for (const n of nodes ?? []) {
-    if (n.__typename !== "CheckRun" || n.databaseId === undefined || !n.name) continue;
+    if (n?.__typename !== "CheckRun" || n.databaseId === undefined || !n.name) continue;
     const run = n.checkSuite?.workflowRun ?? undefined;
     out.push({
       id: n.databaseId,
@@ -188,7 +188,7 @@ function parsePr(repo: string, p: RawPr): PrFact {
     author: p.author?.login ?? undefined,
     ...(p.author?.__typename ? { authorApp: p.author.__typename === "Bot" } : {}),
     association: p.authorAssociation ?? undefined,
-    labels: (p.labels?.nodes ?? []).map((l) => l.name),
+    labels: (p.labels?.nodes ?? []).flatMap((label) => label ? [label.name] : []),
     checks: parseChecks(last?.statusCheckRollup?.contexts?.nodes),
     reviewers: parseReviewers(p),
   };
@@ -207,7 +207,7 @@ export function parseHalt(body: string | null | undefined): string | undefined {
 }
 
 function parseIssue(repo: string, i: RawIssue): IssueFact {
-  const labels = (i.labels?.nodes ?? []).map((l) => l.name);
+  const labels = (i.labels?.nodes ?? []).flatMap((label) => label ? [label.name] : []);
   return {
     repo,
     number: i.number,
@@ -288,7 +288,7 @@ export function parseCrons(text: string | undefined): string[] {
 
 function parsePastPrs(raw: RawRepo["pastPrs"]): PastPrFact[] | undefined {
   if (!raw) return undefined;
-  return (raw.nodes ?? []).map((p) => ({
+  return (raw.nodes ?? []).filter((p) => p !== null).map((p) => ({
     number: p.number,
     title: p.title,
     url: p.url,
@@ -304,12 +304,12 @@ function parsePastPrs(raw: RawRepo["pastPrs"]): PastPrFact[] | undefined {
 
 function parsePastIssues(raw: RawRepo["pastIssues"]): PastIssueFact[] | undefined {
   if (!raw) return undefined;
-  return (raw.nodes ?? []).map((i) => ({
+  return (raw.nodes ?? []).filter((i) => i !== null).map((i) => ({
     number: i.number,
     url: i.url,
     createdAt: i.createdAt,
     closedAt: i.closedAt ?? undefined,
-    labels: (i.labels?.nodes ?? []).map((l) => l.name),
+    labels: (i.labels?.nodes ?? []).flatMap((label) => label ? [label.name] : []),
   }));
 }
 
@@ -353,9 +353,9 @@ export function parseRepo(raw: RawRepo): RepoFact {
     marker: raw.marker?.text?.trim() || undefined,
     upstreamSha: parseUpstreamSha(raw.upstreamLog?.target?.history?.nodes),
     declaration: parseDeclaration(raw.declaration?.text ?? undefined),
-    prs: (raw.pullRequests?.nodes ?? []).map((p) => parsePr(repo, p)),
+    prs: (raw.pullRequests?.nodes ?? []).flatMap((p) => p ? [parsePr(repo, p)] : []),
     ...(!Array.isArray(raw.pullRequests?.nodes) ? { prsUnread: true } : {}),
-    issues: (raw.issues?.nodes ?? []).map((i) => parseIssue(repo, i)),
+    issues: (raw.issues?.nodes ?? []).flatMap((i) => i ? [parseIssue(repo, i)] : []),
     ...(!Array.isArray(raw.issues?.nodes) ? { issuesUnread: true } : {}),
     closedIssues: raw.closedIssues?.nodes?.flatMap((issue) => issue ? [{
       ...parseIssue(repo, issue), closedAt: issue.closedAt ?? undefined,

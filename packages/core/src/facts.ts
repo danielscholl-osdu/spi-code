@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { LifecycleData, LifecycleKind } from "./config.js";
+import type { ReadRecord } from "./evidence/index.js";
 import type { ServiceRunsFact } from "./service-runs.js";
 
 // What the sweep read, before any judgment. The model module turns these into
@@ -144,7 +145,20 @@ export interface RepoFact {
   syncCrons?: string[];
 }
 
+export interface GithubList<T> {
+  read: ReadRecord;
+  data?: { rows: T[]; total?: number; wholeSince?: string | null };
+}
+
+export interface GithubLists {
+  pullRequests: GithubList<PrFact>;
+  issues: GithubList<IssueFact>;
+  pastPrs: GithubList<PastPrFact>;
+  closedIssues: GithubList<ClosedIssueFact>;
+}
+
 export interface GithubFacts {
+  lists?: Record<string, GithubLists>;
   repos: Record<string, RepoFact>;
   planned: Record<string, boolean>;
   // `cost` is what this sweep's query spent, so the rib's own share is visible.

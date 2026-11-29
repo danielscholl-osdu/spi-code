@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from "vitest";
+import { pullsComplete } from "../../src/brief/repo-today.js";
+import { forkReads } from "../../src/brief/service-home.js";
+import { serviceWork } from "../../src/brief/service-work.js";
 import { JOB_LOG_LIMIT } from "../../src/collect/lifecycle.js";
 import { releaseBodyKey } from "../../src/collect/releases.js";
 import {
   CORE_LIB_REPO,
   fleetOf,
   GITLAB_EVERY_MS,
+  PAST_PR_PAGE,
   RELEASES_EVERY_MS,
   SECURITY_EVERY_MS,
   STACK_REPO,
@@ -16,9 +20,10 @@ import {
 import { createContext } from "../../src/context.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/index.js";
 import type { ExecOutput } from "../../src/exec/port.js";
-import { emptyFacts } from "../../src/facts.js";
+import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
-import { GATEWAY_RETRY_WAIT_MS, GraphqlBudget } from "../../src/forge.js";
+import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
+import { buildModel } from "../../src/model/index.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
@@ -1727,4 +1732,272 @@ test("a main run re-running reads its failed attempt's jobs, and a cut listing i
     "Deploy and Test",
   ]);
   expect(runs()?.mainJobsCut).toBeUndefined();
+});
+
+const githubListFields = ["pullRequests", "issues", "pastPrs", "closedIssues"] as const;
+const partitionRepo = "owner/partition";
+const storageRepo = "owner/storage";
+const githubForks = [
+  { id: "partition", repo: partitionRepo, upstream: "osdu/partition" },
+  { id: "storage", repo: storageRepo, upstream: "osdu/storage" },
+];
+
+function listHarness() {
+  const h = harness();
+  let generation = 1;
+  let broken: keyof GithubLists | "pastIssues" | undefined;
+  let nullNode = false;
+  let graphError = true;
+  let full = false;
+  const updatedAt = (day: number) => new Date(Date.parse(START) - day * 86_400_000).toISOString();
+  const raw = (repo: string) => {
+    const url = `https://github.com/${repo}`;
+    const pr = (number: number, day = 0) => ({
+      number,
+      title: `PR ${number}`,
+      url: `${url}/pull/${number}`,
+      createdAt: START,
+      updatedAt: updatedAt(day),
+      isDraft: false,
+      headRefName: "feature",
+      baseRefName: "main",
+      headRefOid: "head",
+    });
+    const issue = (number: number, day = 0) => ({
+      ...pr(number, day),
+      url: `${url}/issues/${number}`,
+      updatedAt: updatedAt(day),
+    });
+    const pastPr = (number: number, day = 0) => ({ ...pr(number, day), mergedAt: START });
+    const pastIssue = (number: number, day = 0) => ({ ...issue(number, day), closedAt: START });
+    const result = {
+      nameWithOwner: repo,
+      url,
+      pullRequests: { totalCount: 1, nodes: [pr(generation)] },
+      issues: { totalCount: 1, nodes: [issue(generation + 10)] },
+      pastPrs: {
+        nodes: full
+          ? Array.from({ length: PAST_PR_PAGE }, (_, i) => pastPr(i + 30, i))
+          : [pastPr(generation + 30), ...(generation === 2 ? [pastPr(1)] : [])],
+      },
+      pastIssues: { nodes: [pastIssue(generation + 40)] },
+      closedIssues: {
+        nodes: full
+          ? Array.from({ length: 20 }, (_, i) => pastIssue(i + 50, i))
+          : [pastIssue(generation + 50)],
+      },
+    };
+    if (repo === partitionRepo && broken && nullNode)
+      return {
+        ...result,
+        [broken]: { ...result[broken], nodes: [null] },
+      };
+    return result;
+  };
+  const ok = (data: object, errors: GqlError[] = []): ExecOutput => ({
+    stdout: JSON.stringify({
+      data: {
+        ...data,
+        spicodeBudget: { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" },
+      },
+      errors,
+    }),
+    stderr: "",
+    exit: errors.length ? 1 : 0,
+  });
+  h.setRoute((cmd, args) => {
+    const query = args.find((a) => a.startsWith("query=")) ?? "";
+    if (cmd !== "gh") return undefined;
+    if (query.includes("stack: repository"))
+      return ok({
+        stack: {
+          object: {
+            text: `forks:
+  - service: partition
+    repo: ${partitionRepo}
+  - service: storage
+    repo: ${storageRepo}
+`,
+          },
+        },
+      });
+    if (query.includes("r_fork0:"))
+      return ok(
+        { r_fork0: raw(partitionRepo) },
+        broken && graphError
+          ? [{ message: "list unavailable", path: ["r_fork0", broken, "nodes", 0] }]
+          : [],
+      );
+    if (query.includes("r_fork1:")) return ok({ r_fork1: raw(storageRepo) });
+    return undefined;
+  });
+  const sweeper = createSweeper(h.options);
+  return {
+    sweeper,
+    ctx: { ...h.options.ctx, fleet: fleetOf(githubForks) },
+    clock: h.options.ctx.clock,
+    raw,
+    next() {
+      generation++;
+      h.advance(1000);
+    },
+    fail(field: typeof broken, useNull = false, reportError = true) {
+      broken = field;
+      nullNode = useNull;
+      graphError = reportError;
+    },
+    fill() {
+      full = true;
+    },
+  };
+}
+
+test.each(githubListFields)(
+  "the sweeper retains only the failed %s list beside the legacy repository",
+  async (field) => {
+    const h = listHarness();
+    const { sweeper, ctx, clock } = h;
+    await sweeper.sweep();
+    const data = sweeper.facts.github.data;
+    const prior = data?.lists?.[partitionRepo];
+    const repoAtFirstRead = data?.repos[partitionRepo];
+    expect(prior?.pullRequests.data?.total).toBe(1);
+    h.fail(field);
+    h.next();
+    await sweeper.sweep();
+    const { facts, reads } = sweeper;
+    const fresh = facts.github.data?.lists?.[partitionRepo];
+    const newAt = clock.now().toISOString();
+    expect(facts.github.at).toBe(newAt);
+    expect(fresh?.[field]).toMatchObject({
+      read: { failure: "list unavailable", retainedFrom: START },
+    });
+    expect(fresh?.[field].data).toEqual(prior?.[field].data);
+    for (const other of githubListFields.filter((other) => other !== field)) {
+      expect(fresh?.[other].read).toMatchObject({
+        observedAt: newAt,
+        completeness: { kind: "complete" },
+      });
+      expect(fresh?.[other].read.failure).toBeUndefined();
+      expect(fresh?.[other].data?.rows[0]?.number).not.toBe(prior?.[other].data?.rows[0]?.number);
+    }
+    expect(facts.github.data?.repos[storageRepo]?.prs[0]?.number).toBe(2);
+    const heldRepo = facts.github.data?.repos[partitionRepo];
+    if (field === "closedIssues") {
+      expect(heldRepo?.prs[0]?.number).toBe(2);
+      expect(heldRepo?.closedIssues).toBeUndefined();
+    } else expect(heldRepo).toEqual(repoAtFirstRead);
+
+    const model = buildModel(facts, clock.now(), { reads }, ctx);
+    const line = model.lines.find(({ fork }) => fork.repo === partitionRepo);
+    if (!line) throw new Error("missing partition line");
+    expect(forkReads(facts, reads, line).pulls).toBe(field === "closedIssues");
+    expect(pullsComplete(partitionRepo, facts, reads)).toBe(field === "closedIssues");
+    const withoutLists = structuredClone(facts);
+    if (withoutLists.github.data) delete withoutLists.github.data.lists;
+    expect(model).toEqual(buildModel(withoutLists, clock.now(), { reads }, ctx));
+    expect(reads.github?.some((record) => record.source === "github-list")).toBe(false);
+
+    const work = serviceWork(model, facts, reads, new Map()).get("partition");
+    expect(work?.pulls.read).toBe(field !== "pullRequests");
+    expect(work?.issues.read).toBe(field !== "issues");
+    expect(work?.pulls.pastRead).toBe(field !== "pastPrs");
+    expect(work?.issues.closedRead).toBe(field !== "closedIssues");
+    if (field === "pullRequests") {
+      expect(work?.pulls).toMatchObject({ count: null, at: START });
+      expect(work?.pulls.rows.filter((row) => row.number === 1)).toMatchObject([
+        { state: "merged" },
+      ]);
+    }
+
+    h.fail(undefined);
+    h.next();
+    await sweeper.sweep();
+    const recovered = sweeper.facts.github.data?.lists?.[partitionRepo]?.[field];
+    expect(recovered?.read.failure).toBeUndefined();
+    expect(recovered?.read.retainedFrom).toBeUndefined();
+    expect(recovered?.data?.rows[0]?.number).not.toBe(prior?.[field].data?.rows[0]?.number);
+  },
+);
+
+test.each([
+  ["pullRequests", true, true],
+  ["pullRequests", false, true],
+  ["pullRequests", true, false],
+  ["pullRequests", false, false],
+  ["issues", true, false],
+  ["pastPrs", true, false],
+  ["pastIssues", true, false],
+  ["closedIssues", true, false],
+] as const)(
+  "a null %s node keeps the sibling fresh (prior %s, error %s)",
+  async (field, prior, graphError) => {
+    const h = listHarness();
+    if (prior) {
+      await h.sweeper.sweep();
+      h.next();
+    }
+    h.fail(field, true, graphError);
+    await h.sweeper.sweep();
+    const { facts, reads } = h.sweeper;
+    expect(facts.github.error).toBeUndefined();
+    expect(facts.github.data?.repos[storageRepo]?.prs[0]?.number).toBe(prior ? 2 : 1);
+    const repoRead = reads.github?.find((record) => record.object === partitionRepo);
+    const fact = facts.github.data?.repos[partitionRepo];
+    expect(fact?.prsUnread).toBeUndefined();
+    expect(fact?.issuesUnread).toBeUndefined();
+    if (field === "closedIssues") {
+      expect(repoRead?.failure).toBeUndefined();
+      expect(fact?.closedIssues).toEqual([]);
+      expect(pullsComplete(partitionRepo, facts, reads)).toBe(true);
+    } else {
+      expect(repoRead?.failure).toBeTruthy();
+      expect(pullsComplete(partitionRepo, facts, reads)).toBe(false);
+      const model = buildModel(facts, h.clock.now(), { reads }, h.ctx);
+      const line = model.lines.find(({ fork }) => fork.repo === partitionRepo);
+      if (!line) throw new Error("missing partition line");
+      expect(forkReads(facts, reads, line).pulls).toBe(false);
+    }
+    if (field !== "pastIssues") {
+      const list = facts.github.data?.lists?.[partitionRepo]?.[field];
+      expect(list?.read.failure).toBeTruthy();
+      expect(list?.read.retainedFrom).toBe(prior ? START : undefined);
+      if (prior) expect(list?.data?.rows).toHaveLength(1);
+      else expect(list?.data).toBeUndefined();
+    }
+  },
+);
+
+test("recent closed and past lists are whole only as far back as a full page proves", async () => {
+  const h = listHarness();
+  await h.sweeper.sweep();
+  const before = h.sweeper.facts.github.data?.lists?.[partitionRepo];
+  expect(before?.closedIssues.data?.wholeSince).toBeNull();
+  expect(before?.pastPrs.data?.wholeSince).toBeNull();
+  h.fill();
+  h.next();
+  await h.sweeper.sweep();
+  const after = h.sweeper.facts.github.data?.lists?.[partitionRepo];
+  const past = h.raw(partitionRepo).pastPrs.nodes.at(-1)?.updatedAt;
+  const closed = h.raw(partitionRepo).closedIssues.nodes.at(-1)?.updatedAt;
+  expect(after?.pastPrs.data?.wholeSince).toBe(past);
+  expect(after?.closedIssues.data?.wholeSince).toBe(closed);
+  expect(
+    h.sweeper.reads.github?.find((record) => record.object === partitionRepo)?.completeness.kind,
+  ).toBe("complete");
+});
+
+test("a proven legacy list observation can be held on the first new read", async () => {
+  const h = listHarness();
+  await h.sweeper.sweep();
+  const github = h.sweeper.facts.github.data;
+  if (!github) throw new Error("Missing prior GitHub facts");
+  delete github.lists;
+  h.fail("pullRequests");
+  h.next();
+  await h.sweeper.sweep();
+  expect(h.sweeper.facts.github.data?.lists?.[partitionRepo]?.pullRequests).toMatchObject({
+    read: { failure: "list unavailable", retainedFrom: START },
+    data: { total: 1, rows: [{ number: 1 }] },
+  });
 });

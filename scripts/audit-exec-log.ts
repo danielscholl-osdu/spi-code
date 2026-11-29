@@ -192,6 +192,11 @@ const RUNS_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS}]}
 const SERVICE_RUN_PAGE = `${REPO}actions/runs\\?per_page=60&created=%3E%3D\\d{4}-\\d\\d-\\d\\dT\\d\\d%3A\\d\\d%3A\\d\\dZ`;
 const SERVICE_RUN_JQ =
   "{total: .total_count, runs: [.workflow_runs[] | {id, workflowId: .workflow_id, name, path, branch: .head_branch, attempt: .run_attempt, status, conclusion, createdAt: .created_at, startedAt: .run_started_at, updatedAt: .updated_at, url: .html_url}]}";
+const SERVICE_ATTEMPT_JQ =
+  "{id, workflowId: .workflow_id, name, path, branch: .head_branch, attempt: .run_attempt, status, conclusion, createdAt: .created_at, startedAt: .run_started_at, updatedAt: .updated_at, url: .html_url, event, prNumber: (if (.pull_requests | length) == 1 then .pull_requests[0].number else null end), revision: .head_sha, title: .display_title}";
+const SERVICE_WORKFLOW_PAGE_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${SERVICE_ATTEMPT_JQ}]}`;
+const SERVICE_WORKFLOW_LIST_JQ =
+  "{total: .total_count, workflows: [.workflows[] | {id, name, path, state}]}";
 const JOB_JQ =
   "{id, name, status, conclusion, started_at, completed_at, html_url, run_attempt, steps: [(.steps // [])[] | {number, name, status, conclusion, started_at, completed_at}]}";
 const COMPARE_JQ =
@@ -262,6 +267,42 @@ export const REST_SHAPES: readonly RestShape[] = [
     "rest",
     `${REPO}actions/workflows/${N}/runs\\?per_page=10`,
     SERVICE_RUN_JQ,
+  ),
+  shape("service recent runs", "gh", "rest", SERVICE_RUN_PAGE, SERVICE_WORKFLOW_PAGE_JQ),
+  shape(
+    "service workflow list",
+    "gh",
+    "rest",
+    `${REPO}actions/workflows\\?per_page=100`,
+    SERVICE_WORKFLOW_LIST_JQ,
+  ),
+  shape(
+    "service main runs",
+    "gh",
+    "rest",
+    `${REPO}actions/workflows/${N}/runs\\?branch=main&per_page=30`,
+    SERVICE_WORKFLOW_PAGE_JQ,
+  ),
+  shape(
+    "service branch runs",
+    "gh",
+    "rest",
+    `${REPO}actions/workflows/${N}/runs\\?per_page=30`,
+    SERVICE_WORKFLOW_PAGE_JQ,
+  ),
+  shape(
+    "service carried branch runs",
+    "gh",
+    "rest",
+    `${REPO}actions/workflows/${N}/runs\\?per_page=30&branch=(?:[A-Za-z0-9_.!'()*~-]|%[0-9A-F]{2})+`,
+    SERVICE_WORKFLOW_PAGE_JQ,
+  ),
+  shape(
+    "service run attempt",
+    "gh",
+    "rest",
+    `${REPO}actions/runs/${N}/attempts/${N}`,
+    SERVICE_ATTEMPT_JQ,
   ),
   shape("run", "gh", "rest", `${REPO}actions/runs/${N}`, RUN_FIELDS),
   shape(

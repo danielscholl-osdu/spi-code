@@ -6,6 +6,7 @@ import { parseGithub } from "../../src/collect/github-parse.js";
 import {
   buildQueries,
   cutsOf,
+  GITHUB_LIST_SOURCE,
   GITHUB_READS_AT_ONCE,
   mergeReads,
   readGithub,
@@ -13,7 +14,7 @@ import {
 } from "../../src/collect/github-read.js";
 import { fleetOf, MARKER_PATH, plannedRepo, STACK_REPO, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
-import { envelopeOf } from "../../src/evidence/index.js";
+import { envelopeOf, type ReadRecord } from "../../src/evidence/index.js";
 import { type Exec, RecordingExec, ReplayExec } from "../../src/exec/index.js";
 import { emptyFacts } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
@@ -63,6 +64,8 @@ const response = (
   exit: errors.length ? 1 : 0,
 });
 const parse = (data: Record<string, unknown>) => data;
+const repoRecords = (records: readonly ReadRecord[]) =>
+  records.filter((record) => record.source !== GITHUB_LIST_SOURCE);
 const missingMarker = {
   type: "NOT_FOUND",
   message: `Could not resolve file for path '${MARKER_PATH}'.`,
@@ -140,8 +143,10 @@ it("replays one query per fork, merges repos and charges every cost only to the 
     const gh = new Gh(exec, undefined, new GraphqlBudget(clock));
     const { facts, records } = await readGithub(gh, ctx, parse);
     expect(facts).toEqual({ ...base, ...forks(0, 5) });
-    expect(records).toHaveLength(8);
-    expect(records.every((r) => !r.failure && r.completeness.kind === "complete")).toBe(true);
+    expect(repoRecords(records)).toHaveLength(8);
+    expect(
+      repoRecords(records).every((r) => !r.failure && r.completeness.kind === "complete"),
+    ).toBe(true);
     expect(gh.budget.snapshot()).toMatchObject({ spent: 18, resetAt, calls: 6 });
   });
 });
@@ -168,7 +173,7 @@ it("keeps at most GITHUB_READS_AT_ONCE requests in flight across a 13-fork fleet
     ["r_template", "r_stack", "p_0"],
     ...Array.from({ length: 13 }, (_, i) => [`r_fork${i}`]),
   ]);
-  expect(records.every((r) => !r.failure)).toBe(true);
+  expect(repoRecords(records).every((r) => !r.failure)).toBe(true);
 });
 
 it("keeps missing PR-head and main markers absent and the GitHub area fresh", async () => {
@@ -230,10 +235,10 @@ it("keeps missing PR-head and main markers absent and the GitHub area fresh", as
         { number: 7, title: pr.title, headMarker: undefined },
         { number: 8, headMarker: "adopted" },
       ]);
-      expect(records.every((r) => r.failure === undefined)).toBe(true);
-      expect(envelopeOf(records, { intervalMs: 300_000, now: Date.parse(now) }).state).toBe(
-        "fresh",
-      );
+      expect(repoRecords(records).every((r) => r.failure === undefined)).toBe(true);
+      expect(
+        envelopeOf(repoRecords(records), { intervalMs: 300_000, now: Date.parse(now) }).state,
+      ).toBe("fresh");
       expect(gh.budget.snapshot()).toMatchObject({ calls: 2, spent: 5, remaining: 95 });
     },
   );
@@ -257,13 +262,26 @@ it.each(
       context(1),
       parseGithub,
     );
-    const failures = records.filter((r) => r.failure);
+    const failures = repoRecords(records).filter((r) => r.failure);
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({
       object: "example/fork0",
       failure: errors.at(-1)?.message,
     });
-    expect(envelopeOf(records, { intervalMs: 300_000, now: Date.parse(now) }).state).toBe("failed");
+    const pullError = (errors as GqlError[]).find(
+      (error) => error.path?.[1] === "pullRequests" && error.path.length !== 7,
+    );
+    if (pullError)
+      expect(records).toContainEqual(
+        expect.objectContaining({
+          source: GITHUB_LIST_SOURCE,
+          object: "example/fork0@pullRequests",
+          failure: pullError.message,
+        }),
+      );
+    expect(
+      envelopeOf(repoRecords(records), { intervalMs: 300_000, now: Date.parse(now) }).state,
+    ).toBe("failed");
   });
 });
 
@@ -290,9 +308,9 @@ it.each([undefined, null, { r_fork0: null }])(
         );
         expect(facts.repos["example/fork0"]).toBeUndefined();
         expect(records.find((r) => r.object === "example/fork0")?.failure).toBeTruthy();
-        expect(envelopeOf(records, { intervalMs: 300_000, now: Date.parse(now) }).state).toBe(
-          "failed",
-        );
+        expect(
+          envelopeOf(repoRecords(records), { intervalMs: 300_000, now: Date.parse(now) }).state,
+        ).toBe("failed");
       },
     );
   },
@@ -360,10 +378,10 @@ it("marks a truncated pulls connection cut without affecting other repos", async
       read: 1,
       total: 41,
     });
-    expect(records.filter((r) => r.completeness.kind === "complete")).toHaveLength(7);
-    expect(envelopeOf(records, { intervalMs: 300_000, now: Date.parse(now) }).state).toBe(
-      "incomplete",
-    );
+    expect(repoRecords(records).filter((r) => r.completeness.kind === "complete")).toHaveLength(7);
+    expect(
+      envelopeOf(repoRecords(records), { intervalMs: 300_000, now: Date.parse(now) }).state,
+    ).toBe("incomplete");
   });
 });
 
@@ -381,8 +399,12 @@ it("a failed fork reports a failure only for itself and leaves the rest fresh", 
       parse,
     );
     expect(facts).toEqual({ ...base, ...forks(1, 6) });
-    expect(records.filter((r) => r.failure).map((r) => r.object)).toEqual(["example/fork0"]);
-    const fresh = records.filter((r) => !r.failure);
+    expect(
+      repoRecords(records)
+        .filter((r) => r.failure)
+        .map((r) => r.object),
+    ).toEqual(["example/fork0"]);
+    const fresh = repoRecords(records).filter((r) => !r.failure);
     expect(fresh).toHaveLength(8);
     expect(envelopeOf(fresh, { intervalMs: 300_000, now: Date.parse(now) }).state).toBe("fresh");
   });
@@ -398,7 +420,7 @@ it("scopes partial GraphQL errors to their repo, ignores absent planned probes, 
     }),
   };
   const { records } = await readGithub(gh, ctx, parse);
-  expect(records.filter((r) => r.failure)).toMatchObject([
+  expect(repoRecords(records).filter((r) => r.failure)).toMatchObject([
     { object: "example/fork0", failure: "forbidden" },
     { object: "example/fork4", failure: "GraphQL did not return example/fork4" },
   ]);
@@ -549,7 +571,7 @@ describe("a request GitHub cuts short or answers with a gateway error", () => {
       const ctx = busy(["search"]);
       const { gh, sent, sleeps } = fixtureGh({ stdout, stderr });
       const { facts, records } = await readGithub(gh, ctx, parse);
-      expect(records.filter((r) => r.failure)).toEqual([
+      expect(repoRecords(records).filter((r) => r.failure)).toEqual([
         expect.objectContaining({ object: "example/heavy-search", failure }),
       ]);
       for (const id of ["storage", "indexer", "workflow", "queue"])
@@ -560,7 +582,7 @@ describe("a request GitHub cuts short or answers with a gateway error", () => {
       ]);
       expect(sleeps).toEqual(waits ? [GATEWAY_RETRY_WAIT_MS] : []);
       expect(
-        sweepReadProgress("github", records, now, undefined, undefined, ctx.fleet),
+        sweepReadProgress("github", repoRecords(records), now, undefined, undefined, ctx.fleet),
       ).toMatchObject({ failed: { count: 1, services: ["search"] } });
     },
   );
@@ -582,7 +604,7 @@ describe("a request GitHub cuts short or answers with a gateway error", () => {
         ["osdu-spi-a"],
         ["osdu-spi-b", "osdu-spi-c"],
       ]);
-      expect(records.filter((r) => r.failure)).toEqual([
+      expect(repoRecords(records).filter((r) => r.failure)).toEqual([
         expect.objectContaining({ object: "example/heavy-stack", failure }),
       ]);
       expect(sleeps).toEqual(waits ? [GATEWAY_RETRY_WAIT_MS, GATEWAY_RETRY_WAIT_MS] : []);

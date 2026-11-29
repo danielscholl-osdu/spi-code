@@ -14,6 +14,7 @@ import {
   TEMPLATE_REPO,
 } from "../config.js";
 import type { CoreContext } from "../context.js";
+import type { GithubLists } from "../facts.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import { ForgeError, type Gh, type GqlError } from "../forge.js";
 import { pool } from "../util.js";
@@ -40,7 +41,8 @@ const PAST_PULLS = `pastPrs: pullRequests(states: [MERGED, CLOSED], first: ${PAS
   number title url createdAt updatedAt mergedAt closedAt headRefName baseRefName author { login }
 } }`;
 
-const CLOSED_ISSUES = `closedIssues: issues(states: CLOSED, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+export const CLOSED_ISSUE_PAGE = 20;
+const CLOSED_ISSUES = `closedIssues: issues(states: CLOSED, first: ${CLOSED_ISSUE_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
   number title url createdAt updatedAt closedAt author { __typename login }
   labels(first: 15) { totalCount nodes { name } }
 } }`;
@@ -143,6 +145,33 @@ export function mergeReads(reads: Record<string, unknown>[]): Record<string, unk
 
 type Cut = Extract<ReadCompleteness, { kind: "cut" }>;
 
+export const GITHUB_LIST_SOURCE = "github-list";
+const LISTS = ["pullRequests", "issues", "pastPrs", "closedIssues"] as const satisfies (keyof GithubLists)[];
+export const githubListKey = (repo: string, list: keyof GithubLists) => `${repo}@${list}`;
+const complete = Object.freeze({ kind: "complete" } as const);
+
+function listNodes(raw: unknown, field: string) {
+  const list = objectOf(raw) ? raw[field] : undefined;
+  return objectOf(list) && Array.isArray(list.nodes) ? list.nodes : undefined;
+}
+
+function listRecord(raw: unknown, repo: string, field: keyof GithubLists,
+  errors: GqlError[], observedAt: string): ReadRecord {
+  const nodes = listNodes(raw, field);
+  const list = objectOf(raw) ? raw[field] : undefined;
+  const total = objectOf(list) ? list.totalCount : undefined;
+  const open = field === "pullRequests" || field === "issues";
+  const failure = errors.filter((error) => !error.path || error.path.length < 2 || error.path[1] === field)
+    .map((error) => error.message).join("; ") ||
+    (!nodes || nodes.some((node) => node === null) ? `GraphQL did not return all ${field} nodes` : undefined) ||
+    (open && (typeof total !== "number" || !Number.isSafeInteger(total) || total < (nodes?.length ?? 0))
+      ? `GraphQL did not return a valid ${field} total` : undefined);
+  const object = githubListKey(repo, field);
+  const completeness = !failure && nodes && typeof total === "number" && total > nodes.length
+    ? { kind: "cut", reason: field, read: nodes.length, total } as const : complete;
+  return { source: GITHUB_LIST_SOURCE, object, observedAt, completeness, ...(failure ? { failure } : {}) };
+}
+
 function objectOf(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -232,10 +261,12 @@ export async function readGithub<T>(
       repoErrors.every((error) => error.type === "NOT_FOUND");
     const failure = absentPlanned ? undefined : repoErrors.length
       ? repoErrors.map((error) => error.message).join("; ")
-      : raw == null ? `GraphQL did not return ${repo}` : undefined;
+      : raw == null ? `GraphQL did not return ${repo}`
+        : ["pullRequests", "issues", "pastPrs", "pastIssues"].some(
+          (field) => listNodes(raw, field)?.some((node) => node === null),
+        ) ? "GraphQL returned a null repository list node" : undefined;
     const closedFailure = closedErrors.map((error) => error.message).join("; ");
     const observedAt = result.observedAt;
-    const complete = { kind: "complete" } as const;
     return [{
       source: "github", object: repo, observedAt,
       completeness: cutsOf(data[alias])[0] ?? complete,
@@ -243,7 +274,8 @@ export async function readGithub<T>(
     }, ...(closedFailure ? [{
       source: "github", object: `${repo}@closed-issues`, observedAt,
       completeness: complete, failure: closedFailure,
-    }] : [])];
+    }] : []), ...(alias.startsWith("r_fork")
+      ? LISTS.map((field) => listRecord(raw, repo, field, errors, observedAt)) : [])];
   }));
   return { facts: parse(data, ctx), records };
 }

@@ -3,7 +3,7 @@
 
 import type { ServiceHome } from "@spi-code/contracts";
 import type { ServiceIssue, ServicePull, ServiceWork } from "@spi-code/contracts";
-import type { Facts, IssueFact, PrFact } from "../facts.js";
+import type { Facts, GithubList, IssueFact, PrFact } from "../facts.js";
 import type { Model } from "../model/index.js";
 import { plainText } from "../readings/index.js";
 import type { SweepReads } from "../sweep/index.js";
@@ -28,6 +28,10 @@ function issueRow(issue: IssueFact & { closedAt?: string }, state: ServiceIssue[
     ...(issue.halt ? { halt: plainText(issue.halt) } : {}) };
 }
 
+function listRead(area: Facts["github"], list: GithubList<unknown>) {
+  return readOf({ ...area, at: list.read.observedAt }, [list.read], () => true, !!list.data);
+}
+
 export function serviceWork(
   model: Model,
   facts: Facts,
@@ -41,14 +45,24 @@ export function serviceWork(
     const read = readOf(facts.github, reads.github,
       (record) => record.source === repo || record.object === repo, !!github);
     const home = homes.get(id);
-    const open = github && !github.prsUnread ? line.prs : undefined;
-    const past = github ? line.past : undefined;
-    const issues = github && !github.issuesUnread ? github.issues : undefined;
+    const lists = facts.github.data?.lists?.[repo];
+    const pullsRead = lists ? listRead(facts.github, lists.pullRequests) : read;
+    const issuesRead = lists ? listRead(facts.github, lists.issues) : read;
+    const past = lists ? lists.pastPrs.data?.rows : github ? line.past : undefined;
+    const pastState = lists && listRead(facts.github, lists.pastPrs);
+    const pastRead = pastState?.read ?? past !== undefined;
+    const pastCoversHeld = pastState?.at && pullsRead.at && Date.parse(pastState.at) >= Date.parse(pullsRead.at);
+    const merged = new Set(lists && !pullsRead.read && (pastRead || pastCoversHeld)
+      ? past?.filter((pr) => pr.mergedAt).map((pr) => pr.number) : []);
+    const open = (lists ? lists.pullRequests.data?.rows : github && !github.prsUnread
+      ? line.prs.map(({ pr }) => pr) : undefined)?.filter((pr) => !merged.has(pr.number));
+    const issues = lists ? lists.issues.data?.rows : github && !github.issuesUnread ? github.issues : undefined;
     const closedFailed = (reads.github ?? []).some((record) =>
       record.object === `${repo}@closed-issues` && record.failure !== undefined);
-    const closed = closedFailed ? undefined : github?.closedIssues;
+    const closed = lists ? lists.closedIssues.data?.rows : closedFailed ? undefined : github?.closedIssues;
+    const closedRead = lists ? listRead(facts.github, lists.closedIssues).read : closed !== undefined;
     const pulls: ServicePull[] = [
-      ...(open ?? []).map(({ pr }): ServicePull => {
+      ...(open ?? []).map((pr): ServicePull => {
         const station = home?.stations.find(({ pr: pull }) => pr.url === pull?.url);
         const waiting = home?.overview.find((row) => row.section === "waiting" && row.links[0]?.url === pr.url);
         const reviews = pr.reviewers;
@@ -63,7 +77,7 @@ export function serviceWork(
           ...(carries ? { carries } : {}), ...(reviewers ? { reviewers } : {}),
           ...(reviews?.cut ? { reviewersCut: true } : {}) };
       }),
-      ...(past ?? []).filter((pr) => !open?.some(({ pr: current }) => pr.number === current.number))
+      ...(past ?? []).filter((pr) => !open?.some((current) => pr.number === current.number))
         .map((pr): ServicePull => {
           const finishedAt = time(pr.mergedAt ?? pr.closedAt);
           return { ...identity(pr), state: pr.mergedAt ? "merged" : "closed", head: pr.head,
@@ -80,22 +94,23 @@ export function serviceWork(
       }
       return row;
     });
-    const issuesPartial = issues !== undefined && (github?.openIssues ?? issues.length) > issues.length;
-    const prsTotal = github?.openPrs ?? open?.length ?? 0;
+    const issueTotal = lists ? lists.issues.data?.total : github?.openIssues;
+    const issuesPartial = !!issues && (issueTotal ?? issues.length) > issues.length;
+    const prsTotal = (lists ? lists.pullRequests.data?.total : github?.openPrs) ?? open?.length ?? 0;
     const prsPartial = !!open && prsTotal > open.length;
     return [id, {
       pulls: {
-        count: open && (read.read || !prsPartial) ? prsTotal : null,
+        count: open && (pullsRead.read || (!lists && !prsPartial)) ? prsTotal : null,
         partial: prsPartial,
-        pastRead: past !== undefined,
-        ...read,
+        pastRead,
+        ...pullsRead,
         rows: pulls,
       },
       issues: {
-        count: issues && !issuesPartial ? issueRows.filter(({ tracks }) => !tracks).length : null,
+        count: issues && !issuesPartial && (!lists || issuesRead.read) ? issueRows.filter(({ tracks }) => !tracks).length : null,
         partial: issuesPartial,
-        closedRead: closed !== undefined,
-        ...read,
+        closedRead,
+        ...issuesRead,
         rows: [...issueRows, ...(closed ?? []).filter((issue) => !issues?.some(({ number }) => number === issue.number))
           .map((issue) => issueRow(issue, "closed"))
           .sort((a, b) => (Date.parse(b.closedAt ?? "") || 0) - (Date.parse(a.closedAt ?? "") || 0))],

@@ -17,6 +17,11 @@ import { deflateRawSync, deflateSync, gzipSync, inflateRawSync } from "node:zlib
 import { afterEach, describe, expect, test } from "vitest";
 import { buildQueries } from "../packages/core/src/collect/github-read.js";
 import { CODE_JQ } from "../packages/core/src/collect/security.js";
+import { readServiceRuns } from "../packages/core/src/collect/service-runs.js";
+import { fleetOf } from "../packages/core/src/config.js";
+import { createContext } from "../packages/core/src/context.js";
+import { RecordingExec } from "../packages/core/src/exec/recording.js";
+import { Gh } from "../packages/core/src/forge.js";
 import {
   auditSweep,
   callTargets,
@@ -303,6 +308,15 @@ const SHAPES: {
     [
       ["service run history", "actions/runs?per_page=60&created=%3E%3D2026-11-02T09%3A00%3A00Z"],
       ["service workflow runs", "actions/workflows/31/runs?per_page=10"],
+      ["service recent runs", "actions/runs?per_page=60&created=%3E%3D2026-11-02T09%3A00%3A00Z"],
+      ["service workflow list", "actions/workflows?per_page=100"],
+      ["service main runs", "actions/workflows/31/runs?branch=main&per_page=30"],
+      ["service branch runs", "actions/workflows/31/runs?per_page=30"],
+      [
+        "service carried branch runs",
+        "actions/workflows/31/runs?per_page=30&branch=release%2Fnext",
+      ],
+      ["service run attempt", "actions/runs/31/attempts/1"],
     ] as const
   ).map(([id, path]) => ({
     cmd: "gh",
@@ -367,6 +381,73 @@ describe("call shapes", () => {
       ["Azure/osdu-spi", "Azure/osdu-spi-planned", "Azure/osdu-spi-stack"],
       ...forks.map((f) => [f.repo]),
     ]);
+  });
+
+  test("classifies the actual service run requests from core", async () => {
+    const repo = "example/widgets";
+    const ctx = createContext({
+      fleet: fleetOf([{ id: "widgets", repo, upstream: "upstream/widgets" }]),
+      clock: { now: () => new Date("2026-11-16T09:00:00Z") },
+    });
+    const run = (id: number, branch: string) => ({
+      id,
+      workflowId: id,
+      name: `Workflow ${id}`,
+      branch,
+      event: "push",
+      attempt: 1,
+      status: "completed",
+      conclusion: "failure",
+      url: `https://github.com/${repo}/actions/runs/${id}`,
+      createdAt: "2026-11-16T06:00:00Z",
+    });
+    const retry = { ...run(1, "main"), attempt: 2, status: "in_progress", conclusion: null };
+    const page = (...runs: unknown[]) => ({ total: runs.length, runs });
+    const routes: Record<string, unknown> = {
+      "runs?per_page=60&created=%3E%3D2026-11-02T09%3A00%3A00Z": page(retry),
+      "workflows?per_page=100": {
+        total: 2,
+        workflows: [1, 2].map((id) => ({
+          id,
+          path: `.github/workflows/flow-${id}.yml`,
+          name: `Workflow ${id}`,
+          state: "active",
+        })),
+      },
+      "workflows/1/runs?branch=main&per_page=30": page(retry),
+      "workflows/2/runs?branch=main&per_page=30": page(),
+      "workflows/2/runs?per_page=30": page(run(2, "release/next")),
+      "workflows/2/runs?per_page=30&branch=release%2Fnext": page(run(2, "release/next")),
+      "runs/1/attempts/1": run(1, "main"),
+      "runs/1/attempts/1/jobs?per_page=100&page=1": { total: 0, jobs: [] },
+      "runs/2/attempts/1/jobs?per_page=100&page=1": { total: 0, jobs: [] },
+    };
+    const results: ReturnType<typeof classify>[] = [];
+    const gh = new Gh(
+      new RecordingExec(
+        async (cmd, args) => {
+          results.push(classify(cmd, args));
+          const reply = routes[(args[1] ?? "").replace(`repos/${repo}/actions/`, "")];
+          if (!reply) throw new Error("Unexpected Actions request");
+          return { stdout: JSON.stringify(reply), stderr: "", exit: 0 };
+        },
+        () => {},
+      ),
+    );
+    const first = await readServiceRuns(gh, ctx);
+    await readServiceRuns(gh, ctx, first);
+    for (const result of results) expect(result).toMatchObject({ class: "public-content" });
+    expect(new Set(results.flatMap((result) => ("shape" in result ? [result.shape] : [])))).toEqual(
+      new Set([
+        "service recent runs",
+        "service workflow list",
+        "service main runs",
+        "service branch runs",
+        "service run attempt",
+        "service carried branch runs",
+        "run jobs",
+      ]),
+    );
   });
 
   test.each([
@@ -454,6 +535,36 @@ describe("call shapes", () => {
         "repos/acme/widgets/actions/workflows/31/runs?per_page=60",
         "--jq",
         jqOf("service workflow runs"),
+      ],
+    ],
+    [
+      "a non-main workflow read in the main shape",
+      "gh",
+      [
+        "api",
+        "repos/acme/widgets/actions/workflows/31/runs?branch=release&per_page=30",
+        "--jq",
+        jqOf("service main runs"),
+      ],
+    ],
+    [
+      "a carried branch read with another parameter",
+      "gh",
+      [
+        "api",
+        "repos/acme/widgets/actions/workflows/31/runs?per_page=30&branch=release&event=push",
+        "--jq",
+        jqOf("service carried branch runs"),
+      ],
+    ],
+    [
+      "a wider service attempt projection",
+      "gh",
+      [
+        "api",
+        "repos/acme/widgets/actions/runs/31/attempts/1",
+        "--jq",
+        jqOf("service run attempt").replace("event,", "event, actor,"),
       ],
     ],
     [

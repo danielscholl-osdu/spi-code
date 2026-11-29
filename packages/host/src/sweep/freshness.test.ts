@@ -221,6 +221,8 @@ function recording() {
         path.includes("/workflows/env-upgrade.yml/")
       ) {
         data = { total: 1, runs: [run] };
+      } else if (path.endsWith("/actions/workflows?per_page=100")) {
+        data = { total: 0, workflows: [] };
       } else if (path.includes("/actions/")) {
         data = { total: 0, runs: [] };
       } else if (path.includes("/compare/")) {

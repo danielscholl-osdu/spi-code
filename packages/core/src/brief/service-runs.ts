@@ -4,9 +4,11 @@
 import type { RunFact } from "../facts.js";
 import type { MainFailure } from "../model/lines.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
-import { readRunHistory, type ServiceRun, type ServiceRunsFact, workflowGroups, workflowPath } from "../service-runs.js";
+import {
+  branchRun, mainRun as onMain, readRunHistory, type ServiceRun, type ServiceRunsFact,
+  unfinishedRun, workflowGroups, workflowPath,
+} from "../service-runs.js";
 
-const WORK_STATES: ReadonlySet<string> = new Set(["in_progress", "queued", "waiting", "pending"]);
 const MAIN = "main";
 
 const startOf = (run: Pick<ServiceRun, "startedAt" | "createdAt">) => Date.parse(run.startedAt ?? run.createdAt);
@@ -24,8 +26,12 @@ const decisive = (run: ServiceRun) =>
 function displayRun<T extends Pick<ServiceRun, "status" | "conclusion">>(run: T) {
   const result = run.status === "completed" ? run.conclusion || run.status : run.status;
   const tone = workflowRunFailed(run) ? "error" : result === "success" ? "success"
-    : WORK_STATES.has(result) ? "work" : "neutral";
+    : unfinishedRun(run) ? "work" : "neutral";
   return { ...run, result, tone } as const;
+}
+
+function displayObserved({ event: _event, prNumber: _pr, revision: _revision, title: _title, ...run }: ServiceRun) {
+  return displayRun(run);
 }
 
 function stripLabel(runs: readonly ServiceRun[]) {
@@ -42,6 +48,7 @@ export function serviceRuns(fact: ServiceRunsFact | undefined, mainRed?: Pick<Ma
   if (!history) return { kind: "unread", count: null } as const;
   const mainRun: RunFact | undefined = mainRed?.run;
   const { cut, failures, runs } = history;
+  const states = new Map(history.workflows?.map((state) => [state.id, state]));
   const known = [...runs, ...failures.map(({ run }) => run)];
   const mainPath = workflowPath(mainRun?.path);
   const mainWorkflowId = mainRun && (known.find(({ id }) => id === mainRun.id) ??
@@ -57,17 +64,29 @@ export function serviceRuns(fact: ServiceRunsFact | undefined, mainRed?: Pick<Ma
     ...(mainRun.conclusion ? { conclusion: mainRun.conclusion } : {}),
     createdAt: mainRun.createdAt, ...(mainRed?.failedAt ? { updatedAt: mainRed.failedAt } : {}), url: mainRun.url,
   } satisfies ServiceRun;
-  const earlierAttempts = [...failures.map(({ run }) => run), ...(retriedMain ? [retriedMain] : [])]
+  const earlierAttempts = (history.workflows ? [] : [...failures.map(({ run }) => run), ...(retriedMain ? [retriedMain] : [])])
     .filter(({ id, attempt }, index, all) => onPage.has(id) && !listed.has(`${id}#${attempt}`) &&
       all.findIndex((other) => other.id === id && other.attempt === attempt) === index);
   const workflows = workflowGroups([...runs, ...earlierAttempts]).flatMap((group) => {
-    const sorted = attemptsInOrder(group);
+    const id = group[0]?.workflowId;
+    const state = id === undefined ? undefined : states.get(id);
+    const bars = history.workflows ? group.filter((run) =>
+      unfinishedRun(run) ? !group.some((other) => other.id === run.id && other.attempt > run.attempt)
+        : state?.scope === "main" ? onMain(run) : branchRun(run),
+    ) : group;
+    const sorted = attemptsInOrder(bars);
     const newest = sorted.at(-1);
-    const label = stripLabel(sorted);
-    if (!newest || !label) return [];
-    const path = sorted.filter((run) => run.path).at(-1)?.path;
+    if (!newest) return [];
+    const result = state?.result && displayObserved(state.result);
+    const label = !history.workflows ? stripLabel(sorted) : result ? {
+      result: result.result, tone: result.tone,
+      at: result.updatedAt ?? result.startedAt ?? result.createdAt,
+      ...(result.branch ? { branch: result.branch } : {}),
+    } : { result: "unknown", tone: "neutral" as const, at: newest.startedAt ?? newest.createdAt };
+    if (!label) return [];
+    const path = state?.path ?? sorted.filter((run) => run.path).at(-1)?.path;
     const rank = failingIds.has(newest.workflowId) ? 0 : path?.startsWith("dynamic/") ? 2 : 1;
-    return [{ id: newest.workflowId, name: newest.name, runs: sorted.map(displayRun), label, rank }];
+    return [{ id: newest.workflowId, name: state?.name ?? newest.name, runs: sorted.map(displayObserved), label, rank }];
   }).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name) || a.id - b.id)
     .map(({ rank, ...workflow }) => rank === 2 ? { ...workflow, automation: true as const } : workflow);
   const main = mainRun &&
@@ -79,7 +98,7 @@ export function serviceRuns(fact: ServiceRunsFact | undefined, mainRed?: Pick<Ma
   const isMain = (run: Pick<ServiceRun, "id" | "attempt">) => main?.id === run.id && main.attempt === run.attempt;
   const failing = failures.map(({ run, ...cause }) => ({
     ...(isMain(run) && !cause.job ? { ...cause, ...mainJob } : cause),
-    run: displayRun(run),
+    run: displayObserved(run),
     ...(main && isMain(run) ? { main } : {}),
   }));
   const mainOnly = main && mainRun && !failing.some((entry) => entry.main) ? [{
