@@ -7,6 +7,7 @@ import { assertSmokeGeometry, type SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertDrawnMembers,
   assertMorningEvidence,
+  EXPECTED_SIDEBAR_COUNTS,
   EXPECTED_TODAY_COUNTS,
   MORNING_SURFACES,
   type MorningEvidence,
@@ -493,11 +494,16 @@ function assertAcknowledgedToday(qualifiers: readonly string[]): void {
     `Today is not after an acknowledgement with nothing new: ${seen}`,
   );
   assert.equal(verdict, "", `Today says nothing is yours above its rows: ${verdict}`);
-  assert(/^\d*$/.test(pip), `Missing Today count: ${pip}`);
+  assert(/^(?:\d+\+?)?$/.test(pip), `Missing Today count: ${pip}`);
   assertDrawnMembers(drawn, members, "today-acknowledged");
   assert(/^\d+$/.test(core), `Missing core Today count: ${core}`);
+  const drawnCount = EXPECTED_SIDEBAR_COUNTS.acknowledged;
+  assert.equal(
+    pip,
+    drawnCount,
+    `Sidebar Today count ${pip} differs from literal Status ${drawnCount}`,
+  );
   const expected = String(EXPECTED_TODAY_COUNTS.acknowledged);
-  assert.equal(pip, expected, `Sidebar Today count ${pip} differs from literal Status ${expected}`);
   assert.equal(core, expected, `Core Today count ${core} differs from literal Status ${expected}`);
 }
 

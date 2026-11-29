@@ -37,7 +37,7 @@ it("names exactly nine flow boxes", () => {
 
 const stationsEnd = box(481, 126, 492, 138);
 const doorsEnd = box(481, 197, 492, 209);
-const sep = box(248, 276, 263, 288);
+const sep = box(249, 276, 260, 288);
 const drop = box(41, 235, 49, 251);
 
 /** The narrowest-centre board as measured: three stations, four doors, the rail, its turn and ↓. */
@@ -46,7 +46,7 @@ const restacked: RailProbe = {
   sideways: { flow: 0, centre: 0 },
   stations: {
     cells: [box(7, 104, 160, 160), box(170, 104, 320, 160), box(330, 104, 479, 160)],
-    arrows: [box(162, 126, 172, 138), box(322, 126, 332, 138), stationsEnd],
+    arrows: [box(160, 126, 168, 138), box(320, 126, 328, 138), stationsEnd],
   },
   doors: {
     cells: [
@@ -61,7 +61,7 @@ const restacked: RailProbe = {
   turn: box(47, 230, 494, 239),
   main: box(17, 254, 245, 310),
   environment: box(263, 254, 503, 310),
-  right: [box(162, 126, 172, 138), box(322, 126, 332, 138), stationsEnd, doorsEnd, sep],
+  right: [box(160, 126, 168, 138), box(320, 126, 328, 138), stationsEnd, doorsEnd, sep],
   down: [drop],
 };
 
@@ -180,9 +180,39 @@ it.each<[string, Partial<RailProbe>, string]>([
     "0 → from Main to Environment, not one",
   ],
   [
-    "a → stopping short of Environment",
-    { right: [...restacked.right.slice(0, 4), box(248, 276, 260, 288)] },
-    "the → at 248,276-260,288 does not stop at Environment's border 263",
+    "a → stopping far from Environment",
+    { right: [...restacked.right.slice(0, 4), box(246, 276, 250, 288)] },
+    "the → from Main to Environment at 246,276-250,288 stops far from the next box's border 263",
+  ],
+  [
+    "a → crossing into Environment",
+    { right: [...restacked.right.slice(0, 4), box(253, 276, 264, 288)] },
+    "the → from Main to Environment at 253,276-264,288 crosses the next box's border 263",
+  ],
+  [
+    "a station → crossing into the next station",
+    {
+      stations: {
+        ...restacked.stations,
+        arrows: [box(160, 126, 168, 138), box(321, 126, 332, 138), stationsEnd],
+      },
+    },
+    "the → from station 2 at 321,126-332,138 crosses the next box's border 330",
+  ],
+  [
+    "a station with no →",
+    { stations: { ...restacked.stations, arrows: [box(160, 126, 168, 138), stationsEnd] } },
+    "0 → from station 2, not one",
+  ],
+  [
+    "a missing station",
+    { stations: { ...restacked.stations, cells: restacked.stations.cells.slice(0, 2) } },
+    "2 stations are drawn, not three",
+  ],
+  [
+    "a ↓ crossing into Main",
+    { down: [box(41, 235, 49, 256)] },
+    "the ↓ at 41,235-49,256 does not land on Main at 17,254-245,310",
   ],
   [
     "an arrow on a door",
@@ -207,20 +237,32 @@ it.each<[string, Partial<RailProbe>, string]>([
   [
     "Environment below the → from Main",
     { environment: box(263, 314, 503, 370) },
-    "the → at 248,276-263,288 is not level with Main at 17,254-245,310 and Environment at 263,314-503,370",
+    "the → from Main to Environment at 249,276-260,288 is not level with 17,254-245,310 and 263,314-503,370",
   ],
 ])("faults %s", (_, change, fault) => {
   expect(railFaults({ ...restacked, ...change })).toContain(fault);
 });
 
 it("checks the Main arrow independently of a folded rail", () => {
+  const full = { ...restacked, rail: null, main: box(500, 150, 660, 228) };
   expect(
     mainArrowFaults({
-      main: restacked.main,
-      environment: restacked.environment,
-      right: restacked.right,
+      ...full,
+      environment: box(680, 150, 860, 228),
+      right: [box(664, 183, 675, 194)],
     }),
   ).toEqual([]);
+  expect(
+    mainArrowFaults({
+      ...full,
+      main: box(490, 150, 660, 228),
+      environment: box(680, 150, 860, 228),
+      right: [box(664, 183, 675, 194)],
+    }),
+  ).toEqual([
+    "the stations lane's → at 481,126-492,138 crosses Main's border 490",
+    "the doors lane's → at 481,197-492,209 crosses Main's border 490",
+  ]);
 });
 
 const element = (

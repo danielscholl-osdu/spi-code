@@ -79,7 +79,7 @@ function sidebarMarks(only: string | null) {
     .map((button) => ({
       row: button.getAttribute("data-sidebar-row") ?? "",
       group: button.closest("[data-group=pinned]") ? "pinned" : "fixed",
-      marks: [...button.querySelectorAll(".sidebar-mark, .sidebar-pip")]
+      marks: [...button.querySelectorAll(".sidebar-mark")]
         .filter((mark) => {
           const { width, height } = mark.getBoundingClientRect();
           return (

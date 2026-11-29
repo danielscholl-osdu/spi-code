@@ -122,7 +122,7 @@ async function captureStickyForks(
   assert.deepEqual(await window.webContents.executeJavaScript(geometry), expected, "900px Forks");
   if (unread) {
     const { x, y } = await window.webContents.executeJavaScript(`(() => {
-      const mark = ${target}.querySelector(".forks-name-cell .forks-unread").getBoundingClientRect();
+      const mark = ${target}.querySelector(".forks-name-cell .today-fork-name").getBoundingClientRect();
       return { x: Math.floor(mark.left + mark.width / 2), y: Math.floor(mark.top + mark.height / 2) };
     })()`);
     await window.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
@@ -207,7 +207,7 @@ export async function captureForks(
       document.documentElement.dataset.theme === "${theme}" && Math.abs(innerWidth - 1440) <= 1`);
     assert.match(
       await window.webContents.executeJavaScript(`${fold}.textContent`),
-      /^▸ \d+ release-only forks? · oldest \S+ on \S+$/,
+      /^\d+ release-only forks? · oldest \S+ on \S+$/,
       "the fold names the release-only forks",
     );
     const spans = await window.webContents.executeJavaScript(`(() => {

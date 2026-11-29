@@ -796,7 +796,7 @@ const PINNED: Required = {
   hover: [
     { selector: "sidebar-row-label", text: PINNED_STOPPED },
     BLOCKED_MARK,
-    { selector: "sidebar-mark[data-tone=warning]", text: "3" },
+    { selector: "sidebar-mark[data-tone=warning]", text: "3+" },
     { selector: "sidebar-mark[data-tone=warning]", text: "13" },
   ],
 };

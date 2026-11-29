@@ -64,6 +64,7 @@ import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
 import { captureMornings, loadMornings, type TodayCaptureContext } from "./smoke-today.js";
 import {
   captureTodayFlow,
+  captureTodayLower,
   captureTodayRows,
   captureTodayShared,
   captureTodayStates,
@@ -133,6 +134,24 @@ function templateFigure(body: ViewSnapshot) {
   return door;
 }
 
+function mergeTemplate(body: ViewSnapshot) {
+  const door = templateFigure(body);
+  assert(door.coverage, "Status captures need Template's coverage");
+  const { of } = door.coverage;
+  Object.assign(door, { count: 0, forks: [], owed: { dispatch: 0, review: 0 } });
+  Object.assign(door.coverage, { merged: of, checking: 0, read: true, complete: true });
+  const at = body.briefing.lines?.findIndex(({ rollout }) => rollout) ?? -1;
+  assert(at >= 0, "Status captures need the rollout row");
+  body.briefing.lines?.splice(at, 1);
+  body.provenance = body.provenance.flatMap((entry) => {
+    const [, row, rest] = /^\/briefing\/lines\/(\d+)(.*)$/.exec(entry.path) ?? [];
+    if (row === undefined || Number(row) < at) return [entry];
+    return Number(row) === at
+      ? []
+      : [{ ...entry, path: `/briefing/lines/${Number(row) - 1}${rest}` }];
+  });
+}
+
 function clearUpstreamMark(body: ViewSnapshot) {
   for (const line of body.briefing.lines ?? [])
     for (const member of line.members) if (member.home === "upstream") delete member.home;
@@ -169,10 +188,13 @@ async function captureStatusStates(
     const holds = body.briefing.environment.lanes.find(({ id }) => id === "holds");
     if (holds) holds.events = [];
     const template = templateFigure(body);
-    if (scene !== "template-review") Object.assign(template, { count: 0, forks: [] });
+    if (scene !== "template-review") mergeTemplate(body);
+    const place = body.briefing.today?.fleet?.environment;
+    assert(place, "Status captures need the flow's environment");
     if (scene !== "upstream-work") clearUpstreamMark(body);
     if (scene === "maintenance" || scene === "refreshing") {
       body.briefing.environment.deployable = "no";
+      place.state = "maintenance";
       environment.tone = scene === "maintenance" ? "bad" : "warn";
       environment.sub = scene === "maintenance" ? "held" : "refresh running · at deploy";
       assert(holds);
@@ -186,6 +208,9 @@ async function captureStatusStates(
     }
     if (scene === "unread") {
       environment.figure = "?";
+      body.briefing.environment.deployable = "unknown";
+      place.state = "unread";
+      delete place.version;
       template.notRead = ["file"];
     }
     if (scene === "sync") body.briefing.nextSyncAt = new Date(now + 6_000_000).toISOString();
@@ -197,7 +222,7 @@ async function captureStatusStates(
       "template-review": `${pin("template", "pending")}?.title.includes("to review")`,
       "upstream-work": `${pin("upstream", "pending")}?.title.includes("on Upstream")`,
       maintenance: `${pin("environment", "maintenance")}?.title.includes("Maintenance 2 d")`,
-      refreshing: `${pin("environment", "refreshing")}?.title.includes("refresh running")`,
+      refreshing: `${pin("environment", "maintenance")}?.title.includes("refresh running")`,
       unread: `${pin("environment", "unread")} && ${pin("template", "unread")}`,
       sync: `${pin("next-sync", "soon")}?.title.startsWith("Next upstream sync")`,
     }[scene];
@@ -276,7 +301,7 @@ async function captureSweepStates(
       for (const item of [...body.briefing.focus, ...body.briefing.rest])
         item.attention = "ambient";
       clearUpstreamMark(body);
-      Object.assign(templateFigure(body), { count: 0, forks: [] });
+      mergeTemplate(body);
     }
     fixture(window, "view.snapshot", ViewSnapshotSchema.parse(body));
     fixture(window, "sweep.progress", state === "sweeping" ? progress.refresh : progress.committed);
@@ -1501,7 +1526,7 @@ export async function captureSmokeViews(
             qualifiers.push(
               ...(await window.webContents.executeJavaScript(`[
                 document.querySelector(".today .today-calm")?.textContent.trim() ?? "",
-                document.querySelector('[data-sidebar-row=today] .sidebar-pip')?.textContent.trim() ?? ""
+                document.querySelector('[data-sidebar-row=today] .sidebar-mark[data-mark=count]')?.textContent.trim() ?? ""
               ]`)),
               membersText(await window.webContents.executeJavaScript(DRAWN_MEMBERS)),
               lineMembersText(acknowledged.briefing.lines),
@@ -1769,6 +1794,11 @@ export async function captureSmokeViews(
     await captureTodayRows(todayContext, {
       calm: mornings.calm.snapshot,
       busy: mornings.busy.snapshot,
+    });
+    await captureTodayLower(todayContext, {
+      calm: mornings.calm.snapshot,
+      busy: mornings.busy.snapshot,
+      unread: unreadForks,
     });
     await captureTodayFlow(
       todayContext,

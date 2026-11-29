@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ViewSnapshot } from "@spi-code/contracts";
+import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import {
   type FlowBoxes,
   type FlowCellProbes,
@@ -177,6 +177,23 @@ function mainRed(_calm: ViewSnapshot, busy: ViewSnapshot) {
     lanes: 0,
     notRead: [],
   };
+  const held = new Set([...fleet.forks.yours, ...main.stopped]);
+  fleet.forks.yours = main.forks.concat(main.stopped).filter((fork) => held.has(fork));
+  fleet.forks.rest.forks = fleet.forks.rest.forks.filter((fork) => !held.has(fork));
+  Object.assign(snapshot.briefing.environment, {
+    deployable: "no",
+    status: { state: "maintenance", label: "Maintenance" },
+  });
+  for (const { service, home } of snapshot.services ?? []) {
+    const station = home?.stations.find(({ id }) => id === "main");
+    if (!home || !station || !main.stopped.includes(service)) continue;
+    Object.assign(station, { state: "stopped", word: "Red" });
+    home.mark = {
+      kind: "count",
+      count: (home.mark.kind === "count" ? home.mark.count : 0) + 1,
+      tone: "error",
+    };
+  }
   const line = snapshot.briefing.lines?.find(({ section }) => section === "blocked");
   const fork = main.stopped[0];
   const member = line?.members[0];
@@ -405,7 +422,7 @@ function longFlow(busy: ViewSnapshot) {
   return snapshot;
 }
 
-/** Busy with a Now row in Moving without you carrying its link, a gap and its age. */
+/** Busy with a running Automation row carrying its link, a gap and its age. */
 function nowRow(_calm: ViewSnapshot, busy: ViewSnapshot) {
   const snapshot = structuredClone(busy);
   const today = snapshot.briefing.today;
@@ -536,11 +553,11 @@ const STATES: readonly State[] = [
     morning: nowRow,
     threads: pendingThread,
     drawn: `(() => {
-      const row = document.querySelector('.today [data-section=moving] tr[data-row="smoke-now"]');
+      const row = document.querySelector('.today [data-section=moving] .yours-row[data-row="smoke-now"]');
       return document.querySelector('.today .yours-row[data-state=pending][data-request="${PENDING_URL}"]') &&
-        row?.querySelector(".today-row-when")?.textContent === "Now" &&
-        row.querySelector(".today-row-open a") && row.querySelector(".today-row-gaps") &&
-        row.querySelector(".today-row-age-text")?.textContent === "25m";
+        row?.querySelector(".yours-n1")?.textContent === "1+running" &&
+        row.querySelector(".yours-open a") && row.querySelector(".yours-status .today-gap") &&
+        row.querySelector(".yours-when")?.textContent === "25m ago";
     })()`,
   },
   {
@@ -672,6 +689,229 @@ export async function captureTodayShared(
   return files;
 }
 
+/** Busy with legal's Main building and one lane busy on partition, wherever the snapshot says so. */
+function busyNow(busy: ViewSnapshot): ViewSnapshot {
+  const snapshot = structuredClone(busy);
+  const today = snapshot.briefing.today;
+  const main = today?.fleet?.stations.find(({ id }) => id === "main");
+  const station = snapshot.services
+    ?.find(({ service }) => service === "legal")
+    ?.home?.stations.find(({ id }) => id === "main");
+  assert(today?.fleet && main && station, "Busy reads legal's Main");
+  assert(main.forks.includes("legal"), "Legal's Main passes on busy");
+  main.forks = main.forks.filter((fork) => fork !== "legal");
+  main.count = main.forks.length;
+  main.inProgress = ["legal"];
+  Object.assign(station, { state: "in-progress", word: "Building" });
+  today.fleet.environment.lanes = 1;
+  snapshot.briefing.environment.status = {
+    state: "in-use",
+    label: "In use",
+    live: [{ fork: "partition", id: "smoke-lane" }],
+  };
+  const row = { place: "line", time: "Now", count: 1 } as const;
+  today.moving.unshift(
+    {
+      ...row,
+      id: "lanes",
+      label: "Lanes",
+      names: ["partition"],
+      noun: "Environment lane",
+      station: "environment",
+    },
+    {
+      ...row,
+      id: "main:legal",
+      label: "Main",
+      names: ["legal"],
+      noun: "Main",
+      station: "main",
+      fork: "legal",
+    },
+  );
+  return ViewSnapshotSchema.parse(snapshot);
+}
+
+/** Calm with both template PRs merged and file's pull requests and deployment not read. */
+function emptyPartlyRead(calm: ViewSnapshot): ViewSnapshot {
+  const snapshot = structuredClone(calm);
+  const { today, environment } = snapshot.briefing;
+  const fleet = today?.fleet;
+  assert(fleet && today.causes, "An empty partial read needs its fleet and causes");
+  const fork = "file";
+  const forks = [...fleet.forks.yours, ...fleet.forks.rest.forks];
+  snapshot.briefing.lines = [];
+  snapshot.provenance = snapshot.provenance.filter(
+    ({ path }) => !path.startsWith("/briefing/lines/"),
+  );
+  fleet.forks.yours = [];
+  fleet.forks.rest = {
+    ...fleet.forks.rest,
+    forks,
+    stations: [],
+    doors: [],
+  };
+  for (const station of fleet.stations) if (station.id !== "main") station.notRead = [fork];
+  for (const door of fleet.doors) {
+    Object.assign(door, { count: 0, forks: [], notRead: [fork] });
+    delete door.target;
+    if (door.id !== "template") continue;
+    door.owed = { dispatch: 0, review: 0 };
+    door.coverage = {
+      target: door.coverage?.target ?? "",
+      merged: forks.length - 1,
+      checking: 0,
+      of: forks.length,
+      read: false,
+      complete: false,
+    };
+  }
+  fleet.environment = { state: "ready", version: "v0.35.3", notRead: [fork] };
+  environment.status = { state: "unknown", label: "Usage unknown", reason: "1 fork not read" };
+  const text = `${fork}'s pull requests and deployment`;
+  fleet.gaps = [{ id: fork, fork, parts: ["pulls", "deployment"], text }];
+  fleet.notRead = [text];
+  Object.assign(today.causes.notRead, {
+    release: [`${fork}: release PRs`],
+    dependabot: [fork],
+    other: [fork],
+    issue: [`${fork}: issues and PRs`],
+  });
+  const template = today.history.rows.find(({ workflow }) => workflow === "template");
+  assert(template, "An empty partial read needs its Sync Template history");
+  const outcome = (kind: "done" | "not-read", names: string[]) => ({
+    kind,
+    label: kind === "done" ? "merged" : "not read",
+    count: names.length,
+    tone: kind === "done" ? ("ok" as const) : ("neutral" as const),
+    names,
+    urls: [],
+  });
+  template.counts = [
+    outcome(
+      "done",
+      forks.filter((name) => name !== fork),
+    ),
+    outcome("not-read", [fork]),
+  ];
+  for (const { service, home } of snapshot.services ?? []) {
+    if (!home) continue;
+    if (service !== fork) {
+      for (const door of home.doors) Object.assign(door, { count: 0, prs: [] });
+      Object.assign(home, { mark: { kind: "check" }, openPrTotal: 0, template: "current" });
+      continue;
+    }
+    for (const station of home.stations)
+      if (station.id === "sync" || station.id === "integration")
+        Object.assign(station, { state: "unread", word: "Not read", notRead: true });
+    for (const door of home.doors) Object.assign(door, { count: null, prs: [] });
+    home.mark = { kind: "unread" };
+    delete home.openPrTotal;
+  }
+  return ViewSnapshotSchema.parse(snapshot);
+}
+
+/** Every row of Automation, Backlog and Activity draws its parts, its numbers on one edge. */
+async function assertLowerRows(
+  context: TodayCaptureContext,
+  centre: string,
+  sections: readonly string[],
+) {
+  const faults: string[] = await context.window.webContents.executeJavaScript(`(() => {
+    const faults = [];
+    const visible = (part) => !!part && part.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+      part.getBoundingClientRect().width > 0 && part.getBoundingClientRect().height > 0;
+    for (const id of ${JSON.stringify(sections)}) {
+      const rows = [...document.querySelectorAll(\`.today [data-section="\${id}"] .yours-row\`)];
+      if (!rows.length) faults.push(id + " draws no row");
+      for (const row of rows) {
+        const name = id + " " + (row.querySelector(".yours-what")?.textContent ?? "");
+        for (const part of [".today-tile svg", ".yours-where", ".yours-what", ".yours-n1 b", ".yours-n1 > span", ".yours-open > *"])
+          if (!visible(row.querySelector(part))) faults.push(name + " does not draw " + part);
+        const mark = row.querySelector(".yours-status .today-gap");
+        const pair = row.querySelector(".yours-n1")?.getBoundingClientRect();
+        const box = mark?.getBoundingClientRect();
+        if (box && pair && (box.top < pair.top - 1 || box.bottom > pair.bottom + 1))
+          faults.push(name + " puts its not-read mark off its Status line");
+        const lines = new Set([...row.querySelectorAll(".yours-open > *")].flatMap(part => {
+          const range = document.createRange();
+          range.selectNodeContents(part);
+          return [...range.getClientRects()].filter(({ width }) => width > 0).map(({ top }) => Math.round(top / 8));
+        }));
+        if (lines.size > 1) faults.push(name + " draws its Open on two lines");
+      }
+    }
+    const edges = new Set([...document.querySelectorAll(".today .yours-n1 b")].map(number => Math.round(number.getBoundingClientRect().right)));
+    if (edges.size !== 1 && ${JSON.stringify(!centre.includes("520"))}) faults.push("Status numbers end at " + [...edges].join(", "));
+    return [...new Set(faults)];
+  })()`);
+  assert.deepEqual(faults, [], `Today's lower rows at ${centre}`);
+}
+
+/** Today's lower sections, Forks and sidebar marks, every figure on an image from one state. */
+export async function captureTodayLower(
+  context: TodayCaptureContext,
+  snapshots: { calm: ViewSnapshot; busy: ViewSnapshot; unread: ViewSnapshot },
+) {
+  const LOWER = ["moving", "can-wait", "history"];
+  const busy = busyNow(snapshots.busy);
+  const { unread } = snapshots;
+  const red = ViewSnapshotSchema.parse(mainRed(snapshots.calm, snapshots.busy));
+  const empty = emptyPartlyRead(snapshots.calm);
+  const captures = [
+    { id: "busy-full", snapshot: busy, viewport: 1440 },
+    { id: "busy-840", snapshot: busy, viewport: 1072 },
+    { id: "busy-520", snapshot: busy, viewport: 752 },
+    {
+      id: "busy-full-dark-neutral",
+      snapshot: busy,
+      viewport: 1440,
+      appearance: "dark",
+      palette: "neutral",
+    },
+    { id: "forks-full", snapshot: busy, viewport: 1440, forks: true },
+    { id: "forks-520", snapshot: busy, viewport: 752, forks: true },
+    { id: "red-full", snapshot: red, viewport: 1440 },
+    { id: "partly-read-full", snapshot: unread, viewport: 1440 },
+    { id: "empty-partly-read-full", snapshot: empty, viewport: 1440 },
+  ] as const;
+  for (const capture of captures) {
+    const forks = "forks" in capture;
+    context.window.setContentSize(capture.viewport, 800);
+    await showToday(
+      context,
+      capture.snapshot,
+      forks ? "#today/forks" : "#today",
+      "appearance" in capture ? capture.appearance : "light",
+      capture.viewport,
+      "palette" in capture ? capture.palette : "warm",
+    );
+    if (forks) await context.rendered('document.querySelector(".forks-scroll tr[data-fork]")');
+    else {
+      const centre = capture.id.split("-")[1] ?? "";
+      await context.rendered('document.querySelector(".today .yours-row .yours-status")');
+      await assertTodayRowBounds(
+        context,
+        capture.viewport === 1440 ? "full" : centre,
+        capture.snapshot,
+      );
+      await assertLowerRows(context, capture.id, LOWER);
+    }
+    const rail: RailProbe = await context.window.webContents.executeJavaScript(railProbeScript);
+    assert.deepEqual(mainArrowFaults(rail), [], `Arrowheads in ${capture.id}`);
+    if (capture.id === "empty-partly-read-full")
+      assert.equal(
+        await context.window.webContents.executeJavaScript(
+          'document.querySelector(".today .today-calm")?.textContent.trim()',
+        ),
+        "No action found partial read",
+      );
+    const file = `today-lower-${capture.id}.png`;
+    await captureTodayFrame(context, join(context.output, file));
+    console.log(`Packaged Today lower ${capture.id}`);
+  }
+}
+
 /** Every visible row mark stays inside the row and its box at the requested centre widths. */
 async function assertTodayRowBounds(
   context: TodayCaptureContext,
@@ -694,7 +934,9 @@ async function assertTodayRowBounds(
     ].join(" · ");
     return {
       id: line.id,
-      what: (line.what ?? line.headline).replace(/[.!?]$/, ""),
+      what: (line.what ?? line.headline)
+        .replace(/\p{Emoji_Presentation}\s*/gu, "")
+        .replace(/[.!?]$/, ""),
       detail,
       pairs: line.status?.length ?? 1,
       open: !!single?.primary || !!line.rollout,

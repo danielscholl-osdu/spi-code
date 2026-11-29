@@ -19,6 +19,14 @@ export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", nu
   acknowledged: 27,
 };
 
+/** The sidebar's Today count, "+" where a source it counts was not read. */
+export const EXPECTED_SIDEBAR_COUNTS: Readonly<Record<Morning | "acknowledged", string>> = {
+  calm: "2",
+  busy: "18",
+  bad: "19+",
+  acknowledged: "27+",
+};
+
 export const TODAY_SECTIONS = ["blocked", "waiting"] as const;
 
 /** Each section's member ids as "blocked <ids> · waiting <ids>", in the order Today lists them. */
@@ -227,7 +235,7 @@ export function assertMorningEvidence(
     assertDrawnMembers(members, filtered, label);
   } else assertDrawnMembers(members, lineMembers, label);
   assert(
-    typeof todayCount === "string" && /^\d*$/.test(todayCount),
+    typeof todayCount === "string" && /^(?:\d+\+?)?$/.test(todayCount),
     `Missing Today count: ${label}`,
   );
   assert(
@@ -247,7 +255,7 @@ export function assertMorningEvidence(
   );
   assert.equal(
     todayCount,
-    String(expectedTodayCount),
+    EXPECTED_SIDEBAR_COUNTS[surface.morning],
     `Sidebar Today count differs from literal Status: ${label}`,
   );
   assert.equal(

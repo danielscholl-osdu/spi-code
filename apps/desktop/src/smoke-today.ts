@@ -44,7 +44,7 @@ const SCROLLER = 'document.querySelector(".today-frame").closest(".centre-body >
 
 const blocksScript = `(() => {
   const frame = document.querySelector(".today-frame");
-  return [...frame.querySelectorAll(".fleet, .today-calm, .yours-section[data-section], .today-section[data-section]")]
+  return [...frame.querySelectorAll(".fleet, .today-calm, .yours-section[data-section]")]
     .map(item => {
       const { y, height } = item.getBoundingClientRect();
       const name = item.dataset.section ??
@@ -361,7 +361,7 @@ export async function captureMornings(
           ${DRAWN_MEMBERS},
           document.querySelector('.today .today-tab[aria-selected="true"]')?.dataset.todayTab ?? "",
           [...document.querySelectorAll('.today .fleet-flow [aria-pressed="true"]')].map(item => item.closest(".fleet-cell")?.dataset.station ?? item.closest(".fleet-cell")?.dataset.door ?? "").join(" "),
-          document.querySelector('[data-sidebar-row=today] .sidebar-pip')?.textContent.trim() ?? "",
+          document.querySelector('[data-sidebar-row=today] .sidebar-mark[data-mark=count]')?.textContent.trim() ?? "",
           document.getElementById(document.querySelector("[data-sweep-line]")?.getAttribute("aria-labelledby") ?? "")?.textContent ?? "",
           document.querySelector("main .today-read-gap")?.dataset.tip ?? ""
         ]`);

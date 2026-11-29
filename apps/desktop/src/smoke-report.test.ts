@@ -9,6 +9,7 @@ import { readGenerated } from "../../../scripts/watch-generated.mjs";
 import type { SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertMorningEvidence,
+  EXPECTED_SIDEBAR_COUNTS,
   EXPECTED_TODAY_COUNTS,
   lineMembersText,
   MORNING_FIXTURES,
@@ -61,7 +62,7 @@ const acknowledgedQualifiers = [
   "swept 08:02 · 1 failed",
   "Upstream radar read failed; items may be missing.",
   "",
-  String(EXPECTED_TODAY_COUNTS.acknowledged),
+  EXPECTED_SIDEBAR_COUNTS.acknowledged,
   "blocked · waiting rollout",
   "blocked · waiting rollout",
   "acknowledged 1 · seen 1 · since 0",
@@ -409,7 +410,7 @@ function morningShot(
       ...(surface.view === "sync" ? { filtered: syncMembers } : {}),
       tab: "yours",
       pressed: surface.view === "sync" ? "sync" : "",
-      todayCount: String(todayCounts({ lines: morningLines(surface.morning) }).total),
+      todayCount: EXPECTED_SIDEBAR_COUNTS[surface.morning],
       coreTodayCount: todayCounts({ lines: morningLines(surface.morning) }).total,
       expectedTodayCount: EXPECTED_TODAY_COUNTS[surface.morning],
       viewportHeight: 800,
@@ -867,7 +868,7 @@ it("requires Today after acknowledgement at every width and appearance", () => {
 it.each([
   [2, "Nothing is yours to move today.", "says nothing is yours above its rows"],
   [3, "one", "Missing Today count"],
-  [3, "3", "Sidebar Today count 3 differs from literal Status 27"],
+  [3, "3", "Sidebar Today count 3 differs from literal Status 27+"],
   [4, "blocked conflict:entitlements:121 · waiting", 'Today draws "blocked conflict'],
   [4, "blocked · waiting conflict:entitlements:121 rollout", "Today draws"],
   [5, "blocked · waiting", "Missing line members"],
@@ -1182,7 +1183,7 @@ it("fails a capture that stops at window height or leaves a block outside the im
 });
 
 it.each(["calm", "busy", "bad"] as const)(
-  "fails the %s morning's Yours without the flow, its Can wait causes, Moving without you or the history",
+  "fails the %s morning's Yours without the flow, its Backlog, Automation or Activity",
   (morning) => {
     for (const name of [
       ...(morning === "calm" ? ["flow", "waiting"] : ["flow", "can-wait"]),
@@ -1363,7 +1364,7 @@ it("compares the sidebar with core membership when a morning regroups", () => {
     ...evidence(shot, {
       members,
       lineMembers: members,
-      todayCount: String(EXPECTED_TODAY_COUNTS.busy),
+      todayCount: EXPECTED_SIDEBAR_COUNTS.busy,
       coreTodayCount: EXPECTED_TODAY_COUNTS.busy,
       expectedTodayCount: EXPECTED_TODAY_COUNTS.busy,
     }),

@@ -200,15 +200,15 @@ async function show(context: Context, snapshot: ViewSnapshot, pane: SecurityPane
   );
 }
 
-/** Today's Can wait row and Template's repository link each open the Security page. */
+/** Today's Backlog row and Template's repository link each open the Security page. */
 async function doorsOpenSecurity(context: Context, snapshot: ViewSnapshot, cursor: number) {
   const { window, fixture } = context;
   fixture("view.snapshot", { ...snapshot, cursor });
   await window.webContents.executeJavaScript('location.hash = "#today"');
-  const canWait = '.today tr.today-row--cause .today-row-place[data-place="security"]';
-  await context.rendered(`document.querySelector(${JSON.stringify(canWait)})`);
+  const backlog = '.today .yours-row[data-cause="alert"] .yours-place';
+  await context.rendered(`document.querySelector(${JSON.stringify(backlog)})`);
   await window.webContents.executeJavaScript(
-    `document.querySelector(${JSON.stringify(canWait)}).click()`,
+    `document.querySelector(${JSON.stringify(backlog)}).click()`,
   );
   await context.rendered(
     `location.hash === "#security" && document.querySelector("${PANE} .security-figure")`,

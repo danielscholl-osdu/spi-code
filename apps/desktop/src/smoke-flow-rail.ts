@@ -13,7 +13,7 @@ export interface RailLane {
   arrows: RailBox[];
 }
 
-/** Today's flow at the narrowest centre, measured in the page: every visible arrow glyph and line. */
+/** Today's flow at the narrowest centre, measured in the page: every drawn arrowhead and line. */
 export interface RailProbe {
   flow: RailBox;
   sideways: { flow: number; centre: number };
@@ -141,33 +141,64 @@ export function flowContentFaults(probe: FlowCellProbes): string[] {
   return faults;
 }
 
-/** The Main arrow ends on the Environment border, at the level of both boxes. */
-export function mainArrowFaults(
-  probe: Pick<RailProbe, "main" | "environment" | "right">,
-): string[] {
-  const faults: string[] = [];
-  const { main, environment } = probe;
-  const between = probe.right.filter(
-    (arrow) =>
-      arrow.left >= main.right - SLACK &&
-      arrow.right <= environment.left + 4 &&
-      middle(arrow) > main.top &&
-      middle(arrow) < main.bottom,
+/** The farthest an arrowhead may stop from the box it points at. */
+const SHORT = 12;
+
+/** One head between two boxes, stopping short of the second one's border. */
+function headFaults(name: string, heads: RailBox[], from: RailBox, to: RailBox): string[] {
+  const between = heads.filter(
+    (head) =>
+      head.left >= from.right - SLACK &&
+      head.left < to.left + SLACK &&
+      middle(head) > from.top &&
+      middle(head) < from.bottom,
   );
-  if (between.length !== 1) faults.push(`${between.length} → from Main to Environment, not one`);
-  for (const arrow of between) {
-    if (
-      Math.abs(middle(arrow) - middle(main)) > 4 ||
-      Math.abs(middle(arrow) - middle(environment)) > 4
-    )
+  if (between.length !== 1) return [`${between.length} → from ${name}, not one`];
+  return between.flatMap((head) => {
+    const faults: string[] = [];
+    if (Math.abs(middle(head) - middle(from)) > 4 || Math.abs(middle(head) - middle(to)) > 4)
       faults.push(
-        `the → at ${round(arrow)} is not level with Main at ${round(main)} and Environment at ${round(environment)}`,
+        `the → from ${name} at ${round(head)} is not level with ${round(from)} and ${round(to)}`,
       );
-    if (Math.abs(arrow.right - environment.left) > 2)
+    if (head.right > to.left)
       faults.push(
-        `the → at ${round(arrow)} does not stop at Environment's border ${Math.round(environment.left)}`,
+        `the → from ${name} at ${round(head)} crosses the next box's border ${Math.round(to.left)}`,
       );
-  }
+    if (to.left - head.right > SHORT)
+      faults.push(
+        `the → from ${name} at ${round(head)} stops far from the next box's border ${Math.round(to.left)}`,
+      );
+    return faults;
+  });
+}
+
+/** Every arrowhead along the stations and into Main and Environment stops short of the next box. */
+export function mainArrowFaults(
+  probe: Pick<RailProbe, "main" | "environment" | "right" | "rail" | "stations" | "doors">,
+): string[] {
+  const { main, environment, stations, doors } = probe;
+  const faults = headFaults("Main to Environment", probe.right, main, environment);
+  if (stations.cells.length !== 3)
+    faults.push(`${stations.cells.length} stations are drawn, not three`);
+  stations.cells.forEach((cell, at) => {
+    const next = stations.cells[at + 1];
+    if (next) faults.push(...headFaults(`station ${at + 1}`, stations.arrows, cell, next));
+  });
+  if (!probe.rail)
+    for (const [name, lane] of [
+      ["stations", stations],
+      ["doors", doors],
+    ] as const) {
+      const end = Math.max(...lane.cells.map(({ right }) => right));
+      const ends = lane.arrows.filter(({ left }) => left >= end - SLACK);
+      if (ends.length !== 1)
+        faults.push(`the ${name} lane ends in ${ends.length} → at its right end`);
+      for (const head of ends)
+        if (head.right > main.left)
+          faults.push(
+            `the ${name} lane's → at ${round(head)} crosses Main's border ${Math.round(main.left)}`,
+          );
+    }
   return faults;
 }
 
@@ -211,7 +242,7 @@ export function railFaults(probe: RailProbe): string[] {
     if (
       centre(drop) < main.left ||
       centre(drop) > main.right ||
-      drop.bottom > main.top + 6 ||
+      drop.bottom > main.top ||
       drop.bottom < main.top - 8
     )
       faults.push(`the ↓ at ${round(drop)} does not land on Main at ${round(main)}`);
@@ -222,7 +253,7 @@ export function railFaults(probe: RailProbe): string[] {
     if (turn && (drop.top > turn.bottom || drop.right < turn.left))
       faults.push(`the ↓ at ${round(drop)} is not fed by the turn at ${round(turn)}`);
   }
-  faults.push(...mainArrowFaults({ main, environment, right: probe.right }));
+  faults.push(...mainArrowFaults(probe));
   for (const arrow of [...probe.right, ...probe.down])
     for (const door of probe.doors.cells)
       if (overlaps(arrow, door))
@@ -258,12 +289,16 @@ export const railProbeScript = `(() => {
   const box = (element) => { const { left, top, right, bottom } = element.getBoundingClientRect(); return { left, top, right, bottom }; };
   const shown = ${painted.toString()};
   const flow = document.querySelector(".today .fleet-flow");
-  const glyphs = (root, glyph) => [...root.querySelectorAll("*")]
-    .filter(element => element.children.length === 0 && element.textContent.trim() === glyph && shown(element))
-    .map(box);
+  const heads = (root) => [...root.querySelectorAll(".fleet-track > .fleet-arrow")].filter(shown).map(box);
+  const drops = [...flow.querySelectorAll(".fleet-down")].flatMap(stem => {
+    const head = stem.querySelector(":scope > .fleet-arrow");
+    if (!shown(stem) || !shown(head)) return [];
+    const [line, tip] = [box(stem), box(head)];
+    return [{ left: Math.min(line.left, tip.left), top: line.top, right: Math.max(line.right, tip.right), bottom: Math.max(line.bottom, tip.bottom) }];
+  });
   const lane = (selector) => {
     const root = flow.querySelector(selector);
-    return { cells: [...root.querySelectorAll(".fleet-cell")].map(box), arrows: glyphs(root, "→") };
+    return { cells: [...root.querySelectorAll(".fleet-cell")].map(box), arrows: heads(root) };
   };
   const line = (selector) => { const element = flow.querySelector(selector); return shown(element) ? box(element) : null; };
   const [main, environment] = [...flow.querySelectorAll(".fleet-dest > .fleet-slot > .fleet-cellwrap > .fleet-cell")].map(box);
@@ -277,8 +312,8 @@ export const railProbeScript = `(() => {
     turn: line(".fleet-turn"),
     main,
     environment,
-    right: glyphs(flow, "→"),
-    down: glyphs(flow, "↓"),
+    right: heads(flow),
+    down: drops,
   };
 })()`;
 
