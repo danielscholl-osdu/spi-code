@@ -954,6 +954,31 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(history.rows[0]?.notRead).toContain(`Sync Upstream runs on ${service}`);
   });
 
+  test.each([
+    ["on target", { onTarget: true }],
+    ["carrying an open template PR", { onTarget: false, carries: true, pr: { number: 7 } }],
+  ])("only a fork whose own run finished counts as an outcome, not one %s", (_case, state) => {
+    const { model: projection, facts: input, reads } = maintainerHistory();
+    for (const line of projection.lines) {
+      const runs = input.runs.data?.[line.fork.repo];
+      const fork = projection.rollout?.forks.find(({ service }) => service === line.fork.id);
+      if (!runs || !fork) throw new Error(`Missing history for ${line.fork.id}`);
+      Object.assign(fork, state);
+      const [run] = runs.template;
+      runs.template =
+        run && line.fork.id === "partition" ? [{ ...run, conclusion: "failure" }] : [];
+    }
+    const recorded = sinceOf(projection, input, now, 300_000, undefined, reads);
+    const row = todayHistory(projection, input, recorded, now).rows.find(
+      ({ workflow }) => workflow === "template",
+    );
+    expect(row?.counts.map(({ kind, count }) => [kind, count])).toEqual([
+      ["failed", 1],
+      ["no-run", 12],
+    ]);
+    expect(row?.counts[0]?.names).toEqual(["partition"]);
+  });
+
   test("seen history keeps its window and names effects that cannot be proven", () => {
     const seen = sinceOf(model, facts, now, 300_000, "2026-11-16T20:00:00Z");
     const history = todayHistory(model, facts, seen, now);

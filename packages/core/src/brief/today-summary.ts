@@ -351,21 +351,21 @@ export function todayHistory(model: Model, facts: Facts, since: Since | undefine
             model, facts, line.fork.id, workflow, from, to, slot?.state !== "not-read",
           ) };
         });
-        const finished = evidence.flatMap(({ line, evidence: proof }) => {
-          if (!proof.runsRead) return [];
-          return (facts.runs.data?.[line.fork.repo]?.[workflow] ?? [])
+        const finishedOn = ({ line, evidence: proof }: typeof evidence[number]) =>
+          !proof.runsRead ? [] : (facts.runs.data?.[line.fork.repo]?.[workflow] ?? [])
             .filter((run) =>
               run.status === "completed" &&
               Date.parse(run.updatedAt) > Date.parse(from) &&
               Date.parse(run.updatedAt) <= Date.parse(to),
             )
             .map(({ updatedAt }) => updatedAt);
-        }).sort();
-        const at = finished.at(-1);
+        const at = evidence.flatMap(finishedOn).sort().at(-1);
         if (!at) return [];
         const state = (entry: typeof evidence[number]) => {
           if (!entry.evidence.runsRead) return "not-read";
-          return entry.slot?.state ?? "unknown";
+          const slot = entry.slot?.state ?? "unknown";
+          if (slot === "running" || slot === "due") return slot;
+          return finishedOn(entry).length ? slot : "no-run";
         };
         return [{ workflow, label, place, at,
           counts: OUTCOMES.flatMap(([outcome, text, tone]) => {
