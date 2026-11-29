@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,7 +95,11 @@ try {
     rasterize(large, rendered, Number(size));
     inset(join(iconset, String(name)), rendered, Number(size));
   }
-  run("iconutil", ["--convert", "icns", "--output", join(assets, "spi-code.icns"), iconset]);
+  const icns = join(assets, "spi-code.icns");
+  run("iconutil", ["--convert", "icns", "--output", icns, iconset]);
+  const frames = join(temporary, "frames.iconset");
+  run("iconutil", ["--convert", "iconset", "--output", frames, icns]);
+  await copyFile(join(frames, "icon_512x512.png"), join(assets, "spi-code-512.png"));
 
   const windowsSmall = join(temporary, "windows-16.png");
   const windowsMedium = join(temporary, "windows-32.png");

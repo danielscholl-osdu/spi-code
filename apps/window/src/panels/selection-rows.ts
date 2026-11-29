@@ -90,7 +90,7 @@ export const CAN_WAIT_ID = "can-wait";
 export function canWaitRow(canWait: CanWait): SelectionRow {
   return {
     id: CAN_WAIT_ID,
-    title: "Can wait",
+    title: "Backlog",
     kind: "can-wait",
     inspectId: null,
     prefixes: ["/briefing/canWait"],

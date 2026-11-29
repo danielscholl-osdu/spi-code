@@ -65,13 +65,13 @@ export async function captureRepositories(
     const text: string = await window.webContents.executeJavaScript(
       'document.querySelector(".popover").textContent',
     );
-    assert(text.includes("Not on Today. Counted under Can wait."));
+    assert(text.includes("Not on Today. Counted under Backlog."));
     assert(!text.includes("Copilot"));
     const file = `repositories-storage-67-1440-${appearance}.png`;
     writeFileSync(join(output, file), (await window.webContents.capturePage()).toPNG());
     writeFileSync(
       join(output, `repositories-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Repository line</title><p>Compare with design/spi-code-today-and-places.html#view=engineering&amp;sel=rline~storage%7Cissue%3AAzure%2Fosdu-spi-storage%3A67, Z3 and Z7. The fixture's Can wait row counts this issue's URL.</p><img style="max-width:100%" src="${file}" alt="Storage issue 67 popover"><pre>${text.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`)}</pre>`,
+      `<!doctype html><meta charset="utf-8"><title>Repository line</title><p>Compare with design/spi-code-today-and-places.html#view=engineering&amp;sel=rline~storage%7Cissue%3AAzure%2Fosdu-spi-storage%3A67, Z3 and Z7. The fixture's Backlog row counts this issue's URL.</p><img style="max-width:100%" src="${file}" alt="Storage issue 67 popover"><pre>${text.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`)}</pre>`,
     );
     await window.webContents.executeJavaScript('document.querySelector(".popover-close").click()');
     await rendered('!document.querySelector(".popover")');

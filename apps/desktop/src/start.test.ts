@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -32,6 +33,7 @@ function harness() {
     getPath: () => directory,
     setPath: vi.fn(),
     exit: vi.fn(),
+    dock: { setIcon: vi.fn<(path: string) => void>(), setBadge: vi.fn() },
   });
   const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn(), removeHandler: vi.fn() });
   const host = Object.assign(new EventEmitter(), {
@@ -119,6 +121,41 @@ it("keeps every renderer limit when the start function builds a fake BrowserWind
   const url = "https://github.com/Azure/stack";
   expect(windowOpen?.({ url })).toEqual({ action: "deny" });
   expect(electron.current?.shell.openExternal).toHaveBeenCalledExactlyOnceWith(url);
+});
+
+it.each([
+  { start: "an unpackaged darwin start", platform: "darwin", packaged: false, sets: true },
+  { start: "a packaged darwin start", platform: "darwin", packaged: true, sets: false },
+  { start: "a Windows start", platform: "win32", packaged: false, sets: false },
+  { start: "a packaged Windows start", platform: "win32", packaged: true, sets: false },
+] as const)("$start sets the Dock icon: $sets", async ({ platform, packaged, sets }) => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+  current.app.isPackaged = packaged;
+  Object.assign(current.app, { getAppPath: () => current.directory });
+  const { createDesktop } = await import("./start.js");
+  await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  expect(current.BrowserWindow.windows).toHaveLength(1);
+  const paths = current.app.dock.setIcon.mock.calls.map(([path]) => path);
+  expect(paths).toEqual(
+    sets ? [fileURLToPath(new URL("../../../assets/icons/spi-code-512.png", import.meta.url))] : [],
+  );
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+});
+
+it("starts when the Dock icon is missing or unreadable", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  current.app.dock.setIcon.mockImplementation(() => {
+    throw new TypeError("Failed to load image from path");
+  });
+  const { createDesktop } = await import("./start.js");
+  const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  expect(current.app.dock.setIcon).toHaveBeenCalledOnce();
+  expect(handles?.window).toBe(current.BrowserWindow.windows[0]);
 });
 
 type Node = { type: string; [key: string]: unknown };

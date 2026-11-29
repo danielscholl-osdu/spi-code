@@ -22,6 +22,8 @@ On macOS arm64, install `rsvg-convert` and ImageMagick, then run:
 node scripts/export-icons.mjs
 ```
 
-The command verifies all three master hashes and regenerates `spi-code.icns`
-and `spi-code.ico`. Packaging consumes those committed artifacts and does not
-regenerate them.
+The command verifies all three master hashes and regenerates `spi-code.icns`,
+`spi-code.ico` and `spi-code-512.png`. Packaging consumes the committed ICNS
+and ICO and does not regenerate them. `spi-code-512.png` is the ICNS's 512 px
+frame; a source run on macOS shows it in the Dock, because Electron reads PNG
+and not ICNS.

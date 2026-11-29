@@ -38,7 +38,7 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}(T|$)/;
 const MARKER = /⟦\d+⟧/g;
 const STACK = "osdu-spi-stack";
 /** The shared opened body's own sentence for a counted line, which spicode-8q6.10 moves to core. */
-const CAN_WAIT = "Not on Today. Counted under Can wait.";
+const CAN_WAIT = "Not on Today. Counted under Backlog.";
 
 /** Every string core sent, each distinct one swapped for its own marker. */
 function marked<T>(value: T, markers: Map<string, string>, key?: string): T {

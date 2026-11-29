@@ -71,7 +71,7 @@ const repository: OpenedContent = {
   title: "Review the sync filter",
   place: { label: "Template", destination: { kind: "engineering-system" } },
   subject: null,
-  cause: "Not on Today. Counted under Can wait.",
+  cause: "Not on Today. Counted under Backlog.",
   primary: {
     kind: "issue",
     label: "Issue #45",
@@ -310,7 +310,7 @@ it("repository disposition follows core onToday and counted Can wait URLs only",
   ).toEqual(halt.subject);
   const storage = content({ ...entry, url: canWait[0]?.counts[0]?.urls[0], onToday: undefined });
   expect(storage.subject).toBeNull();
-  expect(storage.cause).toBe("Not on Today. Counted under Can wait.");
+  expect(storage.cause).toBe("Not on Today. Counted under Backlog.");
   const partition = content({
     ...entry,
     url: "https://github.com/Azure/osdu-spi-partition/issues/245",

@@ -131,7 +131,7 @@ export function repositoryContent({
     subject: null,
     ...(entry.url &&
     canWait.some(({ counts }) => counts.some(({ urls }) => urls.includes(entry.url ?? "")))
-      ? { cause: "Not on Today. Counted under Can wait." }
+      ? { cause: "Not on Today. Counted under Backlog." }
       : {}),
     ...(source ? { primary: source } : {}),
   };

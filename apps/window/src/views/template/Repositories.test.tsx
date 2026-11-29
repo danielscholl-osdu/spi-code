@@ -177,7 +177,7 @@ it("opens storage #67 with its counted Can wait disposition and source", async (
   await mount(body);
   await expand("storage");
   await clickLine("issue:Azure/osdu-spi-storage:67");
-  expect(dialog()?.textContent).toContain("Not on Today. Counted under Can wait.");
+  expect(dialog()?.textContent).toContain("Not on Today. Counted under Backlog.");
   expect(dialog()?.querySelector('[href="#today"]')).toBeNull();
   await act(async () => dialog()?.querySelector<HTMLAnchorElement>('[data-kind="issue"]')?.click());
   expect(harness.spi.openExternal).toHaveBeenCalledWith(url);
@@ -197,7 +197,7 @@ it("does not infer Today or Can wait membership from a matching source URL", asy
   await clickLine(entry.id ?? "");
   expect(dialog()?.querySelector('[href="#today"]')).toBeNull();
   expect(dialog()?.textContent).toContain("Not on Today.");
-  expect(dialog()?.textContent).not.toContain("Counted under Can wait");
+  expect(dialog()?.textContent).not.toContain("Counted under Backlog");
 });
 
 it("reopens a repository line from its place selection and refreshes its body on a sweep", async () => {

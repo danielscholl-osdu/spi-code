@@ -48,6 +48,9 @@ export function createDesktop({
   const windowEntry = app.isPackaged
     ? join(app.getAppPath(), "apps/window/build/index.html")
     : fileURLToPath(new URL("../../window/build/index.html", import.meta.url));
+  const dockIcon = fileURLToPath(
+    new URL("../../../assets/icons/spi-code-512.png", import.meta.url),
+  );
   let child: UtilityProcess | undefined;
   let supervisor: HostSupervisor<UtilityProcess> | undefined;
   let hostPorts: ReturnType<typeof hostPortCallbacks<MessagePortMain>> | undefined;
@@ -116,6 +119,13 @@ export function createDesktop({
     });
     if (!lifecycle) return;
     await app.whenReady();
+    if (!app.isPackaged && process.platform === "darwin") {
+      try {
+        app.dock?.setIcon(dockIcon);
+      } catch (error) {
+        console.warn("Could not set the Dock icon", error);
+      }
+    }
     const dataDir = smoke
       ? join(app.getPath("userData"), "smoke", randomUUID())
       : app.getPath("userData");
