@@ -451,12 +451,9 @@ describe("what was not read", () => {
         perFork(members, "open").search,
       ];
     };
-    expect(compare(FAILED)).toEqual([
-      { list: "read", filter: "read", queue: "not read" },
-      undefined,
-      12,
-    ]);
-    expect(compare(CUT)).toEqual([{ list: "read", filter: "read", queue: "partial" }, 10, 12]);
+    const rest = { list: "read", filter: "read", prs: "read", issues: "read", runs: "read" };
+    expect(compare(FAILED)).toEqual([{ ...rest, queue: "not read" }, undefined, 12]);
+    expect(compare(CUT)).toEqual([{ ...rest, queue: "partial" }, 10, 12]);
   });
 
   it("leaves Open upstream as it is when GitHub was not read", () => {
@@ -661,6 +658,43 @@ it.each([
   ).toEqual(rows);
 });
 
+it("opens an Open upstream row on each shown change, then counts its drafts and quiet ones", () => {
+  const rows = (reads: SweepReads, change: (facts: Facts) => void = () => {}) => {
+    const facts = upstream1116Overlay();
+    change(facts);
+    const { sections } = upstreamPlace(source(facts, reads)).stages.open.fork;
+    return sections.flatMap((section) => section.rows);
+  };
+  const opened = (row: UpstreamRow | undefined) => [
+    row?.groups?.flatMap(({ items }) =>
+      items.map(({ link, detail }) => `${link?.label} ${detail}`),
+    ),
+    row?.rest,
+  ];
+  const of = (fork: string, ...args: Parameters<typeof rows>) =>
+    opened(rows(...args).find((row) => where(row) === fork));
+  expect(of("storage", recorded)).toEqual([
+    [
+      "MR !1252 near merge · to upgrade",
+      "MR !1249 merge status not read",
+      "MR !1245 merge status not read",
+      "MR !1227 merge status not read",
+    ],
+    "7 drafts · 5 quiet",
+  ]);
+  expect(of("file", recorded)).toEqual([["MR !767 in review · to upgrade"], "2 drafts"]);
+  expect(of("file", reading("radar", FILE, LIST, CUT))[1]).toBe("2+ drafts");
+  expect(of("file", reading("radar", FILE, "merge_requests/767/diffs", FAILED))[0]).toEqual([
+    "MR !767 in review · effect not read",
+  ]);
+  expect(
+    rows(recorded).flatMap((row) => ("figure" in row.where ? [[row.what, row.at]] : [])),
+  ).toEqual([
+    ["Drafts", "2026-01-07T16:22:36.096Z"],
+    ["Quiet merge requests", "2025-12-04T15:12:10.429Z"],
+  ]);
+});
+
 describe("a stage from its section", () => {
   const section = (
     tone: UpstreamCell["tone"],
@@ -693,6 +727,17 @@ describe("a stage from its section", () => {
     expect(stage(tone, complete).cell.tone).toBe(drawnTone);
   });
 
+  it.each([
+    [0, false, "0"],
+    [0, true, "0+"],
+    [13, true, "13+"],
+  ])("prints %d behind, its own source unread: %s, as %s", (n, unread, value) => {
+    const result = section("ok", false);
+    result.cell.value.count.n = n;
+    const { cell } = upstreamStage("queued", { ...result, unread }, { sections: [] });
+    expect([text(cell.value.count), cell.tone]).toEqual([value, undefined]);
+  });
+
   it("sums the chips by each pair's own section, at least on a partial read", () => {
     const status: UpstreamPair[] = [
       { count: { n: 1, atLeast: false }, word: "halted", section: "blocked" },
@@ -704,6 +749,11 @@ describe("a stage from its section", () => {
     });
     expect(stage("bad", false, status).chips).toEqual({
       blocked: { n: 1, atLeast: true },
+      todo: { n: 2, atLeast: true },
+    });
+    const settled = { ...section("bad", false, status), settled: true };
+    expect(upstreamStage("queued", settled, { sections: [] }).chips).toEqual({
+      blocked: { n: 1, atLeast: false },
       todo: { n: 2, atLeast: true },
     });
   });

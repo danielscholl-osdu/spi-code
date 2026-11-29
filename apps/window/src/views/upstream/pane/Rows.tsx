@@ -1,7 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { TodayMember, UpstreamLens, UpstreamRow, ViewSnapshot } from "@spi-code/contracts";
+import type {
+  Link,
+  TodayMember,
+  UpstreamGroup,
+  UpstreamLens,
+  UpstreamRow,
+  ViewSnapshot,
+} from "@spi-code/contracts";
+import { useId, useState } from "react";
 import { treeServices } from "../../../app/queue.js";
 import { Icon } from "../../../components/icons/Icon.js";
 import { LinkPill, linkPillText } from "../../../components/kit/LinkPill.js";
@@ -9,7 +17,7 @@ import { clockTime } from "../../../time.js";
 import { CALM, CALM_PARTIAL, Calm } from "../../today/calm.js";
 import { Ago, Due, ForkName, Names, Relative, Row, Section, Status } from "../../today/parts.js";
 import { isNew } from "../../today/Table.js";
-import { figureText, gapText, shown } from "./words.js";
+import { figureText, gapText, itemLinkText, opens, shown } from "./words.js";
 
 type TodayHistory = NonNullable<ViewSnapshot["briefing"]["today"]>["history"] | undefined;
 
@@ -45,38 +53,122 @@ function When({ row }: { row: UpstreamRow }) {
   return row.at ? <Relative at={row.at} /> : <Ago age={row.age} />;
 }
 
+function ItemLink({ link, text = `${itemLinkText(link)} ↗` }: { link: Link; text?: string }) {
+  return (
+    <a
+      className="upstream-item-link"
+      href={link.url}
+      title={`${linkPillText(link)}\n${link.url}`}
+      onClick={(event) => {
+        event.preventDefault();
+        void window.spi?.openExternal(link.url);
+      }}
+    >
+      {text}
+    </a>
+  );
+}
+
+/** One change a line; a row's only change does not say again what the row says. */
+function Group({ group, what }: { group: UpstreamGroup; what: string }) {
+  const [only, ...others] = group.items;
+  const solo = !group.label && others.length === 0 && only?.title === what;
+  return (
+    <>
+      {group.label && (
+        <h3 data-tone={group.tone}>
+          <i aria-hidden="true" />
+          {group.label} {group.count && <b>{shown(group.count)}</b>}
+        </h3>
+      )}
+      {group.items.map(({ id, lead, link, title, detail, at }) => (
+        <div key={id} className="upstream-item">
+          <span>{lead ?? (link && <ItemLink link={link} />)}</span>
+          <span className="upstream-item-title" data-solo={solo || undefined}>
+            {!solo && (lead && link ? <ItemLink link={link} text={title} /> : title)}
+            {detail && <small>{detail}</small>}
+          </span>
+          <span className="yours-when">{at && !solo && <Relative at={at} />}</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Opened({ id, row, what }: { id: string; row: UpstreamRow; what: string }) {
+  return (
+    <div className="upstream-opened" id={id}>
+      {row.groups?.map((group) => (
+        <Group key={group.id} group={group} what={what} />
+      ))}
+      {row.rest && (
+        <div className="upstream-item upstream-item--rest">
+          <span>Backlog</span>
+          <span>{row.rest}</span>
+        </div>
+      )}
+      {row.also && row.also.length > 0 && (
+        <div className="upstream-also">
+          {row.also.map((link) => (
+            <LinkPill key={link.url} link={link} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StageRow({
   row,
   members,
   services,
   history,
+  expanded,
+  onToggle,
 }: {
   row: UpstreamRow;
   members: ReadonlyMap<string, TodayMember>;
   services: ReadonlySet<string>;
   history: TodayHistory;
+  expanded: boolean;
+  onToggle(): void;
 }) {
-  const { where, what, status, gaps, link } = row;
+  const { where, status, gaps, link } = row;
+  const opened = useId();
+  const what = typeof row.what === "string" ? row.what : figureText(row.what);
+  const name =
+    "fork" in where ? where.fork : "text" in where ? where.text : figureText(where.figure);
   const held = status.flatMap(({ member }) => members.get(member ?? "") ?? []);
   const since =
     history && isNew(held, history) && `New since ${clockTime(history.from, { hint: false })}`;
-  return (
+  const line = (
     <Row
-      data={{ "data-upstream-row": row.id }}
+      data={{ "data-upstream-row": row.id, "data-open": expanded ? "" : undefined }}
       icon={row.icon}
       tone={row.tone}
       fresh={since && <span className="yours-new" role="img" aria-label={since} title={since} />}
       strong={"fork" in where}
-      where={
-        "fork" in where ? (
-          <ForkName fork={where.fork} services={services} />
-        ) : "figure" in where ? (
-          figureText(where.figure)
+      where={"fork" in where ? <ForkName fork={where.fork} services={services} /> : name}
+      what={
+        opens(row) ? (
+          <button
+            type="button"
+            className="yours-head-button"
+            aria-expanded={expanded}
+            aria-controls={expanded ? opened : undefined}
+            aria-label={`${name}, ${what}`}
+            title={row.split}
+            onClick={onToggle}
+          >
+            <span className="yours-chevron">
+              <Icon name="chevR" size={13} stroke={2.25} />
+            </span>
+            {what}
+          </button>
         ) : (
-          where.text
+          <span title={row.split}>{what}</span>
         )
       }
-      what={<span title={row.split}>{typeof what === "string" ? what : figureText(what)}</span>}
       detail={row.detail ?? (row.names && <Names names={row.names} />)}
       status={
         <Status
@@ -93,6 +185,14 @@ function StageRow({
       when={<When row={row} />}
     />
   );
+  return expanded && opens(row) ? (
+    <>
+      {line}
+      <Opened id={opened} row={row} what={what} />
+    </>
+  ) : (
+    line
+  );
 }
 
 /** One lens of a stage: its calm line and notes, then its sections. */
@@ -107,6 +207,7 @@ export function Lens({
   snapshot: ViewSnapshot;
   reading: boolean;
 }) {
+  const [open, setOpen] = useState<string>();
   const services = new Set(treeServices(snapshot.tree));
   const members = new Map(
     snapshot.briefing.lines?.flatMap((line) => line.members.map((member) => [member.id, member])),
@@ -146,6 +247,8 @@ export function Lens({
               members={members}
               services={services}
               history={snapshot.briefing.today?.history}
+              expanded={row.id === open}
+              onToggle={() => setOpen(row.id === open ? undefined : row.id)}
             />
           ))}
         </Section>

@@ -37,6 +37,84 @@
   left: auto;
 }
 
+.upstream-pane .yours-row[data-open] {
+  background: var(--surface-raised);
+}
+.upstream-opened {
+  padding: 4px 14px 14px 41px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface-raised);
+}
+.upstream-opened:last-child {
+  border-radius: 0 0 9px 9px;
+}
+.upstream-opened + .yours-row {
+  border-top: 1px solid var(--border-soft);
+}
+.upstream-opened h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 2px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.upstream-opened h3 i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.upstream-opened h3[data-tone="warn"] i {
+  background: var(--warning);
+}
+.upstream-opened h3 b {
+  color: var(--text);
+  font-weight: 600;
+}
+.upstream-item {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding: 3px 0;
+  color: var(--text);
+  font-size: var(--text-md);
+  line-height: 21px;
+}
+.upstream-item + .upstream-item {
+  border-top: 1px solid var(--border-soft);
+}
+.upstream-item--rest {
+  color: var(--text-muted);
+}
+.upstream-item-title {
+  overflow-wrap: anywhere;
+}
+.upstream-item small {
+  color: var(--text-muted);
+  font-size: inherit;
+}
+.upstream-item-title:not([data-solo]) small {
+  margin-left: 8px;
+}
+.upstream-item-link {
+  color: var(--accent-text);
+  text-decoration: none;
+}
+.upstream-item-title .upstream-item-link {
+  color: inherit;
+}
+.upstream-item-link:hover {
+  text-decoration: underline;
+}
+.upstream-also {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 @container fleet (width < 945px) {
   .upstream-pane .upstream-flow {
     grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr) 30px minmax(0, 1fr);
@@ -81,5 +159,14 @@
 @container today (640px <= width < 900px) {
   .upstream-pane .today-table {
     --yours-columns: 18px 120px minmax(0, 1fr) 148px 166px 78px;
+  }
+}
+@container today (width < 640px) {
+  .upstream-opened {
+    padding-left: 14px;
+  }
+  .upstream-item {
+    grid-template-columns: 104px minmax(0, 1fr) auto;
+    column-gap: 8px;
   }
 }

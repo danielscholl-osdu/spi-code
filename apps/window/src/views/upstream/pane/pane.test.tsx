@@ -113,6 +113,43 @@ it("draws a row's counts, pairs and mark through Today's row", async () => {
   );
 });
 
+it("opens one row at a time, and only a row with something under it", async () => {
+  const item = {
+    id: "mr",
+    title: "Fix the cache key",
+    detail: "near merge",
+    at: "2026-11-01T00:00:00Z",
+  };
+  const rows = [
+    row({ id: "one", what: "Fix the cache key", groups: [{ id: "open", items: [item] }] }),
+    row({
+      id: "two",
+      groups: [
+        { id: "action", label: "Needs action", items: [{ ...item, lead: "To rule" }] },
+        { id: "merges", label: "Merge commits", count: { n: 6, atLeast: true }, items: [] },
+      ],
+      rest: "4 drafts",
+    }),
+    row({ id: "three" }),
+  ];
+  await render(
+    snapshotOf((place) => {
+      place.stages.queued.fork = { sections: [{ id: "blocked", label: "Blocked", rows }] };
+      place.opens = "queued";
+    }),
+  );
+  const openRow = (id: string) => click(`[data-upstream-row="${id}"] .yours-head-button`);
+  expect(text(".yours-head-button")).toHaveLength(2);
+  await openRow("one");
+  expect(text(".upstream-item")).toEqual(["near merge"]);
+  await openRow("two");
+  expect(text(".upstream-opened h3")).toEqual(["Needs action ", "Merge commits 6+"]);
+  expect(text(".upstream-item-title")).toEqual(["Fix the cache keynear merge"]);
+  expect(text(".upstream-item--rest")).toEqual(["Backlog4 drafts"]);
+  await openRow("two");
+  expect(text(".upstream-opened")).toEqual([]);
+});
+
 it("marks a stage that was not read and says nothing was proved", async () => {
   await render(snapshotOf());
   await click('[data-station="synced"] .fleet-hit');

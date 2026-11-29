@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { count } from "./classify.js";
+import { count, distinct } from "./classify.js";
 import type {
   UpstreamCell,
   UpstreamCount,
@@ -16,6 +16,10 @@ import type {
 export interface UpstreamSectionResult {
   cell: UpstreamCell;
   complete: boolean;
+  /** Every source a Blocked row rests on was read; `complete` when absent. */
+  settled?: boolean;
+  /** What the cell's value counts was not read whole: "?" when that leaves zero. */
+  unread?: boolean;
   notes?: string[];
   fork: UpstreamLens;
 }
@@ -39,19 +43,22 @@ function chip(result: UpstreamSectionResult, section: "blocked" | "waiting"): Up
   const pairs = result.fork.sections
     .flatMap(({ rows }) => rows)
     .flatMap(({ status }) => status.filter((pair) => pair.section === section));
+  const whole = section === "blocked" ? (result.settled ?? result.complete) : result.complete;
   return count(
     pairs.reduce((n, pair) => n + pair.count.n, 0),
-    !result.complete || pairs.some((pair) => pair.count.atLeast),
+    !whole || pairs.some((pair) => pair.count.atLeast),
   );
 }
 
 /** One stage from its section and its changes; green stands only on a complete read. */
 export function upstreamStage(id: UpstreamStageId, result: UpstreamSectionResult, change: UpstreamLens): UpstreamStage {
   const { tone, ...cell } = result.cell;
+  const { value } = cell;
+  const own = count(value.count.n, value.count.atLeast || !!result.unread);
   return {
     id,
     label: LABELS[id],
-    cell: { ...cell, ...(tone && (tone !== "ok" || result.complete) ? { tone } : {}) },
+    cell: { ...cell, value: { ...value, count: own }, ...(tone && (tone !== "ok" || result.complete) ? { tone } : {}) },
     chips: { blocked: chip(result, "blocked"), todo: chip(result, "waiting") },
     ...(result.notes ? { notes: result.notes } : {}),
     fork: result.fork,
@@ -73,5 +80,5 @@ export function placeGaps(stages: UpstreamPlace["stages"]): UpstreamGap[] {
     ...cell.gaps,
     ...[...fork.sections, ...change.sections].flatMap(({ rows }) => rows.flatMap(({ gaps }) => gaps ?? [])),
   ]);
-  return [...new Map(all.map((gap) => [gap.id, gap])).values()];
+  return distinct(all);
 }

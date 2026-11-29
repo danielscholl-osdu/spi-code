@@ -27841,7 +27841,7 @@
     ]
   },
   "upstreamPlace": {
-    "opens": "open",
+    "opens": "queued",
     "gaps": [
       {
         "id": "upstream:partition:merge-status",
@@ -27884,8 +27884,212 @@
         "text": "crs-conversion's merge status"
       },
       {
-        "id": "upstream:queued",
-        "text": "Queued"
+        "id": "upstream:partition:upstream-queue",
+        "text": "partition's upstream queue"
+      },
+      {
+        "id": "upstream:partition:pull-requests",
+        "text": "partition's pull requests"
+      },
+      {
+        "id": "upstream:partition:issues",
+        "text": "partition's issues"
+      },
+      {
+        "id": "upstream:partition:runs",
+        "text": "partition's runs"
+      },
+      {
+        "id": "upstream:entitlements:upstream-queue",
+        "text": "entitlements's upstream queue"
+      },
+      {
+        "id": "upstream:entitlements:pull-requests",
+        "text": "entitlements's pull requests"
+      },
+      {
+        "id": "upstream:entitlements:issues",
+        "text": "entitlements's issues"
+      },
+      {
+        "id": "upstream:entitlements:runs",
+        "text": "entitlements's runs"
+      },
+      {
+        "id": "upstream:legal:upstream-queue",
+        "text": "legal's upstream queue"
+      },
+      {
+        "id": "upstream:legal:pull-requests",
+        "text": "legal's pull requests"
+      },
+      {
+        "id": "upstream:legal:issues",
+        "text": "legal's issues"
+      },
+      {
+        "id": "upstream:legal:runs",
+        "text": "legal's runs"
+      },
+      {
+        "id": "upstream:schema:upstream-queue",
+        "text": "schema's upstream queue"
+      },
+      {
+        "id": "upstream:schema:pull-requests",
+        "text": "schema's pull requests"
+      },
+      {
+        "id": "upstream:schema:issues",
+        "text": "schema's issues"
+      },
+      {
+        "id": "upstream:schema:runs",
+        "text": "schema's runs"
+      },
+      {
+        "id": "upstream:file:upstream-queue",
+        "text": "file's upstream queue"
+      },
+      {
+        "id": "upstream:file:pull-requests",
+        "text": "file's pull requests"
+      },
+      {
+        "id": "upstream:file:issues",
+        "text": "file's issues"
+      },
+      {
+        "id": "upstream:file:runs",
+        "text": "file's runs"
+      },
+      {
+        "id": "upstream:storage:upstream-queue",
+        "text": "storage's upstream queue"
+      },
+      {
+        "id": "upstream:storage:pull-requests",
+        "text": "storage's pull requests"
+      },
+      {
+        "id": "upstream:storage:issues",
+        "text": "storage's issues"
+      },
+      {
+        "id": "upstream:storage:runs",
+        "text": "storage's runs"
+      },
+      {
+        "id": "upstream:indexer:upstream-queue",
+        "text": "indexer's upstream queue"
+      },
+      {
+        "id": "upstream:indexer:pull-requests",
+        "text": "indexer's pull requests"
+      },
+      {
+        "id": "upstream:indexer:issues",
+        "text": "indexer's issues"
+      },
+      {
+        "id": "upstream:indexer:runs",
+        "text": "indexer's runs"
+      },
+      {
+        "id": "upstream:search:upstream-queue",
+        "text": "search's upstream queue"
+      },
+      {
+        "id": "upstream:search:pull-requests",
+        "text": "search's pull requests"
+      },
+      {
+        "id": "upstream:search:issues",
+        "text": "search's issues"
+      },
+      {
+        "id": "upstream:search:runs",
+        "text": "search's runs"
+      },
+      {
+        "id": "upstream:workflow:upstream-queue",
+        "text": "workflow's upstream queue"
+      },
+      {
+        "id": "upstream:workflow:pull-requests",
+        "text": "workflow's pull requests"
+      },
+      {
+        "id": "upstream:workflow:issues",
+        "text": "workflow's issues"
+      },
+      {
+        "id": "upstream:workflow:runs",
+        "text": "workflow's runs"
+      },
+      {
+        "id": "upstream:indexer-queue:upstream-queue",
+        "text": "indexer-queue's upstream queue"
+      },
+      {
+        "id": "upstream:indexer-queue:pull-requests",
+        "text": "indexer-queue's pull requests"
+      },
+      {
+        "id": "upstream:indexer-queue:issues",
+        "text": "indexer-queue's issues"
+      },
+      {
+        "id": "upstream:indexer-queue:runs",
+        "text": "indexer-queue's runs"
+      },
+      {
+        "id": "upstream:unit:upstream-queue",
+        "text": "unit's upstream queue"
+      },
+      {
+        "id": "upstream:unit:pull-requests",
+        "text": "unit's pull requests"
+      },
+      {
+        "id": "upstream:unit:issues",
+        "text": "unit's issues"
+      },
+      {
+        "id": "upstream:unit:runs",
+        "text": "unit's runs"
+      },
+      {
+        "id": "upstream:crs-catalog:upstream-queue",
+        "text": "crs-catalog's upstream queue"
+      },
+      {
+        "id": "upstream:crs-catalog:pull-requests",
+        "text": "crs-catalog's pull requests"
+      },
+      {
+        "id": "upstream:crs-catalog:issues",
+        "text": "crs-catalog's issues"
+      },
+      {
+        "id": "upstream:crs-catalog:runs",
+        "text": "crs-catalog's runs"
+      },
+      {
+        "id": "upstream:crs-conversion:upstream-queue",
+        "text": "crs-conversion's upstream queue"
+      },
+      {
+        "id": "upstream:crs-conversion:pull-requests",
+        "text": "crs-conversion's pull requests"
+      },
+      {
+        "id": "upstream:crs-conversion:issues",
+        "text": "crs-conversion's issues"
+      },
+      {
+        "id": "upstream:crs-conversion:runs",
+        "text": "crs-conversion's runs"
       },
       {
         "id": "upstream:synced",
@@ -28014,7 +28218,37 @@
                     "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/794",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T13:46:53.411Z"
+                  "at": "2026-11-06T13:46:53.411Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!794",
+                          "link": {
+                            "label": "MR !794",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/794",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T13:46:53.411Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!756",
+                          "link": {
+                            "label": "MR !756",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/756",
+                            "kind": "mr"
+                          },
+                          "title": "Schemathesis issues fix",
+                          "detail": "merge status not read · to rule",
+                          "at": "2026-10-23T06:37:33.496Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "5 drafts · 3 quiet"
                 },
                 {
                   "id": "upstream:open:indexer",
@@ -28043,7 +28277,26 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1032",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T11:49:15.309Z"
+                  "at": "2026-11-06T11:49:15.309Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!1032",
+                          "link": {
+                            "label": "MR !1032",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1032",
+                            "kind": "mr"
+                          },
+                          "title": "fix: default ActiveProcessorCount=8 and remove the unused collaborations toggle",
+                          "detail": "merge status not read",
+                          "at": "2026-11-06T11:49:15.309Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "2 drafts · 4 quiet"
                 },
                 {
                   "id": "upstream:open:storage",
@@ -28079,7 +28332,70 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1242",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T08:30:16.191Z"
+                  "at": "2026-11-06T08:30:16.191Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1242",
+                          "link": {
+                            "label": "MR !1242",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1242",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:30:16.191Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1248",
+                          "link": {
+                            "label": "MR !1248",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1248",
+                            "kind": "mr"
+                          },
+                          "title": "Merge forward 'trusted-feature/apd-0.28.0-release-0.30' (!1241) from release/0.30",
+                          "detail": "merge status not read",
+                          "at": "2026-11-04T20:34:22.896Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1245",
+                          "link": {
+                            "label": "MR !1245",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1245",
+                            "kind": "mr"
+                          },
+                          "title": "Check access before downloading record payloads and fix read-path bugs",
+                          "detail": "merge status not read",
+                          "at": "2026-11-03T17:46:12.423Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1237",
+                          "link": {
+                            "label": "MR !1237",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1237",
+                            "kind": "mr"
+                          },
+                          "title": "Fix ACL hash-collision bypass in record ingestion with skipdupes=true",
+                          "detail": "merge status not read",
+                          "at": "2026-11-03T09:04:10.446Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1227",
+                          "link": {
+                            "label": "MR !1227",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1227",
+                            "kind": "mr"
+                          },
+                          "title": "Fix legal-tag revival reactivating user-deleted records (Azure)",
+                          "detail": "merge status not read",
+                          "at": "2026-10-29T06:20:20.407Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "7 drafts · 5 quiet"
                 },
                 {
                   "id": "upstream:open:partition",
@@ -28115,7 +28431,26 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/840",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T08:30:12.804Z"
+                  "at": "2026-11-06T08:30:12.804Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/partition!840",
+                          "link": {
+                            "label": "MR !840",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/840",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:30:12.804Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "3 drafts · 4 quiet"
                 },
                 {
                   "id": "upstream:open:workflow",
@@ -28151,7 +28486,26 @@
                     "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/711",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T08:30:05.759Z"
+                  "at": "2026-11-06T08:30:05.759Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!711",
+                          "link": {
+                            "label": "MR !711",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/711",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:30:05.759Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "2 drafts · 4 quiet"
                 },
                 {
                   "id": "upstream:open:crs-conversion",
@@ -28187,7 +28541,59 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/566",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T08:29:52.483Z"
+                  "at": "2026-11-06T08:29:52.483Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!566",
+                          "link": {
+                            "label": "MR !566",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/566",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:29:52.483Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!563",
+                          "link": {
+                            "label": "MR !563",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/563",
+                            "kind": "mr"
+                          },
+                          "title": "Schemathesis issues fix",
+                          "detail": "merge status not read · to rule",
+                          "at": "2026-11-06T08:23:43.797Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!568",
+                          "link": {
+                            "label": "MR !568",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/568",
+                            "kind": "mr"
+                          },
+                          "title": "docs: document record ID support for point conversion and drop duplicate v4 tag",
+                          "detail": "merge status not read",
+                          "at": "2026-11-05T13:03:22.771Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!556",
+                          "link": {
+                            "label": "MR !556",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/556",
+                            "kind": "mr"
+                          },
+                          "title": "Upgrade Apache SIS to 1.7",
+                          "detail": "merge status not read",
+                          "at": "2026-10-28T23:18:38.852Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "3 drafts · 1 quiet"
                 },
                 {
                   "id": "upstream:open:file",
@@ -28223,7 +28629,26 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/file/-/merge_requests/766",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T07:14:11.593Z"
+                  "at": "2026-11-06T07:14:11.593Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/file!766",
+                          "link": {
+                            "label": "MR !766",
+                            "url": "https://community.opengroup.org/osdu/platform/system/file/-/merge_requests/766",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T07:14:11.593Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "2 drafts"
                 },
                 {
                   "id": "upstream:open:crs-catalog",
@@ -28259,7 +28684,26 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/497",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T07:13:50.085Z"
+                  "at": "2026-11-06T07:13:50.085Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-catalog-service!497",
+                          "link": {
+                            "label": "MR !497",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/497",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T07:13:50.085Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "3 drafts"
                 },
                 {
                   "id": "upstream:open:search",
@@ -28295,7 +28739,48 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/909",
                     "kind": "mr"
                   },
-                  "at": "2026-11-06T07:13:46.264Z"
+                  "at": "2026-11-06T07:13:46.264Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/search-service!909",
+                          "link": {
+                            "label": "MR !909",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/909",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T07:13:46.264Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!906",
+                          "link": {
+                            "label": "MR !906",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/906",
+                            "kind": "mr"
+                          },
+                          "title": "Complete os-core-test library adoption",
+                          "detail": "merge status not read",
+                          "at": "2026-11-05T18:41:00.453Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!898",
+                          "link": {
+                            "label": "MR !898",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/898",
+                            "kind": "mr"
+                          },
+                          "title": "[GONRG-15327] Remove Google Cloud provider and related configurations",
+                          "detail": "merge status not read",
+                          "at": "2026-11-04T07:00:00.003Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "5 drafts · 5 quiet"
                 },
                 {
                   "id": "upstream:open:schema",
@@ -28324,7 +28809,48 @@
                     "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/890",
                     "kind": "mr"
                   },
-                  "at": "2026-11-05T15:08:36.449Z"
+                  "at": "2026-11-05T15:08:36.449Z",
+                  "groups": [
+                    {
+                      "id": "open",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!890",
+                          "link": {
+                            "label": "MR !890",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/890",
+                            "kind": "mr"
+                          },
+                          "title": "Merge forward 'fix-for-security-release-0.30' (!881) from release/0.30",
+                          "detail": "merge status not read · dropped",
+                          "at": "2026-11-05T15:08:36.449Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!889",
+                          "link": {
+                            "label": "MR !889",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/889",
+                            "kind": "mr"
+                          },
+                          "title": "build(deps): bump pyasn1 to 0.6.5 in schema-cleaner",
+                          "detail": "merge status not read",
+                          "at": "2026-11-04T03:31:13.227Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!866",
+                          "link": {
+                            "label": "MR !866",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/866",
+                            "kind": "mr"
+                          },
+                          "title": "remove GC code from the schema repository",
+                          "detail": "merge status not read",
+                          "at": "2026-10-07T21:09:54.907Z"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "4 drafts · 1 quiet"
                 }
               ]
             },
@@ -28354,7 +28880,7 @@
                       "word": "open"
                     }
                   ],
-                  "at": "2026-11-06T13:14:24.950Z"
+                  "at": "2026-01-07T16:22:36.096Z"
                 },
                 {
                   "id": "upstream:open:quiet",
@@ -28379,7 +28905,7 @@
                       "word": "open"
                     }
                   ],
-                  "at": "2026-09-30T16:41:36.844Z"
+                  "at": "2025-12-04T15:12:10.429Z"
                 }
               ]
             }
@@ -28394,18 +28920,228 @@
         "id": "queued",
         "label": "Queued",
         "cell": {
+          "tone": "warn",
           "value": {
             "count": {
-              "n": 0,
+              "n": 1,
               "atLeast": true
             },
-            "word": ""
+            "word": "to rule"
           },
-          "sub": [],
+          "sub": [
+            {
+              "text": "sync",
+              "at": "2026-11-07T00:00:00.000Z"
+            }
+          ],
           "gaps": [
             {
-              "id": "upstream:queued",
-              "text": "Queued"
+              "id": "upstream:partition:upstream-queue",
+              "text": "partition's upstream queue"
+            },
+            {
+              "id": "upstream:partition:pull-requests",
+              "text": "partition's pull requests"
+            },
+            {
+              "id": "upstream:partition:issues",
+              "text": "partition's issues"
+            },
+            {
+              "id": "upstream:partition:runs",
+              "text": "partition's runs"
+            },
+            {
+              "id": "upstream:entitlements:upstream-queue",
+              "text": "entitlements's upstream queue"
+            },
+            {
+              "id": "upstream:entitlements:pull-requests",
+              "text": "entitlements's pull requests"
+            },
+            {
+              "id": "upstream:entitlements:issues",
+              "text": "entitlements's issues"
+            },
+            {
+              "id": "upstream:entitlements:runs",
+              "text": "entitlements's runs"
+            },
+            {
+              "id": "upstream:legal:upstream-queue",
+              "text": "legal's upstream queue"
+            },
+            {
+              "id": "upstream:legal:pull-requests",
+              "text": "legal's pull requests"
+            },
+            {
+              "id": "upstream:legal:issues",
+              "text": "legal's issues"
+            },
+            {
+              "id": "upstream:legal:runs",
+              "text": "legal's runs"
+            },
+            {
+              "id": "upstream:schema:upstream-queue",
+              "text": "schema's upstream queue"
+            },
+            {
+              "id": "upstream:schema:pull-requests",
+              "text": "schema's pull requests"
+            },
+            {
+              "id": "upstream:schema:issues",
+              "text": "schema's issues"
+            },
+            {
+              "id": "upstream:schema:runs",
+              "text": "schema's runs"
+            },
+            {
+              "id": "upstream:file:upstream-queue",
+              "text": "file's upstream queue"
+            },
+            {
+              "id": "upstream:file:pull-requests",
+              "text": "file's pull requests"
+            },
+            {
+              "id": "upstream:file:issues",
+              "text": "file's issues"
+            },
+            {
+              "id": "upstream:file:runs",
+              "text": "file's runs"
+            },
+            {
+              "id": "upstream:storage:upstream-queue",
+              "text": "storage's upstream queue"
+            },
+            {
+              "id": "upstream:storage:pull-requests",
+              "text": "storage's pull requests"
+            },
+            {
+              "id": "upstream:storage:issues",
+              "text": "storage's issues"
+            },
+            {
+              "id": "upstream:storage:runs",
+              "text": "storage's runs"
+            },
+            {
+              "id": "upstream:indexer:upstream-queue",
+              "text": "indexer's upstream queue"
+            },
+            {
+              "id": "upstream:indexer:pull-requests",
+              "text": "indexer's pull requests"
+            },
+            {
+              "id": "upstream:indexer:issues",
+              "text": "indexer's issues"
+            },
+            {
+              "id": "upstream:indexer:runs",
+              "text": "indexer's runs"
+            },
+            {
+              "id": "upstream:search:upstream-queue",
+              "text": "search's upstream queue"
+            },
+            {
+              "id": "upstream:search:pull-requests",
+              "text": "search's pull requests"
+            },
+            {
+              "id": "upstream:search:issues",
+              "text": "search's issues"
+            },
+            {
+              "id": "upstream:search:runs",
+              "text": "search's runs"
+            },
+            {
+              "id": "upstream:workflow:upstream-queue",
+              "text": "workflow's upstream queue"
+            },
+            {
+              "id": "upstream:workflow:pull-requests",
+              "text": "workflow's pull requests"
+            },
+            {
+              "id": "upstream:workflow:issues",
+              "text": "workflow's issues"
+            },
+            {
+              "id": "upstream:workflow:runs",
+              "text": "workflow's runs"
+            },
+            {
+              "id": "upstream:indexer-queue:upstream-queue",
+              "text": "indexer-queue's upstream queue"
+            },
+            {
+              "id": "upstream:indexer-queue:pull-requests",
+              "text": "indexer-queue's pull requests"
+            },
+            {
+              "id": "upstream:indexer-queue:issues",
+              "text": "indexer-queue's issues"
+            },
+            {
+              "id": "upstream:indexer-queue:runs",
+              "text": "indexer-queue's runs"
+            },
+            {
+              "id": "upstream:unit:upstream-queue",
+              "text": "unit's upstream queue"
+            },
+            {
+              "id": "upstream:unit:pull-requests",
+              "text": "unit's pull requests"
+            },
+            {
+              "id": "upstream:unit:issues",
+              "text": "unit's issues"
+            },
+            {
+              "id": "upstream:unit:runs",
+              "text": "unit's runs"
+            },
+            {
+              "id": "upstream:crs-catalog:upstream-queue",
+              "text": "crs-catalog's upstream queue"
+            },
+            {
+              "id": "upstream:crs-catalog:pull-requests",
+              "text": "crs-catalog's pull requests"
+            },
+            {
+              "id": "upstream:crs-catalog:issues",
+              "text": "crs-catalog's issues"
+            },
+            {
+              "id": "upstream:crs-catalog:runs",
+              "text": "crs-catalog's runs"
+            },
+            {
+              "id": "upstream:crs-conversion:upstream-queue",
+              "text": "crs-conversion's upstream queue"
+            },
+            {
+              "id": "upstream:crs-conversion:pull-requests",
+              "text": "crs-conversion's pull requests"
+            },
+            {
+              "id": "upstream:crs-conversion:issues",
+              "text": "crs-conversion's issues"
+            },
+            {
+              "id": "upstream:crs-conversion:runs",
+              "text": "crs-conversion's runs"
             }
           ]
         },
@@ -28415,13 +29151,755 @@
             "atLeast": true
           },
           "todo": {
-            "n": 0,
+            "n": 11,
             "atLeast": true
           }
         },
         "fork": {
-          "calm": "partial",
-          "sections": []
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:legal",
+                  "ids": ["upstream:queued:legal", "upstream:legal"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "legal"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:legal"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:legal:upstream-queue",
+                      "text": "legal's upstream queue"
+                    },
+                    {
+                      "id": "upstream:legal:pull-requests",
+                      "text": "legal's pull requests"
+                    },
+                    {
+                      "id": "upstream:legal:issues",
+                      "text": "legal's issues"
+                    },
+                    {
+                      "id": "upstream:legal:runs",
+                      "text": "legal's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 0cab1090",
+                    "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/0cab109017b316cfd6a037c6c603ad4ee293f3c1",
+                    "kind": "commit"
+                  },
+                  "at": "2026-08-28T16:55:18.000+00:00",
+                  "age": "69d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:file",
+                  "ids": ["upstream:queued:file", "upstream:file"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "file"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:file"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:file:upstream-queue",
+                      "text": "file's upstream queue"
+                    },
+                    {
+                      "id": "upstream:file:pull-requests",
+                      "text": "file's pull requests"
+                    },
+                    {
+                      "id": "upstream:file:issues",
+                      "text": "file's issues"
+                    },
+                    {
+                      "id": "upstream:file:runs",
+                      "text": "file's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 4d0ff1f4",
+                    "url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-10T18:42:42.000+00:00",
+                  "age": "56d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:search",
+                  "ids": ["upstream:queued:search", "upstream:search"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "search"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:search"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:search:upstream-queue",
+                      "text": "search's upstream queue"
+                    },
+                    {
+                      "id": "upstream:search:pull-requests",
+                      "text": "search's pull requests"
+                    },
+                    {
+                      "id": "upstream:search:issues",
+                      "text": "search's issues"
+                    },
+                    {
+                      "id": "upstream:search:runs",
+                      "text": "search's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit aded8a3f",
+                    "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/aded8a3f3eb04154f291d4af4e33116514e40599",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-15T14:42:23.000+00:00",
+                  "age": "51d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:partition",
+                  "ids": ["upstream:queued:partition", "upstream:partition"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "partition"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "no filter rule for schemathesis-tests",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to rule",
+                      "section": "waiting",
+                      "member": "radar:partition"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:partition:upstream-queue",
+                      "text": "partition's upstream queue"
+                    },
+                    {
+                      "id": "upstream:partition:pull-requests",
+                      "text": "partition's pull requests"
+                    },
+                    {
+                      "id": "upstream:partition:issues",
+                      "text": "partition's issues"
+                    },
+                    {
+                      "id": "upstream:partition:runs",
+                      "text": "partition's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 69785fa5",
+                    "url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/69785fa552c905baf34b9c4f7251f7c1c51488df",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-16T12:39:01.000+00:00",
+                  "age": "51d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:schema",
+                  "ids": ["upstream:queued:schema", "upstream:schema"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "schema"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:schema"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:schema:upstream-queue",
+                      "text": "schema's upstream queue"
+                    },
+                    {
+                      "id": "upstream:schema:pull-requests",
+                      "text": "schema's pull requests"
+                    },
+                    {
+                      "id": "upstream:schema:issues",
+                      "text": "schema's issues"
+                    },
+                    {
+                      "id": "upstream:schema:runs",
+                      "text": "schema's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 28d5a930",
+                    "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/28d5a93096f69a90ee3df7727103d2394e09c789",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-16T16:33:50.000+00:00",
+                  "age": "50d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:crs-conversion",
+                  "ids": ["upstream:queued:crs-conversion", "upstream:crs-conversion"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "crs-conversion"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:crs-conversion"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:crs-conversion:upstream-queue",
+                      "text": "crs-conversion's upstream queue"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:pull-requests",
+                      "text": "crs-conversion's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:issues",
+                      "text": "crs-conversion's issues"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:runs",
+                      "text": "crs-conversion's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 80e3497b",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/commit/80e3497b7e5c8cba61810c2fb51c9e9fb9e5ea17",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-17T15:59:17.000+00:00",
+                  "age": "49d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:unit",
+                  "ids": ["upstream:queued:unit", "upstream:unit"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "unit"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:unit"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:unit:upstream-queue",
+                      "text": "unit's upstream queue"
+                    },
+                    {
+                      "id": "upstream:unit:pull-requests",
+                      "text": "unit's pull requests"
+                    },
+                    {
+                      "id": "upstream:unit:issues",
+                      "text": "unit's issues"
+                    },
+                    {
+                      "id": "upstream:unit:runs",
+                      "text": "unit's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 3a69766c",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/commit/3a69766c25b03b450d95b55ef21c013c63ef407f",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-18T13:46:20.000+00:00",
+                  "age": "49d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "radar:workflow",
+                  "ids": ["upstream:queued:workflow", "upstream:workflow"],
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "workflow"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "radar:workflow"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:workflow:upstream-queue",
+                      "text": "workflow's upstream queue"
+                    },
+                    {
+                      "id": "upstream:workflow:pull-requests",
+                      "text": "workflow's pull requests"
+                    },
+                    {
+                      "id": "upstream:workflow:issues",
+                      "text": "workflow's issues"
+                    },
+                    {
+                      "id": "upstream:workflow:runs",
+                      "text": "workflow's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit d6847cea",
+                    "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/commit/d6847cea52b94f697ab67ef471f1bfeff33b6d93",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-23T14:35:24.000+00:00",
+                  "age": "43d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "gate1:indexer",
+                  "ids": ["upstream:queued:indexer", "upstream:indexer", "radar:indexer"],
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "indexer"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "gate1:indexer"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:indexer:upstream-queue",
+                      "text": "indexer's upstream queue"
+                    },
+                    {
+                      "id": "upstream:indexer:pull-requests",
+                      "text": "indexer's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer:issues",
+                      "text": "indexer's issues"
+                    },
+                    {
+                      "id": "upstream:indexer:runs",
+                      "text": "indexer's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:33:17Z",
+                  "age": "1d 13h",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  }
+                },
+                {
+                  "id": "gate1:indexer-queue",
+                  "ids": ["upstream:queued:indexer-queue", "upstream:indexer-queue"],
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "indexer-queue"
+                  },
+                  "what": "Upstream sync",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review",
+                      "section": "waiting",
+                      "member": "gate1:indexer-queue"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:indexer-queue:upstream-queue",
+                      "text": "indexer-queue's upstream queue"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:pull-requests",
+                      "text": "indexer-queue's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:issues",
+                      "text": "indexer-queue's issues"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:runs",
+                      "text": "indexer-queue's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:19:54Z",
+                  "age": "1d 13h"
+                },
+                {
+                  "id": "gate1:storage",
+                  "ids": ["upstream:queued:storage", "upstream:storage", "radar:storage"],
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "where": {
+                    "fork": "storage"
+                  },
+                  "what": "Upstream sync",
+                  "detail": "os-core-common",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade",
+                      "section": "waiting",
+                      "member": "gate1:storage"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:upstream-queue",
+                      "text": "storage's upstream queue"
+                    },
+                    {
+                      "id": "upstream:storage:pull-requests",
+                      "text": "storage's pull requests"
+                    },
+                    {
+                      "id": "upstream:storage:issues",
+                      "text": "storage's issues"
+                    },
+                    {
+                      "id": "upstream:storage:runs",
+                      "text": "storage's runs"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-storage/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:29:19Z",
+                  "age": "1d 13h"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "upstream:queued:entitlements",
+                  "ids": ["upstream:entitlements"],
+                  "icon": "upstream",
+                  "where": {
+                    "fork": "entitlements"
+                  },
+                  "what": "Upstream sync",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": true
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:entitlements:upstream-queue",
+                      "text": "entitlements's upstream queue"
+                    },
+                    {
+                      "id": "upstream:entitlements:pull-requests",
+                      "text": "entitlements's pull requests"
+                    },
+                    {
+                      "id": "upstream:entitlements:issues",
+                      "text": "entitlements's issues"
+                    },
+                    {
+                      "id": "upstream:entitlements:runs",
+                      "text": "entitlements's runs"
+                    }
+                  ],
+                  "at": "2026-11-07T00:00:00.000Z"
+                },
+                {
+                  "id": "upstream:queued:crs-catalog",
+                  "ids": ["upstream:crs-catalog"],
+                  "icon": "upstream",
+                  "where": {
+                    "fork": "crs-catalog"
+                  },
+                  "what": "Upstream sync",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": true
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:crs-catalog:upstream-queue",
+                      "text": "crs-catalog's upstream queue"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:pull-requests",
+                      "text": "crs-catalog's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:issues",
+                      "text": "crs-catalog's issues"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:runs",
+                      "text": "crs-catalog's runs"
+                    }
+                  ],
+                  "at": "2026-11-07T00:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "history",
+              "label": "Activity",
+              "window": "24h",
+              "rows": [
+                {
+                  "id": "upstream:queued:activity",
+                  "icon": "upstream",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 6,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Upstream sync",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 6,
+                        "atLeast": false
+                      },
+                      "word": "unclear"
+                    }
+                  ],
+                  "at": "2026-11-06T00:32:15Z",
+                  "groups": [
+                    {
+                      "id": "activity",
+                      "items": [
+                        {
+                          "id": "run:partition",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-partition/actions/runs/42136133251",
+                            "kind": "run"
+                          },
+                          "title": "partition",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:20:58Z"
+                        },
+                        {
+                          "id": "run:entitlements",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-entitlements/actions/runs/42135267201",
+                            "kind": "run"
+                          },
+                          "title": "entitlements",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:13:51Z"
+                        },
+                        {
+                          "id": "run:storage",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-storage/actions/runs/42137178477",
+                            "kind": "run"
+                          },
+                          "title": "storage",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:29:48Z"
+                        },
+                        {
+                          "id": "run:indexer",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/42137503211",
+                            "kind": "run"
+                          },
+                          "title": "indexer",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:32:15Z"
+                        },
+                        {
+                          "id": "run:indexer-queue",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-indexer-queue/actions/runs/42136069330",
+                            "kind": "run"
+                          },
+                          "title": "indexer-queue",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:20:36Z"
+                        },
+                        {
+                          "id": "run:crs-catalog",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/42137388898",
+                            "kind": "run"
+                          },
+                          "title": "crs-catalog",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:31:19Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         },
         "change": {
           "calm": "partial",
