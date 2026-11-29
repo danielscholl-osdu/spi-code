@@ -598,12 +598,13 @@ it("folds Shared work and Can wait to one focusable line each that opens its row
   await mount(indexerRed(), "#service/indexer");
   const folds = [...container.querySelectorAll<HTMLButtonElement>(".service-fold-head")];
   expect(folds.map((fold) => fold.textContent)).toEqual([
+    "Shared work · 23 upstream provider changes to port · Counted on Upstream▸",
     expect.stringMatching(/^Can wait 7 · Alert · PR #33 · Issue #63 · /),
   ]);
-  expect(folds.map((fold) => fold.getAttribute("aria-expanded"))).toEqual(["false"]);
+  expect(folds.map((fold) => fold.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
   expect($('[data-section="can-wait"] li[data-row]')).toBeNull();
-  await act(async () => folds[0]?.click());
-  expect(folds[0]?.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => folds[1]?.click());
+  expect(folds[1]?.getAttribute("aria-expanded")).toBe("true");
   expect(
     container.querySelectorAll('.service-fold[data-section="can-wait"] li[data-row]'),
   ).toHaveLength(7);

@@ -5,6 +5,7 @@ import type { CanWaitCauses, TodayFleet } from "@spi-code/contracts";
 import type { ServiceHome } from "@spi-code/contracts";
 import type { ForkDeployments } from "../model/index.js";
 import type { RolloutModel } from "../model/rollout.js";
+import type { TemplateModel } from "../model/template.js";
 import type { UpFork } from "../model/upstream.js";
 import type { Environment } from "./index.js";
 import type { forkReads } from "./service-home.js";
@@ -19,6 +20,7 @@ export type FleetReads = {
   /** Per fork, whether each source its stations stand on was read. */
   sources: readonly ({ service: string } & ReturnType<typeof forkReads>)[];
   rollout?: RolloutModel | undefined;
+  template?: Pick<TemplateModel, "head" | "rows"> | undefined;
 };
 const STATIONS = Object.freeze(["upstream", "sync", "integration", "main"] as const satisfies readonly TodayFleet["stations"][number]["id"][]);
 const DOORS = Object.freeze(["template", "release", "dependabot", "other"] as const satisfies readonly TodayFleet["doors"][number]["id"][]);
@@ -128,15 +130,27 @@ export function todayFleet(
     dispatch: states.filter((state) => state === "to-dispatch").length,
     review: states.filter((state) => state === "to-review").length,
   };
-  const coverage =
-    states?.length
+  const coverage = states?.length
       ? {
           target: short(reads.rollout?.target.sha ?? ""),
           merged: states.filter((state) => state === "merged").length,
           checking: states.filter((state) => state === "checking").length,
           of: states.length,
           read: states.every((state) => state !== "not-read"),
-          complete: states.every((state) => state === "merged"),
+          complete:
+            states.every((state) => state === "merged") &&
+            reads.rollout?.forks.every((fork) => !fork.pr) === true,
+        }
+    : reads.template?.head && reads.template.rows.length
+      ? {
+          target: short(reads.template.head.sha),
+          merged: reads.template.rows.filter((row) => row.behind === 0).length,
+          checking: reads.template.rows.filter((row) => row.behind !== 0 && row.pr).length,
+          of: reads.template.rows.length,
+          read: reads.template.rows.every((row) => row.behind !== undefined),
+          complete:
+            reads.template.rows.every((row) => row.behind === 0) &&
+            reads.template.rows.every((row) => !row.pr),
         }
       : undefined;
   const doors = doorFigures(homes).map((figure) => {

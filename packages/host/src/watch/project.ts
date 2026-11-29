@@ -16,6 +16,7 @@ import {
   type ReleaseReads,
   type SweepReads,
   todayFleet,
+  todaySummary,
 } from "@spi-code/core";
 import type { AttentionInput } from "./attention.js";
 import { projectBriefing, settleBriefing } from "./briefing.js";
@@ -92,8 +93,20 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
         ...forkReads(input.facts, input.reads, line),
       })),
       rollout: model.rollout,
+      template: model.template,
     },
   );
+  briefing.today.moving = todaySummary({
+    model,
+    facts: input.facts,
+    reads: input.reads,
+    items: [...briefing.focus, ...briefing.rest],
+    lines: briefing.lines,
+    since: briefing.since,
+    now,
+    context: input.context,
+    fleet: briefing.today.fleet,
+  }).moving;
   releases.today = today;
   const platform = platformReleased(documents, input.facts, input.context);
   const readings = placeReadings(model, input, briefing, documents, campaigns);

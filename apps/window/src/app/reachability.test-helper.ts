@@ -1121,11 +1121,6 @@ export function lowerCases(snapshot: ViewSnapshot): Reach[] {
       add(`${pointer}/names/${at}`, name, TODAY, words, { attribute: "title", contains: true });
     });
     if (entry.fork) add(`${pointer}/fork`, entry.fork, TODAY, words, { contains: true });
-    if (entry.noun) add(`${pointer}/noun`, entry.noun, TODAY, words, { attribute: "data-noun" });
-    if (entry.station)
-      add(`${pointer}/station`, entry.station, TODAY, words, { attribute: "data-station" });
-    if (entry.detail)
-      add(`${pointer}/detail`, entry.detail, TODAY, words, { attribute: "data-detail" });
     if (entry.what) add(`${pointer}/what`, entry.what, TODAY, words, { contains: true });
     if (entry.link)
       add(`${pointer}/link/url`, entry.link.url, TODAY, `${tr} .today-row-open a`, {
@@ -1165,10 +1160,6 @@ export function lowerCases(snapshot: ViewSnapshot): Reach[] {
       entry.place,
       `${tr} .today-row-label`,
     );
-    if (entry.at)
-      add(`${pointer}/at`, entry.at, TODAY, `${tr} .today-row-label`, {
-        attribute: "data-finished-at",
-      });
     counts(pointer, tr, entry.counts);
   });
   fleetCases(today, add);
@@ -1248,12 +1239,6 @@ function fleetCases(today: Summary, add: Add) {
     });
     forks(pointer, door, { forks: figure.forks, notRead: figure.notRead });
     const { owed, target } = figure;
-    if (figure.coverage) {
-      for (const field of ["target", "merged", "checking", "of", "read", "complete"] as const)
-        add(`${pointer}/coverage/${field}`, figure.coverage[field], TODAY, door, {
-          attribute: `data-coverage-${field}`,
-        });
-    }
     if (owed) {
       add(`${pointer}/owed/dispatch`, owed.dispatch, TODAY, door, {
         read: cellCount(/^(\d+) to dispatch/),
@@ -1354,15 +1339,6 @@ function causeCases(today: Summary, add: Add) {
     add(`${pointer}/forkCount`, legacy ? 0 : cause.forkCount, TODAY, tr, {
       attribute: "data-fork-count",
     });
-    if (cause.age) add(`${pointer}/age`, cause.age, TODAY, tr, { attribute: "data-age" });
-    if (cause.split) {
-      add(`${pointer}/split/spi`, cause.split.spi, TODAY, tr, {
-        attribute: "data-split-spi",
-      });
-      add(`${pointer}/split/upstream`, cause.split.upstream, TODAY, tr, {
-        attribute: "data-split-upstream",
-      });
-    }
     if (cause.place)
       add(`${pointer}/place`, cause.place, TODAY, `${tr} .today-row-place`, {
         attribute: "data-place",
@@ -1536,6 +1512,44 @@ export const AT_PLACE: Readonly<Record<string, Exemption>> = {
 
 /** Leaves the window draws nowhere by design, each with the reason or the bead that owns it. */
 export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
+  "today-moving-fields": {
+    patterns: ["/briefing/today/moving/#/noun", "/briefing/today/moving/#/station"],
+    reason: "spicode-mknz.6: Automation will draw each running row's noun, station and detail",
+  },
+  "today-moving-detail": {
+    patterns: ["/briefing/today/moving/#/detail"],
+    reason: "spicode-mknz.6: Automation will draw a running row's detail when core supplies one",
+    pending: true,
+  },
+  "today-history-finished-at": {
+    patterns: ["/briefing/today/history/rows/#/at"],
+    reason: "spicode-mknz.6: Activity will draw the newest finished workflow time",
+  },
+  "today-cause-fields": {
+    patterns: ["/briefing/today/causes/rows/#/age"],
+    reason: "spicode-mknz.6: Backlog will draw the oldest age",
+  },
+  "today-cause-split": {
+    patterns: [
+      "/briefing/today/causes/rows/#/split/spi",
+      "/briefing/today/causes/rows/#/split/upstream",
+    ],
+    reason:
+      "spicode-mknz.6: Backlog will draw High alerts' SPI and upstream split when both lanes are exact",
+    pending: true,
+  },
+  "today-template-coverage": {
+    patterns: [
+      "/briefing/today/fleet/doors/#/coverage/target",
+      "/briefing/today/fleet/doors/#/coverage/merged",
+      "/briefing/today/fleet/doors/#/coverage/checking",
+      "/briefing/today/fleet/doors/#/coverage/of",
+      "/briefing/today/fleet/doors/#/coverage/read",
+      "/briefing/today/fleet/doors/#/coverage/complete",
+    ],
+    reason:
+      "spicode-mknz.11 draws Template coverage in the flow; spicode-mknz.7 reads the complete result in Forks and the sidebar",
+  },
   "security-fresh": {
     patterns: ["/briefing/places/#/fresh/itemIds/#"],
     reason:

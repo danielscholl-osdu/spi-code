@@ -140,11 +140,11 @@ const readout = (id: string) => [value(id), station(id)?.querySelector(".fleet-s
 const chip = (id: string) =>
   (station(id) ?? door(id))?.parentElement?.querySelector<HTMLAnchorElement>(".fleet-gap");
 
-it("draws 16 Nov as 3 Blocked and 20 Waiting on you in 10 rows, with no verb", async () => {
+it("draws 16 Nov as 3 Blocked and 22 Waiting on you in 11 rows, with no verb", async () => {
   await render();
   expect(section("blocked")?.querySelector(".today-section-count")?.textContent).toBe("3");
-  expect(section("waiting")?.querySelector(".today-section-count")?.textContent).toBe("20");
-  expect(yoursRows()).toHaveLength(10);
+  expect(section("waiting")?.querySelector(".today-section-count")?.textContent).toBe("22");
+  expect(yoursRows()).toHaveLength(11);
   expect(container.querySelectorAll("tr.today-row--sub")).toHaveLength(0);
   const verbs = new Set(items.map(({ verb }) => verb).filter(Boolean));
   expect(verbs.size).toBeGreaterThan(3);
@@ -543,7 +543,7 @@ it("keeps every row of every section and the opened body in the four shared colu
     expect(table.querySelectorAll("colgroup col")).toHaveLength(4);
   for (const tr of container.querySelectorAll("tr.today-row"))
     expect(spans(tr)).toEqual([1, 1, 1, 1]);
-  expect(container.querySelectorAll("tr.today-row--place")).toHaveLength(6);
+  expect(container.querySelectorAll("tr.today-row--place")).toHaveLength(5);
   await click(row("waiting:upgrade:os-core-common").querySelector(".today-row-what button"));
   const [body] = opened();
   expect([...(body?.children ?? [])].map((td) => (td as HTMLTableCellElement).colSpan)).toEqual([
@@ -581,10 +581,10 @@ it("has two tabs, and Yours holds every section in order under one set of column
   await render();
   expect(
     [...container.querySelectorAll<HTMLElement>("[data-today-tab]")].map((t) => t.textContent),
-  ).toEqual(["Yours3 blocked20 waiting", "Forks8 stopped"]);
+  ).toEqual(["Yours3 blocked22 waiting", "Forks8 stopped"]);
   expect(tab("activity")).toBeNull();
   expect(sections()).toEqual(["blocked", "waiting", "moving", "can-wait", "history"]);
-  expect(container.querySelectorAll("[data-section=moving] tr")).toHaveLength(4);
+  expect(container.querySelectorAll("[data-section=moving] tr")).toHaveLength(3);
   const lanes = lowerRow("moving", "lanes");
   expect(lanes.querySelector(".today-row-when")?.textContent).toBe("Now");
   expect(lanes.querySelector("time")).toBeNull();
@@ -603,18 +603,18 @@ it("counts Yours and each section with the shared count, whole and filtered", as
   if (!group || !moved) throw new Error("16 Nov has the os-core-common group");
   moved.station = "integration";
   await render(body);
-  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 20 waiting"]);
-  expect([headCount("blocked"), headCount("waiting")]).toEqual(["3", "20"]);
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 waiting"]);
+  expect([headCount("blocked"), headCount("waiting")]).toEqual(["3", "22"]);
   expect(scope()).toBeUndefined();
 
   await act(async () => navigate({ kind: "today", station: "sync" }));
-  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 20 waiting"]);
+  expect(chips("yours")).toEqual(["bad 3 blocked", "warn 22 waiting"]);
   expect(scope()).toBe("Sync PR · 4 waiting");
   expect([headCount("blocked"), headCount("waiting")]).toEqual([undefined, "4"]);
 
   await act(async () => navigate({ kind: "today", station: "integration" }));
-  expect(scope()).toBe("Integration · 9 waiting");
-  expect(headCount("waiting")).toBe("9");
+  expect(scope()).toBe("Integration · 10 waiting");
+  expect(headCount("waiting")).toBe("10");
 
   await act(async () => navigate({ kind: "today", station: "template" }));
   expect(scope()).toBe("Template · 7 waiting");
@@ -629,7 +629,7 @@ it("draws only the split that has a count, and no chip when both have none", asy
   const body = nov16();
   body.briefing.lines = lines.filter(({ section }) => section === "waiting");
   await render(body);
-  expect(chips("yours")).toEqual(["warn 20 waiting"]);
+  expect(chips("yours")).toEqual(["warn 22 waiting"]);
   await unmount();
   container.remove();
   body.briefing.lines = lines.filter(({ section }) => section === "blocked");
@@ -947,7 +947,6 @@ describe("the fleet flow filters Yours", () => {
     const upstream = fleet?.stations.find(({ id }) => id === "upstream");
     if (!fleet || !upstream || !empty.briefing.lines)
       throw new Error("16 Nov has its Upstream figure");
-    delete upstream.behind;
     Object.assign(upstream, { count: 0, forks: [], stopped: [], notRead: ["indexer"] });
     fleet.notRead = ["indexer's upstream"];
     empty.briefing.lines = empty.briefing.lines.filter(
@@ -1009,10 +1008,7 @@ describe("the fleet flow's four marks", () => {
     return [...fleet.stations, ...fleet.doors];
   };
   const clear = (body: ViewSnapshot, notRead: string[]) => {
-    for (const figure of figures(body)) {
-      if ("behind" in figure) delete figure.behind;
-      if ("owed" in figure) delete figure.owed;
-      if ("coverage" in figure) delete figure.coverage;
+    for (const figure of figures(body))
       Object.assign(figure, {
         count: 0,
         forks: [],
@@ -1021,7 +1017,6 @@ describe("the fleet flow's four marks", () => {
           ? { stopped: [], red: [], inProgress: [], waitingOnClock: [], waitingOnPerson: [] }
           : {}),
       });
-    }
     body.briefing.lines = [];
   };
 
@@ -1050,7 +1045,7 @@ describe("the fleet flow's four marks", () => {
         upstream: "link",
         sync: "link",
         integration: "plain",
-        template: "plain",
+        template: "dot",
         release: "link",
         dependabot: "link",
         other: "link",
@@ -1072,7 +1067,7 @@ describe("the fleet flow's four marks", () => {
         for (const figure of body.briefing.today?.fleet?.doors ?? []) delete figure.target;
         body.briefing.lines = [];
       },
-      { template: "plain", release: "plain", dependabot: "plain", other: "plain" },
+      { template: "dot", release: "plain", dependabot: "plain", other: "plain" },
     ],
     [
       "nothing open and every fork read: the dot",
@@ -1303,9 +1298,7 @@ describe("Forks on the 16 Nov sweep", () => {
   it("draws a request dashed and pending before a sweep holds it, then solid and owned once", async () => {
     const swept = whole();
     const found = todayMembers(swept.briefing).find(
-      ({ line, member }) =>
-        line.members.length === 1 &&
-        (member.primary?.kind === "pr" || member.primary?.kind === "mr"),
+      ({ member }) => member.primary?.kind === "pr" || member.primary?.kind === "mr",
     );
     if (!found?.member.primary) throw new Error("Fixture needs a request row");
     const { member } = found;

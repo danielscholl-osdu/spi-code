@@ -605,7 +605,19 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
   });
 
   test("moving carries one noun, station and detail per in-flight row and names every running fleet station", () => {
-    const flight = summary().moving.find((row) => row.id === "gate2:partition");
+    const integration = {
+      stations: [{ id: "integration", inProgress: ["partition"] }],
+    } as const;
+    const flight = todaySummary({
+      model,
+      facts,
+      items,
+      lines,
+      since,
+      now,
+      context,
+      fleet: integration,
+    }).moving.find((row) => row.id === "gate2:partition");
     expect(flight).toMatchObject({
       noun: "Integration PR",
       station: "integration",
@@ -630,6 +642,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       since,
       now,
       context,
+      fleet: integration,
     }).moving[0];
     expect(detailed?.detail).toBe("deploy lane re-run");
     const running = structuredClone(model);
@@ -655,6 +668,14 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       since: undefined,
       now,
       context,
+      fleet: {
+        stations: [
+          { id: "upstream", inProgress: [fork.fork.id] },
+          { id: "sync", inProgress: [fork.fork.id] },
+          { id: "integration", inProgress: [fork.fork.id] },
+          { id: "main", inProgress: [fork.fork.id] },
+        ],
+      },
     }).moving;
     expect(rows.filter(({ station }) => station === "main")).toContainEqual(
       expect.objectContaining({ noun: "Main", names: [fork.fork.id] }),

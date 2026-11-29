@@ -97,7 +97,6 @@ export type FlowCell = {
   href?: string;
   /** The Can wait row a door's value opens. */
   target?: string;
-  coverage?: TodayFleet["doors"][number]["coverage"];
   /** The ⌀ › chip's title on a cell with a value and a gap; the chip opens Evidence. */
   gap?: string;
 };
@@ -341,7 +340,6 @@ export function fleetCells(
       {
         id: figure.id,
         label: DOOR_LABELS[figure.id],
-        ...(figure.coverage ? { coverage: figure.coverage } : {}),
         ...(title ? { title } : {}),
         ...(target?.kind === "cause" ? { target: target.row } : {}),
       },

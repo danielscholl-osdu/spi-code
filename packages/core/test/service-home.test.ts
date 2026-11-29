@@ -138,11 +138,13 @@ function project(
           service: line.fork.id,
           ...forkReads(facts, reads, line),
         })),
+        template: model.template,
       },
     ),
     homes,
     briefing,
     causes,
+    items,
     station: (id: (typeof home.stations)[number]["id"]) => home.stations.find((s) => s.id === id),
   };
 }
@@ -884,6 +886,11 @@ test("Template coverage is complete only when every rollout fork was read and me
     read: true,
     complete: true,
   });
+  const open = structuredClone(merged);
+  const openFork = open.forks[0];
+  if (!openFork) throw new Error("rollout fork");
+  openFork.pr = { number: 1, url: "https://example.com/pr/1", headSha: "head" };
+  expect(fleet(open)).toMatchObject({ read: true, complete: false });
   const checking = structuredClone(merged);
   const checkingFork = checking.forks[0];
   if (!checkingFork) throw new Error("rollout fork");
@@ -924,6 +931,79 @@ test("Template coverage is complete only when every rollout fork was read and me
     ).doors.find(({ id }) => id === "template"),
   ).not.toHaveProperty("coverage");
 });
+
+test.each([
+  ["every fork on target 30 hours later", "settled", true, true],
+  ["one open template PR on target", "open", false, true],
+  ["one template row not read", "unread", false, false],
+] as const)("steady Template coverage: %s", (_label, state, complete, read) => {
+  const { facts } = handBuilt();
+  const { homes, briefing, causes, lines, model } = project(facts);
+  const template = structuredClone(model.template);
+  template.head ??= { sha: "template-head", at: sweep.toISOString() };
+  for (const row of template.rows) {
+    row.behind = 0;
+    row.pr = undefined;
+  }
+  const [first] = template.rows;
+  if (!first) throw new Error("template row");
+  if (state === "open") first.pr = pr(900, "sync-template");
+  if (state === "unread") first.behind = undefined;
+  const fleet = todayFleet(
+    [...homes].map(([service, home]) => ({ service, home })),
+    briefing.environment,
+    briefing.nextSyncAt,
+    causes,
+    lines,
+    {
+      upstream: model.upstream.forks,
+      deployments: model.forkDeployments,
+      sources: [],
+      template,
+    },
+  );
+  expect(fleet.doors.find(({ id }) => id === "template")?.coverage).toMatchObject({
+    merged: template.rows.length - (state === "unread" ? 1 : 0),
+    of: template.rows.length,
+    read,
+    complete,
+  });
+});
+
+test.each(["main", "cascade"] as const)(
+  "moving rows exactly match the fleet's %s inProgress forks",
+  (workflow) => {
+    const facts = sweep1116Facts();
+    for (const runs of Object.values(facts.runs.data ?? {})) {
+      const active = runs[workflow][0] ?? runs.sync[0];
+      if (!active) continue;
+      runs[workflow] = [
+        {
+          ...active,
+          name: workflow === "main" ? "Main" : "Cascade",
+          status: "in_progress",
+          conclusion: undefined,
+        },
+      ];
+    }
+    const { model, items, lines, fleet } = project(facts);
+    const projected = todaySummary({
+      model,
+      facts,
+      items,
+      lines,
+      since: undefined,
+      now: sweep,
+      context,
+      fleet,
+    }).moving;
+    const station = workflow === "main" ? "main" : "integration";
+    const expected = fleet.stations.find(({ id }) => id === station)?.inProgress ?? [];
+    const actual = projected.filter((row) => row.station === station).flatMap((row) => row.names);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(actual.sort()).toEqual([...expected].sort());
+  },
+);
 
 test("a station's red forks are its stopped forks holding a PR, never a stopped cascade", () => {
   const { facts } = handBuilt();

@@ -82,6 +82,12 @@ type Input = {
   now: Date;
   context: CoreContext;
   reads?: SweepReads;
+  fleet?: {
+    stations: readonly {
+      id: "upstream" | "sync" | "integration" | "main";
+      inProgress: readonly string[];
+    }[];
+  };
   /** The same projection's in-flight members, when the caller already has them. */
   flights?: readonly TodayFlight[];
 };
@@ -221,68 +227,85 @@ function canWait(input: Input) {
 }
 
 function moving(input: Input): TodayMoving[] {
-  const { model, facts, now, context } = input;
+  const { model, now, context } = input;
   const flights = input.flights ?? todayInFlight(model, input.items, now, context, input);
-  const rows: TodayMoving[] = flights.map(
-    ({ line, member }) => ({
-      id: member.id,
-      label: member.fork,
-      place: member.home === "engineering" ? "engineering" : "line",
-      time: "Now",
-      count: 1,
-      names: [member.fork],
-      noun:
-        member.station === "upstream"
-          ? "Upstream sync"
-          : member.station === "sync"
-            ? "Sync PR"
-            : member.station === "integration"
-              ? "Integration PR"
-              : member.station === "template"
-                ? "Template sync"
-                : (line.what ?? line.headline),
-      ...(member.station ? { station: member.station } : {}),
-      ...(line.detail ? { detail: line.detail } : {}),
-      what: line.headline,
-      fork: member.fork,
-      ...(member.primary ? { link: member.primary } : {}),
-      ...(member.age ? { age: member.age } : {}),
-      notRead: member.evidence.notRead,
-    }),
+  const running = new Map(
+    input.fleet?.stations.flatMap((station) =>
+      station.inProgress.map((fork) => [`${station.id}:${fork}`, station.id] as const),
+    ) ?? [],
   );
-  const lanes = model.lines.filter((line) => line.stations.some((station) => station.id === "lane" &&
-    stationSubstateOf(station, line, facts) === "in-progress"));
-  if (lanes.length) rows.push({ id: "lanes", label: "Lanes", place: "line", time: "Now", count: lanes.length,
-    names: lanes.map((l) => l.fork.id), noun: "Environment lane", station: "environment" });
+  const rows: TodayMoving[] = flights.map(
+    ({ line, member }) => {
+      const station = member.station && member.station !== "template"
+        ? running.get(`${member.station}:${member.fork}`)
+        : undefined;
+      return {
+        id: member.id,
+        label: member.fork,
+        place: member.home === "engineering" ? "engineering" : "line",
+        time: "Now",
+        count: 1,
+        names: [member.fork],
+        noun:
+          member.station === "upstream"
+            ? "Upstream sync"
+            : member.station === "sync"
+              ? "Sync PR"
+              : member.station === "integration"
+                ? "Integration PR"
+                : member.station === "template"
+                  ? "Template sync"
+                  : (line.what ?? line.headline),
+        ...(station ? { station } : {}),
+        ...(line.detail ? { detail: line.detail } : {}),
+        what: line.headline,
+        fork: member.fork,
+        ...(member.primary ? { link: member.primary } : {}),
+        ...(member.age ? { age: member.age } : {}),
+        notRead: member.evidence.notRead,
+      };
+    },
+  );
+  const lanes = model.lines.filter((line) =>
+    line.stations.some(
+      (station) =>
+        station.id === "lane" &&
+        stationSubstateOf(station, line, input.facts) === "in-progress",
+    ),
+  );
+  if (lanes.length)
+    rows.push({
+      id: "lanes",
+      label: "Lanes",
+      place: "line",
+      time: "Now",
+      count: lanes.length,
+      names: lanes.map((line) => line.fork.id),
+      noun: "Environment lane",
+      station: "environment",
+    });
   const stations = {
     upstream: { noun: "Upstream sync", place: "upstream" },
     sync: { noun: "Sync PR", place: "line" },
     integration: { noun: "Integration PR", place: "line" },
     main: { noun: "Main", place: "line" },
   } as const;
-  for (const line of model.lines) {
-    for (const station of line.stations) {
-      if (
-        station.id === "lane" ||
-        stationSubstateOf(station, line, facts) !== "in-progress"
-      )
-        continue;
-      const figure = station.id === "cascade" ? "integration" : station.id;
-      if (figure !== "upstream" && figure !== "sync" && figure !== "integration" && figure !== "main")
-        continue;
-      const words = stations[figure];
-      if (rows.some((row) => row.station === figure && row.names.includes(line.fork.id)))
+  for (const figure of input.fleet?.stations ?? []) {
+    const words = stations[figure.id];
+    if (!words) continue;
+    for (const fork of figure.inProgress) {
+      if (rows.some((row) => row.station === figure.id && row.names.includes(fork)))
         continue;
       rows.push({
-        id: `${figure}:${line.fork.id}`,
+        id: `${figure.id}:${fork}`,
         label: words.noun,
         place: words.place,
         time: "Now",
         count: 1,
-        names: [line.fork.id],
+        names: [fork],
         noun: words.noun,
-        station: figure,
-        fork: line.fork.id,
+        station: figure.id,
+        fork,
       });
     }
   }

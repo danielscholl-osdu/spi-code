@@ -61,12 +61,6 @@ function Cell({ cell, as, big }: { cell: FlowCell; as: "station" | "door"; big?:
     [`data-${as}`]: cell.id,
     "data-kind": cell.kind,
     "data-target": cell.target,
-    "data-coverage-target": cell.coverage?.target,
-    "data-coverage-merged": cell.coverage?.merged,
-    "data-coverage-checking": cell.coverage?.checking,
-    "data-coverage-of": cell.coverage?.of,
-    "data-coverage-read": cell.coverage?.read,
-    "data-coverage-complete": cell.coverage?.complete,
   };
   if (cell.kind === "filter" && cell.open)
     return (
