@@ -12,7 +12,7 @@ import {
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { readFixture } from "../../../../scripts/watch-generated.mjs";
+import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
 import { goBack, routeHash } from "../app/navigation.js";
 import { Shell } from "../app/Shell.js";
 import { todayContent } from "../components/opened-body/content.js";
@@ -990,12 +990,14 @@ it("finishes a pack the host was interrupted in: a restart packs again, an unava
 });
 
 it("offers Ask about this on a service Overview fork row, scoped to that fork", async () => {
-  const body = ViewSnapshotSchema.parse(JSON.parse(nov16));
+  const body = ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   const row = "sync-run:search";
   window.location.hash = routeHash({ kind: "service", id: "search", tab: "overview", row });
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  const ask = container.querySelector<HTMLElement>(`li[data-row="${row}"] .ask-about`);
+  const ask = container.querySelector<HTMLElement>(
+    `[data-row="${row}"] + .upstream-opened .ask-about`,
+  );
   expect(ask?.textContent).toBe("✦Ask about this");
 
   await click(ask as HTMLElement);

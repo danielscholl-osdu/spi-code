@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import {
   type OpenSelection,
   openEvidence,
@@ -22,6 +22,8 @@ export type OpenedBodyProps = {
   origin: "today" | "place";
   /** The source already on the collapsed Today row. */
   rowUrl?: string;
+  /** Further controls on the action row, before Ask about this. */
+  actions?: ReactNode;
   onClose(): void;
 };
 
@@ -38,7 +40,14 @@ export function askTarget(content: OpenedContent): AskTarget | null {
 }
 
 /** One body for an expanded Today row or a place's anchored popover; the caller owns its mount. */
-export function OpenedBody({ content, selection, origin, rowUrl, onClose }: OpenedBodyProps) {
+export function OpenedBody({
+  content,
+  selection,
+  origin,
+  rowUrl,
+  actions,
+  onClose,
+}: OpenedBodyProps) {
   const sources = bodySources(content, origin === "today" ? rowUrl : undefined);
   const primary =
     content.primary && bodySources(content).find(({ url }) => url === content.primary?.url);
@@ -124,7 +133,7 @@ export function OpenedBody({ content, selection, origin, rowUrl, onClose }: Open
           </p>
         )
       )}
-      {(sources.length > 0 || ask) && (
+      {(sources.length > 0 || actions || ask) && (
         <nav className="opened-body-sources" aria-label="Sources">
           {sources.map((link) => (
             <LinkPill
@@ -133,6 +142,7 @@ export function OpenedBody({ content, selection, origin, rowUrl, onClose }: Open
               {...(content.fork ? { label: `${content.fork} · ${linkPillText(link)}` } : {})}
             />
           ))}
+          {actions}
           {ask && <AskAboutThis ask={ask} />}
         </nav>
       )}

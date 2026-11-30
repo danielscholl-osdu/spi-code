@@ -377,6 +377,31 @@ it.each<
   expect(cell).toEqual({ id, ...expected });
 });
 
+it.each([
+  ["00:40", []],
+  ["00:52", [["Ready", "ready again · 2026-11-17T00:52:00Z"]]],
+] as const)(
+  "opens a red Main on its lane when the environment was last green at %s",
+  (at, ready) => {
+    const { view } = page("search", (entry) => {
+      redMain(entry);
+      const { data } = entry.input.facts.lifecycle;
+      const [refresh] = data?.refresh ?? [];
+      if (!data || !refresh) throw new Error("16 Nov has a refresh");
+      const updatedAt = `2026-11-17T${at}:00Z`;
+      data.refresh = [
+        { ...refresh, createdAt: updatedAt, updatedAt, status: "completed", conclusion: "success" },
+      ];
+    });
+    const main = rowsOf(view).find(({ id }) => id === "main:search");
+    const group = main?.groups?.find(({ label }) => label === "Environment");
+    expect(group?.items.map(({ lead, title }) => [lead, title])).toEqual([
+      ["Deploy lane", "failed in attempt 1 · 2026-11-17T00:44:00Z"],
+      ...ready,
+    ]);
+  },
+);
+
 it("reads the environment ready with no lane on 6 Nov, and in maintenance while a run holds it", () => {
   const input = appStyle(recordedInput());
   expect(viewOf(projectWatch(input), "file").cells.at(-1)).toMatchObject({
@@ -500,13 +525,18 @@ it("is never calm while a row is held, and marks a fork with only held rows as n
 it("counts a line of 1 across the fleet once on each fork it names", () => {
   const { snapshot } = page("legal", ({ input }) => critical(input, ["legal", "partition"]));
   const id = "security:dependabot:org.asynchttpclient:async-http-client";
-  for (const fork of ["legal", "partition"]) {
+  for (const [fork, link] of [
+    ["legal", "https://github.com/Azure/osdu-spi-legal/security/dependabot"],
+    ["partition", "https://github.com/Azure/osdu-spi-partition/security/dependabot/900"],
+  ] as const) {
     const row = rowsOf(viewOf(snapshot, fork)).find((found) => found.id === id);
     expect(row).toMatchObject({
       part: "Critical alert",
       what: "async-http-client",
       status: [{ count: { n: 1, atLeast: false }, word: "critical" }],
+      link: { url: link },
     });
+    expect(row).not.toHaveProperty("notes");
     expect(viewOf(snapshot, fork).chips.todo.n).toBe(2);
   }
   expect(rowsOf(viewOf(snapshot, "schema")).some((found) => found.id === id)).toBe(false);

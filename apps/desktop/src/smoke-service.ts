@@ -71,13 +71,21 @@ export async function captureService(
           const parts = [...document.querySelectorAll(".centre-title > *, .centre-end > *, .service-read > *")]
             .filter((element) => !element.matches(".service-read") && box(element).width > 0);
           const faults = [];
-          for (const [i, one] of parts.entries())
-            for (const two of parts.slice(i + 1)) {
-              const [a, b] = [box(one), box(two)];
-              if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)
-                faults.push(one.className + " overlaps " + two.className);
-            }
+          const apart = (parts) => {
+            for (const [i, one] of parts.entries())
+              for (const two of parts.slice(i + 1)) {
+                const [a, b] = [box(one), box(two)];
+                if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)
+                  faults.push(one.className + " overlaps " + two.className);
+              }
+          };
+          apart(parts);
+          const rows = document.querySelectorAll(".service-page .yours-row");
+          for (const row of rows)
+            apart([...row.querySelectorAll(".yours-where, .yours-what, .yours-status > *, .yours-open > *, .yours-when > *")]);
           if (!document.querySelector(".service-version")?.getClientRects().length) faults.push("the version is not drawn");
+          if (rows.length === 0) faults.push("no row is drawn");
+          if (!document.querySelector(".service-held")) faults.push("the held band is missing");
           const bar = box(document.querySelector(".centre-bar"));
           for (const part of parts)
             if (box(part).right > bar.right || box(part).left < bar.left) faults.push(part.className + " is cut");

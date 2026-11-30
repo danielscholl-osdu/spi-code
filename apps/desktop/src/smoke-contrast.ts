@@ -827,10 +827,10 @@ const SERVICE_BLOCKED = [
   { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failed" },
   { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failing" },
   { selector: "service-tab-count[data-tone=bad]", text: "2" },
-  { selector: "service-section-head", text: "Blocked" },
-  { selector: "service-row-path", text: RED_MAIN.path },
-  { selector: "service-row-verdict", text: "Environment" },
-  { selector: "service-row-evidence", text: RED_MAIN.evidence },
+  { selector: "yours-head", text: "Blocked" },
+  { selector: "yours-head-button", text: RED_MAIN.what },
+  { selector: "yours-what", text: RED_MAIN.path },
+  { selector: "service-next", text: RED_MAIN.next },
 ];
 
 const SERVICE_CLOCK = "storage";
@@ -838,7 +838,7 @@ const SERVICE_CLOCK_WORDS = [{ selector: "fleet-value", text: "11 behind" }];
 const SERVICE_WAITING = [
   { selector: "[data-tone=warn]", text: "8 behind" },
   { selector: "service-tab-count[data-tone=warn]", text: "2+" },
-  { selector: "service-section-head", text: "Waiting on you" },
+  { selector: "yours-head", text: "To do" },
 ];
 
 const ROOT_STATE = `(() => {
@@ -1203,7 +1203,7 @@ export async function assertRenderedContrast(
     );
     await rendered(
       window,
-      `document.querySelector(".service-page[aria-label=${PINNED_STOPPED}] li[data-open] .opened-body")`,
+      `document.querySelector(".service-page[aria-label=${PINNED_STOPPED}] [data-row][data-open] + .upstream-opened .opened-body")`,
     );
     await everyShade("service-blocked", ".service-page", {
       rest: SERVICE_BLOCKED,

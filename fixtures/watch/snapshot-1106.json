@@ -14831,8 +14831,7 @@
                         "n": 1,
                         "atLeast": false
                       },
-                      "word": "failing",
-                      "tone": "bad"
+                      "word": "failing"
                     }
                   ],
                   "link": {
@@ -16619,15 +16618,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:legal",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 0cab1090",
-                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/0cab109017b316cfd6a037c6c603ad4ee293f3c1",
-                            "kind": "commit"
-                          },
                           "title": "Migrate Legal to Spring Boot 4 on Java 17",
                           "detail": "os-core-common 8.4.1-boot4-SNAPSHOT"
                         }
@@ -17997,15 +17995,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:schema",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 28d5a930",
-                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/28d5a93096f69a90ee3df7727103d2394e09c789",
-                            "kind": "commit"
-                          },
                           "title": "Migrate Schema to Spring Boot 4 / Spring 7 on Java 17",
                           "detail": "os-core-common 8.5.0"
                         }
@@ -19454,15 +19451,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:file",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 4d0ff1f4",
-                            "url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2",
-                            "kind": "commit"
-                          },
                           "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
                           "detail": "os-core-common 8.5.0"
                         }
@@ -20996,6 +20992,10 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:storage",
@@ -21009,9 +21009,18 @@
                           "detail": "os-core-common 8.5.0"
                         }
                       ]
+                    },
+                    {
+                      "id": "then",
+                      "items": [
+                        {
+                          "id": "then",
+                          "lead": "Then",
+                          "title": "Review the sync PR on GitHub and merge it."
+                        }
+                      ]
                     }
                   ],
-                  "rest": "11 upstream commits wait on this PR.",
                   "part": "Sync PR",
                   "what": "11 commits",
                   "notes": [
@@ -22341,6 +22350,10 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:indexer",
@@ -22354,14 +22367,16 @@
                           "detail": "os-core-common 8.5.0"
                         }
                       ]
-                    }
-                  ],
-                  "rest": "25 upstream commits wait on this PR.",
-                  "also": [
+                    },
                     {
-                      "label": "run",
-                      "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
-                      "kind": "commit"
+                      "id": "then",
+                      "items": [
+                        {
+                          "id": "then",
+                          "lead": "Then",
+                          "title": "Review the sync PR on GitHub and merge it."
+                        }
+                      ]
                     }
                   ],
                   "part": "Sync PR",
@@ -23671,15 +23686,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:search",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit aded8a3f",
-                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/aded8a3f3eb04154f291d4af4e33116514e40599",
-                            "kind": "commit"
-                          },
                           "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
                           "detail": "os-core-common 8.5.0"
                         }
@@ -25009,15 +25023,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:workflow",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit d6847cea",
-                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/commit/d6847cea52b94f697ab67ef471f1bfeff33b6d93",
-                            "kind": "commit"
-                          },
                           "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
                           "detail": "os-core-common 8.5.0"
                         }
@@ -26167,7 +26180,6 @@
                   },
                   "at": "2026-11-05T00:19:54Z",
                   "age": "1d 13h",
-                  "rest": "3 upstream commits wait on this PR.",
                   "part": "Sync PR",
                   "what": "3 commits",
                   "item": "gate1:indexer-queue",
@@ -27452,15 +27464,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:unit",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 3a69766c",
-                            "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/commit/3a69766c25b03b450d95b55ef21c013c63ef407f",
-                            "kind": "commit"
-                          },
                           "title": "Upgrade to Spring Boot 4.0.8 / Spring Framework 7.0.9 on Java 17 (M27 vulnerability remediation)",
                           "detail": "os-core-common 8.5.0"
                         }
@@ -29633,15 +29644,14 @@
                       "id": "needs",
                       "label": "Needs action",
                       "tone": "warn",
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
                       "items": [
                         {
                           "id": "radar:crs-conversion",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 80e3497b",
-                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/commit/80e3497b7e5c8cba61810c2fb51c9e9fb9e5ea17",
-                            "kind": "commit"
-                          },
                           "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
                           "detail": "os-core-common 8.5.0"
                         }

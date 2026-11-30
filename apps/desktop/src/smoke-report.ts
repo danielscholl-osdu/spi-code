@@ -103,7 +103,7 @@ export const VIEW_SURFACES = [
   },
   {
     id: "service",
-    name: "Service home: entitlements, Blocked and Waiting",
+    name: "Service home: entitlements, Blocked and To do",
     route: "service/entitlements",
     place: "entitlements",
     selector: ".service-page[aria-label=entitlements] [data-section=blocked]",
@@ -124,7 +124,7 @@ export const VIEW_SURFACES = [
     name: "Service home: crs-catalog, calm and partly not read",
     route: "service/crs-catalog",
     place: "crs-catalog",
-    selector: ".service-page[aria-label=crs-catalog] .service-quiet",
+    selector: ".service-page[aria-label=crs-catalog] .today-calm",
     designSection: "Service home / The page (a calm fork)",
     qualified: false,
   },

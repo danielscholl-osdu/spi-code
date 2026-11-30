@@ -568,7 +568,7 @@ async function captureSweepRulings(
   );
   await captureSettled(
     window,
-    `document.querySelector('.service-page[aria-label="indexer"] li[data-lead][data-open] .service-row-evidence')`,
+    `document.querySelector('.service-page[aria-label="indexer"] [data-row="main:indexer"][data-open] + .upstream-opened .upstream-item')`,
     join(output, `service-red-main-${appearance}.png`),
   );
   await show(recorded, cursor + 2, "#service/entitlements");

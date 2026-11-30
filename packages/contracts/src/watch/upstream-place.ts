@@ -42,7 +42,7 @@ export const UpstreamItemSchema = z.strictObject({
 export const UpstreamGroupSchema = z.strictObject({
   id: IdentifierSchema,
   label: z.string().optional(),
-  tone: z.enum(["warn"]).optional(),
+  tone: z.enum(["warn", "bad"]).optional(),
   count: UpstreamCountSchema.optional(),
   items: z.array(UpstreamItemSchema),
 });

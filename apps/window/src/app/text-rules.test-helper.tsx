@@ -20,7 +20,7 @@ vi.hoisted(() => {
 const internal = /\bfork_upstream\b|\bgate\s+\d+\b|\bpresses\b|\bcut\b|\bclones?\b/i;
 const machineTime = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|\bUTC\b/;
 const placeholder = /not available yet|No settled threads yet|ships in M[3-9]/i;
-const ROW_LINES = ".service-row-cause, .service-row-evidence, .service-row-next";
+const ROW_LINES = ".service-next, .service-page .upstream-item, .service-held";
 const headlines = '.place-headline, [data-pointer$="/headline"], .release-months td:nth-child(3)';
 const titles = [
   ".place-item-title, .place-item-sub, .place-item-next, .template-line-text, .template-line-sub, .env-repo-line-text, .env-repo-line small, .env-muted, .template-repo-title, .service-row-title, .service-section-count, .service-row-sub, .detail-title, [data-field], .inspector-related dd, .palette-label, .inbox-row-title, .inbox-sub",

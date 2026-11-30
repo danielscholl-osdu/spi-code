@@ -1,11 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ServiceView, ViewSnapshot } from "@spi-code/contracts";
+import type { ServiceRow, ServiceView, ViewSnapshot } from "@spi-code/contracts";
 
 export const RED_MAIN = {
-  path: "Validation › Deploy and Test › Prove",
-  evidence: "Lane deploy failed 08:44 in attempt 1",
+  what: "Environment timeout",
+  path: "Validation · Deploy and Test · Prove",
+  next: "Re-run the failed jobs once.",
 };
 
 /** The flow's Main cell of a fork whose Main failed. */
@@ -24,20 +25,56 @@ export function redMainCell(view: ServiceView, row: string): ServiceView {
   return { ...view, cells };
 }
 
-/** A fork whose Main failed on the environment, as the service page draws it: a washed row and a red station. */
+const redMainRow = (id: string, run: string): ServiceRow => ({
+  id,
+  part: "Main",
+  icon: "branch",
+  tone: "bad",
+  what: RED_MAIN.what,
+  notes: [{ text: RED_MAIN.path }],
+  next: RED_MAIN.next,
+  status: [{ count: { n: 1, atLeast: false }, word: "failing" }],
+  link: { label: "Attempt 1", url: `${run}/attempts/1`, kind: "run" },
+  age: "20m",
+  item: id,
+  tabs: ["runs"],
+  groups: [
+    {
+      id: "jobs",
+      label: "Failed job",
+      tone: "bad",
+      count: { n: 1, atLeast: false },
+      items: [{ id: "job", lead: "Deploy and Test", title: "Prove", detail: "Attempt 1" }],
+    },
+  ],
+});
+
+/** A fork whose Main failed on the environment, as the service page draws it: the first Blocked row and a red cell. */
 export function withRedMain(snapshot: ViewSnapshot, service: string): ViewSnapshot {
   const entry = snapshot.services?.find((found) => found.service === service);
   const home = entry?.home;
   if (!home) return snapshot;
   const id = `main:${service}`;
+  const run = `https://github.com/Azure/osdu-spi-${service}/actions/runs/18842`;
   if (entry.view) {
-    const { blocked, todo } = entry.view.chips;
+    const { chips, overview } = entry.view;
+    const blocked = overview.sections.find((section) => section.id === "blocked");
     entry.view = {
       ...redMainCell(entry.view, id),
-      chips: { blocked: { ...blocked, n: blocked.n + 1 }, todo },
+      chips: { ...chips, blocked: { ...chips.blocked, n: chips.blocked.n + 1 } },
+      overview: {
+        sections: [
+          {
+            id: "blocked",
+            label: "Blocked",
+            ...blocked,
+            rows: [redMainRow(id, run), ...(blocked?.rows ?? [])],
+          },
+          ...overview.sections.filter((section) => section !== blocked),
+        ],
+      },
     };
   }
-  const run = `https://github.com/Azure/osdu-spi-${service}/actions/runs/18842`;
   home.stations = home.stations.map((station) =>
     station.id === "main"
       ? { id: "main", state: "stopped", word: "Red", line: "Validation failed 08:46", row: id }
@@ -57,8 +94,12 @@ export function withRedMain(snapshot: ViewSnapshot, service: string): ViewSnapsh
         kind: "deploy",
       },
     ],
-    failure: { path: RED_MAIN.path, reason: "environment timeout", verdict: "Environment" },
-    evidence: RED_MAIN.evidence,
+    failure: {
+      path: "Validation › Deploy and Test › Prove",
+      reason: "environment timeout",
+      verdict: "Environment",
+    },
+    evidence: "Lane deploy failed 08:44 in attempt 1",
     jobs: "Failed in attempt 1: Deploy and Test (Prove). Validation Summary repeats it.",
     next: "Re-run the failed jobs once. If it fails again, diagnose.",
   });

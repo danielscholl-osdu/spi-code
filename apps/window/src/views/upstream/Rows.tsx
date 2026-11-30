@@ -71,7 +71,7 @@ function ItemLink({ link, text = `${itemLinkText(link)} ↗` }: { link: Link; te
 }
 
 /** One change a line; a row's only change does not say again what the row says. */
-function Group({ group, what }: { group: UpstreamGroup; what: string }) {
+export function Group({ group, what }: { group: UpstreamGroup; what: string }) {
   const [only, ...others] = group.items;
   const solo = !group.label && others.length === 0 && only?.title === what;
   return (

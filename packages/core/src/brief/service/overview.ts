@@ -7,6 +7,7 @@ import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { failedJobs, SUMMARY_JOB } from "../../model/rerun-rule.js";
 import { plainText } from "../../readings/index.js";
 import { plural, short } from "../../util.js";
+import type { Link } from "../index.js";
 import { todayLineFailing } from "../lines.js";
 import { causeBeside } from "../service-home.js";
 import type { ServicePart, ServiceRow, ServiceSection } from "./contract.js";
@@ -33,12 +34,13 @@ const PARTS: Partial<Record<ItemKind, Part>> = Object.freeze({
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const note = (text: string | undefined): ServicePart[] => (text ? [{ text }] : []);
-const firstSentence = (text: string) => text.split(/(?<=\.)\s+(?=[A-Z])/)[0] ?? text;
 
-/** The move, unless it only says what Status does. */
-function nextOf(word: string, next: string | undefined): string | undefined {
-  if (!next || (word === "to review" && /^Review the .*\bPR\b/.test(next))) return undefined;
-  return firstSentence(next).replace(/; the reason is in the cause above\.$/, ".");
+/** The move's first sentence, unless it only says what Status does, and the sentences after it. */
+function moveOf(word: string, steps: readonly string[]): { next?: string; after?: string } {
+  const [first, ...more] = steps.flatMap((step) => step.split(/(?<=\.)\s+(?=[A-Z])/));
+  const next = first && !(word === "to review" && /^Review the .*\bPR\b/.test(first))
+    ? first.replace(/; the reason is in the cause above\.$/, ".") : undefined;
+  return { ...(next ? { next } : {}), ...(more.length ? { after: more.join(" ") } : {}) };
 }
 
 function prOf({ line }: ViewInput, url: string | undefined): PrFact | undefined {
@@ -59,10 +61,10 @@ function upgradeGroup(queue: readonly QueueItem[], ids: readonly string[], kind:
       ...(commit.url ? { link: { label: `commit ${commit.value.split(" ")[0]}`, url: commit.url, kind: "commit" as const } } : {}),
     }];
   });
-  return items.length ? [{ id: "needs", label: "Needs action", tone: "warn", items }] : [];
+  return items.length ? [{ id: "needs", label: "Needs action", tone: "warn", count: { n: items.length, atLeast: false }, items }] : [];
 }
 
-function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, entry: ForkMember): Words {
+function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, entry: ForkMember, effect: string[]): Words {
   const { home, queue, upFork } = input;
   const ids = entry.member?.ids ?? [];
   const groups = upgradeGroup(queue, ids, "radar");
@@ -80,8 +82,21 @@ function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, en
       ...note([...new Set(failed)].join(", ") || (entry.word === "failing" ? entry.line.detail : undefined)),
     ],
     groups,
-    rest: [],
+    rest: holds === undefined ? effect : effect.filter((text) => !/^\d+ upstream commits? waits? on this PR\.$/.test(text)),
   };
+}
+
+/** The lane a red main folded in, and the environment ready since. */
+function environmentGroup({ model }: ViewInput, { folded }: QueueItem): Words["groups"] {
+  if (!folded) return [];
+  const { deployable, lastGreen } = model.stack;
+  const ready = deployable.state === "yes" && lastGreen && Date.parse(lastGreen.updatedAt) > Date.parse(folded.at);
+  return [{
+    id: "environment", label: "Environment", items: [
+      { id: "lane", lead: "Deploy lane", title: `failed in attempt ${folded.attempt} · ${folded.at}` },
+      ...(ready ? [{ id: "ready", lead: "Ready", title: `ready again · ${lastGreen.updatedAt}` }] : []),
+    ],
+  }];
 }
 
 function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefined): Words {
@@ -94,7 +109,7 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
   if (entry.id.startsWith("rollout:") && member)
     return { what: `Template ${short(input.target ?? "")}`.trim(), notes: [], groups: [], rest: [] };
   if (!member) return { what: "Template sync", notes: note(line.headline), groups: [], rest: [] };
-  if (pr) return { ...prWords(input, pr, queued, entry), rest: effect };
+  if (pr) return prWords(input, pr, queued, entry, effect);
   const outside = Math.max(0, (upFork.behind ?? 0) - (upFork.syncPr?.holds ?? 0));
   const queuedNote = note(outside ? `${outside} queued` : undefined);
   const retry: ServicePart[] = schedule ? [{ text: "retries", at: schedule, as: "in" }] : [];
@@ -104,19 +119,17 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
   switch (queued?.kind) {
     case "main": {
       if (!row?.failure) break;
-      const { reason, path, verdict } = row.failure;
+      const { reason, path } = row.failure;
       const jobs = failedJobs(fork.mainRed?.jobs).filter(({ name }) => name !== SUMMARY_JOB);
       return {
-        what: plainText(reason ?? path), notes: reason ? note(path.replaceAll(" › ", " · ")) : [],
+        what: sentence(reason ?? path), notes: reason ? note(path.replaceAll(" › ", " · ")) : [],
         groups: [
           ...(jobs.length ? [{
-            id: "jobs", label: jobs.length === 1 ? "Failed job" : "Failed jobs", tone: "warn" as const,
+            id: "jobs", label: jobs.length === 1 ? "Failed job" : "Failed jobs", tone: "bad" as const,
+            count: { n: jobs.length, atLeast: !fork.mainRed?.jobsComplete },
             items: jobs.map((job) => ({ id: `job:${job.name}`, lead: job.name, title: job.failedStep ?? "failed", detail: `Attempt ${queued.rerun?.attempt ?? 1}` })),
           }] : []),
-          { id: "proof", label: "Proof", items: [
-            { id: "verdict", lead: "Verdict", title: verdict },
-            ...(row.evidence ? [{ id: "evidence", lead: "Lane", title: plainText(row.evidence) }] : []),
-          ] },
+          ...environmentGroup(input, queued),
         ],
         rest: [],
       };
@@ -144,7 +157,7 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
       };
     }
     case "security":
-      return { what: plainText(line.detail ?? line.headline), notes: note(line.detail ? line.headline : undefined), groups: [], rest: [cause, ...effect] };
+      return { what: plainText(line.detail ?? line.headline), notes: note(line.detail && !line.headline.includes(line.detail) ? line.headline : undefined), groups: [], rest: [cause, ...effect] };
     default:
   }
   return {
@@ -152,6 +165,21 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
     notes: note(line.detail && !line.headline.includes(line.detail) ? line.detail : undefined),
     groups: [], rest: [cause, ...effect],
   };
+}
+
+/** A package open on several forks links to one of them; this fork's row opens its own alerts. */
+function ownAlerts(repo: string, link: Link | undefined): Link | undefined {
+  const [, owner, page] = link?.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/security\/([a-z-]+)\//) ?? [];
+  return owner && owner !== repo ? { label: "Alerts", url: `https://github.com/${repo}/security/${page}`, kind: "other" } : link;
+}
+
+/** Links that open no more than the row's own: the pill's attempt, and a PR's commit beside its group's. */
+function repeats({ line }: ViewInput, row: ViewInput["home"]["overview"][number] | undefined, groups: Words["groups"], pr: PrFact | undefined) {
+  const red = row?.failure ? line.mainRed : undefined;
+  const own = groups.flatMap(({ items }) => items.flatMap(({ link }) => link ?? []));
+  const opened = new Set([...own.map(({ url }) => url), ...(red ? [red.run.url] : []), ...(red && !red.later ? red.jobs.map(({ url }) => url) : [])]);
+  const commits = pr && own.some(({ kind }) => kind === "commit");
+  return ({ url, kind }: Link) => opened.has(url) || (commits && kind === "commit");
 }
 
 function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow {
@@ -164,13 +192,20 @@ function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow 
     : (queued && PARTS[queued.kind]) ?? { part: sentence(line.what ?? "Fork"), icon: "pr" as const };
   const { what, notes, groups, rest } = wordsOf(input, entry, queued);
   const pr = prOf(input, member?.primary?.url);
-  const link = row?.failure ? row.links[0] : member?.primary;
+  const link = ownAlerts(input.line.fork.repo, row?.failure ? row.links[0] : member?.primary);
   const red = !flying && pr && !["failing", "failed"].includes(word) && prVerdict(pr) === "red";
-  const said = new Set(groups.flatMap(({ items }) => items.flatMap((item) => item.link?.url ?? [])));
-  const also = (row?.links ?? []).filter(({ url }) => url !== link?.url && !said.has(url));
+  const repeated = repeats(input, row, groups, pr);
+  const also = (row?.links ?? []).filter((other) => other.url !== link?.url && !repeated(other));
   const behind = queued?.kind === "gate2" && pr?.mergeState === "BEHIND" && word === "to approve";
-  const next = flying || !member ? undefined
-    : behind ? "Update the branch, then approve it and merge with a merge commit." : nextOf(word, row?.failure ? row.next : (member.steps[0] ?? row?.next));
+  const { next, after }: ReturnType<typeof moveOf> = flying || !member ? {}
+    : behind ? { next: "Update the branch, then approve it and merge with a merge commit." }
+    : moveOf(word, member.steps.length ? member.steps : row?.next ? [row.next] : []);
+  const opened: Words["groups"] = [
+    ...groups.map((group) => ({
+      ...group, items: group.items.map(({ link: own, ...item }) => (own && own.url !== link?.url ? { ...item, link: own } : item)),
+    })),
+    ...(after ? [{ id: "then", items: [{ id: "then", lead: "Then", title: plainText(after) }] }] : []),
+  ];
   const restText = rest.filter((text) => text && text.replace(/\.$/, "") !== what).map(plainText).join(" ");
   const deadline = member?.deadline ?? (member ? undefined : line.deadline);
   const one = { n: 1, atLeast: false };
@@ -182,7 +217,7 @@ function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow 
     ...(notes.length ? { notes } : {}),
     status: [
       { count: { n, atLeast: false }, word: flying ? "running" : word },
-      ...(red ? [{ count: one, word: "failing", tone: "bad" as const }]
+      ...(red ? [{ count: one, word: "failing" }]
         : row?.rerunning && !flying ? [{ count: one, word: "running" }] : []),
     ],
     ...(link ? { link: { label: link.label, url: link.url, kind: link.kind ?? "other" } } : {}),
@@ -191,7 +226,7 @@ function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow 
     ...(member?.age ? { age: member.age } : {}),
     ...(deadline && !flying ? { deadline } : {}),
     ...(next && next.replace(/\.$/, "") !== what ? { next } : {}),
-    ...(groups.length ? { groups } : {}),
+    ...(opened.length ? { groups: opened } : {}),
     ...(restText ? { rest: restText } : {}),
     ...(also.length ? { also } : {}),
     ...(held ? { held: true as const } : {}),

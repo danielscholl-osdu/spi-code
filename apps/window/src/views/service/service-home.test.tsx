@@ -5,7 +5,6 @@ import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readGenerated } from "../../../../../scripts/watch-generated.mjs";
 import {
   navigate,
@@ -28,17 +27,12 @@ import { PINS_STORAGE_KEY, readPins, SEED_PINS } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
 import { threadStore } from "../../threads/store.js";
 import { when } from "../../time.js";
-import { ageInOneUnit } from "../today/parts.js";
 import nov16 from "../today/snapshot-1116.json?raw";
 import ServicePage from "./index.js";
 
 const sixteenth = () => ViewSnapshotSchema.parse(JSON.parse(nov16));
 const current = () =>
   ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
-const sixth = (variant?: "unread") =>
-  ViewSnapshotSchema.parse(
-    JSON.parse(variant ? readGenerated("snapshot-1106-unread.json") : recorded),
-  );
 
 let container: HTMLElement;
 let unmount = async () => {};
@@ -93,8 +87,8 @@ async function mount(body: ViewSnapshot, hash: string, titles?: TitleStore) {
 const $ = <T extends Element = HTMLElement>(selector: string) =>
   container.querySelector<T>(selector);
 const click = (selector: string) => act(async () => $(selector)?.click());
-const openRow = () => $("li[data-open]")?.getAttribute("data-row");
-const head = (row: string) => $(`li[data-row="${row}"] .service-row-head`);
+const openRow = () => $("[data-row][data-open]")?.getAttribute("data-row");
+const head = (row: string) => $(`[data-row="${row}"] :is(.yours-head-button, .service-row-head)`);
 
 beforeEach(() => {
   window.location.hash = "";
@@ -124,7 +118,7 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
   expect(openRow()).toBe("sync-run:search");
   expect(document.activeElement).toBe(head("sync-run:search"));
   expect(head("sync-run:search")?.getAttribute("aria-expanded")).toBe("true");
-  expect($("li[data-open] .service-row-cause")?.textContent).toContain("Sync Upstream failed");
+  expect($(".upstream-opened")?.textContent).toContain("Sync Upstream failed");
 
   const door = "can:repositories:https://github.com/Azure/osdu-spi-search/pull/68";
   await click('[data-door="dependabot"] .fleet-hit');
@@ -143,11 +137,11 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
 });
 
 it("opens the tab and the row a route names, and closes the row back to the tab", async () => {
-  await mount(sixteenth(), "#service/search/overview/gate2%3Asearch");
-  expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
+  await mount(current(), "#service/search/overview/gate2%3Asearch");
+  expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("overview");
   expect(openRow()).toBe("gate2:search");
 
-  await click('li[data-row="gate2:search"] .service-row-head');
+  await click('[data-row="gate2:search"] .yours-head-button');
   expect(openRow()).toBeUndefined();
   expect(parseRoute(window.location.hash)).toEqual({
     kind: "service",
@@ -156,37 +150,16 @@ it("opens the tab and the row a route names, and closes the row back to the tab"
   });
 
   await act(async () => navigate({ kind: "service", id: "search", tab: "unknown", row: "x" }));
-  expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
+  expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("overview");
   expect(openRow()).toBeUndefined();
 });
 
-it.each([
-  ["read", sixteenth, "file", "Nothing waiting on you"],
-  [
-    "not read",
-    () => sixth("unread"),
-    "crs-catalog",
-    "⌀ Part of this fork was not read. Evidence ›",
-  ],
-])("opens a quiet fork whose rows were %s on its one line", async (_, body, id, line) => {
-  await mount(body(), `#service/${id}`);
-  expect($(".service-quiet")?.textContent).toBe(line);
-  expect($('[data-section="blocked"], [data-section="waiting"]')).toBeNull();
-  if (id === "crs-catalog") {
-    await click(".service-quiet a");
-    expect(parseRoute(window.location.hash)).toEqual({
-      kind: "evidence",
-      from: { kind: "service", id },
-    });
-  }
-});
-
 it("still opens the service page on Overview from a link that names only the service", async () => {
-  await mount(sixteenth(), "#today");
+  await mount(current(), "#today");
   expect($("[data-today]")).not.toBeNull();
   await act(async () => navigate({ kind: "service", id: "indexer" }));
   expect($('[data-view-pane="service"]')?.getAttribute("aria-label")).toBe("indexer");
-  expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
+  expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("overview");
   expect($('[data-section="blocked"]')).not.toBeNull();
 });
 
@@ -448,111 +421,8 @@ it("reads a failed tab with nothing retained as it did before", async () => {
   expect(chip("issues")).toBe("⌀");
 });
 
-it("gives an Overview row the age Today gives it, with its clock time on hover", async () => {
-  const body = sixth();
-  const member = body.briefing.lines
-    ?.flatMap(({ members }) => members)
-    .find(({ id }) => id === "gate1:indexer");
-  const since = member?.since;
-  if (!member?.age || !since) throw new Error("gate1:indexer has no age");
-  await mount(body, "#service/indexer");
-  const age = $('li[data-row="gate1:indexer"] .service-row-age time');
-  expect(age?.textContent).toBe(ageInOneUnit(member.age));
-  expect(age?.textContent).toBe("2d");
-  expect(age?.getAttribute("title")).toBe(when(since, { now: Date.now() }));
-});
-
-function indexerRed(rerunning = false) {
-  const body = sixteenth();
-  const home = body.services?.find(({ service }) => service === "indexer")?.home;
-  if (!home) throw new Error("indexer missing");
-  const run = "https://github.com/Azure/osdu-spi-indexer/actions/runs/18842";
-  const attempt = rerunning ? 2 : 1;
-  home.stations = home.stations.map((station) =>
-    station.id === "main"
-      ? {
-          id: "main",
-          state: "stopped",
-          word: "Red",
-          line: rerunning ? "Validation re-running · attempt 2" : "Validation failed 08:46",
-          row: "main:indexer",
-        }
-      : station,
-  );
-  const [sync, ...rest] = home.overview;
-  if (!sync) throw new Error("indexer rows missing");
-  home.overview = [
-    {
-      id: "main:indexer",
-      section: "blocked",
-      headline: "Main build failed",
-      cause: "Validation failed on main.",
-      steps: [],
-      links: [
-        { label: `Attempt ${attempt}`, url: `${run}/attempts/${attempt}`, kind: "run" },
-        {
-          label: "Deployments",
-          url: "https://github.com/Azure/osdu-spi-indexer/deployments",
-          kind: "deploy",
-        },
-      ],
-      failure: {
-        path: "Validation › Deploy and Test › Prove",
-        reason: "environment timeout",
-        verdict: "Environment",
-      },
-      evidence: "Lane deploy failed 08:44 in attempt 1",
-      jobs: "Failed in attempt 1: Deploy and Test (Prove). Validation Summary repeats it.",
-      next: rerunning
-        ? "Re-run in flight (attempt 2). If it fails again, diagnose the failed jobs."
-        : "Re-run the failed jobs once. If it fails again, diagnose.",
-      ...(rerunning ? { rerunning: true as const } : {}),
-    },
-    { ...sync, next: "Read halt issue #72, then open the failed Sync Upstream run." },
-    ...rest.map((row) =>
-      row.section === "waiting" ? { ...row, next: "Update the integration PR's branch." } : row,
-    ),
-  ];
-  return body;
-}
-
-it("draws the indexer's red Main first in Blocked with its cause, evidence and Next, and only it washed", async () => {
-  await mount(indexerRed(), "#service/indexer");
-  const rows = [
-    ...container.querySelectorAll<HTMLElement>('[data-section="blocked"] li[data-row]'),
-  ];
-  expect(rows.map((row) => row.dataset.row)).toEqual(["main:indexer", "sync-run:indexer"]);
-  expect(container.querySelectorAll("li[data-lead]")).toHaveLength(1);
-  const main = $('li[data-row="main:indexer"]');
-  expect(main?.hasAttribute("data-lead")).toBe(true);
-  expect(main?.querySelector(".service-row-cause")?.textContent).toBe(
-    "Validation › Deploy and Test › Prove · environment timeout Environment",
-  );
-  expect(main?.querySelector(".service-row-verdict")?.textContent).toBe("Environment");
-  expect(main?.querySelector(".service-row-evidence")?.textContent).toBe(
-    "Lane deploy failed 08:44 in attempt 1",
-  );
-  expect(main?.querySelector(".service-row-next")?.textContent).toBe(
-    "→Re-run the failed jobs once. If it fails again, diagnose.",
-  );
-  expect(main?.querySelector(".service-row-open .kit-link")?.textContent).toContain("Attempt 1");
-  expect($('li[data-row="sync-run:indexer"] .service-row-next')?.textContent).toContain(
-    "halt issue #72",
-  );
-  expect($('li[data-row="gate2:indexer"] .service-row-cause')?.textContent).not.toBe("");
-  expect($('li[data-row="gate2:indexer"] .service-row-next')).not.toBeNull();
-  expect($(".service-row-spin")).toBeNull();
-
-  await click('li[data-row="main:indexer"] .service-row-head');
-  expect(openRow()).toBe("main:indexer");
-  expect(document.activeElement).toBe(head("main:indexer"));
-  const body = $('li[data-row="main:indexer"] .opened-body');
-  expect(body?.textContent).toContain("Failed in attempt 1: Deploy and Test (Prove).");
-  expect(body?.textContent).not.toContain("Re-run the failed jobs");
-});
-
 it("folds Shared work and Can wait to one focusable line each that opens its rows", async () => {
-  await mount(indexerRed(), "#service/indexer");
+  await mount(sixteenth(), "#service/indexer");
   const release = () =>
     act(async () =>
       navigate({
@@ -585,14 +455,4 @@ it("folds Shared work and Can wait to one focusable line each that opens its row
   ).toBe("false");
   await release();
   expect(openRow()).toBe("can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33");
-});
-
-it("keeps a rerun in flight Blocked on attempt 2 with its spinner", async () => {
-  await mount(indexerRed(true), "#service/indexer");
-  const main = $('li[data-row="main:indexer"]');
-  expect(main?.closest('[data-section="blocked"]')).not.toBeNull();
-  expect(main?.querySelector(".service-row-open .kit-link")?.textContent).toContain("Attempt 2");
-  expect(
-    main?.querySelector(".service-row-next .service-row-spin")?.getAttribute("aria-hidden"),
-  ).toBe("true");
 });
