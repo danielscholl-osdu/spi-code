@@ -28,6 +28,7 @@ import {
   overdue,
   runName,
   runWhere,
+  type RunView,
   type StackModel,
   stoppedAttempts,
   usualText,
@@ -132,6 +133,8 @@ export interface QueueItem {
   blocks: number;
   // What to do about the runs the item folds: re-run once for the environment, or stop the line.
   judgement?: Judgement;
+  // Under the app's words, a stack item with a run in flight: whether that run is handling it.
+  handled?: boolean;
   // A failed main run's rerun eligibility.
   rerun?: RerunJudgement;
   // A row folded into this one on proof of the same repository, run id and attempt.
@@ -250,14 +253,19 @@ function stackItems(
     }
     const live = stack.inflight;
     const usual = usualText(stack.usual);
+    const app = context.words === "app";
     const state =
       stack.maintenance.state === "set"
         ? "maintenance mode"
-        : context.words === "app"
+        : app
           ? "not ready"
           : "not deployable";
+    const where = (run: RunView) =>
+      !app || run.run.status === "in_progress"
+        ? `in ${runWhere(run) ?? "progress"}`
+        : run.run.status === "waiting" ? "waiting" : "queued";
     const text = live
-      ? `${state}; ${runName(live.run)} in ${runWhere(live) ?? "progress"} now${
+      ? `${state}; ${runName(live.run)} ${where(live)} now${
           overdue(stack, now) && usual ? `, past ${usual}` : ""
         }`
       : `${state}; last attempt ${attemptText(last)}`;
@@ -294,6 +302,7 @@ function stackItems(
       blocks: new Set(
         envFailures.filter(({ f }) => folded.has(f)).map(({ f }) => `${f.repo}#${f.pr}`),
       ).size,
+      ...(live && app ? { handled: stack.handling === true } : {}),
     });
   } else if (heldWithoutCause && stack.maintenance.run) {
     items.push({

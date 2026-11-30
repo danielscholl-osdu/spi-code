@@ -82,6 +82,8 @@ export interface StackModel {
   // Every refresh and upgrade since the newest green one, oldest first,
   // cancelled and running ones included.
   attempts: RunView[];
+  // The run in flight is proven to have started after every failed attempt ended.
+  handling?: true;
   // How long the in-flight run's current step took on green runs of its kind.
   usual?: { min: number; max: number; n: number };
   recent: RunView[];
@@ -353,6 +355,26 @@ export function inferMaintenance(runs: readonly LifecycleRun[]): StackModel["mai
   return state;
 }
 
+// The current attempt's own span; a finished run ends no earlier than its record's last change.
+function attemptSpan(run: LifecycleRun): { start: number; end: number } | undefined {
+  const jobs = run.jobs ?? [];
+  // Older recordings number no job, and a run on its first attempt has no other.
+  if (jobs.some((j) => (j.attempt ?? 1) !== run.attempt)) return undefined;
+  const done = run.status === "completed";
+  const begun = jobs.filter((j) => done || j.status === "in_progress" || j.status === "completed");
+  const start = Math.min(...begun.map((j) => Date.parse(j.startedAt ?? "")));
+  const end = done
+    ? Math.max(Date.parse(run.updatedAt), ...begun.map((j) => Date.parse(j.completedAt ?? "")))
+    : Number.POSITIVE_INFINITY;
+  return Number.isFinite(start) && !Number.isNaN(end) ? { start, end } : undefined;
+}
+
+function startedAfter(run: LifecycleRun, ended: LifecycleRun): boolean {
+  const start = attemptSpan(run)?.start;
+  const end = attemptSpan(ended)?.end;
+  return start !== undefined && end !== undefined && start >= end;
+}
+
 // Every hold in maintenance the runs show: from a run's set step to the next
 // clear step, a green run's own few minutes included.
 export function replayHolds(runs: readonly LifecycleRun[]): { holds: Hold[]; unreadAt: number[] } {
@@ -605,14 +627,23 @@ export function buildStack(
   const completed = both.filter((r) => r.status === "completed").sort((a, b) => byCreated(b, a));
   const lastGreen = completed.find((r) => r.conclusion === "success");
   const sinceGreen = lastGreen ? Date.parse(lastGreen.createdAt) : Number.NEGATIVE_INFINITY;
-  const attempts = both
+  const tried = both
     .filter((r) => r.conclusion !== "skipped" && Date.parse(r.createdAt) > sinceGreen)
-    .sort(byCreated)
-    .slice(-8)
-    .map(viewRun);
-  const failed = attempts.some(
-    (a) => a.run.status === "completed" && !SETTLED.has(a.run.conclusion ?? ""),
-  );
+    .sort(byCreated);
+  const attempts = tried.slice(-8).map(viewRun);
+  const fails = (run: LifecycleRun) =>
+    run.status === "completed" && !SETTLED.has(run.conclusion ?? "");
+  const failed = attempts.some((a) => fails(a.run));
+  const stopped = tried.filter((r) => r.status === "completed" && r.conclusion !== "success");
+  const failures = stopped.filter(fails);
+  const unhandled = failures.length > 0 ? failures : stopped;
+  const fresh = (kind: LifecycleKind) => lifecycle?.retainedFrom?.[kind] === undefined;
+  const handling =
+    opts.reset &&
+    inflightRun?.status === "in_progress" &&
+    fresh(inflightRun.kind) &&
+    unhandled.length > 0 &&
+    unhandled.every((run) => fresh(run.kind) && startedAfter(inflightRun, run));
   const maintenance = inferMaintenance(held);
   const inflight = inflightRun ? viewRun(inflightRun) : undefined;
 
@@ -661,6 +692,7 @@ export function buildStack(
     inflight,
     lastGreen,
     attempts,
+    ...(handling ? { handling } : {}),
     usual: usualFor(inflight, held),
     recent: completed.slice(0, 6).map(viewRun),
     lifecycle: {

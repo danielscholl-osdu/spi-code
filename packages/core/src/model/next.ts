@@ -66,7 +66,8 @@ const KIND_VERB: Readonly<Partial<Record<ItemKind, string>>> = Object.freeze({
 export function verbOf(item: QueueItem): string {
   if (item.kind === "radar") return item.cls === "TOOLCHAIN" ? "Absorb toolchain" : "Pre-classify";
   const byKind = KIND_VERB[item.kind];
-  if (byKind && (!item.cls || item.cls === "ENV")) return byKind;
+  if (byKind && (!item.cls || item.cls === "ENV"))
+    return item.handled === undefined ? byKind : "Wait";
   return CLASS_VERB[item.cls ?? "INCIDENT"];
 }
 
@@ -169,7 +170,8 @@ export function nextActor(item: QueueItem): Actor {
   const judged = item.judgement && (item.kind === "lanes" || item.kind === "template-red");
   if (judged && item.judgement?.response === "stop") return "operator";
   if (item.kind === "lanes") return item.note ? "operator" : "system";
-  if (item.kind === "stack") return waitsOnRun(item) ? "system" : "operator";
+  if (item.kind === "stack")
+    return (item.handled ?? waitsOnRun(item)) ? "system" : "operator";
   return "operator";
 }
 
@@ -190,6 +192,7 @@ export function nextText(
     case "halt":
       return haltNext(item, listed);
     case "stack":
+      if (item.handled !== undefined) return "Wait for the run in flight";
       return waitsOnRun(item)
         ? "Wait for the run in flight; if it fails, fix its cause and re-dispatch"
         : "Fix the cause the last attempt names, then re-dispatch it";
