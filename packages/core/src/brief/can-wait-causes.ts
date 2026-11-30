@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type CanWaitCause, type CanWaitCauses, ObservedAtSchema } from "@spi-code/contracts";
+import type { CanWaitCause, CanWaitCauses } from "@spi-code/contracts";
+import { z } from "zod";
 import { plainText } from "../readings/index.js";
 import { age } from "../util.js";
 import { sentenceHeadline } from "./headline.js";
@@ -21,6 +22,8 @@ export type CauseObject = {
   package?: { ecosystem: string; name: string };
   rule?: string;
 };
+
+const OpenedAtSchema = z.iso.datetime({ offset: true });
 
 /** The kinds whose objects carry when they opened, for the window's new mark. */
 const MARKED: ReadonlySet<CauseKind> = new Set(["dependabot", "other"]);
@@ -108,7 +111,7 @@ export function canWaitCauses(
         ...(members[0].notRead ? { notRead: true as const } : {}),
         objects: members.map(({ id, url, label, since, count }) => ({
           id, url, label, age: age(since, now), count: count ?? 1,
-          ...(MARKED.has(kind) && ObservedAtSchema.safeParse(since).success ? { since } : {}),
+          ...(MARKED.has(kind) && OpenedAtSchema.safeParse(since).success ? { since } : {}),
         })),
       })),
     };
