@@ -80,7 +80,7 @@ const place = (id: string) => ({
     const { reading: content, fit, ...rest } = found;
     const value = { reading: content };
     return fit?.tool === RADAR_TOOL
-      ? { ...rest, value, always: true, bounded: true, readingLists: fit.lists }
+      ? { ...rest, value, bounded: true, readingLists: fit.lists }
       : { ...rest, value };
   },
 });
@@ -156,7 +156,7 @@ const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata(RADAR_TOOL),
     description:
-      "Upstream: Open upstream, Queued and Synced by fork, with changes shared across forks and what was not read.",
+      "Upstream: Open upstream, Queued and Synced by fork, with changes shared across forks and what was not read. Rows that do not fit are counted in leftOut.",
     args: none,
     ...place("place:upstream"),
   }),

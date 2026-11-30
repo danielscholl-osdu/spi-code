@@ -366,6 +366,12 @@ test.each([
 
 test.each([
   { row: "valid SHAs and a short page", range: true, compares: 1 },
+  {
+    row: "two earlier syncs merged at the same time",
+    range: false,
+    compares: 0,
+    past: [latest, earlier, sync(17, "deadbee1", earlier.createdAt)],
+  },
   { row: "equal SHAs", range: true, compares: 0, earlier: { ...earlier, title: latest.title } },
   {
     row: "latest title has no SHA",

@@ -87,7 +87,7 @@ Hovering the commits gives the split: “3 need action · 4 arrive · 6 merges �
 
 The sections are Blocked, To do and Activity.
 
-Blocked and To do are Today's Integration and cascade members, with Today's Status. They are how the place shows what is stuck before main. Such a row names a commit count only when core ties its PR to the fork's latest sync. Otherwise What is the cause when there is one. With no cause, use “Integration PR” for a To do row whose link is a PR, and Today’s What for other members such as deployments and cascades. A fork with a Blocked or To do row has no Activity row.
+Blocked and To do are Today's Integration and cascade members, with Today's Status. They are how the place shows what is stuck before main. Such a row names a commit count only when core ties its PR to the fork's latest sync. Otherwise What is the cause when there is one. With no cause, use “Integration PR” for a To do row whose link is a PR, and Today's What for other members such as deployments and cascades. A fork with a Blocked or To do row has no Activity row.
 
 An Activity row is a fork's latest sync PR merged in the last 14 days: “14 commits”, “1 synced”, “4d ago”. The place says synced and never “on main”, because core cannot prove main for one sync. The fork's page and Today's Main cell show main.
 

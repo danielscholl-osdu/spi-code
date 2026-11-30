@@ -193,9 +193,13 @@ export function cutReading<T>(
   });
   const shortened = () => {
     const short = kept.filter(({ items, total }) => items.length < total);
-    const leftOut = Object.fromEntries(
-      short.map(({ name, items, total }) => [name, total - items.length]),
-    );
+    const existing = fields.leftOut;
+    const leftOut = {
+      ...(typeof existing === "object" && !Array.isArray(existing) ? existing : {}),
+    } as Record<string, JsonValue>;
+    for (const { name, items, total } of short)
+      leftOut[name] =
+        (typeof leftOut[name] === "number" ? leftOut[name] : 0) + total - items.length;
     const named = short.map(
       ({ name, items, total }) => `${total - items.length} of ${total} ${name}`,
     );

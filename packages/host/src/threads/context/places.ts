@@ -185,8 +185,8 @@ export function readPlace(view: ViewSnapshot, id: string): PlaceRead | undefined
     return {
       place: place.place,
       ...(at === undefined ? {} : { at }),
-      state,
       ...own,
+      state,
     };
   const content = contentOf(view, (anchor) => anchor.kind === place.anchor);
   const masked = Object.entries(place.masks ?? {}).reduce(
