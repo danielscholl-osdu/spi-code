@@ -364,13 +364,13 @@ const RUNNING = midSweep();
 const STOPPED = stopped();
 
 it.each([
-  ["running", RUNNING, false, "Reading 9 of 12", "Reading the fleet.", true],
-  ["requested, with no progress yet", null, true, "Reading", "Reading the fleet.", true],
-  ["stopped", STOPPED, false, null, null, false],
-  ["not yet started", null, false, null, null, false],
+  ["running", RUNNING, false, "Reading the fleet."],
+  ["requested, with no progress yet", null, true, "Reading the fleet."],
+  ["stopped", STOPPED, false, null],
+  ["not yet started", null, false, null],
 ] as const)(
-  "a first read %s: the header, the line and Read again",
-  async (_, progress, requested, header, line, disabled) => {
+  "a first read %s: the line, and no gap to name",
+  async (_, progress, requested, line) => {
     const { container, store } = await mount();
     await act(async () =>
       store.setState({
@@ -380,13 +380,8 @@ it.each([
           : null,
       }),
     );
-    expect(one(container, ".place-header .today-read-state") ?? null).toBe(header);
     expect(one(container, ".today-calm") ?? null).toBe(line);
     expect(container.querySelector(".today-read-gap")).toBeNull();
-    expect(
-      container.querySelector<HTMLButtonElement>('.place-header button[aria-label="Read again"]')
-        ?.disabled,
-    ).toBe(disabled);
     expect(container.querySelector(".today-first")).not.toBeNull();
   },
 );

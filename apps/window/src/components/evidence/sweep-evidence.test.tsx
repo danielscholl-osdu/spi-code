@@ -232,13 +232,15 @@ it.each([
     const body = snapshot([...list]);
     const sources = sweepSources(body).map(({ envelope }) => envelope);
     const name = `Swept ${clockTime(sweptAt)} · ${counts}`;
-    expect(freshnessGlyph({ sources, sweptAt })).toEqual({ text: name, tail, tone });
+    expect(freshnessGlyph({ sources, sweptAt })).toMatchObject({ text: name, tail, tone });
     const capsule = tone === "bad" || tone === "warn" ? tone : "fine";
     const segment = sweepSegment(body, null, null, Date.now());
     expect(segment).toMatchObject({
       tone: capsule,
       icon: capsule === "fine" ? "refresh" : "alert",
-      sentence: name,
+      sentence: [`Last read ${clockTime(sweptAt)}`, counts.replace(/^all areas read(?: · )?/, "")]
+        .filter(Boolean)
+        .join(" · "),
     });
     expect(segment.text === undefined).toBe(capsule === "fine");
     const onOpen = vi.fn();

@@ -167,12 +167,13 @@ it("offers Ask about this on a rule in one fork, under its own subject, and none
 });
 
 it("shows a thread as the owner of its own rule only, settled or not", async () => {
-  for (const status of ["Working", "Settled"] as const) {
+  for (const [status, word] of [
+    ["Working", "Working"],
+    ["Settled", "Done"],
+  ] as const) {
     const threads = [owned(`security-rule:${KEY}`, status)];
     const own = await opened(single, threads);
-    expect(own.querySelector(".ask-about--owned")?.textContent).toBe(
-      `✦Why CSRF is off · ${status}`,
-    );
+    expect(own.querySelector(".ask-about--owned")?.textContent).toBe(`✦Why CSRF is off · ${word}`);
     const other = { ...single, key: OTHER, title: "org.example:widget" };
     const elsewhere = await opened(other, threads);
     expect(elsewhere.querySelector(".ask-about--owned")).toBeNull();

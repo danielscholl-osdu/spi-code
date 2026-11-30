@@ -32,6 +32,7 @@ function harness() {
     whenReady: async () => {},
     getPath: () => directory,
     setPath: vi.fn(),
+    setName: vi.fn(),
     exit: vi.fn(),
     dock: { setIcon: vi.fn<(path: string) => void>(), setBadge: vi.fn() },
   });
@@ -246,6 +247,9 @@ it("starts production wiring without loading smoke or registering proof:message"
   expect(electron.current?.ipcMain.listenerCount("proof:message")).toBe(0);
   expect(loadSmoke).not.toHaveBeenCalled();
   expect(electron.current?.app.exit).not.toHaveBeenCalled();
+  const { setName, setPath, getPath } = electron.current?.app ?? {};
+  expect(setName?.mock.calls).toEqual(process.platform === "darwin" ? [["SPI Code"]] : []);
+  if (process.platform === "darwin") expect(setPath).toHaveBeenCalledWith("userData", getPath?.());
 });
 
 it("keeps the entry under 290 lines and the smoke report assertions in smoke-run", () => {

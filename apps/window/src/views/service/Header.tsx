@@ -8,8 +8,6 @@ import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { PinControl } from "../../components/pin/PinControl.js";
 import { AskButton } from "../../threads/AskButton.js";
-import { ReadState } from "../today/Frame.js";
-import type { TodayRead } from "../today/read.js";
 
 /** The page of the fork's repository a tab is about; the repository itself for the rest. */
 const PAGES: Readonly<Record<string, string>> = {
@@ -24,15 +22,11 @@ export function Header({
   home,
   view,
   tab,
-  read,
-  onReadAgain,
 }: {
   id: string;
   home: ServiceHome | undefined;
   view: ServiceView | undefined;
   tab: string;
-  read: TodayRead;
-  onReadAgain(): void;
 }) {
   const gaps = view?.gaps ?? [];
   const words = `Not read: ${gaps.map(({ text }) => text).join(", ")}`;
@@ -55,23 +49,12 @@ export function Header({
                 {gaps.length} not read
               </button>
             )}
-            <ReadState read={{ ...read, forks: null }} />
             {url && (
               <LinkPill
                 link={{ kind: "other", label: upstream ? "GitLab" : "GitHub", url }}
                 title={url}
               />
             )}
-            <button
-              type="button"
-              className="today-read-again"
-              aria-label="Read again"
-              title="Read again"
-              disabled={read.reading}
-              onClick={onReadAgain}
-            >
-              <Icon name="refresh" size={14} />
-            </button>
           </span>
           <PinControl pin={id} name={id} />
           <AskButton scope={id} />

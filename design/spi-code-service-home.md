@@ -43,7 +43,7 @@ Refused: automatic reruns or standing orders, Copilot-written row text, log exce
 | Automation and Activity | Automation lists moving or scheduled work; Activity lists the recent Sync Upstream and Sync Template outcomes. The history heading gives the window the read covers. Times use the shared local clock. |
 | Width | Yours and Activity share the 960 px reading cap used by the other places. The Forks tab uses the full width. The fleet flow and caveat follow the active tab's width. |
 | Find | Blocked, To do and Backlog appear in Today's order as “subject · headline”. Choosing one opens that row in Yours. A rollout result opens its group even when only one fork is listed. |
-| Sweep | A failed or partial area contributes to Today's amber not-read pill and has its own Evidence link. Read again requests a sweep and stays disabled while a request is pending or a sweep is running. |
+| Sweep | A failed or partial area contributes to Today's amber not-read pill and has its own Evidence link. The sidebar's footer sweep starts one; Today and a service page have no control of their own for it. |
 
 ## Rulings
 

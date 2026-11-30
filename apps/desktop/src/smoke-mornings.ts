@@ -268,7 +268,7 @@ export function assertMorningEvidence(
     Array.isArray(qualifiers) && qualifiers.every((text) => typeof text === "string"),
     `Missing qualifiers: ${label}`,
   );
-  assert(/swept/i.test(qualifiers[0] ?? ""), `Missing sweep qualifier: ${label}`);
+  assert(/last read/i.test(qualifiers[0] ?? ""), `Missing sweep qualifier: ${label}`);
   if (surface.morning === "bad")
     assert(
       /^Not read: .+pull requests/.test(qualifiers[1] ?? ""),

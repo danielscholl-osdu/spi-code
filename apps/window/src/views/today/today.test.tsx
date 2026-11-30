@@ -9,7 +9,7 @@ import november6 from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { EvidencePage } from "../../components/evidence/EvidencePage.js";
 import { todayGaps } from "../../components/evidence/today-gaps.js";
-import { midSweep, savedSweep, sweepEvent } from "../../components/sweep/test-helper.js";
+import { midSweep, savedSweep } from "../../components/sweep/test-helper.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
@@ -101,18 +101,9 @@ describe.each(NAMES)("on the %s morning", (name) => {
   });
 });
 
-const header = (container: Element) =>
-  container.querySelector(".place-header .today-read-state")?.textContent ?? "";
 const calmLine = (container: Element) =>
   container.querySelector(".today-calm")?.textContent ?? null;
 const chip = (container: Element) => container.querySelector<HTMLButtonElement>(".today-read-gap");
-const readAgain = (container: Element) =>
-  container.querySelector<HTMLButtonElement>('.place-header button[aria-label="Read again"]');
-const forkCount = (body: ViewSnapshot) => {
-  const fleet = body.briefing.today?.fleet;
-  if (!fleet) throw new Error("no fleet");
-  return fleet.forks.yours.length + fleet.forks.rest.forks.length;
-};
 const REQUEST = {
   id: "r1",
   sweep: null,
@@ -123,58 +114,36 @@ const REQUEST = {
 
 describe("the header and the empty line", () => {
   it.each([
-    [
-      "read complete",
-      "busy",
-      null,
-      false,
-      (at: string, forks: number) => [`Read ${at} · ${forks} forks`, "No action needed"],
-    ],
+    ["read complete", "busy", null, false, () => "No action needed"],
     [
       "reading again",
       "busy",
       midSweep({ first: false }),
       false,
-      (at: string) => [`Read ${at} · reading 9 of 12`, `No action needed as of ${at}`],
+      (at: string) => `No action needed as of ${at}`,
     ],
-    [
-      "partly read",
-      "bad",
-      null,
-      false,
-      (at: string) => [`Read ${at}`, "No action found partial read"],
-    ],
+    ["partly read", "bad", null, false, () => "No action found partial read"],
     [
       "partly read while reading",
       "bad",
       midSweep({ first: false }),
       false,
-      (at: string) => [`Read ${at} · reading 9 of 12`, "No action found partial read"],
+      () => "No action found partial read",
     ],
     [
       "a re-read with no progress yet",
       "busy",
       savedSweep(),
       true,
-      (at: string) => [`Read ${at} · reading`, `No action needed as of ${at}`],
+      (at: string) => `No action needed as of ${at}`,
     ],
   ] as const)("%s", async (_, name, progress, requested, expected) => {
     const body = morning(name);
     body.briefing.lines = [];
     const { container, store } = await mount(body);
     await act(async () => store.setState({ progress, sweepRequest: requested ? REQUEST : null }));
-    expect([header(container), calmLine(container)]).toEqual(
-      expected(clock(body.sweptAt), forkCount(body)),
-    );
+    expect(calmLine(container)).toBe(expected(clock(body.sweptAt)));
     expect(chip(container) !== null).toBe(name === "bad");
-  });
-
-  it("leaves the fork count out with no fleet, and never says a count it cannot read", async () => {
-    const body = morning("busy");
-    delete body.briefing.today;
-    const { container } = await mount(body);
-    expect(header(container)).toBe(`Read ${clock(body.sweptAt)}`);
-    expect(container.querySelector(".place-header")?.textContent).not.toMatch(/\d+ forks?\b/);
   });
 
   it.each(NAMES)("on the %s morning the chip names every gap Today can prove", async (name) => {
@@ -316,9 +285,7 @@ describe("the header and the empty line", () => {
       const read = {
         sweptAt: state === "first" ? null : body.sweptAt,
         reading: false,
-        count: null,
         gaps: [...gaps],
-        forks: forkCount(body),
       };
       expect(todayCalm(state === "first" ? null : body, read)).toBe(expectedCalm);
       expect(makeCalmLine(state === "first" ? null : body, read)?.text ?? null).toBe(expectedLine);
@@ -360,46 +327,6 @@ describe("the header and the empty line", () => {
     await act(async () => root.unmount());
     evidence.remove();
     scroll.mockRestore();
-  });
-});
-
-describe("Read again in the header", () => {
-  it("sends one sweep request without now, and sends nothing more while it is pending", async () => {
-    const { container, send } = await mount(morning("busy"));
-    await act(async () => readAgain(container)?.click());
-    expect(send).toHaveBeenCalledOnce();
-    expect(send.mock.calls[0]?.[0]).toMatchObject({ type: "sweep.request", payload: {} });
-    expect(send.mock.calls[0]?.[0].payload).not.toHaveProperty("now");
-    expect(readAgain(container)?.disabled).toBe(true);
-    await act(async () => readAgain(container)?.click());
-    expect(send).toHaveBeenCalledOnce();
-  });
-
-  it("is disabled while a sweep runs, and live again once it ends", async () => {
-    const { container, store, send } = await mount(morning("bad"));
-    await act(async () => store.setState({ progress: midSweep() }));
-    expect(readAgain(container)?.disabled).toBe(true);
-    await act(async () => readAgain(container)?.click());
-    expect(send).not.toHaveBeenCalled();
-    await act(async () => store.setState({ progress: midSweep({ outcome: "committed" }) }));
-    expect(readAgain(container)?.disabled).toBe(false);
-  });
-
-  it("sends nothing on a press that lands before disabled commits", async () => {
-    const { container, store, send } = await mount(morning("bad"));
-    await act(async () => {
-      store.getState().receive(sweepEvent("sweep.progress", midSweep()));
-      expect(readAgain(container)?.disabled).toBe(false);
-      readAgain(container)?.click();
-    });
-    expect(send).not.toHaveBeenCalled();
-    await act(async () => store.setState({ progress: midSweep({ outcome: "committed" }) }));
-    await act(async () => {
-      readAgain(container)?.click();
-      expect(readAgain(container)?.disabled).toBe(false);
-      readAgain(container)?.click();
-    });
-    expect(send).toHaveBeenCalledOnce();
   });
 });
 

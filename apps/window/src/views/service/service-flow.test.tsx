@@ -225,16 +225,6 @@ it.each([
   ).toEqual(urls);
 });
 
-it("reads again from the header, once at a time", async () => {
-  const { watch } = await mount(sixteenth(), "search");
-  const requestReadAgain = vi.fn(async () => undefined);
-  await act(async () => watch.setState({ requestReadAgain: requestReadAgain as never }));
-  await click('.centre-end [aria-label="Read again"]');
-  expect(requestReadAgain).toHaveBeenCalledTimes(1);
-  await act(async () => watch.setState({ sweepRequest: "1" as never }));
-  expect($<HTMLButtonElement>('.centre-end [aria-label="Read again"]')?.disabled).toBe(true);
-});
-
 it.each([
   ["busy", "search", ["1 blocked", "3 to do"], null],
   ["held", "search", ["1+ blocked", "1+ to do"], "Not read"],

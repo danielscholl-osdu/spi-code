@@ -597,18 +597,18 @@ it("settles with Undo, keeps settled threads in the footer, and nests below a pi
   host.statuses.set("t1", "Open");
   await act(async () => host.relist());
   expect(group("Other threads")).toEqual(["t1"]);
-  await click(buttonNamed("Settle"));
-  expect(document.querySelector(".settle-toast")?.textContent).toMatch(/^Settled /);
-  expect(group("Settled")).toEqual([]);
-  await click(buttonNamed(/^Settled 1/));
-  expect(group("Settled")).toEqual(["t1"]);
+  await click(buttonNamed("Mark done"));
+  expect(document.querySelector(".settle-toast")?.textContent).toMatch(/^Done: /);
+  expect(group("Done threads")).toEqual([]);
+  await click(buttonNamed(/^Done 1/));
+  expect(group("Done threads")).toEqual(["t1"]);
 
   await click(buttonNamed("Undo"));
   expect(host.sent("thread.unsettle").at(-1)?.payload).toEqual({
     threadId: "t1",
     restore: true,
   });
-  expect(group("Settled")).toEqual([]);
+  expect(group("Done threads")).toEqual([]);
   expect(group("Other threads")).toEqual(["t1"]);
   await act(async () => pin("indexer"));
   expect(group("Other threads")).toEqual([]);
@@ -1360,7 +1360,7 @@ it("counts a service's Waiting threads on its Threads tab, else its Working ones
   expect(
     all(".scope-threads > .scope-threads-list .scope-thread-title").map((row) => row.textContent),
   ).toEqual(["A", "B", "C"]);
-  expect(container.querySelector(".scope-threads-settled summary")?.textContent).toBe("Settled 1");
+  expect(container.querySelector(".scope-threads-settled summary")?.textContent).toBe("Done 1");
 });
 
 const openFork = "upstream:open:storage";
@@ -1423,7 +1423,7 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
   );
   await act(async () => host.relist());
   await upstreamRow(openFork);
-  expect(askAbout()?.textContent).toContain("Read the fork · Settled");
+  expect(askAbout()?.textContent).toContain("Read the fork · Done");
   await act(async () => setOpenSelection(null));
   await upstreamRow(openMr, "change");
   expect(askAbout()?.textContent).toContain("Read the request · Open");
@@ -1460,7 +1460,7 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
   await upstreamRow(openFork);
   expect(askAbout()?.classList.contains("ask-about--owned")).toBe(false);
   await act(async () => threadStore.setState({ threads: owners }));
-  expect(askAbout()?.textContent).toContain("Read the fork · Settled");
+  expect(askAbout()?.textContent).toContain("Read the fork · Done");
 
   const snapshot = watchStore.getState().snapshot;
   if (!snapshot) throw new Error("No sweep");
@@ -1469,7 +1469,7 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
     tree: snapshot.body.tree.filter(({ id }) => id !== "service:storage"),
   };
   await act(async () => watchStore.setState({ snapshot: { ...snapshot, body } }));
-  expect(askAbout()?.textContent).toContain("Read the fork · Settled");
+  expect(askAbout()?.textContent).toContain("Read the fork · Done");
   await act(async () => threadStore.setState({ threads: [] }));
   expect(askAbout()).toBeNull();
   expect(threadStore.getState().target).toBeNull();

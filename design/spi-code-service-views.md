@@ -26,7 +26,7 @@ The page has no ⌀, ≥, legend, banner or popovers. Nothing is washed red, bec
 
 ## Header
 
-The fork's name and released version, then “⚠ 2 not read” when the read is partial, “Read 16:11” with its date on hover, the repository's pill, Read again, the pin and Ask. The not-read pill opens Evidence on the fork's gaps. The repository's pill is “GitHub ↗”. On PRs and issues, Runs and Security it opens that page of the repository, and on Upstream it is “GitLab ↗”. The header wraps when narrow, as Today's does.
+The fork's name and released version, then “⚠ 2 not read” when the read is partial, the repository's pill, the pin and Ask. The not-read pill opens Evidence on the fork's gaps. The repository's pill is “GitHub ↗”. On PRs and issues, Runs and Security it opens that page of the repository, and on Upstream it is “GitLab ↗”. The header wraps when narrow, as Today's does.
 
 The header has no release PR, next version or template mark. The Release and Template cells and the Release PR row hold them.
 
@@ -149,7 +149,7 @@ The second column is severity, in weight and never colour. A row with several al
 
 ## Threads
 
-The sections are To do (“1 waiting”), Working (“1 working”), Open and Settled, then New thread. Each thread is in one section. An Open thread has no Status, or “1 pending” when its request is. Settled is one folded row and in no count. The second column is where the thread lands.
+The sections are To do (“1 waiting”), Working (“1 working”), Open and Done, then New thread. Each thread is in one section. An Open thread has no Status, or “1 pending” when its request is. Done is one folded row and in no count. The second column is where the thread lands.
 
 ## Pending requests
 

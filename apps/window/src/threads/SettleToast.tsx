@@ -18,7 +18,7 @@ export function SettleToast() {
     <div className="pin-notice settle-toast" data-placement="window" role="status">
       {undo && (
         <span className="pin-notice-body">
-          <span className="pin-notice-text">Settled {undo.title}</span>
+          <span className="pin-notice-text">Done: {undo.title}</span>
           <span className="pin-notice-dot" aria-hidden>
             ·
           </span>

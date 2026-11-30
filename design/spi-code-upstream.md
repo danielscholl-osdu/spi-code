@@ -20,7 +20,7 @@ Nothing in the place counts or lists ports. A path the fork owns counts as dropp
 
 ## Header
 
-“Upstream” and the date, then “⚠ 3 not read” when the read is partial, “Read 14:11 · 13 forks”, Read again and the pin. The pill opens Evidence on all gaps. There is no link to Forks.
+“Upstream” and the date, then “⚠ 3 not read” when the read is partial, and the pin. The pill opens Evidence on all gaps. There is no link to Forks.
 
 ## Flow
 

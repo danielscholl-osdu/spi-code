@@ -45,7 +45,19 @@ it.each([
     null,
     "fine",
     undefined,
-    /^Swept \S+ · all areas read$/,
+    /^Last read \d\d:\d\d$/,
+  ],
+  [
+    "a settled sweep with a failed, a cut and an unread area",
+    snapshot([
+      at("failed"),
+      at("incomplete", { completeness: cut }),
+      { source: "runs", state: "unread" } as Envelope,
+    ]),
+    null,
+    "bad",
+    "1 failed",
+    /^Last read \d\d:\d\d · 1 failed, 1 incomplete, 9 not read yet$/,
   ],
   [
     "a first sweep running",
@@ -77,7 +89,7 @@ it.each([
     midSweep({ first: false }),
     "run",
     "9 of 12",
-    /^Swept \S+ · sweeping, 9 of 12 sources done$/,
+    /^Last read \S+ · sweeping, 9 of 12 sources done$/,
   ],
   [
     "a first sweep over a snapshot",
@@ -96,10 +108,10 @@ it.each([
 
 it("adds only a future next sweep to the sentence", () => {
   const body = snapshot();
-  expect(sweepSegment(body, null, after(300), now).sentence).toMatch(/ · next sweep \S+$/);
-  expect(sweepSegment(body, null, after(0), now).sentence).not.toContain("next sweep");
-  expect(sweepSegment(body, null, "unknown", now).sentence).not.toContain("next sweep");
-  expect(sweepSegment(null, null, after(300), now).sentence).not.toContain("next sweep");
+  expect(sweepSegment(body, null, after(300), now).sentence).toMatch(/ · next \S+$/);
+  expect(sweepSegment(body, null, after(0), now).sentence).not.toContain("next");
+  expect(sweepSegment(body, null, "unknown", now).sentence).not.toContain("next");
+  expect(sweepSegment(null, null, after(300), now).sentence).not.toContain("next");
 });
 
 it.each([

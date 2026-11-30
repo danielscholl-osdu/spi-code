@@ -105,16 +105,9 @@ export default function Today({
   const [leaving, settle] = useHandOver(Boolean(snapshot), progress);
   const read = todayRead(snapshot?.body ?? null, progress, sweepRequested);
   const calm = calmLine(snapshot?.body, read);
-  const readAgain = async () => {
-    const state = store.getState();
-    if (state.sweepRequest !== null || state.progress?.outcome === "running") return;
-    return state.requestReadAgain();
-  };
   const frame = (children: ReactNode) => (
     <TodayFrame
       read={read}
-      sweeping={read.reading}
-      onReadAgain={() => void readAgain().catch(() => undefined)}
       onOpenEvidence={onOpenEvidence ?? (() => openFreshness(snapshot?.body ?? null))}
     >
       {children}

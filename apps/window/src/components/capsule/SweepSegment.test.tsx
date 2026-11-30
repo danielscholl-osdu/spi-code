@@ -38,9 +38,6 @@ async function mount() {
   };
 }
 
-const footer = () => container.querySelector<HTMLElement>('[data-slot="sidebar-footer"]');
-const field = (name: string) => footer()?.querySelector<HTMLElement>(`[data-field="${name}"]`);
-
 beforeEach(() => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
     "Mozilla/5.0 (Macintosh; Mac OS X) Electron/44.10.0",
@@ -92,26 +89,33 @@ const openEvidence = async () => {
   expect(popover()).toBeNull();
 };
 
-it("adds only a future next sweep to the sweep's hover and accessible name, expiring on time", async () => {
+it("adds only a future next sweep to the sweep's accessible name, expiring on time", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(SWEEP_START + 130_000);
   const body = { ...fixture(), sweptAt: after(120) };
   show(body);
   watchStore.setState({ sweep: sweepStatus({ nextSweepAt: after(135) }) });
   await mount();
-  const freshness = field("freshness");
-  const label = () => document.getElementById(freshness?.getAttribute("aria-labelledby") ?? "");
-  const next = `next sweep ${clockTime(after(135), { hint: false })}`;
-  expect(freshness?.title).toContain(next);
-  expect(label()?.textContent).toBe(freshness?.title);
-  expect(display()).not.toContain("next sweep");
+  const next = `next ${clockTime(after(135), { hint: false })}`;
+  expect(glyphName()).toContain(next);
+  expect(display()).not.toContain("next");
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(freshness?.title).not.toContain("next sweep");
-  expect(label()?.textContent).toBe(freshness?.title);
+  expect(glyphName()).not.toContain("next");
   await act(async () => watchStore.setState({ sweep: sweepStatus({ nextSweepAt: after(140) }) }));
-  expect(freshness?.title).toContain("next sweep");
+  expect(glyphName()).toContain("next");
   await act(async () => watchStore.setState({ sweep: sweepStatus({ nextSweepAt: null }) }));
-  expect(freshness?.title).not.toContain("next sweep");
+  expect(glyphName()).not.toContain("next");
+});
+
+it("shows the accessible name in a tip on focus, and no tip over its open popover", async () => {
+  const body = fixture();
+  show(body);
+  await mount();
+  const tip = () => document.querySelector("[data-sweep-tip]")?.textContent;
+  await act(async () => glyph()?.focus());
+  expect(tip()).toBe(glyphName());
+  await openPopover();
+  expect(tip()).toBeUndefined();
 });
 
 it("words the footer by what is wrong, lists only that in the popover, and opens the sweep Evidence", async () => {
@@ -119,7 +123,7 @@ it("words the footer by what is wrong, lists only that in the popover, and opens
   show(body);
   await mount();
   expect(display()).toBe("1 failed");
-  expect(glyphName()).toBe(`Swept ${clockTime(body.sweptAt)} · 1 failed, 3 not read yet`);
+  expect(glyphName()).toBe(`Last read ${clockTime(body.sweptAt)} · 1 failed, 3 not read yet`);
   expect(glyph()?.dataset.tone).toBe("bad");
   expect(line()).toBeNull();
   await openPopover();
@@ -280,7 +284,6 @@ it("spins the first sweep's icon over its progress line, keeps its count in the 
     await receive("sweep.progress", midSweep());
     expect(display()).toBe("First sweep");
     expect(glyphName()).toBe("First sweep · 9 of 12 sources done");
-    expect(glyph()?.title).toBe("First sweep · 9 of 12 sources done");
     expect(glyph()?.dataset.tone).toBe("run");
     expect(line()?.dataset.sweepProgress).toBe("0.75");
     await openEvidence();
@@ -327,7 +330,6 @@ it.each(["failed", "cancelled"] as const)(
     );
     expect(display()).toBe("First sweep stopped");
     expect(glyphName()).toBe("First sweep stopped");
-    expect(glyph()?.title).toBe("First sweep stopped");
     expect(glyph()?.dataset.tone).toBe("bad");
     await openEvidence();
     expect(window.location.hash).toBe("#today");
@@ -351,7 +353,7 @@ it("reads Sweeping over an older snapshot while a later sweep runs and opens its
   const later = midSweep({ first: false, sweep: "sweep-2" });
   await receive("sweep.progress", later);
   expect(display()).toBe("9 of 12");
-  expect(glyphName()).toBe(`Swept ${clockTime(body.sweptAt)} · sweeping, 9 of 12 sources done`);
+  expect(glyphName()).toBe(`Last read ${clockTime(body.sweptAt)} · sweeping, 9 of 12 sources done`);
   expect(glyph()?.dataset.tone).toBe("run");
   expect(line()?.dataset.sweepProgress).toBe("0.75");
   await openEvidence();

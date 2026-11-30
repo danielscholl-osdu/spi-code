@@ -8,6 +8,7 @@ import { todayContent } from "../components/opened-body/content.js";
 import { askTarget } from "../components/opened-body/OpenedBody.js";
 import { watchStore } from "../store/watch.js";
 import { threadOwningRequest } from "./request-ownership.js";
+import { statusWord } from "./status.js";
 import { type AskTarget, threadStore } from "./store.js";
 
 const SHOWN = 3;
@@ -57,7 +58,7 @@ export function NeedsYou({
                 <span className="thread-needs-label">{line.headline}</span>
                 {owner ? (
                   <small>
-                    ✦ {owner.thread.title ?? "Untitled thread"} · {owner.status}
+                    ✦ {owner.thread.title ?? "Untitled thread"} · {statusWord(owner.status)}
                   </small>
                 ) : (
                   member.age && <small>{member.age}</small>

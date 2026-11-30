@@ -8,6 +8,7 @@ import { useRegistry } from "../app/routes.js";
 import { watchStore } from "../store/watch.js";
 import { threadOwningRequest } from "./request-ownership.js";
 import { askAbout } from "./start.js";
+import { statusWord } from "./status.js";
 import { type AskTarget, type ThreadSummary, threadStore } from "./store.js";
 
 type Ask = { target: AskTarget & { scope?: string }; owner?: ThreadSummary };
@@ -42,7 +43,9 @@ export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
       <span className="ask-about-mark" aria-hidden="true">
         ✦
       </span>
-      {owner ? `${owner.thread.title ?? "Untitled thread"} · ${owner.status}` : "Ask about this"}
+      {owner
+        ? `${owner.thread.title ?? "Untitled thread"} · ${statusWord(owner.status)}`
+        : "Ask about this"}
     </button>
   );
 }

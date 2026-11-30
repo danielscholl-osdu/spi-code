@@ -64,7 +64,7 @@ function EndMark({ thread, now }: { thread: ThreadSummary; now: number }) {
     );
   if (thread.done)
     return (
-      <span className="sidebar-thread-end" data-end="done" title="Done since you last looked">
+      <span className="sidebar-thread-end" data-end="done" title="Answered since you last looked">
         <Icon name="check" size={14} stroke={2} />
       </span>
     );
@@ -154,7 +154,7 @@ export function ThreadRow({
                       className="pin-menu-item"
                       onClick={() => threadStore.getState().unsettle(thread.id)}
                     >
-                      Un-settle
+                      Reopen
                     </ContextMenu.Item>
                   ) : (
                     <ContextMenu.Item
@@ -162,7 +162,7 @@ export function ThreadRow({
                       disabled={!canSettle}
                       onClick={settle}
                     >
-                      {canSettle ? "Settle" : `Settle (not while ${thread.status})`}
+                      {canSettle ? "Mark done" : `Mark done (not while ${thread.status})`}
                     </ContextMenu.Item>
                   )}
                 </ContextMenu.Popup>
@@ -192,8 +192,8 @@ export function ThreadRow({
               type="button"
               className="sidebar-thread-settle"
               data-settled={thread.status === "Settled" || undefined}
-              aria-label={thread.status === "Settled" ? "Un-settle" : "Settle"}
-              title={`${thread.status === "Settled" ? "Un-settle" : "Settle"} ${shiftShortcutLabel("s")}`}
+              aria-label={thread.status === "Settled" ? "Reopen" : "Mark done"}
+              title={`${thread.status === "Settled" ? "Reopen" : "Mark done"} ${shiftShortcutLabel("s")}`}
               onClick={() =>
                 thread.status === "Settled" ? threadStore.getState().unsettle(thread.id) : settle()
               }
@@ -253,7 +253,7 @@ export function SettledFooter({
   return (
     <div className="sidebar-settled" data-open={open || undefined}>
       {open && (
-        <SidebarMenu aria-label="Settled" className="sidebar-settled-list">
+        <SidebarMenu aria-label="Done threads" className="sidebar-settled-list">
           {settled.map((thread) => (
             <ThreadRow key={thread.id} thread={thread} current={current} onNavigate={onNavigate} />
           ))}
@@ -267,7 +267,7 @@ export function SettledFooter({
           disabled={settled.length === 0}
           onClick={() => setOpen((value) => !value)}
         >
-          Settled <span className="sidebar-thread-count">{settled.length}</span>
+          Done <span className="sidebar-thread-count">{settled.length}</span>
           <Icon name="chevR" size={13} stroke={2} className="sidebar-settled-chevron" />
         </button>
       </div>

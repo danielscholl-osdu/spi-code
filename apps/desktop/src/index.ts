@@ -18,6 +18,12 @@ const reportPath =
     ? process.argv[reportFlag + 1]
     : (process.env.SPI_CODE_SMOKE_REPORT ?? join(app.getPath("temp"), "spi-code-smoke.json"));
 let failing = false;
+if (process.platform === "darwin") {
+  // The data folder follows the app's name, so it is held where it was before the name is set.
+  const userData = app.getPath("userData");
+  app.setName("SPI Code");
+  app.setPath("userData", userData);
+}
 const desktop = createDesktop({ smoke, proof, onError: fail });
 
 function saveReport(report: unknown): void {

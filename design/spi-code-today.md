@@ -16,12 +16,7 @@ Use the existing tokens only. Text in a tone sits on that tone's surface or pass
 
 ## Header
 
-| State | Reads |
-|---|---|
-| Read complete | “Read 15:21 · 13 forks” |
-| Reading again | “Read 15:21 · reading 5 of 13”; Read again is disabled |
-| Partly read | An amber pill “⚠ 3 not read” before “Read 15:21”; the pill opens Evidence on all gaps |
-| First read | “Reading 5 of 13” |
+“Today” and the date, then an amber pill “⚠ 3 not read” when the read is partial. The pill opens Evidence on all gaps. The header has no read time, fork count, progress or Read again: the sidebar's footer sweep says when the last read was and how a running one stands, and starts one (PRD EV-03).
 
 The tick stays visible while reading again. No read status uses ⌀ on Today.
 

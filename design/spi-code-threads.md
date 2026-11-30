@@ -104,11 +104,11 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 
 ## Threads in the sidebar and on a service
 
-- A thread's status is Waiting on you, Working, Open (its turn ended and it is not settled) or Settled. Settled is stored in the thread's journal, not derived. A sent message un-settles a thread, and one idle for 7 days settles on its own unless the operator un-settled it by hand.
-- In the sidebar, threads nest under their service's pinned row. Threads of unpinned services, and of the program, the template and the environment, go under Other threads. Each row ends with its status: a spinner for Working, an alert for Waiting on you, a check for Done (its last turn completed since the operator last opened it), otherwise its age. A thread that opened a request shows the request's pill on its row.
-- "Settled N ›" sits at the sidebar's foot, above the gear, and opens the settled list in place, its rows dimmed. A thread settles from its row's hover check, right-click Settle, the Settle button in its title row, or ⌘⇧S, which toggles. A settle by hand offers Undo, and settling the open thread moves to the next unsettled one, or to Today.
+- A thread's status is Waiting on you, Working, Open (its turn ended and it is not done) or Done. Done is stored in the thread's journal as settled, not derived. A sent message reopens a thread, and one idle for 7 days is done on its own unless the operator reopened it by hand.
+- In the sidebar, threads nest under their service's pinned row. Threads of unpinned services, and of the program, the template and the environment, go under Other threads. Each row ends with its status: a spinner for Working, an alert for Waiting on you, a check for Answered (its last turn completed since the operator last opened it), otherwise its age. A thread that opened a request shows the request's pill on its row.
+- "Done", with its count and › at the right edge, sits at the sidebar's foot, above the gear, and opens the done list in place, its rows dimmed. A thread is marked done from its row's hover check, right-click Mark done, the Mark done button in its title row, or ⌘⇧S, which toggles; on a done thread each reads Reopen. Marking one done by hand offers Undo, and marking the open thread done moves to the next one that is not, or to Today.
 - A thread whose journal cannot be read stays listed as a muted "Can't be read" row. It opens nothing, and its tooltip names the thread id.
-- A service page's Threads tab, after Security, lists every thread scoped to that service, settled ones under a fold. [The service page](spi-code-service-views.md#threads) owns its sections and count.
+- A service page's Threads tab, after Security, lists every thread scoped to that service, done ones under a fold. [The service page](spi-code-service-views.md#threads) owns its sections and count.
 - Template and Environment list their threads under their reading.
 
 ## The thread view
@@ -201,4 +201,4 @@ The sandbox has been observed on macOS only. The Windows checks (spicode-xia.17)
 | Today and places, Z7 | Ask about this is the one Copilot control on a row or popover. |
 | Service page | Threads nest under their service's pinned sidebar row. The service page gains a Threads tab and an Ask icon after the pin, rows core has an item for gain Ask about this, and a request a thread opened shows pending until a sweep reads it. |
 
-Unchanged: the host drives Copilot through the SDK (CP-01 to CP-03), one runtime and no MCP server, the home and environment rules (CT-09), one right panel that exists only in a thread (PS-11), threads by status (PS-08, TH-07), now nested under their service with Settled at the sidebar's foot, the thread marker on an owned row (TH-05, PS-15), the model picker (CP-09), and M4's cards for program operations.
+Unchanged: the host drives Copilot through the SDK (CP-01 to CP-03), one runtime and no MCP server, the home and environment rules (CT-09), one right panel that exists only in a thread (PS-11), threads by status (PS-08, TH-07), now nested under their service with Done at the sidebar's foot, the thread marker on an owned row (TH-05, PS-15), the model picker (CP-09), and M4's cards for program operations.

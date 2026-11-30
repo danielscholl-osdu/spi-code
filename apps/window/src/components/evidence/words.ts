@@ -402,6 +402,8 @@ export function freshnessGlyph({
   now?: number | undefined;
 }): {
   text: string;
+  /** What is wrong or inferred; empty when every area was read. */
+  detail: string;
   tail: string;
   tone: EvidenceTone;
 } {
@@ -419,10 +421,11 @@ export function freshnessGlyph({
     .filter(([, count]) => count > 0)
     .map(([word, count]) => `${count} ${word}`);
   if (unread > 0) parts.push(`${unread} not read yet`);
-  const detail = parts.length > 0 ? parts.join(", ") : "all areas read";
+  const gaps = parts.join(", ");
   const inferred = everyInferred(sources);
   return {
-    text: `Swept ${clockTime(sweptAt, now === undefined ? {} : { now })} · ${detail}${inferred ? " · inferred" : ""}`,
+    text: `Swept ${clockTime(sweptAt, now === undefined ? {} : { now })} · ${gaps || "all areas read"}${inferred ? " · inferred" : ""}`,
+    detail: [gaps, inferred ? "inferred" : ""].filter(Boolean).join(" · "),
     tail: total > 0 ? ` · ${total}` : "",
     tone:
       counts.failed > 0

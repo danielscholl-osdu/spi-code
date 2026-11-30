@@ -54,7 +54,7 @@ const running = (progress: SweepProgress | null | undefined) =>
 
 const count = (progress: SweepProgress) => `${settled(progress)} of ${progress.sources.length}`;
 
-/** The sweep's icon, tone and words, and the sentence its hover reads. */
+/** The sweep's icon, tone and words, and the sentence its tip reads. */
 export function sweepSegment(
   snapshot: SweepLineSnapshot | null,
   progress: SweepProgress | null | undefined,
@@ -85,22 +85,23 @@ export function sweepSegment(
     };
   }
   const next = nextSweepAt && Date.parse(nextSweepAt) > now ? nextSweepAt : null;
-  const tail = next ? ` · next sweep ${clockTime(next, { now, hint: false })}` : "";
+  const tail = next ? ` · next ${clockTime(next, { now, hint: false })}` : "";
   if (live)
     return {
       tone: "run",
       icon: "loader",
       text: count(live),
-      sentence: `Swept ${clockTime(snapshot.sweptAt, { now })} · sweeping, ${count(live)} sources done${tail}`,
+      sentence: `Last read ${clockTime(snapshot.sweptAt, { now })} · sweeping, ${count(live)} sources done${tail}`,
     };
   const sources = sweepSources(snapshot).map(({ envelope }) => envelope);
   const tone = sweepTone(sources);
   const words = sweepWords(sources);
+  const { detail } = freshnessGlyph({ sources, sweptAt: snapshot.sweptAt, now });
   return {
     tone,
     icon: tone === "fine" ? "refresh" : "alert",
     ...(words ? { text: words } : {}),
-    sentence: `${freshnessGlyph({ sources, sweptAt: snapshot.sweptAt, now }).text}${tail}`,
+    sentence: `Last read ${clockTime(snapshot.sweptAt, { now })}${detail ? ` · ${detail}` : ""}${tail}`,
   };
 }
 

@@ -36,7 +36,7 @@ function Row({ thread, now }: { thread: ThreadSummary; now: number }) {
   );
 }
 
-/** Every thread in one scope, newest first, the settled ones under a fold, and New thread. */
+/** Every thread in one scope, newest first, the done ones under a fold, and New thread. */
 export function ScopeThreads({ scope }: { scope: string }) {
   const threads = useStore(threadStore, (state) => state.threads);
   const now = useNow(60_000);
@@ -78,7 +78,7 @@ export function ScopeThreads({ scope }: { scope: string }) {
       {settled.length > 0 && (
         <details className="scope-threads-settled">
           <summary>
-            Settled <span className="scope-threads-count">{settled.length}</span>
+            Done <span className="scope-threads-count">{settled.length}</span>
           </summary>
           <ul className="scope-threads-list">
             {settled.map((thread) => (

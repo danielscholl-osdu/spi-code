@@ -114,7 +114,6 @@ export default function Upstream({
   const snapshot = useStore(store, (state) => state.snapshot?.body ?? null);
   const progress = useStore(store, (state) => state.progress);
   const requested = useStore(store, (state) => state.sweepRequest !== null);
-  const requestReadAgain = useStore(store, (state) => state.requestReadAgain);
   const panel = useId();
   useLayoutEffect(() => {
     if (!asked) return;
@@ -135,8 +134,6 @@ export default function Upstream({
       <TodayFrame
         name="Upstream"
         read={read}
-        sweeping={read.reading}
-        onReadAgain={() => void Promise.resolve(requestReadAgain()).catch(() => undefined)}
         onOpenEvidence={() => openFreshness(snapshot)}
         end={<PinControl name="Upstream" pin={placePin("upstream")} />}
       >

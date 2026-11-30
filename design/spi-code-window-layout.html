@@ -557,7 +557,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
           <tr><td class="num">7</td><td><b>A popover on what was clicked.</b> A place's item, cell, rung, run or line opens the shared popover under it: "On Today · Waiting on you ›" when the subject is on Today, a title, the cause, a muted effect and the source pills. Nothing opens to the side. See <a href="#opened">Rows and popovers</a>.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
           <tr><td class="num">8</td><td><b>Section headers.</b> Attention, Repository, Release and Runs get the sidebar's chevron, label and right-aligned count in place of the browser's disclosure triangle. Attention opens by default when it has items.</td><td><span class="tag kind k-lay">Layout change</span></td></tr>
           <tr><td class="num">9</td><td><b>A fixed block, then Pinned.</b> Today, Line, Environment and Template stay in that order with no header, grip, menu or pin control. Pinned is seeded with Upstream, Releases and Security, then holds the operator's removable pins in their order. A row's mark or word stays in place on hover; only Pinned rows gain a grip. Unpin is in the row menu and offers Undo.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">10</td><td><b>Footer and Undo.</b> The 44 px footer's gear opens Settings, with its Readiness dot unchanged, and the sweep sits at the other end. Every unpin offers an 8 s Undo band just above the row, or a notice at the window's bottom left while the sidebar is out of sight. The Settled shelf waits for M3.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">10</td><td><b>Footer and Undo.</b> The 44 px footer's gear opens Settings, with its Readiness dot unchanged, and the sweep sits at the other end. Every unpin offers an 8 s Undo band just above the row, or a notice at the window's bottom left while the sidebar is out of sight. The Done shelf waits for M3.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -571,7 +571,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl compact">
         <thead><tr><th>Pane</th><th>Its part of the top row</th></tr></thead>
         <tbody>
-          <tr><td><b>Sidebar</b></td><td>The macOS window controls, then the sidebar toggle. No rule under it; Find or ask follows.</td></tr>
+          <tr><td><b>Sidebar</b></td><td>The macOS window controls, then the sidebar toggle, then SPI Code. No rule under it; Find or ask follows.</td></tr>
           <tr><td><b>Centre</b></td><td>The sidebar toggle after the window controls while the sidebar is hidden or off-canvas; title and chips; a pinnable place's or service's icon control at the right end. In a thread (M3) the right panel's toggle follows it while that panel is closed.</td></tr>
           <tr><td><b>Docked Line sheet</b></td><td>Its toolbar, with a panel icon and Dock or Undock. Line lives in the fixed block, with no sidebar pin control.</td></tr>
           <tr><td><b>A thread's right panel</b> (M3)</td><td>Its tabs, then its toggle at the end, which closes it. Outside a thread there is no right panel.</td></tr>
@@ -614,16 +614,16 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
     <p>The row never grows a second row, so a refresh never changes its height.</p>
 
     <h3>The footer sweep</h3>
-    <p>A plain 28 px button at the end of the 44 px footer row, opposite the gear. It takes the hover background, with no capsule border or fill. Its hover and accessible name are the sweep's full sentence. The gear keeps its separate Readiness dot.</p>
+    <p>A plain 28 px button at the end of the 44 px footer row, opposite the gear. It takes the hover background, with no capsule border or fill. Its tip, on hover and focus, and its accessible name are the sweep's full sentence. The gear keeps its separate Readiness dot.</p>
     <div class="tblwrap">
       <table class="tbl compact">
         <thead><tr><th>Sweep</th><th>Icon</th><th>Shows</th><th>Hover and accessible name</th></tr></thead>
         <tbody>
-          <tr><td>Every area read</td><td>Refresh, muted</td><td>08:58, muted</td><td>Swept 08:58 · all areas read</td></tr>
-          <tr><td>Some area stale, incomplete or cut</td><td>Alert, amber</td><td>08:58</td><td>Swept 08:58 · 1 incomplete, 1 stale</td></tr>
-          <tr><td>Some area failed</td><td>Alert, red</td><td>08:58</td><td>Swept 08:58 · 1 failed, 1 incomplete, 1 stale</td></tr>
+          <tr><td>Every area read</td><td>Refresh, muted</td><td>08:58, muted</td><td>Last read 08:58</td></tr>
+          <tr><td>Some area stale, incomplete or cut</td><td>Alert, amber</td><td>08:58</td><td>Last read 08:58 · 1 incomplete, 1 stale</td></tr>
+          <tr><td>Some area failed</td><td>Alert, red</td><td>08:58</td><td>Last read 08:58 · 1 failed, 1 incomplete, 1 stale</td></tr>
           <tr><td>First sweep running</td><td>Spinner, accent</td><td>First sweep</td><td>First sweep · 9 of 12 sources done</td></tr>
-          <tr><td>A later sweep running</td><td>Spinner, accent</td><td>Sweeping</td><td>Swept 08:02 · sweeping, 4 of 12 sources done</td></tr>
+          <tr><td>A later sweep running</td><td>Spinner, accent</td><td>Sweeping</td><td>Last read 08:02 · sweeping, 4 of 12 sources done</td></tr>
           <tr><td>First sweep stopped or cancelled, no snapshot</td><td>Alert, red</td><td>First sweep stopped</td><td>First sweep stopped</td></tr>
           <tr><td>No snapshot and no sweep yet</td><td>Refresh, muted</td><td>Not swept</td><td>Waiting for the first sweep</td></tr>
         </tbody>

@@ -606,7 +606,7 @@ it("updates the footer sweep from the live areas with the worst tone, and opens 
       const name = document.getElementById(
         line()?.getAttribute("aria-labelledby") ?? "",
       )?.textContent;
-      if (words === null) expect(name).toContain("all areas read");
+      if (words === null) expect(name).not.toMatch(/failed|incomplete|stale|not read/);
       else expect(name).toContain(words);
       expect(line()?.querySelector("[data-sweep-display]")?.textContent ?? "").not.toContain(
         "inferred",
@@ -690,7 +690,7 @@ it.each(["failed", "stale"] as const)(
         const name = document.getElementById(
           line?.getAttribute("aria-labelledby") ?? "",
         )?.textContent;
-        if (expected === "fine") expect(name).toContain("all areas read");
+        if (expected === "fine") expect(name).not.toMatch(/failed|incomplete|stale|not read/);
         else expect(name).toContain(`1 ${state}`);
       }
     } finally {

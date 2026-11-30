@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { Popover } from "@base-ui/react/popover";
+import { Tooltip } from "@base-ui/react/tooltip";
 import { blocksWatch } from "@spi-code/contracts";
 import { useId, useState } from "react";
 import { useStore } from "zustand";
@@ -205,25 +206,38 @@ export function SidebarSweep() {
   const view = sweepSegment(snapshot, progress, nextSweepAt, now);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        className="sidebar-sweep capsule-sweep"
-        data-sweep-line=""
-        data-keeps-popover=""
-        data-field="freshness"
-        data-tone={view.tone}
-        aria-labelledby={labelId}
-        title={view.sentence}
-      >
-        <Icon name={view.icon} size={14} stroke={2} className="capsule-sweep-icon" />
-        <span id={labelId} className="visually-hidden">
-          {view.sentence}
-        </span>
-        {view.text && (
-          <span className="capsule-sweep-text" data-sweep-display="" aria-hidden>
-            {view.text}
+      <Tooltip.Root disabled={open}>
+        <Tooltip.Trigger
+          delay={100}
+          render={
+            <Popover.Trigger
+              className="sidebar-sweep capsule-sweep"
+              data-sweep-line=""
+              data-keeps-popover=""
+              data-field="freshness"
+              data-tone={view.tone}
+              aria-labelledby={labelId}
+            />
+          }
+        >
+          <Icon name={view.icon} size={14} stroke={2} className="capsule-sweep-icon" />
+          <span id={labelId} className="visually-hidden">
+            {view.sentence}
           </span>
-        )}
-      </Popover.Trigger>
+          {view.text && (
+            <span className="capsule-sweep-text" data-sweep-display="" aria-hidden>
+              {view.text}
+            </span>
+          )}
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Positioner side="top" sideOffset={8} align="end" className="capsule-positioner">
+            <Tooltip.Popup className="capsule-tip" data-sweep-tip="">
+              {view.sentence}
+            </Tooltip.Popup>
+          </Tooltip.Positioner>
+        </Tooltip.Portal>
+      </Tooltip.Root>
       <Popover.Portal>
         <Popover.Positioner side="top" sideOffset={8} align="end" className="capsule-positioner">
           <Popover.Popup className="capsule-popup" data-sweep-popover="" data-keeps-popover="">

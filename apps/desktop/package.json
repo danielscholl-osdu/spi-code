@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "tsc -b && pnpm --filter @spi-code/window build",
-    "start": "pnpm run build && electron .",
+    "start": "pnpm run build && node ../../scripts/start-desktop.mjs",
     "smoke": "pnpm run build && node dist/smoke-launch.js",
     "typecheck": "tsc -b"
   },

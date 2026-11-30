@@ -37,21 +37,9 @@ export default function ServicePage({
   const read = todayRead(snapshot ?? null, progress, requested);
   const [first] = TABS;
   const active = TABS.find((entry) => entry.id === tab) ?? first;
-  const readAgain = async () => {
-    const state = store.getState();
-    if (state.sweepRequest !== null || state.progress?.outcome === "running") return;
-    return state.requestReadAgain();
-  };
   return (
     <section className="service-page today" data-view-pane="service" aria-label={id}>
-      <Header
-        id={id}
-        home={home}
-        view={view}
-        tab={active?.id ?? ""}
-        read={read}
-        onReadAgain={() => void readAgain().catch(() => undefined)}
-      />
+      <Header id={id} home={home} view={view} tab={active?.id ?? ""} />
       {snapshot && home ? (
         <Home
           id={id}

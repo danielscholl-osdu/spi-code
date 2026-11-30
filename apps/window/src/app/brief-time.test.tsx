@@ -49,7 +49,9 @@ it.each([
     navigate({ kind: "upstream" });
     root.render(<Shell />);
   });
-  expect(host.querySelector(".today-read-state time")?.textContent).toBe(swept);
+  expect(host.querySelector("[data-sweep-line] .visually-hidden")?.textContent).toContain(
+    `Last read ${swept}`,
+  );
   await act(async () => navigate({ kind: "environment" }));
   expect(
     host.querySelector('[data-event="refresh:42160446124"]')?.getAttribute("aria-label"),

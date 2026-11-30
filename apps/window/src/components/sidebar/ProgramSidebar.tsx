@@ -334,8 +334,7 @@ function PinItem({
 
 /**
  * The sidebar (PS-08): Find or ask; Today with its count, Environment and Template
- * as one fixed block; one Pinned list in the operator's order; and a footer gear that opens Settings, with a dot only when Readiness needs the operator. The
- * Settled shelf waits for threads (M3).
+ * as one fixed block; one Pinned list in the operator's order; and a footer gear that opens Settings, with a dot only when Readiness needs the operator.
  */
 export function ProgramSidebar({
   store,
@@ -444,6 +443,7 @@ export function ProgramSidebar({
     <Sidebar id="app-sidebar" aria-label="Sidebar" className="app-sidebar">
       <div className="sidebar-top">
         <span className="toggle-room" aria-hidden />
+        <span className="sidebar-app-name">SPI Code</span>
       </div>
       <SidebarHeader>
         <div className="find-or-ask-row">

@@ -17,6 +17,7 @@ import { AUTO } from "./ModelPicker.js";
 import { NeedsYou } from "./NeedsYou.js";
 import { openScopePicker } from "./picker.js";
 import { canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
+import { statusWord } from "./status.js";
 import { type Draft, lastChoice, NEW_THREAD, threadStore } from "./store.js";
 import { ThreadView } from "./ThreadView.js";
 import type { ContextChip, CopilotAccount, ModelOption } from "./types.js";
@@ -219,20 +220,20 @@ export function ThreadPage({ id }: { id: string }) {
               className="thread-settle"
               data-settled={settled || undefined}
               disabled={status !== "Open" && !settled}
-              title={`${settled ? "Un-settle" : "Settle"} ${shiftShortcutLabel("s")}${
+              title={`${settled ? "Reopen" : "Mark done"} ${shiftShortcutLabel("s")}${
                 status !== "Open" && !settled ? ` · not while ${status}` : ""
               }`}
               onClick={settle}
             >
               <Icon name={settled ? "refresh" : "check"} size={13} stroke={2} />
-              {settled ? "Un-settle" : "Settle"}
+              {settled ? "Reopen" : "Mark done"}
             </button>
           )
         }
       >
         <h1 data-place>{summary?.thread.title ?? "Thread"}</h1>
         <span className="thread-title-status" data-status={status}>
-          {status}
+          {summary ? statusWord(summary.status) : status}
         </span>
       </PaneTitle>
       <ThreadView

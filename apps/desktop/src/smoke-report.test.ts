@@ -53,13 +53,16 @@ const firstSweepQualifiers: Record<string, string[]> = {
     "Security opens after the first sweep. It is read 11th of 12.",
   ],
   "first-sweep-evidence": [
-    "swept 08:02 · 1 failed",
+    "Last read 08:02 · 1 failed",
     "The sweep Sources 7 of 13 read. 3 reads failed. Read failed: unit, crs-catalog, crs-conversion. waits for GitHub budget · after 09:10. glab is not signed in. Open Settings",
   ],
-  "first-sweep-refresh": ["Swept 08:02 · sweeping, 4 of 12 sources done", "GitLab reads failed."],
+  "first-sweep-refresh": [
+    "Last read 08:02 · sweeping, 4 of 12 sources done",
+    "GitLab reads failed.",
+  ],
 };
 const acknowledgedQualifiers = [
-  "swept 08:02 · 1 failed",
+  "last read 08:02 · 1 failed",
   "Upstream radar read failed; items may be missing.",
   "",
   EXPECTED_SIDEBAR_COUNTS.acknowledged,
@@ -70,24 +73,24 @@ const acknowledgedQualifiers = [
 ];
 const scheduledQualifiers: Record<string, string[]> = {
   "settings-sweep-idle": [
-    "Swept 08:02",
+    "Last read 08:02",
     "Schedule Last sweep Next sweep 08:07 (in 3 min) What a sweep reads GitHub budget 4,865 points left · resets 09:36 Notifications Read again",
   ],
   "settings-sweep-sweeping": [
-    "Swept 08:02 · sweeping, 4 of 12 sources done",
+    "Last read 08:02 · sweeping, 4 of 12 sources done",
     "Schedule Last sweep What a sweep reads GitHub budget Notifications Sweeping · 4 of 12 View live sweep →",
   ],
   "settings-sweep-saved-failure": [
-    "Swept 09:04",
+    "Last read 09:04",
     "Schedule Last sweep Next sweep 09:09 What a sweep reads GitHub budget Notifications Read again Sweep saved at 09:04 · 1 source failed. View sweep →",
   ],
   "settings-sweep-not-ready": [
-    "Swept 08:02",
+    "Last read 08:02",
     "Schedule Last sweep Next sweep 08:07 What a sweep reads GitHub budget Notifications Read again Watch is not ready. Open Readiness.",
   ],
-  "evidence-header-idle": ["Swept 08:02", "Swept 08:02 · next sweep 08:07 Read again"],
+  "evidence-header-idle": ["Last read 08:02", "Swept 08:02 · next sweep 08:07 Read again"],
   "evidence-header-sweeping": [
-    "Swept 08:02 · sweeping, 4 of 12 sources done",
+    "Last read 08:02 · sweeping, 4 of 12 sources done",
     "The sweep Sweeping since 08:07",
   ],
 };
@@ -385,7 +388,7 @@ function morningShot(
     bytes: 200000,
     dominantFraction: 0.6,
     qualifiers: [
-      "Swept 08:02",
+      "Last read 08:02",
       surface.morning === "bad" ? "Not read: partition's pull requests" : "",
     ],
     geometry: geometry("strip", viewportWidth),
@@ -450,7 +453,7 @@ const report: SmokeReport = {
           qualifiers: scheduledQualifiers[id] ??
             firstSweepQualifiers[id] ??
             (id === "today-acknowledged" ? acknowledgedQualifiers : undefined) ?? [
-              "swept 08:02 · 1 failed",
+              "Last read 08:02 · 1 failed",
               "GitLab reads failed; items may be missing.",
             ],
           geometry: geometry(id, viewportWidth),
@@ -555,7 +558,7 @@ function syntheticImage(background: number, inkPixels: number) {
 }
 
 const qualifiers = [
-  "swept 08:02 · 1 failed",
+  "last read 08:02 · 1 failed",
   "GitLab reads failed; items may be missing.",
 ] as const;
 
@@ -600,7 +603,7 @@ it.each(Object.keys(scheduledQualifiers))(
           "Missing screenshot",
         );
         for (const mutation of [
-          { qualifiers: ["Swept 08:02", ""] },
+          { qualifiers: ["Last read 08:02", ""] },
           { geometry: geometry(surface, width).filter(({ rule }) => rule !== "sweep-visible") },
         ]) {
           expect(() =>
@@ -997,14 +1000,14 @@ it.each(["today", "upstream", "upstream-row"])(
   "fails when %s lacks its envelope qualifier at capture time",
   (surface) => {
     const image = syntheticImage(24, 20000);
-    expect(() => assertSmokeShot(surface, image, ["swept 08:02", ""])).toThrow(
+    expect(() => assertSmokeShot(surface, image, ["Last read 08:02", ""])).toThrow(
       "Missing envelope qualifier",
     );
     expect(() => assertSmokeShot(surface, image, ["", qualifiers[1]])).toThrow(
       "Missing sweep qualifier",
     );
     const mutation = report.views.map((shot) =>
-      shot.surface === surface ? { ...shot, qualifiers: ["swept 08:02", ""] } : shot,
+      shot.surface === surface ? { ...shot, qualifiers: ["last read 08:02", ""] } : shot,
     );
     expect(() => assertSmokeViews(mutation)).toThrow("Missing envelope qualifier");
   },
@@ -1096,7 +1099,7 @@ it("fails the bad morning without its not-read chip, and a calm or busy one with
     assertSmokeViews(
       withMorning(
         (shot) => shot.surface === "today-bad" && shot.viewportWidth === 740,
-        () => ({ qualifiers: ["Swept 08:02", ""] }),
+        () => ({ qualifiers: ["Last read 08:02", ""] }),
       ),
     ),
   ).toThrow("Missing not-read chip qualifier: today-bad/740");
@@ -1105,7 +1108,7 @@ it("fails the bad morning without its not-read chip, and a calm or busy one with
       withMorning(
         (shot) => shot.surface === "today-bad-open",
         () => ({
-          qualifiers: ["Swept 08:02", "GitLab merge requests read failed · opens Evidence"],
+          qualifiers: ["Last read 08:02", "GitLab merge requests read failed · opens Evidence"],
         }),
       ),
     ),
@@ -1116,7 +1119,7 @@ it("fails the bad morning without its not-read chip, and a calm or busy one with
         withMorning(
           (shot) => shot.surface === surface,
           () => ({
-            qualifiers: ["Swept 08:02", "Not read: partition's pull requests"],
+            qualifiers: ["Last read 08:02", "Not read: partition's pull requests"],
           }),
         ),
       ),

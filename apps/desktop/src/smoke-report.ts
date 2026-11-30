@@ -382,7 +382,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
   assert(Array.isArray(qualifiers) && qualifiers.every((text) => typeof text === "string"));
   const first = surfaceId.startsWith("first-sweep-");
   assert(
-    (first ? /first sweep|swept/i : /swept/i).test(qualifiers[0] ?? ""),
+    (first ? /first sweep|last read/i : /last read/i).test(qualifiers[0] ?? ""),
     `Missing sweep qualifier: ${surfaceId}`,
   );
   const text = qualifiers[1] ?? "";
@@ -457,10 +457,10 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       `Missing progress qualifier: ${surfaceId}`,
     );
   if (surfaceId === "first-sweep-evidence")
-    assert(/swept/i.test(qualifiers[0] ?? ""), "Missing hand-over qualifier");
+    assert(/last read/i.test(qualifiers[0] ?? ""), "Missing hand-over qualifier");
   if (surfaceId === "first-sweep-refresh")
     assert(
-      /Swept 08:02.*sweeping, 4 of 12/i.test(qualifiers[0] ?? ""),
+      /Last read 08:02.*sweeping, 4 of 12/i.test(qualifiers[0] ?? ""),
       "Missing refresh qualifier",
     );
   if (surface.qualified && surfaceId !== "strip")
