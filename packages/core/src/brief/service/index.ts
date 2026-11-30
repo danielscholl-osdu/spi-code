@@ -15,6 +15,7 @@ import type { FocusItem } from "../index.js";
 import { todayInFlight, type TodayLine } from "../lines.js";
 import { doorsOf, forkReads, stationsOf } from "../service-home.js";
 import type { TodayMoving } from "../today-summary.js";
+import { automation } from "./automation.js";
 import type { ServiceView } from "./contract.js";
 import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
@@ -36,7 +37,7 @@ type Source = {
   moving: readonly Pick<TodayMoving, "place" | "at" | "fork">[];
 };
 
-export type ViewInput = Pick<Source, "model" | "now" | "fleet" | "environment"> & {
+export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "fleet" | "environment"> & {
   fork: string;
   line: LineModel;
   upFork: UpFork;
@@ -79,16 +80,18 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const active = new Set(members.map(({ id }) => id));
     const flights = forkMembers(flown, fork, evidence).filter(({ id }) => !active.has(id));
     const input: ViewInput = {
-      model, now: source.now, fleet: source.fleet, environment: source.environment,
+      model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,
       fork, line, upFork, home, queue: model.queue.items,
       runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
       sources, evidence, alerts: facts.security.data?.[repo],
       templateRunning: source.moving.some((row) => row.place === "engineering" && !row.at && row.fork === fork),
       shown: new Set([...members, ...flights].flatMap(({ member }) => member?.primary?.url ?? [])),
     };
-    const sections = serviceSections(input, members, flights);
+    const needs = serviceSections(input, members);
+    const { section, targets } = automation(input, needs, flights);
+    const sections = section ? [...needs, section] : needs;
     const unread = evidence.gaps;
-    const cells = serviceFlow(input, members, sections.flatMap(({ rows }) => rows));
+    const cells = serviceFlow(input, members, sections.flatMap(({ rows }) => rows), targets);
     const use = cells.find(({ id }) => id === "environment")?.gap;
     const gaps = use && !unread.some(({ text }) => text === "environment")
       ? [...unread, { id: `${fork}:environment`, text: use }] : unread;

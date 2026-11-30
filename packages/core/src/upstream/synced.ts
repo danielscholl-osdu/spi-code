@@ -57,7 +57,7 @@ const missing = (forks: readonly SyncFork[], sources: readonly Source[]) =>
  * A compare between two fixed shas stands from a fork's branch read when that fork was not read
  * again: the sweep drops the compare's own record then and keeps the fact.
  */
-function rangeRead(reads: SweepReads, upstream: string, range: SyncRange | undefined): SourceRead {
+export function rangeRead(reads: SweepReads, upstream: string, range: SyncRange | undefined): SourceRead {
   if (!range) return "not read";
   const compare = `projects/${encodeProject(upstream)}/repository/compare?from=${range.fromSha}&to=${range.toSha}`;
   const own = reads.upstream?.some((read) => read.source === "sync-range" && read.object === compare);

@@ -1,0 +1,805 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, test } from "vitest";
+import { todayFleet } from "../src/brief/fleet";
+import { buildBriefing, serviceViews } from "../src/brief/index";
+import { todayLines } from "../src/brief/lines";
+import type { ServiceRow } from "../src/brief/service/contract";
+import { forkReads, serviceHome } from "../src/brief/service-home";
+import { todaySummary } from "../src/brief/today-summary";
+import type { ReadRecord } from "../src/evidence/index";
+import type {
+  AreaName,
+  Facts,
+  ForkRuns,
+  IssueFact,
+  PastPrFact,
+  PrFact,
+  RepoFact,
+  RunFact,
+} from "../src/facts";
+import { buildModel } from "../src/model/index";
+import type { SweepReads } from "../src/sweep/index";
+import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
+
+const complete = { kind: "complete" as const };
+const HEAD = "1a4730d327268b5c2a57257fb7289738d4357b0a";
+const MERGED = "2026-11-17T00:20:00Z";
+const MONITOR = "2026-11-17T01:00:00.000Z";
+const READ_AT = "2026-11-17T00:59:00Z";
+
+interface Entry {
+  facts: Facts;
+  reads: SweepReads;
+  fork: string;
+  repo: string;
+  url: string;
+  github: RepoFact;
+  runs: ForkRuns;
+  now: Date;
+  mirror?: boolean | null;
+  dismissed?: string;
+}
+type Edit = (entry: Entry) => void;
+
+/** One fork's page on the 16 Nov sweep after an edit. */
+function page(fork: string, ...edits: Edit[]) {
+  const facts = sweep1116Facts();
+  const found = sweep1116Context.fleet.forks.find(({ id }) => id === fork);
+  const repo = found?.repo ?? "";
+  const github = facts.github.data?.repos[repo];
+  const runs = facts.runs.data?.[repo];
+  if (!github || !runs || !facts.lifecycle.data) throw new Error(`The 16 Nov sweep lacks ${fork}`);
+  facts.lifecycle.data.reset = [];
+  const url = `https://github.com/${repo}`;
+  const entry: Entry = { facts, reads: {}, fork, repo, url, github, runs, now: SWEEP_1116_NOW };
+  for (const edit of edits) edit(entry);
+  const { reads, now, mirror } = entry;
+  const fleet = { ...sweep1116Context.fleet };
+  if (mirror !== undefined)
+    fleet.forks = fleet.forks.map((known) => (known.id === fork ? { ...known, mirror } : known));
+  const context = { ...sweep1116Context, fleet, words: "app" as const, clock: { now: () => now } };
+  const all = buildModel(facts, now, { dismissed: [], reads }, context);
+  const put = all.queue.items.filter(({ id }) => id === entry.dismissed);
+  const dismissed = put.map((item) => ({ id: item.id, fingerprint: item.fingerprint ?? "" }));
+  const model = put.length ? buildModel(facts, now, { dismissed, reads }, context) : all;
+  const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, context);
+  const items = [...briefing.focus, ...briefing.rest];
+  const lines = todayLines(model, items, now, context, { facts, reads });
+  const summary = { model, facts, reads, items, lines, since: undefined, now, context };
+  const { canWait, causes } = todaySummary(summary);
+  const versions: [] = [];
+  const homes = serviceHome({ ...summary, canWait, versions });
+  const services = [...homes].map(([service, home]) => ({ service, home }));
+  const { environment, nextSyncAt } = briefing;
+  const flow = todayFleet(services, environment, nextSyncAt, causes, lines, {
+    upstream: model.upstream.forks,
+    deployments: model.forkDeployments,
+    sources: model.lines.map((line) => ({
+      service: line.fork.id,
+      ...forkReads(facts, reads, line),
+    })),
+    template: model.template,
+    stack: model.stack,
+  });
+  const { moving } = todaySummary({ ...summary, fleet: flow });
+  const input = { ...summary, homes, fleet: flow, environment, moving };
+  const view = serviceViews(input).get(fork);
+  if (!view) throw new Error(`No page for ${fork}`);
+  const rows = view.overview.sections.find(({ id }) => id === "moving")?.rows ?? [];
+  const needs = view.overview.sections.filter(({ id }) => id !== "moving");
+  return {
+    rows,
+    said: rows.map(said),
+    needs: needs.flatMap((section) => section.rows),
+    chips: [view.chips.blocked.n, view.chips.todo.n],
+    cell: (id: string) => view.cells.find((cell) => cell.id === id),
+  };
+}
+
+/** A row as one line: id, What, notes, Status, its gap, then when. */
+function said({ id, what, notes = [], status, gaps = [], at, due }: ServiceRow): string {
+  const counts = status.map(
+    ({ count, word }) => `${count.atLeast && !count.n ? "?" : count.n} ${word}`,
+  );
+  return [
+    id,
+    [what, ...notes.map(({ text }) => text)].join(", "),
+    ...counts,
+    ...gaps.map(({ text }) => `△ ${text}`),
+    ...(at ? [`at ${at}`] : []),
+    ...(due ? ["due"] : []),
+  ].join(" | ");
+}
+
+const SYNC = "automation:sync:2026-11-18T00:00:00.000Z";
+const TEMPLATE = "automation:template:2026-11-17T08:00:00.000Z";
+const sync0 = `${SYNC} | Sync Upstream | 0 behind | due`;
+const template0 = `${TEMPLATE} | Sync Template | 0 to dispatch | due`;
+const idle = [template0, sync0];
+
+const run = ({ url }: Entry, id: number, name: string, edit: Partial<RunFact> = {}): RunFact => {
+  const createdAt = edit.createdAt ?? "2026-11-17T00:58:00Z";
+  const made: RunFact = {
+    id,
+    name,
+    path: `.github/workflows/${name}.yml`,
+    event: "schedule",
+    status: "in_progress",
+    createdAt,
+    updatedAt: createdAt,
+    branch: "main",
+    sha: "abc",
+    title: name,
+    url: `${url}/actions/runs/${id}`,
+    attempt: 1,
+    ...edit,
+  };
+  if (made.status !== "completed") delete made.conclusion;
+  return made;
+};
+const sync =
+  (id: number, edit?: Partial<RunFact>): Edit =>
+  (entry) =>
+    void entry.runs.sync.unshift(run(entry, id, "Sync Upstream", edit));
+const cascade =
+  (id: number, edit?: Partial<RunFact>): Edit =>
+  (entry) =>
+    void entry.runs.cascade.unshift(run(entry, id, "Cascade Integration", edit));
+const main =
+  (id: number, edit?: Partial<RunFact>): Edit =>
+  (entry) =>
+    void entry.runs.main.unshift(run(entry, id, "Validation", { event: "push", ...edit }));
+/** Main failed, and the same run may already have a later attempt. */
+const red =
+  (edit: Partial<RunFact>): Edit =>
+  ({ runs }) => {
+    const [head] = runs.main;
+    if (!head) throw new Error("No main run");
+    Object.assign(head, edit);
+    if (head.status !== "completed") delete head.conclusion;
+  };
+
+const clear: Edit = ({ github }) =>
+  void Object.assign(github, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
+const open =
+  (edit: Partial<PrFact>): Edit =>
+  ({ repo, url, github }) => {
+    const number = edit.number ?? 910;
+    const createdAt = "2026-11-17T00:30:00Z";
+    github.prs.push({
+      ...{ repo, number, title: "Sync upstream", url: `${url}/pull/${number}`, createdAt },
+      ...{ updatedAt: createdAt, head: "sync/upstream-910", base: "fork_upstream" },
+      ...{ headSha: "abc", draft: false, labels: [], checks: [] },
+      ...edit,
+    });
+    github.openPrs = github.prs.length;
+  };
+const check = (status: string): PrFact["checks"] => [
+  {
+    id: 1,
+    name: "Build",
+    workflow: "Validation",
+    status,
+    ...(status === "COMPLETED" ? { conclusion: "SUCCESS" } : {}),
+  },
+];
+const tracking =
+  (...labels: string[]): Edit =>
+  ({ github, repo, url }) => {
+    const at = "2026-11-17T00:00:01Z";
+    const title = "Upstream Sync Ready for Review";
+    const issue: IssueFact = {
+      ...{ repo, number: 902, url: `${url}/issues/902`, title, comments: 0 },
+      ...{ labels: ["upstream-sync", ...labels], createdAt: at, updatedAt: at },
+    };
+    github.issues = [issue];
+    github.openIssues = 1;
+  };
+/** A sync merged 40 minutes before its monitor, and no cascade has run since. */
+const merged: Edit = (entry) => {
+  clear(entry);
+  tracking("human-required")(entry);
+  const number = 901;
+  const past: PastPrFact = {
+    ...{ number, title: "Sync upstream", url: `${entry.url}/pull/${number}` },
+    ...{ head: "sync/upstream-901", base: "fork_upstream" },
+    ...{ createdAt: "2026-11-17T00:00:00Z", mergedAt: MERGED, updatedAt: MERGED },
+  };
+  entry.github.pastPrs = [past];
+  Object.assign(entry.runs, { sync: [], cascade: [], cascadeReadAt: READ_AT });
+};
+const at =
+  (now: string): Edit =>
+  (entry) =>
+    void Object.assign(entry, { now: new Date(now) });
+/** One of the fork's sources was not read this sweep; what it held is kept. */
+const unread =
+  (area: AreaName, object?: string): Edit =>
+  ({ reads, repo }) => {
+    const observedAt = SWEEP_1116_NOW.toISOString();
+    const record = { source: repo, object: object ?? repo, observedAt, completeness: complete };
+    reads[area] = [{ ...record, retainedFrom: "2026-11-17T00:52:00Z", failure: "HTTP 504" }];
+  };
+const runsUnread: Edit = (entry) => unread("runs", "fork-runs")(entry);
+const crons =
+  (...syncCrons: string[]): Edit =>
+  ({ github }) =>
+    void Object.assign(github, { syncCrons });
+const lane =
+  (createdAt = "2026-11-17T00:50:00Z"): Edit =>
+  ({ github, url }) => {
+    const deployment = {
+      createdAt,
+      ref: "main",
+      sha: "abc",
+      state: "IN_PROGRESS",
+      statusAt: createdAt,
+    };
+    github.deployments = [{ ...deployment, id: "77", runUrl: `${url}/actions/runs/77` }];
+  };
+const noResets: Edit = ({ facts }) => void delete facts.lifecycle.data?.reset;
+
+/** Attempt 1 of the newest main run failed and attempt 2 runs. */
+const redRerunning: Edit = ({ runs }) => {
+  const [head] = runs.main;
+  const jobs = runs.mainRunJobs?.[head?.id ?? 0];
+  if (!head || !jobs) throw new Error("No main run");
+  Object.assign(head, { status: "in_progress", attempt: 2 });
+  delete head.conclusion;
+  const failed = jobs.map((job) =>
+    job.name === "Deploy and Test" ? { ...job, conclusion: "failure" } : job,
+  );
+  runs.mainRunJobs = { ...runs.mainRunJobs, [`${head.id}#1`]: failed };
+};
+/** The run waits for a person to approve it. */
+const approvalBound =
+  (id: number): Edit =>
+  ({ facts, repo, url, runs }) => {
+    const bound = [...runs.sync, ...runs.cascade, ...runs.main].find((entry) => entry.id === id);
+    if (!bound || !facts.approvals.data) throw new Error(`No run ${id}`);
+    const pr = {
+      ...{ number: 914, title: "Change", url: `${url}/pull/914`, author: "someone" },
+      ...{ association: "NONE", draft: false, headSha: bound.sha },
+      ...{ files: [], changedFiles: 0, additions: 0, deletions: 0 },
+    };
+    facts.approvals.data[repo] = [{ ...bound, pr }];
+  };
+/** The fork's record is kept from before, beside lists this sweep read, but for the ones named. */
+const listsApart =
+  (...failed: string[]): Edit =>
+  (entry) => {
+    const { facts, github, repo, reads } = entry;
+    const observedAt = SWEEP_1116_NOW.toISOString();
+    const list = <T>(name: string, rows: T[], total = rows.length) => ({
+      read: {
+        ...{ source: "github-list", object: `${repo}@${name}`, observedAt, completeness: complete },
+        ...(failed.includes(name) ? { failure: "HTTP 504" } : {}),
+      },
+      data: { rows, total },
+    });
+    if (facts.github.data)
+      facts.github.data.lists = {
+        [repo]: {
+          pullRequests: list("pullRequests", github.prs),
+          issues: list("issues", github.issues),
+          pastPrs: list("pastPrs", github.pastPrs ?? []),
+          closedIssues: list("closedIssues", github.closedIssues ?? []),
+        },
+      };
+    unread("github")({ ...entry, reads });
+  };
+const later =
+  (attempt: number, startedAt: string): Edit =>
+  (entry) => {
+    const { runs, facts, repo, url } = entry;
+    const [head] = runs.main;
+    if (!head) throw new Error("No main run");
+    const { id, createdAt } = head;
+    const made = { id, attempt, startedAt, createdAt, workflowId: 1, name: "Validation" };
+    const rest = { event: "push", status: "in_progress", url: `${url}/actions/runs/${id}` };
+    const history = { cut: false, runs: [{ ...made, ...rest, branch: "main" }], failures: [] };
+    facts.serviceRuns = {
+      [repo]: { history, jobs: [], read: { completeness: complete } } as never,
+    };
+  };
+
+/** A clean Integration PR nothing asks for, in a repository that allows auto-merge. */
+const autoMerge: Edit = (entry) => {
+  clear(entry);
+  Object.assign(entry.github, { autoMergeAllowed: true });
+  const pr = { number: 911, head: "release/upstream-1", base: "main", mergeState: "CLEAN" };
+  open({ ...pr, checks: check("COMPLETED") })(entry);
+  entry.dismissed = "gate2:file";
+};
+
+const PR_ROW = "gate1:file | Sync upstream, Build | 1 running | at 2026-11-17T00:30:00Z";
+const RUN = (id: number, what: string, when = " | at 2026-11-17T00:58:00Z") =>
+  `automation:run:${id}#1 | ${what} | 1 running${when}`;
+const LANE = "automation:lane:file:77 | Deployment, main | 1 running";
+const LANE_AT = " | at 2026-11-17T00:50:00.000Z";
+const CASCADE = `automation:cascade:${MONITOR}`;
+const waits = `${CASCADE} | Cascade Integration, from sync PR #901 | 1 waiting | due`;
+const before = at("2026-11-17T00:59:59.999Z");
+
+type Case = [what: string, fork: string, edits: Edit[], rows: string[]];
+describe("Automation holds what each state proves", () => {
+  test.each<Case>([
+    ["nothing but the schedule", "file", [], idle],
+    [
+      "partition's Integration PR and its lane, its older red lane in To do",
+      "partition",
+      [],
+      [
+        "gate2:partition | Upstream Integration to Main 2677230c, Deploy and Test | 1 running | at 2026-11-17T00:20:25Z",
+        "automation:lane:partition:2026-11-17T01:01:37Z:44d2d641fb801de10ea49841e61f68871c8950cb:59 | Deployment, release/upstream-20261117-002022 | 1 running | at 2026-11-17T01:01:37.000Z",
+        ...idle,
+      ],
+    ],
+    [
+      "storage's lane under unread resets, not the pending check under Failing",
+      "storage",
+      [noResets],
+      [
+        "automation:lane:storage:2026-11-17T00:23:36Z:fd242b9a738990404434582161c3838f09a7d178:59 | Deployment, fork_integration | 1 running | △ the environment's resets | at 2026-11-17T00:23:36.000Z",
+        ...idle,
+      ],
+    ],
+    ["search's failed sync says the retry, its dispatch the template", "search", [], []],
+    [
+      "crs-conversion's halt does not say the next sync",
+      "crs-conversion",
+      [],
+      [`${SYNC} | Sync Upstream | 13 behind | due`],
+    ],
+    ["a sync before its PR", "file", [clear, sync(500)], [RUN(500, "Sync Upstream"), ...idle]],
+    [
+      "a sync beside its PR's checks",
+      "file",
+      [clear, sync(500), open({ checks: check("IN_PROGRESS") })],
+      [PR_ROW, RUN(500, "Sync Upstream"), ...idle],
+    ],
+    [
+      "a sync under To upgrade, beside the failed one",
+      "search",
+      [sync(500)],
+      [RUN(500, "Sync Upstream")],
+    ],
+    [
+      "a queued sync",
+      "file",
+      [sync(500, { status: "queued" })],
+      [RUN(500, "Sync Upstream, queued"), ...idle],
+    ],
+    [
+      "the unfinished cascade, not the newest",
+      "file",
+      [
+        clear,
+        cascade(500),
+        cascade(501, {
+          status: "completed",
+          conclusion: "success",
+          createdAt: "2026-11-17T01:00:00Z",
+        }),
+      ],
+      [RUN(500, "Cascade Integration"), ...idle],
+    ],
+    [
+      "a cascade beside an Integration PR",
+      "file",
+      [
+        clear,
+        cascade(500),
+        open({
+          number: 911,
+          head: "release/upstream-1",
+          base: "main",
+          checks: check("IN_PROGRESS"),
+        }),
+      ],
+      [
+        "gate2:file | Sync upstream, Build | 1 running | at 2026-11-17T00:30:00Z",
+        RUN(500, "Cascade Integration"),
+        ...idle,
+      ],
+    ],
+    [
+      "a fresh cascade-active label beside a completed run",
+      "file",
+      [
+        clear,
+        tracking("cascade-active"),
+        cascade(501, { status: "completed", conclusion: "success" }),
+      ],
+      ["automation:cascade-active:902 | Cascade marked active | 1 running", ...idle],
+    ],
+    [
+      "the run in place of its label",
+      "file",
+      [clear, tracking("cascade-active"), cascade(500)],
+      [RUN(500, "Cascade Integration"), ...idle],
+    ],
+    [
+      "a retained cascade-active label, only the issues failed",
+      "file",
+      [clear, tracking("cascade-active"), listsApart("issues")],
+      [sync0],
+    ],
+    [
+      "the first main run",
+      "file",
+      [({ runs }) => void Object.assign(runs, { main: [] }), main(600)],
+      [RUN(600, "Validation"), ...idle],
+    ],
+    [
+      "a main run with the PR its title names",
+      "file",
+      [main(600, { title: "Merge pull request #114 from Azure/release" })],
+      [RUN(600, "Validation, PR #114"), ...idle],
+    ],
+    [
+      "a main run whose PR was not read",
+      "file",
+      [main(600, { title: "Merge pull request #9999 from Azure/release" })],
+      [RUN(600, "Validation"), ...idle],
+    ],
+    [
+      "a queued main run",
+      "file",
+      [main(600, { status: "queued" })],
+      [RUN(600, "Validation, queued"), ...idle],
+    ],
+    ["a waiting main run", "file", [main(600, { status: "waiting" })], idle],
+    ["a main run held for action", "file", [main(600, { status: "action_required" })], idle],
+    [
+      "an approval-bound main run",
+      "file",
+      [main(600, { status: "queued" }), approvalBound(600)],
+      idle,
+    ],
+    ["an approval-bound sync", "file", [clear, sync(500), approvalBound(500)], idle],
+    ["a red main re-running, under its own row", "file", [redRerunning], idle],
+    [
+      "a different main run after the red one",
+      "file",
+      [red({ conclusion: "failure" }), main(600)],
+      [RUN(600, "Validation"), ...idle],
+    ],
+    [
+      "a later attempt no row names, its start unread",
+      "file",
+      [red({ status: "in_progress", attempt: 2 })],
+      ["automation:run:43985039761#2 | Validation, PR #114 | 1 running", ...idle],
+    ],
+    [
+      "a later attempt with its own start",
+      "file",
+      [red({ status: "in_progress", attempt: 2 }), later(2, "2026-11-17T01:02:00Z")],
+      [
+        "automation:run:43985039761#2 | Validation, PR #114 | 1 running | at 2026-11-17T01:02:00Z",
+        ...idle,
+      ],
+    ],
+    ["auto-merge allowed on a clean PR, its cell Running", "file", [autoMerge], idle],
+    [
+      "a bare Sync Template run",
+      "file",
+      [(entry) => void entry.runs.template.unshift(run(entry, 700, "Sync Template"))],
+      idle,
+    ],
+    ["this fork's lane", "file", [lane()], [`${LANE}${LANE_AT}`, ...idle]],
+    [
+      "a lane with resets unread",
+      "file",
+      [lane(), noResets],
+      [`${LANE} | △ the environment's resets${LANE_AT}`, ...idle],
+    ],
+    [
+      "a retained lane beside another fork's fresh one",
+      "file",
+      [lane(), unread("github")],
+      [sync0],
+    ],
+    [
+      "a lane whose deployments were not read",
+      "file",
+      [lane(), ({ github }) => void Object.assign(github, { deploymentRead: "unread" })],
+      idle,
+    ],
+    [
+      "a main run and a lane at once",
+      "file",
+      [lane(), main(600)],
+      [`${LANE}${LANE_AT}`, RUN(600, "Validation"), ...idle],
+    ],
+    [
+      "the runs failed and the checks current",
+      "file",
+      [clear, sync(500), open({ checks: check("IN_PROGRESS") }), runsUnread],
+      [`${PR_ROW.replace(" | at", " | △ file's runs | at")}`, ...idle],
+    ],
+    [
+      "the checks failed and the runs current",
+      "file",
+      [clear, sync(500), open({ checks: check("IN_PROGRESS") }), unread("github")],
+      [RUN(500, "Sync Upstream", " | △ file's pull requests | at 2026-11-17T00:58:00Z"), sync0],
+    ],
+    [
+      "checks held by the open list alone, the record current",
+      "file",
+      [
+        clear,
+        open({ checks: check("IN_PROGRESS") }),
+        listsApart("pullRequests"),
+        ({ reads }) => void delete reads.github,
+      ],
+      idle,
+    ],
+    [
+      "upstream not read",
+      "file",
+      [({ facts, fork }) => void delete facts.upstream.data?.[fork]],
+      [template0, `${SYNC} | Sync Upstream | ? behind | △ file's upstream | due`],
+    ],
+    [
+      "a live run does not remove the next sync",
+      "file",
+      [sync(500), cascade(501)],
+      [RUN(500, "Sync Upstream"), RUN(501, "Cascade Integration"), ...idle],
+    ],
+    [
+      "an unknown start after the known ones, then ties by id",
+      "file",
+      [
+        cascade(502),
+        sync(501),
+        main(600, { attempt: 2 }),
+        sync(500, { createdAt: "2026-11-17T00:10:00Z" }),
+      ],
+      [
+        RUN(500, "Sync Upstream", " | at 2026-11-17T00:10:00Z"),
+        RUN(501, "Sync Upstream"),
+        RUN(502, "Cascade Integration"),
+        "automation:run:600#2 | Validation | 1 running",
+        ...idle,
+      ],
+    ],
+    ["a mirror", "file", [(entry) => void Object.assign(entry, { mirror: true })], [sync0]],
+    [
+      "a sync mode that was not read",
+      "file",
+      [(entry) => void Object.assign(entry, { mirror: null })],
+      [sync0],
+    ],
+    [
+      "mixed crons, the earliest",
+      "file",
+      [crons("0 9 * * *", "30 5 * * 2")],
+      [`${TEMPLATE.replace("08:00", "05:30")} | Sync Template | 0 to dispatch | due`, sync0],
+    ],
+    ["crons with one that does not parse", "file", [crons("0 9 * * *", "often")], [sync0]],
+    ["crons not read", "file", [({ github }) => void delete github.syncCrons], [sync0]],
+    [
+      "a template firing at the sweep's own time is the next one",
+      "file",
+      [at("2026-11-17T08:00:00.000Z")],
+      [sync0, `${TEMPLATE.replace("11-17T08", "11-18T08")} | Sync Template | 0 to dispatch | due`],
+    ],
+    [
+      "the template not read",
+      "file",
+      [({ facts }) => void delete facts.template.data],
+      [`${TEMPLATE} | Sync Template | ? to dispatch | △ file's template | due`, sync0],
+    ],
+    [
+      "a merged sync the millisecond before its monitor",
+      "file",
+      [merged, before],
+      [waits, ...idle],
+    ],
+    ["the monitor's hour", "file", [merged, at(MONITOR)], idle],
+    ["its grace period", "file", [merged, at("2026-11-17T01:14:59.999Z")], idle],
+    [
+      "the end of the grace period",
+      "file",
+      [
+        merged,
+        ({ runs }) => void Object.assign(runs, { cascadeReadAt: "2026-11-17T01:15:00Z" }),
+        at("2026-11-17T01:15:00Z"),
+      ],
+      idle,
+    ],
+    [
+      "cascade coverage absent",
+      "file",
+      [merged, before, ({ runs }) => void delete runs.cascadeReadAt],
+      idle,
+    ],
+    [
+      "cascade coverage cut",
+      "file",
+      [merged, before, ({ runs }) => void Object.assign(runs, { cascadeReadAt: null })],
+      idle,
+    ],
+    ["waiting with the issues not read", "file", [merged, before, listsApart("issues")], [sync0]],
+  ])("%s", (_, fork, edits, rows) => {
+    expect(page(fork, ...edits).said).toEqual(rows);
+  });
+});
+
+test.each<
+  [what: string, fork: string, edits: Edit[], cell: string, value: string, target: unknown]
+>([
+  ["a sync", "file", [sync(500)], "sync", "Running", { kind: "row", id: "automation:run:500#1" }],
+  [
+    "a sync PR's checks",
+    "file",
+    [clear, open({ checks: check("IN_PROGRESS") })],
+    "sync",
+    "Running",
+    { kind: "row", id: "gate1:file" },
+  ],
+  [
+    "a cascade",
+    "file",
+    [clear, cascade(500)],
+    "integration",
+    "Running",
+    { kind: "row", id: "automation:run:500#1" },
+  ],
+  [
+    "a label",
+    "file",
+    [clear, tracking("cascade-active")],
+    "integration",
+    "Running",
+    { kind: "row", id: "automation:cascade-active:902" },
+  ],
+  [
+    "a main run",
+    "file",
+    [main(600)],
+    "main",
+    "Running",
+    { kind: "row", id: "automation:run:600#1" },
+  ],
+  [
+    "a main run no row holds",
+    "file",
+    [main(600, { status: "waiting" })],
+    "main",
+    "Running",
+    { kind: "tab", id: "runs" },
+  ],
+  [
+    "a red main re-running",
+    "file",
+    [redRerunning],
+    "main",
+    "Failing",
+    { kind: "row", id: "main:file" },
+  ],
+  ["auto-merge", "file", [autoMerge], "integration", "Running", { kind: "tab", id: "pulls" }],
+  [
+    "a wait",
+    "file",
+    [merged, before],
+    "integration",
+    "Waiting",
+    { kind: "row", id: CASCADE, until: { at: MONITOR, tab: "upstream" } },
+  ],
+  [
+    "a wait whose row has gone",
+    "file",
+    [merged, at(MONITOR)],
+    "integration",
+    "Waiting",
+    { kind: "tab", id: "upstream" },
+  ],
+  ["a lane", "file", [lane()], "environment", "In use", { kind: "place", id: "environment" }],
+  [
+    "an Action row over a sync",
+    "search",
+    [sync(500)],
+    "upstream",
+    "Stopped",
+    { kind: "row", id: "sync-run:search" },
+  ],
+])("%s opens from its cell", (_, fork, edits, cell, value, target) => {
+  const found = page(fork, ...edits).cell(cell);
+  expect([found?.value, found?.target]).toEqual([value, target]);
+});
+
+test.each<[fork: string, edits: Edit[], blocked: number, todo: number]>([
+  ["partition", [], 0, 1],
+  ["storage", [noResets], 0, 1],
+  ["search", [sync(500)], 1, 3],
+  ["crs-conversion", [], 1, 2],
+  ["file", [sync(500), cascade(501), main(600), lane()], 0, 0],
+  ["file", [merged, before], 0, 0],
+])("counts no row of %s's Automation", (fork, edits, blocked, todo) => {
+  expect(page(fork, ...edits).chips).toEqual([blocked, todo]);
+});
+
+test("a re-run beside its failure is in the failure's row alone", () => {
+  const { rows, needs } = page("file", redRerunning);
+  expect(needs.map(({ id, status }) => [id, ...status.map(({ word }) => word)])).toEqual([
+    ["main:file", "failing", "running"],
+  ]);
+  expect(rows.map(({ id }) => id)).toEqual([TEMPLATE, SYNC]);
+});
+
+test("a template PR's checks are its dispatch under way, and nothing is left to dispatch", () => {
+  const pr = { number: 912, head: "template-sync/update", base: "main" };
+  const checks = check("IN_PROGRESS");
+  const { said: rows, cell } = page("search", open({ ...pr, headMarker: HEAD, checks }));
+  expect(rows).toEqual([
+    "rollout:search | Template 1a4730d, Build | 1 running | at 2026-11-17T00:30:00Z",
+    template0,
+  ]);
+  expect(cell("template")?.target).toEqual({ kind: "row", id: "rollout:search" });
+});
+
+/** The range that merged, its compare read whole unless edited. */
+const ranged =
+  (edit: Partial<ReadRecord> = {}): Edit =>
+  ({ github, facts, fork, repo, reads, url }) => {
+    const [latest] = github.pastPrs ?? [];
+    const range = { pr: 901, fromSha: "aaaaaaa", toSha: "bbbbbbb" };
+    if (!latest || !facts.upstream.data?.[fork]) throw new Error("No merged sync");
+    github.pastPrs = [
+      { ...latest, title: `Sync with upstream ${range.toSha}` },
+      {
+        ...{ ...latest, number: 900, url: `${url}/pull/900` },
+        ...{ title: `Sync with upstream ${range.fromSha}`, mergedAt: "2026-11-14T00:20:00Z" },
+      },
+    ];
+    github.upstreamSha = { sha: range.toSha, at: MERGED };
+    const commits = [1, 2].map((id) => ({ sha: `c${id}`, title: "Fix", at: MERGED, url }));
+    facts.upstream.data[fork].syncRange = { ...range, commits };
+    const { upstream = "" } = sweep1116Context.fleet.forks.find(({ id }) => id === fork) ?? {};
+    const observedAt = SWEEP_1116_NOW.toISOString();
+    const record = { observedAt, completeness: complete };
+    reads.github = [{ ...record, source: "github", object: repo }];
+    const object = `projects/${encodeURIComponent(upstream)}/repository/compare?from=${range.fromSha}&to=${range.toSha}`;
+    reads.upstream = [
+      { ...record, source: upstream, object: "repository/branches/master" },
+      { ...record, source: "sync-range", object, ...edit },
+    ];
+  };
+
+test.each<[what: string, edits: Edit[], said: string]>([
+  ["read whole", [ranged()], "2 commits"],
+  [
+    "cut",
+    [ranged({ completeness: { kind: "cut", read: 2, total: 9, reason: "cut" } })],
+    "Cascade Integration",
+  ],
+  ["failed", [ranged({ failure: "HTTP 504" })], "Cascade Integration"],
+  [
+    "of another sync",
+    [
+      ranged(),
+      ({ facts, fork }) =>
+        void Object.assign(facts.upstream.data?.[fork]?.syncRange ?? {}, { pr: 899 }),
+    ],
+    "Cascade Integration",
+  ],
+  ["not read", [], "Cascade Integration"],
+])("a wait whose range was %s", (_, edits, what) => {
+  const [row] = page("file", merged, ...edits, before).rows;
+  expect([row?.id, row?.what]).toEqual([CASCADE, what]);
+});
+
+test("an id of a run and of an issue are two rows, and an Action row's id is never an Automation row's", () => {
+  const { rows, needs } = page("file", clear, tracking("cascade-active"), sync(902), redRerunning);
+  expect(rows.map(({ id }) => id)).toEqual([
+    "automation:run:902#1",
+    "automation:cascade-active:902",
+    TEMPLATE,
+    SYNC,
+  ]);
+  expect(needs.map(({ id }) => id)).toEqual(["main:file"]);
+});

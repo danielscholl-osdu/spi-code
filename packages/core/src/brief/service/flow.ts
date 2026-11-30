@@ -26,7 +26,15 @@ const STANDS_ON = Object.freeze({
 } as const);
 
 /** What a cell's triangle says was not read: what it stands on, and what its held members were kept from. */
-function unreadText({ fork, evidence, sources }: ViewInput, id: keyof typeof STANDS_ON, members: readonly ForkMember[]): string {
+function unreadText(input: ViewInput, id: keyof typeof STANDS_ON, members: readonly ForkMember[]): string {
+  return gapOf(input, id, members) ?? `part of ${input.fork}`;
+}
+
+/** What a part of the fork stands on that was not read. */
+export function gapOf(
+  { fork, evidence, sources }: ViewInput, id: CellId | undefined, members: readonly ForkMember[] = [],
+): string | undefined {
+  if (!id || id === "environment") return undefined;
   const { held, record, pulls, template, approvals } = evidence;
   const read = { ...sources, pulls, template, approvals };
   const words = { upstream: "upstream", pulls: record, runs: "runs", template: "template", approvals: "approvals" };
@@ -34,15 +42,18 @@ function unreadText({ fork, evidence, sources }: ViewInput, id: keyof typeof STA
     ...STANDS_ON[id].filter((source) => !read[source]).map((source) => words[source]),
     ...members.flatMap((member) => member.held ?? []).map((source) => held[source].word),
   ]);
-  return failed.size ? `${fork}'s ${[...failed].join(" and ")}` : `part of ${fork}`;
+  return failed.size ? `${fork}'s ${[...failed].join(" and ")}` : undefined;
 }
 
 /** The PR a run on main covers: the one its title names, when the merged PRs hold it. */
-function runPart({ line }: ViewInput, run: RunFact | undefined): ServicePart[] {
-  if (!run) return [];
+export function coveredPr({ line }: ViewInput, run: RunFact) {
   const number = Number(/^Merge pull request #(\d+) from /.exec(run.title ?? "")?.[1]);
-  const pr = line.past?.find((entry) => entry.number === number);
-  return [...prPart(pr), { at: run.status === "completed" ? run.updatedAt : run.createdAt, as: "age" }];
+  return line.past?.find((entry) => entry.number === number);
+}
+
+function runPart(input: ViewInput, run: RunFact | undefined): ServicePart[] {
+  if (!run) return [];
+  return [...prPart(coveredPr(input, run)), { at: run.status === "completed" ? run.updatedAt : run.createdAt, as: "age" }];
 }
 
 function mainCell(input: ViewInput, station: Station, held: ForkMember | undefined): Omit<ServiceCell, "id" | "target"> {
@@ -128,13 +139,16 @@ function oneUnit(age: string): string {
   return days ? `${Math.round((Number(days[1]) * 24 + Number(days[2])) / 24)}d` : age;
 }
 
+/** What was not read of the environment itself. */
+export function environmentGap({ resetsNotRead, state }: ViewInput["fleet"]["environment"]): string | undefined {
+  return resetsNotRead ? "the environment's resets" : state === "unread" ? "the environment's readiness" : undefined;
+}
+
 function environmentCell({ fork, fleet, environment }: ViewInput): ServiceCell {
-  const { state, version, lanes, notRead, resetsNotRead } = fleet.environment;
+  const { state, version, lanes, notRead } = fleet.environment;
   const base = { id: "environment", target: { kind: "place", id: "environment" } } as const;
-  const gap = resetsNotRead ? "the environment's resets"
-    : state === "unread" ? "the environment's readiness"
-    : notRead?.length ? `deployments on ${notRead.join(", ")}`
-    : state === "ready" && (lanes === undefined || notRead === undefined) ? "the environment's use" : undefined;
+  const gap = environmentGap(fleet.environment) ?? (notRead?.length ? `deployments on ${notRead.join(", ")}`
+    : state === "ready" && (lanes === undefined || notRead === undefined) ? "the environment's use" : undefined);
   const marked = gap ? { ...base, gap } : base;
   if (state === "unread") return { ...marked, value: "?", unread: true };
   const versions: ServicePart[] = version ? [{ text: version }] : [];
@@ -151,8 +165,13 @@ function environmentCell({ fork, fleet, environment }: ViewInput): ServiceCell {
 
 const TABS = Object.freeze({ upstream: "upstream", sync: "pulls", integration: "pulls", main: "runs" } as const);
 
+const WORKS: ReadonlySet<string> = new Set(["Running", "Waiting"]);
+
 /** Today's flow for one fork: the word Forks shows for each cell, then which or when. */
-export function serviceFlow(input: ViewInput, members: readonly ForkMember[], rows: readonly ServiceRow[]): ServiceCell[] {
+export function serviceFlow(
+  input: ViewInput, members: readonly ForkMember[], rows: readonly ServiceRow[],
+  targets: ReadonlyMap<CellId, NonNullable<ServiceCell["target"]>>,
+): ServiceCell[] {
   const { fork, home } = input;
   const membersAt = (id: CellId) => members.filter(({ id: own, member, line }) =>
     id === "main" ? own === `main:${fork}`
@@ -173,7 +192,7 @@ export function serviceFlow(input: ViewInput, members: readonly ForkMember[], ro
       : id === "upstream" ? upstreamCell(input, station, held) : prCell(input, station, held);
     const unread = station.notRead || station.state === "unread" || cell.unread || membersAt(id).some((entry) => entry.held);
     const quiet = cell.value === "0" && !cell.unread;
-    const target = rowAt(id, station.row) ??
+    const target = rowAt(id, station.row) ?? (WORKS.has(cell.value) ? targets.get(id) : undefined) ??
       (quiet ? undefined : { kind: "tab" as const, id: cell.value === "Waiting" ? "upstream" as const : TABS[id] });
     return {
       id, ...cell, ...(sub?.length ? { sub } : {}),
@@ -186,7 +205,7 @@ export function serviceFlow(input: ViewInput, members: readonly ForkMember[], ro
     const cell = doorCell(input, id, id === "template" ? memberAt(id) : undefined);
     const unread = door?.count == null || at.some(({ held }) => held) ||
       (id === "template" && !(input.evidence.template && input.evidence.approvals));
-    const target = rowAt(id, door?.row) ?? (cell.value === "0" ? undefined : { kind: "tab" as const, id: "pulls" as const });
+    const target = rowAt(id, door?.row) ?? (WORKS.has(cell.value) ? targets.get(id) : undefined) ?? (cell.value === "0" ? undefined : { kind: "tab" as const, id: "pulls" as const });
     return {
       id, ...cell, ...(unread ? { gap: unreadText(input, id, at) } : {}), ...(target ? { target } : {}),
     };

@@ -41,9 +41,15 @@ export function ServiceFlow({
   /** Asks for the row again, so it takes focus even when it is already open. */
   onRow(): void;
 }) {
-  const now = useNow(60_000);
-  const linkOf = ({ target }: ServiceCell, sub: string | undefined): Partial<FlowCell> => {
-    if (!target) return sub ? { title: sub } : {};
+  const ends = cells.flatMap(({ target }) =>
+    target?.kind === "row" && target.until ? Date.parse(target.until.at) : [],
+  );
+  const now = useNow(60_000, ends[0]);
+  const linkOf = ({ target: aim }: ServiceCell, sub: string | undefined): Partial<FlowCell> => {
+    if (!aim) return sub ? { title: sub } : {};
+    const until = aim.kind === "row" ? aim.until : undefined;
+    const target: typeof aim =
+      until && Date.parse(until.at) <= now ? { kind: "tab", id: until.tab } : aim;
     const route: Route =
       target.kind === "place"
         ? { kind: "environment" }

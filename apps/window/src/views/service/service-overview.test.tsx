@@ -261,3 +261,73 @@ it("says the rows were not read, and keeps the folds, on a sweep saved before co
   expect(text(".service-quiet")).toBe("⌀ This fork's rows were not read.");
   expect(text('.service-fold[data-section="can-wait"] b')).toBe("Can wait 6");
 });
+
+it.each(["UTC", "Pacific/Kiritimati"])(
+  "withdraws a scheduled row once its time has passed on the viewer's clock in TZ=%s",
+  async (tz) => {
+    process.env.TZ = tz;
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-11-17T01:59:59.000Z"));
+    await mount(stateOf("waiting"), "file");
+    const wait = "automation:cascade:2026-11-17T02:00:00.000Z";
+    const rest = [
+      "automation:template:2026-11-17T08:00:00.000Z",
+      "automation:sync:2026-11-18T00:00:00.000Z",
+    ];
+    const target = () => $('[data-station="integration"] .fleet-hit')?.getAttribute("href");
+    expect(rows("moving")).toEqual([wait, ...rest]);
+    expect(target()).toBe(`#service/file/overview/${encodeURIComponent(wait)}`);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(rows("moving")).toEqual(rest);
+    expect(target()).toBe("#service/file/upstream");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6 * 3_600_000);
+    });
+    expect(rows("moving")).toEqual(rest.slice(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16 * 3_600_000);
+    });
+    expect(text('[data-section="moving"]')).toBeUndefined();
+  },
+);
+
+it.each([
+  ["UTC", "daily at 08:00"],
+  ["Pacific/Kiritimati", "nightly at 22:00"],
+])(
+  "draws a daily row at its clock time, and a saved row as it reads, in TZ=%s",
+  async (tz, clock) => {
+    process.env.TZ = tz;
+    vi.resetModules();
+    await mount(stateOf("waiting"), "file");
+    const template = "automation:template:2026-11-17T08:00:00.000Z";
+    expect(cell(template, "what")).toBe(clock);
+    expect(cell(template, "when")).toBe("in 6h");
+    await unmount();
+    const body = stateOf("running");
+    const section = body.services
+      ?.find(({ service }) => service === "file")
+      ?.view?.overview.sections.find(({ id }) => id === "moving");
+    const [row] = section?.rows ?? [];
+    if (!section || !row) throw new Error("No Automation");
+    section.rows = [
+      {
+        id: "gate2:file",
+        icon: row.icon,
+        part: "Integration PR",
+        what: "Checks",
+        status: row.status,
+        age: "3h",
+      },
+    ];
+    await mount(ViewSnapshotSchema.parse(body), "file");
+    expect([rows("moving"), cell("gate2:file", "what"), cell("gate2:file", "when")]).toEqual([
+      ["gate2:file"],
+      "Checks",
+      "3h ago",
+    ]);
+  },
+);

@@ -10,11 +10,12 @@ import { type OpenedContent, restatesHeadline } from "../../components/opened-bo
 import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
 import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
-import { timedText } from "../../time.js";
+import { clockTime, timedText } from "../../time.js";
 import { countText } from "../today/counts.js";
-import { Ago, Due, PlaceLink, Row, Status } from "../today/parts.js";
+import { Ago, Due, PlaceLink, Relative, Row, Status } from "../today/parts.js";
 import { Group } from "../upstream/Rows.js";
 import "../upstream/upstream.css";
+import { gapSelection, gapText } from "../upstream/words.js";
 import { PullBody } from "./PullBody.js";
 import { Parts } from "./parts.js";
 import { Bars, Result } from "./Strip.js";
@@ -50,8 +51,33 @@ function When({ row }: { row: ServiceRow }) {
         since={row.at}
       />
     );
+  if (row.due) return <Relative at={row.due} />;
   if (row.at) return <Ago age={row.age ?? "0m"} since={row.at} />;
   return <Ago age={row.age} />;
+}
+
+/** What a row says; one due daily says at which clock time here. */
+function whatOf({ what, due, daily }: ServiceRow) {
+  if (!due || !daily) return plainTitle(what);
+  const clock = clockTime(due, { now: Date.parse(due) });
+  const hour = Number(clock.slice(0, 2));
+  return `${hour >= 18 || hour < 6 ? "nightly" : "daily"} at ${clock}`;
+}
+
+/** The place or tab Open leads to when the row has no link out. */
+function Leads({ row, id }: { row: ServiceRow; id: string }) {
+  if (row.opens)
+    return (
+      <PlaceLink
+        label={TAB_LABELS[row.opens]}
+        onOpen={() => navigate({ kind: "service", id, tab: row.opens ?? "upstream" })}
+      />
+    );
+  if (row.place === "environment")
+    return <PlaceLink label="Environment" onOpen={() => navigate({ kind: "environment" })} />;
+  return row.place ? (
+    <PlaceLink label="Template" onOpen={() => navigate({ kind: "engineering-system" })} />
+  ) : null;
 }
 
 const printed = (text: string) => plainTitle(timedText(text, { hint: false }));
@@ -177,10 +203,10 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
               <span className="yours-chevron">
                 <Icon name="chevR" size={13} stroke={2.25} />
               </span>
-              {plainTitle(row.what)}
+              {whatOf(row)}
             </button>
           ) : (
-            <span ref={head}>{plainTitle(row.what)}</span>
+            <span ref={head}>{whatOf(row)}</span>
           )
         }
         detail={
@@ -203,6 +229,9 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
                 word,
                 tone,
               }))}
+              {...(!row.bars && row.gaps?.length
+                ? { gap: gapText(row.gaps), selection: gapSelection(row.gaps) }
+                : {})}
             />
             {row.bars && <Result row={row} />}
           </>
@@ -219,9 +248,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
               <RequestOwner url={link.url} compact />
             </>
           ) : (
-            row.place && (
-              <PlaceLink label="Template" onOpen={() => navigate({ kind: "engineering-system" })} />
-            )
+            <Leads row={row} id={context.id} />
           )
         }
         when={<When row={row} />}

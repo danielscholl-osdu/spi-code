@@ -13004,6 +13004,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 8,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -14899,6 +14941,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -16712,6 +16796,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 17,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -18097,6 +18223,48 @@
                   "age": "5h",
                   "part": "Template sync",
                   "what": "Template 7d269b5"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 16,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
                 }
               ]
             }
@@ -19561,6 +19729,48 @@
                   "age": "5h",
                   "part": "Template sync",
                   "what": "Template 7d269b5"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 5,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
                 }
               ]
             }
@@ -21133,6 +21343,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 11,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -22514,6 +22766,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 25,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -23849,6 +24143,48 @@
                   "age": "5h",
                   "part": "Template sync",
                   "what": "Template 7d269b5"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 6,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
                 }
               ]
             }
@@ -25203,6 +25539,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 7,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -26352,6 +26730,48 @@
                   "age": "5h",
                   "part": "Template sync",
                   "what": "Template 7d269b5"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
                 }
               ]
             }
@@ -27681,6 +28101,48 @@
                   "what": "Template 7d269b5"
                 }
               ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 7,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
+                }
+              ]
             }
           ]
         },
@@ -28765,6 +29227,48 @@
                   "age": "5h",
                   "part": "Template sync",
                   "what": "Template 7d269b5"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
                 }
               ]
             }
@@ -29882,6 +30386,48 @@
                   "age": "5h",
                   "part": "Template sync",
                   "what": "Template 7d269b5"
+                }
+              ]
+            },
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "automation:sync:2026-11-07T00:00:00.000Z",
+                  "icon": "upstream",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 5,
+                        "atLeast": false
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Sync Upstream",
+                  "opens": "upstream",
+                  "due": "2026-11-07T00:00:00.000Z",
+                  "daily": true
+                },
+                {
+                  "id": "automation:template:2026-11-07T08:00:00.000Z",
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": false
+                      },
+                      "word": "to dispatch"
+                    }
+                  ],
+                  "part": "Template sync",
+                  "what": "Sync Template",
+                  "place": "template",
+                  "due": "2026-11-07T08:00:00.000Z",
+                  "daily": true
                 }
               ]
             }

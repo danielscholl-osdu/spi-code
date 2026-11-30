@@ -528,7 +528,11 @@ it("keeps a held row on the page and out of every total", () => {
 
 it("is never calm while a row is held, and marks a fork with only held rows as not read", () => {
   const { view, home } = page("storage", keptLists);
-  expect(view.overview.sections.map(({ id, held }) => [id, !!held])).toEqual([["waiting", true]]);
+  const [todo] = view.overview.sections;
+  expect([todo?.id, !!todo?.held]).toEqual(["waiting", true]);
+  expect(view.overview.sections.slice(1).map(({ id, held }) => [id, !!held])).toEqual([
+    ["moving", false],
+  ]);
   expect(view.overview).not.toHaveProperty("calm");
   expect(home?.mark).toEqual({ kind: "unread" });
 });
@@ -588,7 +592,9 @@ function claims(fork: string, edit: Edit, cells: readonly ServiceCellId[]) {
       return [id, value, tone ?? "", gap ?? ""].join(" · ");
     }),
     rows: view.overview.sections.flatMap(({ rows, held }) => [
-      ...rows.map((row) => (row.held ? `${row.id} held` : row.id)),
+      ...rows
+        .filter(({ id }) => !id.startsWith("automation:"))
+        .map((row) => (row.held ? `${row.id} held` : row.id)),
       ...(held ? [`${held.text} · ${held.at}`] : []),
     ]),
     chips: [figure(view.chips.blocked), figure(view.chips.todo)],

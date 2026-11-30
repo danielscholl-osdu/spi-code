@@ -15,17 +15,18 @@ import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
 
 type Part = Pick<ServiceRow, "part" | "icon" | "tabs">;
-const UPSTREAM = Object.freeze<Part>({ part: "Upstream sync", icon: "upstream", tabs: ["upstream"] });
-const FAILED_SYNC = Object.freeze<Part>({ ...UPSTREAM, tabs: ["runs", "upstream"] });
-const CASCADE = Object.freeze<Part>({ part: "Integration", icon: "merge", tabs: ["runs"] });
-const LANE = Object.freeze<Part>({ part: "Environment lane", icon: "server" });
-const TEMPLATE = Object.freeze<Part>({ part: "Template sync", icon: "layers" });
+export const UPSTREAM = Object.freeze<Part>({ part: "Upstream sync", icon: "upstream", tabs: ["upstream"] });
+export const FAILED_SYNC = Object.freeze<Part>({ ...UPSTREAM, tabs: ["runs", "upstream"] });
+export const CASCADE = Object.freeze<Part>({ part: "Integration", icon: "merge", tabs: ["runs"] });
+export const LANE = Object.freeze<Part>({ part: "Environment lane", icon: "server" });
+export const TEMPLATE = Object.freeze<Part>({ part: "Template sync", icon: "layers" });
+export const MAIN = Object.freeze<Part>({ part: "Main", icon: "branch", tabs: ["runs"] });
 const PARTS: Partial<Record<ItemKind, Part>> = Object.freeze({
   halt: FAILED_SYNC, "sync-run": FAILED_SYNC, radar: UPSTREAM,
   gate1: { part: "Sync PR", icon: "syncPr", tabs: ["upstream"] },
   gate2: { part: "Integration PR", icon: "merge" },
   conflict: CASCADE, cascade: CASCADE, "cascade-missed": CASCADE, labels: CASCADE,
-  main: { part: "Main", icon: "branch", tabs: ["runs"] },
+  main: MAIN,
   "lane-deploy": LANE, lanes: LANE, maintenance: LANE, access: { part: "Fork image", icon: "server" },
   rollout: TEMPLATE, "template-run": { ...TEMPLATE, tabs: ["runs"] }, "template-pr": TEMPLATE, "template-red": TEMPLATE,
   "release-red": { part: "Release PR", icon: "tag" },
@@ -213,7 +214,7 @@ function commitLabelled(link: Link): Link {
   return sha ? { ...link, label: `commit ${short(sha, 8)}` } : link;
 }
 
-function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow {
+export function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow {
   const { home, queue } = input;
   const { line, member, word, n, held } = entry;
   const queued = queue.find((item) => item.id === entry.id);
@@ -267,10 +268,8 @@ function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow 
 
 const LABELS = Object.freeze({ blocked: "Blocked", waiting: "To do" });
 
-/** Overview's Blocked and To do, and what is under way until Automation has its own rows. */
-export function serviceSections(
-  input: ViewInput, members: readonly ForkMember[], flights: readonly ForkMember[],
-): ServiceSection[] {
+/** Overview's Blocked and To do. */
+export function serviceSections(input: ViewInput, members: readonly ForkMember[]): ServiceSection[] {
   const { fork, model } = input;
   const time = (at: string | undefined) => (at && Number.isFinite(Date.parse(at)) ? Date.parse(at) : Infinity);
   const failing = ({ line, member }: ForkMember) => !!member && todayLineFailing(model, { ...line, members: [member] });
@@ -285,7 +284,7 @@ export function serviceSections(
     const at = a.key.findIndex((value, i) => value !== b.key[i]);
     return at < 0 ? a.entry.id.localeCompare(b.entry.id) : (a.key[at] ?? 0) < (b.key[at] ?? 0) ? -1 : 1;
   }).map(({ entry }) => entry);
-  const sections = (["blocked", "waiting"] as const).flatMap((id): ServiceSection[] => {
+  return (["blocked", "waiting"] as const).flatMap((id): ServiceSection[] => {
     const entries = sorted.filter(({ line }) => line.section === id);
     if (entries.length === 0) return [];
     const { held } = input.evidence;
@@ -297,7 +296,4 @@ export function serviceSections(
       ...(words.length ? { held: { text: `${sentence(names(words))} not read`, ...(times[0] ? { at: times[0] } : {}) } } : {}),
     }];
   });
-  return flights.length
-    ? [...sections, { id: "moving", label: "Automation", rows: flights.map((entry) => rowOf(input, entry, true)) }]
-    : sections;
 }

@@ -24,7 +24,12 @@ export const ServiceCellIdSchema = z.enum([
   "environment",
 ]);
 const TargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("row"), id: IdentifierSchema }),
+  z.strictObject({
+    kind: z.literal("row"),
+    id: IdentifierSchema,
+    /** When the row goes, and the tab the cell opens from then on. */
+    until: z.strictObject({ at: ObservedAtSchema, tab: z.literal("upstream") }).optional(),
+  }),
   z.strictObject({ kind: z.literal("tab"), id: z.enum(["upstream", "pulls", "runs"]) }),
   z.strictObject({ kind: z.literal("place"), id: z.literal("environment") }),
 ]);
@@ -66,8 +71,13 @@ const RowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what: true
   held: z.literal(true).optional(),
   /** The Today item Ask about this takes. */
   item: IdentifierSchema.optional(),
-  /** The place Open leads to when the row has no link out. */
-  place: z.literal("template").optional(),
+  /** The place or the fork's tab Open leads to when the row has no link out. */
+  place: z.enum(["template", "environment"]).optional(),
+  opens: z.literal("upstream").optional(),
+  /** When it is scheduled next; the row goes once that has passed. */
+  due: ObservedAtSchema.optional(),
+  /** It is due at one clock time every day. */
+  daily: z.literal(true).optional(),
   /** The fork's tabs that say more. */
   tabs: z.array(z.enum(["overview", "upstream", "pulls", "runs"])).optional(),
   /** The attempt in flight, linked after the failed one. */

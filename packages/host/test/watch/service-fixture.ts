@@ -376,6 +376,44 @@ const HELD_AT = "2026-11-17T00:52:00Z";
 const PR_RUN = { event: "pull_request", branch: "main", prNumber: 112 };
 const flying = { status: "in_progress", createdAt: "2026-11-17T01:03:00Z" };
 
+/** Sync Upstream runs, started 8 minutes ago. */
+function syncing(entry: Fork): undefined {
+  const [last] = entry.runs.sync;
+  if (!last) throw new Error("The 16 Nov sweep lacks a sync run");
+  const { conclusion: _, ...flight } = last;
+  const started = { status: "in_progress", createdAt: "2026-11-17T00:58:00Z", attempt: 1 };
+  entry.runs.sync = [{ ...flight, ...started, id: last.id + 1 }, ...entry.runs.sync];
+}
+
+/** The fork's Integration PR is open and its checks run. */
+function integrating(entry: Fork): undefined {
+  clear(entry);
+  const { github, repo } = entry;
+  const at = "2026-11-17T00:30:00Z";
+  const check = { id: 1, name: "Deploy and Test", workflow: "Validation", status: "IN_PROGRESS" };
+  github.prs = [
+    {
+      ...{ repo, number: 112, title: "Upstream Integration to Main 2677230c" },
+      ...{ url: `https://github.com/${repo}/pull/112`, createdAt: at, updatedAt: at },
+      ...{ head: "release/upstream-20261117-003000", base: "main", headSha: "abc" },
+      ...{ draft: false, labels: [], checks: [check] },
+    },
+  ];
+  github.openPrs = 1;
+}
+
+/** A sync merged four minutes ago, and its monitor is due on the hour. */
+function waiting(entry: Fork): undefined {
+  merged(entry);
+  const mergedAt = "2026-11-17T01:02:00Z";
+  entry.github.pastPrs = (entry.github.pastPrs ?? []).map((pr) => ({
+    ...pr,
+    mergedAt,
+    updatedAt: mergedAt,
+  }));
+  entry.runs.cascadeReadAt = NOW;
+}
+
 const states: Readonly<
   Record<string, { fork: string; edit?(entry: Fork): WatchInput | undefined }>
 > = {
@@ -442,6 +480,37 @@ const states: Readonly<
     edit: (entry) => {
       clear(entry);
       withRuns(entry, [...recordedRuns(entry), attempt(entry, 5, 9003, { ...flying, ...PR_RUN })]);
+    },
+  },
+  integrating: { fork: "file", edit: integrating },
+  waiting: { fork: "file", edit: waiting },
+  retry: { fork: "search", edit: syncing },
+  lane: {
+    fork: "storage",
+    edit: ({ input }) => void delete input.facts.lifecycle.data?.reset,
+  },
+  partial: {
+    fork: "file",
+    edit: (entry) => {
+      clear(entry);
+      syncing(entry);
+      delete entry.input.facts.upstream.data?.[entry.fork];
+      delete entry.input.facts.template.data;
+    },
+  },
+  long: {
+    fork: "indexer-queue",
+    edit: (entry) => {
+      integrating(entry);
+      const [pr] = entry.github.prs;
+      const [build] = pr?.checks ?? [];
+      const names = ["Upstream Integration Acceptance Tests", "Deploy and Test the shared lane"];
+      if (!pr || !build) throw new Error("No Integration PR");
+      pr.checks = names.map((name, id) => ({ ...build, id, name }));
+      pr.title =
+        "Upstream Integration to Main with a title far longer than its column has any room to draw";
+      const title = "Merge pull request #114 from Azure/release";
+      headRun(entry, { status: "queued", name: "Validation of the merged upstream branch", title });
     },
   },
   alert: { fork: "legal", edit: ({ input }) => critical(input, ["legal", "partition"]) },
