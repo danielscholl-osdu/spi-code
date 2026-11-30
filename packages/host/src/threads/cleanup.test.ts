@@ -582,7 +582,12 @@ it("stops between every filesystem operation without starting another or droppin
       join(cutRoot, "thread-runtime", "copilot", "session-state", sessionA, "a", "x"),
       "x",
     );
+    await actual.writeFile(
+      join(cutRoot, "thread-runtime", "copilot", "session-state", sessionA, "a", "two"),
+      "two",
+    );
     await actual.writeFile(join(cutRoot, "thread-temp", threadA, "b", "y"), "y");
+    await actual.writeFile(join(cutRoot, "thread-temp", threadA, "b", "two"), "two");
     cutDb.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(threadA, sessionA);
     cutDb.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(threadB);
     return cutDb;
