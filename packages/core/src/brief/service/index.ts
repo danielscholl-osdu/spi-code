@@ -14,8 +14,9 @@ import type { todayFleet } from "../fleet.js";
 import type { FocusItem } from "../index.js";
 import { todayInFlight, type TodayLine } from "../lines.js";
 import { doorsOf, forkReads, stationsOf } from "../service-home.js";
+import { emptySyncRuns } from "../since.js";
 import type { TodayMoving } from "../today-summary.js";
-import { afterSections, type Causes, emptySyncs } from "./after.js";
+import { afterSections, type Causes } from "./after.js";
 import { automation } from "./automation.js";
 import type { ServiceView } from "./contract.js";
 import { type ForkEvidence, forkEvidence } from "./evidence.js";
@@ -69,7 +70,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
   const { model, facts, reads, homes, lines } = source;
   const flown = todayInFlight(model, source.items, source.now, source.context, source)
     .map(({ line, member }) => ({ ...line, members: [member], forks: [member.fork], status: [{ n: 1, word: "running" }] }));
-  const empty = emptySyncs(source);
+  const empty = emptySyncRuns(model, facts, source.now, reads);
   return new Map(model.lines.flatMap((line): [string, ServiceView][] => {
     const { id: fork, repo } = line.fork;
     const sweep = homes.get(fork);
@@ -83,9 +84,9 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       stations: stationsOf(source, line, upFork, sweep.overview, evidence.pulls, sources.runs, sources.upstream),
       doors: doorsOf(line, sweep.overview, evidence.pulls),
     };
-    const members = forkMembers(lines, fork, evidence);
+    const members = forkMembers(lines, fork, evidence, requests.finished);
     const active = new Set(members.map(({ id }) => id));
-    const flights = forkMembers(flown, fork, evidence).filter(({ id }) => !active.has(id));
+    const flights = forkMembers(flown, fork, evidence, requests.finished).filter(({ id }) => !active.has(id));
     const input: ViewInput = {
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,
       fork, line, upFork, home, queue: model.queue.items,

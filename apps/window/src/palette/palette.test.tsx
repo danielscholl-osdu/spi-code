@@ -688,8 +688,46 @@ it("finds the requests PRs and issues draws open, and each tab with its own figu
     "on:search:issues:65",
     "on:search:issues:73",
   ]);
-  expect(children?.find(({ value }) => value === "on:search:pulls")?.count).toBe(2);
+  const figures = children?.find(({ value }) => value === "on:search:pulls")?.figures;
+  expect(figures?.chips.map(({ figure }) => figure)).toEqual(["2"]);
+  expect(
+    children
+      ?.filter(({ value }) => /^on:search:[a-z]+$/.test(value))
+      .map(({ label, count, figures }) => [label, count, !!figures]),
+  ).toEqual([
+    ["Upstream", 0, false],
+    ["PRs and issues", undefined, true],
+    ["Runs", null, false],
+    ["Security", 9, false],
+    ["Threads", null, false],
+  ]);
   expect(children?.some(({ value }) => value === "on:search:issues")).toBe(false);
+});
+
+it("prints one exact Blocked beside an unknown To do as the tab does", async () => {
+  const nov16 = service1116();
+  const work = nov16.services?.find(({ service }) => service === "search")?.view?.work;
+  if (!work) throw new Error("No work");
+  work.chip.blocked = { n: 1, atLeast: false };
+  work.chip.todo = { n: 0, atLeast: true };
+  await act(async () => watchStore.setState({ snapshot: { cursor: nov16.cursor, body: nov16 } }));
+  await act(async () => navigate({ kind: "service", id: "search" }));
+  await shortcut({ ctrlKey: true });
+  await type("search");
+  const entry = [
+    ...(palette()?.querySelectorAll('[data-group="on:search"] .palette-row') ?? []),
+  ].filter((row) => row.querySelector(".palette-label")?.textContent === "PRs and issues");
+  const printed = (element: Element | null | undefined) =>
+    [
+      ...(element?.querySelectorAll(".service-tab-count") ?? []),
+      ...(element?.querySelectorAll(".service-tab-gap") ?? []),
+    ].map((mark) => [mark.textContent, mark.getAttribute("title")]);
+  const found = printed(entry[0]);
+  expect(found).toEqual([
+    ["1", "1 blocked"],
+    ["", "Not read"],
+  ]);
+  expect(printed(container.querySelector('[role="tab"][data-tab="pulls"]'))).toEqual(found);
 });
 
 it("opens the highlighted PR on GitHub with Command+Enter", async () => {

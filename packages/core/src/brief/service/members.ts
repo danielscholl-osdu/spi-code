@@ -17,8 +17,11 @@ export interface ForkMember {
 
 const isPort = ({ ids }: TodayMember) => ids.some((id) => id.startsWith("port:"));
 
-/** A fork's part of Today: its own members, its dispatch, and what one fleet count names it in. */
-export function forkMembers(lines: readonly TodayLine[], fork: string, { heldFrom, finished }: Pick<ForkEvidence, "heldFrom" | "finished">): ForkMember[] {
+/** A fork's part of Today: its own members, its dispatch, and what one fleet count names it in; less what the page reads finished. */
+export function forkMembers(
+  lines: readonly TodayLine[], fork: string, { heldFrom }: Pick<ForkEvidence, "heldFrom">,
+  finished: (url: string | undefined) => boolean = () => false,
+): ForkMember[] {
   const found = new Map<string, ForkMember>();
   const add = (line: TodayLine, id: string, n: number, member?: TodayMember) => {
     if (found.has(id) || finished(member?.primary?.url)) return;

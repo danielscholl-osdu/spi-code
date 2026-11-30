@@ -191,10 +191,7 @@ export function runsObservedAt(facts: Facts, reads: AreaReads = {}): string | un
   return observations?.length ? observations.sort((a, b) => Date.parse(a) - Date.parse(b))[0] : facts.runs.at;
 }
 
-/** from is a seen baseline when supplied; one unparseable or not before the runs observation is ignored for the preceding 24 hours. */
-export function sinceOf(
-  model: Model, facts: Facts, now: Date, intervalMs: number, from?: string, reads: AreaReads = {},
-): Since | undefined {
+function windowOf(model: Model, facts: Facts, now: Date, intervalMs: number, from: string | undefined, reads: AreaReads) {
   const observed = runsObservedAt(facts, reads);
   if (!observed || !facts.runs.data) return undefined;
   const sweptAt = model.sweptAt ?? observed;
@@ -215,6 +212,16 @@ export function sinceOf(
       }
     }
   }
+  return { runs: facts.runs.data, observed, stale, basis, start, to };
+}
+
+/** from is a seen baseline when supplied; one unparseable or not before the runs observation is ignored for the preceding 24 hours. */
+export function sinceOf(
+  model: Model, facts: Facts, now: Date, intervalMs: number, from?: string, reads: AreaReads = {},
+): Since | undefined {
+  const window = windowOf(model, facts, now, intervalMs, from, reads);
+  if (!window) return undefined;
+  const { observed, stale, basis, start, to } = window;
   const rows: SinceRow[] = WORKFLOWS.map(({ workflow, label }) => {
     const runs = model.lines.map((line) => completed(facts.runs.data?.[line.fork.repo]?.[workflow] ?? [], start, to));
     const ok = runs.filter((run) => run?.conclusion === "success").length;
@@ -227,4 +234,16 @@ export function sinceOf(
     };
   });
   return { basis, from: new Date(start).toISOString(), ...(stale ? { asOf: observed } : {}), rows };
+}
+
+/** Each run and attempt ("id#attempt") of the last day's Sync Upstreams that its own slot proves brought nothing. */
+export function emptySyncRuns(model: Model, facts: Facts, now: Date, reads: AreaReads = {}): ReadonlySet<string> {
+  const window = windowOf(model, facts, now, Number.MAX_SAFE_INTEGER, new Date(now.getTime() - DAY_MS).toISOString(), reads);
+  return new Set(model.lines.flatMap((line) => {
+    const history = window?.runs[line.fork.repo];
+    const run = window && completed(history?.sync ?? [], window.start, window.to);
+    if (!run) return [];
+    const { state } = slotOf(line, "sync", "Sync Upstream", run, history, model, window.start, facts, reads, now);
+    return state === "empty" ? [`${run.id}#${run.attempt}`] : [];
+  }));
 }

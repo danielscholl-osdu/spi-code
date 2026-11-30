@@ -3,16 +3,14 @@
 
 import { useEffect, useRef } from "react";
 import { Icon } from "../../components/icons/Icon.js";
-import { type ServiceTab, TABS, type TabProps } from "./tabs.js";
+import { type ServiceTab, TABS, type TabFigures, type TabProps } from "./tabs.js";
 
 type ChipProps = Omit<TabProps, "row" | "focus" | "tab">;
 
-function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
-  const count = tab.chips ? 0 : tab.count?.(props);
-  const unread = count === null || tab.held?.(props);
+export function Figures({ chips, partial }: TabFigures) {
   return (
     <>
-      {tab.chips?.(props).map(({ tone, figure, word, bare, at }) => (
+      {chips.map(({ tone, figure, word, bare, at }) => (
         <span
           key={`${tone} ${word} ${at}`}
           className="service-tab-count"
@@ -24,11 +22,25 @@ function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
           {!bare && <span className="service-tab-word"> {word}</span>}
         </span>
       ))}
-      {tab.partial?.(props) && (
+      {partial && (
         <span className="service-tab-gap" role="img" aria-label="Not read" title="Not read">
           <Icon name="alert" size={12} stroke={2} />
         </span>
       )}
+    </>
+  );
+}
+
+function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
+  const figures = tab.figures?.(props) ?? {
+    chips: tab.chips?.(props) ?? [],
+    partial: !!tab.partial?.(props),
+  };
+  const count = tab.figures || tab.chips ? 0 : tab.count?.(props);
+  const unread = count === null || tab.held?.(props);
+  return (
+    <>
+      <Figures {...figures} />
       {unread ? (
         <span className="service-tab-count" data-unread="" title="Not read">
           {typeof count === "number" ? `${count} ⌀` : "⌀"}

@@ -53,7 +53,7 @@ const iconOf = (path: string | undefined, name: string): ServiceRow["icon"] => {
   return ICONS.find(([words]) => words.test(own))?.[1] ?? "refresh";
 };
 const incomplete = (read: ServiceRunsFact["read"] | undefined) => !read || !!read.failure || read.completeness.kind === "cut";
-const attemptUrl = (url: string, attempt: number) => `${url.replace(/\/attempts\/\d+$/, "")}/attempts/${attempt}`;
+export const attemptUrl = (url: string, attempt: number) => `${url.replace(/\/attempts\/\d+$/, "")}/attempts/${attempt}`;
 const startOf = (run: ServiceRun) => run.startedAt ?? (run.attempt === 1 ? run.createdAt : undefined);
 const stateOf = ({ status }: ServiceRun) => (status === "in_progress" ? "running" : status);
 const endedAs = ({ conclusion, status }: ServiceRun) => (conclusion || status).replaceAll("_", " ");

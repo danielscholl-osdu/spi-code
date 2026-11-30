@@ -102,7 +102,11 @@ function Leads({ row, id }: { row: ChildRow; id: string }) {
 
 const printed = (text: string) => plainTitle(timedText(text, { hint: false }));
 
+const finished = ({ status }: ChildRow) =>
+  status.some(({ word }) => word === "merged" || word === "closed");
+
 function pullOf(row: ChildRow, { id, snapshot }: RowContext) {
+  if (finished(row)) return undefined;
   return serviceWorkOf(snapshot, id)?.pulls.rows.find(
     (pr) => pr.state === "open" && pr.url === row.link?.url,
   );
@@ -297,7 +301,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
           "data-held": row.held ? "" : undefined,
         }}
         icon={row.icon}
-        tone={row.tone}
+        tone={row.held && context.tab !== "runs" ? undefined : row.tone}
         strong
         where={row.part}
         what={

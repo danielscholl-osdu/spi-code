@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Facts, IssueFact } from "../facts.js";
+import type { Facts, IssueFact, PastPrFact, PrFact } from "../facts.js";
 import { classifyPr } from "../model/attribution.js";
 import type { Model } from "../model/index.js";
 import { needsHuman } from "../model/work.js";
@@ -28,6 +28,25 @@ export function pullsComplete(repo: string, facts: Pick<Facts, "github">, reads?
       (source === repo || object === repo) && failure !== undefined);
 }
 
+/** The sync PR one open tracker was opened for: the only one open or merged that it was opened during. */
+export function syncPair(
+  prs: readonly PrFact[], issues: readonly IssueFact[], past: readonly PastPrFact[],
+): { issue: IssueFact; pr: PrFact | PastPrFact } | undefined {
+  const syncs = prs.filter((pr) => classifyPr(pr) === "sync" && pr.base === "fork_upstream");
+  const trackers = issues.filter(isSyncTracker);
+  const [issue] = trackers;
+  if (syncs.length > 1 || trackers.length !== 1 || !issue) return undefined;
+  const opened = Date.parse(issue.createdAt);
+  if (!Number.isFinite(opened)) return undefined;
+  const merged = past.filter((pr) =>
+    pr.base === "fork_upstream" && classifyPr(pr) === "sync" &&
+    Date.parse(pr.createdAt) <= opened && opened <= Date.parse(pr.mergedAt ?? ""),
+  );
+  const candidates = [...syncs.filter((pr) => Date.parse(pr.createdAt) <= opened), ...merged];
+  const [pr] = candidates;
+  return candidates.length === 1 && pr ? { issue, pr } : undefined;
+}
+
 /**
  * Each sync engine tracking issue by URL, mapped to the sync PR it was opened for: a fully read
  * repository with one open Ready for Review issue opened during a unique sync PR's lifetime.
@@ -36,24 +55,9 @@ export function syncCompanions(model: Model): Map<string, string> {
   const companions = new Map<string, string>();
   for (const row of [model.work.template, model.work.stack, ...model.work.forks]) {
     if (!row.read || row.unreadPrs > 0 || row.unreadIssues > 0) continue;
-    const syncs = Object.values(row.prs)
-      .flat()
-      .filter((pr) => classifyPr(pr) === "sync" && pr.base === "fork_upstream");
-    const issues = Object.values(row.issues)
-      .flat()
-      .filter(isSyncTracker);
-    const [issue] = issues;
-    if (syncs.length > 1 || issues.length !== 1 || !issue) continue;
-    const opened = Date.parse(issue.createdAt);
-    if (!Number.isFinite(opened)) continue;
     const past = model.lines.find(({ fork }) => fork.repo === row.repo)?.past ?? [];
-    const merged = past.filter((pr) =>
-      pr.base === "fork_upstream" && classifyPr(pr) === "sync" &&
-      Date.parse(pr.createdAt) <= opened && opened <= Date.parse(pr.mergedAt ?? ""),
-    );
-    const candidates = [...syncs.filter((pr) => Date.parse(pr.createdAt) <= opened), ...merged];
-    const [pr] = candidates;
-    if (candidates.length === 1 && pr) companions.set(issue.url, pr.url);
+    const pair = syncPair(Object.values(row.prs).flat(), Object.values(row.issues).flat(), past);
+    if (pair) companions.set(pair.issue.url, pair.pr.url);
   }
   return companions;
 }
