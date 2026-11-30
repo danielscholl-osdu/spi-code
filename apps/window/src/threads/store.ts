@@ -266,11 +266,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       }));
       showThreads();
     };
-    const list = (onListed?: (threads: readonly ThreadSummary[]) => void) =>
+    const list = (onListed?: (threads: readonly ThreadSummary[]) => void, onUnread?: () => void) =>
       request("threads.list", {}, (reply) => {
         if (reply.type !== "threads.result") {
           setListed(null);
-          for (const leave of leaving) leave([]);
+          onUnread?.();
           return;
         }
         onListed?.(reply.payload.threads.filter(({ id }) => !get().deleted[id]));
@@ -596,7 +596,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             if (leaving.delete(leave)) onRemoved?.(threads);
           };
           leaving.add(leave);
-          list(leave);
+          list(leave, () => leave([]));
         });
       },
       dismissUndo: () => set({ undo: null }),

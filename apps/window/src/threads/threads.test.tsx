@@ -197,7 +197,9 @@ function fakeHost() {
       send(reply, request.id, payload);
     },
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
-    relist: () => send("threads.result", "push", { threads: summaries() }),
+    relist: (id = "push") => send("threads.result", id, { threads: summaries() }),
+    fail: (id: string) =>
+      send("error", id, { code: "host_failed", message: "Host request failed" }),
     events: (threadId: string, events: ThreadWireEvent[]) =>
       send("thread.events", subscriptions.get(threadId) ?? "", { threadId, events }, "event"),
   };
@@ -771,6 +773,22 @@ describe("deleting a done thread", () => {
       expect(window.location.hash).toBe("#today");
     },
   );
+
+  it("is not sent to Today by a list read that is not the delete's own", async () => {
+    host.silent.add("threads.list");
+    await act(async () => {
+      threadStore.getState().unsettle("other");
+    });
+    const earlier = host.sent("threads.list").at(-1);
+    await ask("gone");
+    await answer("Delete");
+    const own = host.sent("threads.list").at(-1);
+    expect(own?.id).not.toBe(earlier?.id);
+    await act(async () => host.fail(earlier?.id ?? ""));
+    expect(window.location.hash).toBe("#thread/gone");
+    await act(async () => host.relist(own?.id));
+    expect(window.location.hash).toBe("#thread/open");
+  });
 
   it("leaves an Undo on offer when a delete is refused", async () => {
     await click(buttonNamed("Mark done"));
