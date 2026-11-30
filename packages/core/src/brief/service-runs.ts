@@ -13,7 +13,7 @@ const MAIN = "main";
 
 const startOf = (run: Pick<ServiceRun, "startedAt" | "createdAt">) => Date.parse(run.startedAt ?? run.createdAt);
 
-function attemptsInOrder(group: ServiceRun[]) {
+export function attemptsInOrder(group: ServiceRun[]) {
   const first = new Map<number, number>();
   for (const run of group) first.set(run.id, Math.min(first.get(run.id) ?? Infinity, startOf(run)));
   const key = (run: ServiceRun) => first.get(run.id) ?? startOf(run);

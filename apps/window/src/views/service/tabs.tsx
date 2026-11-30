@@ -29,18 +29,19 @@ export type TabProps = {
   reading?: boolean | undefined;
 };
 
-/** "2 to do": what on the tab waits on someone. */
-export type TabChip = { tone: "bad" | "warn"; figure: string; word: string };
+/** "2 to do": what on the tab waits on someone; with no tone, what is only not fine. */
+export type TabChip = { tone?: "bad" | "warn"; figure: string; word: string };
 
 export type ServiceTab = {
   id: string;
   label: string;
-  /** What is not fine on the tab; null when it was not read. */
-  count?: (props: Omit<TabProps, "row" | "focus">) => number | null;
+  /** What is not fine on the tab, "1+" when at least that; null when it was not read. */
+  count?: (props: Omit<TabProps, "row" | "focus">) => number | string | null;
   /** The count is what an earlier read held, as this sweep's read failed. */
   held?: (props: Omit<TabProps, "row" | "focus">) => boolean;
   /** The count's tone, when what it counts waits on someone. */
-  tone?: (props: Omit<TabProps, "row" | "focus">) => TabChip["tone"] | undefined;
+  tone?: (props: Omit<TabProps, "row" | "focus">) => TabChip["tone"];
+  /** Drawn in place of the count. */
   chips?: (props: Omit<TabProps, "row" | "focus">) => TabChip[];
   /** A source that could hide one of the chips' rows was not read. */
   partial?: (props: Omit<TabProps, "row" | "focus">) => boolean;

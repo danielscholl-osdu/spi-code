@@ -8,12 +8,17 @@ import { type ServiceTab, TABS, type TabProps } from "./tabs.js";
 type ChipProps = Omit<TabProps, "row" | "focus">;
 
 function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
-  const count = tab.count?.(props);
+  const count = tab.chips ? 0 : tab.count?.(props);
   const unread = count === null || tab.held?.(props);
   return (
     <>
       {tab.chips?.(props).map(({ tone, figure, word }) => (
-        <span key={word} className="service-tab-count" data-tone={tone} title={`${figure} ${word}`}>
+        <span
+          key={`${tone} ${word}`}
+          className="service-tab-count"
+          data-tone={tone}
+          title={`${figure} ${word}`}
+        >
           {figure}
           <span className="service-tab-word"> {word}</span>
         </span>

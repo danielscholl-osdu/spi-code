@@ -5,6 +5,16 @@ import { z } from "zod";
 import { workflowRunFailed } from "./model/workflow-failure.js";
 import { readRecordSchema } from "./sweep/record.js";
 
+export const RECENT_LIMIT = 60;
+export const WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const HOUSEKEEPING: ReadonlySet<string> = new Set([
+  "Cascade Monitor", "Integration Branch Cleanup", "Scorecard", "GHCR Retention",
+  "Settings Apply", "Adopt Fork", "Copilot Setup Steps",
+]);
+
+export const automation = ({ name, path }: { name: string; path: string }) =>
+  path.startsWith("dynamic/") || HOUSEKEEPING.has(name);
+
 export const serviceRun = z.object({
   id: z.int().positive(),
   workflowId: z.int().positive(),

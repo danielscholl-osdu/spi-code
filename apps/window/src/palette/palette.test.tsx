@@ -685,8 +685,10 @@ it("offers the built tabs with their tab counts and keeps the companion out of F
       .slice(-countedTabs.length)
       .map((row) => row.textContent),
   ).toEqual(
-    countedTabs.map(
-      (tab) => container.querySelector(`[role="tab"][data-tab="${tab}"]`)?.textContent,
+    countedTabs.map((tab) =>
+      tab === "runs"
+        ? "Runs⌀"
+        : container.querySelector(`[role="tab"][data-tab="${tab}"]`)?.textContent,
     ),
   );
 });

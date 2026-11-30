@@ -1,87 +1,118 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { ServiceRow, ServiceView, ViewSnapshot } from "@spi-code/contracts";
 import { redMainCell } from "./smoke-red-main.js";
 
 export const RUNS_ROUTE = "service/search/runs";
-export const RUNS_FAILURE = ".service-page[aria-label=search] .service-run-failure";
+export const RUNS_FAILURE = ".service-page[aria-label=search] .service-runs [data-section=blocked]";
+
+type Bars = NonNullable<ServiceRow["bars"]>;
+type State = Bars[number]["state"];
+const RESULTS = { passed: "success", failed: "failure", running: "running", other: "skipped" };
+const RUNS = "https://github.com/Azure/osdu-spi-search/actions/runs";
+
+function failed(
+  row: Pick<ServiceRow, "id" | "icon" | "part" | "what">,
+  notes: string,
+  run: number,
+) {
+  return {
+    ...row,
+    notes: [{ text: notes }],
+    status: [{ count: { n: 1, atLeast: false }, word: "failed" }],
+    link: { label: "Run", url: `${RUNS}/${run}/attempts/1`, kind: "run" as const },
+  };
+}
+
+function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
+  const before = (hours: number) => new Date(Date.parse(sweptAt) - hours * 3_600_000).toISOString();
+  function workflow(
+    id: number,
+    icon: ServiceRow["icon"],
+    part: string,
+    states: readonly State[],
+    rest: Partial<ServiceRow>,
+  ): ServiceRow {
+    const bars: Bars = states.map((state, at) => ({
+      id: `${id * 100 + at}#1`,
+      state,
+      result: RESULTS[state],
+      at: before((states.length - at) * 8),
+      attempt: 1,
+      on: "main",
+      url: `${RUNS}/${id * 100 + at}`,
+    }));
+    return { id: `workflow:${id}`, icon, part, what: "", status: [], bars, ...rest };
+  }
+  const main = failed(
+    { id: "main:search", icon: "branch", part: "Validation", what: "Environment timeout" },
+    "Deploy and Test · Prove",
+    205,
+  );
+  const sync = failed(
+    { id: "run:103#1", icon: "upstream", part: "Sync Upstream", what: "Update upstream branch" },
+    "Sync upstream",
+    103,
+  );
+  return {
+    chip: { blocked: 1, other: 1, atLeast: true },
+    sections: [
+      {
+        id: "blocked",
+        label: "Failed",
+        rows: [{ ...main, tone: "bad", tabs: ["overview"], item: main.id, at: before(8) }],
+        held: [
+          {
+            text: "Runs not read",
+            at: before(16),
+            rows: [{ ...sync, held: true, at: before(16) }],
+          },
+        ],
+      },
+      {
+        id: "workflows",
+        label: "Workflows",
+        window: "13d",
+        rows: [
+          workflow(
+            2,
+            "branch",
+            "Validation",
+            ["passed", "passed", "other", "passed", "failed", "running"],
+            {
+              tone: "bad",
+              result: "failing",
+              running: { text: "running", at: before(1), as: "age" },
+            },
+          ),
+          workflow(3, "merge", "Cascade Integration", ["passed", "passed"], { result: "passed" }),
+          workflow(4, "shield", "CodeQL Analysis", ["running"], {
+            tone: "work",
+            notes: [{ text: "running on PR #112" }],
+            gaps: [{ id: "4", text: "CodeQL Analysis" }],
+          }),
+        ],
+      },
+    ],
+  };
+}
 
 export function withSmokeServiceRuns(snapshot: ViewSnapshot): ViewSnapshot {
-  const end = Date.parse(snapshot.sweptAt);
-  function entry(
-    workflowId: number,
-    name: string,
-    index: number,
-    result: string,
-    branch: string | undefined,
-  ) {
-    const id = 42100000000 + workflowId * 100 + index;
-    const startedAt = new Date(end - index * 8 * 60 * 60 * 1000).toISOString();
-    const pending = result === "in_progress" || result === "queued";
-    return {
-      id,
-      workflowId,
-      name,
-      ...(branch ? { branch } : {}),
-      attempt: 1,
-      status: pending ? result : "completed",
-      ...(pending ? {} : { conclusion: result }),
-      createdAt: startedAt,
-      startedAt,
-      url: `https://github.com/Azure/osdu-spi-search/actions/runs/${id}`,
-      result,
-      tone:
-        result === "failure"
-          ? "error"
-          : result === "success"
-            ? "success"
-            : pending
-              ? "work"
-              : "neutral",
-    } as const;
-  }
-  const scenarios = [
-    ["Sync Upstream", ["success", "success", "success", "failure", "in_progress"]],
-    ["Validation", ["success", "success", "cancelled", "skipped", "success", "failure"]],
-    ["Cascade Integration", ["success", "success", "success", "success"]],
-    ["Publish dependency reports for the release branch", ["queued", "in_progress"]],
-    ["Sync Template", ["success", "success", "success", "success", "success", "success"]],
-    ["Copilot Code Review", ["success"]],
-    ["Dependabot Updates", ["success", "success"]],
-  ] as const;
-  const workflows = scenarios.map(([name, results], index) => {
-    const id = index + 1;
-    const branch = index === 3 ? undefined : "main";
-    const runs = results.map((result, at) => entry(id, name, results.length - at, result, branch));
-    const shown =
-      runs.filter(({ result }) => result === "success" || result === "failure").at(-1) ??
-      runs.at(-1);
-    if (!shown) throw new Error(`Runs capture requires a run of ${name}`);
-    return {
-      id,
-      name,
-      runs,
-      label: {
-        result: shown.result,
-        tone: shown.tone,
-        at: shown.startedAt,
-        ...(branch ? { branch } : {}),
-      },
-      ...(index >= 5 ? { automation: true as const } : {}),
-    };
-  });
-  const failed = workflows[0]?.runs.find(({ result }) => result === "failure");
-  const main = workflows[1]?.runs.find(({ result }) => result === "failure");
-  if (!failed || !main)
-    throw new Error("Runs capture requires failed Sync Upstream and Validation runs");
   return {
     ...snapshot,
     services: snapshot.services?.map((service) =>
       service.service === "search"
         ? {
             ...service,
-            ...(service.view ? { view: redMainCell(service.view, "main:search") } : {}),
+            ...(service.view
+              ? {
+                  view: {
+                    ...redMainCell(service.view, "main:search"),
+                    runs: runsPage(snapshot.sweptAt),
+                  },
+                }
+              : {}),
             ...(service.home
               ? {
                   home: {
@@ -94,26 +125,6 @@ export function withSmokeServiceRuns(snapshot: ViewSnapshot): ViewSnapshot {
                   },
                 }
               : {}),
-            runHistory: {
-              kind: "read",
-              count: 2,
-              cut: true,
-              workflows,
-              failing: [
-                { run: failed, job: "Sync upstream", step: "Update upstream branch" },
-                {
-                  run: main,
-                  job: "Deploy and Test",
-                  step: "Prove",
-                  main: {
-                    id: main.id,
-                    attempt: main.attempt,
-                    url: main.url,
-                    failedAt: main.startedAt,
-                  },
-                },
-              ],
-            },
           }
         : service,
     ),

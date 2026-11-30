@@ -17,16 +17,23 @@ import { Group } from "../upstream/Rows.js";
 import "../upstream/upstream.css";
 import { PullBody } from "./PullBody.js";
 import { Parts } from "./parts.js";
+import { Bars, Result } from "./Strip.js";
 import { serviceWorkOf } from "./work-list.js";
 
-const TAB_LABELS = { upstream: "Upstream", pulls: "Pull requests", runs: "Runs" } as const;
+const TAB_LABELS = {
+  overview: "Overview",
+  upstream: "Upstream",
+  pulls: "Pull requests",
+  runs: "Runs",
+} as const;
 
 const runLabel = (label: string) => (/^Attempt \d+$/.test(label) ? label : "Run");
 
-/** What an Overview row is drawn with, whichever section holds it. */
+/** What a row is drawn with, whichever section holds it. */
 export type RowContext = {
   id: string;
   snapshot: ViewSnapshot;
+  tab: "overview" | "runs";
   open: string | undefined;
   focus: number | undefined;
   toggle(row: string | undefined): void;
@@ -83,7 +90,7 @@ function Opened({
   ];
   const content: OpenedContent = {
     title: row.what,
-    place: { label: id, destination: { kind: "service", id, tab: "overview", row: row.id } },
+    place: { label: id, destination: { kind: "service", id, tab: context.tab, row: row.id } },
     subject: row.item ? { kind: "item", id: row.item } : null,
     ...(row.item ? { scope: id } : {}),
     ...(row.link ? { primary: row.link } : {}),
@@ -118,7 +125,9 @@ function Opened({
           <PlaceLink
             key={tab}
             label={TAB_LABELS[tab]}
-            onOpen={() => navigate({ kind: "service", id, tab })}
+            onOpen={() =>
+              navigate({ kind: "service", id, tab, ...(tab === "overview" ? { row: row.id } : {}) })
+            }
           />
         ))}
         onClose={onClose}
@@ -155,7 +164,9 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
         strong
         where={row.part}
         what={
-          opening ? (
+          row.bars ? (
+            <Bars name={row.part} bars={row.bars} />
+          ) : opening ? (
             <button
               ref={head}
               type="button"
@@ -185,13 +196,16 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
           )
         }
         status={
-          <Status
-            pairs={row.status.map(({ count, word, tone }) => ({
-              n: count.atLeast && count.n === 0 ? "?" : countText(count),
-              word,
-              tone,
-            }))}
-          />
+          <>
+            <Status
+              pairs={row.status.map(({ count, word, tone }) => ({
+                n: count.atLeast && count.n === 0 ? "?" : countText(count),
+                word,
+                tone,
+              }))}
+            />
+            {row.bars && <Result row={row} />}
+          </>
         }
         open={
           link ? (
@@ -201,6 +215,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
                 title={`${linkPillText(link)}\n${link.url}`}
                 {...(link.kind === "run" ? { label: runLabel(link.label) } : {})}
               />
+              {row.retry && <LinkPill link={row.retry} label={row.retry.label} />}
               <RequestOwner url={link.url} compact />
             </>
           ) : (

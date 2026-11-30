@@ -20,6 +20,7 @@ import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
 import { forkMembers, statusSums } from "./members.js";
 import { serviceSections } from "./overview.js";
+import { runsPage } from "./runs.js";
 
 type Source = {
   model: Model;
@@ -100,6 +101,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       cells,
       chips: { blocked: { n: sums.blocked, atLeast: hidesBlocked }, todo: { n: sums.waiting, atLeast: hidesTodo } },
       gaps,
+      runs: runsPage(input, facts.serviceRuns?.[repo], !!facts.runs.error, sections),
       overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections },
     }]];
   }));

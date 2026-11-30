@@ -228,6 +228,149 @@ export function critical(input: WatchInput, forks: readonly string[]): undefined
   }
 }
 
+export type RunsFact = NonNullable<Facts["serviceRuns"]>[string];
+export type History = NonNullable<RunsFact["history"]>;
+type Attempt = History["runs"][number];
+
+export const NAMES = {
+  1: "Validation",
+  2: "Sync Upstream",
+  3: "Sync Template",
+  4: "Cascade Integration",
+  5: "CodeQL Analysis",
+  6: "Release Management",
+} as const;
+const PATHS = ["", "validate", "sync", "sync-template", "cascade", "codeql", "release"];
+const HOUSEKEEPING = ["Cascade Monitor", "GHCR Retention", "Scorecard", "Settings Apply"];
+const DAY_MS = 86_400_000;
+const before = (ms: number) => new Date(Date.parse(NOW) - ms).toISOString();
+
+/** One attempt of a workflow, passed on main unless edited. */
+export function attempt(
+  { repo }: Pick<Fork, "repo">,
+  workflowId: number,
+  id: number,
+  edit: Partial<Attempt> = {},
+): Attempt {
+  const run = {
+    id,
+    workflowId,
+    name: NAMES[workflowId as keyof typeof NAMES] ?? `Workflow ${workflowId}`,
+    path: `.github/workflows/${PATHS[workflowId] ?? `workflow-${workflowId}`}.yml`,
+    branch: "main",
+    event: "push",
+    attempt: 1,
+    status: "completed",
+    conclusion: "success",
+    createdAt: before(DAY_MS),
+    url: `https://github.com/${repo}/actions/runs/${id}`,
+    ...edit,
+  };
+  if (run.status !== "completed") delete (run as Partial<Attempt>).conclusion;
+  return run;
+}
+
+const decided = ({ status, conclusion }: Attempt) =>
+  status === "completed" && ["success", "failure"].includes(conclusion ?? "");
+
+/** The fork's run history: each workflow read whole this sweep, its result the last decided on main. */
+export function runsFact(
+  { repo }: Pick<Fork, "repo">,
+  runs: Attempt[],
+  edit: (fact: RunsFact, history: History) => void = () => undefined,
+): RunsFact {
+  const record = (path: string): ReadRecord => ({
+    source: "runs",
+    object: `repos/${repo}/actions/${path}`,
+    observedAt: NOW,
+    completeness: complete,
+  });
+  const wholeSince = before(14 * DAY_MS);
+  const workflows = Object.entries(NAMES).map(([key, name]) => {
+    const id = Number(key);
+    const result = runs
+      .filter((run) => run.workflowId === id && run.event === "push" && run.branch === "main")
+      .filter(decided)
+      .at(-1);
+    const path = `.github/workflows/${PATHS[id]}.yml`;
+    return {
+      ...{ id, name, path, state: "active", scope: "main" as const },
+      ...{ mainReadAt: NOW, lastReadAt: NOW, wholeSince },
+      ...(result ? { result } : {}),
+    };
+  });
+  const failures = workflows.flatMap(({ result }) =>
+    result?.conclusion === "failure"
+      ? [{ run: result, job: "sync-upstream", step: "Merge upstream" }]
+      : [],
+  );
+  const history: History = { cut: false, runs, failures, workflows };
+  const fact: RunsFact = {
+    history,
+    read: record("runs?per_page=60"),
+    jobs: [],
+    workflowReads: [record("workflows?per_page=100")],
+  };
+  edit(fact, history);
+  return fact;
+}
+
+/** The recorded runs as Actions lists them, CodeQL and releases beside them, and housekeeping. */
+export function recordedRuns(entry: Fork): Attempt[] {
+  const { runs, repo } = entry;
+  const lists = { 1: runs.main, 2: runs.sync, 3: runs.template, 4: runs.cascade };
+  const since = Date.parse(before(14 * DAY_MS));
+  const recorded = Object.entries(lists).flatMap(([id, list]) =>
+    list.flatMap(({ sha: _sha, title: _title, path: _path, ...run }) =>
+      Date.parse(run.createdAt) < since
+        ? []
+        : [attempt({ repo }, Number(id), run.id, { ...run, branch: "main", event: "push" })],
+    ),
+  );
+  const each = (workflowId: number, count: number, days: number) =>
+    Array.from({ length: count }, (_, at) => {
+      const updatedAt = before(((count - at) * days - 0.5) * DAY_MS);
+      return attempt({ repo }, workflowId, workflowId * 1000 + at, {
+        createdAt: updatedAt,
+        updatedAt,
+        ...(workflowId === 5 && at === 2 ? { conclusion: "skipped" } : {}),
+      });
+    });
+  const other = HOUSEKEEPING.map((name, at) =>
+    attempt({ repo }, 20 + at, 20_000 + at, { name, updatedAt: before(at * 3_600_000) }),
+  );
+  return [...recorded, ...each(5, 12, 1), ...each(6, 3, 4), ...other].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+}
+
+/** The fork's recorded run history laid into the sweep, after an edit to its runs or its fact. */
+export function withRuns(
+  entry: Fork,
+  runs = recordedRuns(entry),
+  edit?: Parameters<typeof runsFact>[2],
+): undefined {
+  entry.input.facts.serviceRuns = { [entry.repo]: runsFact(entry, runs, edit) };
+}
+
+const workflowOf = ({ workflows = [] }: History, id: number) => {
+  const found = workflows.find((state) => state.id === id);
+  if (!found) throw new Error(`No workflow ${id}`);
+  return found;
+};
+
+/** A workflow's own read failed, and its state is kept from the time given or never read. */
+export function unreadWorkflow(history: History, id: number, lastReadAt?: string): void {
+  const state = workflowOf(history, id);
+  state.unread = true;
+  if (lastReadAt) state.lastReadAt = lastReadAt;
+  else for (const key of ["lastReadAt", "wholeSince", "result"] as const) delete state[key];
+}
+
+const HELD_AT = "2026-11-17T00:52:00Z";
+const PR_RUN = { event: "pull_request", branch: "main", prNumber: 112 };
+const flying = { status: "in_progress", createdAt: "2026-11-17T01:03:00Z" };
+
 const states: Readonly<
   Record<string, { fork: string; edit?(entry: Fork): WatchInput | undefined }>
 > = {
@@ -237,6 +380,64 @@ const states: Readonly<
   running: { fork: "file", edit: running },
   held: { fork: "search", edit: keptLists },
   partly: { fork: "file", edit: radarUnread },
+  runsRed: {
+    fork: "search",
+    edit: (entry) => {
+      redMain(entry);
+      withRuns(entry);
+    },
+  },
+  runsBranch: {
+    fork: "file",
+    edit: (entry) => {
+      clear(entry);
+      const failure = attempt(entry, 5, 9001, {
+        branch: "release-0.28",
+        conclusion: "failure",
+        updatedAt: "2026-11-16T21:00:00Z",
+      });
+      withRuns(entry, [...recordedRuns(entry), attempt(entry, 5, 9002, flying)], (_, history) => {
+        workflowOf(history, 5).result = failure;
+        history.failures.push({ run: failure, job: "Analyze", step: "Perform CodeQL analysis" });
+      });
+    },
+  },
+  runsRetry: {
+    fork: "search",
+    edit: (entry) => {
+      redMain(entry);
+      const head = entry.runs.main[0];
+      const runs = recordedRuns(entry);
+      withRuns(entry, [
+        ...runs,
+        attempt(entry, 1, head?.id ?? 1, {
+          attempt: 2,
+          status: "in_progress",
+          createdAt: head?.createdAt ?? NOW,
+          startedAt: "2026-11-17T01:04:00Z",
+        }),
+        attempt(entry, 5, 9003, { ...flying, ...PR_RUN }),
+      ]);
+    },
+  },
+  runsHeld: {
+    fork: "search",
+    edit: (entry) => {
+      redMain(entry);
+      withRuns(entry, recordedRuns(entry), (_, history) => {
+        unreadWorkflow(history, 5);
+        for (const id of [1, 6]) unreadWorkflow(history, id, HELD_AT);
+      });
+      return unreadBy(entry, "runs");
+    },
+  },
+  runsClean: {
+    fork: "file",
+    edit: (entry) => {
+      clear(entry);
+      withRuns(entry, [...recordedRuns(entry), attempt(entry, 5, 9003, { ...flying, ...PR_RUN })]);
+    },
+  },
   alert: { fork: "legal", edit: ({ input }) => critical(input, ["legal", "partition"]) },
 };
 

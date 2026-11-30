@@ -13,7 +13,7 @@ export type OverviewSectionProps = {
   context: RowContext;
 };
 
-function HeldBand({ held }: { held: NonNullable<ServiceSection["held"]> }) {
+export function HeldBand({ held }: { held: NonNullable<ServiceSection["held"]> }) {
   return (
     <p className="service-held">
       <a

@@ -1219,11 +1219,12 @@ export async function assertRenderedContrast(
     await rendered(window, `document.querySelector(${JSON.stringify(RUNS_FAILURE)})`);
     await everyShade("service-runs", ".service-runs", {
       rest: [
-        { selector: "service-run-failure", text: "Sync Upstream" },
-        { selector: "service-run-failure", text: "› Sync upstream › Update upstream branch" },
-        { selector: "service-run-failure", text: "› Deploy and Test › Prove" },
-        { selector: "service-run-latest", text: "in progress · any branch" },
-        { selector: "service-run-latest", text: "success on main" },
+        { selector: "yours-head-button", text: "Environment timeout" },
+        { selector: "yours-what", text: "Deploy and Test · Prove" },
+        { selector: "service-held", text: "Runs not read" },
+        { selector: "service-result", text: "failing" },
+        { selector: "service-result-running", text: "running" },
+        { selector: "yours-what", text: "running on PR #112" },
       ],
     });
     await js(`location.hash = "#service/${FIND_UNPINNED}"`);

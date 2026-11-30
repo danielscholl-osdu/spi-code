@@ -7,20 +7,14 @@ import type { ReadRecord } from "../evidence/index.js";
 import { ForgeError, type Gh } from "../forge.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
 import {
-  attemptKey, branchRun, decisiveRun, latestResult, mainRun, runOrder, serviceRun, type ServiceRun,
-  type ServiceRunsFact, serviceWorkflow, unfinishedRun, workflowGroups, type WorkflowHistory,
+  attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, RECENT_LIMIT as LIMIT, runOrder, serviceRun,
+  type ServiceRun, type ServiceRunsFact, serviceWorkflow, unfinishedRun, WINDOW_MS, workflowGroups, type WorkflowHistory,
 } from "../service-runs.js";
 import { errorText, pool } from "../util.js";
 import { jobsKey, type LifecycleState, readRunJobs, settledJobReads } from "./lifecycle.js";
 
-const LIMIT = 60;
 const WORKFLOW_LIMIT = 30;
-const WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const REFRESH_MS = 6 * 60 * 60 * 1000;
-const HOUSEKEEPING: ReadonlySet<string> = new Set([
-  "Cascade Monitor", "Integration Branch Cleanup", "Scorecard", "GHCR Retention",
-  "Settings Apply", "Adopt Fork", "Copilot Setup Steps",
-]);
 const RUN_FIELDS = '{id, workflowId: .workflow_id, name, path, branch: .head_branch, attempt: .run_attempt, status, conclusion, createdAt: .created_at, startedAt: .run_started_at, updatedAt: .updated_at, url: .html_url, event, prNumber: (if (.pull_requests | length) == 1 then .pull_requests[0].number else null end), revision: .head_sha, title: .display_title}';
 const PAGE_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS}]}`;
 const LIST_JQ = '{total: .total_count, workflows: [.workflows[] | {id, name, path, state}]}';
@@ -51,8 +45,6 @@ const complete = Object.freeze({ kind: "complete" } as const);
 const oldest = (page: Page) => Math.min(...page.runs.map(({ createdAt }) => Date.parse(createdAt)));
 const overlaps = (page: Page, at: number) => page.total === page.runs.length || oldest(page) <= at;
 const notFound = (error: unknown) => error instanceof ForgeError && /\bHTTP 404\b/.test(error.message);
-const automation = ({ name, path }: z.infer<typeof serviceWorkflow>) =>
-  path.startsWith("dynamic/") || HOUSEKEEPING.has(name);
 
 function pageCompleteness(page: Page, limit: number, reason: string): ReadRecord["completeness"] {
   // A full page is the Runs tab's designed bound, not a short read; only a short page is incomplete.

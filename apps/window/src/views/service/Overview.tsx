@@ -99,7 +99,7 @@ export function Overview(props: TabProps) {
     ...fold,
     rows: home.overview.filter((row) => row.section === fold.id),
   })).filter(({ rows }) => rows.length > 0);
-  const context = { id, snapshot, open, focus, toggle };
+  const context = { id, snapshot, tab: "overview" as const, open, focus, toggle };
 
   return (
     <div className="service-overview">

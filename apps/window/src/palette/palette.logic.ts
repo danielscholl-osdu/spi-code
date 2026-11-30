@@ -56,7 +56,7 @@ export type PaletteItem = {
   /** Extra words the query may match besides the label. */
   keywords: readonly string[];
   external?: string;
-  count?: number | null;
+  count?: number | string | null;
   children?: PaletteGroup;
   target: PaletteTarget;
   /** What ⌘↩ pins besides opening it; Today, Settings and Today's rows pin nothing. */

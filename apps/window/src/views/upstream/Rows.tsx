@@ -24,15 +24,16 @@ type TodayHistory = NonNullable<ViewSnapshot["briefing"]["today"]>["history"] | 
 
 const WINDOWS = { "24h": "The last 24 hours", "14d": "The last 14 days" } as const;
 
-function Window({ length }: { length: keyof typeof WINDOWS }) {
+/** The span a section covers, beside its heading. */
+export function Window({ length, words }: { length: string; words: string }) {
   return (
     <span
       className="yours-window today-tipped"
       role="note"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: the window's words show on focus as on hover
       tabIndex={0}
-      aria-label={`${length}. ${WINDOWS[length]}`}
-      data-tip={WINDOWS[length]}
+      aria-label={`${length}. ${words}`}
+      data-tip={words}
     >
       <Icon name="clock" size={13} />
       {length}
@@ -257,7 +258,7 @@ export function Lens({
           label={label}
           head={at === 0}
           live={rows.some(({ tone }) => tone === "work")}
-          aside={window && <Window length={window} />}
+          aside={window && <Window length={window} words={WINDOWS[window]} />}
         >
           {rows.map((row) => (
             <StageRow

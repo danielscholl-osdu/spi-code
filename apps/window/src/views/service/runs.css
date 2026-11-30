@@ -1,30 +1,18 @@
 /* Copyright 2026, Daniel Scholl */
 /* SPDX-License-Identifier: MIT */
 
-.service-runs { display: flex; flex-direction: column; gap: 18px; }
-.service-runs-note { margin: 0 0 6px; color: var(--text-muted); }
-.service-runs-failing .service-section-dot { background: var(--error); }
-.service-runs-failing .service-section-box { border-color: var(--error); background: var(--error-surface); }
-.service-run-failure, .service-run-workflow { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 8px 12px; }
-.service-run-failure { color: var(--error-text); }
-.service-run-failure .kit-link:not(:hover) { background: var(--surface); }
-.service-run-attempt { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.service-run-name { flex: 0 1 150px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.service-run-strip { display: flex; flex: 1 1 112px; align-items: center; flex-wrap: wrap; gap: 4px; }
-.service-run-square { flex: none; width: 13px; height: 16px; border-radius: 3px; border: 1px solid var(--text-muted); background: var(--surface-raised); }
-.service-run-square[data-state="success"] { border-color: var(--success); background: var(--success-surface); }
-.service-run-square[data-state="error"] { height: 20px; border-color: var(--error); background: var(--error); }
-.service-run-square[data-state="work"] { border-color: var(--work); background: var(--work); }
-.service-run-square:is([data-result="skipped"], [data-result="cancelled"]) { border-style: dashed; background: transparent; }
-.service-run-square-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.service-run-square:hover, .service-run-square:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.service-run-latest { color: var(--text-muted); padding: 1px 5px; border-radius: 4px; }
-.service-run-latest, .service-run-failure time { font-variant-numeric: tabular-nums; }
-.service-run-latest[data-state="success"] { color: var(--success-text); background: var(--success-surface); }
-.service-run-latest[data-state="error"] { color: var(--error-text); background: var(--error-surface); }
-.service-run-latest[data-state="work"] { color: var(--work); background: var(--work-surface); }
-.service-run-automation { margin: 0; }
-.service-run-automation > summary { padding: 8px 12px; color: var(--text-muted); cursor: pointer; }
-.service-run-automation > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.service-run-automation > ul { list-style: none; margin: 0; padding: 0; }
-.service-run-automation > ul > li { border-top: 1px solid var(--border-soft); }
+.service-bars { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-items: flex-end; align-content: flex-start; gap: 3px; height: 23px; padding-bottom: 4px; overflow: hidden; }
+.service-bars a { flex: none; box-sizing: border-box; width: 9px; height: 11px; margin-top: 6px; border-radius: 2px; background: var(--placeholder-fill); }
+.service-bars a:is([data-state="failed"], [data-state="running"]) { height: 17px; margin-top: 0; background: var(--error); }
+.service-bars a[data-state="running"] { background: var(--work); }
+.service-bars a[data-state="other"] { border: 1.5px solid var(--placeholder-fill); background: none; }
+.service-bars a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.service-result { display: flex; grid-column: 2 / -1; flex-direction: column; }
+.service-result > :first-child { display: flex; align-items: center; gap: 6px; }
+.service-result-running { color: var(--text-muted); }
+[data-tab="runs"] .service-tab-word { display: none; }
+@container today (width < 640px) {
+  .service-page .service-runs .yours-row { grid-template-columns: 18px 160px minmax(0, 1fr) auto; }
+  .service-runs .yours-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .service-result { grid-column: 1 / -1; }
+}
