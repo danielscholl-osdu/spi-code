@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { sinceOf } from "../brief/since.js";
+import { runsObservedAt, sinceOf } from "../brief/since.js";
 import { todayHistory } from "../brief/today-summary.js";
+import type { Facts } from "../facts.js";
 import { count, forks, gapOf, type UpstreamInput } from "./classify.js";
 import type { UpstreamItem, UpstreamPair, UpstreamSection } from "./contract.js";
 
@@ -18,7 +19,14 @@ const RAN: Readonly<Record<string, string>> = Object.freeze({
 
 /** The last day's Sync Upstream runs across the forks, each opening to its run. */
 export function activityRows(input: UpstreamInput): Pick<UpstreamSection, "rows" | "window"> {
-  const { model, facts, reads, now } = input;
+  const { model, reads, now } = input;
+  const observed = runsObservedAt(input.facts, reads);
+  const to = Math.min(...[observed, model.sweptAt ?? now.toISOString()].flatMap((at) => (at ? [Date.parse(at)] : [])));
+  const ended = Object.entries(input.facts.runs.data ?? {}).map(([repo, runs]) => [
+    repo,
+    { ...runs, sync: runs.sync.filter(({ status, updatedAt }) => status === "completed" && Date.parse(updatedAt) <= to) },
+  ]);
+  const facts: Facts = { ...input.facts, runs: { ...input.facts.runs, data: Object.fromEntries(ended) } };
   const since = sinceOf(model, facts, now, Number.POSITIVE_INFINITY, undefined, reads);
   const history = todayHistory(model, facts, since, now);
   const row = history.rows.find(({ workflow }) => workflow === "sync");
@@ -33,8 +41,8 @@ export function activityRows(input: UpstreamInput): Pick<UpstreamSection, "rows"
   const runOf = (fork: string) => {
     const repo = input.forks.find(({ id }) => id === fork)?.repo ?? "";
     return (facts.runs.data?.[repo]?.sync ?? [])
-      .filter(({ status, updatedAt }) => status === "completed" && Date.parse(updatedAt) > from)
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+      .filter(({ updatedAt }) => Date.parse(updatedAt) > from)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id - a.id)[0];
   };
   const pairs = ran.map(
     ({ kind, names }): UpstreamPair => ({

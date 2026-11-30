@@ -7,6 +7,7 @@ import type {
   UpstreamCount,
   UpstreamGap,
   UpstreamLens,
+  UpstreamPair,
   UpstreamPlace,
   UpstreamStage,
   UpstreamStageId,
@@ -18,6 +19,10 @@ export interface UpstreamSectionResult {
   complete: boolean;
   /** Every source a Blocked row rests on was read; `complete` when absent. */
   settled?: boolean;
+  /** Every source a To do row rests on was read; `complete` when absent. */
+  known?: boolean;
+  /** Every Status pair, where a row draws only two of its own. */
+  pairs?: readonly UpstreamPair[];
   /** What the cell's value counts was not read whole: "?" when that leaves zero. */
   unread?: boolean;
   notes?: string[];
@@ -40,10 +45,9 @@ export function notReadSection(gap: UpstreamGap): UpstreamSectionResult {
 }
 
 function chip(result: UpstreamSectionResult, section: "blocked" | "waiting"): UpstreamCount {
-  const pairs = result.fork.sections
-    .flatMap(({ rows }) => rows)
-    .flatMap(({ status }) => status.filter((pair) => pair.section === section));
-  const whole = section === "blocked" ? (result.settled ?? result.complete) : result.complete;
+  const all = result.pairs ?? result.fork.sections.flatMap(({ rows }) => rows.flatMap(({ status }) => status));
+  const pairs = all.filter((pair) => pair.section === section);
+  const whole = (section === "blocked" ? result.settled : result.known) ?? result.complete;
   return count(
     pairs.reduce((n, pair) => n + pair.count.n, 0),
     !whole || pairs.some((pair) => pair.count.atLeast),
