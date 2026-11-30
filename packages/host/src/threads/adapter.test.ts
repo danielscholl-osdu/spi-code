@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,6 +44,8 @@ import type { LatestSweep } from "./context/sweep.js";
 import { askingPermission } from "./permissions.js";
 import { ThreadRoutes } from "./routes.js";
 import { openThreadHost } from "./wiring.js";
+
+vi.mock("node:fs/promises", { spy: true });
 
 const sandbox = { kind: "confined", backend: "seatbelt" } as const;
 const WAIT_TIMEOUT_MS = 10_000;
@@ -1044,7 +1047,7 @@ it("rolls back all delete writes when one shared-connection write fails", async 
   expect(port.events().filter(({ type }) => type === "thread.deleted")).toEqual([]);
 });
 
-it("commits deletion and leaves its files and pending record after reopen", async () => {
+it("commits deletion and removes its files and pending record after reopen", async () => {
   const { runtime } = recordedRuntime();
   const port = await connect(runtime);
   const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1098,12 +1101,12 @@ it("commits deletion and leaves its files and pending record after reopen", asyn
   await port.host.stop();
   const reopened = openThreadHost(dependencies(runtime));
   try {
+    await vi.waitFor(() =>
+      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
+    );
     expect(reopened.engine.list()).toEqual([]);
-    expect(existsSync(session)).toBe(true);
-    expect(existsSync(temp)).toBe(true);
-    expect(
-      database.prepare("SELECT thread_id, session_id FROM thread_pending_cleanup").all(),
-    ).toEqual([{ thread_id: port.threadId, session_id: sessionId }]);
+    expect(existsSync(session)).toBe(false);
+    expect(existsSync(temp)).toBe(false);
   } finally {
     await reopened.stop();
   }
@@ -1129,13 +1132,56 @@ it("does not let a NUL session id read back as its prefix during deletion", asyn
   await first.stop();
   const reopened = openThreadHost(options);
   try {
+    await vi.waitFor(() =>
+      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
+    );
     expect(existsSync(session)).toBe(true);
-    expect(existsSync(temp)).toBe(true);
+    expect(existsSync(temp)).toBe(false);
     expect(reopened.engine.list().map(({ id: threadId }) => threadId)).toEqual([other]);
     expect(database.prepare("SELECT id FROM thread_session_ids").all()).toEqual([{ id: other }]);
+  } finally {
+    await reopened.stop();
+  }
+});
+
+it("keeps a child that continued a deleted thread and everything owned by other threads", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  const parent = first.engine.create({ scope: "program", title: "parent" });
+  const child = first.engine.create({ scope: "program", title: "child", parent });
+  const other = first.engine.create({ scope: "program", title: "other" });
+  const otherSession = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const paths = [
+    join(root, "thread-temp", child),
+    join(root, "thread-temp", other),
+    join(root, "thread-runtime", "copilot", "session-state", otherSession),
+    join(root, "copilot"),
+    join(root, "repos", "service"),
+    join(root, "worktrees", "thread"),
+  ];
+  paths.forEach((path) => {
+    mkdirSync(path, { recursive: true });
+  });
+  database.prepare("INSERT INTO thread_session_ids VALUES (?, ?)").run(other, otherSession);
+
+  await first.delete(parent);
+  expect(first.engine.read(child).thread.parent).toBe(parent);
+  await first.stop();
+  const reopened = openThreadHost(options);
+  try {
+    await vi.waitFor(() =>
+      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
+    );
+    expect(reopened.engine.read(child).thread.parent).toBe(parent);
     expect(
-      database.prepare("SELECT thread_id, session_id FROM thread_pending_cleanup").all(),
-    ).toEqual([{ thread_id: id, session_id: null }]);
+      reopened.engine
+        .list()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual([child, other].sort());
+    expect(paths.every(existsSync)).toBe(true);
+    expect(database.prepare("SELECT id FROM thread_session_ids").all()).toEqual([{ id: other }]);
   } finally {
     await reopened.stop();
   }
@@ -1179,6 +1225,9 @@ it("retries failed legacy tombstones without changing their kept-worktree mark",
 
   const recovered = openThreadHost(options);
   try {
+    await vi.waitFor(() =>
+      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
+    );
     expect(recovered.engine.list()).toEqual([]);
     expect(
       database
@@ -1196,14 +1245,6 @@ it("retries failed legacy tombstones without changing their kept-worktree mark",
       deleted_at: markedAt,
       reason: "The thread was already marked deleted.",
     });
-    expect(
-      database.prepare("SELECT thread_id, session_id FROM thread_pending_cleanup").all(),
-    ).toEqual([
-      {
-        thread_id: threadId,
-        session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      },
-    ]);
   } finally {
     await recovered.stop();
   }
@@ -2158,6 +2199,153 @@ it("gives the thread journal one writer and releases the lock on shutdown", asyn
   } finally {
     await first.stop();
     other.close();
+  }
+});
+
+it("closes the lock once after a held failing removal when stop is called twice", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  await first.stop();
+  const id = "99999999-9999-4999-8999-999999999999";
+  const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const session = join(root, "thread-runtime", "copilot", "session-state", sessionId);
+  const temp = join(root, "thread-temp", id);
+  mkdirSync(session, { recursive: true });
+  writeFileSync(join(session, "file"), "file");
+  mkdirSync(temp, { recursive: true });
+  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(id, sessionId);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = vi.mocked(fs.unlink).mockImplementationOnce(async () => {
+    await gate;
+    throw Object.assign(new Error("synthetic EACCES"), { code: "EACCES" });
+  });
+  const rejections: unknown[] = [];
+  const onRejection = (error: unknown) => rejections.push(error);
+  process.on("unhandledRejection", onRejection);
+  const second = openThreadHost(options);
+  try {
+    await vi.waitFor(() => expect(held).toHaveBeenCalledOnce());
+    const started = Date.now();
+    const stopOne = second.stop();
+    const stopTwo = second.stop();
+    await Promise.all([stopOne, stopTwo]);
+    expect(Date.now() - started).toBeLessThan(500);
+    const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+    probe.exec("PRAGMA busy_timeout = 50");
+    try {
+      expect(() => probe.exec("BEGIN EXCLUSIVE")).toThrow(/locked/iu);
+    } finally {
+      probe.close();
+    }
+  } finally {
+    release();
+  }
+  try {
+    await vi.waitFor(() => {
+      const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+      try {
+        probe.exec("BEGIN EXCLUSIVE");
+        probe.exec("ROLLBACK");
+      } finally {
+        probe.close();
+      }
+    });
+    await setTimeout(20);
+    expect(rejections).toEqual([]);
+    expect(existsSync(join(session, "file"))).toBe(true);
+    expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+      { thread_id: id },
+    ]);
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+});
+
+it("preserves a failed open's error while a started cleanup delays one lock close", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  await first.stop();
+  const id = "99999999-9999-4999-8999-999999999999";
+  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(id);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(fs.lstat).mockImplementationOnce(async () => {
+    await gate;
+    throw Object.assign(new Error("gone"), { code: "ENOENT" });
+  });
+  const interval = vi.spyOn(globalThis, "setInterval").mockImplementationOnce(() => {
+    throw new Error("fixture open failed");
+  });
+  try {
+    expect(() => openThreadHost(options)).toThrow("fixture open failed");
+    const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+    probe.exec("PRAGMA busy_timeout = 50");
+    try {
+      expect(() => probe.exec("BEGIN EXCLUSIVE")).toThrow(/locked/iu);
+    } finally {
+      probe.close();
+    }
+  } finally {
+    interval.mockRestore();
+    release();
+  }
+  await vi.waitFor(() => {
+    const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+    try {
+      probe.exec("BEGIN EXCLUSIVE");
+      probe.exec("ROLLBACK");
+    } finally {
+      probe.close();
+    }
+  });
+  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+    { thread_id: id },
+  ]);
+});
+
+it("does not delay host listing behind a writer at the pending-record drop", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  const listed = first.engine.create({ scope: "program" });
+  await first.stop();
+  const id = "99999999-9999-4999-8999-999999999999";
+  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(id);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(fs.lstat).mockImplementationOnce(async () => {
+    await gate;
+    throw Object.assign(new Error("missing"), { code: "ENOENT" });
+  });
+  const second = openThreadHost(options);
+  await vi.waitFor(() => expect(vi.mocked(fs.lstat).mock.calls.length).toBeGreaterThan(0));
+  const writer = new DatabaseSync(storePath);
+  writer.exec("PRAGMA busy_timeout = 100; BEGIN IMMEDIATE; CREATE TABLE busy_listing (value TEXT)");
+  try {
+    release();
+    await vi.waitFor(() =>
+      expect(database.prepare("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 }),
+    );
+    const started = Date.now();
+    expect(second.engine.list().map(({ id: threadId }) => threadId)).toEqual([listed]);
+    expect(Date.now() - started).toBeLessThan(300);
+    expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+      { thread_id: id },
+    ]);
+  } finally {
+    writer.exec("ROLLBACK");
+    writer.close();
+    release();
+    await second.stop();
   }
 });
 

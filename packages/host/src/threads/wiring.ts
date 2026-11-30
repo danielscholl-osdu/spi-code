@@ -25,6 +25,7 @@ import {
   type ThreadChanges,
 } from "./changes.js";
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
+import { startThreadCleanup } from "./cleanup.js";
 import { chipFromSweep } from "./context/draft.js";
 import { FINDING_PREFIX, packFinding } from "./context/finding.js";
 import { threadContext } from "./context/provider.js";
@@ -65,6 +66,15 @@ export function openThreadHost(options: ThreadHostOptions) {
   };
   const forgeCwd = options.forgeCwd ?? join(dirname(storePath), "forge");
   const lock = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+  let cleanup: ReturnType<typeof startThreadCleanup> | undefined;
+  let lockClose: Promise<void> | undefined;
+  const closeLock = () => {
+    lockClose ??= Promise.resolve().then(() => lock.close());
+    return lockClose;
+  };
+  const closeLockAfter = (...settled: Promise<unknown>[]) => {
+    if (!lockClose) void Promise.allSettled(settled).then(closeLock);
+  };
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
     lock.exec("BEGIN EXCLUSIVE");
@@ -227,6 +237,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
+    cleanup = startThreadCleanup(db, realpathSync(dirname(storePath)));
     const settlement = setInterval(
       () => {
         try {
@@ -425,6 +436,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         return workspaces.keptWorktrees(db);
       },
       stop: () => {
+        const removalsDone = cleanup?.stop();
         stopping ??= Promise.resolve()
           .then(() => {
             clearInterval(settlement);
@@ -444,14 +456,21 @@ export function openThreadHost(options: ThreadHostOptions) {
                 }
               }
             } finally {
-              lock.close();
+              if (!removalsDone) void closeLock();
             }
           });
+        if (removalsDone) closeLockAfter(stopping, removalsDone);
         return stopping;
       },
     };
   } catch (error) {
-    lock.close();
+    if (cleanup) {
+      const removalsDone = cleanup.stop();
+      if (removalsDone) closeLockAfter(removalsDone);
+      else void closeLock();
+    } else {
+      void closeLock();
+    }
     throw error;
   }
 }

@@ -1,6 +1,8 @@
 # Thread view
 
 - Delete removes journal rows and the session link, updates the kept-worktree mark and inserts a `thread_pending_cleanup` record in one synchronous shared-connection transaction. A `thread.deleted` event is delivered from memory after commit; the journal is already gone. The record retains the thread and session ids for later removal. A legacy final `thread.deleted` row is converted through the same database boundary before replay, while its kept-worktree mark is left as stored.
+- Pending cleanup records are snapshots at the next thread-host open, after legacy tombstones have been converted. The host starts their one-record-at-a-time filesystem walks in the background; a delete in the running host is left for its next open. A record whose walk cannot finish stays pending for a later open, and the walk does not follow links.
+- The walk currently trusts that nothing confined can keep writing `thread-temp` after the turn. A future tool that gives the model a shell must first move its removal target outside the sandbox's reach.
 - Copilot SDK 1.0.26 spike: `deleteSession` removed an existing copied session directory in 4 ms while preserving its neighbour, and left only an empty `.session-operation-locks/<id>.lock`. Repeating it or using an unknown id returned `Session file not found`; traversal and absolute or empty ids returned `Invalid sessionId` without touching outside data.
 
 - `apps/window/src/threads` draws data it is given: its props are the types in `types.ts`, and it imports no host client. The thread route and entry points wire it (spicode-xia.8).
