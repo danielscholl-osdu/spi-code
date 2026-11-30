@@ -37,6 +37,12 @@ The reviewer is always a different provider from the author, so Opus never build
 
 The provider is the model's vendor, not the harness that runs it. When Codex or Claude is short of capacity, run the same model on Copilot (`acpRegistry_copilot`): GPT-6.2 Sol in place of Codex Sol, and Claude Opus 5.5 in place of the Claude seat. Record `review.provider` as the vendor (`openai`, `anthropic`), and say in the review comment that it ran on Copilot. A Copilot seat's first verdicts are compared with the native seat's record on the same kind of bead before it is relied on alone.
 
+## Before dispatch
+
+- **Need.** Before a bead for a state a reviewer found or someone reasoned out, read the real history (runs, attempts, workflow concurrency, recorded sweeps): how often the state happened, and which neighbouring states can happen at all. Put the numbers on the bead. If it never happened and nothing irreversible follows from it, defer the bead.
+- **One behaviour.** This holds for a bead filed from a chat too. Wording, what notifies, and what reads ready or is offered are separate behaviours: separate beads, unless they can't be true apart.
+- **The rule before the code.** A claim bead decides from what was read whether something is ready, counted, marked, alerted or offered. Its acceptance carries a table: each state the evidence can be in (read, retained, capped, not read, stale, in flight, retried) against what may be claimed. A provider other than the builder's attacks the table once, read only, before the build. Agree it there; the code review then checks the code against it. A reachable row the table missed is still a finding.
+
 ## Dispatch
 
 - At most 4 agents at once; a two-seat review counts as 2.
@@ -79,7 +85,7 @@ A council seat's brief is the same with one more line: `Don't write to the bead;
 
 ### Fix and recheck briefs
 
-A fix brief lists the findings that stand, each with its file and line and the smallest fix, and says which you ruled out and why. When the land order puts another bead first, its first step is to rebase onto that bead's head; for `risk:high` that happens before the recheck, so the seat reads the rebased head. After a recheck it lists blockers only. For `risk:high` it also names each seat's probe file: the builder adds those rows to the bead's tests and pushes only when every row passes, or stops and says so when a ruling makes a row fail. Only `risk:high` gets a recheck brief: it names the reviewed head, the new head, and the findings to confirm. Both follow the "Later rounds" section of the review skill.
+A fix brief lists the findings that stand, each with its file and line, what must be true afterwards in each state it touches, and what must stay as on `main`; it says which you ruled out and why. Leave the mechanism to the builder. When the land order puts another bead first, its first step is to rebase onto that bead's head; for `risk:high` that happens before the recheck, so the seat reads the rebased head. After a recheck it lists blockers only. For `risk:high` it also names each seat's probe file: the builder adds those rows to the bead's tests and pushes only when every row passes, or stops and says so when a ruling makes a row fail. Only `risk:high` gets a recheck brief: it names the reviewed head, the new head, and the findings to confirm. Both follow the "Later rounds" section of the review skill.
 
 ## Review rounds
 
@@ -87,6 +93,7 @@ A fix brief lists the findings that stand, each with its file and line and the s
 - After a `risk:std` fix round, read the fix diff, confirm CI green and record the pass citing the review. Use the reviewer's `review.provider` and `review.model`, and pin the fixed head with `scripts/review-head`. Send no recheck.
 - Send both seats of a `risk:high` review at once, on the same head. Wait for both, write one synthesis on the bead, and send one fix round. One seat rechecks.
 - When a round 1 blocker is one member of an open class, the synthesis rules the structural fix then, or asks the maintainer then. It also names the cut that lands with no further round if the recheck fails.
+- A `risk:std` synthesis with a blocker also names the part that can land alone. If you read a blocker of the same kind in the fixed head, that part lands: one cut, no recheck when its diff only removes reviewed code and CI is green. The rest becomes its own bead, held to "Before dispatch". With no such part, take the approach to the maintainer.
 - A recheck finding graded `should` or follow-up goes to the epic's hardening bead as a comment, and the passing head lands. The first such finding files that bead: `risk:high`, two seats, blocking the closing checkpoint.
 - A `risk:high` fix that changes only tests gets no recheck. You confirm it when it removes or loosens no assertion or fixture row on a gate and CI is green on the platform that was red, then record the pass citing the review.
 - Only wrong behaviour against acceptance, a broken gate or red CI blocks a pass. Put nits, test tidy-ups, evidence gaps and captures in comments on the epic's sweep bead. Break-and-restore evidence is required only for stores, state machines, parsing and gates.

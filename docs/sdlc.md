@@ -42,6 +42,8 @@ Skill: `epic-breakdown`. One agent breaks the epic into beads:
 - **Risk:** label `risk:high` for credentials, the sandbox, approvals and tiers, durability and intents, and the Copilot session boundary. Label everything else `risk:std`.
 - **Checkpoints:** a `decision` bead wherever the maintainer signs off, blocking the wave after it.
 
+A bead that decides what may be claimed from what was read carries a state table, which another provider attacks before the build. A bead for a state nobody has met carries its history first ("Before dispatch" in `.agents/orchestration/README.md`).
+
 A reviewer from another provider checks the breakdown. The maintainer then approves it once, and the epic gets the `breakdown:approved` label. **This is the human gate: once per epic, not once per change.**
 
 ## 3. Allocate

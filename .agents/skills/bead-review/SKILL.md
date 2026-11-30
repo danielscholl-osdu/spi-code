@@ -30,7 +30,9 @@ Each finding gets a severity (`blocker`, `should`, `nit`), a file and line, and 
 
 ## Follow-ups
 
-Something outside the acceptance is not a finding. In a recheck, a `should` or follow-up goes to the epic's hardening bead ("Later rounds"). Otherwise, decide what it is:
+When the bead carries a state table, check the code against its rows first, then look for a reachable row it missed. For a blocker, say how the state is reached in ordinary use. One that needs two independent failures at once, and that only misleads until the next sweep, is a follow-up; one that loses data, leaks, acts on its own, or hides a standing failure is a blocker however rare.
+
+Something outside the acceptance is not a finding. A fault already on `main` is a comment, with how often it happens; it becomes a bead only when that is shown. In a recheck, a `should` or follow-up goes to the epic's hardening bead ("Later rounds"). Otherwise, decide what it is:
 
 - **It changes what a user sees, or leaves a contract unguarded:** file a bead (`bd create ... --deps discovered-from:<id>`), and say so in your verdict.
 - **It is polish, a test tidy-up, an evidence gap, a capture or an edge nobody has hit:** add one line to the epic's sweep bead (`bd comment <sweep id> "<file:line> <what>"`). The epic's breakdown names the sweep bead; it is built once, near the end.
