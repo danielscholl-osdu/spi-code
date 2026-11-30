@@ -11,7 +11,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -44,8 +43,6 @@ import type { LatestSweep } from "./context/sweep.js";
 import { askingPermission } from "./permissions.js";
 import { ThreadRoutes } from "./routes.js";
 import { openThreadHost } from "./wiring.js";
-
-vi.mock("node:fs/promises", { spy: true });
 
 const sandbox = { kind: "confined", backend: "seatbelt" } as const;
 const WAIT_TIMEOUT_MS = 10_000;
@@ -1047,7 +1044,7 @@ it("rolls back all delete writes when one shared-connection write fails", async 
   expect(port.events().filter(({ type }) => type === "thread.deleted")).toEqual([]);
 });
 
-it("commits deletion together and defers its files until the next open", async () => {
+it("commits deletion and leaves its files and pending record after reopen", async () => {
   const { runtime } = recordedRuntime();
   const port = await connect(runtime);
   const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1102,11 +1099,11 @@ it("commits deletion together and defers its files until the next open", async (
   const reopened = openThreadHost(dependencies(runtime));
   try {
     expect(reopened.engine.list()).toEqual([]);
-    await vi.waitFor(() => {
-      expect(existsSync(session)).toBe(false);
-      expect(existsSync(temp)).toBe(false);
-      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]);
-    });
+    expect(existsSync(session)).toBe(true);
+    expect(existsSync(temp)).toBe(true);
+    expect(
+      database.prepare("SELECT thread_id, session_id FROM thread_pending_cleanup").all(),
+    ).toEqual([{ thread_id: port.threadId, session_id: sessionId }]);
   } finally {
     await reopened.stop();
   }
@@ -1132,13 +1129,13 @@ it("does not let a NUL session id read back as its prefix during deletion", asyn
   await first.stop();
   const reopened = openThreadHost(options);
   try {
-    await vi.waitFor(() =>
-      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
-    );
     expect(existsSync(session)).toBe(true);
-    expect(existsSync(temp)).toBe(false);
+    expect(existsSync(temp)).toBe(true);
     expect(reopened.engine.list().map(({ id: threadId }) => threadId)).toEqual([other]);
     expect(database.prepare("SELECT id FROM thread_session_ids").all()).toEqual([{ id: other }]);
+    expect(
+      database.prepare("SELECT thread_id, session_id FROM thread_pending_cleanup").all(),
+    ).toEqual([{ thread_id: id, session_id: null }]);
   } finally {
     await reopened.stop();
   }
@@ -1199,9 +1196,14 @@ it("retries failed legacy tombstones without changing their kept-worktree mark",
       deleted_at: markedAt,
       reason: "The thread was already marked deleted.",
     });
-    await vi.waitFor(() =>
-      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
-    );
+    expect(
+      database.prepare("SELECT thread_id, session_id FROM thread_pending_cleanup").all(),
+    ).toEqual([
+      {
+        thread_id: threadId,
+        session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      },
+    ]);
   } finally {
     await recovered.stop();
   }
@@ -2157,91 +2159,6 @@ it("gives the thread journal one writer and releases the lock on shutdown", asyn
     await first.stop();
     other.close();
   }
-});
-
-it("stops an immediate host cleanup without removing any pending target", async () => {
-  const { runtime } = recordedRuntime();
-  const options = dependencies(runtime);
-  const first = openThreadHost(options);
-  await first.stop();
-  const ids = Array.from(
-    { length: 40 },
-    (_, index) => `${String(index).padStart(8, "0")}-0000-4000-8000-000000000000`,
-  );
-  for (const id of ids) {
-    mkdirSync(join(root, "thread-temp", id), { recursive: true });
-    mkdirSync(join(root, "thread-runtime", "copilot", "session-state", id), { recursive: true });
-    database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(id, id);
-  }
-
-  const second = openThreadHost(options);
-  const started = Date.now();
-  await second.stop();
-
-  expect(Date.now() - started).toBeLessThan(500);
-  await setTimeout(100);
-  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toHaveLength(40);
-  expect(ids.every((id) => existsSync(join(root, "thread-temp", id)))).toBe(true);
-  expect(
-    ids.every((id) => existsSync(join(root, "thread-runtime", "copilot", "session-state", id))),
-  ).toBe(true);
-});
-
-it("keeps the host lock until an issued removal settles, without delaying stop", async () => {
-  const { runtime } = recordedRuntime();
-  const options = dependencies(runtime);
-  const first = openThreadHost(options);
-  await first.stop();
-  const id = "99999999-9999-4999-8999-999999999999";
-  const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const session = join(root, "thread-runtime", "copilot", "session-state", sessionId);
-  const temp = join(root, "thread-temp", id);
-  mkdirSync(join(session, "files"), { recursive: true });
-  mkdirSync(temp, { recursive: true });
-  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(id, sessionId);
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
-  const removal = vi.mocked(fs.rm).mockImplementationOnce(async (...args) => {
-    await gate;
-    return actual.rm(...args);
-  });
-  const second = openThreadHost(options);
-  await vi.waitFor(() => expect(removal.mock.calls.length).toBeGreaterThan(0));
-
-  try {
-    const stopped = second.stop();
-    expect(await Promise.race([stopped.then(() => true), setTimeout(250).then(() => false)])).toBe(
-      true,
-    );
-    const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
-    probe.exec("PRAGMA busy_timeout = 50");
-    try {
-      expect(() => probe.exec("BEGIN EXCLUSIVE")).toThrow(/locked/iu);
-    } finally {
-      probe.close();
-    }
-    expect(existsSync(session)).toBe(true);
-  } finally {
-    release();
-  }
-
-  await vi.waitFor(() => {
-    const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
-    try {
-      probe.exec("BEGIN EXCLUSIVE");
-      probe.exec("ROLLBACK");
-    } finally {
-      probe.close();
-    }
-  });
-  expect(existsSync(session)).toBe(false);
-  expect(existsSync(temp)).toBe(true);
-  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
-    { thread_id: id },
-  ]);
 });
 
 it("packs a row's chip from the saved sweep, says why it refuses one, and keeps the row a thread started from", async () => {
