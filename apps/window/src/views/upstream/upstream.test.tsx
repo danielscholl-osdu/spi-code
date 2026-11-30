@@ -387,11 +387,7 @@ it.each([
     body.briefing.lines = [
       { ...one, members: Object.entries(sinces).map(([id, since]) => ({ ...member, id, since })) },
     ];
-    body.briefing.today.history = {
-      ...body.briefing.today.history,
-      basis: "seen",
-      from: "2026-11-06T00:00:00Z",
-    };
+    body.briefing.today.newFrom = "2026-11-06T00:00:00Z";
     await render(body);
     expect(text(".yours-new")).toHaveLength(dots);
   },

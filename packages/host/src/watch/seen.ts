@@ -30,6 +30,10 @@ export interface SeenBaseline {
   readonly at?: string;
   /** When the acknowledged snapshot's runs were read; absent when unknown. */
   readonly observedAt?: string;
+  /** When the acknowledged snapshot's open PRs were first read; absent when unknown. */
+  readonly pullsAt?: string;
+  /** Where the last look on an earlier day than `at` starts; absent when none is known. */
+  readonly earlierAt?: string;
   readonly items: readonly SeenItem[];
 }
 export type SeenItem = Pick<WatchItem, "id" | "ids" | "rung" | "attention">;
@@ -130,6 +134,34 @@ export function sinceStart(baseline: SeenBaseline | undefined): string | undefin
   return baseline.observedAt;
 }
 
+/**
+ * Where the last look on an earlier local day than `now` starts: the stored look's own start, no
+ * later than its open PRs' first read, or the one kept when that look is today's. A look after
+ * today, or none before it, gives nothing.
+ */
+export function earlierLook(
+  baseline: SeenBaseline | undefined,
+  now: Date,
+  timeZone: string | undefined,
+): string | undefined {
+  if (baseline?.at === undefined) return undefined;
+  const format = new Intl.DateTimeFormat("en-CA", {
+    ...(timeZone ? { timeZone } : {}),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const before = (at: string, day: string) => format.format(new Date(at)) < day;
+  const today = format.format(now);
+  const { at, pullsAt, earlierAt } = baseline;
+  if (before(at, today)) {
+    const start = sinceStart(baseline);
+    return start && pullsAt && Date.parse(pullsAt) < Date.parse(start) ? pullsAt : start;
+  }
+  if (earlierAt === undefined || format.format(new Date(at)) !== today) return undefined;
+  return before(earlierAt, today) ? earlierAt : undefined;
+}
+
 export function seenState(_model: Model, input: WatchInput, briefing: WatchBriefing): SeenState {
   return seenSince(input.baseline, briefing);
 }
@@ -155,7 +187,7 @@ export function sinceFromSweep(
 
 /**
  * The briefing as of the operator's last look: each place's fresh items, and the since pips
- * from the baseline's start. Without a prior baseline nothing is fresh and since stays at 24 hours.
+ * from the baseline's start, with the time new rows on Today are read against. Without a prior baseline nothing is fresh and since stays at 24 hours.
  */
 export function seenBriefing(
   briefing: WatchBriefing,
@@ -163,6 +195,7 @@ export function seenBriefing(
   sinceFrom: (
     at: string,
   ) => (Since & { todayHistory?: ReturnType<typeof todayHistory> }) | undefined,
+  newFrom?: string,
 ): WatchBriefing {
   const start = sinceStart(prior);
   const result = start === undefined ? undefined : sinceFrom(start);
@@ -179,6 +212,14 @@ export function seenBriefing(
         }
       : {}),
     ...(since ? { since } : {}),
-    ...(briefing.today && history ? { today: { ...briefing.today, history } } : {}),
+    ...(briefing.today && (history || newFrom)
+      ? {
+          today: {
+            ...briefing.today,
+            ...(history ? { history } : {}),
+            ...(newFrom ? { newFrom } : {}),
+          },
+        }
+      : {}),
   };
 }

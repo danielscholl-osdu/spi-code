@@ -150,10 +150,11 @@ function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sourc
   for (const repository of repos.values()) {
     if (repository.group === "fork") continue;
     const available = (pr: PrFact) => !sources.has(pr.url) && !releases.has(pr.url);
+    const unread = pullsComplete(repository.repo, facts, reads) ? {} : { notRead: true as const };
     objects.dependabot.push(...repository.dependabot.filter(({ pr }) => available(pr))
-      .map(({ pr, package: pkg }) => dependencyObject(repository, pr, pkg)));
+      .map(({ pr, package: pkg }) => ({ ...dependencyObject(repository, pr, pkg), ...unread })));
     objects.other.push(...repository.changes.filter(({ pr }) => available(pr))
-      .map(({ pr }) => sourceObject(repository, pr, "PR")));
+      .map(({ pr }) => ({ ...sourceObject(repository, pr, "PR"), ...unread })));
   }
   return { objects, known, remainders, releases };
 }

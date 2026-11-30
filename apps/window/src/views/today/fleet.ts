@@ -17,6 +17,7 @@ import {
 } from "../../app/navigation.js";
 import { and, fleetFlowGaps, forksWord, gapNames } from "../../components/evidence/today-gaps.js";
 import type { IconName } from "../../components/icons/Icon.js";
+import { newIn, newWords } from "./fresh.js";
 import type { Tone } from "./marks.js";
 
 export { forksWord };
@@ -131,6 +132,8 @@ export type FlowCell = {
   open?: (() => void) | undefined;
   href?: string | undefined;
   target?: string | undefined;
+  /** What opened since the last look on an earlier day, which draws the tile's dot. */
+  fresh?: string | undefined;
 };
 
 export type FleetCells = {
@@ -457,6 +460,12 @@ function doorCell(
   ]);
   const link = doorLink(figure, on);
   if (id !== "template") {
+    const { causes, newFrom } = snapshot.briefing.today ?? {};
+    const opened = (causes?.rows ?? []).filter(({ kind }) => kind === id);
+    const fresh = newWords(
+      opened.reduce((sum, { forks }) => sum + newIn(forks, newFrom, ["fork"]), 0),
+      newFrom,
+    );
     const read = reading({
       value: figure.count ? plus(figure.count, partial) : undefined,
       clear: "0",
@@ -466,7 +475,8 @@ function doorCell(
       ...base,
       ...read,
       ...(read.unknown ? {} : { spoken: " open" }),
-      title: link ? withTitle(title, link.says) : title,
+      ...(fresh ? { fresh } : {}),
+      title: [fresh, title, link?.says].filter(Boolean).join("\n") || undefined,
       ...(!read.unknown && link ? { open: link.open, href: link.href } : {}),
     };
   }

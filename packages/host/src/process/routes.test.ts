@@ -54,7 +54,7 @@ import { openRunStore } from "../store/store.js";
 import { SweepService } from "../sweep/service.js";
 import { emptySweepStatus, SWEEP_SCHEDULE } from "../sweep/status.js";
 import { projectReleases, projectWatch } from "../watch/project.js";
-import { baselineItems as baselineOf } from "../watch/seen.js";
+import { baselineItems as baselineOf, earlierLook } from "../watch/seen.js";
 import { attachHostPort, type HostPort } from "./port.js";
 import { WatchRoutes, watchFleet } from "./routes.js";
 
@@ -1171,6 +1171,80 @@ describe("view.subscribe from the last look", () => {
     await arrived.acknowledge(second);
     write(edit);
     expect(fresh((await subscribe(routes)).view)).toEqual(nothingFresh);
+  });
+
+  it("reads new rows on Today against the last look on an earlier day, however often today's moves", async () => {
+    const newFrom = async (routes = watch()) => {
+      const cursor = write();
+      const { view, acknowledge } = await subscribe(routes);
+      return { at: view.briefing.today?.newFrom, look: () => acknowledge(cursor) };
+    };
+    clock = new Date("2026-10-12T20:00:00Z");
+    expect((await newFrom()).at).toBeUndefined();
+    clock = new Date("2026-10-12T21:00:00Z");
+    const firstDay = await newFrom();
+    expect(firstDay.at).toBeUndefined();
+    await firstDay.look();
+
+    clock = new Date("2026-10-13T08:00:00Z");
+    const morning = await newFrom();
+    expect(morning.at).toBe("2026-10-12T21:00:00.000Z");
+    await morning.look();
+    clock = new Date("2026-10-13T12:00:00Z");
+    const noon = await newFrom();
+    expect(noon.at).toBe(morning.at);
+    await noon.look();
+    expect(seenStore().baseline(fleet)?.at).toBe(clock.getTime());
+    db.close();
+    db = new DatabaseSync(path);
+    expect((await newFrom()).at).toBe(morning.at);
+
+    clock = new Date("2026-10-16T08:00:00Z");
+    const friday = await newFrom();
+    expect(friday.at).toBe(observed);
+    await friday.look();
+    clock = new Date("2026-10-15T23:00:00Z");
+    const back = await newFrom();
+    expect(back.at).toBeUndefined();
+    await back.look();
+    expect(seenStore().baseline(fleet)).toMatchObject({ at: clock.getTime(), earlierAt: null });
+  });
+
+  it("starts a look no later than its snapshot's open-PR reads", async () => {
+    clock = new Date("2026-10-12T23:00:00Z");
+    const pulls = "2026-10-12T21:58:10.000Z";
+    const github = Object.keys(input.facts.github.data?.repos ?? {}).map((object) => ({
+      source: "github",
+      object,
+      observedAt: pulls,
+      completeness: { kind: "complete" as const },
+    }));
+    write(undefined, { ...input.reads, github });
+    await subscribe();
+    expect(seenStore().baseline(fleet)).toMatchObject({
+      observedAt: Date.parse(observed),
+      pullsAt: Date.parse(pulls),
+    });
+    clock = new Date("2026-10-13T08:00:00Z");
+    write();
+    const { view } = await subscribe();
+    expect(view.briefing.today?.newFrom).toBe(pulls);
+  });
+
+  it("counts a look's day in the host's zone", () => {
+    const zoned = earlierLook(
+      { cursor: 1, at: "2026-10-13T03:00:00Z", items: [] },
+      new Date("2026-10-13T14:00:00Z"),
+      "America/Chicago",
+    );
+    expect(zoned).toBe("2026-10-13T03:00:00Z");
+    expect(
+      earlierLook(
+        { cursor: 1, at: "2026-10-13T03:00:00Z", items: [] },
+        new Date("2026-10-13T14:00:00Z"),
+        "UTC",
+      ),
+    ).toBeUndefined();
   });
 
   it("seeds a baseline on the first push with nothing fresh and the 24-hour since", async () => {

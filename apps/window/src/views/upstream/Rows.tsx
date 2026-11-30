@@ -18,12 +18,20 @@ import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
 import { type AskTarget, threadStore } from "../../threads/store.js";
 import { clockTime } from "../../time.js";
 import { CALM, CALM_PARTIAL, Calm } from "../today/calm.js";
-import { Ago, Due, ForkName, Names, Relative, Row, Section, Status } from "../today/parts.js";
-import { isNew } from "../today/Table.js";
+import { isNew } from "../today/fresh.js";
+import {
+  Ago,
+  Due,
+  ForkName,
+  Names,
+  NewDot,
+  Relative,
+  Row,
+  Section,
+  Status,
+} from "../today/parts.js";
 import { upstreamAskTarget } from "./ask.js";
 import { figureText, gapSelection, gapText, itemLinkText, opens, shown } from "./words.js";
-
-type TodayHistory = NonNullable<ViewSnapshot["briefing"]["today"]>["history"] | undefined;
 
 const WINDOWS = { "24h": "The last 24 hours", "14d": "The last 14 days" } as const;
 
@@ -150,7 +158,7 @@ function StageRow({
   snapshot,
   members,
   services,
-  history,
+  newFrom,
   expanded,
   onToggle,
 }: {
@@ -158,7 +166,7 @@ function StageRow({
   snapshot: ViewSnapshot;
   members: ReadonlyMap<string, TodayMember>;
   services: ReadonlySet<string>;
-  history: TodayHistory;
+  newFrom: string | undefined;
   expanded: boolean;
   onToggle(): void;
 }) {
@@ -168,14 +176,13 @@ function StageRow({
   const name =
     "fork" in where ? where.fork : "text" in where ? where.text : figureText(where.figure);
   const held = row.members?.flatMap((id) => members.get(id) ?? []) ?? [];
-  const since =
-    history && isNew(held, history) && `New since ${clockTime(history.from, { hint: false })}`;
+  const fresh = held.some(({ since }) => isNew(since, newFrom));
   const line = (
     <Row
       data={{ "data-upstream-row": row.id, "data-open": expanded ? "" : undefined }}
       icon={row.icon}
       tone={row.tone}
-      fresh={since && <span className="yours-new" role="img" aria-label={since} title={since} />}
+      fresh={fresh && <NewDot words={`New since ${clockTime(newFrom ?? "", { hint: false })}`} />}
       strong={"fork" in where}
       where={"fork" in where ? <ForkName fork={where.fork} services={services} /> : name}
       what={
@@ -294,7 +301,7 @@ export function Lens({
               snapshot={snapshot}
               members={members}
               services={services}
-              history={snapshot.briefing.today?.history}
+              newFrom={snapshot.briefing.today?.newFrom}
               expanded={row.id === open}
               onToggle={() =>
                 onToggle(

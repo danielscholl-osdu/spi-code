@@ -489,18 +489,13 @@ it("core's noun and detail read in What, with the proved headline available on h
   expect(what?.querySelector("small")?.textContent).toBe(line.detail);
 });
 
-describe("a new dot marks a row only against a seen time", () => {
-  const morning = (basis: TodaySummary["history"]["basis"], since?: string) => {
+describe("a new dot marks a row only against a look on an earlier day", () => {
+  const morning = (newFrom: string | undefined, since?: string) => {
     const body = nov16();
     const today = body.briefing.today;
     if (!today) throw new Error("16 Nov has a summary");
-    today.history = {
-      ...today.history,
-      basis,
-      from: "2026-11-16T08:00:00Z",
-      ...(basis === "stale" ? { asOf: "2026-11-16T08:00:00Z" } : { asOf: undefined }),
-    };
-    if (basis !== "stale") delete today.history.asOf;
+    if (newFrom) today.newFrom = newFrom;
+    else delete today.newFrom;
     for (const line of body.briefing.lines ?? [])
       for (const member of line.members) {
         delete member.since;
@@ -508,26 +503,27 @@ describe("a new dot marks a row only against a seen time", () => {
       }
     return body;
   };
+  const LOOK = "2026-11-16T08:00:00Z";
   const dots = () => [...container.querySelectorAll(".yours-new")];
 
-  it("seen with a later since gives the dot, named for the time", async () => {
-    await render(morning("seen", "2026-11-16T09:00:00Z"));
+  it("a later since gives the dot, named for the time", async () => {
+    await render(morning(LOOK, "2026-11-16T09:00:00Z"));
     expect(dots()).toHaveLength(1);
     expect(row("blocked:halt:crs-conversion").querySelector(".yours-new")).not.toBeNull();
     expect(dots()[0]?.getAttribute("aria-label")).toMatch(/^New since /);
   });
 
-  it.each(["fallback", "stale", "history-short"] as const)("%s gives none", async (basis) => {
-    await render(morning(basis, "2026-11-16T09:00:00Z"));
+  it("with no earlier look gives none", async () => {
+    await render(morning(undefined, "2026-11-16T09:00:00Z"));
     expect(dots()).toHaveLength(0);
   });
 
   it("an earlier since, or a member with no since, is never new", async () => {
-    await render(morning("seen", "2026-11-16T07:00:00Z"));
+    await render(morning(LOOK, "2026-11-16T07:00:00Z"));
     expect(dots()).toHaveLength(0);
     await unmount();
     container.remove();
-    await render(morning("seen"));
+    await render(morning(LOOK));
     expect(dots()).toHaveLength(0);
   });
 });

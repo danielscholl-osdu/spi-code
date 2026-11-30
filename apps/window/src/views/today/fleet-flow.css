@@ -24,6 +24,8 @@
 .fleet-cellwrap--boxed > .fleet-cell { width: calc(100% - 6px); height: 52px; min-height: 52px; align-content: center; }
 .fleet-cell .today-tile { grid-row: 1 / 3; }
 .fleet-cell--sub .today-tile { grid-row: 1 / 4; }
+.fleet-cell[data-new] > .today-tile { position: relative; }
+.fleet-cell[data-new] > .today-tile::after { content: ""; position: absolute; top: -4px; right: -4px; box-sizing: content-box; width: 8px; height: 8px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); background-clip: padding-box; }
 .fleet-label { color: var(--text-muted); font-size: var(--text-xs); line-height: 18px; white-space: nowrap; }
 .fleet-label .today-gap { margin-left: 5px; }
 .fleet-label .today-gap svg { width: 13px; height: 13px; }

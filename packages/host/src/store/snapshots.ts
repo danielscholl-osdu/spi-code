@@ -17,6 +17,8 @@ export interface SnapshotRecord {
 export interface ShownRecord {
   items: unknown;
   observedAt: number | null;
+  /** When the snapshot's open PRs were first read; null when unknown. */
+  pullsAt: number | null;
 }
 
 /** A shown cursor acknowledges for this long after it was last shown; each fleet's newest always does. */
@@ -54,16 +56,17 @@ export function createSnapshotStore(db: DatabaseSync) {
   );
   const since = db.prepare("SELECT * FROM facts_snapshots WHERE cursor > ? ORDER BY cursor");
   const show = db.prepare(`
-    INSERT INTO snapshots_shown (fleet, cursor, items, observed_at, at) VALUES (?, ?, ?, ?, ?)
+    INSERT INTO snapshots_shown (fleet, cursor, items, observed_at, pulls_at, at)
+      VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (fleet, cursor) DO UPDATE SET items = excluded.items,
-      observed_at = excluded.observed_at, at = MAX(at, excluded.at)
+      observed_at = excluded.observed_at, pulls_at = excluded.pulls_at, at = MAX(at, excluded.at)
   `);
   const forget = db.prepare(`
     DELETE FROM snapshots_shown WHERE fleet = ? AND at < ?
       AND cursor < (SELECT MAX(cursor) FROM snapshots_shown WHERE fleet = ?)
   `);
   const shown = db.prepare(`
-    SELECT items, observed_at FROM snapshots_shown WHERE fleet = ? AND cursor = ?
+    SELECT items, observed_at, pulls_at FROM snapshots_shown WHERE fleet = ? AND cursor = ?
       AND (at >= ? OR cursor = (SELECT MAX(cursor) FROM snapshots_shown WHERE fleet = ?))
   `);
   return {
@@ -114,14 +117,14 @@ export function createSnapshotStore(db: DatabaseSync) {
       if (!Number.isSafeInteger(at) || !Number.isSafeInteger(cutoff)) {
         throw new RangeError("Shown time must be safe integer epoch milliseconds");
       }
-      const { observedAt } = record;
-      if (observedAt !== null && !Number.isSafeInteger(observedAt)) {
-        throw new RangeError("Shown observation must be safe milliseconds");
-      }
+      const { observedAt, pullsAt } = record;
+      for (const time of [observedAt, pullsAt])
+        if (time !== null && !Number.isSafeInteger(time))
+          throw new RangeError("Shown observation must be safe milliseconds");
       const items = encode(record.items);
       db.exec("BEGIN IMMEDIATE");
       try {
-        show.run(fleet, cursor, items, observedAt, at);
+        show.run(fleet, cursor, items, observedAt, pullsAt, at);
         forget.run(fleet, cutoff, fleet);
         db.exec("COMMIT");
       } catch (error) {
@@ -135,11 +138,11 @@ export function createSnapshotStore(db: DatabaseSync) {
       const cutoff = now - SHOWN_RETENTION_MS;
       if (!Number.isSafeInteger(now) || !Number.isSafeInteger(cutoff)) return undefined;
       const row = shown.get(fleet, cursor, cutoff, fleet) as
-        | { items: string; observed_at: number | null }
+        | { items: string; observed_at: number | null; pulls_at: number | null }
         | undefined;
       return row === undefined
         ? undefined
-        : { items: JSON.parse(row.items), observedAt: row.observed_at };
+        : { items: JSON.parse(row.items), observedAt: row.observed_at, pullsAt: row.pulls_at };
     },
   };
 }

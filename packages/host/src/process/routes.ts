@@ -34,6 +34,7 @@ import { emptySweepStatus, SWEEP_SCHEDULE, type SweepSchedulerStatus } from "../
 import { type LatestSweep, latestSweep } from "../threads/context/sweep.js";
 import {
   baselineItems,
+  earlierLook,
   parseSeenItems,
   type SeenBaseline,
   type SeenItem,
@@ -92,6 +93,7 @@ interface Persisted {
 interface Shown {
   items: SeenItem[];
   observedAt: number | null;
+  pullsAt: number | null;
 }
 
 function persisted(record: SnapshotRecord): Persisted {
@@ -303,28 +305,43 @@ export class WatchRoutes {
     if (!record || !items) return undefined;
     const at = new Date(record.at);
     const observed = record.observedAt === null ? undefined : new Date(record.observedAt);
+    const pulls = record.pullsAt === null ? undefined : new Date(record.pullsAt);
+    const earlier = record.earlierAt === null ? undefined : new Date(record.earlierAt);
     return {
       cursor: record.cursor,
       ...(Number.isNaN(at.getTime()) ? {} : { at: at.toISOString() }),
       ...(observed === undefined || Number.isNaN(observed.getTime())
         ? {}
         : { observedAt: observed.toISOString() }),
+      ...(pulls === undefined || Number.isNaN(pulls.getTime())
+        ? {}
+        : { pullsAt: pulls.toISOString() }),
+      ...(earlier === undefined || Number.isNaN(earlier.getTime())
+        ? {}
+        : { earlierAt: earlier.toISOString() }),
       items,
     };
   }
 
-  /** When the snapshot's runs were read, from its persisted sweep; null when it cannot tell. */
-  private runsObserved(snapshot: Persisted): number | null {
+  /** When the snapshot's runs and open PRs were read, from its persisted sweep; null when it cannot tell. */
+  private observed(snapshot: Persisted): Pick<Shown, "observedAt" | "pullsAt"> {
+    const unknown = { observedAt: null, pullsAt: null };
     const state = sweepStateSchema(factsSchema, cacheSchema).safeParse(snapshot.state);
-    if (!state.success) return null;
+    if (!state.success) return unknown;
     try {
       const { reads } = sweepEvidence(state.data, SWEEP_MS, new Date(snapshot.view.sweptAt));
       const at = runsObservedAt(state.data.facts, reads);
-      const time = at === undefined ? Number.NaN : Date.parse(at);
-      return Number.isSafeInteger(time) ? time : null;
+      const pulls = (reads.github ?? [])
+        .filter(({ object }) => state.data.facts.github.data?.repos[object])
+        .map(({ observedAt }) => Date.parse(observedAt));
+      const known = (time: number) => (Number.isSafeInteger(time) ? time : null);
+      return {
+        observedAt: known(at === undefined ? Number.NaN : Date.parse(at)),
+        pullsAt: known(Math.min(...pulls)),
+      };
     } catch (error) {
       this.options.onError(error);
-      return null;
+      return unknown;
     }
   }
 
@@ -334,7 +351,9 @@ export class WatchRoutes {
    */
   private seed(cursor: number, shown: Shown): SeenBaseline {
     const now = this.options.ctx.clock.now().getTime();
-    this.seen().acknowledge(this.options.fleet, cursor, shown.items, now, shown.observedAt);
+    this.seen().acknowledge(this.options.fleet, cursor, shown.items, now, shown.observedAt, {
+      pullsAt: shown.pullsAt,
+    });
     return { cursor, at: new Date(now).toISOString(), items: shown.items };
   }
 
@@ -342,7 +361,7 @@ export class WatchRoutes {
   private show(latest: Persisted): Shown {
     const shown = {
       items: baselineItems(latest.view.briefing),
-      observedAt: this.runsObserved(latest),
+      ...this.observed(latest),
     };
     this.store ??= createSnapshotStore(this.options.db());
     this.store.recordShown(
@@ -365,7 +384,11 @@ export class WatchRoutes {
     const shown = this.store.shownAt(this.options.fleet, cursor, now);
     const items = parseSeenItems(shown?.items);
     if (!shown || !items) return;
-    this.seen().acknowledge(this.options.fleet, cursor, items, now, shown.observedAt);
+    const earlier = earlierLook(this.baseline(), new Date(now), this.options.ctx.timeZone);
+    this.seen().acknowledge(this.options.fleet, cursor, items, now, shown.observedAt, {
+      pullsAt: shown.pullsAt,
+      earlierAt: earlier === undefined ? null : Date.parse(earlier),
+    });
   }
 
   /** The since pips rebuilt from the persisted sweep from `at`; undefined keeps the stored ones. */
@@ -395,7 +418,12 @@ export class WatchRoutes {
       type: "view.snapshot",
       payload: {
         ...latest.view,
-        briefing: seenBriefing(latest.view.briefing, prior, (at) => this.sinceFrom(latest, at)),
+        briefing: seenBriefing(
+          latest.view.briefing,
+          prior,
+          (at) => this.sinceFrom(latest, at),
+          earlierLook(prior, this.options.ctx.clock.now(), this.options.ctx.timeZone),
+        ),
         seen: seenSince(baseline, latest.view.briefing),
       },
     });

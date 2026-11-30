@@ -292,6 +292,42 @@ test("program-only Can wait causes count their PRs without adding forks or door 
   expect([...homes.values()].flatMap(({ doors }) => doors.flatMap(({ prs }) => prs))).toEqual([]);
 });
 
+test("a Dependabot or Other object carries when its PR opened, and a program one when its pulls were not read", () => {
+  const input = sweep1116Facts();
+  const stack = input.github.data?.repos[STACK_REPO];
+  if (!stack) throw new Error("Recorded stack facts are missing");
+  const [sample] = stack.prs;
+  if (!sample) throw new Error("The recorded stack holds a PR");
+  const bump = {
+    ...sample,
+    number: 9001,
+    url: `https://github.com/${STACK_REPO}/pull/9001`,
+    title: "ci(deps): bump x from 1 to 2",
+    head: "dependabot/github_actions/x-2",
+    base: "main",
+    createdAt: now.toISOString(),
+    labels: ["dependencies"],
+  };
+  stack.prs = [...stack.prs, bump];
+  stack.openPrs = stack.prs.length;
+  const read = () => {
+    const model = sweep1116Model(input);
+    return todaySummary({ model, facts: input, items: [], lines: [], now, since, context }).causes
+      .rows;
+  };
+  for (const { kind, forks } of read())
+    for (const { since: opened } of forks.flatMap(({ objects }) => objects))
+      expect(opened !== undefined).toBe(kind === "dependabot" || kind === "other");
+  const program = () =>
+    read()
+      .filter(({ kind }) => kind === "dependabot" || kind === "other")
+      .flatMap(({ forks }) => forks.filter(({ fork }) => fork === "osdu-spi-stack"));
+  expect(program().length).toBeGreaterThan(0);
+  expect(program().every(({ notRead }) => notRead === undefined)).toBe(true);
+  stack.openPrs = stack.prs.length + 1;
+  expect(program().every(({ notRead }) => notRead)).toBe(true);
+});
+
 describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
   test("one pile per place with the release, repository and security counts", () => {
     const piles = summary().canWait;

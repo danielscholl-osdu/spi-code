@@ -40,6 +40,7 @@ Every cell has an icon tile. The icon is the station or place; the tile carries 
 - Environment shows the version alone when good, with “Ready” for screen readers. When it is not green, it reads “Ready” over the version and busy lanes. Maintenance reads “Maintenance” over the version in amber.
 - Main is a readout, never a destination button; a failing Main still filters Yours.
 - There are no chevrons in the flow. A clickable cell shades on hover and its title names the destination.
+- A small teal dot on the corner of the Dependabot or Other PRs tile says a PR opened on a fork since the last look on an earlier day. The tile stays grey and the count stays bare; hover and the accessible name say “2 new since 11-27 17:40”. No other cell has one.
 - The lane label is “Direct to main”, in sentence case.
 
 ### Destinations and filters
@@ -109,7 +110,7 @@ The What, Status, Open and When headings sit on the first section's heading line
 - A deadline is a clock chip on its row: “Tue 02:00”, red in Blocked and amber in To do, with the reason on hover.
 - A proved cause follows the headline in muted text.
 - A row whose own source was not fully read carries a small amber alert beside When. That link names the missing read.
-- A teal dot marks a row as new only when there is a “Since you last looked” time.
+- A teal dot marks a row that holds something new. New means since the last look on an earlier day, so the dots last all day and Friday night’s work is still marked on Monday. With no earlier look there is no dot. It is not a count and not an action: it changes no figure, chip, sidebar mark or “No action needed”.
 - A rollout row draws its bar across its forks, with the tally beneath.
 - An opened row shows one sentence, its steps and its buttons. › is never a separator in copy.
 
@@ -120,6 +121,8 @@ Automation lists every job the flow shows as running, then scheduled work. Runni
 ### Backlog
 
 Backlog holds work a person can take later. The alert row is named **High alerts** and reads “121 open”, with no colour. Hover or focus gives “24 SPI · 97 upstream”. A critical alert in SPI code stays its own item above it. Backlog rows show their oldest age.
+
+Dependabot and Other PR rows carry the new dot for a PR opened since the last look on an earlier day; hover says “2 new since 11-27 17:40”. A PR whose repository’s pull requests were not fully read is never marked. These rows count forks, so when program repositories hold PRs of the same cause the grey detail says “and 2 on osdu-spi-stack”, or “osdu-spi-stack not read”, and their new PRs mark the row too.
 
 Human-required issues remain in Backlog.
 

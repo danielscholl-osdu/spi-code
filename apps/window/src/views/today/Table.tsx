@@ -7,7 +7,6 @@ import type {
   FocusItem,
   Link,
   TodayDeadline,
-  TodayHistory,
   TodayLine,
   TodayMember,
   ViewSnapshot,
@@ -38,6 +37,7 @@ import { clockTime, timedText } from "../../time.js";
 import { CanWait, holdsCauses } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
 import { FIGURE_ICONS, filterLines, forksWord } from "./fleet.js";
+import { isNew } from "./fresh.js";
 import { ActivityWindow, activityRows, automationRows } from "./Lower.js";
 import {
   Ago,
@@ -46,6 +46,7 @@ import {
   ForkName,
   MemberPill,
   Names,
+  NewDot,
   PlaceLink,
   Row as RowBox,
   rowWhere,
@@ -136,16 +137,6 @@ function rowsOf(line: TodayLine, index: number, whole: TodayLine = line): Row[] 
 
 const isRow = (row: Row, open: { kind: string; id: string } | null) =>
   !!open && row.selection.kind === open.kind && row.selection.id === open.id;
-
-/** New only against a time the maintainer last looked; a member with no since never is. */
-export function isNew(
-  members: readonly Pick<TodayMember, "since">[],
-  history: Pick<TodayHistory, "basis" | "from"> | undefined,
-): boolean {
-  if (history?.basis !== "seen") return false;
-  const from = Date.parse(history.from);
-  return members.some(({ since }) => since !== undefined && Date.parse(since) > from);
-}
 
 const STAGE = {
   merged: "merged",
@@ -245,7 +236,7 @@ function LineRow({
   open,
   expanded,
   services,
-  history,
+  newFrom,
   onToggle,
 }: {
   row: Row;
@@ -253,15 +244,14 @@ function LineRow({
   open: boolean;
   expanded: boolean;
   services: ReadonlySet<string>;
-  history: TodayHistory | undefined;
+  newFrom: string | undefined;
   onToggle(row: Row, event: MouseEvent): void;
 }) {
   const toggle = (event: MouseEvent) => onToggle(row, event);
   const { line, member } = row;
   const group = !row.sub && !member;
   const tone = line.section === "blocked" ? ("bad" as const) : ("warn" as const);
-  const fresh = isNew(member ? [member] : line.members, history);
-  const since = history && `New since ${clockTime(history.from, { hint: false })}`;
+  const fresh = (member ? [member] : line.members).some(({ since }) => isNew(since, newFrom));
   const where = row.where;
   const forks = group && !expanded ? groupForks(line) : [];
   const tally = row.sub ? undefined : line.rollout?.tally;
@@ -289,9 +279,7 @@ function LineRow({
       }}
       icon={iconOf(line, member)}
       tone={tone}
-      fresh={
-        fresh && since && <span className="yours-new" role="img" aria-label={since} title={since} />
-      }
+      fresh={fresh && <NewDot words={`New since ${clockTime(newFrom ?? "", { hint: false })}`} />}
       strong={!/^\d+ forks?$/.test(where)}
       where={<ForkName fork={where} services={services} />}
       what={
@@ -591,7 +579,7 @@ export function TodayTable({
                           open={opened}
                           expanded={row.sub ? opened : expanded}
                           services={services}
-                          history={history}
+                          newFrom={briefing.today?.newFrom}
                           onToggle={toggle}
                         />,
                         ...(opened ? [body(row)] : []),

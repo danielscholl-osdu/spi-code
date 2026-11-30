@@ -40,6 +40,8 @@ const CauseSchema = z.strictObject({
           url: z.string(),
           label: z.string(),
           age: z.string().optional(),
+          // Dependabot and Other only: when the PR opened.
+          since: ObservedAtSchema.optional(),
           count: z.int().positive(),
         }),
       ),

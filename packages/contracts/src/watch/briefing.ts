@@ -762,6 +762,8 @@ export const TodaySummarySchema = z.strictObject({
       message: "Today keeps at most three scheduled moving rows",
     }),
   history: TodayHistorySchema,
+  // The last look on an earlier day than the push; absent when none is known.
+  newFrom: ObservedAtSchema.optional(),
 });
 export type TodaySummary = z.infer<typeof TodaySummarySchema>;
 export type TodayHistory = z.infer<typeof TodayHistorySchema>;

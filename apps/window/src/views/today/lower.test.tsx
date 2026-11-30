@@ -15,6 +15,7 @@ import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { todayGaps } from "../../components/evidence/today-gaps.js";
 import { clockTime } from "../../time.js";
 import { CanWait, causeRow } from "./CanWait.js";
+import { flowCells } from "./fleet.js";
 import { activity, activityRows, automationRows, runningJobs, windowWords } from "./Lower.js";
 
 const recorded = () => ViewSnapshotSchema.parse(JSON.parse(current));
@@ -337,6 +338,81 @@ it.each([
     );
     expect(cells.map((found) => [found[0], found[2]])).toEqual([[where, status]]);
     expect(causeRow(row, notRead).where).toBe(where);
+  },
+);
+
+const LOOK = "2026-11-06T08:00:00Z";
+const opened = (since?: string) => ({
+  id: "pr",
+  url: "https://pr",
+  label: "PR #1",
+  count: 1,
+  since,
+});
+const OLD = opened("2026-11-05T08:00:00Z");
+const NEW = opened("2026-11-06T09:00:00Z");
+const program: Partial<CanWaitCause["forks"][number]> = { group: "program", objects: [NEW] };
+const STACK = "osdu-spi-stack";
+
+it.each([
+  ["opened since", [held("legal", { objects: [NEW, OLD] })], 1, 1, ""],
+  ["opened before", [held("legal", { objects: [OLD] })], 0, 0, ""],
+  ["opened at the look", [held("legal", { objects: [opened(LOOK)] })], 0, 0, ""],
+  ["an unknown open time", [held("legal", { objects: [opened()] })], 0, 0, ""],
+  [
+    "a fork not read beside one read",
+    [held("legal", { objects: [NEW], notRead: true }), held("file", { objects: [NEW] })],
+    1,
+    1,
+    "",
+  ],
+  ["an unknown group", [held("x", { group: "unknown", objects: [NEW] })], 0, 0, ""],
+  ["a program PR", [held("legal"), held(STACK, program)], 1, 0, `and 1 on ${STACK}`],
+  [
+    "two program repositories",
+    [held("legal"), held(STACK, program), held("osdu-spi", program)],
+    2,
+    0,
+    "and 2 on 2 repositories",
+  ],
+  [
+    "a program repository not read",
+    [held("legal"), held(STACK, { ...program, notRead: true })],
+    0,
+    0,
+    `${STACK} not read`,
+  ],
+  ["only a program repository", [held(STACK, program)], 1, 0, ""],
+] as [string, CanWaitCause["forks"], number, number, string][])(
+  "a Backlog row and its tile mark new PRs: %s",
+  async (_case, forks, row, tile, outside) => {
+    const body = recorded();
+    const today = todayOf(body);
+    const causes: CanWaitCauses = {
+      rows: [cause({ forks })],
+      notRead: { release: [], dependabot: [], other: [], issue: [], alert: [] },
+    };
+    for (const newFrom of [LOOK, undefined]) {
+      Object.assign(today, { causes, newFrom });
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      await act(async () =>
+        root.render(<CanWait causes={causes} snapshot={body} services={new Set()} />),
+      );
+      const words = (count: number) =>
+        newFrom && count ? `${count} new since ${clockTime(newFrom, { hint: false })}` : undefined;
+      expect(container.querySelector(".yours-new")?.getAttribute("aria-label") ?? undefined).toBe(
+        words(row),
+      );
+      expect(container.querySelector("[data-outside]")?.textContent ?? "").toBe(outside);
+      expect(flowCells(body)?.doors.map(({ fresh }) => fresh)).toEqual([
+        undefined,
+        undefined,
+        words(tile),
+        undefined,
+      ]);
+      await act(async () => root.unmount());
+    }
   },
 );
 

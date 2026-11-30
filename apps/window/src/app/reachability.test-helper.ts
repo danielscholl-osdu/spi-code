@@ -1807,7 +1807,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "cause-objects": {
     patterns: [
       "forks/#/count",
-      ...["id", "url", "label", "age", "count"].map((leaf) => `forks/#/objects/#/${leaf}`),
+      ...["id", "url", "label", "age", "since", "count"].map((leaf) => `forks/#/objects/#/${leaf}`),
     ].map((leaf) => `/briefing/today/causes/rows/#/${leaf}`),
     reason:
       "spicode-mw0.12: a cause's fork pill names the fork and what it holds, and opens the service page row holding its objects",

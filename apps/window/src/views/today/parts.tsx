@@ -183,6 +183,11 @@ export function rowWhere(line: Pick<TodayLine, "forks" | "members" | "subject">)
   return forks.length === 1 ? (forks[0] ?? line.subject) : forksWord(forks.length);
 }
 
+/** Marks what is new since the last look on an earlier day; its words say since when. */
+export function NewDot({ words }: { words: string }) {
+  return <span className="yours-new" role="img" aria-label={words} title={words} />;
+}
+
 /** One row under the six columns: icon, Where, What, Status, Open, When. */
 export function Row(props: RowProps) {
   const { icon, tone, where, strong, fresh, what, detail, status, open, when, className } = props;

@@ -16,7 +16,7 @@ export type BoxCell = Omit<FlowCell, "id"> & { id: string };
 
 function Hit({ cell }: { cell: BoxCell }) {
   if (!cell.open) return null;
-  const name = [cell.label, `${cell.value}${cell.spoken ?? ""}`, cell.more, cell.sub]
+  const name = [cell.label, `${cell.value}${cell.spoken ?? ""}`, cell.more, cell.sub, cell.fresh]
     .filter(Boolean)
     .join(", ")
     .replace(", · ", ", ");
@@ -46,6 +46,7 @@ export function Cell({ cell, as }: { cell: BoxCell; as: "station" | "door" }) {
         {...{ [`data-${as}`]: cell.id }}
         data-tone={cell.tone}
         data-target={cell.target}
+        data-new={cell.fresh ? "" : undefined}
         {...(cell.open ? {} : { title: cell.title })}
       >
         <Hit cell={cell} />

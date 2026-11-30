@@ -15,6 +15,8 @@ import { createSnapshotStore } from "./snapshots.js";
 /** Takes a migrated database back to v5, where every sweep added a snapshot row. */
 function toV5(db: DatabaseSync): void {
   db.exec(`
+    ALTER TABLE seen_baselines DROP COLUMN earlier_at;
+    ALTER TABLE seen_baselines DROP COLUMN pulls_at;
     DROP TABLE snapshots_shown;
     DROP INDEX facts_snapshots_fleet;
     CREATE INDEX facts_snapshots_fleet_cursor ON facts_snapshots (fleet, cursor);
@@ -106,11 +108,12 @@ describe("store migrations", () => {
         { version: 4 },
         { version: 5 },
         { version: 6 },
+        { version: 7 },
       ]);
     },
   );
 
-  it("keeps a v3 seen baseline readable, with no runs observation", () => {
+  it("keeps a v3 seen baseline readable, with no runs observation or earlier look", () => {
     const db = open();
     migrate(db);
     toV5(db);
@@ -131,9 +134,22 @@ describe("store migrations", () => {
       items: [],
       at: 1_760_000_000_000,
       observedAt: null,
+      pullsAt: null,
+      earlierAt: null,
     });
-    expect(seen.acknowledge("osdu", 8, [], 1_760_000_100_000, 1_759_999_000_000)).toBe(true);
-    expect(seen.baseline("osdu")?.observedAt).toBe(1_759_999_000_000);
+    expect(
+      seen.acknowledge("osdu", 8, [], 1_760_000_100_000, 1_759_999_000_000, {
+        pullsAt: 1_759_998_000_000,
+        earlierAt: 1_759_900_000_000,
+      }),
+    ).toBe(true);
+    expect(seen.baseline("osdu")).toMatchObject({
+      observedAt: 1_759_999_000_000,
+      pullsAt: 1_759_998_000_000,
+      earlierAt: 1_759_900_000_000,
+    });
+    expect(seen.acknowledge("osdu", 8, [], 1_760_000_200_000)).toBe(false);
+    expect(seen.baseline("osdu")?.earlierAt).toBe(1_759_900_000_000);
   });
 
   it("rolls back v2 and v3 without changing v1 data or its migration ledger", () => {
@@ -151,7 +167,7 @@ describe("store migrations", () => {
     expect(db.prepare("SELECT * FROM run_events").all()).toEqual(events);
     db.exec("DROP TABLE facts_snapshots");
     migrate(db);
-    expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(6);
+    expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(7);
   });
 });
 
@@ -200,7 +216,7 @@ describe("the v6 snapshot migration", () => {
       expect(db.prepare("SELECT * FROM facts_snapshots ORDER BY cursor").all()).toEqual(latest);
       expect(db.prepare("SELECT COUNT(*) AS count FROM snapshots_shown").get()?.count).toBe(0);
       expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(
-        6,
+        7,
       );
       expect(bytes()).toBeLessThan(before / 10);
       createLeaseStore(db).acquire("a", "sweeper", 100, 2000);

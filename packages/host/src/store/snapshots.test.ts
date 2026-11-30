@@ -165,7 +165,11 @@ it("replaces each fleet's one snapshot and keeps the cursor increasing across a 
 it("acknowledges a shown cursor for a day after it was last shown, and each fleet's newest always", () => {
   const snapshots = createSnapshotStore(db);
   const t0 = Date.parse("2026-11-24T08:00:00.000Z");
-  const shown = (cursor: number) => ({ items: [{ id: `item-${cursor}` }], observedAt: cursor });
+  const shown = (cursor: number) => ({
+    items: [{ id: `item-${cursor}` }],
+    observedAt: cursor,
+    pullsAt: cursor,
+  });
   snapshots.recordShown("a", 1, shown(1), t0);
   snapshots.recordShown("a", 2, shown(2), t0 + 60_000);
   snapshots.recordShown("b", 3, shown(3), t0);
@@ -190,12 +194,12 @@ it("acknowledges a shown cursor for a day after it was last shown, and each flee
     expect(() => snapshots.recordShown("a", 5, shown(5), at)).toThrow(RangeError);
   }
   expect(() => snapshots.recordShown("a", 0, shown(5), t0)).toThrow(RangeError);
-  expect(() => snapshots.recordShown("a", 5, { items: [], observedAt: 0.5 }, t0)).toThrow(
-    RangeError,
-  );
-  expect(() => snapshots.recordShown("a", 5, { items: undefined, observedAt: null }, t0)).toThrow(
-    TypeError,
-  );
+  expect(() =>
+    snapshots.recordShown("a", 5, { items: [], observedAt: 0.5, pullsAt: null }, t0),
+  ).toThrow(RangeError);
+  expect(() =>
+    snapshots.recordShown("a", 5, { items: undefined, observedAt: null, pullsAt: null }, t0),
+  ).toThrow(TypeError);
   expect(db.isTransaction).toBe(false);
   expect(kept()).toHaveLength(2);
 });
@@ -223,7 +227,7 @@ it("stays under 2 MB after a simulated week of five-minute sweeps that are each 
     const facts = { sweep: i, cache: String(i % 10).repeat(96 * 1024) };
     const envelope = { briefing: String(i % 7).repeat(24 * 1024) };
     cursor = snapshots.writeSnapshot(lease, facts, envelope, now);
-    snapshots.recordShown("week", cursor, { items, observedAt: now }, now + 1000);
+    snapshots.recordShown("week", cursor, { items, observedAt: now, pullsAt: now }, now + 1000);
   }
   expect(cursor).toBe(sweeps);
   db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();

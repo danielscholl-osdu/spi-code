@@ -18,11 +18,13 @@ import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { forksWord, gapSelection } from "./fleet.js";
+import { newIn, newWords } from "./fresh.js";
 import { figure, forksFigure } from "./Lower.js";
 import {
   Ago,
   ageInOneUnit,
   ForkName,
+  NewDot,
   PlaceLink,
   Row,
   Section,
@@ -53,6 +55,8 @@ const ICONS: Readonly<Record<CanWaitCause["kind"], IconName>> = {
 
 const PR_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["release", "dependabot", "other"]);
 
+const OUTSIDE_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["dependabot", "other"]);
+
 const isCause = (open: { kind: string; id: string } | null, id: string) =>
   open?.kind === "cause" && open.id === id;
 
@@ -63,6 +67,23 @@ export function openCause(row: string) {
 }
 
 type Fork = CanWaitCause["forks"][number];
+
+/** The PRs of a fork row's cause that program repositories hold, which its count leaves out. */
+function outsideWords(cause: CanWaitCause): string | undefined {
+  const program = cause.forks.filter(({ group }) => group === "program");
+  if (!OUTSIDE_KINDS.has(cause.kind) || program.length === cause.forks.length) return undefined;
+  const unread = program.filter(({ notRead }) => notRead);
+  const read = program.filter(({ notRead }) => !notRead);
+  const places = read.length === 1 ? read[0]?.fork : `${read.length} repositories`;
+  return (
+    [
+      read.length && `and ${read.reduce((sum, { count }) => sum + count, 0)} on ${places}`,
+      unread.length && `${unread.map(({ fork }) => fork).join(", ")} not read`,
+    ]
+      .filter(Boolean)
+      .join(", ") || undefined
+  );
+}
 
 export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
   const forks = cause.forks.filter(({ group, notRead }) => group === "fork" && !notRead);
@@ -326,6 +347,7 @@ export function CanWait({
   head?: boolean;
 }) {
   const open = useOpenSelection();
+  const newFrom = snapshot.briefing.today?.newFrom;
   const heads = useRef(new Map<string, HTMLButtonElement | null>());
   const openCauseId = open?.kind === "cause" ? open.id : undefined;
   useEffect(() => {
@@ -349,6 +371,8 @@ export function CanWait({
           notRead,
         );
         const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
+        const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
+        const outside = outsideWords(cause);
         const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
         const pairs: StatusPair[] = [
           { n: figure(count, gap), word: "open" },
@@ -386,7 +410,18 @@ export function CanWait({
                   {what}
                 </button>
               }
-              detail={detail}
+              fresh={fresh && <NewDot words={fresh} />}
+              detail={
+                outside ? (
+                  <>
+                    {detail}
+                    {detail && " · "}
+                    <span data-outside="">{outside}</span>
+                  </>
+                ) : (
+                  detail
+                )
+              }
               status={
                 <Status
                   pairs={pairs}

@@ -143,6 +143,11 @@ const migrations: Array<string | { sql: string; shrink: boolean }> = [
     `,
     shrink: true,
   },
+  `
+    ALTER TABLE seen_baselines ADD COLUMN pulls_at INTEGER;
+    ALTER TABLE seen_baselines ADD COLUMN earlier_at INTEGER;
+    ALTER TABLE snapshots_shown ADD COLUMN pulls_at INTEGER;
+  `,
 ];
 
 /** Reclaims the pages a migration freed; VACUUM cannot run inside the migration transaction. */

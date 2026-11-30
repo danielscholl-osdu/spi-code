@@ -22,6 +22,9 @@ export type CauseObject = {
   rule?: string;
 };
 
+/** The kinds whose objects carry when they opened, for the window's new mark. */
+const MARKED: ReadonlySet<CauseKind> = new Set(["dependabot", "other"]);
+
 const normalized = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
 const when = (at: string | undefined) => {
   const time = Date.parse(at ?? "");
@@ -105,6 +108,7 @@ export function canWaitCauses(
         ...(members[0].notRead ? { notRead: true as const } : {}),
         objects: members.map(({ id, url, label, since, count }) => ({
           id, url, label, age: age(since, now), count: count ?? 1,
+          ...(MARKED.has(kind) && since && Number.isFinite(Date.parse(since)) ? { since } : {}),
         })),
       })),
     };
