@@ -396,6 +396,34 @@ test.each([
   expect(lines(security)).toEqual(expected);
 });
 
+const CRITICAL = [
+  dep(1, "io.netty:netty-all", "provider/search-azure/pom.xml", { severity: "critical" }),
+];
+const lost = { ...failed, rows: CODE };
+test.each([
+  ["code scanning failed", CRITICAL, { read, rows: CRITICAL }, lost, 1, "warn", [true]],
+  ["code scanning failed, the alert new", [], { read, rows: CRITICAL }, lost, 1, "warn", []],
+  [
+    "its own list failed",
+    CRITICAL,
+    { ...failed, rows: CRITICAL },
+    { read, rows: CODE },
+    1,
+    undefined,
+    [true],
+  ],
+])(
+  "a critical shipped SPI alert tones the chip on its own list: %s",
+  (_, whole, dependabot, scanning, n, tone, overview) => {
+    const facts = withAlerts({ dependabot: whole, code: CODE });
+    facts.securitySources = { [repoOf("search")]: { dependabot, code: scanning } };
+    const view = viewOf(facts, "search", { security: [{ ...failed.read, object: "security" }] });
+    expect(view.security?.chip).toEqual({ open: { n, atLeast: true }, ...(tone ? { tone } : {}) });
+    const rows = view.overview.sections.flatMap((section) => section.rows);
+    expect(rows.filter(({ icon }) => icon === "shield").map(({ held }) => held)).toEqual(overview);
+  },
+);
+
 test("a store from before the lists were kept apart still reads: one repository read for both", () => {
   const facts = withAlerts({ dependabot: DEP, code: CODE });
   const { securitySources: _, ...shipped } = facts;

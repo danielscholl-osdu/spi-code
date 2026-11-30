@@ -124,16 +124,16 @@ export function securityPage(input: ViewInput, needs: readonly ServiceSection[])
   );
   const claimed = new Set<string>();
   let tone: "bad" | "warn" | undefined;
-  /** A critical shipped SPI row is Overview's: its id, its tone and what it asks about. */
+  /** A critical shipped SPI row whose list was read tones the chip; it is Overview's where Overview's row is current. */
   const drawn = (row: AlertRow): ServiceRow => {
     const own = rowOf(row, !lists[row.source].read);
+    if (row.group !== "spi" || row.severity !== "critical" || own.held) return own;
     const id = `security:${row.source}:${row.title.toLowerCase()}`;
-    const section = row.group === "spi" && row.severity === "critical" && !own.held && !claimed.has(id)
-      ? needs.find((need) => need.rows.some((need) => need.id === id && !need.held)) : undefined;
-    if (!section) return own;
-    claimed.add(id);
-    const shown = section.id === "blocked" ? "bad" as const : "warn" as const;
+    const section = needs.find((need) => need.rows.some((need) => need.id === id && !need.held));
+    const shown = section?.id === "blocked" ? "bad" as const : "warn" as const;
     if (tone !== "bad") tone = shown;
+    if (!section || claimed.has(id)) return own;
+    claimed.add(id);
     return { ...own, id, ids: [own.id], tone: shown, item: id, tabs: ["overview"] };
   };
   const sections = GROUPS.flatMap(({ id, label }): TabSection[] => {
