@@ -140,7 +140,15 @@ const TabSectionSchema = z.strictObject({
   /** What its heading's triangle says was not read. */
   gap: z.string().optional(),
   rows: z.array(RowSchema),
-  held: z.array(HeldSchema.extend({ rows: z.array(RowSchema) })).optional(),
+  held: z
+    .array(
+      HeldSchema.extend({
+        rows: z.array(RowSchema),
+        /** How many of the section's own rows come before it; all of them when absent. */
+        after: z.int().nonnegative().optional(),
+      }),
+    )
+    .optional(),
 });
 const RunsSchema = z.strictObject({
   /** Failed workflows proved by this sweep: those Overview's Blocked holds, then the others. */

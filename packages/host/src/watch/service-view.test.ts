@@ -557,6 +557,19 @@ it("counts a line of 1 across the fleet once on each fork it names", () => {
   expect(rowsOf(viewOf(snapshot, "schema")).some((found) => found.id === id)).toBe(false);
 });
 
+it.each(["unknown", "2026-11"])("decodes a sweep whose alerts opened at %j", (createdAt) => {
+  const { view, home } = page("legal", ({ input }) => {
+    critical(input, ["legal"]);
+    const alerts = input.facts.security.data?.["Azure/osdu-spi-legal"];
+    for (const alert of [...(alerts?.dependabot ?? []), ...(alerts?.code ?? [])])
+      alert.createdAt = createdAt;
+  });
+  expect(home?.mark.kind).toBe("count");
+  expect(view.security?.sections.flatMap(({ rows }) => rows.flatMap(({ at }) => at ?? []))).toEqual(
+    [],
+  );
+});
+
 it("gives each fork due a template dispatch one To do row that opens Template", () => {
   const { view } = page("workflow");
   expect(rowsOf(view)[0]).toEqual({

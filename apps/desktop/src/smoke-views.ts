@@ -59,7 +59,7 @@ import { captureResets } from "./smoke-reset.js";
 import { captureRollout } from "./smoke-rollout.js";
 import { captureSecurity } from "./smoke-security.js";
 import { captureService } from "./smoke-service.js";
-import { withServiceLists } from "./smoke-service-lists.js";
+import { SECURITY_GROUP, withServiceLists } from "./smoke-service-lists.js";
 import { withSmokeServiceRuns } from "./smoke-service-runs.js";
 import { captureSidebarPins } from "./smoke-sidebar.js";
 import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
@@ -1310,12 +1310,19 @@ export async function captureSmokeViews(
             }
           }
           if (surface.id === "service-security") {
+            const opener = `document.querySelector('.service-security [data-row="${SECURITY_GROUP.id}"] .yours-head-button')`;
+            await rendered(window, opener);
+            await window.webContents.executeJavaScript(`${opener}.click()`);
             await rendered(
               window,
-              'document.querySelector(".service-security .yours-head-button")',
+              'document.querySelector(".service-security .upstream-opened .upstream-item-link")',
             );
-            await window.webContents.executeJavaScript(
-              'document.querySelector(".service-security .yours-head-button").click()',
+            assert.deepEqual(
+              await window.webContents.executeJavaScript(
+                '[...document.querySelectorAll(".service-security .upstream-opened .upstream-item-link")].map((link) => link.href)',
+              ),
+              SECURITY_GROUP.links,
+              "The grouped Security row must open to a link for each of its alerts",
             );
           }
           if (surface.id === "upstream-row") {

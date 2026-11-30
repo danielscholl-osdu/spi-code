@@ -108,6 +108,37 @@ it("keeps a critical count in its tone where grey counts drop, and a lower bound
   expect(tab()?.querySelector(".service-tab-gap")).not.toBeNull();
 });
 
+it("draws a failure line directly above the rows it covers, and ends it before a current row", async () => {
+  const at = "2026-11-16T22:14:00.000Z";
+  await mount("legal", ({ chip, sections: [spi, upstream, tests] }) => {
+    const [first, second, third] = tests?.rows ?? [];
+    const [own] = upstream?.rows ?? [];
+    if (!spi || !first || !second || !third || !own) throw new Error("Legal's rows missing");
+    const text = "Dependabot alerts not read";
+    const band = (id: string, after?: number) => ({
+      text,
+      at,
+      rows: [{ ...own, id, held: true as const }],
+      ...(after === undefined ? {} : { after }),
+    });
+    const rows = [first, second, third];
+    return { chip, sections: [{ ...spi, rows, held: [band("leads", 1), band("last")] }] };
+  });
+  const drawn = all(".yours-box > *").map(
+    (line) => line.dataset.row?.replace(/^tests:/, "") ?? (line.textContent || line.tagName),
+  );
+  expect(drawn.map((line) => line.replace(/ · Showing.*/, ""))).toEqual([
+    "dep:com.google.guava:guava",
+    "Dependabot alerts not read",
+    "leads",
+    "HR",
+    "code:CodeQL:java/insecure-trustmanager",
+    "dep:org.apache.commons:commons-lang3",
+    "Dependabot alerts not read",
+    "last",
+  ]);
+});
+
 it.each([
   ["both read with none open", { n: 0, atLeast: false }, [], [], "Security", false],
   [

@@ -1539,8 +1539,13 @@ it("counts a service's Waiting threads on its Threads tab, else its Working ones
     all("#app-sidebar [data-nested] .sidebar-thread").filter(({ dataset }) =>
       ["Working", "Waiting on you"].includes(dataset.status ?? ""),
     ).length;
+  const tone = () =>
+    container
+      .querySelector('[role="tab"][data-tab="threads"] .service-tab-count')
+      ?.getAttribute("data-tone");
   expect(sidebar()).toBe(2);
   expect(tab()).toBe("Threads1");
+  expect(tone()).toBe("warn");
 
   host.statuses.set("c", "Working");
   await act(async () => host.relist());
@@ -1550,6 +1555,7 @@ it("counts a service's Waiting threads on its Threads tab, else its Working ones
   host.statuses.set("b", "Working");
   await act(async () => host.relist());
   expect(tab()).toBe("Threads3");
+  expect(tone()).toBeNull();
 
   await click(
     container.querySelector<HTMLElement>('[role="tab"][data-tab="threads"]') as HTMLElement,

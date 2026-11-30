@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { AlertSource, CodeAlertFact, DependencyAlertFact, PastPrFact } from "../../facts.js";
-import { forkPaths, SEVERITY_ORDER } from "../../model/repos.js";
+import { forkPaths, openedAt, SEVERITY_ORDER } from "../../model/repos.js";
 import { plainText } from "../../readings/index.js";
 import { readOf } from "../read-of.js";
 import { type AlertRow, alertRows } from "../service-security.js";
@@ -80,12 +80,16 @@ function groupsOf({ alerts, detail, source }: AlertRow): NonNullable<ServiceRow[
   return [
     ...(rule.length ? [{ id: "rule", items: rule }] : []),
     {
-      id: "alerts", items: alerts.map((alert) => ({
-        id: nameOf(alert), link: linkOf(alert),
-        title: [word(alert.severity), alert.path].filter(Boolean).join(" · "),
-        ...(!detail && alert.summary ? { detail: plainText(alert.summary) } : {}),
-        ...(alert.createdAt ? { at: alert.createdAt } : {}),
-      })),
+      id: "alerts", items: alerts.map((alert) => {
+        const at = openedAt(alert);
+        return {
+          id: nameOf(alert), link: linkOf(alert),
+          title: [word(alert.severity), alert.path].filter(Boolean).join(" · "),
+          ...(!detail && alert.summary
+            ? { detail: [plainText(alert.summary), alert.rule].filter(Boolean).join(" · ") } : {}),
+          ...(at ? { at } : {}),
+        };
+      }),
     },
   ];
 }
@@ -94,7 +98,8 @@ function rowOf(row: AlertRow, held: boolean): ServiceRow {
   const { alerts, source, fix } = row;
   const [first] = alerts;
   const closed = new Map(alerts.flatMap(({ closedPr }) => (closedPr ? [[closedPr.url, closedPr] as const] : [])));
-  const at = alerts.every(({ createdAt }) => createdAt) ? oldestOf(alerts.map(({ createdAt }) => createdAt)) : undefined;
+  const opened = alerts.map(openedAt);
+  const at = opened.every(Boolean) ? oldestOf(opened) : undefined;
   const name = plainText(source === "code" ? row.title.replaceAll("`", "") : row.title.split(":").at(-1) ?? row.title);
   const notes = [
     ...note(splitOf(alerts)), ...note(row.detail && plainText(row.detail)), ...whereOf(alerts),
@@ -139,14 +144,23 @@ export function securityPage(input: ViewInput, needs: readonly ServiceSection[])
   const sections = GROUPS.flatMap(({ id, label }): TabSection[] => {
     const members = rows.filter((row) => row.group === id);
     if (!members.length) return [];
-    const held = SOURCES.filter((source) => !lists[source].read).flatMap((source) => {
-      const kept = members.filter((row) => row.source === source).map(drawn);
+    const current = members.filter((row) => lists[row.source].read);
+    const kept = members.filter((row) => !lists[row.source].read);
+    const leads = (row: AlertRow) => id === "spi" && row.severity === "critical";
+    const after = current.filter(leads).length;
+    const leading = after < current.length ? kept.filter(leads) : [];
+    const bands = (band: readonly AlertRow[]) => SOURCES.flatMap((source) => {
+      const own = band.filter((row) => row.source === source).map(drawn);
       const { at } = lists[source];
-      return kept.length ? [{ text: `${NAMES[source]} not read`, ...(at ? { at } : {}), rows: kept }] : [];
+      return own.length ? [{ text: `${NAMES[source]} not read`, ...(at ? { at } : {}), rows: own }] : [];
     });
+    const held = [
+      ...bands(leading).map((band) => ({ ...band, after })),
+      ...bands(kept.filter((row) => !leading.includes(row))),
+    ];
     return [{
       id, label: members.some(({ tooling }) => tooling) ? `${label} and tooling` : label,
-      rows: members.filter((row) => lists[row.source].read).map(drawn),
+      rows: current.map(drawn),
       ...(held.length ? { held } : {}),
     }];
   });

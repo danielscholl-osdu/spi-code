@@ -49,6 +49,8 @@ function row(
   };
 }
 const provider = "provider/storage-azure";
+const GROUP = "spi:code:CodeQL:java/spring-disabled-csrf-protection";
+export const SECURITY_GROUP = { id: GROUP, links: [3, 2].map((n) => alert(n, false).url) };
 
 /** The Nov 6 sweep read no alerts, so the Security capture gets one fork with alerts in all three groups. */
 const SECURITY: NonNullable<ServiceView["security"]> = {
@@ -59,7 +61,7 @@ const SECURITY: NonNullable<ServiceView["security"]> = {
       label: "Shipped SPI code",
       rows: [
         row(
-          "spi:code:CodeQL:java/spring-disabled-csrf-protection",
+          GROUP,
           "High",
           "Disabled Spring CSRF protection",
           `${provider} · AADSecurityConfig.java, AzureIstioSecurityConfig.java`,

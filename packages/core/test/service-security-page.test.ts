@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { expect, test } from "vitest";
 import type { ServiceRow } from "../src/brief/service/contract";
 import { closedFix } from "../src/brief/service-security";
@@ -16,6 +17,7 @@ import type { SweepReads } from "../src/sweep/index";
 import { servicePages } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
+const viewSchema = ViewSnapshotSchema.shape.services.unwrap().element.shape.view.unwrap();
 const repoOf = (fork: string) => `Azure/osdu-spi-${fork}`;
 const NOW = SWEEP_1116_NOW.toISOString();
 const KEPT = "2026-11-16T22:14:00.000Z";
@@ -108,14 +110,23 @@ const line = ({ part, what, notes = [], closed: shut = [], status, link, held }:
     .filter(Boolean)
     .join(" | ");
 const lines = ({ sections }: Page) =>
-  sections.flatMap(({ label, gap, rows, held = [] }) => [
-    `${label}${gap ? ` △ ${gap}` : ""}`,
-    ...rows.map((row) => `  ${line(row)}`),
-    ...held.flatMap((band) => [
-      `  ${band.text}${band.at ? ` ${band.at.slice(11, 16)}` : ""}`,
-      ...band.rows.map((row) => `  ${line(row)}`),
-    ]),
-  ]);
+  sections.flatMap(({ label, gap, rows, held = [] }) => {
+    let drawn = 0;
+    const upTo = (end = rows.length) => {
+      const next = rows.slice(drawn, end).map((row) => `  ${line(row)}`);
+      drawn = Math.max(drawn, end);
+      return next;
+    };
+    return [
+      `${label}${gap ? ` △ ${gap}` : ""}`,
+      ...held.flatMap((band) => [
+        ...upTo(band.after),
+        `  ${band.text}${band.at ? ` ${band.at.slice(11, 16)}` : ""}`,
+        ...band.rows.map((row) => `  ${line(row)}`),
+      ]),
+      ...upTo(),
+    ];
+  });
 const rowOf = ({ sections }: Page, id: string) =>
   sections
     .flatMap(({ rows, held = [] }) => [...rows, ...held.flatMap((band) => band.rows)])
@@ -235,6 +246,88 @@ test("a group says its split with what has no severity, never a rule's, and no a
     "Rule severity | Error",
     `CodeQL #2 | Medium · ${path}`,
     `CodeQL #3 | ${path} | ${ago(10).slice(0, 10)}`,
+  ]);
+});
+
+test.each(["unknown", "", "2026-11", "2026-11-31"])(
+  "an alert opened at %j stands with When blank, alone, in a group and as its oldest, and the page decodes",
+  (createdAt) => {
+    const manifest = "provider/search-azure/pom.xml";
+    const critical = { severity: "critical" as const };
+    const view = viewOf(
+      withAlerts({
+        dependabot: [
+          dep(1, "alone", manifest, { createdAt, ...critical }),
+          dep(2, "mixed", manifest, { createdAt }),
+          dep(3, "mixed", manifest),
+          dep(4, "dated", manifest),
+          dep(5, "dated", manifest, { createdAt: ago(20) }),
+        ],
+        code: [code(6, "java/xss", "search-core/src/main/java/A.java", { createdAt })],
+      }),
+    );
+    const decoded = viewSchema.parse(view).security as Page;
+    const when = (id: string) => rowOf(decoded, id)?.at;
+    expect(when("spi:dep:alone")).toBeUndefined();
+    expect(when("spi:dep:mixed")).toBeUndefined();
+    expect(when("upstream:code:CodeQL:java/xss")).toBeUndefined();
+    expect(when("spi:dep:dated")).toBe(ago(20));
+    expect(
+      rowOf(decoded, "spi:dep:mixed")?.groups?.flatMap((group) => group.items.map(({ at }) => at)),
+    ).toEqual([ago(10), undefined]);
+  },
+);
+
+test("alerts share an Advisory heading only under one GHSA, and each of several says its own", () => {
+  const same = { summary: "Vulnerable OpenSSL included" };
+  const manifest = "pom.xml";
+  const said = (row: ServiceRow | undefined) => [
+    row?.notes?.[0]?.text,
+    ...(row?.groups ?? []).flatMap((group) =>
+      group.items.map(({ lead, link, title, detail }) =>
+        [lead ?? link?.label, title, detail].filter(Boolean).join(" | "),
+      ),
+    ),
+  ];
+  const group = (...advisories: string[]) =>
+    said(
+      rowOf(
+        page(
+          withAlerts({
+            dependabot: advisories.map((advisory, at) =>
+              dep(9 - at, "openssl", manifest, { ...same, advisory }),
+            ),
+            code: [],
+          }),
+        ),
+        "upstream:dep:openssl",
+      ),
+    );
+  expect(group("GHSA-a", "GHSA-a")).toEqual([
+    same.summary,
+    `Advisory | ${same.summary} | GHSA-a`,
+    "Dependabot #9 | High · pom.xml",
+    "Dependabot #8 | High · pom.xml",
+  ]);
+  expect(group("GHSA-a", "GHSA-b")).toEqual([
+    manifest,
+    `Dependabot #9 | High · pom.xml | ${same.summary} · GHSA-a`,
+    `Dependabot #8 | High · pom.xml | ${same.summary} · GHSA-b`,
+  ]);
+  expect(group("", "")).toEqual([
+    manifest,
+    `Dependabot #9 | High · pom.xml | ${same.summary}`,
+    `Dependabot #8 | High · pom.xml | ${same.summary}`,
+  ]);
+  expect(group("")).toEqual([same.summary, `Advisory | ${same.summary}`, "Path | pom.xml"]);
+
+  const cryptography = rowOf(page(sweep1116Facts(), "crs-catalog"), "tests:dep:cryptography");
+  const own = said(cryptography).filter((text) => text?.includes("Vulnerable OpenSSL included in"));
+  expect(own.map((text) => text?.split(" | ").at(-1)?.split(" · ").at(-1)).sort()).toEqual([
+    "GHSA-537c-gmf6-5ccf",
+    "GHSA-5cpq-8wj7-hf2v",
+    "GHSA-v8gr-m533-ghj9",
+    "GHSA-x4qr-2fvf-3mr5",
   ]);
 });
 
@@ -423,6 +516,50 @@ test.each([
     expect(rows.filter(({ icon }) => icon === "shield").map(({ held }) => held)).toEqual(overview);
   },
 );
+
+test("a held critical shipped SPI row follows the current critical ones and leads the current rest", () => {
+  const spi = "provider/search-azure/pom.xml";
+  const java = "provider/search-azure/src/main/java";
+  const critical = { severity: "critical" as const };
+  const rows = [
+    dep(1, "netty", spi, critical),
+    dep(2, "guava", spi),
+    dep(3, "core", "pom.xml", critical),
+  ];
+  const scanning = [
+    code(4, "java/sqli", `${java}/A.java`, critical),
+    code(5, "java/csrf", `${java}/B.java`),
+    code(6, "java/xss", "search-core/src/main/java/C.java"),
+  ];
+  const held = (current: CodeAlertFact[]) =>
+    page(apart({ ...failed, rows }, { read, rows: current }));
+  const band = [
+    DEP_HELD,
+    `  ~Critical | netty → 2.0.0 | Advisory 1 · ${spi} | 1 open | Dependabot #1`,
+  ];
+  const csrf = "  High | Rule java/csrf | provider/search-azure · B.java | 1 open | CodeQL #5";
+  const rest = [DEP_HELD, `  ~High | guava → 2.0.0 | Advisory 2 · ${spi} | 1 open | Dependabot #2`];
+  const upstream = [
+    "Shipped upstream code",
+    "  High | Rule java/xss | search-core · C.java | 1 open | CodeQL #6",
+    DEP_HELD,
+    "  ~Critical | core → 2.0.0 | Advisory 3 · pom.xml | 1 open | Dependabot #3",
+  ];
+  const both = held(scanning);
+  expect(lines(both)).toEqual([
+    "Shipped SPI code",
+    "  Critical | Rule java/sqli | provider/search-azure · A.java | 1 open | CodeQL #4",
+    ...band,
+    csrf,
+    ...rest,
+    ...upstream,
+  ]);
+  expect(both.chip).toEqual({ open: { n: 3, atLeast: true }, tone: "warn" });
+  const alone = held(scanning.slice(1));
+  expect(lines(alone)).toEqual(["Shipped SPI code", ...band, csrf, ...rest, ...upstream]);
+  expect(alone.chip).toEqual({ open: { n: 2, atLeast: true } });
+  expect(lines(held([])).slice(0, 4)).toEqual(["Shipped SPI code", ...band, rest[1]]);
+});
 
 test("a store from before the lists were kept apart still reads: one repository read for both", () => {
   const facts = withAlerts({ dependabot: DEP, code: CODE });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ServiceView } from "@spi-code/contracts";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { GapMark } from "../today/marks.js";
 import { Section } from "../today/parts.js";
 import { Window } from "../upstream/Rows.js";
@@ -21,7 +21,7 @@ const windowWords = ({ id, window }: TabSectionData) => {
     : `The oldest run held is ${window} old; older runs were not read`;
 };
 
-/** One section of a tab; the rows older reads held come last, each group under its band. */
+/** One section of a tab; a group an older read held is under its band, last unless it leads some of the rows. */
 export function TabSection({
   section,
   head,
@@ -34,6 +34,7 @@ export function TabSection({
   const { id, label, window, gap, rows, held = [] } = section;
   const drawn = (shown: TabSectionData["rows"]): ReactNode[] =>
     shown.map((row) => <ServiceRowView key={row.id} row={row} context={context} />);
+  const ends = held.map(({ after = rows.length }) => after);
   if (rows.length === 0 && held.length === 0)
     return (
       <div className="yours-section" data-section={id}>
@@ -58,8 +59,15 @@ export function TabSection({
         </>
       }
     >
-      {drawn(rows)}
-      {held.map((group) => [<HeldBand key={group.text} held={group} />, ...drawn(group.rows)])}
+      {held.map((group, at) => (
+        <Fragment key={`${ends[at]}:${group.text}`}>
+          {drawn(rows.slice(ends[at - 1] ?? 0, ends[at]))}
+          <HeldBand held={group} />
+          {drawn(group.rows)}
+          {(ends[at] ?? 0) < rows.length && <hr className="service-held-end" />}
+        </Fragment>
+      ))}
+      {drawn(rows.slice(ends.at(-1) ?? 0))}
     </Section>
   );
 }

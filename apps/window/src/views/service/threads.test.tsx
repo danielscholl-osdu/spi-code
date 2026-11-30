@@ -84,7 +84,7 @@ const sections = () =>
 const figures = (threads: readonly ThreadSummary[] | null) => {
   const { chips = [], partial } =
     THREADS_TAB.figures?.({ id: "search", home, snapshot: body, threads }) ?? {};
-  return [...chips.map(({ tone, figure }) => `${figure} ${tone}`), partial];
+  return [...chips, partial];
 };
 const NEW = "New thread";
 const button = () => text(container, ".scope-threads-new");
@@ -116,9 +116,6 @@ it("holds each of the fork's threads in one section under where it lands", async
     ["Done", "2 threads | Thread fand 1 more"],
   ]);
   expect(button()).toBe(NEW);
-  expect(figures(threads)).toEqual(["1 warn", false]);
-  expect(figures(threads.slice(1))).toEqual(["1 undefined", false]);
-  expect(figures(threads.slice(2))).toEqual([false]);
   await act(async () =>
     container.querySelector<HTMLElement>("[data-thread-fold] .yours-head-button")?.click(),
   );

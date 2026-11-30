@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { z } from "zod";
 import { type ServiceDef, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type {
@@ -237,6 +238,11 @@ function severeCount(counts: Partial<Record<Severity, number>>): number {
   return (counts.critical ?? 0) + (counts.high ?? 0);
 }
 
+const DATE = z.iso.datetime({ offset: true });
+/** When an alert opened, where GitHub gave a date. */
+export const openedAt = ({ createdAt }: Pick<DependencyAlertFact, "createdAt">) =>
+  DATE.safeParse(createdAt).success ? createdAt : undefined;
+
 function dependencyGroups(alerts: readonly DependencyAlertFact[], p: Paths): AlertGroup[] {
   const groups = new Map<string, AlertGroup>();
   for (const a of alerts) {
@@ -261,7 +267,8 @@ function dependencyGroups(alerts: readonly DependencyAlertFact[], p: Paths): Ale
       const reach = reachOf(a.manifest, a.scope);
       if (REACH_RANK[reach] < REACH_RANK[g.reach]) g.reach = reach;
     }
-    if (a.createdAt && (!g.since || Date.parse(a.createdAt) < Date.parse(g.since))) g.since = a.createdAt;
+    const opened = openedAt(a);
+    if (opened && (!g.since || Date.parse(opened) < Date.parse(g.since))) g.since = opened;
     g.count++;
     g.counts[a.severity] = (g.counts[a.severity] ?? 0) + 1;
     if (!a.fixed) g.unfixed++;
@@ -305,7 +312,8 @@ function codeGroups(alerts: readonly CodeAlertFact[], p: Paths): AlertGroup[] {
       variants.set(variant, g);
       groups.set(baseId, variants);
     }
-    if (a.createdAt && (!g.since || Date.parse(a.createdAt) < Date.parse(g.since))) g.since = a.createdAt;
+    const opened = openedAt(a);
+    if (opened && (!g.since || Date.parse(opened) < Date.parse(g.since))) g.since = opened;
     g.count++;
     if (a.severity) g.counts[a.severity] = (g.counts[a.severity] ?? 0) + 1;
   }

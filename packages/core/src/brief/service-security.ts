@@ -27,7 +27,7 @@ export interface AlertRow {
   severity?: Severity;
   /** Null when an alert has no fixed version; absent on a rule. */
   fix?: string | null;
-  /** The advisory, when every alert shares it. */
+  /** The advisory's summary, when every alert is under the one GHSA. */
   detail?: string;
 }
 
@@ -74,20 +74,20 @@ export function alertRows(
   paths: Paths,
   past: readonly PastPrFact[],
 ): AlertRow[] {
-  const rows = new Map<string, AlertRow & { fixes: (string | null)[]; details: Set<string> }>();
+  const rows = new Map<string, AlertRow & { fixes: (string | null)[]; advisories: Set<string> }>();
   const add = (
     key: string,
     base: Omit<AlertRow, "id" | "alerts" | "severity" | "fix" | "detail">,
     alert: RowAlert,
     fix: string | null | undefined,
-    detail: string,
+    advisory?: string,
   ) => {
     const id = `${base.group}:${key}`;
-    const row = rows.get(id) ?? { id, ...base, alerts: [], fixes: [], details: new Set<string>() };
+    const row = rows.get(id) ?? { id, ...base, alerts: [], fixes: [], advisories: new Set<string>() };
     if (base.tooling) row.tooling = true;
     row.alerts.push(alert);
     if (fix !== undefined) row.fixes.push(fix);
-    row.details.add(detail);
+    if (advisory) row.advisories.add(advisory);
     if (alert.severity && rank(alert.severity) < rank(row.severity)) row.severity = alert.severity;
     rows.set(id, row);
   };
@@ -108,7 +108,7 @@ export function alertRows(
         ...(pr ? { closedPr: { number: pr.number, url: pr.url } } : {}),
       },
       a.fixed ?? null,
-      a.summary,
+      a.advisory || `#${a.number}`,
     );
   }
   for (const a of alerts.code ?? []) {
@@ -127,12 +127,11 @@ export function alertRows(
         tool: a.tool || "Code scanning",
       },
       undefined,
-      "",
     );
   }
   return [...rows.values()]
-    .map(({ fixes, details, ...row }) => {
-      const [detail] = details;
+    .map(({ fixes, advisories, ...row }) => {
+      const detail = advisories.size === 1 ? row.alerts[0]?.summary : undefined;
       const fix = fixes.includes(null)
         ? null
         : fixes.reduce<string | undefined>((best, v) => (v && (!best || newerVersion(v, best)) ? v : best), undefined);
@@ -140,7 +139,7 @@ export function alertRows(
         ...row,
         alerts: row.alerts.sort((a, b) => rank(a.severity) - rank(b.severity) || b.number - a.number),
         ...(row.source === "dependabot" ? { fix: fix ?? null } : {}),
-        ...(details.size === 1 && detail ? { detail } : {}),
+        ...(detail ? { detail } : {}),
       };
     })
     .sort(

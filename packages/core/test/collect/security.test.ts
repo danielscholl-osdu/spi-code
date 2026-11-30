@@ -284,6 +284,48 @@ describe("readSecurity", () => {
     expect(hidden.own?.dependabot.rows).toBeUndefined();
   });
 
+  test("both lists failed after one was: each keeps the rows and time of its own last read", async () => {
+    const repo = ctx.fleet.repos[0] as string;
+    let prev: SecurityRead | undefined;
+    let kept: Record<string, AlertSources> | undefined;
+    const sweep = async (observed: string, dependabot?: number, scanning?: number) => {
+      const context = createContext({ clock: { now: () => new Date(observed) } });
+      const client = gh((path) => {
+        const [alert, number] = path.includes("dependabot") ? [DEP, dependabot] : [CODE, scanning];
+        return number ? { ok: true, data: `${JSON.stringify({ ...alert, number })}\n` } : failed();
+      });
+      const last = kept;
+      const apart = {
+        kept: last,
+        keep: (sources: Record<string, AlertSources>) => {
+          kept = sources;
+        },
+      };
+      prev = await readSecurity(client, prev, context, apart).catch(() => prev);
+      const own = kept?.[repo];
+      return [own?.dependabot, own?.code].map((source) => [
+        source?.rows?.map(({ number }) => number),
+        source?.read.failure ? source.read.retainedFrom : source?.read.observedAt,
+        !!source?.read.failure,
+      ]);
+    };
+    expect(await sweep(BEFORE, 1, 2)).toEqual([
+      [[1], BEFORE, false],
+      [[2], BEFORE, false],
+    ]);
+    expect(await sweep(NOW, undefined, 3)).toEqual([
+      [[1], BEFORE, true],
+      [[3], NOW, false],
+    ]);
+    const last = [
+      [[1], BEFORE, true],
+      [[3], NOW, true],
+    ];
+    expect(await sweep("2026-11-05T09:00:00.000Z")).toEqual(last);
+    expect(await sweep("2026-11-05T10:00:00.000Z")).toEqual(last);
+    expect(prev?.data[repo]?.code?.map(({ number }) => number)).toEqual([2]);
+  });
+
   test("reads only the caller's fleet and keeps each fleet independent", async () => {
     const run = async (repo: string) => {
       const context = createContext({
