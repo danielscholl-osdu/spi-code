@@ -8,9 +8,10 @@ import type { DatabaseSync } from "node:sqlite";
 const lowercaseUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 type CleanupRow = {
-  rowid: number;
   thread_id: string | null;
   session_id: string | null;
+  thread_id_bytes: string;
+  session_id_bytes: string | null;
   thread_id_has_nul: number;
   session_id_has_nul: number | null;
   has_journal_rows: number;
@@ -93,10 +94,10 @@ async function walkDirectory(
 
   const beforeRemove = await lstat(path, operation);
   if (stopping()) return false;
-  if (beforeRemove === undefined) return true;
+  if (beforeRemove === undefined) return complete;
   if (beforeRemove === false) return false;
   if (beforeRemove.isSymbolicLink() || !beforeRemove.isDirectory()) {
-    if (target) return true;
+    if (target) return false;
     return unlink(path, operation);
   }
   try {
@@ -105,7 +106,9 @@ async function walkDirectory(
     if (errorCode(error) !== "ENOENT") return false;
   }
   if (stopping()) return false;
-  return complete && (await lstat(path, operation)) === undefined;
+  const afterRemove = await lstat(path, operation);
+  if (stopping()) return false;
+  return complete && afterRemove === undefined;
 }
 
 async function removeDirectory(
@@ -151,45 +154,71 @@ export function startThreadCleanup(db: DatabaseSync, appData: string): ThreadCle
     );
     return pending;
   };
-  const rows = db
-    .prepare(`
-      SELECT pending.rowid,
-        CASE
-          WHEN instr(CAST(pending.thread_id AS BLOB), x'00') = 0 THEN pending.thread_id
-        END AS thread_id,
-        CASE
-          WHEN instr(CAST(pending.session_id AS BLOB), x'00') = 0 THEN pending.session_id
-        END AS session_id,
-        instr(CAST(pending.thread_id AS BLOB), x'00') AS thread_id_has_nul,
-        instr(CAST(pending.session_id AS BLOB), x'00') AS session_id_has_nul,
-        EXISTS (
-          SELECT 1 FROM thread_engine_journal journal
-          WHERE journal.thread_id = pending.thread_id
-        ) AS has_journal_rows,
-        EXISTS (
-          SELECT 1 FROM thread_session_ids link
-          WHERE link.id = pending.thread_id
-        ) AS has_session_link,
-        EXISTS (
-          SELECT 1 FROM thread_session_ids link
-          WHERE link.id <> pending.thread_id
-            AND lower(link.session_id) = lower(pending.session_id)
-        ) AS session_is_shared
-      FROM thread_pending_cleanup pending
-      ORDER BY pending.rowid
-    `)
-    .all() as CleanupRow[];
-  const busyTimeout = db.prepare("PRAGMA busy_timeout");
-  const removeRecord = db.prepare("DELETE FROM thread_pending_cleanup WHERE rowid = ?");
+  let snapshot: {
+    rows: CleanupRow[];
+    busyTimeout: ReturnType<DatabaseSync["prepare"]>;
+    removeRecord: ReturnType<DatabaseSync["prepare"]>;
+  };
+  try {
+    snapshot = {
+      rows: db
+        .prepare(`
+          SELECT
+            CASE
+              WHEN instr(CAST(pending.thread_id AS BLOB), x'00') = 0 THEN pending.thread_id
+            END AS thread_id,
+            CASE
+              WHEN instr(CAST(pending.session_id AS BLOB), x'00') = 0 THEN pending.session_id
+            END AS session_id,
+            hex(CAST(pending.thread_id AS BLOB)) AS thread_id_bytes,
+            hex(CAST(pending.session_id AS BLOB)) AS session_id_bytes,
+            instr(CAST(pending.thread_id AS BLOB), x'00') AS thread_id_has_nul,
+            instr(CAST(pending.session_id AS BLOB), x'00') AS session_id_has_nul,
+            EXISTS (
+              SELECT 1 FROM thread_engine_journal journal
+              WHERE journal.thread_id = pending.thread_id
+            ) AS has_journal_rows,
+            EXISTS (
+              SELECT 1 FROM thread_session_ids link
+              WHERE link.id = pending.thread_id
+            ) AS has_session_link,
+            EXISTS (
+              SELECT 1 FROM thread_session_ids link
+              WHERE link.id <> pending.thread_id
+                AND lower(link.session_id) = lower(pending.session_id)
+            ) AS session_is_shared
+          FROM thread_pending_cleanup pending
+          ORDER BY pending.rowid
+        `)
+        .all() as CleanupRow[],
+      busyTimeout: db.prepare("PRAGMA busy_timeout"),
+      removeRecord: db.prepare(`
+        DELETE FROM thread_pending_cleanup
+        WHERE hex(CAST(thread_id AS BLOB)) = ?
+          AND (
+            (? IS NULL AND session_id IS NULL)
+            OR hex(CAST(session_id AS BLOB)) = ?
+          )
+      `),
+    };
+  } catch {
+    return {
+      done: Promise.resolve(),
+      stop: () => undefined,
+    };
+  }
 
-  function dropRecord(rowid: number): boolean {
+  function dropRecord(row: CleanupRow): boolean {
     let previous: number | undefined;
     try {
-      previous = (busyTimeout.get() as { timeout: number } | undefined)?.timeout;
+      previous = (snapshot.busyTimeout.get() as { timeout: number } | undefined)?.timeout;
       if (previous === undefined) return false;
       db.exec("PRAGMA busy_timeout = 0");
       try {
-        return removeRecord.run(rowid).changes === 1;
+        return (
+          snapshot.removeRecord.run(row.thread_id_bytes, row.session_id_bytes, row.session_id_bytes)
+            .changes === 1
+        );
       } finally {
         db.exec(`PRAGMA busy_timeout = ${Math.trunc(previous)}`);
       }
@@ -228,11 +257,12 @@ export function startThreadCleanup(db: DatabaseSync, appData: string): ThreadCle
             fileOperation,
           );
     if (stopping || !sessionComplete || !tempComplete) return;
-    dropRecord(row.rowid);
+    dropRecord(row);
   }
 
   const done = (async () => {
-    for (const row of rows) {
+    await Promise.resolve();
+    for (const row of snapshot.rows) {
       if (stopping) return;
       try {
         await cleanRow(row);

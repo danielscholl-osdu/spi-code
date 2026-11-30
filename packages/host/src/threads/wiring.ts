@@ -72,6 +72,15 @@ export function openThreadHost(options: ThreadHostOptions) {
     lockClose ??= Promise.resolve().then(() => lock.close());
     return lockClose;
   };
+  const closeLockNow = () => {
+    if (lockClose) return;
+    try {
+      lock.close();
+      lockClose = Promise.resolve();
+    } catch {
+      lockClose = Promise.resolve();
+    }
+  };
   const closeLockAfter = (...settled: Promise<unknown>[]) => {
     if (!lockClose) void Promise.allSettled(settled).then(closeLock);
   };
@@ -436,7 +445,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         return workspaces.keptWorktrees(db);
       },
       stop: () => {
-        const removalsDone = cleanup?.stop();
+        cleanup?.stop();
         stopping ??= Promise.resolve()
           .then(() => {
             clearInterval(settlement);
@@ -456,10 +465,11 @@ export function openThreadHost(options: ThreadHostOptions) {
                 }
               }
             } finally {
-              if (!removalsDone) void closeLock();
+              const removalsDone = cleanup?.stop();
+              if (removalsDone) closeLockAfter(removalsDone);
+              else await closeLock();
             }
           });
-        if (removalsDone) closeLockAfter(stopping, removalsDone);
         return stopping;
       },
     };
@@ -467,9 +477,9 @@ export function openThreadHost(options: ThreadHostOptions) {
     if (cleanup) {
       const removalsDone = cleanup.stop();
       if (removalsDone) closeLockAfter(removalsDone);
-      else void closeLock();
+      else closeLockNow();
     } else {
-      void closeLock();
+      closeLockNow();
     }
     throw error;
   }

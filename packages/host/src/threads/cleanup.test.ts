@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -155,6 +156,33 @@ it("judges NUL-damaged thread and session ids independently without aliasing pre
   expect(existsSync(sessionPath(sessionB))).toBe(true);
   expect(existsSync(tempPath(threadB))).toBe(false);
   expect(records()).toEqual([]);
+});
+
+it("handles a pending row whose rowid cannot be represented as a JavaScript number", async () => {
+  db.prepare(
+    "INSERT INTO thread_pending_cleanup (rowid, thread_id, session_id) VALUES (?, ?, NULL)",
+  ).run(BigInt("9007199254740992"), threadA);
+
+  await start();
+
+  expect(db.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]);
+});
+
+it("keeps pending records when the initial snapshot fails", async () => {
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, null);
+  const prepare = db.prepare.bind(db);
+  vi.spyOn(db, "prepare").mockImplementation((source) => {
+    if (source.includes("FROM thread_pending_cleanup pending"))
+      throw new Error("synthetic snapshot failure");
+    return prepare(source);
+  });
+
+  await expect(start()).resolves.toBeDefined();
+
+  expect(existsSync(tempPath())).toBe(true);
+  expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+  expect(vi.mocked(fs.lstat).mock.calls).toEqual([]);
 });
 
 it.each([
@@ -397,6 +425,52 @@ it("keeps a record when removal reports success but the target is still there", 
   expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
 });
 
+it.each(["link", "file"] as const)(
+  "keeps a target changed to a %s after its directory was read",
+  async (kind) => {
+    const outside = join(root, "outside");
+    await fs.mkdir(outside);
+    await fs.mkdir(tempPath(), { recursive: true });
+    queue(threadA, null);
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(fs.readdir).mockImplementationOnce(async (path, options) => {
+      const entries = await actual.readdir(path, options);
+      await actual.rmdir(tempPath());
+      if (kind === "link")
+        await fs.symlink(outside, tempPath(), process.platform === "win32" ? "junction" : "dir");
+      else await fs.writeFile(tempPath(), "replacement");
+      return entries;
+    });
+
+    await start();
+
+    const target = await fs.lstat(tempPath());
+    expect(target.isSymbolicLink()).toBe(kind === "link");
+    expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+  },
+);
+
+it("keeps a record when a child failed and the target vanished before removal", async () => {
+  const child = join(tempPath(), "child");
+  await fs.mkdir(child, { recursive: true });
+  queue(threadA, null);
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let targetLooks = 0;
+  vi.mocked(fs.lstat).mockImplementation(async (path) => {
+    if (String(path) === child) throw Object.assign(new Error("synthetic EIO"), { code: "EIO" });
+    if (String(path) === tempPath() && ++targetLooks === 2) {
+      await actual.rm(tempPath(), { recursive: true });
+      throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    }
+    return actual.lstat(path);
+  });
+
+  await start();
+
+  expect(existsSync(tempPath())).toBe(false);
+  expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+});
+
 it("accepts an entry that vanishes between read and lstat", async () => {
   await fs.mkdir(tempPath(), { recursive: true });
   queue(threadA, null);
@@ -411,9 +485,12 @@ it("accepts an entry that vanishes between read and lstat", async () => {
 it("issues only one filesystem operation at a time across the whole walk", async () => {
   await fs.mkdir(join(sessionPath(), "a", "b"), { recursive: true });
   await fs.mkdir(join(tempPath(), "c"), { recursive: true });
+  await fs.mkdir(sessionPath(sessionB), { recursive: true });
+  await fs.mkdir(tempPath(threadB), { recursive: true });
   await fs.writeFile(join(sessionPath(), "a", "file"), "x");
   await fs.writeFile(join(tempPath(), "file"), "x");
   queue(threadA, sessionA);
+  queue(threadB, sessionB);
   const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
   let active = 0;
   let maximum = 0;
@@ -441,6 +518,103 @@ it("issues only one filesystem operation at a time across the whole walk", async
   expect(records()).toEqual([]);
 });
 
+it("stops between every filesystem operation without starting another or dropping another row", async () => {
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const operations = ["lstat", "readdir", "unlink", "rmdir"] as const;
+  const makeTree = async (cutRoot: string) => {
+    const cutDb = new DatabaseSync(join(cutRoot, "runs.sqlite"));
+    cutDb.exec(`
+      PRAGMA busy_timeout = 5000;
+      CREATE TABLE thread_engine_journal (
+        thread_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        PRIMARY KEY (thread_id, sequence)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE thread_session_ids (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE thread_pending_cleanup (
+        thread_id TEXT PRIMARY KEY,
+        session_id TEXT
+      ) STRICT
+    `);
+    await actual.mkdir(join(cutRoot, "thread-runtime", "copilot", "session-state", sessionA, "a"), {
+      recursive: true,
+    });
+    await actual.mkdir(join(cutRoot, "thread-temp", threadA, "b"), { recursive: true });
+    await actual.writeFile(
+      join(cutRoot, "thread-runtime", "copilot", "session-state", sessionA, "a", "x"),
+      "x",
+    );
+    await actual.writeFile(join(cutRoot, "thread-temp", threadA, "b", "y"), "y");
+    cutDb.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(threadA, sessionA);
+    cutDb.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(threadB);
+    return cutDb;
+  };
+  const run = (name: (typeof operations)[number], args: never[]) =>
+    (actual[name] as (...input: never[]) => Promise<unknown>)(...args) as never;
+  const mockOperations = (
+    operation: (name: (typeof operations)[number], args: never[]) => Promise<unknown>,
+  ) => {
+    vi.mocked(fs.lstat).mockImplementation(((...args: never[]) =>
+      operation("lstat", args)) as never);
+    vi.mocked(fs.readdir).mockImplementation(((...args: never[]) =>
+      operation("readdir", args)) as never);
+    vi.mocked(fs.unlink).mockImplementation(((...args: never[]) =>
+      operation("unlink", args)) as never);
+    vi.mocked(fs.rmdir).mockImplementation(((...args: never[]) =>
+      operation("rmdir", args)) as never);
+  };
+
+  const countingRoot = await fs.realpath(
+    await fs.mkdtemp(join(tmpdir(), "spi-thread-cleanup-cut-count-")),
+  );
+  const countingDb = await makeTree(countingRoot);
+  let total = 0;
+  mockOperations(async (name, args) => {
+    total++;
+    return run(name, args);
+  });
+  await startThreadCleanup(countingDb, countingRoot).done;
+  countingDb.close();
+  await actual.rm(countingRoot, { recursive: true, force: true });
+  expect(total).toBeGreaterThan(20);
+
+  for (let cut = 0; cut < total; cut++) {
+    const cutRoot = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "spi-thread-cleanup-cut-")));
+    const cutDb = await makeTree(cutRoot);
+    let calls = 0;
+    let startedAfterStop = 0;
+    let stopped = false;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockOperations(async (name, args) => {
+      if (stopped) startedAfterStop++;
+      const at = calls++;
+      if (at === cut) await gate;
+      return run(name, args);
+    });
+    const cleanup = startThreadCleanup(cutDb, cutRoot);
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(cut));
+    const before = cutDb.prepare("SELECT count(*) AS count FROM thread_pending_cleanup").get();
+    stopped = true;
+    expect(cleanup.stop()).toBe(cleanup.done);
+    release();
+    await cleanup.done;
+    expect(startedAfterStop).toBe(0);
+    expect(cutDb.prepare("SELECT count(*) AS count FROM thread_pending_cleanup").get()).toEqual(
+      before,
+    );
+    cutDb.close();
+    await actual.rm(cutRoot, { recursive: true, force: true });
+  }
+});
+
 it("keeps the exact damaged row when another row has the same valid prefix", async () => {
   queue(threadA, null);
   queue(`${threadA}\0suffix`, null);
@@ -448,6 +622,57 @@ it("keeps the exact damaged row when another row has the same valid prefix", asy
   await start();
 
   expect(records()).toEqual([]);
+});
+
+it("keeps a valid-prefix row when a NUL-suffixed row is complete", async () => {
+  await fs.mkdir(join(tempPath(), "locked"), { recursive: true });
+  await fs.writeFile(join(tempPath(), "locked", "keep"), "keep");
+  queue(threadA, null);
+  queue(`${threadA}\0suffix`, null);
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(fs.unlink).mockImplementation(async (path) => {
+    if (String(path) === join(tempPath(), "locked", "keep"))
+      throw Object.assign(new Error("synthetic EACCES"), { code: "EACCES" });
+    return actual.unlink(path);
+  });
+
+  await start();
+
+  expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+});
+
+it("does not drop a record replaced during the walk", async () => {
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, null);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(fs.lstat).mockImplementationOnce(async () => {
+    await gate;
+    throw Object.assign(new Error("missing"), { code: "ENOENT" });
+  });
+  const cleanup = startThreadCleanup(db, root);
+  cleanups.push(cleanup);
+  await vi.waitFor(() => expect(vi.mocked(fs.lstat).mock.calls.length).toBeGreaterThan(0));
+  const writer = new DatabaseSync(join(root, "runs.sqlite"));
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    writer.prepare("DELETE FROM thread_pending_cleanup").run();
+    writer
+      .prepare(
+        "INSERT INTO thread_pending_cleanup (rowid, thread_id, session_id) VALUES (1, ?, NULL)",
+      )
+      .run(threadB);
+    writer.exec("COMMIT");
+    release();
+    await cleanup.done;
+  } finally {
+    release();
+    writer.close();
+  }
+
+  expect(records()).toEqual([{ rowid: 1, thread_id: threadB }]);
 });
 
 it("keeps the record when its exact delete fails", async () => {
@@ -539,6 +764,81 @@ it("finishes the current operation on stop, retains the record and retries the r
   expect(existsSync(tempPath())).toBe(false);
   expect(records()).toEqual([]);
 });
+
+it.skipIf(process.platform === "win32")(
+  "retries both targets after the cleanup process is killed between them",
+  async () => {
+    await fs.mkdir(sessionPath(), { recursive: true });
+    await fs.writeFile(join(sessionPath(), "file"), "session");
+    await fs.mkdir(tempPath(), { recursive: true });
+    await fs.writeFile(join(tempPath(), "file"), "temp");
+    queue(threadA, sessionA);
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+          import { createRequire, syncBuiltinESMExports } from "node:module";
+          import { join } from "node:path";
+          import { DatabaseSync } from "node:sqlite";
+          const require = createRequire(import.meta.url);
+          const fs = require("node:fs/promises");
+          const rmdir = fs.rmdir;
+          const [root, cleanupUrl, between] = process.argv.slice(1);
+          fs.rmdir = async (...args) => {
+            const result = await rmdir(...args);
+            if (String(args[0]) === between) {
+              process.stdout.write("between\\n");
+              setInterval(() => {}, 1000);
+              await new Promise(() => {});
+            }
+            return result;
+          };
+          syncBuiltinESMExports();
+          const db = new DatabaseSync(join(root, "runs.sqlite"));
+          const lock = new DatabaseSync(join(root, "runs.sqlite.threads-lock"));
+          lock.exec("BEGIN EXCLUSIVE");
+          const { startThreadCleanup } = await import(cleanupUrl);
+          await startThreadCleanup(db, root).done;
+        `,
+        root,
+        new URL("./cleanup.ts", import.meta.url).href,
+        sessionPath(),
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let stdout = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    await vi.waitFor(() => expect(stdout).toContain("between"));
+    child.kill("SIGKILL");
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => {
+        if (signal === "SIGKILL") resolve();
+        else reject(new Error(`cleanup child exited with ${code ?? signal}`));
+      });
+    });
+
+    const lock = new DatabaseSync(join(root, "runs.sqlite.threads-lock"));
+    try {
+      lock.exec("BEGIN EXCLUSIVE");
+      lock.exec("ROLLBACK");
+    } finally {
+      lock.close();
+    }
+    expect(existsSync(sessionPath())).toBe(false);
+    expect(existsSync(tempPath())).toBe(true);
+    expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+
+    await start();
+    expect(existsSync(tempPath())).toBe(false);
+    expect(records()).toEqual([]);
+  },
+);
 
 it.skipIf(runtimePath === undefined)(
   "runs the bundled runtime against the owned synthetic session layout without a token",

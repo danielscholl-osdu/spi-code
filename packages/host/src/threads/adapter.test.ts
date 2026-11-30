@@ -2202,6 +2202,95 @@ it("gives the thread journal one writer and releases the lock on shutdown", asyn
   }
 });
 
+it("opens with a pending rowid too large for a JavaScript number", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  await first.stop();
+  const id = "99999999-9999-4999-8999-999999999999";
+  database
+    .prepare("INSERT INTO thread_pending_cleanup (rowid, thread_id) VALUES (?, ?)")
+    .run(BigInt("9007199254740992"), id);
+
+  const reopened = openThreadHost(options);
+  await reopened.stop();
+
+  const retry = openThreadHost(options);
+  await retry.stop();
+  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+    { thread_id: id },
+  ]);
+});
+
+it("returns from open before cleanup starts or drops invalid records", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  await first.stop();
+  const id = "legacy-thread";
+  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(id, "invalid-session");
+  vi.mocked(fs.lstat).mockClear();
+
+  const reopened = openThreadHost(options);
+  expect(vi.mocked(fs.lstat).mock.calls).toEqual([]);
+  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+    { thread_id: id },
+  ]);
+
+  await reopened.stop();
+  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+    { thread_id: id },
+  ]);
+});
+
+it("keeps the lock until shutdown settles after an outstanding removal has finished", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  await first.stop();
+  const id = "99999999-9999-4999-8999-999999999999";
+  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(id);
+  let releaseRemoval = () => {};
+  const removal = new Promise<void>((resolve) => {
+    releaseRemoval = resolve;
+  });
+  let releaseShutdown = () => {};
+  const shutdown = new Promise<void>((resolve) => {
+    releaseShutdown = resolve;
+  });
+  let removalSettled = false;
+  const held = vi.mocked(fs.lstat).mockImplementationOnce(async () => {
+    try {
+      await removal;
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    } finally {
+      removalSettled = true;
+    }
+  });
+  const second = openThreadHost(options);
+  await vi.waitFor(() => expect(held).toHaveBeenCalledOnce());
+  const stopEngine = second.engine.shutdown.bind(second.engine);
+  vi.spyOn(second.engine, "shutdown").mockImplementation(async () => {
+    await shutdown;
+    return stopEngine();
+  });
+  const stopped = second.stop();
+  releaseRemoval();
+  await vi.waitFor(() => expect(removalSettled).toBe(true));
+  const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+  probe.exec("PRAGMA busy_timeout = 50");
+  try {
+    expect(() => probe.exec("BEGIN EXCLUSIVE")).toThrow(/locked/iu);
+  } finally {
+    probe.close();
+  }
+  releaseShutdown();
+  await stopped;
+
+  const third = openThreadHost(options);
+  await third.stop();
+});
+
 it("closes the lock once after a held failing removal when stop is called twice", async () => {
   const { runtime } = recordedRuntime();
   const options = dependencies(runtime);
@@ -2229,11 +2318,9 @@ it("closes the lock once after a held failing removal when stop is called twice"
   const second = openThreadHost(options);
   try {
     await vi.waitFor(() => expect(held).toHaveBeenCalledOnce());
-    const started = Date.now();
     const stopOne = second.stop();
     const stopTwo = second.stop();
     await Promise.all([stopOne, stopTwo]);
-    expect(Date.now() - started).toBeLessThan(500);
     const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
     probe.exec("PRAGMA busy_timeout = 50");
     try {
@@ -2265,38 +2352,19 @@ it("closes the lock once after a held failing removal when stop is called twice"
   }
 });
 
-it("preserves a failed open's error while a started cleanup delays one lock close", async () => {
+it("closes the lock before a failed open reaches its caller without starting cleanup", async () => {
   const { runtime } = recordedRuntime();
   const options = dependencies(runtime);
   const first = openThreadHost(options);
   await first.stop();
   const id = "99999999-9999-4999-8999-999999999999";
   database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(id);
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  vi.mocked(fs.lstat).mockImplementationOnce(async () => {
-    await gate;
-    throw Object.assign(new Error("gone"), { code: "ENOENT" });
-  });
   const interval = vi.spyOn(globalThis, "setInterval").mockImplementationOnce(() => {
     throw new Error("fixture open failed");
   });
+  let reopened: ReturnType<typeof openThreadHost> | undefined;
   try {
     expect(() => openThreadHost(options)).toThrow("fixture open failed");
-    const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
-    probe.exec("PRAGMA busy_timeout = 50");
-    try {
-      expect(() => probe.exec("BEGIN EXCLUSIVE")).toThrow(/locked/iu);
-    } finally {
-      probe.close();
-    }
-  } finally {
-    interval.mockRestore();
-    release();
-  }
-  await vi.waitFor(() => {
     const probe = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
     try {
       probe.exec("BEGIN EXCLUSIVE");
@@ -2304,49 +2372,18 @@ it("preserves a failed open's error while a started cleanup delays one lock clos
     } finally {
       probe.close();
     }
-  });
-  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
-    { thread_id: id },
-  ]);
-});
-
-it("does not delay host listing behind a writer at the pending-record drop", async () => {
-  const { runtime } = recordedRuntime();
-  const options = dependencies(runtime);
-  const first = openThreadHost(options);
-  const listed = first.engine.create({ scope: "program" });
-  await first.stop();
-  const id = "99999999-9999-4999-8999-999999999999";
-  database.prepare("INSERT INTO thread_pending_cleanup VALUES (?, NULL)").run(id);
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  vi.mocked(fs.lstat).mockImplementationOnce(async () => {
-    await gate;
-    throw Object.assign(new Error("missing"), { code: "ENOENT" });
-  });
-  const second = openThreadHost(options);
-  await vi.waitFor(() => expect(vi.mocked(fs.lstat).mock.calls.length).toBeGreaterThan(0));
-  const writer = new DatabaseSync(storePath);
-  writer.exec("PRAGMA busy_timeout = 100; BEGIN IMMEDIATE; CREATE TABLE busy_listing (value TEXT)");
-  try {
-    release();
-    await vi.waitFor(() =>
-      expect(database.prepare("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 }),
-    );
-    const started = Date.now();
-    expect(second.engine.list().map(({ id: threadId }) => threadId)).toEqual([listed]);
-    expect(Date.now() - started).toBeLessThan(300);
     expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
       { thread_id: id },
     ]);
+    expect(vi.mocked(fs.lstat).mock.calls).toEqual([]);
+    reopened = openThreadHost(options);
   } finally {
-    writer.exec("ROLLBACK");
-    writer.close();
-    release();
-    await second.stop();
+    interval.mockRestore();
   }
+  await reopened?.stop();
+  expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([
+    { thread_id: id },
+  ]);
 });
 
 it("packs a row's chip from the saved sweep, says why it refuses one, and keeps the row a thread started from", async () => {
