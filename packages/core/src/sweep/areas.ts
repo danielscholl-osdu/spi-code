@@ -120,6 +120,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   let baseline = account.snapshot();
   let upstreamChanged = false;
   let readRunHistory = false;
+  let securitySources: Facts["securitySources"];
   let glabNeedsReadiness = false;
   let view: FleetView | undefined;
   const areas: SweepArea<CollectorCache>[] = [];
@@ -378,7 +379,9 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   area("security", false, 0, SECURITY_EVERY_MS, async ({ ctx, facts, reads }, gh) =>
     readSecurity(gh, facts.security.data ? {
       data: facts.security.data, reads: reads.security ?? [], at: facts.security.at,
-    } : undefined, ctx));
+    } : undefined, ctx, {
+      kept: facts.securitySources, keep: (sources) => { securitySources = sources; },
+    }));
 
   return new Sweeper({
     ...options, areas, cacheSchema, emptyCache, inflight: collectorInflight,
@@ -400,10 +403,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       account.allowThrottleWait(THROTTLE_WAIT_ALLOWANCE_MS);
       upstreamChanged = false;
       readRunHistory = false;
+      securitySources = undefined;
       glabNeedsReadiness = false;
       cache.budget.deferred = [];
     },
     afterAreas: async ({ ctx, exec, facts, cache, force, clock, progress }) => {
+      // Kept even where the area failed: one list can be read in every repository that lost the other.
+      if (securitySources) facts.securitySources = securitySources;
       if (readRunHistory) {
         facts.serviceRuns = await readServiceRuns(new Gh(exec, undefined, account), ctx,
           facts.serviceRuns, cache.lifecycle.runJobs);

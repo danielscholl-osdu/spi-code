@@ -1,9 +1,35 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ServiceAlertRow } from "@spi-code/contracts";
-import type { CodeAlertFact, DependencyAlertFact, PastPrFact } from "../facts.js";
+import type { CodeAlertFact, DependencyAlertFact, PastPrFact, Severity } from "../facts.js";
 import { newerVersion, ownerOf, type Paths, reachOf, SEVERITY_ORDER } from "../model/repos.js";
+
+type Group = "spi" | "upstream" | "tests";
+interface RowAlert {
+  number: number;
+  url: string;
+  createdAt: string;
+  severity?: Severity;
+  path?: string;
+  rule: string;
+  ruleSeverity?: string;
+  summary?: string;
+  tool: string;
+  closedPr?: { number: number; url: string };
+}
+export interface AlertRow {
+  id: string;
+  source: "dependabot" | "code";
+  title: string;
+  group: Group;
+  tooling?: boolean;
+  alerts: RowAlert[];
+  severity?: Severity;
+  /** Null when an alert has no fixed version; absent on a rule. */
+  fix?: string | null;
+  /** The advisory, when every alert shares it. */
+  detail?: string;
+}
 
 const GROUP_ORDER = Object.freeze({ spi: 0, upstream: 1, tests: 2 });
 
@@ -33,13 +59,13 @@ export function closedFix(
 }
 
 /** Settings (no file) and tooling paths join the tests group as tooling, whatever the dependency's scope. */
-export function groupOf(path: string | undefined, paths: Paths, scope?: string): Pick<ServiceAlertRow, "group" | "tooling"> {
+export function groupOf(path: string | undefined, paths: Paths, scope?: string): Pick<AlertRow, "group" | "tooling"> {
   if (!path || reachOf(path) === "tooling") return { group: "tests", tooling: true };
   if (reachOf(path, scope) === "tests") return { group: "tests" };
   return { group: ownerOf(path, paths) === "upstream" ? "upstream" : "spi" };
 }
 
-const rank = (severity: ServiceAlertRow["severity"]) =>
+const rank = (severity: Severity | undefined) =>
   severity ? SEVERITY_ORDER.indexOf(severity) : SEVERITY_ORDER.length;
 
 /** One row per package or rule in each group, holding every alert number with its severity. */
@@ -47,12 +73,12 @@ export function alertRows(
   alerts: { dependabot?: DependencyAlertFact[]; code?: CodeAlertFact[] },
   paths: Paths,
   past: readonly PastPrFact[],
-): ServiceAlertRow[] {
-  const rows = new Map<string, ServiceAlertRow & { fixes: (string | null)[]; details: Set<string> }>();
+): AlertRow[] {
+  const rows = new Map<string, AlertRow & { fixes: (string | null)[]; details: Set<string> }>();
   const add = (
     key: string,
-    base: Omit<ServiceAlertRow, "id" | "alerts" | "severity" | "fix" | "detail">,
-    alert: ServiceAlertRow["alerts"][number],
+    base: Omit<AlertRow, "id" | "alerts" | "severity" | "fix" | "detail">,
+    alert: RowAlert,
     fix: string | null | undefined,
     detail: string,
   ) => {
@@ -74,7 +100,11 @@ export function alertRows(
         number: a.number,
         severity: a.severity,
         url: a.url,
+        createdAt: a.createdAt,
         path: a.manifest,
+        rule: a.advisory,
+        summary: a.summary,
+        tool: "Dependabot",
         ...(pr ? { closedPr: { number: pr.number, url: pr.url } } : {}),
       },
       a.fixed ?? null,
@@ -91,7 +121,10 @@ export function alertRows(
         ...(a.severity ? { severity: a.severity } : {}),
         ...(a.ruleSeverity ? { ruleSeverity: a.ruleSeverity } : {}),
         url: a.url,
+        createdAt: a.createdAt,
         ...(path ? { path } : {}),
+        rule: a.rule,
+        tool: a.tool || "Code scanning",
       },
       undefined,
       "",
@@ -105,7 +138,7 @@ export function alertRows(
         : fixes.reduce<string | undefined>((best, v) => (v && (!best || newerVersion(v, best)) ? v : best), undefined);
       return {
         ...row,
-        alerts: row.alerts.sort((a, b) => b.number - a.number),
+        alerts: row.alerts.sort((a, b) => rank(a.severity) - rank(b.severity) || b.number - a.number),
         ...(row.source === "dependabot" ? { fix: fix ?? null } : {}),
         ...(details.size === 1 && detail ? { detail } : {}),
       };

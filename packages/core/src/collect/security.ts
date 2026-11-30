@@ -3,7 +3,7 @@
 
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
-import type { CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
+import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
 import type { Gh } from "../forge.js";
 import { errorText, pool } from "../util.js";
 
@@ -128,12 +128,37 @@ export interface SecurityRead {
   at?: string;
 }
 
+/** When the rows a repository's record stands on were read. */
+function readAt(prev: SecurityRead | undefined, repo: string): string | undefined {
+  const previous = prev?.reads.find((r) => r.source === repo && r.object === "security");
+  return previous
+    ? (previous.retainedFrom ?? (previous.failure === undefined ? previous.observedAt : undefined))
+    : prev?.at;
+}
+
+function sourceOf<T>(
+  record: ReadRecord, result: PromiseSettledResult<T[] | undefined>,
+  kept: AlertSource<T> | undefined, legacy: { rows?: T[] | undefined; at: string | undefined },
+): AlertSource<T> {
+  if (result.status === "fulfilled")
+    return result.value ? { read: record, rows: result.value } : { read: record, hidden: true };
+  const rows = kept ? kept.rows : legacy.rows;
+  const at = kept ? (kept.read.retainedFrom ?? (kept.read.failure === undefined ? kept.read.observedAt : undefined)) : legacy.at;
+  return {
+    read: { ...record, failure: errorText(result.reason) || "Unknown error", ...(rows && at ? { retainedFrom: at } : {}) },
+    ...(rows ? { rows } : {}),
+  };
+}
+
+/** The repositories' alerts, kept whole where either list failed, and each list's own read apart. */
 export async function readSecurity(
   gh: Gh,
   prev: SecurityRead | undefined,
   ctx: CoreContext,
+  apart?: { kept: Record<string, AlertSources> | undefined; keep: (sources: Record<string, AlertSources>) => void },
 ): Promise<SecurityRead> {
   const out: Record<string, RepoAlerts> = {};
+  const sources: Record<string, AlertSources> = {};
   const reads = await pool(ctx.fleet.repos, 4, async (repo): Promise<ReadRecord> => {
     const record: ReadRecord = {
       source: repo,
@@ -141,22 +166,27 @@ export async function readSecurity(
       observedAt: ctx.clock.now().toISOString(),
       completeness: { kind: "complete" },
     };
+    const lists = [
+      list(gh, `repos/${repo}/dependabot/alerts`, DEPENDABOT_JQ, parseDependencyAlert),
+      list(gh, `repos/${repo}/code-scanning/alerts`, CODE_JQ, parseCodeAlert),
+    ] as const;
+    const both = Promise.all(lists);
+    const [, dependency, scanning] = await Promise.allSettled([both, ...lists]);
+    const own = apart?.kept?.[repo];
+    const old = prev?.data[repo];
+    const at = readAt(prev, repo);
+    sources[repo] = {
+      dependabot: sourceOf({ ...record, object: "dependabot alerts" }, dependency, own?.dependabot, { rows: old?.dependabot, at }),
+      code: sourceOf({ ...record, object: "code scanning alerts" }, scanning, own?.code, { rows: old?.code, at }),
+    };
     try {
-      const [dependabot, code] = await Promise.all([
-        list(gh, `repos/${repo}/dependabot/alerts`, DEPENDABOT_JQ, parseDependencyAlert),
-        list(gh, `repos/${repo}/code-scanning/alerts`, CODE_JQ, parseCodeAlert),
-      ]);
+      const [dependabot, code] = await both;
       out[repo] = { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) };
       return record;
     } catch (err) {
       const last = prev?.data[repo];
       if (last) out[repo] = last;
-      const previous = prev?.reads.find((r) => r.source === repo && r.object === "security");
-      const retainedFrom = last
-        ? previous
-          ? (previous.retainedFrom ?? (previous.failure === undefined ? previous.observedAt : undefined))
-          : prev?.at
-        : undefined;
+      const retainedFrom = last ? readAt(prev, repo) : undefined;
       return {
         ...record,
         failure: errorText(err),
@@ -164,6 +194,7 @@ export async function readSecurity(
       };
     }
   });
+  apart?.keep(sources);
   const failed = reads.find((r) => r.failure !== undefined);
   if (failed && reads.every((r) => r.failure !== undefined)) throw new Error(failed.failure);
   return { data: out, reads };

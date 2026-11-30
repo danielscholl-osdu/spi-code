@@ -25,6 +25,7 @@ import { forkMembers, statusSums } from "./members.js";
 import { serviceSections } from "./overview.js";
 import type { Requests } from "./requests.js";
 import { runsPage } from "./runs.js";
+import { securityPage } from "./security.js";
 import { workPage } from "./work.js";
 
 type Source = {
@@ -116,6 +117,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       gaps,
       runs: runsPage(input, facts.serviceRuns?.[repo], !!facts.runs.error, sections),
       work: workPage(input, members, needs, section),
+      security: securityPage(input, needs),
       overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections, after },
     }]];
   }));

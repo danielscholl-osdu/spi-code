@@ -69,12 +69,6 @@ try {
       typeOnly: true,
     },
     {
-      bindings: ["import type { ServiceAlertRow }"],
-      source: "watch/service-security",
-      module: "service-security",
-      typeOnly: true,
-    },
-    {
       bindings: [
         "import type { CanWaitCause, CanWaitCauses }",
         "import type { CanWaitCauses, TodayFleet }",

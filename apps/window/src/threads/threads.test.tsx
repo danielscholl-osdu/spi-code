@@ -1554,10 +1554,12 @@ it("counts a service's Waiting threads on its Threads tab, else its Working ones
   await click(
     container.querySelector<HTMLElement>('[role="tab"][data-tab="threads"]') as HTMLElement,
   );
-  expect(
-    all(".scope-threads > .scope-threads-list .scope-thread-title").map((row) => row.textContent),
-  ).toEqual(["A", "B", "C"]);
-  expect(container.querySelector(".scope-threads-settled summary")?.textContent).toBe("Done 1");
+  expect(all("[data-service-thread] .yours-what").map((row) => row.textContent)).toEqual([
+    "A",
+    "B",
+    "C",
+  ]);
+  expect(container.querySelector("[data-thread-fold] .yours-where")?.textContent).toBe("1 thread");
 });
 
 const openFork = "upstream:open:storage";

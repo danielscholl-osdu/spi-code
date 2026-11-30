@@ -7,11 +7,13 @@ import {
   parseCodeAlert,
   parseDependencyAlert,
   readSecurity,
+  type SecurityRead,
 } from "../../src/collect/security.js";
 import { SECURITY_EVERY_MS } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { envelopeOf } from "../../src/evidence/index.js";
 import type { Exec, ExecResult } from "../../src/exec/port.js";
+import type { AlertSources } from "../../src/facts.js";
 import { Gh, GraphqlBudget } from "../../src/forge.js";
 
 const DEP = {
@@ -230,6 +232,56 @@ describe("readSecurity", () => {
     expect(bare.reads.find((r) => r.source === failing)?.retainedFrom).toBeUndefined();
     const recovered = await readSecurity(gh(empty), out, ctx);
     expect(recovered.reads.every((r) => !r.failure && !r.retainedFrom)).toBe(true);
+  });
+
+  test("each list keeps its own result, failure and read time, and the sibling's success stands", async () => {
+    const repo = ctx.fleet.repos[0] as string;
+    const at = (observed: string, dependabot: () => ExecResult<string>) => {
+      const context = createContext({ clock: { now: () => new Date(observed) } });
+      const client = gh((path) =>
+        path.includes("dependabot")
+          ? dependabot()
+          : { ok: true, data: `${JSON.stringify(CODE)}\n` },
+      );
+      return async (prev?: SecurityRead, kept?: Record<string, AlertSources>) => {
+        let sources: Record<string, AlertSources> = {};
+        const keep = (read: Record<string, AlertSources>) => {
+          sources = read;
+        };
+        const out = await readSecurity(client, prev, context, { kept, keep }).catch(() => prev);
+        return { out, sources, own: sources[repo] };
+      };
+    };
+    const good = () => ({ ok: true as const, data: `${JSON.stringify(DEP)}\n` });
+    const first = await at(BEFORE, good)();
+    expect(first.own?.dependabot).toMatchObject({ read: { observedAt: BEFORE }, rows: [{}] });
+
+    const kept = await at(NOW, failed)(first.out, first.sources);
+    expect(kept.own?.dependabot).toMatchObject({
+      read: { failure: expect.stringContaining("HTTP 502"), retainedFrom: BEFORE },
+      rows: first.own?.dependabot.rows,
+    });
+    expect(kept.own?.code).toMatchObject({ read: { observedAt: NOW }, rows: [{}] });
+    expect(kept.own?.code.read.failure).toBeUndefined();
+
+    const later = "2026-11-05T09:00:00.000Z";
+    const again = await at(later, failed)(first.out, kept.sources);
+    expect(again.own?.dependabot.read.retainedFrom).toBe(BEFORE);
+    expect(again.own?.code.read.observedAt).toBe(later);
+
+    const shipped = await at(NOW, failed)(first.out);
+    expect(shipped.own?.dependabot).toEqual(kept.own?.dependabot);
+    const cold = await at(NOW, failed)();
+    expect(cold.own?.dependabot.rows).toBeUndefined();
+    expect(cold.own?.dependabot.read.retainedFrom).toBeUndefined();
+
+    const hidden = await at(NOW, () => ({ ok: false, error: "gh: hidden (HTTP 403)", code: 1 }))(
+      first.out,
+      first.sources,
+    );
+    expect(hidden.own?.dependabot.hidden).toBe(true);
+    expect(hidden.own?.dependabot.read.failure).toBeUndefined();
+    expect(hidden.own?.dependabot.rows).toBeUndefined();
   });
 
   test("reads only the caller's fleet and keeps each fleet independent", async () => {

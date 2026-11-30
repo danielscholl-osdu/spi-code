@@ -142,7 +142,7 @@ export const VIEW_SURFACES = [
     name: "Service home: storage, Security tab with a grouped row open",
     route: "service/storage/security",
     place: "storage",
-    selector: ".service-page[aria-label=storage] [data-alert-row][data-open]",
+    selector: ".service-page[aria-label=storage] .service-security [data-row][data-open]",
     designSection: "Service home / Security (mock: search and storage)",
     qualified: false,
   },

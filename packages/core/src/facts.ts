@@ -449,6 +449,18 @@ export interface RepoAlerts {
   code?: CodeAlertFact[];
 }
 
+/** One alert list's own read; hidden is a list GitHub does not show this token, with no rows kept. */
+export interface AlertSource<T> {
+  read: ReadRecord;
+  hidden?: true;
+  rows?: T[];
+}
+
+export interface AlertSources {
+  dependabot: AlertSource<DependencyAlertFact>;
+  code: AlertSource<CodeAlertFact>;
+}
+
 // One fork as the stack declares it in `forks:`.
 export interface FleetEntry {
   service: string;
@@ -487,6 +499,7 @@ export interface Facts {
   template: Measured<TemplateFacts>;
   auth: Measured<AuthFacts>;
   security: Measured<Record<string, RepoAlerts>>;
+  securitySources?: Record<string, AlertSources> | undefined;
   sweep?: { at: string; ms: number; calls: number; errors: number };
 }
 

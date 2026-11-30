@@ -409,6 +409,10 @@ const repoAlerts = z.object({
   code: z.array(codeAlertFact).optional(),
 });
 
+const alertSource = <T extends z.ZodType>(row: T) => z.object({
+  read: readRecordSchema, hidden: z.literal(true).optional(), rows: z.array(row).optional(),
+});
+
 const fleetFacts = z.object({
   forks: z
     .array(
@@ -449,6 +453,9 @@ const schema = z.strictObject({
   template: measured(templateFacts),
   auth: measured(authFacts),
   security: measured(z.record(z.string(), repoAlerts)),
+  securitySources: z.record(z.string(), z.object({
+    dependabot: alertSource(dependencyAlertFact), code: alertSource(codeAlertFact),
+  })).optional(),
   sweep: z
     .object({ at: z.string(), ms: z.number(), calls: z.number(), errors: z.number() })
     .optional(),

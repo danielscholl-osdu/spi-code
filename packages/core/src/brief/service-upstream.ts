@@ -5,13 +5,9 @@ import type { ServiceUpstreamSecurity } from "@spi-code/contracts";
 import type { Facts, MrFact } from "../facts.js";
 import type { Model } from "../model/index.js";
 import type { LineModel } from "../model/lines.js";
-import { forkPaths } from "../model/repos.js";
 import { syncSplit } from "../model/upstream.js";
 import type { SweepReads } from "../sweep/index.js";
 import { readOf } from "./read-of.js";
-import { alertRows } from "./service-security.js";
-
-export { alertRows, closedFix } from "./service-security.js";
 
 export const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 export const MR_LIST = "merge_requests?state=opened&target_branch=master";
@@ -74,14 +70,6 @@ export function serviceUpstream(input: {
       const listRead = readOf(facts.radar, reads.radar, (r) => r.source === upstream && r.object === MR_LIST, !!radar);
       const queue = nextSyncOf(line, model);
       const syncRead = readOf(facts.upstream, reads.upstream, (r) => r.source === upstream, queue !== undefined);
-      const alerts = facts.security.data?.[repo];
-      const securityRead = (list: unknown) =>
-        readOf(facts.security, reads.security, (r) => r.source === repo && r.object === "security", list !== undefined);
-      const dependabot = securityRead(alerts?.dependabot);
-      const code = securityRead(alerts?.code);
-      const paths = forkPaths(line.fork, facts.radar.data?.filters, facts.template.data?.synced);
-      const past = facts.github.data?.repos[repo]?.pastPrs ?? [];
-      const rows = alerts ? alertRows(alerts, paths, past) : [];
       const mrs = ports?.owed
         .map(({ iid, title, url, mergedAt, trees }) => ({ iid, title, url, mergedAt, trees }))
         .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
@@ -93,15 +81,6 @@ export function serviceUpstream(input: {
             toPort: { ...portRead, ...(mrs ? { mrs } : {}) },
             nextSync: queue ? { ...syncRead, queue } : { ...syncRead, read: false },
             open: { ...listRead, ...(radar ? { list: openUpstream(radar.mrs, now) } : {}) },
-          },
-          security: {
-            count:
-              dependabot.read && code.read
-                ? rows.filter((row) => row.group !== "tests").reduce((n, row) => n + row.alerts.length, 0)
-                : null,
-            dependabot,
-            code,
-            rows,
           },
         },
       ] as const;

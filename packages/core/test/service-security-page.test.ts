@@ -1,0 +1,411 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { expect, test } from "vitest";
+import type { ServiceRow } from "../src/brief/service/contract";
+import { closedFix } from "../src/brief/service-security";
+import type {
+  AlertSource,
+  CodeAlertFact,
+  DependencyAlertFact,
+  Facts,
+  PastPrFact,
+} from "../src/facts";
+import { factsSchema } from "../src/facts-schema";
+import type { SweepReads } from "../src/sweep/index";
+import { servicePages } from "./service-page";
+import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
+
+const repoOf = (fork: string) => `Azure/osdu-spi-${fork}`;
+const NOW = SWEEP_1116_NOW.toISOString();
+const KEPT = "2026-11-16T22:14:00.000Z";
+const ago = (days: number) => new Date(SWEEP_1116_NOW.getTime() - days * 86_400_000).toISOString();
+
+function dep(
+  number: number,
+  pkg: string,
+  manifest: string,
+  overrides: Partial<DependencyAlertFact> = {},
+): DependencyAlertFact {
+  return {
+    number,
+    severity: "high",
+    package: pkg,
+    ecosystem: "maven",
+    manifest,
+    fixed: "2.0.0",
+    advisory: `GHSA-${number}`,
+    summary: `Advisory ${number}`,
+    url: `https://github.com/${repoOf("search")}/security/dependabot/${number}`,
+    createdAt: ago(10),
+    ...overrides,
+  };
+}
+
+function code(
+  number: number,
+  rule: string,
+  path: string,
+  overrides: Partial<CodeAlertFact> = {},
+): CodeAlertFact {
+  return {
+    number,
+    severity: "high",
+    rule,
+    description: `Rule ${rule}`,
+    tool: "CodeQL",
+    path,
+    url: `https://github.com/${repoOf("search")}/security/code-scanning/${number}`,
+    createdAt: ago(10),
+    ...overrides,
+  };
+}
+
+function closed(number: number, head: string): PastPrFact {
+  return {
+    number,
+    title: `Bump ${number}`,
+    url: `https://github.com/${repoOf("search")}/pull/${number}`,
+    head,
+    base: "main",
+    createdAt: ago(9),
+    closedAt: ago(8),
+  };
+}
+
+type Alerts = { dependabot?: DependencyAlertFact[]; code?: CodeAlertFact[] };
+function withAlerts(alerts: Alerts, pastPrs?: PastPrFact[]): Facts {
+  const facts = sweep1116Facts();
+  const github = facts.github.data?.repos[repoOf("search")];
+  if (!facts.security.data || !github) throw new Error("Search facts missing");
+  facts.security.data[repoOf("search")] = alerts;
+  if (pastPrs) github.pastPrs = pastPrs;
+  return facts;
+}
+
+function viewOf(facts: Facts, fork = "search", reads: SweepReads = {}) {
+  const context = { ...sweep1116Context, words: "app" as const };
+  const view = servicePages(facts, reads, SWEEP_1116_NOW, context).views.get(fork);
+  if (!view) throw new Error(`No page for ${fork}`);
+  return view;
+}
+function page(facts: Facts, fork?: string, reads?: SweepReads) {
+  const { security } = viewOf(facts, fork, reads);
+  if (!security) throw new Error("No Security page");
+  return security;
+}
+type Page = ReturnType<typeof page>;
+const line = ({ part, what, notes = [], closed: shut = [], status, link, held }: ServiceRow) =>
+  [
+    `${held ? "~" : ""}${part || "-"}`,
+    what,
+    [...notes, ...shut.map(({ label }) => ({ text: `(${label})` }))]
+      .map(({ text }) => text)
+      .join(" · "),
+    `${status[0]?.count.n} ${status[0]?.word}`,
+    link?.label,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+const lines = ({ sections }: Page) =>
+  sections.flatMap(({ label, gap, rows, held = [] }) => [
+    `${label}${gap ? ` △ ${gap}` : ""}`,
+    ...rows.map((row) => `  ${line(row)}`),
+    ...held.flatMap((band) => [
+      `  ${band.text}${band.at ? ` ${band.at.slice(11, 16)}` : ""}`,
+      ...band.rows.map((row) => `  ${line(row)}`),
+    ]),
+  ]);
+const rowOf = ({ sections }: Page, id: string) =>
+  sections
+    .flatMap(({ rows, held = [] }) => [...rows, ...held.flatMap((band) => band.rows)])
+    .find((row) => row.id === id || row.ids?.includes(id));
+const items = (row: ServiceRow | undefined) =>
+  row?.groups?.flatMap((group) =>
+    group.items.map(({ lead, link, title, at }) =>
+      [lead ?? link?.label, title, at?.slice(0, 10)].filter(Boolean).join(" | "),
+    ),
+  );
+
+test("16 Nov: legal's mixed Guava group opens to each, and partition's #77 opens to its rule and path beside PR #115", () => {
+  const legal = page(sweep1116Facts(), "legal");
+  expect(legal.chip).toEqual({ open: { n: 3, atLeast: false } });
+  expect(lines(legal)).toEqual([
+    "Shipped SPI code",
+    "  High | Disabled Spring CSRF protection | provider/legal-azure · AzureIstioSecurityConfig.java, AADSecurityConfig.java | 2 open",
+    "Shipped upstream code",
+    "  Medium | json → 20260719 | JSON-java: JSONTokener Has Unbounded Numeric String Resource-Exhaustion DoS · legal-core/pom.xml | 1 open | Dependabot #5",
+    "Tests",
+    "  High | guava → 33.7.2 | 1 high, 1 medium, 1 low · testing/legal-test-core/pom.xml · (PR #55 closed) | 3 open",
+    "  High | TrustManager that accepts all certificates | testing/legal-test-core · TestUtils.java | 1 open | CodeQL #4",
+    "  Medium | commons-lang3 → 3.18.0 | Apache Commons Lang is vulnerable to Uncontrolled Recursion when processing long inputs · testing/legal-test-core/pom.xml · (PR #28 closed) | 1 open | Dependabot #3",
+  ]);
+  const manifest = "testing/legal-test-core/pom.xml";
+  expect(items(rowOf(legal, "tests:dep:com.google.guava:guava"))).toEqual([
+    `Dependabot #4 | High · ${manifest} | 2026-10-27`,
+    `Dependabot #1 | Medium · ${manifest} | 2026-09-17`,
+    `Dependabot #2 | Low · ${manifest} | 2026-09-17`,
+  ]);
+  const bump = rowOf(
+    page(sweep1116Facts(), "partition"),
+    "tests:dep:org.apache.httpcomponents.client5:httpclient5",
+  );
+  expect(bump?.closed?.map(({ url }) => url)).toEqual([
+    "https://github.com/Azure/osdu-spi-partition/pull/115",
+  ]);
+  expect(bump?.link?.label).toBe("Dependabot #77");
+  expect(items(bump)?.slice(1)).toEqual(["Path | testing/partition-test-core/pom.xml"]);
+});
+
+test("shipped alerts are counted and tests and tooling are not, whatever a dependency's scope", () => {
+  const security = page(
+    withAlerts({
+      dependabot: [
+        dep(1, "com.google.guava:guava", "provider/search-azure/pom.xml"),
+        dep(2, "com.google.guava:guava", "provider/search-azure/pom.xml", { severity: "medium" }),
+        dep(3, "org.apache.commons:commons-lang3", "pom.xml", { severity: "critical" }),
+        dep(4, "org.apache.commons:commons-lang3", "testing/pom.xml"),
+        dep(5, "io.netty:netty-all", "search-core/pom.xml", { scope: "development" }),
+        dep(6, "actions/checkout", ".github/workflows/pom.xml", {
+          scope: "development",
+          severity: "critical",
+        }),
+      ],
+      code: [
+        code(10, "java/csrf", "provider/search-azure/src/main/java/AADSecurityConfig.java"),
+        code(12, "java/xss", "search-core/src/main/java/Search Page.java", { severity: "medium" }),
+        code(13, "java/csrf", "search-core/src/test/java/SecurityConfiguration.java"),
+        code(14, "actions/permissions", "no file associated with this alert"),
+        code(15, "js/xss", "docs/Build Notes/page.js"),
+      ],
+    }),
+  );
+  expect(security.chip).toEqual({ open: { n: 5, atLeast: false } });
+  expect(
+    security.sections.map(({ label, rows }) => [
+      label,
+      ...rows.map((row) => [row.part, row.status[0]?.count.n].join(" ")),
+    ]),
+  ).toEqual([
+    ["Shipped SPI code", "High 2", "High 1"],
+    ["Shipped upstream code", "Critical 1", "Medium 1"],
+    ["Tests and tooling", "Critical 1", "High 1", "High 1", "High 1", "High 1", "High 1"],
+  ]);
+});
+
+test.each([
+  ["severity", { severity: undefined }, ["", undefined, "Rule severity | Warning"]],
+  ["severity of either kind", { severity: undefined, ruleSeverity: undefined }, ["", undefined]],
+  ["path", { path: undefined }, ["High", undefined, "Rule severity | Warning"]],
+  ["date", { createdAt: "" }, ["High", "blank", "Rule severity | Warning"]],
+])("an alert with no %s is a row with that field blank", (_, absent, [part, when, severity]) => {
+  const path = "search-core/src/main/java/Replay.java";
+  const alert = { ...code(1, "java/xss", path, { ruleSeverity: "warning" }), ...absent };
+  const row =
+    rowOf(page(withAlerts({ code: [alert], dependabot: [] })), "upstream:code:CodeQL:java/xss") ??
+    rowOf(page(withAlerts({ code: [alert], dependabot: [] })), "tests:code:CodeQL:java/xss");
+  expect(row?.part).toBe(part);
+  expect(row?.at === undefined).toBe(when === "blank");
+  expect(items(row)).toEqual([
+    "Rule | java/xss",
+    ...(severity ? [severity] : []),
+    ...(alert.path ? [`Path | ${path}`] : []),
+  ]);
+});
+
+test("a group says its split with what has no severity, never a rule's, and no age when one has no date", () => {
+  const path = "search-core/src/main/java/Replay.java";
+  const row = rowOf(
+    page(
+      withAlerts({
+        dependabot: [],
+        code: [
+          code(3, "java/xss", path, { severity: undefined, ruleSeverity: "error" }),
+          code(2, "java/xss", path, { severity: "medium", ruleSeverity: "error", createdAt: "" }),
+        ],
+      }),
+    ),
+    "upstream:code:CodeQL:java/xss",
+  );
+  expect(row?.part).toBe("Medium");
+  expect(row?.notes?.[0]?.text).toBe("1 medium, 1 no severity");
+  expect(row?.at).toBeUndefined();
+  expect(items(row)).toEqual([
+    "Rule | java/xss",
+    "Rule severity | Error",
+    `CodeQL #2 | Medium · ${path}`,
+    `CodeQL #3 | ${path} | ${ago(10).slice(0, 10)}`,
+  ]);
+});
+
+test("one package in two manifest directories is one row with the closed bump of either, never a merged one", () => {
+  const name = "org.apache.commons:commons-lang3";
+  const match = closed(54, "dependabot/maven/search-core/org.apache.commons-commons-lang3-3.18.0");
+  const merged = { ...closed(55, match.head), mergedAt: ago(8) };
+  const alerts = {
+    dependabot: [dep(22, name, "search-core/pom.xml"), dep(23, name, "pom.xml")],
+    code: [],
+  };
+  const row = rowOf(page(withAlerts(alerts, [match, merged])), `upstream:dep:${name}`);
+  expect(row && line(row)).toBe(
+    "High | commons-lang3 → 2.0.0 | pom.xml, search-core/pom.xml · (PR #54 closed) | 2 open",
+  );
+  const fixed = rowOf(page(withAlerts(alerts, [merged])), `upstream:dep:${name}`);
+  expect(fixed?.closed).toBeUndefined();
+});
+
+test("a closed Dependabot PR fits an alert only when its branch names the package and manifest directory", () => {
+  const alert = {
+    package: "org.apache.commons:commons-lang3",
+    manifest: "testing/storage-test-core/pom.xml",
+  };
+  const match = closed(
+    54,
+    "dependabot/maven/testing/storage-test-core/org.apache.commons-commons-lang3-3.18.0",
+  );
+  const elsewhere = closed(55, "dependabot/maven/testing/org.apache.commons-commons-lang3-3.18.0");
+  const root = closed(56, "dependabot/maven/org.apache.commons-commons-lang3-3.18.0");
+  const longer = closed(
+    57,
+    "dependabot/maven/testing/storage-test-core/org.apache.commons-commons-lang3-extra-1.0",
+  );
+  const deeper = closed(
+    59,
+    "dependabot/maven/extra/testing/storage-test-core/org.apache.commons-commons-lang3-3.18.0",
+  );
+  const merged = { ...match, number: 58, mergedAt: ago(8) };
+  expect(closedFix(alert, [match, elsewhere, root, longer, deeper, merged])?.number).toBe(54);
+  expect(closedFix(alert, [elsewhere, root, longer, deeper, merged])).toBeUndefined();
+  expect(closedFix({ ...alert, manifest: "pom.xml" }, [match, elsewhere, root])?.number).toBe(56);
+  expect(
+    closedFix({ ...alert, manifest: "testing/Storage-Test-Core/pom.xml" }, [match]),
+  ).toBeUndefined();
+  const example = { package: "example", manifest: "pom.xml" };
+  expect(
+    closedFix(example, [closed(60, "dependabot/npm_and_yarn/example-3d-1.2.0")]),
+  ).toBeUndefined();
+  expect(
+    closedFix(example, [closed(61, "dependabot/npm_and_yarn/example-1.2.0-rc.1")])?.number,
+  ).toBe(61);
+});
+
+test("a critical shipped SPI package is Overview's one action, and the tab counts its alerts first in its tone", () => {
+  const name = "io.netty:netty-all";
+  const critical = { severity: "critical" as const };
+  const facts = withAlerts({
+    dependabot: [
+      dep(1, name, "provider/search-azure/pom.xml", critical),
+      dep(2, name, "provider/search-azure/pom.xml", critical),
+      dep(3, name, "provider/search-azure/pom.xml"),
+      dep(4, "org.example:core", "search-core/pom.xml", critical),
+    ],
+    code: [code(5, "java/csrf", "provider/search-azure/src/main/java/A.java")],
+  });
+  const view = viewOf(facts);
+  const id = `security:dependabot:${name}`;
+  const own = view.overview.sections.find(({ rows }) => rows.some((row) => row.id === id));
+  const overview = own?.rows.find((row) => row.id === id);
+  expect(overview?.status[0]?.count.n).toBe(1);
+  const tone = own?.id === "blocked" ? "bad" : "warn";
+  expect(view.security?.chip).toEqual({ open: { n: 5, atLeast: false }, tone });
+  const [spi, upstream] = view.security?.sections ?? [];
+  expect(spi?.rows[0]).toMatchObject({
+    id,
+    item: id,
+    tone,
+    tabs: ["overview"],
+    status: [{ count: { n: 3, atLeast: false }, word: "open" }],
+  });
+  expect(upstream?.rows[0]).toMatchObject({ part: "Critical" });
+  expect(upstream?.rows[0]?.tone).toBeUndefined();
+});
+
+test("both lists read with no open alert is no section and an exact 0", () => {
+  expect(page(withAlerts({ dependabot: [], code: [] }))).toEqual({
+    chip: { open: { n: 0, atLeast: false } },
+    sections: [],
+  });
+});
+
+const read = {
+  source: repoOf("search"),
+  object: "alerts",
+  observedAt: NOW,
+  completeness: { kind: "complete" as const },
+};
+const failed = { read: { ...read, failure: "HTTP 502", retainedFrom: KEPT } };
+const DEP = [
+  dep(1, "guava", "search-core/pom.xml"),
+  dep(2, "guava", "provider/search-azure/pom.xml"),
+];
+const CODE = [code(3, "java/csrf", "search-core/src/main/java/A.java")];
+type Source<T> = AlertSource<T>;
+function apart(dependabot: Source<DependencyAlertFact>, scanning: Source<CodeAlertFact>): Facts {
+  const facts = withAlerts({ dependabot: DEP, code: CODE });
+  facts.security.error = "HTTP 502";
+  facts.securitySources = { [repoOf("search")]: { dependabot, code: scanning } };
+  return facts;
+}
+const DEP_SPI =
+  "High | guava → 2.0.0 | Advisory 2 · provider/search-azure/pom.xml | 1 open | Dependabot #2";
+const DEP_UP = "High | guava → 2.0.0 | Advisory 1 · search-core/pom.xml | 1 open | Dependabot #1";
+const CODE_UP = "High | Rule java/csrf | search-core · A.java | 1 open | CodeQL #3";
+const DEP_HELD = "  Dependabot alerts not read 22:14";
+test.each([
+  [
+    "Dependabot failed with rows kept",
+    apart({ ...failed, rows: DEP }, { read, rows: CODE }),
+    { n: 1, atLeast: true },
+    [
+      "Shipped SPI code",
+      DEP_HELD,
+      `  ~${DEP_SPI}`,
+      "Shipped upstream code",
+      `  ${CODE_UP}`,
+      DEP_HELD,
+      `  ~${DEP_UP}`,
+    ],
+  ],
+  [
+    "code scanning failed with none kept",
+    apart({ read, rows: DEP }, { read: { ...read, failure: "HTTP 502" } }),
+    { n: 2, atLeast: true },
+    [
+      "Shipped SPI code",
+      `  ${DEP_SPI}`,
+      "Shipped upstream code",
+      `  ${DEP_UP}`,
+      "Code scanning alerts △ search's Code scanning alerts",
+    ],
+  ],
+  [
+    "Dependabot hidden",
+    apart({ read, hidden: true }, { read, rows: CODE }),
+    { n: 1, atLeast: true },
+    ["Shipped upstream code", `  ${CODE_UP}`, "Dependabot alerts △ search's Dependabot alerts"],
+  ],
+  [
+    "one failed with an empty list kept",
+    apart({ ...failed, rows: [] }, { read, rows: [] }),
+    { n: 0, atLeast: true },
+    ["Dependabot alerts △ search's Dependabot alerts"],
+  ],
+])("%s: its own line stands, and the other list's read with it", (_, facts, open, expected) => {
+  const security = page(facts);
+  expect(security.chip).toEqual({ open });
+  expect(lines(security)).toEqual(expected);
+});
+
+test("a store from before the lists were kept apart still reads: one repository read for both", () => {
+  const facts = withAlerts({ dependabot: DEP, code: CODE });
+  const { securitySources: _, ...shipped } = facts;
+  expect(factsSchema.parse(shipped)).toEqual(shipped);
+  const record = { ...failed.read, object: "security" };
+  const security = page(facts, "search", { security: [record] });
+  expect(security.chip).toEqual({ open: { n: 0, atLeast: true } });
+  expect(lines(security).filter((text) => text.includes("not read"))).toEqual([
+    DEP_HELD,
+    DEP_HELD,
+    "  Code scanning alerts not read 22:14",
+  ]);
+});

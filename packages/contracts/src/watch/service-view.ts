@@ -72,6 +72,8 @@ const PlainRowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what:
   what: z.string(),
   /** In grey beneath What, joined by " · ". */
   notes: z.array(PartSchema).optional(),
+  /** The closed pull requests that touched it, in grey after the notes; not its own link. */
+  closed: z.array(LinkSchema).optional(),
   /** The next move, one sentence. */
   next: z.string().optional(),
   /** Kept from an older read, and so in no total. */
@@ -118,7 +120,20 @@ const SectionSchema = z.strictObject({
 
 /** One section of a tab; a held group is the rows one older read gave, under its own band. */
 const TabSectionSchema = z.strictObject({
-  id: z.enum(["blocked", "waiting", "moving", "can-wait", "history", "failed", "workflows"]),
+  id: z.enum([
+    "blocked",
+    "waiting",
+    "moving",
+    "can-wait",
+    "history",
+    "failed",
+    "workflows",
+    "spi",
+    "upstream",
+    "tests",
+    "dependabot",
+    "code",
+  ]),
   label: z.string(),
   /** How far back everything in it is proved to go, at most 24h, or 14d. */
   window: z.string().optional(),
@@ -146,6 +161,12 @@ const WorkSchema = z.strictObject({
   }),
   sections: z.array(TabSectionSchema),
 });
+/** Security: every open alert by whether it ships and whose code it is in. */
+const SecuritySchema = z.strictObject({
+  /** The current alerts in shipped code; in its Overview section's tone when one is critical in SPI code. */
+  chip: z.strictObject({ open: UpstreamCountSchema, tone: z.enum(["bad", "warn"]).optional() }),
+  sections: z.array(TabSectionSchema),
+});
 
 /** A fork's page: its flow, what its chips count, and Overview. */
 export const ServiceViewSchema = z.strictObject({
@@ -165,6 +186,8 @@ export const ServiceViewSchema = z.strictObject({
   runs: RunsSchema.optional(),
   /** Absent on a sweep saved before core gave it. */
   work: WorkSchema.optional(),
+  /** Absent on a sweep saved before core gave it. */
+  security: SecuritySchema.optional(),
 });
 
 export type ServicePart = z.infer<typeof PartSchema>;

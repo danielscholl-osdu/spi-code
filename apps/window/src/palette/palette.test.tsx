@@ -698,8 +698,8 @@ it("finds the requests PRs and issues draws open, and each tab with its own figu
     ["Upstream", 0, false],
     ["PRs and issues", undefined, true],
     ["Runs", null, false],
-    ["Security", 9, false],
-    ["Threads", null, false],
+    ["Security", undefined, true],
+    ["Threads", undefined, true],
   ]);
   expect(children?.some(({ value }) => value === "on:search:issues")).toBe(false);
 });

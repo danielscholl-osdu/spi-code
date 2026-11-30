@@ -868,6 +868,31 @@ test("a sweep re-reads an interval source whose last read failed or was cut by f
   });
 });
 
+test("a security list read beside one that failed in every repository is saved, and the area is as it was", async () => {
+  const h = harness();
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  const at = h.options.ctx.clock.now().toISOString();
+  const before = structuredClone(sweeper.facts.security);
+  h.setRoute((cmd, args) =>
+    cmd === "gh" && args.some((arg) => arg.includes("/code-scanning/"))
+      ? { stdout: "", stderr: "GitHub timed out", exit: 1 }
+      : undefined,
+  );
+  h.advance(1);
+  await sweeper.sweep({ force: true });
+  const now = h.options.ctx.clock.now().toISOString();
+  expect(sweeper.facts.security).toMatchObject({ ...before, error: expect.any(String) });
+  const saved = factsSchema.parse(Reflect.get(Object(await h.options.persist.load()), "facts"));
+  for (const facts of [sweeper.facts, saved]) {
+    const own = facts.securitySources?.["owner/partition"];
+    expect(own?.dependabot).toMatchObject({ read: { observedAt: now }, rows: [] });
+    expect(own?.dependabot.read.failure).toBeUndefined();
+    expect(own?.code).toMatchObject({ read: { retainedFrom: at }, rows: [] });
+    expect(own?.code.read.failure).toBeDefined();
+  }
+});
+
 test("two interleaved fleets keep facts, caches and budgets independent", async () => {
   const a = harness("owner/one");
   const b = harness("owner/two", 50);

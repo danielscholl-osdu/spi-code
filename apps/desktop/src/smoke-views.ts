@@ -1310,9 +1310,12 @@ export async function captureSmokeViews(
             }
           }
           if (surface.id === "service-security") {
-            await rendered(window, 'document.querySelector(".service-alert-count")');
+            await rendered(
+              window,
+              'document.querySelector(".service-security .yours-head-button")',
+            );
             await window.webContents.executeJavaScript(
-              'document.querySelector(".service-alert-count").click()',
+              'document.querySelector(".service-security .yours-head-button").click()',
             );
           }
           if (surface.id === "upstream-row") {

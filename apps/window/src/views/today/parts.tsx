@@ -224,16 +224,16 @@ function span(ms: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-export const relative = (at: string, now: number) => {
-  const ms = Date.parse(at) - now;
+export const relative = (at: string | number, now: number) => {
+  const ms = (typeof at === "number" ? at : Date.parse(at)) - now;
   return ms > 0 ? `in ${span(ms)}` : `${span(ms)} ago`;
 };
 
 /** A time as "in 4h" or "58m ago", exact on hover. */
-export function Relative({ at }: { at: string }) {
+export function Relative({ at }: { at: string | number }) {
   const now = useNow(60_000);
   return (
-    <time dateTime={at} title={dayClock(at)}>
+    <time {...(typeof at === "string" ? { dateTime: at } : {})} title={dayClock(at)}>
       {relative(at, now)}
     </time>
   );

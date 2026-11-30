@@ -14154,6 +14154,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "partition's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "partition's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -15406,16 +15428,6 @@
               "idle": 4
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -17245,6 +17257,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "entitlements's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "entitlements's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -18430,16 +18464,6 @@
               "idle": 4
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -20018,6 +20042,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "legal's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "legal's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -20787,16 +20833,6 @@
               "idle": 3
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -22405,6 +22441,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "schema's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "schema's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -23264,16 +23322,6 @@
               "idle": 1
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -24927,6 +24975,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "file's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "file's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -25870,16 +25940,6 @@
               "idle": 0
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -27876,6 +27936,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "storage's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "storage's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -28581,16 +28663,6 @@
               "idle": 5
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -30647,6 +30719,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "indexer's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "indexer's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -31346,16 +31440,6 @@
               "idle": 4
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -33227,6 +33311,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "search's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "search's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -33941,16 +34047,6 @@
               "idle": 5
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -35672,6 +35768,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "workflow's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "workflow's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -36267,16 +36385,6 @@
               "idle": 4
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -37834,6 +37942,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "indexer-queue's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "indexer-queue's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -38547,16 +38677,6 @@
               "idle": 0
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -40296,6 +40416,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "unit's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "unit's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -40824,16 +40966,6 @@
               "idle": 0
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -42709,6 +42841,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "crs-catalog's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "crs-catalog's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -43184,16 +43338,6 @@
               "idle": 0
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -44679,6 +44823,28 @@
               ]
             }
           ]
+        },
+        "security": {
+          "chip": {
+            "open": {
+              "n": 0,
+              "atLeast": true
+            }
+          },
+          "sections": [
+            {
+              "id": "dependabot",
+              "label": "Dependabot alerts",
+              "gap": "crs-conversion's Dependabot alerts",
+              "rows": []
+            },
+            {
+              "id": "code",
+              "label": "Code scanning alerts",
+              "gap": "crs-conversion's Code scanning alerts",
+              "rows": []
+            }
+          ]
         }
       },
       "work": {
@@ -45102,16 +45268,6 @@
               "idle": 1
             }
           }
-        },
-        "security": {
-          "count": null,
-          "dependabot": {
-            "read": false
-          },
-          "code": {
-            "read": false
-          },
-          "rows": []
         }
       },
       "runs": [
@@ -58501,11 +58657,6 @@
       "attributed": "sweep"
     },
     {
-      "path": "/services/0/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
-      "attributed": "sweep"
-    },
-    {
       "path": "/services/0/runs/0",
       "areas": ["runs"]
     },
@@ -58667,11 +58818,6 @@
     {
       "path": "/services/1/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/1/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {
@@ -58839,11 +58985,6 @@
       "attributed": "sweep"
     },
     {
-      "path": "/services/2/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
-      "attributed": "sweep"
-    },
-    {
       "path": "/services/2/runs/0",
       "areas": ["runs"]
     },
@@ -59005,11 +59146,6 @@
     {
       "path": "/services/3/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/3/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {
@@ -59177,11 +59313,6 @@
       "attributed": "sweep"
     },
     {
-      "path": "/services/4/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
-      "attributed": "sweep"
-    },
-    {
       "path": "/services/4/runs/0",
       "areas": ["runs"]
     },
@@ -59343,11 +59474,6 @@
     {
       "path": "/services/5/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/5/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {
@@ -59515,11 +59641,6 @@
       "attributed": "sweep"
     },
     {
-      "path": "/services/6/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
-      "attributed": "sweep"
-    },
-    {
       "path": "/services/6/runs/0",
       "areas": ["runs"]
     },
@@ -59681,11 +59802,6 @@
     {
       "path": "/services/7/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/7/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {
@@ -59853,11 +59969,6 @@
       "attributed": "sweep"
     },
     {
-      "path": "/services/8/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
-      "attributed": "sweep"
-    },
-    {
       "path": "/services/8/runs/0",
       "areas": ["runs"]
     },
@@ -60014,11 +60125,6 @@
       "attributed": "sweep"
     },
     {
-      "path": "/services/9/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
-      "attributed": "sweep"
-    },
-    {
       "path": "/services/9/runs/0",
       "areas": ["runs"]
     },
@@ -60160,11 +60266,6 @@
     {
       "path": "/services/10/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/10/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {
@@ -60325,11 +60426,6 @@
     {
       "path": "/services/11/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/11/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {
@@ -60494,11 +60590,6 @@
     {
       "path": "/services/12/upstreamSecurity/upstream",
       "areas": ["fleet", "github", "upstream", "radar"],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/services/12/upstreamSecurity/security",
-      "areas": ["fleet", "github", "radar", "template", "security"],
       "attributed": "sweep"
     },
     {

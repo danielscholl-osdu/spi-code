@@ -84,11 +84,6 @@ export function snapshotProvenance(
               areas: ["fleet", "github", "upstream", "radar"] as const,
               attributed: "sweep" as const,
             },
-            {
-              path: `/services/${i}/upstreamSecurity/security`,
-              areas: ["fleet", "github", "radar", "template", "security"] as const,
-              attributed: "sweep" as const,
-            },
           ]
         : []),
       ...runProvenance(`/services/${i}/runs`, service.runs, runs, model.lines[i]?.fork.repo ?? ""),

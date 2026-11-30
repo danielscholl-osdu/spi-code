@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Link, ServiceRow, ViewSnapshot } from "@spi-code/contracts";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { navigate, type ServiceRoute } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
@@ -35,11 +35,14 @@ const runLabel = (label: string) => (/^Attempt \d+$/.test(label) ? label : "Run"
 export type RowContext = {
   id: string;
   snapshot: ViewSnapshot;
-  tab: "overview" | "pulls" | "runs";
+  tab: "overview" | "pulls" | "runs" | "security";
   /** The id, or another id, of the row the route opens. */
   open: string | undefined;
   focus: number | undefined;
 };
+
+/** The severities whose name is in weight. */
+const HEAVY: ReadonlySet<string> = new Set(["Critical", "High"]);
 
 type FoldGroup = NonNullable<ServiceRow["fold"]>[number];
 type ChildRow = FoldGroup["rows"][number];
@@ -277,7 +280,7 @@ function FoldBody({
 
 /** One row under Today's columns, with the part of the fork it is about in place of its name. */
 export function ServiceRowView({ row, context }: { row: ServiceRow; context: RowContext }) {
-  const { link, notes, next, fold } = row;
+  const { link, notes, next, fold, closed = [] } = row;
   const body = useId();
   const child = fold?.flatMap(({ rows }) => rows).find((own) => opensAt(own, context));
   const [unfolded, setUnfolded] = useState(!!child);
@@ -303,7 +306,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
         }}
         icon={row.icon}
         tone={row.held && context.tab !== "runs" ? undefined : row.tone}
-        strong
+        strong={context.tab !== "security" || HEAVY.has(row.part)}
         where={row.part}
         what={
           row.bars ? (
@@ -327,9 +330,17 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
           )
         }
         detail={
-          (notes || next) && (
+          (notes || next || closed.length > 0) && (
             <>
               {notes && <Parts parts={notes} />}
+              {closed.map((pull, at) => (
+                <Fragment key={pull.url}>
+                  {(notes || at > 0) && " · "}
+                  <span className="service-closed">
+                    <ItemLink link={pull} text={`${pull.label} ↗`} />
+                  </span>
+                </Fragment>
+              ))}
               {next && (
                 <span className="service-next">
                   <span aria-hidden="true">→</span> {printed(next)}

@@ -4,7 +4,6 @@
 import { z } from "zod";
 import { ObservedAtSchema } from "./evidence.js";
 import { PullSchema, ReadFields } from "./service-read.js";
-import { ServiceSecuritySchema } from "./service-security.js";
 
 const PortMrSchema = z.strictObject({
   iid: z.int().positive(),
@@ -53,7 +52,8 @@ export const ServiceUpstreamSchema = z.strictObject({
 
 export const ServiceUpstreamSecuritySchema = z.strictObject({
   upstream: ServiceUpstreamSchema,
-  security: ServiceSecuritySchema,
+  /** What a sweep saved by an older version held; the fork's view has its alerts now. */
+  security: z.unknown().optional(),
 });
 
 export type ServiceUpstream = z.infer<typeof ServiceUpstreamSchema>;

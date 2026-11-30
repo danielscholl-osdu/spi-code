@@ -3,7 +3,7 @@
 
 import { SecurityPaneSchema } from "@spi-code/contracts";
 import { describe, expect, it } from "vitest";
-import { alertRows } from "../src/brief/service-upstream";
+import { alertRows } from "../src/brief/service-security";
 import { forkPaths } from "../src/model/repos";
 import { classify } from "../src/security/classify";
 import { type SecuritySource, securityPane } from "../src/security/index";
