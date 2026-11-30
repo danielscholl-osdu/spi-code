@@ -97,8 +97,8 @@ function useHiddenSidebarDot() {
 }
 
 /**
- * The one sidebar toggle, just after the window controls whether the sidebar shows or not. While
- * the sidebar is out of sight it carries the dot.
+ * The one sidebar toggle: at the end of the sidebar's part of the top row, or just after the window
+ * controls while the sidebar is out of sight, where it carries the dot.
  */
 export function SidebarToggle({
   rightPanelOpen = false,

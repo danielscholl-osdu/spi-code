@@ -12,7 +12,8 @@ one 44 px top row; the centre's header holds the title, the capsule and, while D
 is closed, the right-panel toggle. Views hand their title, chips and Pin to the shell
 through `PaneTitle`, a store the shell renders without a portal; with no view title it
 shows the route's name. The OS title stays `SPI Code · <place>`. The one sidebar
-toggle sits outside the sidebar at a fixed x after the window controls; each header
+toggle sits outside the sidebar element: over the end of the sidebar's part of the row while
+it is inline, else at a fixed x after the window controls; each header
 under it leaves a no-drag `toggle-room`, because Electron subtracts no-drag only from
 drag regions earlier in document order. The centre's header is a grid whose first column,
 the title, takes the room, so the capsule and the end column after it sit at the end at

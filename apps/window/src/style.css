@@ -22,6 +22,8 @@ body { margin: 0; background: var(--surface); color: var(--text); font: var(--te
 .shell[data-window-controls="overlay"]:not([data-right-presentation="inline"]) .centre-end { padding-right: var(--caption-inset); }
 .shell[data-window-controls="overlay"][data-right-presentation="inline"] .panel-tabs { padding-right: var(--caption-inset); }
 .sidebar-toggle { position: absolute; top: 8px; left: var(--toggle-x); z-index: 3; }
+/* 28 px wide, 10 px inside the sidebar edge: over the room .sidebar-top leaves it. */
+.shell[data-sidebar-presentation="inline"] .sidebar-toggle { left: calc(var(--sidebar-col) - 38px); }
 .toggle-room { flex: none; align-self: stretch; width: 28px; }
 .panel-toggle { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); }
 .panel-toggle:hover { background: var(--hover); color: var(--text); }

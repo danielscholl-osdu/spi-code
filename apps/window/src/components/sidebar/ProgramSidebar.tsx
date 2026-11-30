@@ -442,8 +442,8 @@ export function ProgramSidebar({
   return (
     <Sidebar id="app-sidebar" aria-label="Sidebar" className="app-sidebar">
       <div className="sidebar-top">
-        <span className="toggle-room" aria-hidden />
         <span className="sidebar-app-name">SPI Code</span>
+        <span className="toggle-room" aria-hidden />
       </div>
       <SidebarHeader>
         <div className="find-or-ask-row">

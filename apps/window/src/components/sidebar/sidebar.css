@@ -5,8 +5,8 @@
 .app-sidebar[data-state="collapsed"] { visibility: hidden; border-right: 0; }
 .app-sidebar ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 1px; }
 .app-sidebar [data-slot="sidebar-header"] { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 0; }
-.sidebar-top { flex: none; display: flex; align-items: center; height: var(--pane-header-height); box-sizing: border-box; padding-left: var(--toggle-x, 12px); }
-.sidebar-app-name { min-width: 0; margin-left: 8px; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); font-size: var(--text-lg); font-weight: 600; }
+.sidebar-top { flex: none; display: flex; align-items: center; height: var(--pane-header-height); box-sizing: border-box; padding: 0 9px 0 var(--toggle-x, 12px); }
+.sidebar-app-name { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
 .app-sidebar[data-mobile="true"] .sidebar-top { display: none; }
 .app-sidebar:not([data-mobile="true"]) [data-slot="sidebar-header"] { padding-top: 4px; }
 .app-sidebar [data-slot="sidebar-content"] { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 8px; display: flex; flex-direction: column; }
