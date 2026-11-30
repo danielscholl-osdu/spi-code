@@ -1050,7 +1050,7 @@ describe("view.subscribe from the last look", () => {
     context: { ...ctx, clock: { now: () => new Date("2026-10-12T22:00:00Z") } },
   });
   let clock: Date;
-  const live = { ...ctx, clock: { now: () => clock } };
+  const live = { ...ctx, timeZone: "UTC", clock: { now: () => clock } };
   const seenStore = () => createSeenStore(db);
 
   beforeEach(() => {
