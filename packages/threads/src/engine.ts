@@ -158,9 +158,7 @@ export class ThreadEngine<Tool> {
     this.subscriptions.set(id, listeners);
     let cursor = sequence;
     let scheduled = false;
-    let retired = false;
     const unsubscribe = () => {
-      retired = true;
       listeners.delete(subscription);
       if (!listeners.size && this.subscriptions.get(id) === listeners)
         this.subscriptions.delete(id);
@@ -187,7 +185,7 @@ export class ThreadEngine<Tool> {
       deleted(event) {
         unsubscribe();
         queueMicrotask(() => {
-          if (!retired || event.sequence <= cursor) return;
+          if (event.sequence <= cursor) return;
           try {
             cursor = event.sequence;
             transport.send([event]);

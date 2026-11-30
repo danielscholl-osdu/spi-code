@@ -4,7 +4,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { JournalEntry, ThreadEvent } from "./types.js";
 
-type Row = { thread_id: string; sequence: number; at: number; payload: string };
+type Row = {
+  thread_id: string;
+  sequence: number;
+  at: number;
+  payload: string;
+  thread_id_has_nul?: number;
+  payload_has_nul?: number;
+};
 
 function strictKeys(
   value: Record<string, unknown>,
@@ -165,7 +172,13 @@ export class ThreadJournal {
     this.after = db.prepare(`
       SELECT * FROM thread_engine_journal WHERE thread_id = ? AND sequence > ? ORDER BY sequence
     `);
-    this.all = db.prepare("SELECT * FROM thread_engine_journal ORDER BY thread_id, sequence");
+    this.all = db.prepare(`
+      SELECT *,
+        instr(CAST(thread_id AS BLOB), x'00') AS thread_id_has_nul,
+        instr(CAST(payload AS BLOB), x'00') AS payload_has_nul
+      FROM thread_engine_journal
+      ORDER BY thread_id, sequence
+    `);
     this.last = db.prepare(`
       SELECT journal.*
       FROM thread_engine_journal journal
@@ -174,6 +187,8 @@ export class ThreadJournal {
         FROM thread_engine_journal last
         WHERE last.thread_id = journal.thread_id
       )
+        AND instr(CAST(journal.thread_id AS BLOB), x'00') = 0
+        AND instr(CAST(journal.payload AS BLOB), x'00') = 0
       ORDER BY journal.thread_id
     `);
     this.removeRows = db.prepare("DELETE FROM thread_engine_journal WHERE thread_id = ?");
@@ -182,11 +197,15 @@ export class ThreadJournal {
   *load(): Iterable<{ id: string; sequence: number; at: number; decode(): ThreadEvent }> {
     for (const entry of this.all.iterate()) {
       const row = entry as Row;
+      if (row.thread_id_has_nul) continue;
       yield {
         id: row.thread_id,
         sequence: row.sequence,
         at: row.at,
-        decode: () => decode(row),
+        decode: () => {
+          if (row.payload_has_nul) throw new Error("Invalid thread journal row");
+          return decode(row);
+        },
       };
     }
   }
@@ -236,7 +255,14 @@ export class ThreadJournal {
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      if (this.db.isTransaction) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch (rollbackError) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new AggregateError([error, rollbackError], message, { cause: error });
+        }
+      }
       throw error;
     }
   }

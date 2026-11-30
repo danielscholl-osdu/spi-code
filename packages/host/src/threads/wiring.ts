@@ -66,6 +66,7 @@ export function openThreadHost(options: ThreadHostOptions) {
   };
   const forgeCwd = options.forgeCwd ?? join(dirname(storePath), "forge");
   const lock = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
+  let cleanup: ReturnType<typeof startThreadCleanup> | undefined;
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
     lock.exec("BEGIN EXCLUSIVE");
@@ -79,7 +80,10 @@ export function openThreadHost(options: ThreadHostOptions) {
          session_id TEXT
        ) STRICT`,
     );
-    const read = db.prepare("SELECT session_id FROM thread_session_ids WHERE id = ?");
+    const read = db.prepare(`
+      SELECT CASE WHEN instr(CAST(session_id AS BLOB), x'00') = 0 THEN session_id END AS session_id
+      FROM thread_session_ids WHERE id = ?
+    `);
     const write = db.prepare(
       "INSERT INTO thread_session_ids VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET session_id = excluded.session_id",
     );
@@ -89,7 +93,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     );
     const queueDeletion = (id: string) => {
       const session = read.get(id);
-      queueCleanup.run(id, session ? String(session.session_id) : null);
+      queueCleanup.run(id, session?.session_id == null ? null : String(session.session_id));
       unlink.run(id);
     };
     const secrets = new Set(
@@ -132,7 +136,10 @@ export function openThreadHost(options: ThreadHostOptions) {
             new CopilotThreadAdapter(
               runtime,
               {
-                get: (id) => read.get(id)?.session_id as string | undefined,
+                get: (id) => {
+                  const sessionId = read.get(id)?.session_id;
+                  return sessionId == null ? undefined : String(sessionId);
+                },
                 set: (id, sessionId) => {
                   write.run(id, sessionId);
                 },
@@ -222,7 +229,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
-    const cleanup = startThreadCleanup(db, realpathSync(dirname(storePath)));
+    const activeCleanup = startThreadCleanup(db, realpathSync(dirname(storePath)));
+    cleanup = activeCleanup;
     const settlement = setInterval(
       () => {
         try {
@@ -421,7 +429,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         return workspaces.keptWorktrees(db);
       },
       stop: () => {
-        cleanup.stop();
+        const removalsDone = activeCleanup.stop();
         stopping ??= Promise.resolve()
           .then(() => {
             clearInterval(settlement);
@@ -441,14 +449,18 @@ export function openThreadHost(options: ThreadHostOptions) {
                 }
               }
             } finally {
-              lock.close();
+              if (!removalsDone) lock.close();
             }
           });
+        if (removalsDone)
+          void Promise.allSettled([stopping, removalsDone]).then(() => lock.close());
         return stopping;
       },
     };
   } catch (error) {
-    lock.close();
+    const removalsDone = cleanup?.stop();
+    if (removalsDone) void removalsDone.finally(() => lock.close());
+    else lock.close();
     throw error;
   }
 }
