@@ -861,7 +861,7 @@ describe("what a page claims stands on its own reads", () => {
       },
     ],
     [
-      "a fresh merged list has a kept member",
+      "a fresh merged list drops a kept member",
       "search",
       (entry) =>
         listsApart(entry, ["issues"], ({ pastPrs: { data } }) => {
@@ -872,16 +872,10 @@ describe("what a page claims stands on its own reads", () => {
       ["sync", "integration"],
       {
         cells: [
-          "sync · To upgrade ·  · search's issues",
+          "sync · ? ·  · search's issues",
           "integration · To approve · warn · search's issues",
         ],
-        rows: [
-          "sync-run:search",
-          "rollout:search",
-          "gate2:search",
-          "gate1:search held",
-          `Issues not read · ${AT}`,
-        ],
+        rows: ["sync-run:search", "rollout:search", "gate2:search"],
         chips: ["1+", "2+"],
         mark: "3 error",
         gaps: ["issues"],

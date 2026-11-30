@@ -13,7 +13,7 @@ import { readOf } from "./service-upstream.js";
 import { checksOf } from "./service-work-checks.js";
 
 const time = (at?: string) => at && Number.isFinite(Date.parse(at)) ? at : undefined;
-const baseName = (base: string) => base === "fork_upstream" ? "the upstream branch"
+export const branchWord = (base: string) => base === "fork_upstream" ? "the upstream branch"
   : base === "fork_integration" ? "the integration branch" : base;
 
 function identity(row: Pick<PrFact, "number" | "url" | "title" | "author" | "createdAt">) {
@@ -28,7 +28,7 @@ function issueRow(issue: IssueFact & { closedAt?: string }, state: ServiceIssue[
     ...(issue.halt ? { halt: plainText(issue.halt) } : {}) };
 }
 
-function listRead(area: Facts["github"], list: GithubList<unknown>) {
+export function listRead(area: Facts["github"], list: GithubList<unknown>) {
   return readOf({ ...area, at: list.read.observedAt }, [list.read], () => true, !!list.data);
 }
 
@@ -83,7 +83,7 @@ export function serviceWork(
         ] : undefined;
         const gate = gateOf(pr, station?.id === "integration") ?? waiting?.headline;
         const carries = station?.line;
-        return { ...identity(pr), state: "open", head: pr.head, base: baseName(pr.base),
+        return { ...identity(pr), state: "open", head: pr.head, base: branchWord(pr.base),
           draft: pr.draft, labels: pr.labels, checks: checksOf(pr.checks),
           ...(gate ? { gate } : {}), ...(waiting ? { waiting: true } : {}),
           ...(carries ? { carries } : {}), ...(reviewers ? { reviewers } : {}),
@@ -93,7 +93,7 @@ export function serviceWork(
         .map((pr): ServicePull => {
           const finishedAt = time(pr.mergedAt ?? pr.closedAt);
           return { ...identity(pr), state: pr.mergedAt ? "merged" : "closed", head: pr.head,
-            base: baseName(pr.base), ...(finishedAt ? { finishedAt } : {}) };
+            base: branchWord(pr.base), ...(finishedAt ? { finishedAt } : {}) };
         }),
     ];
     const byUrl = new Map(pulls.map((pr) => [pr.url, pr]));

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { Link, ServiceRow, ViewSnapshot } from "@spi-code/contracts";
-import { useEffect, useRef } from "react";
-import { navigate } from "../../app/navigation.js";
+import { useEffect, useId, useRef, useState } from "react";
+import { navigate, type ServiceRoute } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
 import { type OpenedContent, restatesHeadline } from "../../components/opened-body/content.js";
@@ -13,19 +13,20 @@ import { RequestOwner } from "../../threads/RequestOwner.js";
 import { clockTime, timedText } from "../../time.js";
 import { countText } from "../today/counts.js";
 import { Ago, Due, PlaceLink, Relative, Row, Status } from "../today/parts.js";
-import { Group } from "../upstream/Rows.js";
+import { Group, ItemLink } from "../upstream/Rows.js";
 import "../upstream/upstream.css";
 import { gapSelection, gapText } from "../upstream/words.js";
 import { PullBody } from "./PullBody.js";
 import { Parts } from "./parts.js";
 import { Bars, Result } from "./Strip.js";
-import { serviceWorkOf } from "./work-list.js";
+import { serviceWorkOf } from "./work.logic.js";
 
 const TAB_LABELS = {
   overview: "Overview",
   upstream: "Upstream",
-  pulls: "Pull requests",
+  pulls: "PRs and issues",
   runs: "Runs",
+  security: "Security",
 } as const;
 
 const runLabel = (label: string) => (/^Attempt \d+$/.test(label) ? label : "Run");
@@ -34,13 +35,32 @@ const runLabel = (label: string) => (/^Attempt \d+$/.test(label) ? label : "Run"
 export type RowContext = {
   id: string;
   snapshot: ViewSnapshot;
-  tab: "overview" | "runs";
+  tab: "overview" | "pulls" | "runs";
+  /** The id, or another id, of the row the route opens. */
   open: string | undefined;
   focus: number | undefined;
-  toggle(row: string | undefined): void;
 };
 
-function When({ row }: { row: ServiceRow }) {
+type FoldGroup = NonNullable<ServiceRow["fold"]>[number];
+type ChildRow = FoldGroup["rows"][number];
+
+/** Where a row is addressed: a request by its kind and number on PRs and issues, any other row by its id. */
+function routeOf(row: ChildRow, { id, tab }: RowContext): ServiceRoute {
+  if (tab !== "pulls") return { kind: "service", id, tab, row: row.id };
+  for (const own of [row.id, ...(row.ids ?? [])]) {
+    const [, kind, number] = /^(pulls|issues):(\d+)$/.exec(own) ?? [];
+    if (kind && number) return { kind: "service", id, tab: kind, row: number };
+  }
+  return { kind: "service", id, tab };
+}
+
+const opensAt = ({ id, ids }: ChildRow, { open }: RowContext) =>
+  open !== undefined && (id === open || !!ids?.includes(open));
+
+const toggle = (row: ChildRow, context: RowContext, open: boolean) =>
+  navigate(open ? routeOf(row, context) : { kind: "service", id: context.id, tab: context.tab });
+
+function When({ row }: { row: ChildRow }) {
   if (row.deadline)
     return (
       <Due
@@ -57,7 +77,7 @@ function When({ row }: { row: ServiceRow }) {
 }
 
 /** What a row says; one due daily says at which clock time here. */
-function whatOf({ what, due, daily }: ServiceRow) {
+function whatOf({ what, due, daily }: ChildRow) {
   if (!due || !daily) return plainTitle(what);
   const clock = clockTime(due, { now: Date.parse(due) });
   const hour = Number(clock.slice(0, 2));
@@ -65,12 +85,12 @@ function whatOf({ what, due, daily }: ServiceRow) {
 }
 
 /** The place or tab Open leads to when the row has no link out. */
-function Leads({ row, id }: { row: ServiceRow; id: string }) {
+function Leads({ row, id }: { row: ChildRow; id: string }) {
   if (row.opens)
     return (
       <PlaceLink
         label={TAB_LABELS[row.opens]}
-        onOpen={() => navigate({ kind: "service", id, tab: row.opens ?? "upstream" })}
+        onOpen={() => navigate({ kind: "service", id, ...(row.opens ? { tab: row.opens } : {}) })}
       />
     );
   if (row.place === "environment")
@@ -82,13 +102,13 @@ function Leads({ row, id }: { row: ServiceRow; id: string }) {
 
 const printed = (text: string) => plainTitle(timedText(text, { hint: false }));
 
-function pullOf(row: ServiceRow, { id, snapshot }: RowContext) {
+function pullOf(row: ChildRow, { id, snapshot }: RowContext) {
   return serviceWorkOf(snapshot, id)?.pulls.rows.find(
     (pr) => pr.state === "open" && pr.url === row.link?.url,
   );
 }
 
-const opens = (row: ServiceRow, context: RowContext) =>
+const opens = (row: ChildRow, context: RowContext) =>
   !!(row.groups ?? row.rest ?? row.also ?? row.tabs ?? row.item) || !!pullOf(row, context);
 
 /** A row opened in place: its own groups, its pull request, then what it links to. */
@@ -97,7 +117,7 @@ function Opened({
   context,
   onClose,
 }: {
-  row: ServiceRow;
+  row: ChildRow;
   context: RowContext;
   onClose(): void;
 }) {
@@ -116,7 +136,7 @@ function Opened({
   ];
   const content: OpenedContent = {
     title: row.what,
-    place: { label: id, destination: { kind: "service", id, tab: context.tab, row: row.id } },
+    place: { label: id, destination: routeOf(row, context) },
     subject: row.item ? { kind: "item", id: row.item } : null,
     ...(row.item ? { scope: id } : {}),
     ...(row.link ? { primary: row.link } : {}),
@@ -162,21 +182,112 @@ function Opened({
   );
 }
 
-/** One row under Today's columns, with the part of the fork it is about in place of its name. */
-export function ServiceRowView({ row, context }: { row: ServiceRow; context: RowContext }) {
-  const { open, focus, toggle } = context;
-  const opening = opens(row, context);
-  const focused = row.id === open;
-  const opened = focused && opening;
-  const head = useRef<HTMLButtonElement & HTMLSpanElement>(null);
+/** Moves focus to a row's control each time the route asks for it. */
+function useFocus(focused: boolean, focus: number | undefined) {
+  const control = useRef<HTMLButtonElement & HTMLSpanElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new focus request moves focus to the same open row
   useEffect(() => {
     if (!focused) return;
-    const line = head.current?.closest("[data-row]");
+    const line = control.current?.closest("[data-row]");
     line?.querySelector("button")?.focus({ preventScroll: true });
     line?.scrollIntoView?.({ block: "nearest" });
   }, [focused, focus]);
-  const { link, notes, next } = row;
+  return control;
+}
+
+/** One request a fold holds, opened in place. */
+function FoldItem({ row, context }: { row: ChildRow; context: RowContext }) {
+  const opened = opensAt(row, context);
+  const head = useFocus(opened, context.focus);
+  const notes = [
+    ...(row.notes ?? []),
+    ...row.status.filter(({ word }) => word === "failing").map(({ word }) => ({ text: word })),
+  ];
+  return (
+    <>
+      <div
+        className="upstream-item"
+        data-row={row.id}
+        data-open={opened ? "" : undefined}
+        data-held={row.held ? "" : undefined}
+      >
+        <span>{row.link && <ItemLink link={row.link} />}</span>
+        <span className="upstream-item-title">
+          <button
+            ref={head}
+            type="button"
+            className="yours-head-button"
+            aria-expanded={opened}
+            onClick={() => toggle(row, context, !opened)}
+          >
+            {whatOf(row)}
+          </button>
+          {notes.length > 0 && (
+            <small>
+              <Parts parts={notes} />
+            </small>
+          )}
+        </span>
+        <span className="yours-when">
+          <When row={row} />
+        </span>
+      </div>
+      {opened && (
+        <Opened
+          row={row}
+          context={context}
+          onClose={() => {
+            toggle(row, context, false);
+            head.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function FoldBody({
+  id,
+  groups,
+  context,
+}: {
+  id: string;
+  groups: readonly FoldGroup[];
+  context: RowContext;
+}) {
+  return (
+    <div className="upstream-opened" id={id}>
+      {groups.map(({ id, label, count, rows }) => [
+        label && (
+          <h3 key={`${id}:head`}>
+            <i aria-hidden="true" />
+            {label} {count && <b>{countText(count)}</b>}
+          </h3>
+        ),
+        ...rows.map((row) => <FoldItem key={row.id} row={row} context={context} />),
+      ])}
+    </div>
+  );
+}
+
+/** One row under Today's columns, with the part of the fork it is about in place of its name. */
+export function ServiceRowView({ row, context }: { row: ServiceRow; context: RowContext }) {
+  const { link, notes, next, fold } = row;
+  const body = useId();
+  const child = fold?.flatMap(({ rows }) => rows).find((own) => opensAt(own, context));
+  const [unfolded, setUnfolded] = useState(!!child);
+  useEffect(() => {
+    if (child) setUnfolded(true);
+  }, [child]);
+  const opening = !!fold || opens(row, context);
+  const focused = !fold && opensAt(row, context);
+  const opened = fold ? unfolded || !!child : focused && opening;
+  const head = useFocus(focused, context.focus);
+  const press = () => {
+    if (!fold) return toggle(row, context, !opened);
+    if (child) toggle(child, context, false);
+    setUnfolded(!opened);
+  };
   return (
     <>
       <Row
@@ -198,7 +309,8 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
               type="button"
               className="yours-head-button"
               aria-expanded={opened}
-              onClick={() => toggle(opened ? undefined : row.id)}
+              {...(fold && opened ? { "aria-controls": body } : {})}
+              onClick={press}
             >
               <span className="yours-chevron">
                 <Icon name="chevR" size={13} stroke={2.25} />
@@ -253,12 +365,13 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
         }
         when={<When row={row} />}
       />
-      {opened && (
+      {fold && opened && <FoldBody id={body} groups={fold} context={context} />}
+      {!fold && opened && (
         <Opened
           row={row}
           context={context}
           onClose={() => {
-            toggle(undefined);
+            toggle(row, context, false);
             head.current?.focus();
           }}
         />

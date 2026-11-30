@@ -5,14 +5,14 @@ import { useEffect, useRef } from "react";
 import { Icon } from "../../components/icons/Icon.js";
 import { type ServiceTab, TABS, type TabProps } from "./tabs.js";
 
-type ChipProps = Omit<TabProps, "row" | "focus">;
+type ChipProps = Omit<TabProps, "row" | "focus" | "tab">;
 
 function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
   const count = tab.chips ? 0 : tab.count?.(props);
   const unread = count === null || tab.held?.(props);
   return (
     <>
-      {tab.chips?.(props).map(({ tone, figure, word, at }) => (
+      {tab.chips?.(props).map(({ tone, figure, word, bare, at }) => (
         <span
           key={`${tone} ${word} ${at}`}
           className="service-tab-count"
@@ -21,7 +21,7 @@ function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
           title={`${figure} ${word}`}
         >
           {figure}
-          <span className="service-tab-word"> {word}</span>
+          {!bare && <span className="service-tab-word"> {word}</span>}
         </span>
       ))}
       {tab.partial?.(props) && (

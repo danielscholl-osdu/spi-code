@@ -21,12 +21,10 @@ import {
   TitleRow,
   type TitleStore,
 } from "../../app/title-row.js";
-import { buildPaletteGroups } from "../../palette/palette.logic.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { PINS_STORAGE_KEY, readPins, SEED_PINS } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
 import { threadStore } from "../../threads/store.js";
-import { when } from "../../time.js";
 import nov16 from "../today/snapshot-1116.json?raw";
 import ServicePage from "./index.js";
 
@@ -88,7 +86,11 @@ const $ = <T extends Element = HTMLElement>(selector: string) =>
   container.querySelector<T>(selector);
 const click = (selector: string) => act(async () => $(selector)?.click());
 const openRow = () => $("[data-row][data-open]")?.getAttribute("data-row");
-const head = (row: string) => $(`[data-row="${row}"] :is(.yours-head-button, .service-row-head)`);
+const openRows = () =>
+  [...container.querySelectorAll<HTMLElement>("[data-row][data-open]")].map(
+    ({ dataset }) => dataset.row,
+  );
+const head = (row: string) => $(`[data-row="${row}"] .yours-head-button`);
 
 beforeEach(() => {
   window.location.hash = "";
@@ -120,20 +122,76 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
   expect(head("sync-run:search")?.getAttribute("aria-expanded")).toBe("true");
   expect($(".upstream-opened")?.textContent).toContain("Sync Upstream failed");
 
-  const door = "can:repositories:https://github.com/Azure/osdu-spi-search/pull/68";
+  await click('[data-door="release"] .fleet-hit');
+  expect(openRow()).toBe("pulls:29");
+  expect(document.activeElement).toBe(head("pulls:29"));
+
   await click('[data-door="dependabot"] .fleet-hit');
-  expect(openRow()).toBe(door);
-  expect(document.activeElement).toBe(head(door));
+  expect(openRows()).toEqual(["backlog:dependabot", "pulls:68"]);
+  expect(document.activeElement).toBe(head("pulls:68"));
 
   const again = $<HTMLAnchorElement>('[data-door="dependabot"] .fleet-hit');
   again?.focus();
   const scrolled = vi.fn();
-  const row = $(`li[data-row="${door}"]`);
+  const row = $('[data-row="pulls:68"]');
   if (row) row.scrollIntoView = scrolled;
   await act(async () => again?.click());
-  expect(openRow()).toBe(door);
-  expect(document.activeElement).toBe(head(door));
+  expect(openRows()).toEqual(["backlog:dependabot", "pulls:68"]);
+  expect(document.activeElement).toBe(head("pulls:68"));
   expect(scrolled).toHaveBeenCalled();
+});
+
+const selected = () => $('[role="tab"][aria-selected="true"]')?.dataset.tab;
+
+it.each([
+  ["a request's number", "pulls/71", ["pulls:71"]],
+  ["an action's request", "pulls/76", ["gate2:search"]],
+  ["a tracker's own number", "issues/78", ["gate1:search"]],
+  ["an issue's number", "issues/73", ["issues:73"]],
+  ["one a fold holds", "pulls/81", ["activity:dependabot", "pulls:81"]],
+  ["a number the sweep does not hold", "pulls/9999", []],
+  ["a kind it does not hold it as", "issues/71", []],
+  ["no number", "issues", []],
+])("opens %s on PRs and issues, with focus on it", async (_, path, open) => {
+  await mount(current(), `#service/search/${path}`);
+  expect(selected()).toBe("pulls");
+  expect(openRows()).toEqual(open);
+  const last = open.at(-1);
+  if (last) expect(document.activeElement).toBe(head(last));
+});
+
+it("keeps the address it was opened at, and Back returns to it", async () => {
+  await mount(current(), "#service/search/issues/78");
+  expect(window.location.hash).toBe("#service/search/issues/78");
+  await click('[data-row="activity:dependabot"] .yours-head-button');
+  await act(async () => head("pulls:81")?.click());
+  expect(window.location.hash).toBe("#service/search/pulls/81");
+  expect(openRows()).toEqual(["activity:dependabot", "pulls:81"]);
+  await act(async () => {
+    const back = new Promise((done) => window.addEventListener("hashchange", done, { once: true }));
+    window.history.back();
+    await back;
+  });
+  expect(window.location.hash).toBe("#service/search/issues/78");
+  expect(openRows()).toContain("gate1:search");
+  expect(document.activeElement).toBe(head("gate1:search"));
+});
+
+it("opens a saved sweep's own rows without saying what it covered", async () => {
+  await mount(sixteenth(), "#service/search/pulls/29");
+  expect(openRow()).toBe("pulls:29");
+  expect($('[data-tab="pulls"] .service-tab-count')).toBeNull();
+  expect($('[data-tab="pulls"] .service-tab-gap')).not.toBeNull();
+  expect($('[data-section="can-wait"] .today-gap')).not.toBeNull();
+});
+
+it("says PRs and issues were not read on a sweep saved without them", async () => {
+  const body = sixteenth();
+  for (const service of body.services ?? []) delete service.work;
+  await mount(body, "#service/search/pulls/29");
+  expect(selected()).toBe("pulls");
+  expect($('[data-section="can-wait"]')?.textContent).toContain("PRs and issues not read");
+  expect(openRow()).toBeUndefined();
 });
 
 it("opens the tab and the row a route names, and closes the row back to the tab", async () => {
@@ -174,39 +232,6 @@ it("puts the pin control at the top row's end", async () => {
   expect(readPins()).toEqual(SEED_PINS);
 });
 
-it("filters Merged to merged PRs and gives only Waiting on you gates an amber tone", async () => {
-  const body = sixteenth();
-  await mount(body, "#service/search/pulls");
-  const service = body.services?.find(({ service }) => service === "search");
-  const waiting = new Set(
-    service?.home?.overview
-      .filter(({ section }) => section === "waiting")
-      .map((row) => row.links[0]?.url),
-  );
-  const visible = () => [...container.querySelectorAll<HTMLElement>("[data-work=pr] li[data-row]")];
-  const amber = visible().filter((row) => row.querySelector('[data-tone="warning"]'));
-  expect(amber.map(({ dataset }) => dataset.row)).toEqual(["77", "76"]);
-  expect(amber.every((row) => waiting.has(row.querySelector("a")?.href))).toBe(true);
-  expect($('li[data-row="71"] [data-tone="error"]')).not.toBeNull();
-
-  await act(async () =>
-    [...container.querySelectorAll("button")]
-      .find((button) => button.textContent?.startsWith("Merged "))
-      ?.click(),
-  );
-  const merged = service?.work?.pulls.rows
-    .filter(({ state }) => state === "merged")
-    .map(({ number }) => String(number));
-  expect(visible().map(({ dataset }) => dataset.row)).toEqual(merged);
-  expect($('li[data-row="81"]')).toBeNull();
-  await act(async () =>
-    [...container.querySelectorAll("button")]
-      .find((button) => button.textContent === "All")
-      ?.click(),
-  );
-  expect($('li[data-row="81"]')).not.toBeNull();
-});
-
 it("draws a thread's PR dashed on the place before a sweep holds it, then solid and owned once", async () => {
   const swept = sixteenth();
   const pr = swept.services
@@ -242,7 +267,7 @@ it("draws a thread's PR dashed on the place before a sweep holds it, then solid 
   expect($(`[data-request="${pr.url}"]`)?.textContent).toContain("pending · not yet in a sweep");
   await swap(swept);
   expect(marks(pr.url)).toEqual({ pending: 0, owned: 1 });
-  expect($(`li[data-row="${pr.number}"] [data-state="owned"]`)).not.toBeNull();
+  expect($(`[data-row="pulls:${pr.number}"] [data-state="owned"]`)).not.toBeNull();
 
   await act(async () => navigate({ kind: "service", id: "search", tab: "upstream" }));
   expect(marks(mr)).toEqual({ pending: 1, owned: 0 });
@@ -307,152 +332,3 @@ it.each([
     expect(requestMarks(spelled)).toEqual({ pending: 0, owned: 1 });
   },
 );
-
-it("shows a proven tracking issue only under All and keeps its companion on the PR", async () => {
-  await mount(sixteenth(), "#service/search/issues");
-  expect($('li[data-row="78"]')).toBeNull();
-  await act(async () =>
-    [...container.querySelectorAll("button")]
-      .find((button) => button.textContent === "All")
-      ?.click(),
-  );
-  expect($('li[data-row="78"]')?.textContent).toContain("tracks PR #77");
-  await act(async () => navigate({ kind: "service", id: "search", tab: "pulls" }));
-  expect($('li[data-row="77"] a[data-kind="issue"]')?.getAttribute("href")).toBe(
-    "https://github.com/Azure/osdu-spi-search/issues/78",
-  );
-});
-
-it("keeps the work-list filter and query when toggling from a deep-linked PR", async () => {
-  await mount(sixteenth(), "#service/search/pulls/77");
-  const button = (name: string) =>
-    [...container.querySelectorAll(".work-filters button")].find(
-      (entry) => entry.textContent === name,
-    ) as HTMLButtonElement;
-  await act(async () => button("All").click());
-  const input = $<HTMLInputElement>(".work-filters input");
-  if (!input) throw new Error("Missing Pull requests filter");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-      input,
-      "osdu-spi-automation",
-    );
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => $<HTMLButtonElement>('li[data-row="76"] .service-row-head')?.click());
-  expect($('li[data-row="76"][data-open]')).not.toBeNull();
-  expect(button("All").getAttribute("aria-pressed")).toBe("true");
-  expect($<HTMLInputElement>(".work-filters input")?.value).toBe("osdu-spi-automation");
-  expect($('li[data-row="71"]')).toBeNull();
-});
-
-const serviceOf = (body: ViewSnapshot, id: string) => {
-  const service = body.services?.find(({ service }) => service === id);
-  if (!service?.home || !service.work) throw new Error(`${id} has no home`);
-  return { home: service.home, work: service.work };
-};
-const chip = (tab: string) => $(`[data-tab="${tab}"] .service-tab-count`)?.textContent;
-
-it("draws a failed read's retained rows under the not-read line, with the mark on the chip", async () => {
-  const at = "2026-11-16T07:38:00.000Z";
-  const body = sixteenth();
-  const { work } = serviceOf(body, "search");
-  Object.assign(work.pulls, { read: false, at });
-  const count = work.pulls.count;
-  expect(count).toBeGreaterThan(0);
-  await mount(body, "#service/search/pulls");
-  const line = $("[data-work=pr] .service-list-unread");
-  expect(line?.textContent).toBe(
-    `⌀ Pull requests not read. Showing the read from ${when(at, { now: Date.now() })}. Evidence ›`,
-  );
-  const rows = [...container.querySelectorAll("[data-work=pr] li[data-row]")];
-  expect(rows.length).toBeGreaterThan(0);
-  expect(line?.compareDocumentPosition(rows[0] as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(chip("pulls")).toBe(`${count} ⌀`);
-  const find = buildPaletteGroups(body)
-    .flatMap(({ items }) => items)
-    .flatMap((item) => item.children?.items ?? [])
-    .find(({ value }) => value === "on:search:pulls");
-  expect(find?.count).toBe(count);
-  await unmount();
-
-  delete work.pulls.at;
-  await mount(body, "#service/search/pulls");
-  expect($("[data-work=pr] .service-list-unread")?.textContent).toBe(
-    "⌀ Pull requests not read. Evidence ›",
-  );
-
-  Object.assign(work.pulls, { count: null, partial: true });
-  await unmount();
-  await mount(body, "#service/search/pulls");
-  expect(chip("pulls")).toBe("⌀");
-  expect($("[data-work=pr] .service-list-unread")).not.toBeNull();
-});
-
-it("keeps the mark and the not-read line on a failed tab whose retained list holds no rows", async () => {
-  const at = "2026-11-16T07:38:00.000Z";
-  const body = sixteenth();
-  const { work } = serviceOf(body, "search");
-  Object.assign(work.issues, { read: false, at, count: 0, partial: false, rows: [] });
-  await mount(body, "#service/search/issues");
-  expect(chip("issues")).toBe("0 ⌀");
-  const find = buildPaletteGroups(body)
-    .flatMap(({ items }) => items)
-    .flatMap((item) => item.children?.items ?? [])
-    .find(({ value }) => value === "on:search:issues");
-  expect(find?.count === undefined || typeof find.count === "number").toBe(true);
-  await unmount();
-
-  Object.assign(work.issues, { count: null, partial: true });
-  await mount(body, "#service/search/issues");
-  expect(chip("issues")).toBe("⌀");
-  expect($("[data-work=issue] .service-list-unread")?.textContent).toBe(
-    `⌀ Issues not read. Showing the read from ${when(at, { now: Date.now() })}. Evidence ›`,
-  );
-});
-
-it("reads a failed tab with nothing retained as it did before", async () => {
-  const body = sixteenth();
-  const { work } = serviceOf(body, "search");
-  Object.assign(work.issues, { read: false, count: null, partial: false, rows: [] });
-  await mount(body, "#service/search/issues");
-  expect($("[data-work=issue] .service-list-unread")).toBeNull();
-  expect($("[data-work=issue]")?.textContent).toContain("⌀ Open issues were not read.");
-  expect(chip("issues")).toBe("⌀");
-});
-
-it("folds Shared work and Can wait to one focusable line each that opens its rows", async () => {
-  await mount(sixteenth(), "#service/indexer");
-  const release = () =>
-    act(async () =>
-      navigate({
-        kind: "service",
-        id: "indexer",
-        tab: "overview",
-        row: "can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33",
-      }),
-    );
-  const folds = [...container.querySelectorAll<HTMLButtonElement>(".service-fold-head")];
-  expect(folds.map((fold) => fold.textContent)).toEqual([
-    "Shared work · 23 upstream provider changes to port · Counted on Upstream▸",
-    expect.stringMatching(/^Can wait 7 · Alert · PR #33 · Issue #63 · /),
-  ]);
-  expect(folds.map((fold) => fold.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
-  expect($('[data-section="can-wait"] li[data-row]')).toBeNull();
-  await act(async () => folds[1]?.click());
-  expect(folds[1]?.getAttribute("aria-expanded")).toBe("true");
-  expect(
-    container.querySelectorAll('.service-fold[data-section="can-wait"] li[data-row]'),
-  ).toHaveLength(7);
-
-  await release();
-  expect(openRow()).toBe("can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33");
-
-  await click('.service-fold[data-section="can-wait"] .service-fold-head');
-  expect(openRow()).toBeUndefined();
-  expect(
-    $('.service-fold[data-section="can-wait"] .service-fold-head')?.getAttribute("aria-expanded"),
-  ).toBe("false");
-  await release();
-  expect(openRow()).toBe("can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33");
-});

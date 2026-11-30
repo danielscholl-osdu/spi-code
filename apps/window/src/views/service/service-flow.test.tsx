@@ -211,7 +211,7 @@ it("says what was not read beside the read state, and opens the fork's gaps", as
 it.each([
   [undefined, ["https://github.com/Azure/osdu-spi-search"]],
   ["pulls", ["https://github.com/Azure/osdu-spi-search/pulls"]],
-  ["issues", ["https://github.com/Azure/osdu-spi-search/issues"]],
+  ["issues", ["https://github.com/Azure/osdu-spi-search/pulls"]],
   ["runs", ["https://github.com/Azure/osdu-spi-search/actions"]],
   ["security", ["https://github.com/Azure/osdu-spi-search/security"]],
   ["upstream", ["https://community.opengroup.org/osdu/platform/system/search-service"]],
@@ -300,7 +300,7 @@ it("draws the tabs with no flow and no chips on a sweep saved before core gave a
   for (const service of body.services ?? []) delete service.view;
   await mount(body, "search");
   expect($(".service-flow")).toBeNull();
-  expect(container.querySelectorAll('[role="tab"]')).toHaveLength(7);
+  expect(container.querySelectorAll('[role="tab"]')).toHaveLength(6);
   expect($('[data-tab="overview"] .service-tab-count')).toBeNull();
 });
 

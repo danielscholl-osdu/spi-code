@@ -66,7 +66,13 @@ function When({ row }: { row: UpstreamRow }) {
   return row.at ? <Relative at={row.at} /> : <Ago age={row.age} />;
 }
 
-function ItemLink({ link, text = `${itemLinkText(link)} ↗` }: { link: Link; text?: string }) {
+export function ItemLink({
+  link,
+  text = `${itemLinkText(link)} ↗`,
+}: {
+  link: Link;
+  text?: string;
+}) {
   return (
     <a
       className="upstream-item-link"

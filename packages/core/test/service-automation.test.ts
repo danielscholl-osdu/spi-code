@@ -2,12 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { todayFleet } from "../src/brief/fleet";
-import { buildBriefing, serviceViews } from "../src/brief/index";
-import { todayLines } from "../src/brief/lines";
 import type { ServiceRow } from "../src/brief/service/contract";
-import { forkReads, serviceHome } from "../src/brief/service-home";
-import { todaySummary } from "../src/brief/today-summary";
 import type { ReadRecord } from "../src/evidence/index";
 import type {
   AreaName,
@@ -19,8 +14,8 @@ import type {
   RepoFact,
   RunFact,
 } from "../src/facts";
-import { buildModel } from "../src/model/index";
 import type { SweepReads } from "../src/sweep/index";
+import { servicePages } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
 const complete = { kind: "complete" as const };
@@ -60,32 +55,8 @@ function page(fork: string, ...edits: Edit[]) {
   if (mirror !== undefined)
     fleet.forks = fleet.forks.map((known) => (known.id === fork ? { ...known, mirror } : known));
   const context = { ...sweep1116Context, fleet, words: "app" as const, clock: { now: () => now } };
-  const all = buildModel(facts, now, { dismissed: [], reads }, context);
-  const put = all.queue.items.filter(({ id }) => id === entry.dismissed);
-  const dismissed = put.map((item) => ({ id: item.id, fingerprint: item.fingerprint ?? "" }));
-  const model = put.length ? buildModel(facts, now, { dismissed, reads }, context) : all;
-  const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, context);
-  const items = [...briefing.focus, ...briefing.rest];
-  const lines = todayLines(model, items, now, context, { facts, reads });
-  const summary = { model, facts, reads, items, lines, since: undefined, now, context };
-  const { canWait, causes } = todaySummary(summary);
-  const versions: [] = [];
-  const homes = serviceHome({ ...summary, canWait, versions });
-  const services = [...homes].map(([service, home]) => ({ service, home }));
-  const { environment, nextSyncAt } = briefing;
-  const flow = todayFleet(services, environment, nextSyncAt, causes, lines, {
-    upstream: model.upstream.forks,
-    deployments: model.forkDeployments,
-    sources: model.lines.map((line) => ({
-      service: line.fork.id,
-      ...forkReads(facts, reads, line),
-    })),
-    template: model.template,
-    stack: model.stack,
-  });
-  const { moving } = todaySummary({ ...summary, fleet: flow });
-  const input = { ...summary, homes, fleet: flow, environment, moving };
-  const view = serviceViews(input).get(fork);
+  const { views } = servicePages(facts, reads, now, context, entry.dismissed);
+  const view = views.get(fork);
   if (!view) throw new Error(`No page for ${fork}`);
   const rows = view.overview.sections.find(({ id }) => id === "moving")?.rows ?? [];
   const needs = view.overview.sections.filter(({ id }) => id !== "moving");

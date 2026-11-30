@@ -58,8 +58,15 @@ const BarSchema = z.strictObject({
   on: z.string(),
   url: z.string(),
 });
-const RowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what: true }).extend({
-  icon: z.enum([...UpstreamRowSchema.shape.icon.options, "layers", "tag", "shield"]),
+const PlainRowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what: true }).extend({
+  icon: z.enum([
+    ...UpstreamRowSchema.shape.icon.options,
+    "layers",
+    "tag",
+    "shield",
+    "bot",
+    "messageCircle",
+  ]),
   /** The part of the fork the row is about. */
   part: z.string(),
   what: z.string(),
@@ -73,7 +80,7 @@ const RowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what: true
   item: IdentifierSchema.optional(),
   /** The place or the fork's tab Open leads to when the row has no link out. */
   place: z.enum(["template", "environment"]).optional(),
-  opens: z.literal("upstream").optional(),
+  opens: z.enum(["upstream", "security"]).optional(),
   /** When it is scheduled next; the row goes once that has passed. */
   due: ObservedAtSchema.optional(),
   /** It is due at one clock time every day. */
@@ -87,6 +94,19 @@ const RowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what: true
   result: z.string().optional(),
   running: PartSchema.optional(),
 });
+const RowSchema = PlainRowSchema.extend({
+  /** The rows it folds, each with its own route. */
+  fold: z
+    .array(
+      z.strictObject({
+        id: IdentifierSchema,
+        label: z.string().optional(),
+        count: UpstreamCountSchema.optional(),
+        rows: z.array(PlainRowSchema),
+      }),
+    )
+    .optional(),
+});
 const HeldSchema = z.strictObject({ text: z.string(), at: ObservedAtSchema.optional() });
 const SectionSchema = z.strictObject({
   id: z.enum(["blocked", "waiting", "moving"]),
@@ -96,11 +116,11 @@ const SectionSchema = z.strictObject({
   held: HeldSchema.optional(),
 });
 
-/** One section of Runs; a held group is the rows one older read gave, under its own band. */
-const RunsSectionSchema = z.strictObject({
-  id: z.enum(["blocked", "failed", "workflows"]),
+/** One section of a tab; a held group is the rows one older read gave, under its own band. */
+const TabSectionSchema = z.strictObject({
+  id: z.enum(["blocked", "waiting", "moving", "can-wait", "history", "failed", "workflows"]),
   label: z.string(),
-  /** 14d when every strip is proved that far back, else the age of the oldest run held. */
+  /** How far back everything in it is proved to go, at most 24h, or 14d. */
   window: z.string().optional(),
   /** What its heading's triangle says was not read. */
   gap: z.string().optional(),
@@ -114,7 +134,17 @@ const RunsSchema = z.strictObject({
     other: z.int().nonnegative(),
     atLeast: z.boolean(),
   }),
-  sections: z.array(RunsSectionSchema),
+  sections: z.array(TabSectionSchema),
+});
+/** PRs and issues: every open request in one section, then what merged or closed. */
+const WorkSchema = z.strictObject({
+  /** The current action rows, by section, and the current open requests; none counts a held row. */
+  chip: z.strictObject({
+    blocked: UpstreamCountSchema,
+    todo: UpstreamCountSchema,
+    open: UpstreamCountSchema,
+  }),
+  sections: z.array(TabSectionSchema),
 });
 
 /** A fork's page: its flow, what its chips count, and Overview. */
@@ -128,9 +158,13 @@ export const ServiceViewSchema = z.strictObject({
     /** The line above the sections when nothing in them needs action. */
     calm: z.enum(["clear", "partial"]).optional(),
     sections: z.array(SectionSchema),
+    /** Backlog and Activity. */
+    after: z.array(TabSectionSchema).optional(),
   }),
   /** Absent on a sweep saved before core gave it. */
   runs: RunsSchema.optional(),
+  /** Absent on a sweep saved before core gave it. */
+  work: WorkSchema.optional(),
 });
 
 export type ServicePart = z.infer<typeof PartSchema>;

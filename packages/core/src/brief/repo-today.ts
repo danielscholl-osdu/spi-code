@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Facts } from "../facts.js";
+import type { Facts, IssueFact } from "../facts.js";
 import { classifyPr } from "../model/attribution.js";
 import type { Model } from "../model/index.js";
 import { needsHuman } from "../model/work.js";
@@ -15,6 +15,10 @@ export interface RepoToday {
 }
 
 const READY_FOR_REVIEW = /Upstream Sync Ready for Review/;
+
+/** An issue the sync engine opens for the sync PR it waits on. */
+export const isSyncTracker = (issue: IssueFact) =>
+  READY_FOR_REVIEW.test(issue.title) && issue.labels.includes("upstream-sync") && needsHuman(issue);
 
 export function pullsComplete(repo: string, facts: Pick<Facts, "github">, reads?: SweepReads): boolean {
   const github = facts.github.data?.repos[repo];
@@ -37,12 +41,7 @@ export function syncCompanions(model: Model): Map<string, string> {
       .filter((pr) => classifyPr(pr) === "sync" && pr.base === "fork_upstream");
     const issues = Object.values(row.issues)
       .flat()
-      .filter(
-        (issue) =>
-          READY_FOR_REVIEW.test(issue.title) &&
-          issue.labels.includes("upstream-sync") &&
-          needsHuman(issue),
-      );
+      .filter(isSyncTracker);
     const [issue] = issues;
     if (syncs.length > 1 || issues.length !== 1 || !issue) continue;
     const opened = Date.parse(issue.createdAt);
