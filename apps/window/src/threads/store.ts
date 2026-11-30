@@ -87,7 +87,7 @@ type ThreadsState = {
   /** The row or popover open now, which ⌘N carries. */
   target: AskTarget | null;
   undo: { id: string; title: string } | null;
-  /** Why the last delete was refused, until dismissed or replaced. */
+  /** Why the last delete was refused. */
   notDeleted: string | null;
   setTarget(target: AskTarget | null): void;
   startDraft(
@@ -119,6 +119,7 @@ type ThreadsState = {
   /** Deletes a thread for good; its worktree and branch stay. */
   remove(thread: ThreadSummary, onRemoved?: (threads: readonly ThreadSummary[]) => void): void;
   dismissUndo(): void;
+  dismissNotDeleted(): void;
   choose(key: string, choice: ModelChoice): void;
   listModels(): void;
   receive(input: unknown): void;
@@ -553,10 +554,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             set(({ failures }) => ({ failures: { ...failures, [thread.id]: reason } }));
             return;
           }
-          set({
-            undo: { id: thread.id, title: thread.thread.title ?? "Untitled thread" },
-            notDeleted: null,
-          });
+          set({ undo: { id: thread.id, title: thread.thread.title ?? "Untitled thread" } });
           list(onSettled);
         });
       },
@@ -584,17 +582,17 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const reason = failed(reply);
           if (reason) {
             set({
-              undo: null,
               notDeleted: `Not deleted: ${thread.thread.title ?? "Untitled thread"}. ${reason}`,
             });
-          } else {
-            forget(thread.id);
-            onRemoved?.(get().threads ?? []);
+            list();
+            return;
           }
-          list();
+          forget(thread.id);
+          list(onRemoved);
         });
       },
-      dismissUndo: () => set({ undo: null, notDeleted: null }),
+      dismissUndo: () => set({ undo: null }),
+      dismissNotDeleted: () => set({ notDeleted: null }),
       choose: (key, choice) => set(({ choices }) => ({ choices: { ...choices, [key]: choice } })),
       listModels: () => request("models.list", {}),
       receive(input) {

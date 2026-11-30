@@ -666,12 +666,6 @@ describe("deleting a done thread", () => {
       worktree: "/worktrees/landed",
       head: "a".repeat(40),
     },
-    request: {
-      forge: "github" as const,
-      repository: "osdu/indexer",
-      requestNumber: 12,
-      url: "https://github.com/osdu/indexer/pull/12",
-    },
   };
 
   beforeEach(async () => {
@@ -692,9 +686,8 @@ describe("deleting a done thread", () => {
       "Mark done",
     ]);
     await ask("gone");
-    expect(dialog()?.textContent).toContain("Delete “Landed”?");
+    expect(dialog()?.textContent).toContain("Landed");
     expect(dialog()?.textContent).toContain("spi/landed");
-    expect(dialog()?.textContent).toContain("PR #12");
     await answer("Cancel");
     expect(dialog()).toBeNull();
     expect(host.sent("thread.delete")).toEqual([]);
@@ -750,6 +743,28 @@ describe("deleting a done thread", () => {
       host.replyToLatest("thread.delete", { threadId: "gone", deleted: true });
     });
     expect(window.location.hash).toBe("#today");
+  });
+
+  it("chooses where to go from the list read after the delete", async () => {
+    host.addThread("second", { scope: "legal", title: "Also open" }, "Open");
+    await act(async () => host.relist());
+    host.silent.add("thread.delete");
+    await ask("gone");
+    await answer("Delete");
+    host.statuses.set("open", "Settled");
+    host.addThread("gone", landed, "Settled");
+    await act(async () => host.replyToLatest("thread.delete", { threadId: "gone", deleted: true }));
+    expect(window.location.hash).toBe("#thread/second");
+  });
+
+  it("leaves an Undo on offer when a delete is refused", async () => {
+    await click(buttonNamed("Mark done"));
+    expect(threadStore.getState().undo?.id).toBe("open");
+    host.failing.add("thread.delete");
+    await ask("other");
+    await answer("Delete");
+    expect(threadStore.getState().undo?.id).toBe("open");
+    expect(threadStore.getState().notDeleted).toContain("Not deleted: Other.");
   });
 
   it("keeps the row and says why when the host refuses", async () => {

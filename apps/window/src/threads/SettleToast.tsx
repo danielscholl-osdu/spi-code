@@ -11,10 +11,15 @@ export function SettleToast() {
   const undo = useStore(threadStore, (state) => state.undo);
   const notDeleted = useStore(threadStore, (state) => state.notDeleted);
   useEffect(() => {
-    if (!undo && !notDeleted) return;
+    if (!undo) return;
     const timer = setTimeout(() => threadStore.getState().dismissUndo(), SHOWN_MS);
     return () => clearTimeout(timer);
-  }, [undo, notDeleted]);
+  }, [undo]);
+  useEffect(() => {
+    if (!notDeleted) return;
+    const timer = setTimeout(() => threadStore.getState().dismissNotDeleted(), SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [notDeleted]);
   return (
     <div className="pin-notice settle-toast" data-placement="window" role="status">
       {undo && (
