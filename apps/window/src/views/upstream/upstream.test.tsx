@@ -1,433 +1,388 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { UpstreamPlace, UpstreamRow, ViewSnapshot } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
-import { navigate, openSelection, setOpenSelection } from "../../app/navigation.js";
+import {
+  leaveEvidence,
+  navigate,
+  type OpenSelection,
+  openSelection,
+  parseRoute,
+  relaunch,
+  setOpenSelection,
+} from "../../app/navigation.js";
 import { Shell } from "../../app/Shell.js";
-import { selectionStore } from "../../panels/selection.js";
 import { routeSelectionIds } from "../../panels/selection-rows.js";
+import { PINS_STORAGE_KEY } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
-import { timedText } from "../../time.js";
-import { upstreamReading } from "./reading.js";
+import Upstream from "./index.js";
+import { upstreamSession } from "./session.js";
+import { shown } from "./words.js";
 
 const loadFixture = fixtureLoader(readFixture);
-const fixture = () => loadFixture("snapshot-1106.json");
-// Core writes the fixture in UTC; the window reads its instants in Chicago, where 00:00Z is 18:00.
-const previousZone = process.env.TZ;
-process.env.TZ = "America/Chicago";
-afterAll(() => {
-  if (previousZone === undefined) delete process.env.TZ;
-  else process.env.TZ = previousZone;
-});
-const previousWatch = watchStore.getState();
-let harness: ReturnType<typeof installSpi>;
-let container: HTMLDivElement;
-const unmounts: (() => Promise<void>)[] = [];
+const initial = watchStore.getState();
+let host: HTMLDivElement;
+let unmount: () => Promise<void>;
 
-async function render(node: React.ReactNode) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
+async function render(body: ViewSnapshot | null, reading = false, node = <Upstream />) {
+  watchStore.setState({
+    snapshot: body && { cursor: body.cursor, body },
+    sweepRequest: reading ? { id: "r", previousSweep: null } : null,
+  } as Partial<typeof initial>);
   await act(async () => root.render(node));
-  unmounts.push(async () => {
+}
+
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  window.location.hash = "#upstream";
+  installSpi();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  unmount = async () => {
     await act(async () => root.unmount());
     host.remove();
-  });
-  return host;
-}
-
-function load(body: ViewSnapshot) {
-  watchStore.setState({ snapshot: { cursor: body.cursor, body }, setup: null });
-}
-
-const place = () => {
-  const found = container.querySelector<HTMLElement>('main section.place[aria-label="Upstream"]');
-  if (!found) throw new Error("Missing Upstream place");
-  return found;
-};
-const texts = (root: Element, selector: string) =>
-  [...root.querySelectorAll(selector)].map((element) => element.textContent);
-const group = (label: string) =>
-  place().querySelector(`section.place-group[aria-label="${label}"]`);
-const itemIds = (label: string) =>
-  [...(group(label)?.querySelectorAll<HTMLElement>("[data-item-id]") ?? [])].map(
-    (item) => item.dataset.itemId,
-  );
-const click = (element: Element | null | undefined) =>
-  act(async () => {
-    if (!(element instanceof HTMLElement)) throw new Error("Missing clickable element");
-    element.click();
-  });
-const itemButton = (id: string) =>
-  place().querySelector(`[data-item-id="${CSS.escape(id)}"] .place-item-content`);
-const ahead = () => {
-  const found = container.querySelector<HTMLElement>('section[aria-label="Further ahead"]');
-  if (!found) throw new Error("Missing Further ahead");
-  return found;
-};
-const theme = (id: string) => {
-  const found = ahead().querySelector<HTMLElement>(`[data-theme-id="${CSS.escape(id)}"]`);
-  if (!found) throw new Error(`Missing theme ${id}`);
-  return found;
-};
-const popover = () => container.querySelector<HTMLElement>(".popover");
-const pairs = () =>
-  [...(popover()?.querySelectorAll(".popover-fields dt") ?? [])].map((dt) => [
-    dt.textContent,
-    dt.nextElementSibling?.textContent,
-  ]);
-const fields = () => Object.fromEntries(pairs());
-
-beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.parse(fixture().sweptAt));
-  window.location.hash = "#upstream";
-  harness = installSpi();
-  setOpenSelection(null);
-  selectionStore.getState().clear();
-  selectionStore.getState().setOpen(false);
-  load(fixture());
-  container = await render(<Shell />);
+  };
 });
-
 afterEach(async () => {
-  await act(async () => setOpenSelection(null));
-  for (const unmount of unmounts.splice(0)) await unmount();
-  watchStore.setState(previousWatch, true);
-  harness.restore();
-  vi.restoreAllMocks();
-  vi.useRealTimers();
+  await unmount();
+  watchStore.setState(initial, true);
+  upstreamSession.setState({ lens: "fork" }, true);
+  setOpenSelection(null);
+  relaunch();
+  window.location.hash = "";
 });
 
-it("pins Upstream first among the places and opens it from the sidebar", async () => {
-  await act(async () => navigate({ kind: "today" }));
-  const nav = container.querySelector('nav[aria-label="Sidebar"]');
-  if (!nav) throw new Error("Missing sidebar");
-  const pinned = texts(nav, 'ul[aria-label="Pinned"] .sidebar-row-label');
-  expect(pinned.filter((label) => label !== "Line")[0]).toBe("Upstream");
-  await click(nav?.querySelector('[data-sidebar-row="upstream"]'));
-  expect(window.location.hash).toBe("#upstream");
-  expect(container.querySelector("main header h1")?.textContent).toBe("Upstream");
+const row = (change: Partial<UpstreamRow>): UpstreamRow => ({
+  id: "row",
+  icon: "upstream",
+  where: { fork: "search" },
+  what: { count: { n: 9, atLeast: true }, word: "commits" },
+  status: [
+    { count: { n: 1, atLeast: false }, word: "failed", section: "blocked" },
+    { count: { n: 0, atLeast: true }, word: "to upgrade", section: "waiting" },
+  ],
+  ...change,
 });
 
-it("renders the Nov 6 upstream reading: headline, qualifier, tiles and groups", () => {
-  expect(place().querySelector(".place-headline")?.textContent).toBe(
-    "At 18:00, 65 commits reach 8 forks. 13 need you first.",
-  );
-  expect(place().querySelector(".place-qualifier")?.textContent).toBe(
-    "GitLab truncated the upstream diffs for 6 services and the reads failed for 3 services, so a toolchain move could be missing.",
-  );
-  expect(texts(place(), ".place-tile dt")).toEqual(["Incoming", "Toolchain", "Largest"]);
-  expect(texts(place(), ".place-tile-value")).toEqual(["110", "10 forks", "25"]);
-  expect(texts(place(), ".place-tile-counts")).toEqual([
-    "commits behind upstream · 37 in 3 sync PRs · 65 at 18:00 · 8 won't land",
-    "move to os-core-common 8.5.0",
-    "commits · indexer · then legal 17, schema 16",
-  ]);
-  expect(texts(place(), ".place-group > h3")).toEqual(["Before 18:00", "Toolchain"]);
-  expect(itemIds("Before 18:00")).toEqual([
-    "radar:partition",
-    "radar:legal",
-    "gate1:indexer",
-    "gate1:indexer-queue",
-  ]);
-  expect(place().querySelector(".place-folded")?.textContent).toBe(
-    "indexer-queue takes 3 commits with no toolchain move.",
-  );
-});
+function snapshotOf(change: (place: UpstreamPlace) => void = () => {}) {
+  const body = structuredClone(loadFixture("snapshot-1106.json"));
+  if (!body.upstreamPlace) throw new Error("The fixture has no Upstream place");
+  change(body.upstreamPlace);
+  return body;
+}
 
-it("states the next sync in local time, and leaves the due to the group that says it", () => {
-  const body = fixture();
-  expect(place().querySelector(".place-headline")?.textContent).toMatch(/^At 18:00, /);
-  const before = group("Before 18:00");
-  expect(before?.querySelector("h3 time")?.getAttribute("datetime")).toBe(body.briefing.nextSyncAt);
-  expect(texts(before ?? place(), ".place-item-sub")).toEqual([
-    "8 commits queued · syncs at 18:00",
-    "17 commits queued · syncs at 18:00",
-    "25 commits held · 1d 13h",
-    "3 commits held · 1d 13h",
-  ]);
-  expect(before?.querySelectorAll(".place-item-meta")).toHaveLength(0);
-  expect(texts(group("Toolchain") ?? place(), ".place-item-meta time")).toEqual([
-    "Before next sync",
-  ]);
-  expect(place().textContent).not.toMatch(/00:00|T\d{2}:\d{2}/);
-});
-
-it("shows the leading campaign without an empty overlapping row and reads its forks in its popover", async () => {
-  const body = fixture();
-  expect(itemIds("Toolchain")).toEqual(
-    ["os-core-common%208.5.0"].map((f) => `campaign:toolchain:${f}`),
-  );
-  expect(texts(group("Toolchain") ?? place(), ".place-item-title")).toEqual([
-    "Detected: os-core-common 8.5.0 on 10 forks",
-  ]);
-  expect(place().querySelector(".place-folded")?.textContent).not.toContain(
-    "os-core-common 10.0.0",
-  );
-  const recordIds = (upstreamReading(body).content?.items ?? []).flatMap((item) => item.ids);
-  expect(new Set(recordIds).size).toBe(recordIds.length);
-  const id = "campaign:toolchain:os-core-common%208.5.0";
-  await click(itemButton(id));
-  expect(openSelection()).toEqual({ kind: "item", id });
-  expect(fields().Forks).toBe(
-    body.campaigns.find((campaign) => campaign.id === id)?.forks.join(", "),
-  );
-  expect(fields().Forks).toBe(
-    "crs-conversion, file, indexer, legal, partition, schema, search, storage, unit, workflow",
-  );
-  expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
-});
-
-it("refreshes an open campaign's popover when a sweep changes its forks", async () => {
-  const id = "campaign:toolchain:os-core-common%208.5.0";
-  await click(itemButton(id));
-  expect(fields().Forks?.split(", ")).toContain("workflow");
-  const body = fixture();
-  const title = "Detected: os-core-common 8.5.0 on 9 forks";
-  const swept: ViewSnapshot = {
-    ...body,
-    cursor: body.cursor + 1,
-    campaigns: body.campaigns.map((campaign) =>
-      campaign.id === id
-        ? { ...campaign, forks: campaign.forks.filter((fork) => fork !== "workflow") }
-        : campaign,
-    ),
-    readings: body.readings.map((reading) =>
-      reading.anchor.kind === "upstream" && reading.content
-        ? {
-            ...reading,
-            content: {
-              ...reading.content,
-              items: reading.content.items.map((item) =>
-                item.id === id ? { ...item, title } : item,
-              ),
-            },
-          }
-        : reading,
-    ),
-  };
-  await act(async () => load(swept));
-  expect(openSelection()).toEqual({ kind: "item", id });
-  expect(place().querySelector(`[data-item-id="${CSS.escape(id)}"]`)?.textContent).toContain(title);
-  expect(fields().Forks).toBe(
-    "crs-conversion, file, indexer, legal, partition, schema, search, storage, unit",
-  );
-  expect(popover()?.querySelector("h3")?.textContent).toBe(title);
-});
-
-it("lists Before next sync items as briefing records and opens a hold in the shared body", async () => {
-  const body = fixture();
-  const before = itemIds("Before 18:00");
-  const briefing = [...body.briefing.focus, ...body.briefing.rest].map(({ id }) => id);
-  expect(before.length).toBeGreaterThan(0);
-  for (const id of before) expect(briefing).toContain(id);
-
-  await click(itemButton("radar:legal"));
-  expect(openSelection()).toEqual({ kind: "item", id: "radar:legal" });
-  expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
-  const opened = popover()?.querySelector(".opened-body");
-  expect(opened?.querySelector("h3")?.textContent).toBe(
-    "legal · Upstream changes need a toolchain upgrade",
-  );
-  expect(opened?.querySelector(".opened-body-deadline time")?.textContent).toBe(
-    "Before the next upstream sync, 18:00",
-  );
-  expect(opened?.querySelector(".opened-body-effect")?.textContent).toBe(
-    "17 commits reach the fork at the 18:00 sync.",
-  );
-  expect(opened?.querySelector(".opened-body-step")?.textContent).toBe(
-    "Upgrade os-core-common 8.4.1-boot4-SNAPSHOT on the fork before the next Sync Upstream carries it.",
-  );
-  expect(
-    [...(opened?.querySelectorAll(".opened-body-sources a") ?? [])].map((a) =>
-      a.getAttribute("href"),
-    )[0],
-  ).toBe(
-    "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/0cab109017b316cfd6a037c6c603ad4ee293f3c1",
-  );
-  expect(place().querySelector('[data-item-id="radar:legal"]')?.hasAttribute("data-selected")).toBe(
-    true,
-  );
-  await act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+const queued = (change: Partial<UpstreamRow> = {}) =>
+  snapshotOf((place) => {
+    const { queued } = place.stages;
+    queued.cell = {
+      tone: "bad",
+      value: { count: { n: 3, atLeast: false }, word: "stopped" },
+      sub: [{ count: { n: 59, atLeast: true }, word: "commits" }],
+      gaps: [],
+    };
+    queued.chips = { blocked: { n: 3, atLeast: false }, todo: { n: 5, atLeast: true } };
+    queued.notes = ["Waiting for cascade on search."];
+    queued.fork = { sections: [{ id: "blocked", label: "Blocked", rows: [row(change)] }] };
+    place.opens = "queued";
   });
-  expect(popover()).toBeNull();
-  expect(openSelection()).toBeNull();
+
+const text = (selector: string) =>
+  [...host.querySelectorAll(selector)].map((node) => node.textContent);
+const pressed = () =>
+  [...host.querySelectorAll(".fleet-hit")].map((node) => node.getAttribute("aria-pressed"));
+const item = (id: string): OpenSelection => ({ kind: "item", id });
+const unmountPage = () => act(async () => root.render(null));
+const click = (selector: string) =>
+  act(async () => host.querySelector<HTMLElement>(selector)?.click());
+
+it.each([
+  [0, false, "0"],
+  [0, true, "?"],
+  [12, false, "12"],
+  [12, true, "12+"],
+])("draws %d, at least %s, as %s", (n, atLeast, drawn) => {
+  expect(shown({ n, atLeast })).toBe(drawn);
 });
 
-it("drops a resolved item from the Upstream place and its selection ids", async () => {
-  const body = fixture();
-  const resolved: ViewSnapshot = {
-    ...body,
-    cursor: body.cursor + 1,
-    briefing: {
-      ...body.briefing,
-      rest: body.briefing.rest.filter(({ id }) => id !== "radar:partition"),
-      themes: body.briefing.themes.filter(({ inspect }) => inspect !== "radar:partition"),
-    },
-    readings: body.readings.map((reading) =>
-      reading.anchor.kind === "upstream" && reading.content
-        ? {
-            ...reading,
-            content: {
-              ...reading.content,
-              items: reading.content.items.filter(({ id }) => id !== "radar:partition"),
-            },
-          }
-        : reading,
-    ),
+it("opens on the place's stage and draws another stage's sheet when its cell is chosen", async () => {
+  await render(queued());
+  expect(pressed()).toEqual(["false", "true", "false"]);
+  expect(text(".yours-head h2")).toEqual(["Blocked"]);
+  expect(text(".today-filter-note")).toEqual(["Waiting for cascade on search."]);
+  expect(text(".today-tab-count")).toEqual(["3 blocked", "5+ to do"]);
+  await click('[data-station="open"] .fleet-hit');
+  expect(pressed()).toEqual(["true", "false", "false"]);
+  expect(text(".yours-head h2")).toEqual(["In review", "Backlog"]);
+  expect(text(".today-tab-count")).toEqual([]);
+  expect(text(".today-filter-note")).toEqual([]);
+});
+
+it("draws a row's counts, pairs and mark through Today's row", async () => {
+  await render(queued({ gaps: [{ id: "g", text: "search's upstream queue" }] }));
+  expect(text(".yours-what")).toEqual(["9+ commits"]);
+  expect(text(".yours-n1")).toEqual(["1failed"]);
+  expect(text(".yours-n2")).toEqual(["?to upgrade"]);
+  expect(host.querySelector(".yours-status .today-gap")?.getAttribute("data-tip")).toBe(
+    "Not read: search's upstream queue",
+  );
+});
+
+it("opens one row at a time, and only a row with something under it", async () => {
+  const item = {
+    id: "mr",
+    title: "Fix the cache key",
+    detail: "near merge",
+    at: "2026-11-01T00:00:00Z",
   };
-  expect(routeSelectionIds(body, { kind: "upstream" })).toContain("radar:partition");
-  expect(routeSelectionIds(resolved, { kind: "upstream" })).not.toContain("radar:partition");
-  await act(async () => load(resolved));
-  expect(itemIds("Before 18:00")).toEqual(["radar:legal", "gate1:indexer", "gate1:indexer-queue"]);
-});
-
-type Located = { field: string; expected: string; locate: () => Promise<string | undefined> };
-
-it("reaches every former Horizon field within one click of the Upstream place", async () => {
-  const body = fixture();
-  const { horizon, themes } = body.briefing;
-  expect(themes.length).toBeGreaterThan(0);
-  const table: Located[] = [
-    {
-      field: "horizon.headline",
-      expected: horizon.headline,
-      locate: async () =>
-        ahead().querySelector(".upstream-ahead-headline")?.textContent ?? undefined,
-    },
-    ...themes.flatMap((t): Located[] => [
-      {
-        field: `${t.id}.title`,
-        expected: t.title,
-        locate: async () =>
-          theme(t.id).querySelector(".upstream-theme-title")?.textContent ?? undefined,
-      },
-      {
-        field: `${t.id}.sub`,
-        expected: t.sub,
-        locate: async () =>
-          theme(t.id).querySelector(".upstream-theme-sub")?.textContent ?? undefined,
-      },
-      {
-        field: `${t.id}.kind`,
-        expected: t.kind,
-        locate: async () =>
-          theme(t.id).querySelector(".upstream-theme-kind")?.textContent ?? undefined,
-      },
-      {
-        field: `${t.id}.tone`,
-        expected: t.tone,
-        locate: async () =>
-          theme(t.id).querySelector<HTMLElement>(".upstream-theme-kind")?.dataset.tone,
-      },
-      ...(t.when
-        ? [
-            {
-              field: `${t.id}.when`,
-              expected: t.when,
-              locate: async () =>
-                theme(t.id).querySelector(".upstream-theme-when")?.textContent ?? undefined,
-            },
-          ]
-        : []),
-      {
-        field: `${t.id} popover`,
-        expected: t.title,
-        locate: async () => {
-          await click(theme(t.id).querySelector(".upstream-theme-head"));
-          return popover()?.querySelector("h3")?.textContent ?? undefined;
-        },
-      },
-    ]),
+  const rows = [
+    row({ id: "one", what: "Fix the cache key", groups: [{ id: "open", items: [item] }] }),
+    row({
+      id: "two",
+      groups: [
+        { id: "action", label: "Needs action", items: [{ ...item, lead: "To rule" }] },
+        { id: "merges", label: "Merge commits", count: { n: 6, atLeast: true }, items: [] },
+      ],
+      rest: "4 drafts",
+    }),
+    row({ id: "three" }),
   ];
-  const evidence = ahead().querySelector<HTMLElement>(
-    '[data-section-evidence="/briefing/horizon /briefing/themes"]',
-  );
-  expect(evidence?.textContent?.trim()).toBe("Upstream radar read failed · 2 more");
-  expect(evidence?.dataset.tone).toBe("bad");
-  for (const { field, expected, locate } of table) {
-    window.location.hash = "#upstream";
-    await act(async () => navigate({ kind: "upstream" }));
-    await act(async () => setOpenSelection(null));
-    expect({ field, value: await locate() }).toEqual({
-      field,
-      value: timedText(expected, { hint: false }),
-    });
-  }
-});
-
-it("opens every theme's next step, fork states and exposed forks in one click", async () => {
-  const body = fixture();
-  for (const entry of body.briefing.themes) {
-    await act(async () => setOpenSelection(null));
-    await click(theme(entry.id).querySelector(".upstream-theme-head"));
-    expect(openSelection()).toEqual({ kind: "theme", id: entry.id });
-    const opened = popover();
-    expect(opened?.querySelector("h3")?.textContent).toBe(entry.title);
-    if (entry.next)
-      expect(opened?.querySelector(".opened-body-step")?.textContent).toBe(
-        timedText(entry.next, { hint: false }),
-      );
-    const read = pairs();
-    for (const list of ["certain", "possible"] as const)
-      for (const fork of entry[list])
-        expect(read).toContainEqual([
-          fork.fork,
-          timedText(`${list} · ${fork.state}`, { hint: false }),
-        ]);
-    for (const fork of entry.exposed) expect(read).toContainEqual([fork, "exposed"]);
-    expect(read).toHaveLength(entry.certain.length + entry.possible.length + entry.exposed.length);
-  }
-  expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
-});
-
-it("opens each fork a theme names from the Upstream place in one click", async () => {
-  const { themes } = fixture().briefing;
-  const named = themes.flatMap((t) =>
-    [...t.certain.map(({ fork }) => fork), ...t.possible.map(({ fork }) => fork), ...t.exposed]
-      .filter((fork) => t.sub.split(/[^a-z0-9-]+/).includes(fork))
-      .map((fork) => [t.id, fork] as const),
-  );
-  expect(named).toContainEqual(["halt:top_level:schemathesis-tests", "partition"]);
-  for (const [id, fork] of named) {
-    await act(async () => navigate({ kind: "upstream" }));
-    const link = [...theme(id).querySelectorAll<HTMLElement>(".upstream-fork")].find(
-      (button) => button.textContent === fork,
-    );
-    await click(link);
-    expect(window.location.hash).toBe(`#service/${fork}`);
-  }
-});
-
-it("opens Today on Forks with Upstream pressed from its Forks link", async () => {
-  const body = fixture();
-  await act(async () => load({ ...body, cursor: body.cursor + 1 }));
-  const link = [...container.querySelectorAll<HTMLButtonElement>("main header button")].find(
-    (button) => button.textContent === "Forks ›",
-  );
-  expect(link).toBeDefined();
-  await click(link);
-  expect(window.location.hash).toBe("#today/forks/upstream");
-});
-
-it("takes no space for a missing reading or an empty horizon", async () => {
-  const body = fixture();
-  await act(async () =>
-    load({
-      ...body,
-      cursor: body.cursor + 1,
-      readings: body.readings.filter(({ anchor }) => anchor.kind !== "upstream"),
-      briefing: { ...body.briefing, themes: [] },
+  await render(
+    snapshotOf((place) => {
+      place.stages.queued.fork = { sections: [{ id: "blocked", label: "Blocked", rows }] };
+      place.opens = "queued";
     }),
   );
-  expect(upstreamReading(watchStore.getState().snapshot?.body as ViewSnapshot).content).toBeNull();
-  expect(place().querySelector(".place-reading")).toBeNull();
-  expect(container.querySelector('section[aria-label="Further ahead"]')).toBeNull();
+  const openRow = (id: string) => click(`[data-upstream-row="${id}"] .yours-head-button`);
+  expect(text(".yours-head-button")).toHaveLength(2);
+  await openRow("one");
+  expect(text(".upstream-item")).toEqual(["near merge"]);
+  await openRow("two");
+  expect(text(".upstream-opened h3")).toEqual(["Needs action ", "Merge commits 6+"]);
+  expect(text(".upstream-item-title")).toEqual(["Fix the cache keynear merge"]);
+  expect(text(".upstream-item--rest")).toEqual(["Backlog4 drafts"]);
+  await openRow("two");
+  expect(text(".upstream-opened")).toEqual([]);
 });
+
+it("marks a stage that was not read and says nothing was proved", async () => {
+  await render(
+    snapshotOf(({ stages: { synced } }) => {
+      synced.cell = {
+        value: { count: { n: 0, atLeast: true }, word: "synced" },
+        sub: [],
+        gaps: [{ id: "g", text: "search's pull requests" }],
+      };
+      synced.fork = { calm: "partial", sections: [] };
+    }),
+  );
+  await click('[data-station="synced"] .fleet-hit');
+  expect(text('[data-station="synced"] .fleet-value')).toEqual(["? not read"]);
+  expect(text(".today-calm")).toEqual(["No action found partial read"]);
+});
+
+it.each([
+  ["a first read", null, true, ["Reading the fleet."]],
+  [
+    "a snapshot saved before the place",
+    (({ upstreamPlace: _, ...old }) => old)(snapshotOf()),
+    false,
+    ["No action found partial read"],
+  ],
+] as const)("draws one line for %s", async (_, body, reading, line) => {
+  await render(body, reading);
+  expect(text(".today-calm")).toEqual(line);
+  expect(host.querySelector(".fleet")).toBeNull();
+});
+
+const synced: UpstreamRow = row({ id: "upstream:synced:search", icon: "merge" });
+const change = row({
+  id: "change:os-core-common",
+  ids: ["upstream:synced:search"],
+  where: { text: "os-core-common" },
+  groups: [{ id: "forks", items: [{ id: "commit:1", title: "os-core-common 10.0.0" }] }],
+});
+/** Queued holds a Today member, Synced another by a row's ids, and By change an item. */
+const homes = (opens: UpstreamPlace["opens"] = "open") =>
+  snapshotOf((place) => {
+    const { open, queued, synced: last } = place.stages;
+    open.fork = { sections: [] };
+    queued.fork = {
+      sections: [
+        {
+          id: "blocked",
+          label: "Blocked",
+          rows: [
+            row({
+              id: "conflict:search",
+              ids: ["halt:search"],
+              groups: [{ id: "g", items: [{ id: "commit:2", title: "Fix" }] }],
+            }),
+          ],
+        },
+      ],
+    };
+    queued.change = { sections: [{ id: "waiting", label: "To do", rows: [change] }] };
+    last.fork = { sections: [{ id: "history", label: "Activity", rows: [synced] }] };
+    place.opens = opens;
+  });
+const rowsOpen = () =>
+  [...host.querySelectorAll<HTMLElement>("[data-open]")].map((each) => each.dataset.upstreamRow);
+const stageNow = () => ["open", "queued", "synced"][pressed().indexOf("true")];
+const tab = () => text('[role="tab"][aria-selected="true"]')[0]?.replace(/\d.*/, "");
+const select = (open: OpenSelection) => act(async () => setOpenSelection(open));
+
+it("keeps the stage and tab chosen this session, and a new sweep moves neither", async () => {
+  await render(homes("queued"));
+  expect(stageNow()).toBe("queued");
+  await render(homes("synced"));
+  expect(stageNow()).toBe("queued");
+  await unmountPage();
+  await render(homes("synced"));
+  expect(stageNow()).toBe("synced");
+  await click('[data-station="queued"] .fleet-hit');
+  await click('[role="tab"][aria-selected="false"]');
+  expect([stageNow(), tab()]).toEqual(["queued", "By change"]);
+  await unmountPage();
+  await render(homes("synced"));
+  expect([stageNow(), tab()]).toEqual(["queued", "By change"]);
+  await click('[data-station="open"] .fleet-hit');
+  expect([stageNow(), tab()]).toEqual(["open", "By fork"]);
+});
+
+it.each([
+  ["Today's cell opens Queued", "#upstream/queued", "queued", "By fork"],
+  ["the place itself keeps what was chosen", "#upstream", "synced", "By change"],
+  ["an unknown stage opens the place", "#upstream/ports", "synced", "By change"],
+])("%s", async (_, hash, stage, lens) => {
+  upstreamSession.setState({ stage: "synced", lens: "change" });
+  window.location.hash = hash;
+  await render(homes(), false, <Shell />);
+  expect([stageNow(), tab()]).toEqual([stage, lens]);
+  expect(parseRoute(window.location.hash)).toEqual({ kind: "upstream" });
+});
+
+it("opens from its pinned row on the stage last chosen", async () => {
+  localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["place:upstream"]));
+  window.location.hash = "#today";
+  upstreamSession.setState({ stage: "synced" });
+  await render(homes(), false, <Shell />);
+  await click('[data-sidebar-row="upstream"]');
+  expect(host.querySelector("main header h1")?.textContent ?? null).toBe("Upstream");
+  expect(stageNow()).toBe("synced");
+  localStorage.removeItem(PINS_STORAGE_KEY);
+});
+
+it.each<[string, OpenSelection, string, string, string[]]>([
+  ["a row's own id", item("conflict:search"), "queued", "By fork", ["conflict:search"]],
+  ["another id of a row", item("halt:search"), "queued", "By fork", ["conflict:search"]],
+  ["a change under a row", item("commit:2"), "queued", "By fork", ["conflict:search"]],
+  [
+    "an id By change also holds, on its own row first",
+    item("upstream:synced:search"),
+    "synced",
+    "By fork",
+    ["upstream:synced:search"],
+  ],
+  ["a change under By change", item("commit:1"), "queued", "By change", ["change:os-core-common"]],
+  ["a legacy port id", item("port:legal"), "open", "By fork", []],
+  ["an old theme id", { kind: "theme", id: "port" }, "open", "By fork", []],
+  ["an old theme item's id", item("theme:port"), "open", "By fork", []],
+])("opens %s", async (_, selection, stage, lens, open) => {
+  await select(selection);
+  await render(homes());
+  expect([stageNow(), tab()]).toEqual([stage, lens]);
+  expect(rowsOpen()).toEqual(open);
+});
+
+it("keeps an open row over a sweep, follows none that left, and lets go by hand or Escape", async () => {
+  await select(item("conflict:search"));
+  await render(homes());
+  await render(homes("synced"));
+  expect([stageNow(), ...rowsOpen()]).toEqual(["queued", "conflict:search"]);
+  const moved = homes();
+  const { queued: left, synced: to } = moved.upstreamPlace?.stages ?? {};
+  if (!left || !to) throw new Error("The fixture has no Upstream place");
+  [left.fork, to.fork] = [{ sections: [] }, left.fork];
+  await render(moved);
+  expect([stageNow(), ...rowsOpen()]).toEqual(["queued"]);
+  await render(homes());
+  expect(rowsOpen()).toEqual(["conflict:search"]);
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
+  );
+  expect([openSelection(), ...rowsOpen()]).toEqual([null]);
+  await click('[data-upstream-row="conflict:search"] .yours-head-button');
+  expect(openSelection()).toEqual(item("conflict:search"));
+  await click('[data-station="synced"] .fleet-hit');
+  expect([openSelection(), ...rowsOpen()]).toEqual([null]);
+});
+
+it.each([
+  ["a row's mark", ".yours-status .today-gap", ["b"]],
+  ["a cell's mark", '[data-station="queued"] .today-gap', ["a"]],
+  ["the header's pill", ".today-read-gap", []],
+])("opens Evidence on the place's sources from %s, and Back returns", async (_, mark, current) => {
+  const gaps = [
+    { id: "a", text: "search's upstream queue" },
+    { id: "b", text: "file's commit diffs" },
+  ];
+  const body = homes("queued");
+  const place = body.upstreamPlace;
+  const shownRow = place?.stages.queued.fork.sections[0]?.rows[0];
+  if (!place || !shownRow) throw new Error("The fixture has no Upstream place");
+  place.gaps = gaps;
+  place.stages.queued.cell.gaps = gaps;
+  shownRow.gaps = gaps.slice(1);
+  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  await render(body, false, <Shell />);
+  await click(mark);
+  expect(text(".evidence-not-read li")).toEqual([
+    "⌀ search's upstream queue",
+    "⌀ file's commit diffs",
+  ]);
+  expect(
+    [...host.querySelectorAll(".evidence-not-read [aria-current]")].map(({ id }) => id),
+  ).toEqual(current.map((id) => `today-gap-${id}`));
+  const route = parseRoute(window.location.hash);
+  if (route?.kind !== "evidence") throw new Error("Evidence did not open");
+  await act(async () => leaveEvidence(route));
+  expect(stageNow()).toBe("queued");
+  vi.restoreAllMocks();
+});
+
+it.each(["snapshot-1106.json", "snapshot-59d6895.json"] as const)(
+  "opens every Today member in its scope on one row: %s",
+  async (name) => {
+    const body = loadFixture(name);
+    const forks = new Set(body.stations.map(({ service }) => service));
+    const members = (body.briefing.lines ?? [])
+      .flatMap((line) => line.members)
+      .filter(
+        ({ station, fork }) =>
+          forks.has(fork) && ["upstream", "sync", "integration"].includes(station ?? ""),
+      );
+    expect(members.length).toBeGreaterThan(0);
+    const place = body.upstreamPlace;
+    if (!place) throw new Error("The fixture has no Upstream place");
+    await render(body);
+    const ids = routeSelectionIds(body, { kind: "upstream" });
+    for (const { id } of members) {
+      const homes = Object.values(place.stages).flatMap(({ fork }) =>
+        fork.sections.flatMap(({ rows }) =>
+          rows.filter((each) => each.id === id || each.ids?.includes(id)),
+        ),
+      );
+      expect(homes, id).toHaveLength(1);
+      expect(ids).toContain(id);
+      await select(item(id));
+      expect(rowsOpen(), id).toEqual([homes[0]?.id]);
+      await act(async () => navigate({ kind: "upstream" }));
+    }
+  },
+);

@@ -6,6 +6,7 @@ import type {
   ReadRecord,
   SweepProgress,
   SweepStatus,
+  UpstreamPlace,
   ViewSnapshot,
 } from "@spi-code/contracts";
 import { useLayoutEffect, useRef } from "react";
@@ -30,6 +31,7 @@ import "./evidence.css";
 export type EvidenceSnapshot = SweepLineSnapshot & {
   reads: readonly ReadRecord[];
   briefing: Pick<ViewSnapshot["briefing"], "lines" | "today">;
+  upstreamPlace?: Pick<UpstreamPlace, "gaps"> | undefined;
 };
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -242,9 +244,11 @@ export function EvidencePage({
     selection && selection.kind !== "gap" && snapshot
       ? pageEvidence(selection, snapshot.briefing.lines ?? [], snapshot.reads)
       : null;
-  const gaps = snapshot ? todayGaps(snapshot) : [];
-  const gap = selection?.kind === "gap" ? gaps.find(({ id }) => id === selection.id) : undefined;
-  const gapSelected = gap?.id;
+  const asked = selection?.kind === "gap" ? selection.id : undefined;
+  const upstream = snapshot?.upstreamPlace?.gaps;
+  const ofUpstream = asked ? upstream?.some(({ id }) => id === asked) : from.kind === "upstream";
+  const gaps = (ofUpstream && upstream) || (snapshot ? todayGaps(snapshot) : []);
+  const gapSelected = gaps.find(({ id }) => id !== undefined && id === asked)?.id;
   return (
     <div className="evidence evidence-page" data-evidence-page="">
       <PaneTitle>

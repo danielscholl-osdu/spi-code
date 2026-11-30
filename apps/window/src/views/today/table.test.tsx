@@ -1674,7 +1674,7 @@ describe("the fleet flow's read states", () => {
       await click(station(id) ?? door(id));
       return route();
     };
-    expect(await opens("upstream")).toEqual({ kind: "upstream" });
+    expect(await opens("upstream")).toEqual({ kind: "upstream", stage: "queued" });
     expect(await opens("sync")).toEqual({ kind: "today", tab: "forks" });
     expect(await opens("environment")).toEqual({ kind: "environment" });
     for (const id of ["release", "dependabot", "other"]) {

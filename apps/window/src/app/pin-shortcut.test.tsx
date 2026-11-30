@@ -53,7 +53,7 @@ const press = (key: string, init: KeyboardEventInit = { ctrlKey: true, shiftKey:
     );
   });
 const go = (route: Route) => act(async () => navigate(route));
-const control = () => container.querySelector<HTMLButtonElement>(".centre-end > .pin-control");
+const control = () => container.querySelector<HTMLButtonElement>(".centre-end .pin-control");
 const stored = () => localStorage.getItem(PINS_STORAGE_KEY);
 
 it("pins and unpins the place or service open in the centre", async () => {
@@ -151,7 +151,7 @@ it.each(["sidebar menu", "top control", "Find control", "Find shortcut"])(
         const selector =
           path === "Find control"
             ? '[role="dialog"].palette [data-pin-state="pinned"] .pin-control'
-            : ".centre-end > .pin-control";
+            : ".centre-end .pin-control";
         const button = document.querySelector<HTMLButtonElement>(selector);
         expect(button).not.toBeNull();
         await act(async () => button?.click());

@@ -27884,6 +27884,14 @@
         "text": "crs-conversion's merge status"
       },
       {
+        "id": "upstream:storage:merge-request-diffs",
+        "text": "storage's merge request diffs"
+      },
+      {
+        "id": "upstream:search:merge-request-diffs",
+        "text": "search's merge request diffs"
+      },
+      {
         "id": "upstream:partition:upstream-queue",
         "text": "partition's upstream queue"
       },
@@ -28090,10 +28098,6 @@
       {
         "id": "upstream:crs-conversion:runs",
         "text": "crs-conversion's runs"
-      },
-      {
-        "id": "upstream:synced",
-        "text": "Synced"
       }
     ],
     "stages": {
@@ -28912,8 +28916,1945 @@
           ]
         },
         "change": {
-          "calm": "partial",
-          "sections": []
+          "sections": [
+            {
+              "id": "review",
+              "label": "In review",
+              "rows": [
+                {
+                  "id": "upstream:open:change:library:os-core-common 10.0.0",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 8,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "os-core-common 10.0.0",
+                  "names": [
+                    "legal",
+                    "storage",
+                    "partition",
+                    "workflow",
+                    "crs-conversion",
+                    "file",
+                    "crs-catalog",
+                    "search"
+                  ],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 8,
+                        "atLeast": true
+                      },
+                      "word": "open"
+                    },
+                    {
+                      "count": {
+                        "n": 8,
+                        "atLeast": true
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-request-diffs",
+                      "text": "storage's merge request diffs"
+                    },
+                    {
+                      "id": "upstream:search:merge-request-diffs",
+                      "text": "search's merge request diffs"
+                    },
+                    {
+                      "id": "upstream:legal:merge-status",
+                      "text": "legal's merge status"
+                    },
+                    {
+                      "id": "upstream:storage:merge-status",
+                      "text": "storage's merge status"
+                    },
+                    {
+                      "id": "upstream:partition:merge-status",
+                      "text": "partition's merge status"
+                    },
+                    {
+                      "id": "upstream:workflow:merge-status",
+                      "text": "workflow's merge status"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:merge-status",
+                      "text": "crs-conversion's merge status"
+                    },
+                    {
+                      "id": "upstream:file:merge-status",
+                      "text": "file's merge status"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:merge-status",
+                      "text": "crs-catalog's merge status"
+                    },
+                    {
+                      "id": "upstream:search:merge-status",
+                      "text": "search's merge status"
+                    }
+                  ],
+                  "at": "2026-11-06T13:46:53.411Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:library:os-core-common 10.0.0:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!794",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !794",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/794",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T13:46:53.411Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1242",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1242",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1242",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:30:16.191Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!840",
+                          "lead": "partition",
+                          "link": {
+                            "label": "MR !840",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/840",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:30:12.804Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!711",
+                          "lead": "workflow",
+                          "link": {
+                            "label": "MR !711",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/711",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:30:05.759Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!566",
+                          "lead": "crs-conversion",
+                          "link": {
+                            "label": "MR !566",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/566",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T08:29:52.483Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/file!766",
+                          "lead": "file",
+                          "link": {
+                            "label": "MR !766",
+                            "url": "https://community.opengroup.org/osdu/platform/system/file/-/merge_requests/766",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T07:14:11.593Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-catalog-service!497",
+                          "lead": "crs-catalog",
+                          "link": {
+                            "label": "MR !497",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/497",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T07:13:50.085Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!909",
+                          "lead": "search",
+                          "link": {
+                            "label": "MR !909",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/909",
+                            "kind": "mr"
+                          },
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "merge status not read · to upgrade",
+                          "at": "2026-11-06T07:13:46.264Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/indexer-service!1032",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "indexer"
+                  },
+                  "what": "fix: default ActiveProcessorCount=8 and remove the unused collaborations toggle",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:indexer:merge-status",
+                      "text": "indexer's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1032",
+                    "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1032",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-06T11:49:15.309Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/indexer-service!1032:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!1032",
+                          "link": {
+                            "label": "MR !1032",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1032",
+                            "kind": "mr"
+                          },
+                          "title": "fix: default ActiveProcessorCount=8 and remove the unused collaborations toggle",
+                          "detail": "merge status not read",
+                          "at": "2026-11-06T11:49:15.309Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:halt:schemathesis-tests",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 2,
+                        "atLeast": true
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "schemathesis-tests",
+                  "detail": "crs-conversion, legal · no filter rule",
+                  "names": ["crs-conversion", "legal"],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 2,
+                        "atLeast": true
+                      },
+                      "word": "open"
+                    },
+                    {
+                      "count": {
+                        "n": 2,
+                        "atLeast": true
+                      },
+                      "word": "to rule"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-request-diffs",
+                      "text": "storage's merge request diffs"
+                    },
+                    {
+                      "id": "upstream:search:merge-request-diffs",
+                      "text": "search's merge request diffs"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:merge-status",
+                      "text": "crs-conversion's merge status"
+                    },
+                    {
+                      "id": "upstream:legal:merge-status",
+                      "text": "legal's merge status"
+                    }
+                  ],
+                  "at": "2026-11-06T08:23:43.797Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:halt:schemathesis-tests:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!563",
+                          "lead": "crs-conversion",
+                          "link": {
+                            "label": "MR !563",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/563",
+                            "kind": "mr"
+                          },
+                          "title": "Schemathesis issues fix",
+                          "detail": "merge status not read · to rule",
+                          "at": "2026-11-06T08:23:43.797Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!756",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !756",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/756",
+                            "kind": "mr"
+                          },
+                          "title": "Schemathesis issues fix",
+                          "detail": "merge status not read · to rule",
+                          "at": "2026-10-23T06:37:33.496Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/search-service!906",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "search"
+                  },
+                  "what": "Complete os-core-test library adoption",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:search:merge-status",
+                      "text": "search's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !906",
+                    "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/906",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-05T18:41:00.453Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/search-service!906:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/search-service!906",
+                          "link": {
+                            "label": "MR !906",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/906",
+                            "kind": "mr"
+                          },
+                          "title": "Complete os-core-test library adoption",
+                          "detail": "merge status not read",
+                          "at": "2026-11-05T18:41:00.453Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/schema-service!890",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "schema"
+                  },
+                  "what": "Merge forward 'fix-for-security-release-0.30' (!881) from release/0.30",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:schema:merge-status",
+                      "text": "schema's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !890",
+                    "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/890",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-05T15:08:36.449Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/schema-service!890:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!890",
+                          "link": {
+                            "label": "MR !890",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/890",
+                            "kind": "mr"
+                          },
+                          "title": "Merge forward 'fix-for-security-release-0.30' (!881) from release/0.30",
+                          "detail": "merge status not read",
+                          "at": "2026-11-05T15:08:36.449Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/reference/crs-conversion-service!568",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "crs-conversion"
+                  },
+                  "what": "docs: document record ID support for point conversion and drop duplicate v4 tag",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:crs-conversion:merge-status",
+                      "text": "crs-conversion's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !568",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/568",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-05T13:03:22.771Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/reference/crs-conversion-service!568:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!568",
+                          "link": {
+                            "label": "MR !568",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/568",
+                            "kind": "mr"
+                          },
+                          "title": "docs: document record ID support for point conversion and drop duplicate v4 tag",
+                          "detail": "merge status not read",
+                          "at": "2026-11-05T13:03:22.771Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/storage!1248",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "storage"
+                  },
+                  "what": "Merge forward 'trusted-feature/apd-0.28.0-release-0.30' (!1241) from release/0.30",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-status",
+                      "text": "storage's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1248",
+                    "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1248",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-04T20:34:22.896Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/storage!1248:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1248",
+                          "link": {
+                            "label": "MR !1248",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1248",
+                            "kind": "mr"
+                          },
+                          "title": "Merge forward 'trusted-feature/apd-0.28.0-release-0.30' (!1241) from release/0.30",
+                          "detail": "merge status not read",
+                          "at": "2026-11-04T20:34:22.896Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/search-service!898",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "search"
+                  },
+                  "what": "[GONRG-15327] Remove Google Cloud provider and related configurations",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:search:merge-status",
+                      "text": "search's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !898",
+                    "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/898",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-04T07:00:00.003Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/search-service!898:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/search-service!898",
+                          "link": {
+                            "label": "MR !898",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/898",
+                            "kind": "mr"
+                          },
+                          "title": "[GONRG-15327] Remove Google Cloud provider and related configurations",
+                          "detail": "merge status not read",
+                          "at": "2026-11-04T07:00:00.003Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/schema-service!889",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "schema"
+                  },
+                  "what": "build(deps): bump pyasn1 to 0.6.5 in schema-cleaner",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:schema:merge-status",
+                      "text": "schema's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !889",
+                    "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/889",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-04T03:31:13.227Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/schema-service!889:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!889",
+                          "link": {
+                            "label": "MR !889",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/889",
+                            "kind": "mr"
+                          },
+                          "title": "build(deps): bump pyasn1 to 0.6.5 in schema-cleaner",
+                          "detail": "merge status not read",
+                          "at": "2026-11-04T03:31:13.227Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/storage!1245",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "storage"
+                  },
+                  "what": "Check access before downloading record payloads and fix read-path bugs",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-status",
+                      "text": "storage's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1245",
+                    "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1245",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-03T17:46:12.423Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/storage!1245:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1245",
+                          "link": {
+                            "label": "MR !1245",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1245",
+                            "kind": "mr"
+                          },
+                          "title": "Check access before downloading record payloads and fix read-path bugs",
+                          "detail": "merge status not read",
+                          "at": "2026-11-03T17:46:12.423Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/storage!1237",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "storage"
+                  },
+                  "what": "Fix ACL hash-collision bypass in record ingestion with skipdupes=true",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-status",
+                      "text": "storage's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1237",
+                    "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1237",
+                    "kind": "mr"
+                  },
+                  "at": "2026-11-03T09:04:10.446Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/storage!1237:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1237",
+                          "link": {
+                            "label": "MR !1237",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1237",
+                            "kind": "mr"
+                          },
+                          "title": "Fix ACL hash-collision bypass in record ingestion with skipdupes=true",
+                          "detail": "merge status not read",
+                          "at": "2026-11-03T09:04:10.446Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/storage!1227",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "storage"
+                  },
+                  "what": "Fix legal-tag revival reactivating user-deleted records (Azure)",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:storage:merge-status",
+                      "text": "storage's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !1227",
+                    "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1227",
+                    "kind": "mr"
+                  },
+                  "at": "2026-10-29T06:20:20.407Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/storage!1227:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1227",
+                          "link": {
+                            "label": "MR !1227",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1227",
+                            "kind": "mr"
+                          },
+                          "title": "Fix legal-tag revival reactivating user-deleted records (Azure)",
+                          "detail": "merge status not read",
+                          "at": "2026-10-29T06:20:20.407Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/reference/crs-conversion-service!556",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "crs-conversion"
+                  },
+                  "what": "Upgrade Apache SIS to 1.7",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:crs-conversion:merge-status",
+                      "text": "crs-conversion's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !556",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/556",
+                    "kind": "mr"
+                  },
+                  "at": "2026-10-28T23:18:38.852Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/reference/crs-conversion-service!556:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!556",
+                          "link": {
+                            "label": "MR !556",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/556",
+                            "kind": "mr"
+                          },
+                          "title": "Upgrade Apache SIS to 1.7",
+                          "detail": "merge status not read",
+                          "at": "2026-10-28T23:18:38.852Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "mr:osdu/platform/system/schema-service!866",
+                  "icon": "pr",
+                  "where": {
+                    "fork": "schema"
+                  },
+                  "what": "remove GC code from the schema repository",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:schema:merge-status",
+                      "text": "schema's merge status"
+                    }
+                  ],
+                  "link": {
+                    "label": "MR !866",
+                    "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/866",
+                    "kind": "mr"
+                  },
+                  "at": "2026-10-07T21:09:54.907Z",
+                  "groups": [
+                    {
+                      "id": "mr:osdu/platform/system/schema-service!866:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!866",
+                          "link": {
+                            "label": "MR !866",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/866",
+                            "kind": "mr"
+                          },
+                          "title": "remove GC code from the schema repository",
+                          "detail": "merge status not read",
+                          "at": "2026-10-07T21:09:54.907Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "backlog",
+              "label": "Backlog",
+              "rows": [
+                {
+                  "id": "upstream:open:change:title:[test] cimpl modular deploy and cimpl-stack core acceptance (do not merge)",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 9,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "[TEST] CImpl modular deploy and cimpl-stack core acceptance (do not merge)",
+                  "names": [
+                    "storage",
+                    "search",
+                    "schema",
+                    "partition",
+                    "legal",
+                    "workflow",
+                    "indexer",
+                    "file",
+                    "entitlements"
+                  ],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 9,
+                        "atLeast": false
+                      },
+                      "word": "draft"
+                    }
+                  ],
+                  "at": "2026-11-04T15:56:20.213Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:title:[test] cimpl modular deploy and cimpl-stack core acceptance (do not merge):members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1234",
+                          "link": {
+                            "label": "MR !1234",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1234",
+                            "kind": "mr"
+                          },
+                          "title": "storage",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:58:11.689Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!904",
+                          "link": {
+                            "label": "MR !904",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/904",
+                            "kind": "mr"
+                          },
+                          "title": "search",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:57:44.450Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!875",
+                          "link": {
+                            "label": "MR !875",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/875",
+                            "kind": "mr"
+                          },
+                          "title": "schema",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:57:40.071Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!837",
+                          "link": {
+                            "label": "MR !837",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/837",
+                            "kind": "mr"
+                          },
+                          "title": "partition",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:57:04.637Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!792",
+                          "link": {
+                            "label": "MR !792",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/792",
+                            "kind": "mr"
+                          },
+                          "title": "legal",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:56:50.765Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!708",
+                          "link": {
+                            "label": "MR !708",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/708",
+                            "kind": "mr"
+                          },
+                          "title": "workflow",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:56:33.996Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!1025",
+                          "link": {
+                            "label": "MR !1025",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1025",
+                            "kind": "mr"
+                          },
+                          "title": "indexer",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:56:26.156Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/file!762",
+                          "link": {
+                            "label": "MR !762",
+                            "url": "https://community.opengroup.org/osdu/platform/system/file/-/merge_requests/762",
+                            "kind": "mr"
+                          },
+                          "title": "file",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:56:21.116Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!974",
+                          "link": {
+                            "label": "MR !974",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/974",
+                            "kind": "mr"
+                          },
+                          "title": "entitlements",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:56:20.213Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:title:test only: cimpl acceptance with in-cluster tester credentials (do not merge)",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "TEST ONLY: CImpl acceptance with in-cluster tester credentials (do not merge)",
+                  "names": ["unit", "crs-conversion", "crs-catalog"],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "draft"
+                    }
+                  ],
+                  "at": "2026-11-04T15:55:40.807Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:title:test only: cimpl acceptance with in-cluster tester credentials (do not merge):members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/reference/unit-service!500",
+                          "link": {
+                            "label": "MR !500",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/merge_requests/500",
+                            "kind": "mr"
+                          },
+                          "title": "unit",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:58:21.998Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!561",
+                          "link": {
+                            "label": "MR !561",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/561",
+                            "kind": "mr"
+                          },
+                          "title": "crs-conversion",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:55:47.646Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-catalog-service!491",
+                          "link": {
+                            "label": "MR !491",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/491",
+                            "kind": "mr"
+                          },
+                          "title": "crs-catalog",
+                          "detail": "draft",
+                          "at": "2026-11-04T15:55:40.807Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:title:added requirements.md and test-cases.md",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 8,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Added requirements.md and test-cases.md",
+                  "names": [
+                    "storage",
+                    "search",
+                    "schema",
+                    "partition",
+                    "crs-conversion",
+                    "crs-catalog",
+                    "file",
+                    "entitlements"
+                  ],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 8,
+                        "atLeast": false
+                      },
+                      "word": "draft"
+                    }
+                  ],
+                  "at": "2026-08-13T16:16:30.815Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:title:added requirements.md and test-cases.md:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/storage!1196",
+                          "link": {
+                            "label": "MR !1196",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1196",
+                            "kind": "mr"
+                          },
+                          "title": "storage",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:58:33.841Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!888",
+                          "link": {
+                            "label": "MR !888",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/888",
+                            "kind": "mr"
+                          },
+                          "title": "search",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:55:49.499Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!854",
+                          "link": {
+                            "label": "MR !854",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/854",
+                            "kind": "mr"
+                          },
+                          "title": "schema",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:54:48.897Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!821",
+                          "link": {
+                            "label": "MR !821",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/821",
+                            "kind": "mr"
+                          },
+                          "title": "partition",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:50:55.068Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!541",
+                          "link": {
+                            "label": "MR !541",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/541",
+                            "kind": "mr"
+                          },
+                          "title": "crs-conversion",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:48:59.300Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-catalog-service!466",
+                          "link": {
+                            "label": "MR !466",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/466",
+                            "kind": "mr"
+                          },
+                          "title": "crs-catalog",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:47:26.918Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/file!736",
+                          "link": {
+                            "label": "MR !736",
+                            "url": "https://community.opengroup.org/osdu/platform/system/file/-/merge_requests/736",
+                            "kind": "mr"
+                          },
+                          "title": "file",
+                          "detail": "draft",
+                          "at": "2026-08-14T10:44:43.531Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!960",
+                          "link": {
+                            "label": "MR !960",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/960",
+                            "kind": "mr"
+                          },
+                          "title": "entitlements",
+                          "detail": "draft",
+                          "at": "2026-08-13T16:16:30.815Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:drafts",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 10,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Single drafts",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 20,
+                        "atLeast": false
+                      },
+                      "word": "draft"
+                    }
+                  ],
+                  "at": "2026-01-07T16:22:36.096Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:drafts:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!795",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !795",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/795",
+                            "kind": "mr"
+                          },
+                          "title": "perf: read legal tags by ID in one OSM getByIds call",
+                          "detail": "draft",
+                          "at": "2026-11-06T13:14:24.950Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1247",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1247",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1247",
+                            "kind": "mr"
+                          },
+                          "title": "perf: read record metadata by ID through OSM getByIds",
+                          "detail": "draft",
+                          "at": "2026-11-06T13:14:23.036Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!891",
+                          "lead": "schema",
+                          "link": {
+                            "label": "MR !891",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/891",
+                            "kind": "mr"
+                          },
+                          "title": "[TEST] cimpl-stack!346 acceptance wrapper on dev-backup (do not merge)",
+                          "detail": "draft",
+                          "at": "2026-11-06T01:23:27.139Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!886",
+                          "lead": "schema",
+                          "link": {
+                            "label": "MR !886",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/886",
+                            "kind": "mr"
+                          },
+                          "title": "Do Not Merge, Testing Trusted MR Container Changes",
+                          "detail": "draft",
+                          "at": "2026-11-03T09:32:54.642Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!839",
+                          "lead": "partition",
+                          "link": {
+                            "label": "MR !839",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/839",
+                            "kind": "mr"
+                          },
+                          "title": "fix: bump guava and spring-web for CVE remediation",
+                          "detail": "draft",
+                          "at": "2026-10-29T13:21:14.640Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-catalog-service!493",
+                          "lead": "crs-catalog",
+                          "link": {
+                            "label": "MR !493",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service/-/merge_requests/493",
+                            "kind": "mr"
+                          },
+                          "title": "ci(cimpl): read tester credentials before the search check",
+                          "detail": "draft",
+                          "at": "2026-10-27T03:42:30.277Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1231",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1231",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1231",
+                            "kind": "mr"
+                          },
+                          "title": "ci: test ci-cd-pipelines fix/cimpl-verify-deployed-commit (do not merge)",
+                          "detail": "draft",
+                          "at": "2026-10-19T21:51:23.284Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!1008",
+                          "lead": "indexer",
+                          "link": {
+                            "label": "MR !1008",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1008",
+                            "kind": "mr"
+                          },
+                          "title": "Bail early on misconfigured environment",
+                          "detail": "draft",
+                          "at": "2026-09-14T12:02:19.494Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!685",
+                          "lead": "workflow",
+                          "link": {
+                            "label": "MR !685",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/685",
+                            "kind": "mr"
+                          },
+                          "title": "fix(status): normalize Airflow terminal 'success' to OSDU 'finished' (opt-in)",
+                          "detail": "draft",
+                          "at": "2026-09-11T06:13:58.954Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1197",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1197",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1197",
+                            "kind": "mr"
+                          },
+                          "title": "chore(deps): Security dependency remediation - Spring Boot 3.5.8 and library updates",
+                          "detail": "draft · effect not read",
+                          "at": "2026-08-14T11:34:17.702Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1168",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1168",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1168",
+                            "kind": "mr"
+                          },
+                          "title": "chore(deps): Security dependency remediation - Spring Boot 3.5.8 and library updates",
+                          "detail": "draft · effect not read",
+                          "at": "2026-05-27T13:07:33.284Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!870",
+                          "lead": "search",
+                          "link": {
+                            "label": "MR !870",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/870",
+                            "kind": "mr"
+                          },
+                          "title": "fix: removing insertion of users groups into header which causes status 431...",
+                          "detail": "draft · effect not read",
+                          "at": "2026-08-14T09:57:53.225Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!768",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !768",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/768",
+                            "kind": "mr"
+                          },
+                          "title": "Added requirements and test cases for them",
+                          "detail": "draft",
+                          "at": "2026-08-13T15:57:44.665Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!534",
+                          "lead": "crs-conversion",
+                          "link": {
+                            "label": "MR !534",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/534",
+                            "kind": "mr"
+                          },
+                          "title": "Added validation constraints for ConvertBinGridRequest. Added acceptance, unit...",
+                          "detail": "draft",
+                          "at": "2026-07-08T15:31:31.700Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!923",
+                          "lead": "entitlements",
+                          "link": {
+                            "label": "MR !923",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/923",
+                            "kind": "mr"
+                          },
+                          "title": "Test buildx",
+                          "detail": "draft",
+                          "at": "2026-05-13T11:18:32.261Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!829",
+                          "lead": "search",
+                          "link": {
+                            "label": "MR !829",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/829",
+                            "kind": "mr"
+                          },
+                          "title": "Generate slb-hotfix image",
+                          "detail": "draft · effect not read",
+                          "at": "2026-04-09T09:21:25.939Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1149",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1149",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1149",
+                            "kind": "mr"
+                          },
+                          "title": "Storage s3 driver",
+                          "detail": "draft",
+                          "at": "2026-03-23T13:34:41.609Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!715",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !715",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/715",
+                            "kind": "mr"
+                          },
+                          "title": "legal image with s3 driver",
+                          "detail": "draft",
+                          "at": "2026-03-23T11:25:37.580Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!714",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !714",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/714",
+                            "kind": "mr"
+                          },
+                          "title": "chore(ci): Update .gitlab-ci.yml to reference GONRG-13377 for cloud pipeline configurations",
+                          "detail": "draft",
+                          "at": "2026-02-11T15:43:08.919Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!821",
+                          "lead": "search",
+                          "link": {
+                            "label": "MR !821",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/821",
+                            "kind": "mr"
+                          },
+                          "title": "Update file .gitlab-ci.yml",
+                          "detail": "draft",
+                          "at": "2026-01-07T16:22:36.096Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:title:fix(azure): upgrade core-lib-azure to 3.0.1",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "fix(azure): upgrade core-lib-azure to 3.0.1",
+                  "names": ["indexer", "workflow", "search"],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 3,
+                        "atLeast": false
+                      },
+                      "word": "quiet"
+                    }
+                  ],
+                  "at": "2026-07-28T00:25:21.927Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:title:fix(azure): upgrade core-lib-azure to 3.0.1:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!1003",
+                          "link": {
+                            "label": "MR !1003",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1003",
+                            "kind": "mr"
+                          },
+                          "title": "indexer",
+                          "detail": "quiet",
+                          "at": "2026-09-30T16:41:36.844Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!683",
+                          "link": {
+                            "label": "MR !683",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/683",
+                            "kind": "mr"
+                          },
+                          "title": "workflow",
+                          "detail": "quiet",
+                          "at": "2026-09-30T15:03:05.973Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!880",
+                          "link": {
+                            "label": "MR !880",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/880",
+                            "kind": "mr"
+                          },
+                          "title": "search",
+                          "detail": "quiet",
+                          "at": "2026-07-28T00:25:21.927Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:title:feat(cimpl): mirror redis image",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 4,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "feat(cimpl): mirror Redis image",
+                  "names": ["indexer", "entitlements", "search", "storage"],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 4,
+                        "atLeast": false
+                      },
+                      "word": "quiet"
+                    }
+                  ],
+                  "at": "2026-07-17T23:49:28.757Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:title:feat(cimpl): mirror redis image:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!1002",
+                          "link": {
+                            "label": "MR !1002",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/1002",
+                            "kind": "mr"
+                          },
+                          "title": "indexer",
+                          "detail": "quiet",
+                          "at": "2026-07-17T23:49:34.873Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!953",
+                          "link": {
+                            "label": "MR !953",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/953",
+                            "kind": "mr"
+                          },
+                          "title": "entitlements",
+                          "detail": "quiet",
+                          "at": "2026-07-17T23:49:34.755Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!882",
+                          "link": {
+                            "label": "MR !882",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/882",
+                            "kind": "mr"
+                          },
+                          "title": "search",
+                          "detail": "quiet",
+                          "at": "2026-07-17T23:49:28.973Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1187",
+                          "link": {
+                            "label": "MR !1187",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1187",
+                            "kind": "mr"
+                          },
+                          "title": "storage",
+                          "detail": "quiet",
+                          "at": "2026-07-17T23:49:28.757Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:title:add cimpl-standby-* overrides for parallel env",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 5,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Add cimpl-standby-* overrides for parallel env",
+                  "names": ["search", "partition", "schema", "storage", "entitlements"],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 6,
+                        "atLeast": false
+                      },
+                      "word": "quiet"
+                    }
+                  ],
+                  "at": "2026-05-20T23:20:54.859Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:title:add cimpl-standby-* overrides for parallel env:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/search-service!865",
+                          "link": {
+                            "label": "MR !865",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/865",
+                            "kind": "mr"
+                          },
+                          "title": "search",
+                          "detail": "quiet",
+                          "at": "2026-05-25T16:13:51.701Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!795",
+                          "link": {
+                            "label": "MR !795",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/795",
+                            "kind": "mr"
+                          },
+                          "title": "partition",
+                          "detail": "quiet",
+                          "at": "2026-05-25T16:13:48.332Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/schema-service!828",
+                          "link": {
+                            "label": "MR !828",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/merge_requests/828",
+                            "kind": "mr"
+                          },
+                          "title": "schema",
+                          "detail": "quiet",
+                          "at": "2026-05-25T16:13:46.199Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1173",
+                          "link": {
+                            "label": "MR !1173",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1173",
+                            "kind": "mr"
+                          },
+                          "title": "storage",
+                          "detail": "quiet",
+                          "at": "2026-05-25T16:13:43.603Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!927",
+                          "link": {
+                            "label": "MR !927",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/927",
+                            "kind": "mr"
+                          },
+                          "title": "entitlements",
+                          "detail": "quiet",
+                          "at": "2026-05-22T16:44:08.518Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!926",
+                          "link": {
+                            "label": "MR !926",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/926",
+                            "kind": "mr"
+                          },
+                          "title": "entitlements",
+                          "detail": "quiet",
+                          "at": "2026-05-20T23:20:54.859Z"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "upstream:open:change:quiet",
+                  "icon": "pr",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 8,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Single quiet merge requests",
+                  "detail": "no update in 30d",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 18,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "at": "2025-12-04T15:12:10.429Z",
+                  "groups": [
+                    {
+                      "id": "upstream:open:change:quiet:members",
+                      "items": [
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!993",
+                          "lead": "indexer",
+                          "link": {
+                            "label": "MR !993",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/993",
+                            "kind": "mr"
+                          },
+                          "title": "Prevent augmenter from overriding the original value of the property",
+                          "detail": "quiet",
+                          "at": "2026-09-30T16:41:15.885Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!736",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !736",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/736",
+                            "kind": "mr"
+                          },
+                          "title": "Fixed CVEs for Spring Security, Netty and Tomcat by update Spring Boot Version....",
+                          "detail": "quiet",
+                          "at": "2026-09-30T16:38:30.218Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1080",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1080",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1080",
+                            "kind": "mr"
+                          },
+                          "title": "Revert \"[MS-44412] Remove unused GCS Array Validation\"",
+                          "detail": "quiet",
+                          "at": "2026-09-30T15:16:16.694Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!666",
+                          "lead": "workflow",
+                          "link": {
+                            "label": "MR !666",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/666",
+                            "kind": "mr"
+                          },
+                          "title": "Issue #378 Allure reporting",
+                          "detail": "quiet",
+                          "at": "2026-09-30T15:01:41.625Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!878",
+                          "lead": "search",
+                          "link": {
+                            "label": "MR !878",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/878",
+                            "kind": "mr"
+                          },
+                          "title": "Fixed query size for cursor request",
+                          "detail": "quiet",
+                          "at": "2026-09-30T14:10:53.929Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!809",
+                          "lead": "partition",
+                          "link": {
+                            "label": "MR !809",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/809",
+                            "kind": "mr"
+                          },
+                          "title": "[GONRG-14556] gc fix system partition path",
+                          "detail": "quiet",
+                          "at": "2026-09-29T20:51:19.511Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/reference/crs-conversion-service!538",
+                          "lead": "crs-conversion",
+                          "link": {
+                            "label": "MR !538",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/merge_requests/538",
+                            "kind": "mr"
+                          },
+                          "title": "fix(#268): harden CIMPL acceptance tests for unique fixtures and simpler config",
+                          "detail": "quiet",
+                          "at": "2026-09-25T11:35:30.322Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!785",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !785",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/785",
+                            "kind": "mr"
+                          },
+                          "title": "docs: update automated compliance checklists",
+                          "detail": "quiet · to rule",
+                          "at": "2026-09-22T10:53:14.990Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!700",
+                          "lead": "workflow",
+                          "link": {
+                            "label": "MR !700",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/700",
+                            "kind": "mr"
+                          },
+                          "title": "Populate authorized group for workflow OTel audit logs",
+                          "detail": "quiet",
+                          "at": "2026-09-11T12:03:39.723Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!822",
+                          "lead": "partition",
+                          "link": {
+                            "label": "MR !822",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/822",
+                            "kind": "mr"
+                          },
+                          "title": "Testing the release branch deploy",
+                          "detail": "quiet",
+                          "at": "2026-08-17T16:58:19.444Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/partition!820",
+                          "lead": "partition",
+                          "link": {
+                            "label": "MR !820",
+                            "url": "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/820",
+                            "kind": "mr"
+                          },
+                          "title": "testing new acceptance test",
+                          "detail": "quiet",
+                          "at": "2026-08-07T01:53:35.751Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/data-flow/ingestion/ingestion-workflow!662",
+                          "lead": "workflow",
+                          "link": {
+                            "label": "MR !662",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/merge_requests/662",
+                            "kind": "mr"
+                          },
+                          "title": "adding redis MSI auth path",
+                          "detail": "quiet · to upgrade",
+                          "at": "2026-04-10T10:10:13.431Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/legal!727",
+                          "lead": "legal",
+                          "link": {
+                            "label": "MR !727",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/merge_requests/727",
+                            "kind": "mr"
+                          },
+                          "title": "feat: Enable OTEL auto-instrumentation per issue #171",
+                          "detail": "quiet",
+                          "at": "2026-03-25T08:43:28.594Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/indexer-service!959",
+                          "lead": "indexer",
+                          "link": {
+                            "label": "MR !959",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/merge_requests/959",
+                            "kind": "mr"
+                          },
+                          "title": "Updated custom version to test OQM",
+                          "detail": "quiet",
+                          "at": "2026-02-03T14:47:46.640Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/search-service!820",
+                          "lead": "search",
+                          "link": {
+                            "label": "MR !820",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/820",
+                            "kind": "mr"
+                          },
+                          "title": "fix assertion error",
+                          "detail": "quiet",
+                          "at": "2026-01-08T07:03:42.059Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/security-and-compliance/entitlements!889",
+                          "lead": "entitlements",
+                          "link": {
+                            "label": "MR !889",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements/-/merge_requests/889",
+                            "kind": "mr"
+                          },
+                          "title": "Adding a duration to the jwks cache to fix the race condition it creates.",
+                          "detail": "quiet",
+                          "at": "2025-12-19T17:48:34.874Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1090",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1090",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1090",
+                            "kind": "mr"
+                          },
+                          "title": "core: updating aws core lib version",
+                          "detail": "quiet · effect not read",
+                          "at": "2025-12-12T10:51:54.437Z"
+                        },
+                        {
+                          "id": "mr:osdu/platform/system/storage!1091",
+                          "lead": "storage",
+                          "link": {
+                            "label": "MR !1091",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/merge_requests/1091",
+                            "kind": "mr"
+                          },
+                          "title": "Update Dockerfile for GCP storage provider: switch to a new base image, remove...",
+                          "detail": "quiet",
+                          "at": "2025-12-04T15:12:10.429Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       },
       "queued": {
@@ -29520,7 +31461,367 @@
         },
         "change": {
           "calm": "partial",
-          "sections": []
+          "sections": [
+            {
+              "id": "moving",
+              "label": "Automation",
+              "rows": [
+                {
+                  "id": "upstream:queued:unread",
+                  "ids": [
+                    "radar:partition",
+                    "radar:legal",
+                    "radar:schema",
+                    "radar:file",
+                    "gate1:storage",
+                    "radar:storage",
+                    "gate1:indexer",
+                    "radar:indexer",
+                    "radar:search",
+                    "radar:workflow",
+                    "gate1:indexer-queue",
+                    "radar:unit",
+                    "radar:crs-conversion"
+                  ],
+                  "icon": "upstream",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 13,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Upstream sync",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": true
+                      },
+                      "word": "behind"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:partition:upstream-queue",
+                      "text": "partition's upstream queue"
+                    },
+                    {
+                      "id": "upstream:partition:pull-requests",
+                      "text": "partition's pull requests"
+                    },
+                    {
+                      "id": "upstream:partition:issues",
+                      "text": "partition's issues"
+                    },
+                    {
+                      "id": "upstream:partition:runs",
+                      "text": "partition's runs"
+                    },
+                    {
+                      "id": "upstream:entitlements:upstream-queue",
+                      "text": "entitlements's upstream queue"
+                    },
+                    {
+                      "id": "upstream:entitlements:pull-requests",
+                      "text": "entitlements's pull requests"
+                    },
+                    {
+                      "id": "upstream:entitlements:issues",
+                      "text": "entitlements's issues"
+                    },
+                    {
+                      "id": "upstream:entitlements:runs",
+                      "text": "entitlements's runs"
+                    },
+                    {
+                      "id": "upstream:legal:upstream-queue",
+                      "text": "legal's upstream queue"
+                    },
+                    {
+                      "id": "upstream:legal:pull-requests",
+                      "text": "legal's pull requests"
+                    },
+                    {
+                      "id": "upstream:legal:issues",
+                      "text": "legal's issues"
+                    },
+                    {
+                      "id": "upstream:legal:runs",
+                      "text": "legal's runs"
+                    },
+                    {
+                      "id": "upstream:schema:upstream-queue",
+                      "text": "schema's upstream queue"
+                    },
+                    {
+                      "id": "upstream:schema:pull-requests",
+                      "text": "schema's pull requests"
+                    },
+                    {
+                      "id": "upstream:schema:issues",
+                      "text": "schema's issues"
+                    },
+                    {
+                      "id": "upstream:schema:runs",
+                      "text": "schema's runs"
+                    },
+                    {
+                      "id": "upstream:file:upstream-queue",
+                      "text": "file's upstream queue"
+                    },
+                    {
+                      "id": "upstream:file:pull-requests",
+                      "text": "file's pull requests"
+                    },
+                    {
+                      "id": "upstream:file:issues",
+                      "text": "file's issues"
+                    },
+                    {
+                      "id": "upstream:file:runs",
+                      "text": "file's runs"
+                    },
+                    {
+                      "id": "upstream:storage:upstream-queue",
+                      "text": "storage's upstream queue"
+                    },
+                    {
+                      "id": "upstream:storage:pull-requests",
+                      "text": "storage's pull requests"
+                    },
+                    {
+                      "id": "upstream:storage:issues",
+                      "text": "storage's issues"
+                    },
+                    {
+                      "id": "upstream:storage:runs",
+                      "text": "storage's runs"
+                    },
+                    {
+                      "id": "upstream:indexer:upstream-queue",
+                      "text": "indexer's upstream queue"
+                    },
+                    {
+                      "id": "upstream:indexer:pull-requests",
+                      "text": "indexer's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer:issues",
+                      "text": "indexer's issues"
+                    },
+                    {
+                      "id": "upstream:indexer:runs",
+                      "text": "indexer's runs"
+                    },
+                    {
+                      "id": "upstream:search:upstream-queue",
+                      "text": "search's upstream queue"
+                    },
+                    {
+                      "id": "upstream:search:pull-requests",
+                      "text": "search's pull requests"
+                    },
+                    {
+                      "id": "upstream:search:issues",
+                      "text": "search's issues"
+                    },
+                    {
+                      "id": "upstream:search:runs",
+                      "text": "search's runs"
+                    },
+                    {
+                      "id": "upstream:workflow:upstream-queue",
+                      "text": "workflow's upstream queue"
+                    },
+                    {
+                      "id": "upstream:workflow:pull-requests",
+                      "text": "workflow's pull requests"
+                    },
+                    {
+                      "id": "upstream:workflow:issues",
+                      "text": "workflow's issues"
+                    },
+                    {
+                      "id": "upstream:workflow:runs",
+                      "text": "workflow's runs"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:upstream-queue",
+                      "text": "indexer-queue's upstream queue"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:pull-requests",
+                      "text": "indexer-queue's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:issues",
+                      "text": "indexer-queue's issues"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:runs",
+                      "text": "indexer-queue's runs"
+                    },
+                    {
+                      "id": "upstream:unit:upstream-queue",
+                      "text": "unit's upstream queue"
+                    },
+                    {
+                      "id": "upstream:unit:pull-requests",
+                      "text": "unit's pull requests"
+                    },
+                    {
+                      "id": "upstream:unit:issues",
+                      "text": "unit's issues"
+                    },
+                    {
+                      "id": "upstream:unit:runs",
+                      "text": "unit's runs"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:upstream-queue",
+                      "text": "crs-catalog's upstream queue"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:pull-requests",
+                      "text": "crs-catalog's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:issues",
+                      "text": "crs-catalog's issues"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:runs",
+                      "text": "crs-catalog's runs"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:upstream-queue",
+                      "text": "crs-conversion's upstream queue"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:pull-requests",
+                      "text": "crs-conversion's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:issues",
+                      "text": "crs-conversion's issues"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:runs",
+                      "text": "crs-conversion's runs"
+                    }
+                  ],
+                  "at": "2026-11-07T00:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "history",
+              "label": "Activity",
+              "window": "24h",
+              "rows": [
+                {
+                  "id": "upstream:queued:activity",
+                  "icon": "upstream",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 6,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Upstream sync",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 6,
+                        "atLeast": false
+                      },
+                      "word": "unclear"
+                    }
+                  ],
+                  "at": "2026-11-06T00:32:15Z",
+                  "groups": [
+                    {
+                      "id": "activity",
+                      "items": [
+                        {
+                          "id": "run:partition",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-partition/actions/runs/42136133251",
+                            "kind": "run"
+                          },
+                          "title": "partition",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:20:58Z"
+                        },
+                        {
+                          "id": "run:entitlements",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-entitlements/actions/runs/42135267201",
+                            "kind": "run"
+                          },
+                          "title": "entitlements",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:13:51Z"
+                        },
+                        {
+                          "id": "run:storage",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-storage/actions/runs/42137178477",
+                            "kind": "run"
+                          },
+                          "title": "storage",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:29:48Z"
+                        },
+                        {
+                          "id": "run:indexer",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/42137503211",
+                            "kind": "run"
+                          },
+                          "title": "indexer",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:32:15Z"
+                        },
+                        {
+                          "id": "run:indexer-queue",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-indexer-queue/actions/runs/42136069330",
+                            "kind": "run"
+                          },
+                          "title": "indexer-queue",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:20:36Z"
+                        },
+                        {
+                          "id": "run:crs-catalog",
+                          "link": {
+                            "label": "Run",
+                            "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/42137388898",
+                            "kind": "run"
+                          },
+                          "title": "crs-catalog",
+                          "detail": "unclear",
+                          "at": "2026-11-06T00:31:19Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       },
       "synced": {
@@ -29532,13 +31833,169 @@
               "n": 0,
               "atLeast": true
             },
-            "word": ""
+            "word": "synced"
           },
-          "sub": [],
+          "sub": [
+            {
+              "text": "last 14d"
+            }
+          ],
           "gaps": [
             {
-              "id": "upstream:synced",
-              "text": "Synced"
+              "id": "upstream:partition:pull-requests",
+              "text": "partition's pull requests"
+            },
+            {
+              "id": "upstream:partition:issues",
+              "text": "partition's issues"
+            },
+            {
+              "id": "upstream:partition:runs",
+              "text": "partition's runs"
+            },
+            {
+              "id": "upstream:entitlements:pull-requests",
+              "text": "entitlements's pull requests"
+            },
+            {
+              "id": "upstream:entitlements:issues",
+              "text": "entitlements's issues"
+            },
+            {
+              "id": "upstream:entitlements:runs",
+              "text": "entitlements's runs"
+            },
+            {
+              "id": "upstream:legal:pull-requests",
+              "text": "legal's pull requests"
+            },
+            {
+              "id": "upstream:legal:issues",
+              "text": "legal's issues"
+            },
+            {
+              "id": "upstream:legal:runs",
+              "text": "legal's runs"
+            },
+            {
+              "id": "upstream:schema:pull-requests",
+              "text": "schema's pull requests"
+            },
+            {
+              "id": "upstream:schema:issues",
+              "text": "schema's issues"
+            },
+            {
+              "id": "upstream:schema:runs",
+              "text": "schema's runs"
+            },
+            {
+              "id": "upstream:file:pull-requests",
+              "text": "file's pull requests"
+            },
+            {
+              "id": "upstream:file:issues",
+              "text": "file's issues"
+            },
+            {
+              "id": "upstream:file:runs",
+              "text": "file's runs"
+            },
+            {
+              "id": "upstream:storage:pull-requests",
+              "text": "storage's pull requests"
+            },
+            {
+              "id": "upstream:storage:issues",
+              "text": "storage's issues"
+            },
+            {
+              "id": "upstream:storage:runs",
+              "text": "storage's runs"
+            },
+            {
+              "id": "upstream:indexer:pull-requests",
+              "text": "indexer's pull requests"
+            },
+            {
+              "id": "upstream:indexer:issues",
+              "text": "indexer's issues"
+            },
+            {
+              "id": "upstream:indexer:runs",
+              "text": "indexer's runs"
+            },
+            {
+              "id": "upstream:search:pull-requests",
+              "text": "search's pull requests"
+            },
+            {
+              "id": "upstream:search:issues",
+              "text": "search's issues"
+            },
+            {
+              "id": "upstream:search:runs",
+              "text": "search's runs"
+            },
+            {
+              "id": "upstream:workflow:pull-requests",
+              "text": "workflow's pull requests"
+            },
+            {
+              "id": "upstream:workflow:issues",
+              "text": "workflow's issues"
+            },
+            {
+              "id": "upstream:workflow:runs",
+              "text": "workflow's runs"
+            },
+            {
+              "id": "upstream:indexer-queue:pull-requests",
+              "text": "indexer-queue's pull requests"
+            },
+            {
+              "id": "upstream:indexer-queue:issues",
+              "text": "indexer-queue's issues"
+            },
+            {
+              "id": "upstream:indexer-queue:runs",
+              "text": "indexer-queue's runs"
+            },
+            {
+              "id": "upstream:unit:pull-requests",
+              "text": "unit's pull requests"
+            },
+            {
+              "id": "upstream:unit:issues",
+              "text": "unit's issues"
+            },
+            {
+              "id": "upstream:unit:runs",
+              "text": "unit's runs"
+            },
+            {
+              "id": "upstream:crs-catalog:pull-requests",
+              "text": "crs-catalog's pull requests"
+            },
+            {
+              "id": "upstream:crs-catalog:issues",
+              "text": "crs-catalog's issues"
+            },
+            {
+              "id": "upstream:crs-catalog:runs",
+              "text": "crs-catalog's runs"
+            },
+            {
+              "id": "upstream:crs-conversion:pull-requests",
+              "text": "crs-conversion's pull requests"
+            },
+            {
+              "id": "upstream:crs-conversion:issues",
+              "text": "crs-conversion's issues"
+            },
+            {
+              "id": "upstream:crs-conversion:runs",
+              "text": "crs-conversion's runs"
             }
           ]
         },
@@ -29554,11 +32011,229 @@
         },
         "fork": {
           "calm": "partial",
-          "sections": []
+          "sections": [
+            {
+              "id": "history",
+              "label": "Activity",
+              "window": "14d",
+              "rows": [
+                {
+                  "id": "upstream:synced:unread",
+                  "ids": ["conflict:entitlements:121"],
+                  "icon": "branch",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 13,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Upstream sync",
+                  "names": [
+                    "partition",
+                    "entitlements",
+                    "legal",
+                    "schema",
+                    "file",
+                    "storage",
+                    "indexer",
+                    "search",
+                    "workflow",
+                    "indexer-queue",
+                    "unit",
+                    "crs-catalog",
+                    "crs-conversion"
+                  ],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": true
+                      },
+                      "word": "synced"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:partition:pull-requests",
+                      "text": "partition's pull requests"
+                    },
+                    {
+                      "id": "upstream:entitlements:pull-requests",
+                      "text": "entitlements's pull requests"
+                    },
+                    {
+                      "id": "upstream:entitlements:issues",
+                      "text": "entitlements's issues"
+                    },
+                    {
+                      "id": "upstream:entitlements:runs",
+                      "text": "entitlements's runs"
+                    },
+                    {
+                      "id": "upstream:legal:pull-requests",
+                      "text": "legal's pull requests"
+                    },
+                    {
+                      "id": "upstream:schema:pull-requests",
+                      "text": "schema's pull requests"
+                    },
+                    {
+                      "id": "upstream:file:pull-requests",
+                      "text": "file's pull requests"
+                    },
+                    {
+                      "id": "upstream:storage:pull-requests",
+                      "text": "storage's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer:pull-requests",
+                      "text": "indexer's pull requests"
+                    },
+                    {
+                      "id": "upstream:search:pull-requests",
+                      "text": "search's pull requests"
+                    },
+                    {
+                      "id": "upstream:workflow:pull-requests",
+                      "text": "workflow's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:pull-requests",
+                      "text": "indexer-queue's pull requests"
+                    },
+                    {
+                      "id": "upstream:unit:pull-requests",
+                      "text": "unit's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:pull-requests",
+                      "text": "crs-catalog's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:pull-requests",
+                      "text": "crs-conversion's pull requests"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         },
         "change": {
           "calm": "partial",
-          "sections": []
+          "sections": [
+            {
+              "id": "history",
+              "label": "Activity",
+              "window": "14d",
+              "rows": [
+                {
+                  "id": "upstream:synced:unread",
+                  "ids": ["conflict:entitlements:121"],
+                  "icon": "branch",
+                  "where": {
+                    "figure": {
+                      "count": {
+                        "n": 13,
+                        "atLeast": false
+                      },
+                      "word": "forks"
+                    }
+                  },
+                  "what": "Upstream sync",
+                  "names": [
+                    "partition",
+                    "entitlements",
+                    "legal",
+                    "schema",
+                    "file",
+                    "storage",
+                    "indexer",
+                    "search",
+                    "workflow",
+                    "indexer-queue",
+                    "unit",
+                    "crs-catalog",
+                    "crs-conversion"
+                  ],
+                  "status": [
+                    {
+                      "count": {
+                        "n": 0,
+                        "atLeast": true
+                      },
+                      "word": "synced"
+                    }
+                  ],
+                  "gaps": [
+                    {
+                      "id": "upstream:partition:pull-requests",
+                      "text": "partition's pull requests"
+                    },
+                    {
+                      "id": "upstream:entitlements:pull-requests",
+                      "text": "entitlements's pull requests"
+                    },
+                    {
+                      "id": "upstream:entitlements:issues",
+                      "text": "entitlements's issues"
+                    },
+                    {
+                      "id": "upstream:entitlements:runs",
+                      "text": "entitlements's runs"
+                    },
+                    {
+                      "id": "upstream:legal:pull-requests",
+                      "text": "legal's pull requests"
+                    },
+                    {
+                      "id": "upstream:schema:pull-requests",
+                      "text": "schema's pull requests"
+                    },
+                    {
+                      "id": "upstream:file:pull-requests",
+                      "text": "file's pull requests"
+                    },
+                    {
+                      "id": "upstream:storage:pull-requests",
+                      "text": "storage's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer:pull-requests",
+                      "text": "indexer's pull requests"
+                    },
+                    {
+                      "id": "upstream:search:pull-requests",
+                      "text": "search's pull requests"
+                    },
+                    {
+                      "id": "upstream:workflow:pull-requests",
+                      "text": "workflow's pull requests"
+                    },
+                    {
+                      "id": "upstream:indexer-queue:pull-requests",
+                      "text": "indexer-queue's pull requests"
+                    },
+                    {
+                      "id": "upstream:unit:pull-requests",
+                      "text": "unit's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-catalog:pull-requests",
+                      "text": "crs-catalog's pull requests"
+                    },
+                    {
+                      "id": "upstream:crs-conversion:pull-requests",
+                      "text": "crs-conversion's pull requests"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       }
     }

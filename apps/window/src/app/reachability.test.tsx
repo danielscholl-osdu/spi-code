@@ -255,7 +255,6 @@ function carriedByRemovedBlocks({ briefing }: ViewSnapshot) {
 }
 
 const READING_ROUTES: Readonly<Record<string, (id?: string) => Route>> = {
-  upstream: () => ({ kind: "upstream" }),
   environment: () => ({ kind: "environment" }),
   engineering: () => ({ kind: "engineering-system" }),
   security: () => ({ kind: "security" }),

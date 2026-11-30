@@ -6,7 +6,7 @@ import { plainTitle } from "../text.js";
 import { timedText } from "../time.js";
 
 export type LensField = {
-  lens: "Flow" | "Repositories" | "Horizon";
+  lens: "Flow" | "Repositories";
   pointer: string;
   value: string;
   home: string;
@@ -156,31 +156,6 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
           home,
           `${at(`${pointer}/cells/${key}`)} dd > span:nth-child(2)`,
           extra,
-        );
-    }
-  });
-  add(
-    "Horizon",
-    "/briefing/horizon/headline",
-    briefing.horizon.headline,
-    "Upstream · Further ahead",
-    at("/briefing/horizon/headline"),
-  );
-  briefing.themes.forEach((theme, index) => {
-    for (const [key, selector] of [
-      ["title", ".upstream-theme-title"],
-      ["sub", ".upstream-theme-sub"],
-      ["kind", ".upstream-theme-kind"],
-      ["when", ".upstream-theme-when"],
-    ] as const) {
-      const value = theme[key];
-      if (value)
-        add(
-          "Horizon",
-          `/briefing/themes/${index}/${key}`,
-          value,
-          "Upstream · Further ahead",
-          `${at(`/briefing/themes/${index}`)} ${selector}`,
         );
     }
   });

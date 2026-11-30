@@ -50,7 +50,7 @@ const firstSweepQualifiers: Record<string, string[]> = {
   ],
   "first-sweep-place": [
     "First sweep · 9 of 12 sources done",
-    "Upstream opens after the first sweep. It is read 9th of 12.",
+    "Security opens after the first sweep. It is read 11th of 12.",
   ],
   "first-sweep-evidence": [
     "swept 08:02 · 1 failed",
@@ -283,14 +283,6 @@ function geometry(surface: string, width: number): SmokeGeometry[] {
           ...(backdrop ? { backdrop } : {}),
         };
       }
-      case "related":
-        return {
-          rule,
-          panel: rect(800, 200, 420, 360),
-          label: rect(814, 260, 90, 18),
-          labelText: "partition",
-          values: [rect(916, 260, 270, 18)],
-        };
       case "headers":
         return {
           rule,
@@ -332,7 +324,6 @@ function geometry(surface: string, width: number): SmokeGeometry[] {
 }
 
 const rejected: Record<string, string> = {
-  "upstream-theme/1440": "Related value squeezed to 159 px",
   "strip-20/740": "Toggle sidebar at 76,8 28x28 lies in a drag rectangle",
 };
 
@@ -1002,7 +993,7 @@ it("fails undersized or truncated images", () => {
   ).toThrow("Invalid bitmap");
 });
 
-it.each(["today", "upstream", "upstream-item"])(
+it.each(["today", "upstream", "upstream-row"])(
   "fails when %s lacks its envelope qualifier at capture time",
   (surface) => {
     const image = syntheticImage(24, 20000);

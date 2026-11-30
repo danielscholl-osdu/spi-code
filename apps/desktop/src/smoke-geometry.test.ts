@@ -11,13 +11,6 @@ const rect = (x: number, y: number, width: number, height: number) => ({
   height,
 });
 
-const related: SmokeGeometry = {
-  rule: "related",
-  panel: rect(800, 200, 420, 360),
-  label: rect(814, 260, 90, 18),
-  labelText: "partition",
-  values: [rect(916, 260, 270, 18), rect(916, 280, 270, 18)],
-};
 const headerPanes = [rect(0, 0, 231, 800), rect(232, 0, 1208, 800)];
 const headers: SmokeGeometry = {
   rule: "headers",
@@ -181,7 +174,7 @@ it("puts a service's Ask after the pin control, 6 px apart, at the part's end", 
   ).toThrow("Top-row Ask is not 6 px before the right-panel toggle");
 });
 
-it.each([window, related, headers, settings, drag, failedReads, overlayDrag])(
+it.each([window, headers, settings, drag, failedReads, overlayDrag])(
   "accepts measured $rule geometry",
   (value) => {
     expect(() => assertSmokeGeometry(value)).not.toThrow();
@@ -223,16 +216,6 @@ it.each([
   { width: 1440, height: 1057 },
 ])("rejects page overflow in either axis even when all panes fit: %j", (scroll) => {
   expect(() => assertSmokeGeometry({ ...window, scroll })).toThrow(/Page scroll/);
-});
-
-it.each([
-  { ...related, values: [rect(916, 260, 159.99, 18)] },
-  { ...related, values: [rect(916, 260, 320, 18)] },
-  { ...related, values: [rect(814, 280, 270, 18)] },
-  { ...related, values: [] },
-  { ...related, labelText: " " },
-])("fails a squeezed or unexercised Related rule: %j", (value) => {
-  expect(() => assertSmokeGeometry(value)).toThrow(/Related/);
 });
 
 it("fails a header out of line with the top row, its pane or the shared rule", () => {

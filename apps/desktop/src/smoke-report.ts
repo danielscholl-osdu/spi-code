@@ -61,7 +61,7 @@ export const VIEW_SURFACES = [
     name: "Upstream",
     route: "upstream",
     place: "Upstream",
-    selector: ".upstream .place-reading",
+    selector: ".upstream-pane .fleet",
     designSection: "The window / Upstream",
     qualified: true,
   },
@@ -147,12 +147,12 @@ export const VIEW_SURFACES = [
     qualified: false,
   },
   {
-    id: "upstream-item",
-    name: "Popover: detected os-core-common 8.5.0",
+    id: "upstream-row",
+    name: "Upstream / An open row",
     route: "upstream",
     place: "Upstream",
-    selector: ".popover[data-selection^='item~campaign:'] .popover-fields",
-    designSection: "A / PS-04; Journeys; Today and places / Popovers on the places",
+    selector: ".upstream-pane [data-open] + .upstream-opened",
+    designSection: "Upstream / Open upstream",
     qualified: true,
   },
   {
@@ -190,15 +190,6 @@ export const VIEW_SURFACES = [
     selector: "[role=dialog] [data-settings-section=appearance]",
     designSection: "Layout / Settings: Appearance",
     qualified: false,
-  },
-  {
-    id: "upstream-theme",
-    name: "Popover / Further ahead theme forks",
-    route: "upstream",
-    place: "Upstream",
-    selector: ".popover[data-selection^='theme~'] .popover-fields",
-    designSection: "Today and places / Popovers on the places; Validation",
-    qualified: true,
   },
   {
     id: "strip-20",
@@ -265,9 +256,9 @@ export const VIEW_SURFACES = [
   },
   {
     id: "first-sweep-place",
-    name: "Upstream / Before the first snapshot",
-    route: "upstream",
-    place: "Upstream",
+    name: "Security / Before the first snapshot",
+    route: "security",
+    place: "Security",
     selector: "[data-before-sweep] .place-before-sweep",
     designSection: "Layout / First sweep: a place before its first snapshot",
     qualified: false,
@@ -320,7 +311,6 @@ export const VIEW_SURFACES = [
 ] as const;
 
 export const BROKEN_PROOFS: Partial<Record<string, RegExp>> = {
-  "upstream-theme/1440": /^Related value squeezed to 159 px$/,
   "strip-20/740": /^Toggle sidebar at .* lies in a drag rectangle$/,
 };
 
@@ -332,8 +322,7 @@ export function geometryRules(surface: string, _width: number): SmokeGeometry["r
   if (surface === "first-sweep-evidence") return ["window", "headers", "failed-reads"];
   if (surface.startsWith("first-sweep-")) return ["window", "headers"];
   if (surface.startsWith("settings")) return ["window", "settings"];
-  if (surface === "upstream-theme") return ["window", "related"];
-  if (["today", "upstream-item", "strip-20", "sidebar", "sidebar-hidden"].includes(surface))
+  if (["today", "upstream-row", "strip-20", "sidebar", "sidebar-hidden"].includes(surface))
     return ["window", "headers", "drag"];
   return ["window"];
 }
@@ -434,7 +423,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       /The disk is full/,
       /Try again/,
     ],
-    "first-sweep-place": [/Upstream opens after the first sweep/, /It is read 9th of 12/],
+    "first-sweep-place": [/Security opens after the first sweep/, /It is read 11th of 12/],
     "first-sweep-evidence": [
       /The sweep/,
       /Sources/i,

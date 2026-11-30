@@ -75,10 +75,9 @@ export function Place({
       environment: "environment",
       engineering: "engineering",
       security: "security",
-      upstream: "upstream",
-    } as Partial<Record<Reading["anchor"]["kind"], PlaceRow["place"] | "upstream">>
+    } as Partial<Record<Reading["anchor"]["kind"], PlaceRow["place"]>>
   )[reading.anchor.kind];
-  const fresh = place && place !== "upstream" ? freshItemIds(snapshot, place) : [];
+  const fresh = place ? freshItemIds(snapshot, place) : [];
   const ItemContent = onSelect ? "button" : "div";
   const lead = tiles ?? content?.tiles;
   const end = (pin || ask) && (
@@ -236,7 +235,7 @@ export function Place({
           {belowItems}
         </section>
       )}
-      {place && place !== "upstream" && (
+      {place && (
         <FreshItems snapshot={snapshot} place={place} shown={content?.items.map(({ id }) => id)} />
       )}
     </section>

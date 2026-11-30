@@ -31,8 +31,7 @@ ready Readiness and Appearance. The smoke pins its renderer clock to Nov 6,
 09:04 America/Chicago, including `checkedAt`, so the Checked time and reset hint
 are the same on both platforms and in both test time zones.
 Sign-in requests are intercepted in the smoke-only preload path: no live token,
-sign-in or tool probe is used. Dedicated probes measure a long Related label
-and values at a 280 px panel, flush panes with 1 px dividers, and Settings' 820 x 560
+sign-in or tool probe is used. Dedicated probes measure flush panes with 1 px dividers, and Settings' 820 x 560
 maximum and 24 px edge margins. Today, Detail, the four panes, 20 services and the
 sidebar open and hidden run the top-row rules at every width: every visible pane and its header
 start at the window top, each header is 44 px across its pane's interior, and the
@@ -42,10 +41,10 @@ buttons; there is exactly one sidebar toggle and one right-panel toggle (none wh
 Detail is a sheet), the centre keeps a contiguous 48 px drag span, and at every width the
 capsule ends within 1 px of its end position: the row's 8 px gap before the right-panel
 toggle in the centre, or before the centre's end padding when the toggle is not there. Only the
-Related and 20-service probes and storage's Security rows (`smoke-service-lists.ts`, since the Nov 6 sweep read no alerts) vary the projection; hand-made rect mutations exercise
+20-service probe, Upstream's states (`smoke-upstream.ts`) and storage's Security rows (`smoke-service-lists.ts`, since the Nov 6 sweep read no alerts) vary the projection; hand-made rect mutations exercise
 each failure rule in unit tests. The existing smoke artifact uploads all evidence on
-both platforms. Once per packaged run, in light, the renderer breaks four rules for
-real (a Related value squeezed to 159 px, the Detail header 4 px low at 1440, the
+both platforms. Once per packaged run, in light, the renderer breaks three rules for
+real (the Detail header 4 px low at 1440, the
 centre's no-drag hole under the sidebar toggle removed at 740, and the centre's row given
 back its two equal side columns, centring the capsule, with the sidebar hidden at 1440), records each expected
 rejection in `rejectedGeometry`, then restores and re-measures before capturing.

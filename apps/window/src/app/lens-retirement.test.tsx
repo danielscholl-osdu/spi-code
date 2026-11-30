@@ -53,7 +53,7 @@ async function openHome(home: string, body = fixture()) {
     else if (place === "Today") navigate({ kind: "today" });
     else if (place === "Environment") navigate({ kind: "environment" });
     else if (place === "Template") navigate({ kind: "engineering-system" });
-    else navigate({ kind: "upstream" });
+    else throw new Error(`No place for ${home}`);
     root.render(<Shell />);
   });
   const selector =
@@ -120,13 +120,6 @@ it.each([
     "Template · Details",
     (body: ViewSnapshot) => {
       body.briefing.repositories.headline = "Changed repository verdict";
-    },
-  ],
-  [
-    "/briefing/horizon/headline",
-    "Upstream · Further ahead",
-    (body: ViewSnapshot) => {
-      body.briefing.horizon.headline = "Changed horizon verdict";
     },
   ],
 ] as const)("detects a source mutation at %s", async (pointer, home, mutate) => {

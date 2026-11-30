@@ -10,8 +10,7 @@ import { watchStore } from "../../store/watch.js";
 import "../place/place.css";
 
 /** The sweep source a place waits on before it can open. */
-const PLACE_SOURCES: Readonly<Record<PlaceRoute["kind"], string>> = {
-  upstream: "upstream",
+const PLACE_SOURCES: Readonly<Partial<Record<PlaceRoute["kind"], string>>> = {
   environment: "lifecycle",
   "engineering-system": "template",
   releases: "releases",

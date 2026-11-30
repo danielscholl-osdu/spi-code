@@ -124,13 +124,12 @@ export const STARTS = {
 } as const;
 
 const PLACE_STARTS: Record<string, (id?: string) => Start> = {
-  upstream: () => STARTS.upstream,
   environment: () => STARTS.environment,
   engineering: () => STARTS.engineering,
   releases: () => STARTS.releases,
   security: () => STARTS.security,
 };
-const SELECTABLE_PLACES = new Set(["upstream", "environment", "engineering"]);
+const SELECTABLE_PLACES = new Set(["environment", "engineering"]);
 /** A place's own heading, which differs from its start's name only for a service. */
 const placeLabel = (from: Start) => (from.route.kind === "service" ? from.route.id : from.name);
 
@@ -173,9 +172,6 @@ function overlaps(hold: Event, e: Event) {
   const end = (x: Event) => (x.end === undefined ? Number.POSITIVE_INFINITY : Date.parse(x.end));
   return Date.parse(e.start) <= end(hold) && end(e) >= Date.parse(hold.start);
 }
-
-const popoverField = (index: number, part: "dt" | "dd") =>
-  `.popover-fields > div:nth-child(${index + 1}) > ${part}`;
 
 /** Every Briefing and Releases field the window draws, each at its home surface. */
 export function reachCases(snapshot: ViewSnapshot): Reach[] {
@@ -223,15 +219,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       read: pinDeployable,
     });
   }
-  if (briefing.nextSyncAt) {
-    add(
-      "/briefing/nextSyncAt",
-      briefing.nextSyncAt,
-      home("Upstream", STARTS.upstream),
-      ".place-group[aria-label^='Before '] > h3 time",
-      { attribute: "dateTime" },
-    );
-  }
   add(
     "/briefing/sweptAt",
     briefing.sweptAt,
@@ -240,6 +227,14 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     {
       attribute: "dateTime",
     },
+  );
+
+  add(
+    "/briefing/sweptAt",
+    briefing.sweptAt,
+    home("Upstream", STARTS.upstream),
+    ".centre-title time.today-date",
+    { attribute: "dateTime" },
   );
 
   cases.push(...tableCases(snapshot), ...lowerCases(snapshot));
@@ -258,9 +253,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       },
     ];
   });
-  const themeHead = (index: number) =>
-    `li.upstream-theme${at(`/briefing/themes/${index}`)} button.upstream-theme-head`;
-
   const items = [
     ...briefing.focus.map((item, index) => [`/briefing/focus/${index}`, item] as const),
     ...briefing.rest.map((item, index) => [`/briefing/rest/${index}`, item] as const),
@@ -320,18 +312,10 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     const reading = readings.find(
       ({ kind, ids }) => SELECTABLE_PLACES.has(kind) && ids.has(item.id),
     );
-    const theme = briefing.themes.findIndex(({ inspect }) => inspect === item.id);
-    const opener = reading
-      ? {
-          from: reading.from,
-          step: `section.place[aria-label=${quote(reading.name)}] [data-selection-id=${id}]`,
-        }
-      : theme >= 0
-        ? {
-            from: STARTS.upstream,
-            step: `li.upstream-theme${at(`/briefing/themes/${theme}`)} button.upstream-theme-item`,
-          }
-        : undefined;
+    const opener = reading && {
+      from: reading.from,
+      step: `section.place[aria-label=${quote(reading.name)}] [data-selection-id=${id}]`,
+    };
     if (!opener) continue;
     const opened = home(`${opener.from.name} · Popover ${item.id}`, opener.from, opener.step);
     add(`${pointer}/cls`, item.cls, opened, "", {
@@ -358,30 +342,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       add(`${pointer}/${key}`, value, opened, selector, exempt ? { exempt } : {});
     }
   }
-
-  briefing.themes.forEach((theme, index) => {
-    const pointer = `/briefing/themes/${index}`;
-    const where = home(`Upstream · Popover theme:${theme.id}`, STARTS.upstream, themeHead(index));
-    add(`${pointer}/title`, theme.title, where, ".popover h3");
-    if (theme.next)
-      add(`${pointer}/next`, plainTitle(theme.next), where, ".popover .opened-body-step");
-    let offset = 0;
-    for (const list of ["certain", "possible"] as const) {
-      theme[list].forEach((fork, at) => {
-        add(`${pointer}/${list}/${at}/fork`, fork.fork, where, popoverField(offset + at, "dt"));
-        add(
-          `${pointer}/${list}/${at}/state`,
-          timedText(`${list} · ${fork.state}`, { hint: false }),
-          where,
-          popoverField(offset + at, "dd"),
-        );
-      });
-      offset += theme[list].length;
-    }
-    theme.exposed.forEach((fork, at) => {
-      add(`${pointer}/exposed/${at}`, fork, where, popoverField(offset + at, "dt"));
-    });
-  });
 
   const environment = briefing.environment;
   const environmentHome = home("Environment", STARTS.environment);
@@ -1802,6 +1762,26 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     reason:
       "The fold gives PR totals. Figure keys and membership are in the fleet flow and individual Forks rows",
     pending: true,
+  },
+  "upstream-place": {
+    patterns: [
+      "/briefing/nextSyncAt",
+      "/briefing/horizon/headline",
+      ...[
+        "kind",
+        "title",
+        "sub",
+        "when",
+        "next",
+        "exposed/#",
+        "certain/#/fork",
+        "certain/#/state",
+        "possible/#/fork",
+        "possible/#/state",
+      ].map((leaf) => `/briefing/themes/#/${leaf}`),
+    ],
+    reason:
+      "spicode-c0or: the Upstream place draws core's own stages (upstreamPlace); the Horizon headline and themes stay in the briefing and no surface draws them",
   },
   "next-sync-beside-behind": {
     patterns: [`${FLEET}/nextSyncAt`],

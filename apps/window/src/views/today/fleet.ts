@@ -258,7 +258,7 @@ function stationCell(
       clear: "0 behind",
       partial: partial || behindUnknown,
     });
-    link = toPlace({ kind: "upstream" }, on, "Upstream");
+    link = toPlace({ kind: "upstream", stage: "queued" }, on, "Upstream");
   } else {
     const waits = id === "integration" ? cascadeWaits(figure).length : 0;
     const countShown =

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type TodayLine, type TodayMember, todayLines } from "../src/brief/lines";
 import type { ReadRecord } from "../src/evidence/index";
-import type { Facts, PastPrFact } from "../src/facts";
+import type { Facts, PastPrFact, RepoFact } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import { upstreamStage } from "../src/upstream/cells";
 import { classifyUpstream, type UpstreamSource } from "../src/upstream/classify";
@@ -208,35 +208,35 @@ const shortHistory = (facts: Facts) => {
   kept.push({ ...filler, number: 20_000, updatedAt: "2026-11-08T12:00:00Z" });
   list.splice(0, list.length, ...kept);
 };
-const none = () => {};
+const none = (_: ReturnType<typeof sweep1116Facts>) => {};
 
 it.each([
   [
     "search's GitHub read failed",
     github(FAILED),
     none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests"],
+    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
     ["? ", "search's pull requests"],
   ],
   [
     "it was retained",
     github(RETAINED),
     none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests"],
+    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
     ["? ", "search's pull requests"],
   ],
   [
     "it was inferred",
     github({ inferred: true }),
     none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests"],
+    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
     ["? ", "search's pull requests"],
   ],
   [
     "its record is missing",
     { ...recorded, github: recorded.github?.filter(({ object }) => object !== SEARCH) },
     none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests"],
+    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
     ["? ", "search's pull requests"],
   ],
   [
@@ -251,14 +251,14 @@ it.each([
       ],
     },
     none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests"],
+    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
     ["? ", "search's pull requests"],
   ],
   [
     "its past pull requests were cut",
     github(cut("pastPrs page limit")),
     none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests, search's sync history"],
+    [undefined, "10+ synced", "last 14d", "search's sync history"],
     ["? ", "search's sync history"],
   ],
   [
@@ -279,7 +279,7 @@ it.each([
     "its issues were not read",
     recorded,
     (facts: Facts) => Object.assign(facts.github.data?.repos[SEARCH] ?? {}, { issuesUnread: true }),
-    [undefined, "11 synced", "last 14d", "search's pull requests"],
+    [undefined, "11 synced", "last 14d", "search's issues"],
     ["1", "search's sync range"],
   ],
   [
@@ -465,14 +465,22 @@ it.each([
     ],
     ["bad", "1 stopped", "1 failing"],
     [1, 1],
-    [["cascade:file", "Cascade", "1 stopped blocked, 1 failing waiting", "gate2:file"]],
+    [
+      [
+        "cascade:file",
+        "Cascade",
+        "1 stopped blocked, 1 failing waiting",
+        "upstream:synced:file, gate2:file",
+        undefined,
+      ],
+    ],
   ],
   [
     "a merge conflict is a stopped integration and keeps Today's word",
     [line("blocked", "failed", "Upstream sync", "merge conflict", ["conflict:file", "file"])],
     ["bad", "1 stopped", "11 synced · last 14d"],
     [1, 0],
-    [["conflict:file", "merge conflict", "1 failed blocked", ""]],
+    [["conflict:file", "merge conflict", "1 failed blocked", "upstream:synced:file", undefined]],
   ],
   [
     "a PR failing on a blocked lane stays amber",
@@ -489,8 +497,8 @@ it.each([
     ["warn", "2 failing", "11 synced · last 14d"],
     [2, 0],
     [
-      ["gate2:file", "deploy lane", "1 failing blocked", ""],
-      ["gate2:unit", "deploy lane", "1 failing blocked", ""],
+      ["gate2:file", "deploy lane", "1 failing blocked", "upstream:synced:file", undefined],
+      ["gate2:unit", "deploy lane", "1 failing blocked", "upstream:synced:unit", undefined],
     ],
   ],
   [
@@ -505,10 +513,10 @@ it.each([
     ],
     ["warn", "1 stopped", "11 synced · last 14d"],
     [0, 1],
-    [["cascade-missed:file", "Cascade", "1 stopped waiting", ""]],
+    [["cascade-missed:file", "Cascade", "1 stopped waiting", "upstream:synced:file", undefined]],
   ],
   [
-    "a third member of one fork keeps its Status on a second row",
+    "a third member of one fork stays on its row, named on hover, and counts",
     [
       line("blocked", "stopped", "Cascade", undefined, [
         "cascade:file",
@@ -522,8 +530,43 @@ it.each([
     ["bad", "2 stopped", "1 to approve"],
     [2, 1],
     [
-      ["cascade:file", "Cascade", "1 stopped blocked, 1 failed blocked", "conflict:file"],
-      ["gate2:file", "Integration PR", "1 to approve waiting", ""],
+      [
+        "cascade:file",
+        "Cascade",
+        "1 stopped blocked, 1 failed blocked",
+        "upstream:synced:file, conflict:file, gate2:file",
+        "1 stopped · 1 failed · 1 to approve",
+      ],
+    ],
+  ],
+  [
+    "two pairs of each member all count, and the row draws two",
+    [
+      {
+        ...line("blocked", "stopped", "Cascade", undefined, ["cascade:file", "file"]),
+        status: [
+          { n: 1, word: "stopped" },
+          { n: 1, word: "failed" },
+        ],
+      },
+      {
+        ...line("waiting", "failing", "Integration PR", undefined, ["gate2:file", "file"]),
+        status: [
+          { n: 1, word: "failing" },
+          { n: 2, word: "to approve" },
+        ],
+      },
+    ],
+    ["bad", "2 stopped", "1 failing · 2 to approve"],
+    [2, 3],
+    [
+      [
+        "cascade:file",
+        "Integration PR",
+        "1 stopped blocked, 1 failed blocked",
+        "upstream:synced:file, gate2:file",
+        "1 stopped · 1 failed · 1 failing · 2 to approve",
+      ],
     ],
   ],
   [
@@ -537,7 +580,7 @@ it.each([
     [],
   ],
 ] as const)("%s", (_, lines, cell, [blocked, todo], rows) => {
-  const given = { ...source(sweep1116Facts()), lines };
+  const given = { ...source(sweep1116Facts()), lines: lines as unknown as TodayLine[] };
   expect(cellOf(given).slice(0, 3)).toEqual(cell);
   expect(stage(given).chips).toEqual({
     blocked: { n: blocked, atLeast: false },
@@ -555,6 +598,7 @@ it.each([
           .map(({ count, word, section }) => `${text(count)} ${word} ${section}`)
           .join(", "),
         (row.ids ?? []).join(", "),
+        row.split,
       ]),
   ).toEqual(rows);
   const acting = new Set(
@@ -567,19 +611,141 @@ it.each([
   expect(synced.filter(({ where }) => "fork" in where && acting.has(where.fork))).toEqual([]);
 });
 
-it("a count Today gives is at least when a fork's GitHub was not read", () => {
-  const lines = [
-    line("waiting", "failing", "Integration PR", "deploy lane", ["gate2:file", "file"]),
-  ];
-  const given = { ...source(sweep1116Facts(), github(FAILED)), lines };
-  expect(cellOf(given)).toEqual([
-    "warn",
-    "1+ failing",
-    "10+ synced · last 14d",
-    "search's pull requests",
-  ]);
-  expect(stage(given).chips.todo).toEqual({ n: 1, atLeast: true });
+const kept = (repo: string, list: "pullRequests" | "issues", change: Partial<ReadRecord>) => ({
+  ...recorded,
+  github: [
+    ...(recorded.github ?? []),
+    {
+      source: "github-list",
+      object: `${repo}@${list}`,
+      observedAt: "2026-11-17T01:06:12.682Z",
+      completeness: { kind: "complete" as const },
+      ...change,
+    },
+  ],
 });
+const unread = (change: Partial<RepoFact>) => (facts: Facts) =>
+  Object.assign(facts.github.data?.repos[SEARCH] ?? {}, change);
+const runsOf = (repo: string, change: Partial<ReadRecord>) =>
+  changing("runs", ({ source }) => source === repo, change);
+
+/** file's integration PR fails and unit's deploy failed, with one source of another fork not read. */
+it.each([
+  ["nothing is unread", recorded, none, "1 failing", "1 failed", "0", "2"],
+  [
+    "search's pull requests",
+    kept(SEARCH, "pullRequests", FAILED),
+    none,
+    "1+ failing",
+    "1+ failed",
+    "0+",
+    "2+",
+  ],
+  ["search's issues", kept(SEARCH, "issues", FAILED), none, "1 failing", "1 failed", "0+", "2+"],
+  [
+    "search's issues, cut",
+    kept(SEARCH, "issues", cut("issues")),
+    none,
+    "1 failing",
+    "1 failed",
+    "0+",
+    "2+",
+  ],
+  ["search's runs", runsOf(SEARCH, FAILED), none, "1 failing", "1 failed", "0", "2+"],
+  [
+    "search's deployments",
+    recorded,
+    unread({ deploymentRead: "unread" }),
+    "1 failing",
+    "1+ failed",
+    "0",
+    "2+",
+  ],
+  ["search's sync history", recorded, shortHistory, "1 failing", "1 failed", "0", "2+"],
+] as const)(
+  "raises only what the source could hold: %s",
+  (_, reads, change, value, sub, blocked, todo) => {
+    const facts = sweep1116Facts();
+    change(facts);
+    const lines = [
+      line("waiting", "failing", "Integration PR", "deploy lane", ["gate2:file", "file"]),
+      line("waiting", "failed", "Environment lane", undefined, ["lane-deploy:unit", "unit"]),
+    ];
+    const given = { ...source(facts, reads), lines };
+    expect(cellOf(given).slice(0, 3)).toEqual(["warn", value, sub]);
+    const { chips } = stage(given);
+    expect([text(chips.blocked), text(chips.todo)]).toEqual([blocked, todo]);
+  },
+);
+
+/** Search holds a member of each kind; only those whose own source was read count. */
+it.each([
+  [
+    "all are read",
+    recorded,
+    none,
+    "cascade:search",
+    "1 stopped, 1 to approve",
+    undefined,
+    "1 stopped",
+  ],
+  [
+    "its pull requests were kept",
+    kept(SEARCH, "pullRequests", RETAINED),
+    none,
+    "cascade:search",
+    "1 stopped, 1 failed",
+    "search's pull requests",
+    "1+ stopped",
+  ],
+  [
+    "its issues were kept",
+    kept(SEARCH, "issues", RETAINED),
+    none,
+    "gate2:search",
+    "1 to approve, 1 failed",
+    "search's issues",
+    "1 to approve",
+  ],
+  [
+    "its whole repository was kept",
+    github(RETAINED),
+    none,
+    "upstream:synced:search",
+    "0+ synced",
+    "search's pull requests, search's issues",
+    "10+ synced",
+  ],
+] as const)(
+  "a kept Today member is in no count and keeps its id: %s",
+  (_, reads, change, id, status, gaps, value) => {
+    const facts = sweep1116Facts();
+    change(facts);
+    const lines = [
+      line("blocked", "stopped", "Cascade", undefined, [
+        "cascade:search",
+        "search",
+        "integration",
+        "issue",
+      ]),
+      line("waiting", "to approve", "Integration PR", undefined, ["gate2:search", "search"]),
+      line("waiting", "failed", "Environment lane", undefined, ["lane-deploy:search", "search"]),
+    ];
+    const given = { ...source(facts, reads), lines };
+    const row = section(given)
+      .fork.sections.flatMap(({ rows }) => rows)
+      .find(({ where }) => "fork" in where && where.fork === "search");
+    expect([
+      row?.id,
+      row?.status.map(({ count, word }) => `${text(count)} ${word}`).join(", "),
+      row?.gaps?.map((gap) => gap.text).join(", "),
+    ]).toEqual([id, status, gaps]);
+    expect(cellOf(given)[1]).toBe(value);
+    expect([row?.id, ...(row?.ids ?? [])]).toEqual(
+      expect.arrayContaining(["cascade:search", "gate2:search", "lane-deploy:search"]),
+    );
+  },
+);
 
 it.each([
   ["search's sync waits", recorded, [], ["Waiting for cascade on search."]],

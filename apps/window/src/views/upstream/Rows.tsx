@@ -9,15 +9,16 @@ import type {
   UpstreamRow,
   ViewSnapshot,
 } from "@spi-code/contracts";
-import { useId, useState } from "react";
-import { treeServices } from "../../../app/queue.js";
-import { Icon } from "../../../components/icons/Icon.js";
-import { LinkPill, linkPillText } from "../../../components/kit/LinkPill.js";
-import { clockTime } from "../../../time.js";
-import { CALM, CALM_PARTIAL, Calm } from "../../today/calm.js";
-import { Ago, Due, ForkName, Names, Relative, Row, Section, Status } from "../../today/parts.js";
-import { isNew } from "../../today/Table.js";
-import { figureText, gapText, itemLinkText, opens, shown } from "./words.js";
+import { useEffect, useId, useRef } from "react";
+import type { OpenSelection } from "../../app/navigation.js";
+import { treeServices } from "../../app/queue.js";
+import { Icon } from "../../components/icons/Icon.js";
+import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
+import { clockTime } from "../../time.js";
+import { CALM, CALM_PARTIAL, Calm } from "../today/calm.js";
+import { Ago, Due, ForkName, Names, Relative, Row, Section, Status } from "../today/parts.js";
+import { isNew } from "../today/Table.js";
+import { figureText, gapSelection, gapText, itemLinkText, opens, shown } from "./words.js";
 
 type TodayHistory = NonNullable<ViewSnapshot["briefing"]["today"]>["history"] | undefined;
 
@@ -179,6 +180,7 @@ function StageRow({
             title,
           }))}
           gap={gaps?.length ? gapText(gaps) : undefined}
+          selection={gapSelection(gaps)}
         />
       }
       open={link && <LinkPill link={link} title={`${linkPillText(link)}\n${link.url}`} />}
@@ -201,19 +203,36 @@ export function Lens({
   notes,
   snapshot,
   reading,
+  open,
+  onToggle,
 }: {
   lens: UpstreamLens;
   notes?: readonly string[] | undefined;
   snapshot: ViewSnapshot;
   reading: boolean;
+  /** The open row's id. */
+  open: string | undefined;
+  /** `member` is the Today member the row is, for Evidence. */
+  onToggle(selection: OpenSelection | null, member?: string): void;
 }) {
-  const [open, setOpen] = useState<string>();
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    table.current?.querySelector("[data-open]")?.scrollIntoView?.({ block: "nearest" });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
+      event.preventDefault();
+      onToggle(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onToggle]);
   const services = new Set(treeServices(snapshot.tree));
   const members = new Map(
     snapshot.briefing.lines?.flatMap((line) => line.members.map((member) => [member.id, member])),
   );
   return (
-    <div className="today-table">
+    <div className="today-table" ref={table}>
       {lens.calm === "partial" && (
         <Calm line={{ text: CALM_PARTIAL, aside: "partial read", mark: "alert" }} />
       )}
@@ -248,7 +267,12 @@ export function Lens({
               services={services}
               history={snapshot.briefing.today?.history}
               expanded={row.id === open}
-              onToggle={() => setOpen(row.id === open ? undefined : row.id)}
+              onToggle={() =>
+                onToggle(
+                  row.id === open ? null : { kind: "item", id: row.id },
+                  members.has(row.id) ? row.id : undefined,
+                )
+              }
             />
           ))}
         </Section>

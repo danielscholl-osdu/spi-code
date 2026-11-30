@@ -31,12 +31,16 @@ export * from "./navigation.js";
 
 /**
  * Watch pages wait behind the Watch gate, which names the place while it holds them; a place
- * other than Today opens one line until the first snapshot.
+ * other than Today and Upstream opens one line until the first snapshot.
  */
 function gated(route: Exclude<Route, EvidenceRoute | ThreadRoute>, page: ReactNode) {
   return (
     <WatchGate label={routeLabel(route)}>
-      {route.kind === "today" ? page : <BeforeFirstSweep route={route}>{page}</BeforeFirstSweep>}
+      {route.kind === "today" || route.kind === "upstream" ? (
+        page
+      ) : (
+        <BeforeFirstSweep route={route}>{page}</BeforeFirstSweep>
+      )}
     </WatchGate>
   );
 }
@@ -59,7 +63,7 @@ function Evidence({ route }: { route: EvidenceRoute }) {
 export const DEFAULT_REGISTRY: Registry = {
   views: {
     today: (route) => gated(route, <Today tab={route.tab} station={route.station} />),
-    upstream: (route) => gated(route, <Upstream />),
+    upstream: (route) => gated(route, <Upstream stage={route.stage} />),
     environment: (route) => gated(route, <Environment range={route.range} />),
     "engineering-system": (route) => gated(route, <Template />),
     releases: (route) => gated(route, <Releases section={route.section} />),

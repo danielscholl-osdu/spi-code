@@ -800,6 +800,10 @@ const PINNED: Required = {
     { selector: "sidebar-mark[data-tone=warning]", text: "13" },
   ],
 };
+const UPSTREAM_STAGES = [
+  ["synced", "upstream-synced"],
+  ["queued", "upstream-queued"],
+] as const;
 const FIND_UNPINNED = "partition";
 const SHORTCUT = process.platform === "darwin" ? "⌘⇧P" : "Ctrl+Shift+P";
 /** The pin control, measured as a graphic by its name. */
@@ -1171,24 +1175,27 @@ export async function assertRenderedContrast(
     await everyShade("security-partial", securityPage);
     fixture(window, "view.snapshot", { ...nov6, cursor: cursor++ });
     await js('location.hash = "#upstream"');
-    await rendered(window, 'document.querySelector(".upstream .place-reading")');
-    await everyShade("upstream", ".upstream", { rest: [TOP_PINNED], hover: [TOP_PINNED] });
+    await rendered(window, 'document.querySelector(".upstream-pane .fleet")');
+    await everyShade("upstream", ".upstream-pane", { rest: [TOP_PINNED], hover: [TOP_PINNED] });
+    await js('document.querySelector(".upstream-pane .yours-head-button").click()');
+    await rendered(window, 'document.querySelector(".upstream-pane .upstream-opened")');
+    await everyShade("upstream-row", ".upstream-opened");
+    for (const [stage, name] of UPSTREAM_STAGES) {
+      await js(`document.querySelector('[data-station="${stage}"] .fleet-hit').click()`);
+      await rendered(
+        window,
+        `document.querySelector('[data-station="${stage}"] .fleet-hit[aria-pressed=true]')`,
+      );
+      await everyShade(name, ".upstream-pane");
+    }
     await js(
-      "document.querySelector(\".place-item-content[data-selection-id='campaign:toolchain:os-core-common%208.5.0']\").click()",
+      "document.querySelector('.upstream-pane [role=tab][aria-selected=\"false\"]').click()",
     );
     await rendered(
       window,
-      "document.querySelector(\".popover[data-selection^='item~campaign:'] .popover-fields\")",
+      'document.querySelector(".upstream-pane [role=tab][aria-selected=true]")?.textContent === "By change"',
     );
-    await everyShade("upstream-item", ".popover");
-    await js('document.querySelector(".upstream-theme-head").click()');
-    await rendered(
-      window,
-      "document.querySelector(\".popover[data-selection^='theme~'] .popover-fields\")",
-    );
-    await everyShade("upstream-reading", ".popover");
-    await js('document.querySelector(".popover .popover-close").click()');
-    await rendered(window, '!document.querySelector(".popover")');
+    await everyShade("upstream-change", ".upstream-pane");
     await js(
       `location.hash = "#service/${PINNED_STOPPED}/overview/${encodeURIComponent(BLOCKED_ROW)}"`,
     );
@@ -1220,7 +1227,7 @@ export async function assertRenderedContrast(
     await js(`location.hash = "#service/${FIND_UNPINNED}"`);
     await rendered(
       window,
-      `document.querySelector(".service-page[aria-label=${FIND_UNPINNED}] .flow") && document.querySelector(".centre-end > .pin-control")`,
+      `document.querySelector(".service-page[aria-label=${FIND_UNPINNED}] .flow") && document.querySelector(".centre-end .pin-control")`,
     );
     await everyShade("service", ".service-page", {
       rest: [TOP_UNPINNED, ...SERVICE_WAITING],
@@ -1230,12 +1237,9 @@ export async function assertRenderedContrast(
       { selector: "pin-notice-text", text: `Unpinned ${FIND_UNPINNED}` },
       { selector: "pin-notice-undo", text: "Undo" },
     ];
-    await js('document.querySelector(".centre-end > .pin-control").click()');
-    await rendered(
-      window,
-      'document.querySelector(".centre-end > .pin-control[data-pinned=true]")',
-    );
-    await js('document.querySelector(".centre-end > .pin-control").click()');
+    await js('document.querySelector(".centre-end .pin-control").click()');
+    await rendered(window, 'document.querySelector(".centre-end .pin-control[data-pinned=true]")');
+    await js('document.querySelector(".centre-end .pin-control").click()');
     await rendered(window, 'document.querySelector(".pin-notice[data-placement=sidebar] button")');
     // Hold the notice through the four shades without changing its focus appearance.
     await js(
@@ -1248,7 +1252,7 @@ export async function assertRenderedContrast(
     await js('document.querySelector(".pin-notice-undo").click()');
     await js('document.querySelector("[data-sidebar=trigger]").click()');
     await rendered(window, 'document.querySelector("#app-sidebar[data-state=collapsed]")');
-    await js('document.querySelector(".centre-end > .pin-control").click()');
+    await js('document.querySelector(".centre-end .pin-control").click()');
     await rendered(window, 'document.querySelector(".pin-notice[data-placement=window] button")');
     await js(
       'document.querySelector(".pin-notice[data-placement=window]").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))',
