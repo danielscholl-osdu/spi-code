@@ -426,13 +426,6 @@ export class ScopeWorkspaces {
     return { worktree: "kept", reason };
   }
 
-  restoreWorktree(db: DatabaseSync, threadId: string): void {
-    this.storage(db);
-    db.prepare(
-      "UPDATE thread_workspaces SET deleted_at = NULL, reason = NULL WHERE thread_id = ?",
-    ).run(threadId);
-  }
-
   async rollbackLanding(
     db: DatabaseSync,
     threadId: string,

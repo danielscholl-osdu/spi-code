@@ -36,6 +36,10 @@ let db: DatabaseSync;
 let cleanups: ReturnType<typeof startThreadCleanup>[];
 
 beforeEach(async () => {
+  vi.clearAllMocks();
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(fs.lstat).mockImplementation(actual.lstat);
+  vi.mocked(fs.rm).mockImplementation(actual.rm);
   root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "spi-thread-cleanup-")));
   db = new DatabaseSync(join(root, "runs.sqlite"));
   db.exec(`
@@ -53,7 +57,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  for (const cleanup of cleanups) cleanup.stop();
+  for (const cleanup of cleanups) void cleanup.stop();
   await Promise.all(cleanups.map(({ done }) => done));
   db.close();
   await fs.rm(root, { recursive: true, force: true });
@@ -123,6 +127,7 @@ it.each([
 ])("completes an invalid %s id without building its path", async (_kind, threadId, sessionId) => {
   const invalidTarget = _kind === "thread" ? tempPath(threadId) : sessionPath(sessionId);
   await fs.mkdir(invalidTarget, { recursive: true });
+  if (_kind === "session") await fs.mkdir(sessionPath(), { recursive: true });
   queue(threadId, sessionId);
 
   await start();
@@ -168,12 +173,13 @@ it.each(["link", "file"] as const)(
 it("completes a shared session when another live thread links it without regard to case", async () => {
   await fs.mkdir(sessionPath(), { recursive: true });
   db.prepare("INSERT INTO thread_session_ids VALUES (?, ?)").run(threadB, sessionA.toUpperCase());
+  queue(threadB, null);
   queue(threadA, sessionA);
 
   await start();
 
   expect(existsSync(sessionPath())).toBe(true);
-  expect(records()).toEqual([]);
+  expect(records()).toEqual([{ thread_id: threadB }]);
 });
 
 it("keeps an unlisted null-session state with an existing link", async () => {
@@ -186,18 +192,59 @@ it("keeps an unlisted null-session state with an existing link", async () => {
   expect(records()).toEqual([{ thread_id: threadA }]);
 });
 
-it("continues the other target when lstat fails and tries the next record", async () => {
+it("continues the other target when lstat fails on the target and tries the next record", async () => {
+  await fs.mkdir(sessionPath(), { recursive: true });
   await fs.mkdir(tempPath(), { recursive: true });
   queue(threadA, sessionA);
   queue(threadB, sessionB);
-  vi.mocked(fs.lstat).mockRejectedValueOnce(
-    Object.assign(new Error("synthetic EACCES"), { code: "EACCES" }),
-  );
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(fs.lstat).mockImplementation(async (path) => {
+    if (String(path) === sessionPath())
+      throw Object.assign(new Error("synthetic EACCES"), { code: "EACCES" });
+    return actual.lstat(path);
+  });
+
+  await start();
+
+  expect(existsSync(sessionPath())).toBe(true);
+  expect(existsSync(tempPath())).toBe(false);
+  expect(records()).toEqual([{ thread_id: threadA }]);
+});
+
+it("keeps the session target pending after its link read fails and still removes temp", async () => {
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, null);
+  const prepare = db.prepare.bind(db);
+  vi.spyOn(db, "prepare").mockImplementation((sql) => {
+    const statement = prepare(sql);
+    if (sql.includes("SELECT 1 FROM thread_session_ids")) {
+      vi.spyOn(statement, "get").mockImplementationOnce(() => {
+        throw new Error("synthetic link read failure");
+      });
+    }
+    return statement;
+  });
 
   await start();
 
   expect(existsSync(tempPath())).toBe(false);
   expect(records()).toEqual([{ thread_id: threadA }]);
+});
+
+it("drops NUL-damaged pending rows without touching prefix targets", async () => {
+  await fs.mkdir(sessionPath(), { recursive: true });
+  await fs.mkdir(tempPath(), { recursive: true });
+  db.prepare("INSERT INTO thread_pending_cleanup VALUES (?, ?)").run(
+    `${threadA}\0suffix`,
+    `${sessionA}\0suffix`,
+  );
+
+  await start();
+
+  expect(existsSync(sessionPath())).toBe(true);
+  expect(existsSync(tempPath())).toBe(true);
+  expect(vi.mocked(fs.rm).mock.calls).toEqual([]);
+  expect(records()).toEqual([]);
 });
 
 it("keeps a target after a removal failure while completing the other target", async () => {
@@ -206,9 +253,15 @@ it("keeps a target after a removal failure while completing the other target", a
   await fs.mkdir(session, { recursive: true });
   await fs.mkdir(temp, { recursive: true });
   queue(threadA, sessionA);
-  vi.mocked(fs.rm).mockRejectedValueOnce(
-    Object.assign(new Error("synthetic EIO"), { code: "EIO" }),
-  );
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let failed = false;
+  vi.mocked(fs.rm).mockImplementation(async (...args) => {
+    if (!failed) {
+      failed = true;
+      throw Object.assign(new Error("synthetic EIO"), { code: "EIO" });
+    }
+    return actual.rm(...args);
+  });
 
   await start();
 
@@ -227,7 +280,7 @@ it("retries a record left after the session target completed before a crash", as
   expect(records()).toEqual([]);
 });
 
-it("does not start another target or write the record after stop begins", async () => {
+it("starts no removal after an immediate stop or drops the record", async () => {
   const session = sessionPath();
   const temp = tempPath();
   await fs.mkdir(session, { recursive: true });
@@ -239,8 +292,66 @@ it("does not start another target or write the record after stop begins", async 
   cleanup.stop();
   await cleanup.done;
 
-  expect(existsSync(session)).toBe(false);
+  expect(existsSync(session)).toBe(true);
   expect(existsSync(temp)).toBe(true);
+  expect(vi.mocked(fs.rm).mock.calls).toEqual([]);
+  expect(records()).toEqual([{ thread_id: threadA }]);
+});
+
+it("does not remove a target whose ancestor check was in flight when stop began", async () => {
+  await fs.mkdir(sessionPath(), { recursive: true });
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, sessionA);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(fs.lstat).mockImplementationOnce(async (path) => {
+    await gate;
+    return actual.lstat(path);
+  });
+  const cleanup = startThreadCleanup(db, root);
+  cleanups.push(cleanup);
+  await vi.waitFor(() => expect(vi.mocked(fs.lstat).mock.calls.length).toBeGreaterThan(0));
+  try {
+    cleanup.stop();
+    release();
+    await cleanup.done;
+  } finally {
+    release();
+  }
+
+  expect(existsSync(sessionPath())).toBe(true);
+  expect(existsSync(tempPath())).toBe(true);
+  expect(vi.mocked(fs.rm).mock.calls).toEqual([]);
+  expect(records()).toEqual([{ thread_id: threadA }]);
+});
+
+it("keeps a record when stop begins during its last removal", async () => {
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, null);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(fs.rm).mockImplementationOnce(async (...args) => {
+    await gate;
+    return actual.rm(...args);
+  });
+  const cleanup = startThreadCleanup(db, root);
+  cleanups.push(cleanup);
+  await vi.waitFor(() => expect(vi.mocked(fs.rm).mock.calls.length).toBeGreaterThan(0));
+  try {
+    cleanup.stop();
+    release();
+    await cleanup.done;
+  } finally {
+    release();
+  }
+
+  expect(existsSync(tempPath())).toBe(false);
   expect(records()).toEqual([{ thread_id: threadA }]);
 });
 

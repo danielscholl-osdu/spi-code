@@ -402,6 +402,27 @@ it("rolls back a failed delete without changing state or emitting an event", asy
   database.close();
 });
 
+it("returns the original reason when SQLite already rolled back the delete", () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(`
+    CREATE TABLE host_delete (thread_id TEXT PRIMARY KEY);
+    CREATE TRIGGER refuse_delete BEFORE INSERT ON host_delete
+    BEGIN SELECT RAISE(ROLLBACK, 'synthetic automatic rollback'); END;
+  `);
+  const { engine } = harness(database);
+  const id = engine.create({ scope: "partition" });
+
+  expect(() =>
+    engine.delete(id, () => {
+      database.prepare("INSERT INTO host_delete VALUES (?)").run(id);
+    }),
+  ).toThrow("synthetic automatic rollback");
+
+  expect(database.isTransaction).toBe(false);
+  expect(engine.list()).toContainEqual(expect.objectContaining({ id }));
+  database.close();
+});
+
 it("recovers a strict final tombstone behind damaged rows in one transaction", async () => {
   const database = new DatabaseSync(":memory:");
   const first = harness(database);
@@ -427,6 +448,67 @@ it("recovers a strict final tombstone behind damaged rows in one transaction", a
       .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
       .get(deleted),
   ).toEqual({ count: 0 });
+  database.close();
+});
+
+it("does not treat a tombstone followed by another row as deleted", () => {
+  const database = new DatabaseSync(":memory:");
+  const id = harness(database).engine.create({ scope: "partition" });
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 1, ?)")
+    .run(id, JSON.stringify({ type: "thread.deleted" }));
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 3, 2, ?)")
+    .run(id, JSON.stringify({ type: "thread.seen", seenSequence: 1 }));
+
+  const reopened = harness(database).engine;
+
+  expect(reopened.list()).toContainEqual(expect.objectContaining({ id, sequence: 3 }));
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(id),
+  ).toEqual({ count: 3 });
+  database.close();
+});
+
+it("does not let a NUL-suffixed thread id alias a live thread", () => {
+  const database = new DatabaseSync(":memory:");
+  const id = harness(database).engine.create({ scope: "partition" });
+  const recovered: string[] = [];
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 1, 1, ?)")
+    .run(`${id}\0suffix`, JSON.stringify({ type: "thread.deleted" }));
+
+  const reopened = harness(database, undefined, (threadId) => recovered.push(threadId)).engine;
+
+  expect(reopened.list()).toContainEqual(expect.objectContaining({ id }));
+  expect(recovered).toEqual([]);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(id),
+  ).toEqual({ count: 1 });
+  database.close();
+});
+
+it("sets aside a NUL-damaged tombstone payload instead of deleting the thread", () => {
+  const database = new DatabaseSync(":memory:");
+  const id = harness(database).engine.create({ scope: "partition" });
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 1, ?)")
+    .run(id, `${JSON.stringify({ type: "thread.deleted" })}\0garbage`);
+
+  const reopened = harness(database).engine;
+
+  expect(reopened.list()).toContainEqual(
+    expect.objectContaining({ id, status: "Can't be read", sequence: 2 }),
+  );
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(id),
+  ).toEqual({ count: 2 });
   database.close();
 });
 
