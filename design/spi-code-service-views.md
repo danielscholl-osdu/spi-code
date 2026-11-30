@@ -45,7 +45,7 @@ Today's flow for one fork: the same nine cells in the same places. A value is th
 | Release, Dependabot, Other PRs | As Forks: “1 · 43d”, “2”, “1” | None |
 
 - A cell takes its Today member's first Status word and its tone, red for Blocked and amber for To do. The one exception is “Didn’t start”. A member kept from an older read gives its word and no colour.
-- Otherwise the first that applies decides the cell: not read, red, its value, running, clear. No cell is green on a partial read, and no unread cell reads 0.
+- Otherwise the first that applies decides the cell: not read, red, its value, running, clear. A cell whose own sources were not all read is never green, and no unread cell reads 0.
 - “13 behind” is amber only when a Today member sits on Upstream, and never for one that is in flight or held.
 - Running is blue. “Waiting” is grey. An Integration that is Failing is amber, as on Today.
 - Main has no Waiting. The workflows that decide main are core's. When none ran for a newer merge, Main keeps its last decisive result and the pull request that result covers. The pull request is the one the run's title names, when the merged pull requests read hold it; otherwise the line is the age alone. The line drops the age, then cuts the name, when it is too long, and hover gives the rest.
