@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ViewSnapshot } from "@spi-code/contracts";
-import { drawnRequests } from "./drawn-requests.js";
+import { drawnRequests, finishedRequests } from "./drawn-requests.js";
 import type { ThreadSummary } from "./store.js";
 
 const PULL = /^\/(.+?)\/pull\/(\d+)$/u;
@@ -25,15 +25,15 @@ export function requestKey(url: string): string {
   return `${host}${path}`;
 }
 
-const drawn = new WeakMap<ViewSnapshot, Set<string>>();
+const swept = new WeakMap<ViewSnapshot, Set<string>>();
 
-/** Whether a row of this sweep holds the request, on any tab or on Today. */
+/** Whether a row of this sweep holds the request, on any tab or on Today, or its record says it finished. */
 export function requestInSweep(snapshot: ViewSnapshot | null | undefined, url: string): boolean {
   if (!snapshot) return false;
-  let keys = drawn.get(snapshot);
+  let keys = swept.get(snapshot);
   if (!keys) {
-    keys = new Set(drawnRequests(snapshot).map(requestKey));
-    drawn.set(snapshot, keys);
+    keys = new Set([...drawnRequests(snapshot), ...finishedRequests(snapshot)].map(requestKey));
+    swept.set(snapshot, keys);
   }
   return keys.has(requestKey(url));
 }
@@ -66,7 +66,7 @@ export type PendingRequest = {
   scopes: string[];
 };
 
-/** Each request threads opened that no row of this sweep holds, once; none until the threads are listed. */
+/** Each request threads opened not in this sweep, once; none until the threads are listed. */
 export function pendingRequests(
   threads: readonly ThreadSummary[] | null | undefined,
   sweep: ViewSnapshot | null | undefined,

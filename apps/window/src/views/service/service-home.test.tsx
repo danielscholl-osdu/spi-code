@@ -490,6 +490,23 @@ it.each(["overview", "pulls"])(
   },
 );
 
+it.each(["overview", "pulls"])(
+  "draws no dashed row and no marker on %s for a finished record no row draws",
+  async (tab) => {
+    const body = current();
+    const work = body.services?.find(({ service }) => service === "search")?.work;
+    const url = `${REPO}/pull/901`;
+    work?.pulls.rows.push({
+      ...{ number: 901, url, title: "It", head: "a", base: "main" },
+      ...{ state: "merged", finishedAt: "2026-01-02T00:00:00Z" },
+    });
+    threadStore.setState({ threads: [requestThread(url, "github", 901)] });
+    await mount(body, `#service/search/${tab}`);
+    expect(pendingOn()).toEqual([]);
+    expect(container.querySelector('[data-state="owned"]')).toBeNull();
+  },
+);
+
 it("marks the row inside a fold that holds a thread's request", async () => {
   threadStore.setState({ threads: [requestThread(`${REPO}/pull/72`, "github", 72)] });
   await mount(current(), "#service/search/pulls/72");

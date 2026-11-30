@@ -32,7 +32,7 @@ export function useForkPending(
 
 /**
  * Requests threads opened that this sweep has not read: dashed, from the thread store, until a
- * sweep's PR or MR row holds it and its RequestOwner draws it solid instead.
+ * sweep's PR or MR row holds it and its RequestOwner draws it solid, or its record says it finished.
  */
 export function PendingList({ shown }: { shown: readonly PendingRequest[] }) {
   if (!shown.length) return null;

@@ -60,3 +60,10 @@ export function drawnRequests(snapshot: ViewSnapshot): string[] {
       ]),
   ];
 }
+
+/** The URL of every PR this sweep's records say merged or closed, drawn or not. */
+export function finishedRequests({ services = [] }: ViewSnapshot): string[] {
+  return services.flatMap(({ work }) =>
+    (work?.pulls.rows ?? []).filter(({ state }) => state !== "open").map(({ url }) => url),
+  );
+}

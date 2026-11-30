@@ -46,7 +46,11 @@ const upstream = (more: object) => ({
   },
 });
 const pulls = (rows: object[]) => ({ work: { pulls: { rows }, issues: { rows: [] } } });
-const listed = { number: 77, title: "It", url: PR, state: "merged", head: "a", base: "main" };
+const listed = { number: 77, title: "It", url: PR, state: "open", head: "a", base: "main" };
+const LONG_AGO = "2026-01-02T00:00:00Z";
+const finished = (state: "merged" | "closed", more: object = {}) => ({
+  service: pulls([{ ...listed, state, finishedAt: LONG_AGO, ...more }]),
+});
 
 type Drawn = {
   lines?: object[];
@@ -120,14 +124,31 @@ it.each<[string, string, Drawn]>([
     MR,
     { service: upstream({ open: { read: true }, toPort: { read: true, mrs: [{ url: MR }] } }) },
   ],
+  ["a record of it merged long ago that no row draws", PR, finished("merged")],
+  ["a record of it closed that no row draws", PR, finished("closed")],
+  [
+    "a record of it merged under another spelling",
+    PR,
+    finished("merged", { url: "https://GitHub.com/azure/OSDU-SPI-search/pull/77/?w=1#top" }),
+  ],
+  [
+    "a finished record on a fork whose page was not read",
+    PR,
+    { service: { home: undefined, view: undefined, ...finished("merged").service } },
+  ],
 ])("is cleared by %s", (_, url, drawn) => {
+  expect(requestInSweep(sweep(drawn), url)).toBe(true);
   expect(pendingRequests([thread("t", url)], sweep(drawn))).toEqual([]);
 });
 
 it.each<[string, string, Drawn]>([
   ["no row", PR, {}],
-  ["an older work record Activity leaves out", PR, { service: pulls([listed]) }],
-  ["an open PR only that record lists", PR, { service: pulls([{ ...listed, state: "open" }]) }],
+  [
+    "an older open record no row draws",
+    PR,
+    { service: pulls([{ ...listed, createdAt: LONG_AGO }]) },
+  ],
+  ["a finished record of another PR", PR, finished("merged", { number: 78, url: `${PR}8` })],
   [
     "Open upstream counting it as a draft or an idle one",
     MR,
