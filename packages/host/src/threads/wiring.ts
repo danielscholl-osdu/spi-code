@@ -25,7 +25,6 @@ import {
   type ThreadChanges,
 } from "./changes.js";
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
-import { startThreadCleanup } from "./cleanup.js";
 import { chipFromSweep } from "./context/draft.js";
 import { FINDING_PREFIX, packFinding } from "./context/finding.js";
 import { threadContext } from "./context/provider.js";
@@ -66,7 +65,6 @@ export function openThreadHost(options: ThreadHostOptions) {
   };
   const forgeCwd = options.forgeCwd ?? join(dirname(storePath), "forge");
   const lock = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
-  let cleanup: ReturnType<typeof startThreadCleanup> | undefined;
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
     lock.exec("BEGIN EXCLUSIVE");
@@ -229,8 +227,6 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
-    const activeCleanup = startThreadCleanup(db, realpathSync(dirname(storePath)));
-    cleanup = activeCleanup;
     const settlement = setInterval(
       () => {
         try {
@@ -429,7 +425,6 @@ export function openThreadHost(options: ThreadHostOptions) {
         return workspaces.keptWorktrees(db);
       },
       stop: () => {
-        const removalsDone = activeCleanup.stop();
         stopping ??= Promise.resolve()
           .then(() => {
             clearInterval(settlement);
@@ -449,18 +444,14 @@ export function openThreadHost(options: ThreadHostOptions) {
                 }
               }
             } finally {
-              if (!removalsDone) lock.close();
+              lock.close();
             }
           });
-        if (removalsDone)
-          void Promise.allSettled([stopping, removalsDone]).then(() => lock.close());
         return stopping;
       },
     };
   } catch (error) {
-    const removalsDone = cleanup?.stop();
-    if (removalsDone) void removalsDone.finally(() => lock.close());
-    else lock.close();
+    lock.close();
     throw error;
   }
 }
