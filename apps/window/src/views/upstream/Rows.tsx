@@ -14,10 +14,13 @@ import type { OpenSelection } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
+import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
+import { type AskTarget, threadStore } from "../../threads/store.js";
 import { clockTime } from "../../time.js";
 import { CALM, CALM_PARTIAL, Calm } from "../today/calm.js";
 import { Ago, Due, ForkName, Names, Relative, Row, Section, Status } from "../today/parts.js";
 import { isNew } from "../today/Table.js";
+import { upstreamAskTarget } from "./ask.js";
 import { figureText, gapSelection, gapText, itemLinkText, opens, shown } from "./words.js";
 
 type TodayHistory = NonNullable<ViewSnapshot["briefing"]["today"]>["history"] | undefined;
@@ -97,7 +100,28 @@ export function Group({ group, what }: { group: UpstreamGroup; what: string }) {
   );
 }
 
-function Opened({ id, row, what }: { id: string; row: UpstreamRow; what: string }) {
+function Opened({
+  id,
+  row,
+  what,
+  snapshot,
+}: {
+  id: string;
+  row: UpstreamRow;
+  what: string;
+  snapshot: ViewSnapshot;
+}) {
+  const ask = useAskAbout(upstreamAskTarget(snapshot, row.id));
+  const targetKey = ask && JSON.stringify(ask.target);
+  useEffect(() => {
+    if (!targetKey) return;
+    const registered: AskTarget = JSON.parse(targetKey);
+    threadStore.getState().setTarget(registered);
+    return () => {
+      const { target, setTarget } = threadStore.getState();
+      if (target === registered) setTarget(null);
+    };
+  }, [targetKey]);
   return (
     <div className="upstream-opened" id={id}>
       {row.groups?.map((group) => (
@@ -109,11 +133,12 @@ function Opened({ id, row, what }: { id: string; row: UpstreamRow; what: string 
           <span>{row.rest}</span>
         </div>
       )}
-      {row.also && row.also.length > 0 && (
+      {(!!row.also?.length || ask) && (
         <div className="upstream-also">
-          {row.also.map((link) => (
+          {row.also?.map((link) => (
             <LinkPill key={link.url} link={link} />
           ))}
+          {ask && <AskAboutThis ask={ask} />}
         </div>
       )}
     </div>
@@ -122,6 +147,7 @@ function Opened({ id, row, what }: { id: string; row: UpstreamRow; what: string 
 
 function StageRow({
   row,
+  snapshot,
   members,
   services,
   history,
@@ -129,6 +155,7 @@ function StageRow({
   onToggle,
 }: {
   row: UpstreamRow;
+  snapshot: ViewSnapshot;
   members: ReadonlyMap<string, TodayMember>;
   services: ReadonlySet<string>;
   history: TodayHistory;
@@ -191,7 +218,7 @@ function StageRow({
   return expanded && opens(row) ? (
     <>
       {line}
-      <Opened id={opened} row={row} what={what} />
+      <Opened id={opened} row={row} what={what} snapshot={snapshot} />
     </>
   ) : (
     line
@@ -264,6 +291,7 @@ export function Lens({
             <StageRow
               key={row.id}
               row={row}
+              snapshot={snapshot}
               members={members}
               services={services}
               history={snapshot.briefing.today?.history}

@@ -26,14 +26,15 @@ import {
   readState,
   readStateAt,
 } from "./sweep.js";
-import { upstreamReading } from "./upstream.js";
+import { upstreamReading, upstreamRowReading } from "./upstream.js";
 
 type Content = NonNullable<Reading["content"]>;
+export type ReadingList = string | readonly [group: string, index: number, list: string];
 
 /** A chip held under its own budget: whole items leave these lists of its reading, last first. */
 export interface PlaceFit {
   readonly budget: number;
-  readonly lists: readonly string[];
+  readonly lists: readonly ReadingList[];
   readonly tool: string;
 }
 
@@ -177,7 +178,7 @@ export function readPlace(view: ViewSnapshot, id: string): PlaceRead | undefined
     };
   }
   const place = Object.hasOwn(PLACES, id) ? PLACES[id] : undefined;
-  if (!place) return undefined;
+  if (!place) return upstreamRowReading(view, id);
   const own = place.own?.(view);
   const state = own?.state ?? place.state(view);
   const at = id === "place:security" ? securityAt(view) : place.at;

@@ -3,7 +3,7 @@
 
 import type { ReadRecord } from "@spi-code/contracts";
 import type { JsonValue } from "@spi-code/threads";
-import { type PlaceFit, type PlaceRead, SERVICE_PLACE } from "./places.js";
+import { type PlaceFit, type PlaceRead, type ReadingList, SERVICE_PLACE } from "./places.js";
 import { redactSpiValue, type SpiRedactor } from "./redaction.js";
 import {
   type CollectorReads,
@@ -12,7 +12,7 @@ import {
   readState,
   withRecords,
 } from "./sweep.js";
-import { flattenUpstreamWords, RADAR_TOOL } from "./upstream.js";
+import { flattenUpstreamWords, isUpstreamFit, RADAR_TOOL } from "./upstream.js";
 export const CHIP_BYTE_BUDGET = 6000;
 
 /** PS-14: an over-budget chip keeps only these, in this order, and says so. */
@@ -86,8 +86,9 @@ function full({ kind, result }: InspectAnswer, { sweptAt, reads }: ChipSweep) {
 
 /** A place's chip carries its reading; its evidence is the pointer spi_evidence answers. */
 function placeFull(id: string, found: PlaceRead, { sweptAt, reads }: ChipSweep) {
-  const notRead =
-    found.fit?.tool === RADAR_TOOL ? (found.notRead ?? []) : gapsOf(found.state, found.notRead);
+  const notRead = isUpstreamFit(found.fit?.tool)
+    ? (found.notRead ?? [])
+    : gapsOf(found.state, found.notRead);
   return {
     id,
     kind: found.kind ?? "place",
@@ -177,19 +178,40 @@ export function packPlace(
 }
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+type ReadingFields = { [key: string]: JsonValue };
+
+function listIn(fields: ReadingFields, path: ReadingList) {
+  if (typeof path === "string") return { name: path, parent: fields, key: path };
+  const [group, index, key] = path;
+  const groups = fields[group];
+  if (!Array.isArray(groups)) return undefined;
+  const entry = groups[index];
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined;
+  const parent = { ...entry } as ReadingFields;
+  const copy = [...groups];
+  copy[index] = parent;
+  fields[group] = copy;
+  return { name: path.join("."), parent, key };
+}
 
 /** Drops whole items from the end of the fit's lists, the last list first. */
 export function cutReading<T>(
   reading: JsonValue | undefined,
   budget: number,
-  lists: readonly string[],
+  lists: readonly ReadingList[],
   build: (reading: JsonValue, named: readonly string[]) => T,
 ): T | undefined {
   if (reading === null || typeof reading !== "object" || Array.isArray(reading)) return undefined;
-  const fields = reading as { readonly [key: string]: JsonValue };
-  const kept = lists.flatMap((name) => {
-    const items = fields[name];
-    return Array.isArray(items) ? [{ name, items: [...items], total: items.length }] : [];
+  const fields = { ...reading } as ReadingFields;
+  const kept = lists.flatMap((path) => {
+    const slot = listIn(fields, path);
+    if (!slot) return [];
+    const { name, parent, key } = slot;
+    const items = parent[key];
+    if (!Array.isArray(items)) return [];
+    const copy = [...items];
+    parent[key] = copy;
+    return [{ name, items: copy, total: items.length }];
   });
   const shortened = () => {
     const short = kept.filter(({ items, total }) => items.length < total);
@@ -203,14 +225,7 @@ export function cutReading<T>(
     const named = short.map(
       ({ name, items, total }) => `${total - items.length} of ${total} ${name}`,
     );
-    return build(
-      {
-        ...fields,
-        ...Object.fromEntries(kept.map(({ name, items }) => [name, items])),
-        leftOut,
-      },
-      named,
-    );
+    return build({ ...fields, leftOut }, named);
   };
   for (const list of [...kept].reverse()) {
     while (list.items.length > 0) {
@@ -239,7 +254,7 @@ function cut(whole: Draft, { budget, lists, tool }: PlaceFit) {
 function pack(draft: Record<string, unknown>, redactor: SpiRedactor, fit?: PlaceFit): ChipOutcome {
   try {
     const safe = redactSpiValue(draft, redactor);
-    const whole = (fit?.tool === RADAR_TOOL ? flattenUpstreamWords(safe, redactor) : safe) as Draft;
+    const whole = (isUpstreamFit(fit?.tool) ? flattenUpstreamWords(safe, redactor) : safe) as Draft;
     const { id, sweptAt } = whole;
     if (typeof id !== "string" || typeof sweptAt !== "string" || !Array.isArray(whole.evidence)) {
       return { ok: false, reason: "Context chip withheld." };

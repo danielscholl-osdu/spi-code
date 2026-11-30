@@ -151,7 +151,7 @@ export const VIEW_SURFACES = [
     name: "Upstream / An open row",
     route: "upstream",
     place: "Upstream",
-    selector: ".upstream-pane [data-open] + .upstream-opened",
+    selector: ".upstream-pane [data-open] + .upstream-opened .ask-about",
     designSection: "Upstream / Open upstream",
     qualified: true,
   },

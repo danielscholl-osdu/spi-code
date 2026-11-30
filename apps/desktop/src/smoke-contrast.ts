@@ -1186,7 +1186,24 @@ export async function assertRenderedContrast(
     await everyShade("upstream", ".upstream-pane", { rest: [TOP_PINNED], hover: [TOP_PINNED] });
     await js('document.querySelector(".upstream-pane .yours-head-button").click()');
     await rendered(window, 'document.querySelector(".upstream-pane .upstream-opened")');
-    await everyShade("upstream-row", ".upstream-opened");
+    const upstreamAsk = [{ selector: ".ask-about", text: "Ask about this" }];
+    await everyShade("upstream-row", ".upstream-opened", {
+      rest: upstreamAsk,
+      hover: upstreamAsk,
+    });
+    await js('document.querySelector(".upstream-pane [role=tab]:last-child").click()');
+    await rendered(
+      window,
+      'document.querySelector(".upstream-pane [role=tab]:last-child[aria-selected=true]")',
+    );
+    await js(
+      "document.querySelector('.upstream-pane [data-upstream-row^=\"mr:\"] .yours-head-button').click()",
+    );
+    await rendered(window, 'document.querySelector(".upstream-pane .upstream-opened .ask-about")');
+    await everyShade("upstream-mr", ".upstream-opened", {
+      rest: upstreamAsk,
+      hover: upstreamAsk,
+    });
     for (const [stage, name] of UPSTREAM_STAGES) {
       await js(`document.querySelector('[data-station="${stage}"] .fleet-hit').click()`);
       await rendered(

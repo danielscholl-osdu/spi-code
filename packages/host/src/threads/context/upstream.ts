@@ -1,22 +1,28 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type {
-  UpstreamCount,
-  UpstreamFigure,
-  UpstreamGap,
-  UpstreamRow,
-  UpstreamStage,
-  UpstreamStageId,
-  ViewSnapshot,
+import {
+  type Link,
+  type UpstreamCount,
+  type UpstreamFigure,
+  type UpstreamGap,
+  type UpstreamRow,
+  type UpstreamStage,
+  type UpstreamStageId,
+  upstreamRowSubject,
+  type ViewSnapshot,
 } from "@spi-code/contracts";
 import type { JsonValue } from "@spi-code/threads";
+import type { PlaceRead, ReadingList } from "./places.js";
 import type { SpiRedactor } from "./redaction.js";
 import { isShortTitle } from "./security.js";
 import { NOT_READ, readState, readStateAt } from "./sweep.js";
 
 const AT = "/upstreamPlace";
 export const RADAR_TOOL = "spi_radar";
+export const UPSTREAM_ROW_TOOL = "spi_inspect";
+export const isUpstreamFit = (tool: string | undefined) =>
+  tool === RADAR_TOOL || tool === UPSTREAM_ROW_TOOL;
 /** Highest priority first. Each list gives up its last row before the next list is touched. */
 const LISTS = [
   "blocked",
@@ -35,7 +41,8 @@ const WORD_LIMIT = 500;
 const title = (text: string, fallback?: string) =>
   text === "" || isShortTitle(text) ? text : fallback;
 const words = (text: string) => ([...text].length <= WORD_LIMIT ? text : "too long");
-const WORD_FIELDS = /^(age|detail|gaps|label|name|notRead|notes|reason|split|text|what|word)$/u;
+const WORD_FIELDS =
+  /^(age|detail|gaps|label|lead|name|notRead|notes|place|reason|rest|split|text|title|what|word)$/u;
 
 export function flattenUpstreamWords(payload: JsonValue, journal: SpiRedactor): JsonValue {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
@@ -52,7 +59,8 @@ export function flattenUpstreamWords(payload: JsonValue, journal: SpiRedactor): 
     const lines = value.map(flatten);
     return key === "gaps" ? [...new Set(lines)] : lines;
   };
-  const text = JSON.stringify({ reading: fields.reading, notRead: fields.notRead }, format);
+  const { reading, notRead, title, place } = fields;
+  const text = JSON.stringify({ reading, notRead, title, place }, format);
   return { ...fields, ...JSON.parse(text) };
 }
 
@@ -112,6 +120,11 @@ const isLinkUrl = (url: string) =>
   url === url.replace(OFF_LINE, " ") &&
   URL.canParse(url);
 
+const safeLink = (link: Link | undefined) =>
+  link && isLinkUrl(link.url)
+    ? { kind: link.kind, label: words(link.label), url: link.url }
+    : undefined;
+
 function forkRow(row: UpstreamRow, today: ReadonlySet<string>, forks: ReadonlySet<string>) {
   const {
     id,
@@ -144,7 +157,7 @@ function forkRow(row: UpstreamRow, today: ReadonlySet<string>, forks: ReadonlySe
     gaps: gaps?.length
       ? [...new Set(gaps.map((gap) => forkSource(gap, forks) ?? words(gap.text)))]
       : undefined,
-    link: link && isLinkUrl(link.url) ? { kind: link.kind, label, url: link.url } : undefined,
+    link: safeLink(link),
     age: age === undefined ? undefined : words(age),
     deadline: deadline && { at: deadline.at, reason: words(deadline.reason) },
     at,
@@ -158,6 +171,59 @@ function stageGaps({ cell, fork, change }: UpstreamStage) {
       rows.flatMap(({ gaps }) => gaps ?? []),
     ),
   ];
+}
+
+/** The pane's own reading provenance and gaps, shared by the place and its rows. */
+function paneState(view: ViewSnapshot, forks: ReadonlySet<string>, gaps: readonly UpstreamGap[]) {
+  const notRead = groupedGaps(gaps, forks);
+  return {
+    at: AT,
+    nextSync: view.briefing.nextSyncAt,
+    state: {
+      ...(readStateAt(view, AT) ?? readState([])),
+      read: notRead.length ? ("partly read" as const) : ("read" as const),
+    },
+    notRead,
+  };
+}
+
+export function upstreamRowReading(view: ViewSnapshot, id: string): PlaceRead | undefined {
+  const pane = view.upstreamPlace;
+  const subject = upstreamRowSubject(pane, view.briefing.lines, id);
+  if (!pane || !subject || subject.kind === "today") return undefined;
+  const { row, stage, fork } = subject;
+  const forks = new Set(view.stations.map(({ service }) => service));
+  const gaps = [...pane.gaps, ...Object.values(pane.stages).flatMap(stageGaps)];
+  const reading = forkRow(row, new Set([id]), forks);
+  const lists: ReadingList[] = [];
+  const groups = row.groups?.map(({ label, count, items }, index) => {
+    if (items.length) lists.push(["groups", index, "items"]);
+    return {
+      label: label === undefined ? undefined : words(label),
+      count: count && counted(count),
+      items: items.length
+        ? items.map(({ title: name, lead, detail, link, at }) => ({
+            lead: lead === undefined ? undefined : words(lead),
+            title: link ? title(name, words(link.label)) : words(name),
+            detail: detail === undefined ? undefined : words(detail),
+            link: safeLink(link),
+            at,
+          }))
+        : undefined,
+    };
+  });
+  return {
+    ...paneState(view, forks, gaps),
+    place: typeof reading.what === "string" ? reading.what : `${fork} · ${stage.label}`,
+    kind: "upstream row",
+    reading: {
+      stage: stage.id,
+      ...reading,
+      rest: row.rest === undefined ? undefined : words(row.rest),
+      groups,
+    },
+    fit: { budget: 6_000, lists, tool: UPSTREAM_ROW_TOOL },
+  };
 }
 
 function stageReading(
@@ -208,7 +274,6 @@ export function upstreamReading(view: ViewSnapshot) {
   const today = new Set(view.briefing.lines?.flatMap(({ members }) => members.map(({ id }) => id)));
   const forks = new Set(view.stations.map(({ service }) => service));
   const groups = stages.map(stageGaps);
-  const notRead = groupedGaps([...view.upstreamPlace.gaps, ...groups.flat()], forks);
   const rows = new Map<string, unknown[]>(LISTS.map((list) => [list, []]));
   const leftOut: Record<string, number> = {};
   const omit = (list: string, n: number) => {
@@ -238,13 +303,7 @@ export function upstreamReading(view: ViewSnapshot) {
     ),
   );
   return {
-    at: AT,
-    nextSync: view.briefing.nextSyncAt,
-    state: {
-      ...(readStateAt(view, AT) ?? readState([])),
-      read: notRead.length ? ("partly read" as const) : ("read" as const),
-    },
-    notRead,
+    ...paneState(view, forks, [...view.upstreamPlace.gaps, ...groups.flat()]),
     reading: {
       stages: stages.map((stage, index) => stageReading(stage, !!groups[index]?.length)),
       counts: "+ means at least. Ages and at are as of sweptAt.",

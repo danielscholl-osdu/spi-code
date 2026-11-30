@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
-import { LinkSchema, TodayDeadlineSchema } from "./briefing.js";
+import { LinkSchema, TodayDeadlineSchema, type TodayLine } from "./briefing.js";
 import { IdentifierSchema, ObservedAtSchema } from "./evidence.js";
 
 export const UpstreamStageIdSchema = z.enum(["open", "queued", "synced"]);
@@ -142,3 +142,28 @@ export type UpstreamLens = z.infer<typeof UpstreamLensSchema>;
 export type UpstreamCell = z.infer<typeof UpstreamCellSchema>;
 export type UpstreamStage = z.infer<typeof UpstreamStageSchema>;
 export type UpstreamPlace = z.infer<typeof UpstreamPlaceSchema>;
+
+/** The one-fork subject of an exact pane row. Aliases and nested items do not claim subjects. */
+export function upstreamRowSubject(
+  place: UpstreamPlace | undefined,
+  lines: readonly TodayLine[] | undefined,
+  id: string,
+) {
+  if (!place) return undefined;
+  for (const stage of Object.values(place.stages)) {
+    for (const lens of [stage.fork, stage.change]) {
+      const row = lens.sections.flatMap(({ rows }) => rows).find((row) => row.id === id);
+      if (!row || !("fork" in row.where)) continue;
+      const fork = row.where.fork;
+      const line = lines?.find(({ members }) => members.some((member) => member.id === id));
+      if (line) {
+        const member = line.members.find((member) => member.id === id && member.fork === fork);
+        return member ? { kind: "today" as const, line, member } : undefined;
+      }
+      if (id === `upstream:${stage.id}:${fork}`) return { kind: "fork" as const, row, stage, fork };
+      const iid = /^mr:[^!\s]+!([1-9][0-9]*)$/u.exec(id)?.[1];
+      if (iid) return { kind: "mr" as const, row, stage, fork, iid };
+    }
+  }
+  return undefined;
+}

@@ -6,7 +6,7 @@ import type { JsonValue } from "@spi-code/threads";
 import { z } from "zod";
 import { cutReading } from "../threads/context/chip.js";
 import { SPI_GUIDE } from "../threads/context/knowledge.js";
-import { readPlace } from "../threads/context/places.js";
+import { type PlaceRead, type ReadingList, readPlace } from "../threads/context/places.js";
 import { redactSpiText, redactSpiValue, type SpiRedactor } from "../threads/context/redaction.js";
 import {
   paneReading,
@@ -27,7 +27,12 @@ import {
   sourcesAt,
   withRecords,
 } from "../threads/context/sweep.js";
-import { flattenUpstreamWords, RADAR_TOOL } from "../threads/context/upstream.js";
+import {
+  flattenUpstreamWords,
+  isUpstreamFit,
+  RADAR_TOOL,
+  UPSTREAM_ROW_TOOL,
+} from "../threads/context/upstream.js";
 import {
   buildGatedTool,
   checkStubTier,
@@ -56,7 +61,7 @@ type Answer =
       readonly always?: boolean;
       /** Refused rather than sent when its lists are cut and it is still over budget. */
       readonly bounded?: boolean;
-      readonly readingLists?: readonly string[];
+      readonly readingLists?: readonly ReadingList[];
     };
 
 interface SpiRead<A> {
@@ -73,15 +78,18 @@ const metadata = (name: string): ToolMetadata =>
 const reading = (view: ViewSnapshot, match: (anchor: Fields) => boolean) =>
   view.readings.find(({ anchor }) => match(anchor))?.content ?? NOT_READ;
 
+function placeAnswer({ reading, fit, kind, ...rest }: PlaceRead): Answer {
+  const value = { ...(kind === undefined ? {} : { kind }), reading };
+  return fit && isUpstreamFit(fit.tool)
+    ? { ...rest, value, bounded: true, readingLists: fit.lists }
+    : { ...rest, value };
+}
+
 const place = (id: string) => ({
   read: ({ view }: SavedSweep): Answer => {
     const found = readPlace(view, id);
     if (!found) return { found: false, reason: `The saved sweep has no place ${id}.` };
-    const { reading: content, fit, ...rest } = found;
-    const value = { reading: content };
-    return fit?.tool === RADAR_TOOL
-      ? { ...rest, value, bounded: true, readingLists: fit.lists }
-      : { ...rest, value };
+    return placeAnswer(found);
   },
 });
 
@@ -242,6 +250,8 @@ const READS: readonly SpiRead<Fields>[] = [
       "One item by id (a Today member, station:, upstream:, release:, run:, hold:, theme:, pr:, issue: and the like): cause, effect, next step, evidence and what was not read.",
     args: z.strictObject({ id: z.string().min(1) }),
     read: async (sweep, { id }) => {
+      const row = readPlace(sweep.view, id);
+      if (row?.fit?.tool === UPSTREAM_ROW_TOOL) return placeAnswer(row);
       const answer = await sweep.inspect(id);
       if (!answer) return { found: false, reason: `Nothing in the saved sweep has the id ${id}.` };
       return {
@@ -344,7 +354,7 @@ function resultJson(
   lists: readonly string[],
   journal: SpiRedactor,
   bounded = false,
-  readingLists?: readonly string[],
+  readingLists?: readonly ReadingList[],
 ): string {
   let text: string;
   try {
@@ -408,7 +418,7 @@ async function answerFor(
     ...(state.failed.length ? { failed: state.failed } : {}),
   };
   return state.read === NOT_READ && !always
-    ? render(head)
+    ? resultJson(head, [], journal, bounded, readingLists)
     : resultJson({ ...head, ...value }, lists ?? [], journal, bounded, readingLists);
 }
 

@@ -11,16 +11,17 @@ import {
 } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
-import { goBack, routeHash } from "../app/navigation.js";
+import { goBack, openEvidence, routeHash, setOpenSelection } from "../app/navigation.js";
 import { Shell } from "../app/Shell.js";
 import { todayContent } from "../components/opened-body/content.js";
-import { OpenedBody } from "../components/opened-body/OpenedBody.js";
+import { askTarget, OpenedBody } from "../components/opened-body/OpenedBody.js";
 import recorded from "../components/opened-body/sweep-1116.json?raw";
 import { pin, readPins, unpin } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
+import { upstreamSession } from "../views/upstream/session.js";
 import { scopePickerStore } from "./picker.js";
 import { CHIP_ONLY_PROMPT, type ChipResult, type ThreadSummary, threadStore } from "./store.js";
 
@@ -1361,3 +1362,283 @@ it("counts a service's Waiting threads on its Threads tab, else its Working ones
   ).toEqual(["A", "B", "C"]);
   expect(container.querySelector(".scope-threads-settled summary")?.textContent).toBe("Settled 1");
 });
+
+const openFork = "upstream:open:storage";
+const openMr = "mr:osdu/platform/system/storage!1227";
+const memberId = "sync-run:indexer";
+const queueFork = "upstream:queued:search";
+
+async function upstreamRow(id: string, lens: "fork" | "change" = "fork") {
+  await act(async () => upstreamSession.setState({ stage: "open", lens }));
+  await go("#upstream");
+  await act(async () => setOpenSelection(null));
+  await click(all(`[data-upstream-row="${id}"] .yours-head-button`)[0] as HTMLElement);
+}
+
+it("starts from an exact opened Upstream row and carries it from Find in Program", async () => {
+  await upstreamRow(openFork);
+  const target = {
+    subject: openFork,
+    scope: "storage",
+    label: "storage · Open upstream",
+    origin: "Started from Upstream",
+  };
+  expect(threadStore.getState().target).toEqual(target);
+  await click(askAbout() as HTMLElement);
+  expect(threadStore.getState().draft).toMatchObject({
+    scope: "storage",
+    subject: { id: openFork, label: "storage · Open upstream" },
+    origin: "Started from Upstream",
+    from: { label: "Upstream", route: { kind: "upstream" } },
+  });
+  await act(async () => {
+    goBack();
+    await vi.waitFor(() => expect(window.location.hash).toBe("#upstream"));
+  });
+  expect(threadStore.getState().target).toEqual(target);
+  await askFind("What is open upstream for storage?");
+  expect(heading()).toBe("Ask in Program▾");
+  expect(threadStore.getState().draft).toMatchObject({
+    scope: "program",
+    subject: { id: openFork },
+    text: "What is open upstream for storage?",
+  });
+  expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([
+    { id: openFork },
+    { id: openFork },
+  ]);
+  expect([...host.sent("thread.start"), ...host.sent("thread.send")]).toEqual([]);
+});
+
+it("matches only the MR row's own request and each Upstream row's own subject", async () => {
+  host.addThread(
+    "mr-thread",
+    { scope: "storage", title: "Read the request", subject: openMr },
+    "Open",
+  );
+  host.addThread(
+    "fork-thread",
+    { scope: "storage", title: "Read the fork", subject: openFork },
+    "Settled",
+  );
+  await act(async () => host.relist());
+  await upstreamRow(openFork);
+  expect(askAbout()?.textContent).toContain("Read the fork · Settled");
+  await act(async () => setOpenSelection(null));
+  await upstreamRow(openMr, "change");
+  expect(askAbout()?.textContent).toContain("Read the request · Open");
+
+  const url = threadStore.getState().target?.urls?.[0];
+  if (!url) throw new Error("The opened MR has no own request link");
+  await act(async () => {
+    const threads = threadStore.getState().threads?.filter(({ id }) => id !== "mr-thread") ?? [];
+    threadStore.setState({
+      threads: [
+        ...threads,
+        {
+          ...summary("url-thread"),
+          thread: {
+            scope: "storage",
+            title: "Owns the request URL",
+            request: {
+              forge: "gitlab",
+              repository: "osdu/platform/system/storage",
+              requestNumber: 1227,
+              url: url.replace("/-/merge_requests/", "/merge_requests/"),
+            },
+          },
+        },
+      ],
+    });
+  });
+  expect(askAbout()?.textContent).toContain("Owns the request URL · Open");
+  const owners = threadStore.getState().threads;
+  await act(async () =>
+    threadStore.setState({ threads: owners?.filter(({ id }) => id !== "fork-thread") ?? [] }),
+  );
+  await act(async () => setOpenSelection(null));
+  await upstreamRow(openFork);
+  expect(askAbout()?.classList.contains("ask-about--owned")).toBe(false);
+  await act(async () => threadStore.setState({ threads: owners }));
+  expect(askAbout()?.textContent).toContain("Read the fork · Settled");
+
+  const snapshot = watchStore.getState().snapshot;
+  if (!snapshot) throw new Error("No sweep");
+  const body = {
+    ...snapshot.body,
+    tree: snapshot.body.tree.filter(({ id }) => id !== "service:storage"),
+  };
+  await act(async () => watchStore.setState({ snapshot: { ...snapshot, body } }));
+  expect(askAbout()?.textContent).toContain("Read the fork · Settled");
+  await act(async () => threadStore.setState({ threads: [] }));
+  expect(askAbout()).toBeNull();
+  expect(threadStore.getState().target).toBeNull();
+});
+
+it("does not attach an unproved Today alias or its PR pill, and Find on a shared row has no target", async () => {
+  const body = loadFixture("snapshot-1106.json");
+  const stage = body.upstreamPlace?.stages.queued;
+  if (!stage) throw new Error("Fixture has no queue");
+  const requestUrl = "https://github.com/Azure/osdu-spi-search/pull/77";
+  stage.fork.sections = [
+    {
+      id: "moving",
+      label: "Automation",
+      rows: [
+        {
+          id: queueFork,
+          ids: ["gate1:search"],
+          groups: [{ id: "changes", items: [{ id: "commit:search:1", title: "A queued commit" }] }],
+          icon: "upstream",
+          where: { fork: "search" },
+          what: "Changes coming in",
+          status: [],
+          also: [{ kind: "pr", label: "PR #77", url: requestUrl }],
+        },
+        {
+          id: "upstream:queued:current",
+          icon: "upstream",
+          where: { fork: "search" },
+          what: "Upstream sync",
+          status: [],
+          rest: "2 waiting",
+        },
+      ],
+    },
+  ];
+  await act(async () => {
+    watchStore.setState({ snapshot: { body, cursor: body.cursor } });
+    upstreamSession.setState({ stage: "queued", lens: "fork" });
+  });
+  host.addThread(
+    "member-owner",
+    { scope: "search", title: "Owns Today", subject: "gate1:search" },
+    "Open",
+  );
+  host.addThread(
+    "pr-owner",
+    {
+      scope: "search",
+      title: "Owns PR #77",
+      request: {
+        forge: "github",
+        repository: "Azure/osdu-spi-search",
+        requestNumber: 77,
+        url: requestUrl,
+      },
+    },
+    "Open",
+  );
+  await act(async () => host.relist());
+  await go("#upstream");
+  await act(async () => setOpenSelection({ kind: "item", id: "commit:search:1" }));
+  expect(threadStore.getState().target).toEqual({
+    subject: queueFork,
+    label: "search · Queued",
+    scope: "search",
+    origin: "Started from Upstream",
+  });
+  expect(askAbout()?.classList.contains("ask-about--owned")).toBe(false);
+  await click(
+    all('[data-upstream-row="upstream:queued:current"] .yours-head-button')[0] as HTMLElement,
+  );
+  expect(threadStore.getState().target).toBeNull();
+  await askFind("Is the queue clear across the fleet?");
+  expect(threadStore.getState().draft).toMatchObject({ scope: "program" });
+  expect(threadStore.getState().draft?.subject).toBeUndefined();
+  expect(host.sent("thread.chip")).toEqual([]);
+});
+
+it.each([
+  [memberId, "queued", "indexer", "indexer · sync failed"],
+  [openFork, "open", "storage", "storage · Open upstream"],
+] as const)(
+  "keeps Evidence, Back and Escape on the opened row %s",
+  async (id, stage, scope, label) => {
+    const body = loadFixture("snapshot-1106.json");
+    if (id === memberId) {
+      const queued = body.upstreamPlace?.stages.queued;
+      const specimen = queued && body.upstreamPlace?.stages.open.fork.sections[0]?.rows[0];
+      if (!queued || !specimen) throw new Error("Fixture has no Upstream row");
+      body.briefing.lines = lines;
+      body.briefing.focus = items.map((item) => ({
+        ...item,
+        attention: "interrupt",
+        owned: false,
+      }));
+      body.briefing.rest = [];
+      queued.fork.sections = [
+        {
+          id: "blocked",
+          label: "Blocked",
+          rows: [{ ...specimen, id, where: { fork: scope } }],
+        },
+      ];
+    }
+    await act(async () => {
+      watchStore.setState({ snapshot: { body, cursor: body.cursor } });
+      upstreamSession.setState({ stage, lens: "fork" });
+    });
+    await go("#upstream");
+    const opener = all(`[data-upstream-row="${id}"] .yours-head-button`)[0];
+    if (!opener) throw new Error("Fixture has no opener");
+    await click(opener);
+    const target = threadStore.getState().target;
+    expect(target).toMatchObject({ subject: id, label, scope, origin: "Started from Upstream" });
+    if (id === memberId) {
+      expect(target).toEqual({ ...askTarget(halted), origin: "Started from Upstream" });
+    }
+    await act(async () => openEvidence());
+    expect(new URLSearchParams(window.location.hash.split("?")[1]).get("sel")).toBe(
+      id === memberId ? "item~sync-run:indexer" : null,
+    );
+    await click(all("[data-evidence-back]")[0] as HTMLElement);
+    expect(threadStore.getState().target).toEqual(target);
+    all(`[data-upstream-row="${id}"] .yours-head-button`)[0]?.focus();
+    await act(async () =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
+    );
+    expect(all("[data-upstream-row][data-open]")).toHaveLength(0);
+    expect(threadStore.getState().target).toBeNull();
+    expect(document.activeElement).toBe(all(`[data-upstream-row="${id}"] .yours-head-button`)[0]);
+  },
+);
+
+it.each(["theme:port", "mr:osdu/platform/system/storage!1248"])(
+  "opens an existing thread on %s with the saved chip after the row is gone",
+  async (subject) => {
+    const body = loadFixture("snapshot-1106.json");
+    delete body.upstreamPlace;
+    body.briefing.themes = [];
+    await act(async () => watchStore.setState({ snapshot: { body, cursor: body.cursor } }));
+    host.addThread(
+      "saved",
+      { scope: "storage", title: "Saved Upstream thread", subject },
+      "Settled",
+    );
+    await act(async () => host.relist());
+    await go("#thread/saved");
+    const savedChip = { id: subject, sweptAt: "2026-11-05T14:02:00.133Z" };
+    const message = {
+      prompt: "What was open?",
+      attachments: [{ name: `context:${subject}`, content: JSON.stringify(savedChip) }],
+    };
+    await act(async () =>
+      host.events("saved", [
+        {
+          threadId: "saved",
+          at: 1,
+          sequence: 1,
+          type: "thread.created",
+          thread: { scope: "storage", subject },
+        },
+        { threadId: "saved", at: 2, sequence: 2, type: "message.sent", messageId: "m1", message },
+      ]),
+    );
+    expect(container.textContent).toContain("What was open?");
+    expect(threadStore.getState().events.saved).toContainEqual(
+      expect.objectContaining({ message }),
+    );
+    expect(host.sent("thread.chip")).toEqual([]);
+  },
+);
