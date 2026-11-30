@@ -81,8 +81,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       lockClose = Promise.resolve();
     }
   };
-  const closeLockAfter = (...settled: Promise<unknown>[]) => {
-    if (!lockClose) void Promise.allSettled(settled).then(closeLock);
+  const closeLockAfter = (settled: Promise<unknown>) => {
+    if (!lockClose) void Promise.allSettled([settled]).then(closeLock);
   };
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
