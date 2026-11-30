@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { RunFact } from "../../facts.js";
+import { failedJobs } from "../../model/rerun-rule.js";
 import { workflowRunFailed } from "../../model/workflow-failure.js";
 import {
   attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, readRunHistory, RECENT_LIMIT, type ServiceRun,
@@ -55,6 +56,10 @@ const incomplete = (read: ServiceRunsFact["read"] | undefined) => !read || !!rea
 const attemptUrl = (url: string, attempt: number) => `${url.replace(/\/attempts\/\d+$/, "")}/attempts/${attempt}`;
 const startOf = (run: ServiceRun) => run.startedAt ?? (run.attempt === 1 ? run.createdAt : undefined);
 const stateOf = ({ status }: ServiceRun) => (status === "in_progress" ? "running" : status);
+const endedAs = ({ conclusion, status }: ServiceRun) => (conclusion || status).replaceAll("_", " ");
+const lastOf = (times: readonly string[]) => [...times].sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+const whole = (state: WorkflowHistory | undefined, observedAt: string) =>
+  !!state?.wholeSince && Date.parse(state.wholeSince) <= Date.parse(observedAt) - WINDOW_MS;
 const unplaced = ({ event, branch }: ServiceRun) => !event || (!event.startsWith("pull_request") && !branch);
 const newestAttempt = (run: ServiceRun, runs: readonly ServiceRun[]) =>
   !runs.some((other) => other.id === run.id && other.attempt > run.attempt);
@@ -89,6 +94,19 @@ function workflowsOf(fact: ServiceRunsFact, stale: boolean, listRead: boolean): 
   return [...found.values()].map((workflow) => ({ ...workflow, runs: attemptsInOrder(workflow.runs) }));
 }
 
+/** The recent page itself shows the attempt as its run's newest and its branch's latest result. */
+function onPageNow(run: ServiceRun, { runs }: Workflow, onPage: ReadonlySet<number>): boolean {
+  const latest = latestResult(runs.filter((other) =>
+    onPage.has(other.id) && branchRun(other) && other.branch === run.branch));
+  return !!latest && attemptKey(latest) === attemptKey(run) && newestAttempt(run, runs);
+}
+
+/** The newest run that decides the workflow has an attempt GitHub no longer gives. */
+function newestLost({ runs, state }: Workflow): boolean {
+  const newest = runs.filter(state?.scope === "off-main" ? branchRun : mainRun).at(-1);
+  return !!newest && !!state?.missingAttempts?.some((key) => key.startsWith(`${newest.id}#`));
+}
+
 /** The run attempt a current Blocked row of a failed sync stands on. */
 function blockedRun({ queue, runs }: ViewInput, row: ServiceRow): Pick<RunFact, "id" | "attempt"> | undefined {
   const item = queue.find(({ id }) => id === row.id);
@@ -98,12 +116,14 @@ function blockedRun({ queue, runs }: ViewInput, row: ServiceRow): Pick<RunFact, 
 
 function failedRuns(
   input: ViewInput, fact: ServiceRunsFact | undefined, workflows: readonly Workflow[], sections: readonly ServiceSection[],
+  onPage: ReadonlySet<number>,
 ): Failed[] {
   const { line, fork, evidence } = input;
   const entries = new Map<string, Failed>();
   for (const { run, job, step } of readRunHistory(fact)?.failures ?? []) {
     const workflow = workflows.find(({ id }) => id === run.workflowId);
-    entries.set(attemptKey(run), { run, workflow, job, step, kept: workflow?.kept, at: workflow?.state?.lastReadAt });
+    const kept = workflow?.state?.unread && onPageNow(run, workflow, onPage) ? undefined : workflow?.kept;
+    entries.set(attemptKey(run), { run, workflow, job, step, kept, at: workflow?.state?.lastReadAt });
   }
   const main = sections.flatMap(({ id, rows }) => (id === "moving" ? [] : rows)).find(({ id }) => id === `main:${fork}`);
   const red = line.mainRed;
@@ -112,13 +132,17 @@ function failedRuns(
     const key = `${run.id}#${run.attempt}`;
     const path = workflowPath(run.path);
     const known = entries.get(key);
-    // A kept re-run's record carries the later attempt's times.
+    // A kept re-run's record carries the later attempt's times; the failed attempt's jobs carry its own.
     const retried = !red.later && input.runs?.main.some(({ id, attempt }) => id === run.id && attempt > run.attempt);
     entries.set(key, {
       workflow: workflows.find((entry) => entry.runs.some(({ id }) => id === run.id)) ??
         workflows.find((entry) => path && workflowPath(entry.path) === path),
       ...known,
-      run: { ...known?.run, ...run, branch: "main", updatedAt: (retried ? undefined : red.failedAt) ?? known?.run.updatedAt },
+      run: {
+        ...known?.run, ...run, branch: "main",
+        updatedAt: (retried ? lastOf(failedJobs(red.jobs).flatMap(({ completedAt }) => completedAt ?? [])) : red.failedAt) ??
+          known?.run.updatedAt,
+      },
       job: red.job?.name ?? known?.job, step: red.job?.failedStep ?? known?.step,
       kept: main.held ? known ? known.kept : "held" : undefined,
       at: known?.kept ? known.at : evidence.held.runs.at,
@@ -130,14 +154,18 @@ function failedRuns(
     const entry = run && entries.get(`${run.id}#${run.attempt}`);
     if (entry && !entry.kept) entry.row = row;
   }
-  return [...entries.values()];
+  return [...entries.values()].map((entry) => {
+    const own = entry.workflow?.runs.find((run) =>
+      run.id === entry.run.id && run.attempt === entry.run.attempt && decisiveRun(run));
+    return { ...entry, run: { ...entry.run, updatedAt: entry.run.updatedAt ?? own?.updatedAt } };
+  });
 }
 
 function failedRow(input: ViewInput, entry: Failed, red: boolean): ServiceRow {
   const { run, workflow, job, step, row, main, kept } = entry;
   const name = workflow?.name ?? run.name;
   const newest = workflow && !workflow.kept ? workflow.runs.filter(({ id }) => id === run.id).at(-1) : undefined;
-  const later = newest && newest.attempt > run.attempt
+  const later = kept ? undefined : newest && newest.attempt > run.attempt
     ? unfinishedRun(newest) ? newest.attempt : undefined
     : main && row && !row.held ? input.line.mainRed?.later : undefined;
   const bare = (text: string) => text.replace(`${name} › `, "").replace(`${name} · `, "");
@@ -185,7 +213,6 @@ function workflowRow(
   const running = runs.filter((run) => live(run) && mainRun(run)).at(-1);
   const own = state?.result;
   const overview = failing && (!failing.kept || kept || !own) ? failing : undefined;
-  const several = new Set(runs.filter(({ attempt }) => attempt > 1).map((run) => run.id));
   const bars = runs.filter((run) => mainRun(run) || elsewhere.includes(run)).map((run) => {
     const moving = live(run);
     const at = moving ? startOf(run) : unfinishedRun(run) ? undefined : run.updatedAt;
@@ -194,9 +221,9 @@ function workflowRow(
       state: moving ? "running" as const : workflowRunFailed(run) ? "failed" as const
         : decisiveRun(run) ? "passed" as const : "other" as const,
       result: moving ? stateOf(run)
-        : unfinishedRun(run) ? "result not read" : (run.conclusion || run.status).replaceAll("_", " "),
+        : unfinishedRun(run) ? "result not read" : endedAs(run),
       ...(at ? { at } : {}), attempt: run.attempt, on: whereOf(run) ?? "main",
-      url: several.has(run.id) ? attemptUrl(run.url, run.attempt) : run.url,
+      url: attemptUrl(run.url, run.attempt),
     };
   });
   const notes = [
@@ -214,21 +241,26 @@ function workflowRow(
     status: [],
     ...(word ? { result: word } : {}),
     ...(running ? { running: { text: stateOf(running), ...(since ? { at: since, as: "age" as const } : {}) } } : {}),
-    ...(!word || overview?.kept || kept || state?.unread ? { gaps: [{ id: `${id}`, text: name }] } : {}),
+    ...(!word || overview?.kept || kept || state?.unread || newestLost(workflow) ? { gaps: [{ id: `${id}`, text: name }] } : {}),
     ...(word && at ? { at } : {}),
     ...(kept === "held" ? { held: true as const } : {}),
   };
 }
 
-function foldedRow(folded: readonly Workflow[], held: boolean): ServiceRow {
-  const items = folded.map(({ id, name, runs, state }) => {
-    const result = state?.result ?? latestResult(runs.filter(branchRun));
+function foldedRow(folded: readonly Workflow[], held: boolean, recentGap: boolean): ServiceRow {
+  const items = folded.map(({ id, name, runs, state, kept }) => {
+    const own = runs.filter(branchRun);
+    const result = state?.result ?? latestResult(own);
+    const unread = state ? kept || state.unread : recentGap;
+    const other = result || unread ? undefined : own.filter((run) => !unfinishedRun(run)).at(-1) ?? own.at(-1);
+    const ended = result ?? (other && !unfinishedRun(other) ? other : undefined);
     return {
-      id: `${id}`, lead: name, title: result ? wordOf(result) : "Result not read",
-      ...(result?.updatedAt ? { at: result.updatedAt } : {}),
+      id: `${id}`, lead: name,
+      title: result ? wordOf(result) : unread ? "Result not read" : ended ? endedAs(ended) : other ? stateOf(other) : "No result",
+      ...(ended?.updatedAt ? { at: ended.updatedAt } : {}),
     };
   });
-  const newest = items.flatMap(({ at }) => at ?? []).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+  const newest = lastOf(items.flatMap(({ at }) => at ?? []));
   return {
     id: "workflows:folded", icon: "refresh", part: plural(folded.length, "more workflow"),
     what: folded.map(({ name }) => name).join(", "), status: [], groups: [{ id: "folded", items }],
@@ -248,9 +280,7 @@ function heldGroups(rows: readonly HeldRow[]): Pick<Page["sections"][number], "r
 }
 
 function windowOf(shown: readonly Workflow[], observedAt: string, now: Date): string | undefined {
-  const whole = Date.parse(observedAt) - WINDOW_MS;
-  if (shown.length && shown.every(({ kept, state }) => !kept && state?.wholeSince && Date.parse(state.wholeSince) <= whole))
-    return "14d";
+  if (shown.length && shown.every(({ kept, state }) => !kept && whole(state, observedAt))) return "14d";
   const oldest = Math.min(...shown.flatMap(({ runs }) => runs.filter(mainRun).map(({ createdAt }) => Date.parse(createdAt))));
   if (!Number.isFinite(oldest)) return undefined;
   const hours = Math.max(1, Math.floor((now.getTime() - oldest) / HOUR));
@@ -266,7 +296,9 @@ export function runsPage(
   const listGap = incomplete(list);
   const recentGap = stale || incomplete(fact?.read);
   const workflows = fact ? workflowsOf(fact, stale, !listGap) : [];
-  const failed = failedRuns(input, fact, workflows, sections);
+  const onPage = new Set(recentGap ? [] : [...new Map((history?.runs ?? []).map((run) => [run.id, run])).values()]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id).slice(0, RECENT_LIMIT).map(({ id }) => id));
+  const failed = failedRuns(input, fact, workflows, sections, onPage);
   const blocked = sections.find(({ id }) => id === "blocked")?.rows ?? [];
   const isRed = ({ row }: Failed) => !!row && !row.held && blocked.includes(row);
 
@@ -279,18 +311,17 @@ export function runsPage(
   const proved = idsOf(current);
   const reds = idsOf(current.filter(isRed));
   const unresolved = current.filter(({ workflow }) => !workflow);
-  const shownBlocked = Math.max(reds.size, unresolved.length ? 1 : 0);
+  const shownBlocked = Math.max(reds.size, unresolved.some(isRed) ? 1 : 0);
+  const total = Math.max(proved.size, unresolved.length ? 1 : 0);
   const hidden = workflows.some(({ id, state, folded, runs }) => !proved.has(id) && (state
-    ? state.unread || (!state.scope && runs.some(unplaced)) || (!state.result && !!state.missingAttempts?.length) : !folded));
+    ? state.unread || (!state.scope && runs.some(unplaced)) ||
+      (!state.result && (!whole(state, fact?.read.observedAt ?? "") || !!state.missingAttempts?.length)) : !folded));
   const cutReads = fact?.workflowReads?.some(({ object, completeness }) => {
     const id = Number(/\/workflows\/(\d+)\/runs/.exec(object)?.[1]);
     return id && !proved.has(id) && completeness.kind === "cut";
   });
   const atLeast = listGap || recentGap || unresolved.length > 0 || hidden || !!cutReads;
 
-  const recentRead = !!fact && !fact.read.failure && !stale;
-  const onPage = new Set(recentRead ? [...new Map((history?.runs ?? []).map((run) => [run.id, run])).values()]
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id).slice(0, RECENT_LIMIT).map(({ id }) => id) : []);
   const shown = workflows.filter(({ folded }) => !folded);
   const folded = workflows.filter((workflow) => workflow.folded).sort((a, b) => a.name.localeCompare(b.name));
   const failing = (id: number) => rows.filter(({ workflow }) => workflow?.id === id);
@@ -304,13 +335,13 @@ export function runsPage(
       at: workflow.state?.lastReadAt,
     }));
   if (folded.length) strips.push({
-    row: foldedRow(folded, !recentRead && !!fact), at: fact?.read.retainedFrom ?? (stale ? fact?.read.observedAt : undefined),
+    row: foldedRow(folded, stale || !!fact?.read.failure, recentGap), at: fact?.read.retainedFrom ?? (stale ? fact?.read.observedAt : undefined),
   });
 
   const window = fact && windowOf(shown, fact.read.observedAt, input.now);
   const gap = !history ? "workflows" : listGap ? "workflow list" : recentGap && !stale ? "recent runs" : undefined;
   return {
-    chip: { blocked: shownBlocked, other: Math.max(0, proved.size - shownBlocked), atLeast },
+    chip: { blocked: shownBlocked, other: total - shownBlocked, atLeast },
     sections: [
       ...(rows.length ? [{
         id: rows.some(isRed) ? "blocked" as const : "failed" as const, label: "Failed",

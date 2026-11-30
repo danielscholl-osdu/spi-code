@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   attempt,
   clear,
+  cutRecent,
   type Fork,
   forkOf,
   type History,
@@ -197,7 +198,10 @@ describe("Failed and its chip", () => {
 
   it("is grey, with no link or Ask, when Overview's row is held or for another attempt", () => {
     const kept = page("search", (entry) => {
-      red((history) => unreadWorkflow(history, 1, "2026-11-17T00:40:00Z"))(entry);
+      red((history, fact) => {
+        cutRecent(fact);
+        unreadWorkflow(history, 1, "2026-11-17T00:40:00Z");
+      })(entry);
       return unreadBy(entry, "runs");
     });
     expect(failed(kept)).toEqual([
@@ -357,6 +361,24 @@ describe("Failed and its chip", () => {
       "0 red, 0 grey",
     ],
     [
+      "main's history whole, nothing decided on it,",
+      (history) => {
+        delete state(history, 5).result;
+        state(history, 5).wholeSince = "2026-11-12T00:00:00Z";
+      },
+      "2 red, 0 grey+",
+      "0 red, 0 grey+",
+    ],
+    [
+      "how far back a workflow with nothing decided was",
+      (history) => {
+        delete state(history, 5).result;
+        delete state(history, 5).wholeSince;
+      },
+      "2 red, 0 grey+",
+      "0 red, 0 grey+",
+    ],
+    [
       "a counted workflow's attempt",
       (history) => {
         if (state(history, 2).result?.conclusion === "failure") state(history, 2).unread = true;
@@ -376,6 +398,91 @@ describe("Failed and its chip", () => {
     expect(chip(page("search", red(change)))).toBe(proved);
     expect(chip(page("file", green(change)))).toBe(none);
   });
+});
+
+describe("a workflow's own read failed", () => {
+  const failure = (entry: Fork) => attempt(entry, 5, 9001, { ...RECENT, conclusion: "failure" });
+  const RECENT = { createdAt: "2026-11-17T00:30:00Z", updatedAt: "2026-11-17T00:40:00Z" };
+  const NOW_FAILED = ["grey run:9001#1 Run: Cause not read | 1 failed"];
+  const HELD_FAILED = ["[grey run:9001#1 Run: Cause not read | 1 failed]"];
+  it.each<
+    [
+      what: string,
+      lastReadAt: string | undefined,
+      more: (entry: Fork) => ReturnType<typeof attempt>[],
+      edit: (fact: RunsFact) => void,
+      rows: string[],
+      chip: string,
+    ]
+  >([
+    ["kept", HELD_AT, () => [], () => undefined, NOW_FAILED, "0 red, 1 grey"],
+    ["never read", undefined, () => [], () => undefined, NOW_FAILED, "0 red, 1 grey"],
+    [
+      "kept, the recent runs not read",
+      HELD_AT,
+      () => [],
+      (fact) => Object.assign(fact.read, { failure: "HTTP 504" }),
+      HELD_FAILED,
+      "0 red, 0 grey+",
+    ],
+    ["kept, the recent runs cut", HELD_AT, () => [], cutRecent, HELD_FAILED, "0 red, 0 grey+"],
+    [
+      "kept, a later pass on the page",
+      HELD_AT,
+      (entry) => [attempt(entry, 5, 9002, { createdAt: "2026-11-17T00:50:00Z" })],
+      () => undefined,
+      HELD_FAILED,
+      "0 red, 0 grey+",
+    ],
+    [
+      "kept, its re-run on the page",
+      HELD_AT,
+      (entry) => [attempt(entry, 5, 9001, { ...FLYING, attempt: 2 })],
+      () => undefined,
+      HELD_FAILED,
+      "0 red, 0 grey+",
+    ],
+    [
+      "kept, its failure older than the page",
+      HELD_AT,
+      (entry) =>
+        Array.from({ length: 60 }, (_, at) =>
+          attempt(entry, 6, 9100 + at, { createdAt: "2026-11-17T01:00:00Z" }),
+        ),
+      () => undefined,
+      HELD_FAILED,
+      "0 red, 0 grey+",
+    ],
+  ])("says what the recent page proves: %s", (_, lastReadAt, more, edit, rows, total) => {
+    const runs = page(
+      "file",
+      green(
+        (history, fact, entry) => {
+          unreadWorkflow(history, 5, lastReadAt);
+          standing(history, failure(entry));
+          edit(fact);
+        },
+        (entry) => [failure(entry), ...more(entry)],
+      ),
+    );
+    expect(failed(runs)).toEqual(rows);
+    expect(chip(runs)).toBe(total);
+  });
+});
+
+it("says no running on a Main row kept from an older read", () => {
+  const runs = page("search", (entry) => {
+    red(
+      (history) => {
+        history.failures = [];
+        delete state(history, 1).result;
+      },
+      (own) => [attempt(own, 1, MAIN, { ...FLYING, attempt: 2 })],
+    )(entry);
+    return unreadBy(entry, "runs");
+  });
+  expect(failed(runs)).toEqual(["[grey main:search Attempt 1: Environment timeout | 1 failing]"]);
+  expect(row(runs, "main:search")?.retry).toBeUndefined();
 });
 
 it("holds a failure carried from before its workflow's first read, in no count", () => {
@@ -429,7 +536,13 @@ it.each<
   ["its failed job's", "2026-11-17T00:43:00Z", undefined, "2026-11-17T00:43:00Z"],
   ["none when that was not read", undefined, undefined, undefined],
   ["its failed job's, held", "2026-11-17T00:43:00Z", "fork", "2026-11-17T00:43:00Z"],
-  ["none when the retry's record is kept", "2026-11-17T00:43:00Z", "area", undefined],
+  [
+    "its failed job's, the retry's record kept",
+    "2026-11-17T00:43:00Z",
+    "area",
+    "2026-11-17T00:43:00Z",
+  ],
+  ["none when only the retry's record is kept", undefined, "area", undefined],
 ])("gives a re-running Main's failed attempt its own time: %s", (_, completedAt, held, at) => {
   const runs = page("search", (entry) => {
     redMain(entry);
@@ -449,6 +562,26 @@ it.each<
   expect(row(runs, "main:search")?.status.map(({ word }) => word)).toEqual(
     held ? ["failing"] : ["failing", "running"],
   );
+});
+
+it.each(["main:search", `run:9001#1`])("gives %s the time its attempt's own run holds", (id) => {
+  const updatedAt = "2026-11-17T00:41:00Z";
+  const runs = page("search", (entry) => {
+    redMain(entry);
+    for (const job of entry.runs.mainRunJobs?.[MAIN] ?? []) delete job.completedAt;
+    entry.runs.mainRunJobs = { [`${MAIN}#1`]: entry.runs.mainRunJobs?.[MAIN] ?? [] };
+    headRun(entry, { status: "in_progress", attempt: 2, updatedAt: "2026-11-17T01:05:00Z" });
+    const failure = { conclusion: "failure", createdAt: "2026-11-17T00:20:00Z" };
+    const own = [attempt(entry, 1, MAIN, failure), attempt(entry, 5, 9001, failure)];
+    withRuns(
+      entry,
+      own.map((run) => ({ ...run, updatedAt })),
+      (_, history) => {
+        history.failures = own.slice(1).map((run) => ({ run }));
+      },
+    );
+  });
+  expect(row(runs, id)?.at).toBe(updatedAt);
 });
 
 it("prefers a workflow's current result to a Main row kept from an older read", () => {
@@ -517,6 +650,34 @@ describe("a retry in flight", () => {
     expect(chip(runs)).toBe("0 red, 0 grey+");
   });
 
+  it.each([
+    ["9001#1", "failed ⚠ running"],
+    ["8999#1", "failed running"],
+  ])("marks its workflow when %s is gone, and counts the failure once", (gone, drawn) => {
+    const runs = page(
+      "file",
+      green(
+        (history, _, entry) => {
+          standing(history, attempt(entry, 5, 9000, { conclusion: "failure" }));
+          state(history, 5).missingAttempts = [gone];
+        },
+        (entry) => [attempt(entry, 5, 9001, { ...FLYING, attempt: 2 })],
+      ),
+    );
+    expect(word(runs, "CodeQL Analysis")).toBe(drawn);
+    expect(chip(runs)).toBe("0 red, 1 grey");
+  });
+
+  it("opens the attempt each bar names, re-run since or not", () => {
+    const runs = page(
+      "file",
+      green(undefined, (entry) => [attempt(entry, 5, 9001, { createdAt: FLYING.createdAt })]),
+    );
+    expect(strip(runs, "CodeQL Analysis")?.bars?.at(-1)?.url).toBe(
+      "https://github.com/Azure/osdu-spi-file/actions/runs/9001/attempts/1",
+    );
+  });
+
   it("draws an unfinished attempt a newer one superseded as not read", () => {
     const runs = page(
       "file",
@@ -567,10 +728,11 @@ describe("a workflow's row", () => {
       edit: Parameters<typeof attempt>[3],
       notes: string[],
       bars: string[],
-      read: boolean,
+      read: boolean | "cut",
     ]
   >([
     ["finished", { ...pull, prNumber: 112, conclusion: "failure" }, [], [], true],
+    ["in flight, the recent runs cut", { ...FLYING, ...pull, prNumber: 112 }, [], [], "cut"],
     [
       "in flight",
       { ...FLYING, ...pull, prNumber: 112 },
@@ -600,6 +762,7 @@ describe("a workflow's row", () => {
       const kept = recordedRuns(entry).filter(({ workflowId }) => workflowId !== 5);
       withRuns(entry, [...kept, attempt(entry, 5, 9001, edit)], (fact) => {
         if (!read) Object.assign(fact.read, { failure: "HTTP 504" });
+        if (read === "cut") cutRecent(fact);
       });
     });
     expect(failed(runs)).toEqual([]);
@@ -758,6 +921,67 @@ describe("housekeeping", () => {
     expect(row(runs, "workflows:folded")?.part).toBe(others);
     expect(word(runs, name)).toBe("failed");
     expect(failed(runs)).toEqual(["grey run:9022#1 Run: Cause not read | 1 failed"]);
+  });
+
+  const pullRun = { event: "pull_request", branch: "dev", conclusion: "failure" };
+  it.each<
+    [
+      what: string,
+      edits: Parameters<typeof attempt>[3][],
+      kept: "read" | "unread" | "cut" | undefined,
+      title: string,
+      at: string | undefined,
+    ]
+  >([
+    ["only skipped", [{ conclusion: "skipped" }], undefined, "skipped", HELD_AT],
+    ["a cancelled one", [{ conclusion: "cancelled" }, FLYING], undefined, "cancelled", HELD_AT],
+    ["one in flight", [FLYING], undefined, "running", undefined],
+    ["a pull request's alone", [pullRun], undefined, "No result", undefined],
+    ["none, its own read made", [], "read", "No result", undefined],
+    ["none, its own read failed", [], "unread", "Result not read", undefined],
+    [
+      "only skipped, its own read failed",
+      [{ conclusion: "skipped" }],
+      "unread",
+      "Result not read",
+      undefined,
+    ],
+    [
+      "only skipped, the page cut",
+      [{ conclusion: "skipped" }],
+      "cut",
+      "Result not read",
+      undefined,
+    ],
+  ])("says of a folded workflow's runs, %s, what was read", (_, edits, kept, title, at) => {
+    const id = 24;
+    const runs = page("file", (entry) => {
+      const own = edits.map((edit, n) =>
+        attempt(entry, id, 9300 + n, {
+          name: "Dependabot Validation",
+          ...edit,
+          ...(edit?.conclusion && !edit.event ? { updatedAt: HELD_AT } : {}),
+        }),
+      );
+      green(
+        (history, fact) => {
+          if (kept === "cut") cutRecent(fact);
+          if (kept !== "read" && kept !== "unread") return;
+          const { result: _, ...base } = state(history, 5);
+          const path = ".github/workflows/dependabot.yml";
+          history.workflows?.push({ ...base, id, name: "Dependabot Validation", path });
+          if (kept === "unread") unreadWorkflow(history, id, HELD_AT);
+        },
+        () => own,
+      )(entry);
+    });
+    const items = row(runs, "workflows:folded")?.groups?.[0]?.items;
+    expect(items?.find(({ lead }) => lead === "Dependabot Validation")).toEqual({
+      id: `${id}`,
+      lead: "Dependabot Validation",
+      title,
+      ...(at ? { at } : {}),
+    });
   });
 
   it("is held at the recent runs' older read", () => {

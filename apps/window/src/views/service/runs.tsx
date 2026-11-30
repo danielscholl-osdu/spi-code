@@ -104,6 +104,6 @@ export const runsTab: ServiceTab = {
     return total ? `${total}+` : null;
   },
   chips: ({ view }) => chips(view),
-  partial: ({ view }) => !!view && (view.runs?.chip.atLeast ?? true),
+  partial: ({ view }) => view?.runs?.chip.atLeast ?? true,
   Panel: Runs,
 };

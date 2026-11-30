@@ -137,9 +137,12 @@ it.each([
   expect(runsTab.count?.({ id, home, snapshot })).toBe(count);
 });
 
-it("reads a page saved without Runs as not read", async () => {
+it.each(["Runs", "a view"])("reads a page saved without %s as not read", async (saved) => {
   const body = stateOf("runsRed");
-  for (const { view } of body.services ?? []) delete view?.runs;
+  for (const service of body.services ?? []) {
+    if (saved === "Runs") delete service.view?.runs;
+    else delete service.view;
+  }
   await mount(ViewSnapshotSchema.parse(body), "search");
   expect(chips()).toEqual(["⚠"]);
   expect(text(".service-runs")).toBe("Workflows not read");

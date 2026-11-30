@@ -367,6 +367,11 @@ export function unreadWorkflow(history: History, id: number, lastReadAt?: string
   else for (const key of ["lastReadAt", "wholeSince", "result"] as const) delete state[key];
 }
 
+/** The recent runs came back short, so what the sweep's own page held is not known. */
+export function cutRecent({ read }: RunsFact): void {
+  Object.assign(read, { completeness: { kind: "cut", reason: "limited", read: 40, total: 90 } });
+}
+
 const HELD_AT = "2026-11-17T00:52:00Z";
 const PR_RUN = { event: "pull_request", branch: "main", prNumber: 112 };
 const flying = { status: "in_progress", createdAt: "2026-11-17T01:03:00Z" };
@@ -424,7 +429,8 @@ const states: Readonly<
     fork: "search",
     edit: (entry) => {
       redMain(entry);
-      withRuns(entry, recordedRuns(entry), (_, history) => {
+      withRuns(entry, recordedRuns(entry), (fact, history) => {
+        cutRecent(fact);
         unreadWorkflow(history, 5);
         for (const id of [1, 6]) unreadWorkflow(history, id, HELD_AT);
       });
