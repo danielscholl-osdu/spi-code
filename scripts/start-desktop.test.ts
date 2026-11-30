@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -23,17 +24,28 @@ function harness(failing?: string) {
   const binary = join(source, "Contents", "MacOS", "Electron");
   mkdirSync(dirname(binary), { recursive: true });
   writeFileSync(binary, "electron");
+  const icon = join(root, "icon.icns");
+  writeFileSync(icon, "icon");
   const calls: string[] = [];
+  let iconFile: string | undefined;
+  let sealed: string | undefined;
   const run = (command: string, args: string[]) => {
     calls.push(command);
     if (command === failing) throw new Error(`${command} failed`);
     if (command === "cp") cpSync(String(args[1]), String(args[2]), { recursive: true });
+    if (command === "plutil" && args[1] === "CFBundleIconFile") iconFile = args[3];
+    if (command === "codesign")
+      sealed = readFileSync(
+        join(String(args.at(-1)), "Contents", "Resources", String(iconFile)),
+        "utf8",
+      );
   };
   const directory = join(root, "build");
   return {
     calls,
     directory,
-    named: (version: string) => namedElectron({ source, version, directory, run }),
+    sealed: () => sealed,
+    named: (version: string) => namedElectron({ source, icon, version, directory, run }),
   };
 }
 
@@ -48,6 +60,12 @@ it("copies Electron once per version and runs the copy", () => {
   const next = named("44.11.0");
   expect(next).not.toBe(first);
   expect(existsSync(next)).toBe(true);
+});
+
+it("signs the copy with the icon its plist names", () => {
+  const { named, sealed } = harness();
+  named("44.10.0");
+  expect(sealed()).toBe("icon");
 });
 
 it.each(["cp", "plutil", "codesign"])("leaves no copy to run when %s fails", (command) => {

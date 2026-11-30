@@ -8,20 +8,21 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const NAME = "SPI Code";
+const ICON = "spi-code.icns";
 const EXECUTABLE = join("Contents", "MacOS", "Electron");
 /** Raised when what is written into the copy changes, so an older copy is not reused. */
-const REVISION = 1;
+const REVISION = 2;
 
 /** @param {string} command @param {string[]} args */
 const execute = (command, args) => execFileSync(command, args, { stdio: "pipe", timeout: 60_000 });
 
 /**
- * A copy of Electron.app that macOS names SPI Code, made once per Electron version. It is finished
+ * A copy of Electron.app with SPI Code's name and icon, made once per Electron version. It is finished
  * beside its place and moved there whole, so a copy that exists is complete.
- * @param {{ source: string, version: string, directory: string, run?: (command: string, args: string[]) => unknown }} options
+ * @param {{ source: string, icon: string, version: string, directory: string, run?: (command: string, args: string[]) => unknown }} options
  * @returns {string} the copy's executable
  */
-export function namedElectron({ source, version, directory, run = execute }) {
+export function namedElectron({ source, icon, version, directory, run = execute }) {
   const home = join(directory, `${version}-${REVISION}`);
   const executable = join(home, `${NAME}.app`, EXECUTABLE);
   if (existsSync(executable)) return executable;
@@ -31,9 +32,11 @@ export function namedElectron({ source, version, directory, run = execute }) {
     const app = join(making, `${NAME}.app`);
     const plist = join(app, "Contents", "Info.plist");
     run("cp", ["-cR", source, app]);
+    run("cp", ["-c", icon, join(app, "Contents", "Resources", ICON)]);
     for (const [key, value] of [
       ["CFBundleName", NAME],
       ["CFBundleDisplayName", NAME],
+      ["CFBundleIconFile", ICON],
       ["CFBundleIdentifier", "com.danielscholl.spicode.dev"],
     ])
       run("plutil", ["-replace", String(key), "-string", String(value), plist]);
@@ -58,15 +61,20 @@ function launchable(electron) {
     electron !== join(source, EXECUTABLE)
   )
     return electron;
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   try {
     const manifest = createRequire(import.meta.url).resolve("electron/package.json");
     return namedElectron({
       source,
+      icon: join(root, "assets", "icons", ICON),
       version: JSON.parse(readFileSync(manifest, "utf8")).version,
-      directory: join(dirname(fileURLToPath(import.meta.url)), "..", "build", "electron-dev"),
+      directory: join(root, "build", "electron-dev"),
     });
   } catch (error) {
-    console.warn("Could not name the Electron copy; the menu bar will read Electron.", error);
+    console.warn(
+      "Could not name the Electron copy; macOS will show Electron's name and icon.",
+      error,
+    );
     return electron;
   }
 }
