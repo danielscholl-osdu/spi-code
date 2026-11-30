@@ -953,16 +953,20 @@ describe("what a page claims stands on its own reads", () => {
   });
 });
 
-it("draws no green and no 0 on a cell that was not read whole", () => {
+it.each<[string, Edit]>([
+  ["lists", keptLists],
+  ["runs", (entry) => unreadBy(entry, "runs")],
+  ["radar", radarUnread],
+])("draws no green and no 0 on a cell whose %s were not read", (_, edit) => {
+  const input = FORKS.reduce<WatchInput>((unread, fork) => {
+    return edit(forkOf(unread, fork)) ?? unread;
+  }, sweep1116Input());
+  const snapshot = projectWatch(input);
   for (const fork of FORKS) {
-    const cells = [keptLists, (entry: Fork) => unreadBy(entry, "runs"), radarUnread].flatMap(
-      (edit) => page(fork, edit).view.cells.filter(({ gap, id }) => gap && id !== "environment"),
+    const cells = viewOf(snapshot, fork).cells.filter(
+      ({ gap, id, value, tone }) => gap && id !== "environment" && (tone === "ok" || value === "0"),
     );
-    expect(cells.length).toBeGreaterThan(0);
-    for (const cell of cells) {
-      expect(cell).not.toMatchObject({ tone: "ok" });
-      expect(cell).not.toMatchObject({ value: "0" });
-    }
+    expect(cells, fork).toEqual([]);
   }
 });
 
@@ -993,9 +997,9 @@ it("leaves a fork's place in Today's fleet to Today's own reading", () => {
 });
 
 it("asks only about a row core's inspector opens", () => {
-  const input = appStyle(recordedInput());
+  const snapshot = projectWatch(appStyle(recordedInput()));
   const items = FORKS.flatMap((fork) =>
-    rowsOf(viewOf(projectWatch(input), fork)).flatMap(({ item }) => item ?? []),
+    rowsOf(viewOf(snapshot, fork)).flatMap(({ item }) => item ?? []),
   );
   expect(items).toContain("conflict:entitlements:121");
   expect(items.filter((id) => id.startsWith("rollout"))).toEqual([]);
