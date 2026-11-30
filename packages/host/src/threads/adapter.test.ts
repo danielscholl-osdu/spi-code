@@ -238,6 +238,39 @@ function dependencies(
   };
 }
 
+function storeWorktree(threadId: string, deletedAt: number | null = null) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS thread_workspaces (
+      thread_id TEXT PRIMARY KEY NOT NULL,
+      repository TEXT NOT NULL,
+      clone_path TEXT NOT NULL,
+      path TEXT NOT NULL,
+      worktree_id TEXT NOT NULL,
+      branch TEXT NOT NULL,
+      base_ref TEXT NOT NULL,
+      head_sha TEXT NOT NULL,
+      target TEXT NOT NULL,
+      source_repository TEXT,
+      source_branch TEXT,
+      created_at INTEGER NOT NULL,
+      deleted_at INTEGER,
+      reason TEXT
+    ) STRICT
+  `);
+  database
+    .prepare(
+      `INSERT INTO thread_workspaces
+       VALUES (?, 'owner/repository', '/clone', '/worktree', 'worktree', 'spi/delete',
+               'refs/remotes/origin/main', ?, 'fork-main', NULL, NULL, 1, ?, ?)`,
+    )
+    .run(
+      threadId,
+      "a".repeat(40),
+      deletedAt,
+      deletedAt === null ? null : "The thread was already marked deleted.",
+    );
+}
+
 async function connect(
   runtime: CopilotRuntime,
   existing?: string,
@@ -886,6 +919,8 @@ it("refuses a commit without the operator's identity and says why changes were n
 
 it("reserves a thread for deletion and touches no worktree before journaling", async () => {
   const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const git = await options.git();
   let enter = () => {};
   let release = () => {};
   const entered = new Promise<void>((resolve) => {
@@ -894,48 +929,28 @@ it("reserves a thread for deletion and touches no worktree before journaling", a
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const keep = vi.spyOn(ScopeWorkspaces.prototype, "keepWorktree").mockImplementation(async () => {
+  options.git = async () => {
     enter();
     await held;
-    return {
-      worktree: "kept",
-      reason: "The thread was deleted; its worktree and branch were kept.",
-    };
-  });
+    return git;
+  };
+  const host = openThreadHost(options);
   try {
-    const port = await connect(runtime);
-    const deletion = port.dispatch("thread.delete", { threadId: port.threadId });
+    const threadId = host.engine.create({ scope: "program" });
+    const deletion = host.delete(threadId);
     await entered;
-    expect(await port.response(port.send({ prompt: "Do not race deletion" }))).toMatchObject({
-      type: "error",
-      payload: { message: expect.stringMatching(/busy.*deleting/u) },
-    });
-    expect(
-      await port.response(
-        port.dispatch("thread.land", {
-          threadId: port.threadId,
-          landsIn: { target: "fork-main" },
-        }),
-      ),
-    ).toMatchObject({
-      type: "error",
-      payload: { message: expect.stringMatching(/busy with another change/u) },
-    });
+    await expect(host.engine.send(threadId, { prompt: "Do not race deletion" })).rejects.toThrow(
+      /busy.*deleting/u,
+    );
+    await expect(host.land(threadId, { target: "asking" })).rejects.toThrow(
+      /busy with another change/u,
+    );
     release();
-    expect(await port.response(deletion)).toMatchObject({
-      type: "thread.deleted",
-      payload: {
-        deleted: true,
-        worktree: "kept",
-        reason: expect.stringContaining("kept"),
-      },
-    });
-    expect(await port.response(port.dispatch("threads.list", {}))).toMatchObject({
-      payload: { threads: [] },
-    });
+    await deletion;
+    expect(host.engine.list()).toEqual([]);
   } finally {
     release();
-    keep.mockRestore();
+    await host.stop();
   }
 });
 
@@ -985,35 +1000,171 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
   }
 });
 
-it("restores a retained worktree row when the delete journal entry fails", async () => {
+it("rolls back all delete writes when one shared-connection write fails", async () => {
   const { runtime } = recordedRuntime();
-  const kept = {
-    worktree: "kept" as const,
-    reason: "The thread was deleted; its worktree and branch were kept.",
-  };
-  const keep = vi.spyOn(ScopeWorkspaces.prototype, "keepWorktree").mockResolvedValue(kept);
-  const restore = vi
-    .spyOn(ScopeWorkspaces.prototype, "restoreWorktree")
-    .mockImplementation(() => {});
-  const journal = vi.spyOn(ThreadEngine.prototype, "delete").mockImplementation(() => {
-    throw new Error("Delete journal write failed");
+  const port = await connect(runtime);
+  storeWorktree(port.threadId);
+  database.exec(`
+    CREATE TRIGGER refuse_pending_cleanup
+    BEFORE INSERT ON thread_pending_cleanup
+    BEGIN
+      SELECT RAISE(ABORT, 'Pending cleanup failed');
+    END
+  `);
+  database
+    .prepare("INSERT INTO thread_session_ids VALUES (?, ?)")
+    .run(port.threadId, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+
+  expect(
+    await port.response(port.dispatch("thread.delete", { threadId: port.threadId })),
+  ).toMatchObject({
+    type: "error",
+    payload: { message: "Pending cleanup failed" },
   });
+  expect(await port.response(port.dispatch("threads.list", {}))).toMatchObject({
+    payload: { threads: [expect.objectContaining({ id: port.threadId })] },
+  });
+  expect(
+    database
+      .prepare("SELECT deleted_at, reason FROM thread_workspaces WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toEqual({ deleted_at: null, reason: null });
+  expect(
+    database.prepare("SELECT session_id FROM thread_session_ids WHERE id = ?").get(port.threadId),
+  ).toEqual({ session_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toEqual({ count: 1 });
+  expect(database.prepare("SELECT count(*) AS count FROM thread_pending_cleanup").get()).toEqual({
+    count: 0,
+  });
+  expect(port.events().filter(({ type }) => type === "thread.deleted")).toEqual([]);
+});
+
+it("commits deletion together and defers its files until the next open", async () => {
+  const { runtime } = recordedRuntime();
+  const port = await connect(runtime);
+  const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const session = join(root, "thread-runtime", "copilot", "session-state", sessionId);
+  const temp = join(root, "thread-temp", port.threadId);
+  mkdirSync(session, { recursive: true });
+  mkdirSync(temp, { recursive: true });
+  storeWorktree(port.threadId);
+  database.prepare("INSERT INTO thread_session_ids VALUES (?, ?)").run(port.threadId, sessionId);
+
+  const deleted = port.dispatch("thread.delete", { threadId: port.threadId });
+  expect(await port.response(deleted)).toMatchObject({
+    type: "thread.deleted",
+    payload: {
+      threadId: port.threadId,
+      deleted: true,
+      worktree: "kept",
+      reason: expect.stringContaining("kept"),
+    },
+  });
+  await port.waitForEvent(({ type, sequence }) => type === "thread.deleted" && sequence > 0);
+  expect(existsSync(session)).toBe(true);
+  expect(existsSync(temp)).toBe(true);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toEqual({ count: 0 });
+  expect(
+    database.prepare("SELECT id FROM thread_session_ids WHERE id = ?").all(port.threadId),
+  ).toEqual([]);
+  expect(
+    database
+      .prepare("SELECT deleted_at FROM thread_workspaces WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toMatchObject({ deleted_at: expect.any(Number) });
+  expect(
+    database
+      .prepare("SELECT session_id FROM thread_pending_cleanup WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toEqual({ session_id: sessionId });
+  expect(await port.response(port.dispatch("threads.list", {}))).toMatchObject({
+    payload: { threads: [] },
+  });
+
+  const index = hosts.indexOf(port.host);
+  if (index !== -1) hosts.splice(index, 1);
+  await port.host.stop();
+  const reopened = openThreadHost(dependencies(runtime));
   try {
-    const port = await connect(runtime);
-    expect(
-      await port.response(port.dispatch("thread.delete", { threadId: port.threadId })),
-    ).toMatchObject({
-      type: "error",
-      payload: { message: "Delete journal write failed" },
-    });
-    expect(restore).toHaveBeenCalledWith(database, port.threadId);
-    expect(await port.response(port.dispatch("threads.list", {}))).toMatchObject({
-      payload: { threads: [expect.objectContaining({ id: port.threadId })] },
+    expect(reopened.engine.list()).toEqual([]);
+    await vi.waitFor(() => {
+      expect(existsSync(session)).toBe(false);
+      expect(existsSync(temp)).toBe(false);
+      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]);
     });
   } finally {
-    journal.mockRestore();
-    restore.mockRestore();
-    keep.mockRestore();
+    await reopened.stop();
+  }
+});
+
+it("retries failed legacy tombstones without changing their kept-worktree mark", async () => {
+  const { runtime } = recordedRuntime();
+  const options = dependencies(runtime);
+  const first = openThreadHost(options);
+  const threadId = first.engine.create({ scope: "program" });
+  await first.stop();
+  const markedAt = 1234;
+  storeWorktree(threadId, markedAt);
+  database
+    .prepare("INSERT INTO thread_session_ids VALUES (?, ?)")
+    .run(threadId, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  database.prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 1, '{')").run(threadId);
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 3, 2, ?)")
+    .run(threadId, JSON.stringify({ type: "thread.deleted" }));
+  database.exec(`
+    CREATE TRIGGER refuse_legacy_cleanup
+    BEFORE INSERT ON thread_pending_cleanup
+    BEGIN
+      SELECT RAISE(ABORT, 'Legacy cleanup failed');
+    END
+  `);
+
+  const failed = openThreadHost(options);
+  expect(failed.engine.list()).toEqual([]);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(threadId),
+  ).toEqual({ count: 3 });
+  expect(
+    database.prepare("SELECT id FROM thread_session_ids WHERE id = ?").all(threadId),
+  ).toHaveLength(1);
+  await failed.stop();
+  database.exec("DROP TRIGGER refuse_legacy_cleanup");
+
+  const recovered = openThreadHost(options);
+  try {
+    expect(recovered.engine.list()).toEqual([]);
+    expect(
+      database
+        .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+        .get(threadId),
+    ).toEqual({ count: 0 });
+    expect(
+      database.prepare("SELECT id FROM thread_session_ids WHERE id = ?").all(threadId),
+    ).toEqual([]);
+    expect(
+      database
+        .prepare("SELECT deleted_at, reason FROM thread_workspaces WHERE thread_id = ?")
+        .get(threadId),
+    ).toEqual({
+      deleted_at: markedAt,
+      reason: "The thread was already marked deleted.",
+    });
+    await vi.waitFor(() =>
+      expect(database.prepare("SELECT thread_id FROM thread_pending_cleanup").all()).toEqual([]),
+    );
+  } finally {
+    await recovered.stop();
   }
 });
 

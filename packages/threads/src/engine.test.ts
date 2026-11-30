@@ -23,6 +23,7 @@ function harness(
   ) => { cwd: string } | Promise<{ cwd: string }> = () => ({
     cwd: "/workspace",
   }),
+  recoverDeletedThread?: (id: string) => void,
 ) {
   const turns: {
     input: RuntimeTurn<string>;
@@ -46,6 +47,7 @@ function harness(
       }),
     },
     tools: { offer: () => ["read_current"] },
+    ...(recoverDeletedThread ? { recoverDeletedThread } : {}),
   });
   async function turn(index = 0) {
     for (let attempt = 0; attempt < 10 && !turns[index]; attempt++) await Promise.resolve();
@@ -340,6 +342,119 @@ it("will not delete a thread while a command or turn is running", async () => {
   await outcome;
   engine.delete(id);
   expect(engine.list()).not.toContainEqual(expect.objectContaining({ id }));
+  database.close();
+});
+
+it("commits the journal and synchronous host writes before changing memory or delivering delete", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE host_delete (thread_id TEXT PRIMARY KEY)");
+  const { engine } = harness(database);
+  const id = engine.create({ scope: "partition" });
+  const events: ThreadEvent[] = [];
+  engine.subscribe(id, 0, { send: (batch) => events.push(...batch) });
+
+  engine.delete(id, () => {
+    expect(database.isTransaction).toBe(true);
+    expect(engine.list()).toContainEqual(expect.objectContaining({ id }));
+    database.prepare("INSERT INTO host_delete VALUES (?)").run(id);
+  });
+  await Promise.resolve();
+
+  expect(engine.list()).toEqual([]);
+  expect(() => engine.read(id)).toThrow("Unknown thread");
+  expect(() => engine.subscribe(id, 0, { send() {} })).toThrow("Unknown thread");
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(id),
+  ).toEqual({ count: 0 });
+  expect(database.prepare("SELECT thread_id FROM host_delete").all()).toEqual([{ thread_id: id }]);
+  expect(events.filter(({ type }) => type === "thread.deleted")).toHaveLength(1);
+  database.close();
+});
+
+it("rolls back a failed delete without changing state or emitting an event", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec("CREATE TABLE host_delete (thread_id TEXT PRIMARY KEY)");
+  const { engine } = harness(database);
+  const id = engine.create({ scope: "partition" });
+  const events: ThreadEvent[] = [];
+  engine.subscribe(id, 0, { send: (batch) => events.push(...batch) });
+  await Promise.resolve();
+  events.length = 0;
+
+  expect(() =>
+    engine.delete(id, () => {
+      database.prepare("INSERT INTO host_delete VALUES (?)").run(id);
+      throw new Error("synthetic host failure");
+    }),
+  ).toThrow("synthetic host failure");
+  await Promise.resolve();
+
+  expect(engine.list()).toContainEqual(expect.objectContaining({ id }));
+  expect(database.prepare("SELECT thread_id FROM host_delete").all()).toEqual([]);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(id),
+  ).toEqual({ count: 1 });
+  expect(events.filter(({ type }) => type === "thread.deleted")).toEqual([]);
+  database.close();
+});
+
+it("recovers a strict final tombstone behind damaged rows in one transaction", async () => {
+  const database = new DatabaseSync(":memory:");
+  const first = harness(database);
+  const deleted = first.engine.create({ scope: "partition" });
+  const healthy = first.engine.create({ scope: "storage" });
+  database.prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 0, '{')").run(deleted);
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 3, 1, ?)")
+    .run(deleted, JSON.stringify({ type: "thread.deleted" }));
+  database.exec("CREATE TABLE host_recovery (thread_id TEXT PRIMARY KEY)");
+
+  const reopened = harness(database, undefined, (id) => {
+    expect(database.isTransaction).toBe(true);
+    database.prepare("INSERT INTO host_recovery VALUES (?)").run(id);
+  });
+
+  expect(reopened.engine.list().map(({ id }) => id)).toEqual([healthy]);
+  expect(database.prepare("SELECT thread_id FROM host_recovery").all()).toEqual([
+    { thread_id: deleted },
+  ]);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(deleted),
+  ).toEqual({ count: 0 });
+  database.close();
+});
+
+it("withholds a legacy tombstone and retries its row-preserving recovery on the next open", () => {
+  const database = new DatabaseSync(":memory:");
+  const first = harness(database);
+  const deleted = first.engine.create({ scope: "partition" });
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 1, ?)")
+    .run(deleted, JSON.stringify({ type: "thread.deleted" }));
+
+  const failed = harness(database, undefined, () => {
+    throw new Error("synthetic recovery failure");
+  });
+  expect(failed.engine.list()).toEqual([]);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(deleted),
+  ).toEqual({ count: 2 });
+
+  const recovered = harness(database);
+  expect(recovered.engine.list()).toEqual([]);
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(deleted),
+  ).toEqual({ count: 0 });
   database.close();
 });
 
