@@ -143,6 +143,8 @@ export class ThreadJournal {
   private readonly insert;
   private readonly after;
   private readonly all;
+  private readonly last;
+  private readonly removeRows;
 
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
@@ -164,6 +166,17 @@ export class ThreadJournal {
       SELECT * FROM thread_engine_journal WHERE thread_id = ? AND sequence > ? ORDER BY sequence
     `);
     this.all = db.prepare("SELECT * FROM thread_engine_journal ORDER BY thread_id, sequence");
+    this.last = db.prepare(`
+      SELECT journal.*
+      FROM thread_engine_journal journal
+      WHERE journal.sequence = (
+        SELECT max(last.sequence)
+        FROM thread_engine_journal last
+        WHERE last.thread_id = journal.thread_id
+      )
+      ORDER BY journal.thread_id
+    `);
+    this.removeRows = db.prepare("DELETE FROM thread_engine_journal WHERE thread_id = ?");
   }
 
   *load(): Iterable<{ id: string; sequence: number; at: number; decode(): ThreadEvent }> {
@@ -196,6 +209,34 @@ export class ThreadJournal {
       return events;
     } catch (error) {
       this.db.exec("ROLLBACK TO thread_engine_append; RELEASE thread_engine_append");
+      throw error;
+    }
+  }
+
+  deletedThreads(): string[] {
+    const deleted: string[] = [];
+    for (const entry of this.last.iterate()) {
+      const row = entry as Row;
+      try {
+        if (decode(row).type === "thread.deleted") deleted.push(row.thread_id);
+      } catch {
+        // A damaged last row is not a strict tombstone.
+      }
+    }
+    return deleted;
+  }
+
+  remove<T>(id: string, transaction: () => T): T {
+    if (this.db.isTransaction)
+      throw new Error("Cannot delete a thread while another SQLite transaction is open.");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.removeRows.run(id);
+      const result = transaction();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
       throw error;
     }
   }

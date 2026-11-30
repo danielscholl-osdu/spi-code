@@ -25,6 +25,7 @@ import {
   type ThreadChanges,
 } from "./changes.js";
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
+import { startThreadCleanup } from "./cleanup.js";
 import { chipFromSweep } from "./context/draft.js";
 import { FINDING_PREFIX, packFinding } from "./context/finding.js";
 import { threadContext } from "./context/provider.js";
@@ -69,12 +70,28 @@ export function openThreadHost(options: ThreadHostOptions) {
     // The rollback-mode lock is released by SQLite even if the host process dies.
     lock.exec("BEGIN EXCLUSIVE");
     db.exec(
-      "CREATE TABLE IF NOT EXISTS thread_session_ids (id TEXT PRIMARY KEY, session_id TEXT NOT NULL) STRICT",
+      `CREATE TABLE IF NOT EXISTS thread_session_ids (
+         id TEXT PRIMARY KEY,
+         session_id TEXT NOT NULL
+       ) STRICT;
+       CREATE TABLE IF NOT EXISTS thread_pending_cleanup (
+         thread_id TEXT PRIMARY KEY,
+         session_id TEXT
+       ) STRICT`,
     );
     const read = db.prepare("SELECT session_id FROM thread_session_ids WHERE id = ?");
     const write = db.prepare(
       "INSERT INTO thread_session_ids VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET session_id = excluded.session_id",
     );
+    const unlink = db.prepare("DELETE FROM thread_session_ids WHERE id = ?");
+    const queueCleanup = db.prepare(
+      "INSERT INTO thread_pending_cleanup (thread_id, session_id) VALUES (?, ?)",
+    );
+    const queueDeletion = (id: string) => {
+      const session = read.get(id);
+      queueCleanup.run(id, session ? String(session.session_id) : null);
+      unlink.run(id);
+    };
     const secrets = new Set(
       Object.entries(options.env)
         .filter(([name]) =>
@@ -203,7 +220,9 @@ export function openThreadHost(options: ThreadHostOptions) {
         },
       },
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
+      recoverDeletedThread: queueDeletion,
     });
+    const cleanup = startThreadCleanup(db, realpathSync(dirname(storePath)));
     const settlement = setInterval(
       () => {
         try {
@@ -388,14 +407,12 @@ export function openThreadHost(options: ThreadHostOptions) {
         return engine.transition(id, async () => {
           const git = await options.git();
           workspaces ??= options.workspaces(git);
-          const kept = await workspaces.keepWorktree(db, id);
-          try {
-            engine.delete(id);
-          } catch (error) {
-            if (kept) workspaces.restoreWorktree(db, id);
-            throw error;
-          }
-          return kept;
+          const activeWorkspaces = workspaces;
+          return engine.delete(id, () => {
+            const kept = activeWorkspaces.keepWorktree(db, id);
+            queueDeletion(id);
+            return kept;
+          });
         });
       },
       worktrees: async () => {
@@ -404,6 +421,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         return workspaces.keptWorktrees(db);
       },
       stop: () => {
+        cleanup.stop();
         stopping ??= Promise.resolve()
           .then(() => {
             clearInterval(settlement);

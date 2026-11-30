@@ -41,6 +41,11 @@ interface RunningTurn {
   done: Promise<TurnOutcome>;
 }
 
+interface Subscription {
+  deliver(): void;
+  deleted(event: Extract<ThreadEvent, { type: "thread.deleted" }>): void;
+}
+
 /** One engine writes a database at a time. The caller owns the SQLite connection. */
 export class ThreadEngine<Tool> {
   private readonly journal: ThreadJournal;
@@ -49,7 +54,7 @@ export class ThreadEngine<Tool> {
   private readonly queues = new Map<string, PendingMessage[]>();
   private readonly running = new Map<string, RunningTurn>();
   private readonly transitions = new Set<string>();
-  private readonly subscriptions = new Map<string, Set<() => void>>();
+  private readonly subscriptions = new Map<string, Set<Subscription>>();
   private readonly unreadable = new Map<string, ThreadSummary>();
   private closing?: Promise<void>;
 
@@ -59,6 +64,15 @@ export class ThreadEngine<Tool> {
   ) {
     this.journal = new ThreadJournal(db);
     this.redactor = options.redactor ?? journalOutputRedactor;
+    const deleted = new Set<string>();
+    for (const id of this.journal.deletedThreads()) {
+      deleted.add(id);
+      try {
+        this.journal.remove(id, () => options.recoverDeletedThread?.(id));
+      } catch {
+        // Keep a failed conversion out of the replay and try it again when the host opens.
+      }
+    }
     const setAside = (id: string, sequence: number, at: number) => {
       this.threads.delete(id);
       this.unreadable.set(id, {
@@ -73,6 +87,7 @@ export class ThreadEngine<Tool> {
       options.onUnreadableThread?.(id);
     };
     for (const row of this.journal.load()) {
+      if (deleted.has(row.id)) continue;
       const unavailable = this.unreadable.get(row.id);
       if (unavailable) {
         this.unreadable.set(row.id, {
@@ -143,8 +158,10 @@ export class ThreadEngine<Tool> {
     this.subscriptions.set(id, listeners);
     let cursor = sequence;
     let scheduled = false;
+    let retired = false;
     const unsubscribe = () => {
-      listeners.delete(deliver);
+      retired = true;
+      listeners.delete(subscription);
       if (!listeners.size && this.subscriptions.get(id) === listeners)
         this.subscriptions.delete(id);
     };
@@ -153,7 +170,7 @@ export class ThreadEngine<Tool> {
       scheduled = true;
       queueMicrotask(() => {
         scheduled = false;
-        if (!listeners.has(deliver)) return;
+        if (!listeners.has(subscription)) return;
         try {
           const events = this.journal.since(id, cursor);
           const last = events.at(-1);
@@ -165,7 +182,22 @@ export class ThreadEngine<Tool> {
         }
       });
     };
-    listeners.add(deliver);
+    const subscription: Subscription = {
+      deliver,
+      deleted(event) {
+        unsubscribe();
+        queueMicrotask(() => {
+          if (!retired || event.sequence <= cursor) return;
+          try {
+            cursor = event.sequence;
+            transport.send([event]);
+          } catch {
+            // The transport is retired with the deleted thread even when delivery fails.
+          }
+        });
+      },
+    };
+    listeners.add(subscription);
     deliver();
     return unsubscribe;
   }
@@ -335,11 +367,27 @@ export class ThreadEngine<Tool> {
     }
   }
 
-  delete(id: string): void {
+  delete(id: string): void;
+  delete<T>(id: string, transaction: () => T): T;
+  delete<T>(id: string, transaction?: () => T): T | undefined {
     this.assertOpen();
-    this.get(id);
+    const timeline = this.get(id);
     if (this.isRunning(id)) throw new Error("Stop the thread before deleting it.");
-    this.record(id, [{ type: "thread.deleted" }]);
+    const sequence = timeline.summary().sequence + 1;
+    const result = this.journal.remove(id, () => transaction?.());
+    const event = {
+      type: "thread.deleted",
+      threadId: id,
+      sequence,
+      at: Date.now(),
+    } as const;
+    this.threads.delete(id);
+    const subscriptions = this.subscriptions.get(id);
+    if (subscriptions) {
+      for (const subscription of [...subscriptions]) subscription.deleted(event);
+      this.subscriptions.delete(id);
+    }
+    return result;
   }
 
   decideApproval(id: string, turnId: string, approvalId: string, approved: boolean): boolean {
@@ -398,7 +446,7 @@ export class ThreadEngine<Tool> {
 
   private record(id: string, entries: JournalEntry[]): void {
     for (const event of this.journal.append(id, entries)) this.apply(event);
-    for (const notify of this.subscriptions.get(id) ?? []) notify();
+    for (const { deliver } of this.subscriptions.get(id) ?? []) deliver();
   }
 
   private cancelInterrupted(timeline: Timeline, reason: "restart" | "shutdown"): void {

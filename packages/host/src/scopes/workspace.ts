@@ -411,10 +411,10 @@ export class ScopeWorkspaces {
     };
   }
 
-  async keepWorktree(
+  keepWorktree(
     db: DatabaseSync,
     threadId: string,
-  ): Promise<{ readonly worktree: "kept"; readonly reason: string } | undefined> {
+  ): { readonly worktree: "kept"; readonly reason: string } | undefined {
     const stored = this.storedWorktree(db, threadId);
     if (!stored) return undefined;
     const reason = "The thread was deleted; its worktree and branch were kept.";

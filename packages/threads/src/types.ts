@@ -186,6 +186,8 @@ export interface ThreadEngineOptions<Tool> {
   /** Supply the journal profile from createToolOutputRedactor to include host-known secrets. */
   redactor?: JournalOutputRedactor;
   onUnreadableThread?(id: string): void;
+  /** Synchronous host writes made in the legacy tombstone's journal-removal transaction. */
+  recoverDeletedThread?(id: string): void;
 }
 
 type InterruptionReason = "restart" | "shutdown";
