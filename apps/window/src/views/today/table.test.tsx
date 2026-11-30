@@ -2116,6 +2116,47 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(marks(sheet()?.querySelector(".forks-can-wait"))).toEqual({ pending: 0, owned: 1 });
   });
 
+  it.each([
+    ["nowhere while an Automation job on Today holds it", true, ["search"], 0],
+    ["on Today alone where a newer Template thread owns it", false, ["search", "template"], 1],
+  ])("draws a Search request dashed %s", async (_, held, scopes, today) => {
+    const body = whole();
+    const url = "https://github.com/Azure/osdu-spi-search/pull/901";
+    const jobs = () => section("moving")?.textContent?.includes("PR #901") ?? false;
+    if (held)
+      body.briefing.today?.moving.unshift({
+        ...{ id: "job", label: "Sync PR", noun: "Sync PR", place: "line", time: "now" },
+        ...{ count: 1, names: [], fork: "search", link: { kind: "pr", label: "PR #901", url } },
+      });
+    threadStore.setState({
+      threads: scopes.map((scope, index) => ({
+        id: scope,
+        thread: {
+          scope,
+          title: scope,
+          request: { forge: "github", repository: "any", requestNumber: 901, url },
+        },
+        ...{ status: "Open", sequence: 1, updatedAt: index + 1, settledAt: null, done: false },
+      })),
+    });
+    const pending = () => [...container.querySelectorAll('[data-state="pending"]')];
+    await render(body);
+    expect(jobs()).toBe(held);
+    expect(pending()).toHaveLength(today);
+    expect(pending().map((found) => found.querySelector(".yours-where")?.textContent)).toEqual(
+      scopes.slice(1),
+    );
+    expect(container.querySelector('[data-state="owned"]')).toBeNull();
+    await act(async () => navigate({ kind: "today", tab: "forks" }));
+    await click(
+      fork("search")?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Expand search details"]',
+      ),
+    );
+    expect(fork("search")?.nextElementSibling).not.toBeNull();
+    expect(pending()).toEqual([]);
+  });
+
   it("presses a station on Forks and dims all the other reading columns", async () => {
     const body = whole();
     await render(body, "#today/forks");

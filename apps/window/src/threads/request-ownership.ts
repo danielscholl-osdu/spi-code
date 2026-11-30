@@ -57,13 +57,22 @@ export function threadOwningRequest(
     .sort(newestFirst)[0];
 }
 
+/** What the thread says of its own request; undefined where another thread owns it. */
+export function requestState(
+  threads: readonly ThreadSummary[] | null | undefined,
+  { id, thread: { request } }: ThreadSummary,
+  sweep: ViewSnapshot | null | undefined,
+): "owned" | "pending" | undefined {
+  if (!request || threadOwningRequest(threads, undefined, [request.url])?.id !== id)
+    return undefined;
+  return requestInSweep(sweep, request.url) ? "owned" : "pending";
+}
+
 export type PendingRequest = {
   key: string;
   /** Its owner, which the row that holds it names once one does. */
   thread: ThreadSummary;
   request: NonNullable<ThreadSummary["thread"]["request"]>;
-  /** Every scope a thread on it has. */
-  scopes: string[];
 };
 
 /** Each request threads opened not in this sweep, once; none until the threads are listed. */
@@ -73,12 +82,10 @@ export function pendingRequests(
 ): PendingRequest[] {
   const pending = new Map<string, PendingRequest>();
   for (const thread of [...(threads ?? [])].sort(newestFirst)) {
-    const { request, scope } = thread.thread;
+    const { request } = thread.thread;
     if (!request || requestInSweep(sweep, request.url)) continue;
     const key = requestKey(request.url);
-    const owned = pending.get(key);
-    if (owned) owned.scopes.push(scope);
-    else pending.set(key, { key, thread, request, scopes: [scope] });
+    if (!pending.has(key)) pending.set(key, { key, thread, request });
   }
   return [...pending.values()];
 }

@@ -851,51 +851,79 @@ describe("Thread and Changes", () => {
     expect(refreshed?.disabled).toBe(false);
   });
 
-  it("shows a request as pending until that URL appears in a sweep", async () => {
+  it("says a request is pending, then owned once a sweep draws it, on its newest thread alone", async () => {
     savePanes({ open: { rightPanel: true } });
     const url = "https://github.com/Azure/osdu-spi-partition/pull/42";
-    const owned = summary({
-      ...LANDED.thread,
-      request: {
-        forge: "github",
-        repository: "Azure/osdu-spi-partition",
-        requestNumber: 42,
-        url,
-      },
-    });
-    const shell = await mountShell("#thread/t1", [owned]);
-    expect(shell.$("[data-field=request]")?.textContent).toContain("Pending until the next sweep");
-    await act(async () => {
-      watchStore.setState({
-        snapshot: {
-          cursor: fixture.cursor,
-          body: {
-            ...fixture,
-            services: fixture.services?.map((service) =>
-              service.service === "partition" && service.view?.work
-                ? {
-                    ...service,
-                    view: {
-                      ...service.view,
-                      work: {
-                        ...service.view.work,
-                        sections: service.view.work.sections.map((section, at) => ({
-                          ...section,
-                          rows: section.rows.map((row, index) =>
-                            at === 0 && index === 0 && row.link
-                              ? { ...row, link: { ...row.link, url } }
-                              : row,
-                          ),
-                        })),
-                      },
-                    },
-                  }
-                : service,
-            ),
-          },
+    const on = (id: string, updatedAt: number, at: string) => ({
+      ...summary({
+        ...LANDED.thread,
+        subject: "pulls:42",
+        request: {
+          forge: "github",
+          repository: "Azure/osdu-spi-partition",
+          requestNumber: 42,
+          url: at,
         },
-      });
+      }),
+      ...{ id, updatedAt },
     });
-    expect(shell.$("[data-field=request]")?.textContent).toContain("Owned by this thread");
+    const older = on("t1", 1, url);
+    const newer = on("t2", 2, `${url}/`);
+    const unasked = { ...summary({ ...LANDED.thread, subject: "pulls:42" }), id: "t3" };
+    const listed = [older, { ...unasked, updatedAt: 3 }];
+    const swept: ViewSnapshot = {
+      ...fixture,
+      services: fixture.services?.map((service) =>
+        service.service === "partition" && service.view?.work
+          ? {
+              ...service,
+              view: {
+                ...service.view,
+                work: {
+                  ...service.view.work,
+                  sections: service.view.work.sections.map((section, at) => ({
+                    ...section,
+                    rows: section.rows.map((row, index) =>
+                      at === 0 && index === 0 && row.link
+                        ? { ...row, link: { ...row.link, url } }
+                        : row,
+                    ),
+                  })),
+                },
+              },
+            }
+          : service,
+      ),
+    };
+    const shell = await mountShell("#thread/t1", listed);
+    const said = async (id: string) => {
+      await act(async () => {
+        window.location.hash = `#thread/${id}`;
+        window.dispatchEvent(new Event("hashchange"));
+      });
+      return [
+        shell.$("[data-field=request] .thread-request")?.textContent,
+        ...[...document.querySelectorAll<HTMLElement>(".sidebar-thread-request")].flatMap(
+          ({ dataset, textContent }) => [textContent, dataset.state],
+        ),
+      ];
+    };
+    const list = (threads: ThreadSummary[]) => act(async () => threadStore.setState({ threads }));
+    const sweep = () =>
+      act(async () => watchStore.setState({ snapshot: { cursor: swept.cursor, body: swept } }));
+    const states = [
+      { word: "pending", field: "Pending until the next sweep reads it" },
+      { word: "owned", field: "Owned by this thread" },
+    ];
+    for (const { word, field } of states) {
+      if (word === "owned") await sweep();
+      const worded = [`PR #42 · ${word}↗`, word];
+      const bare = ["PR #42↗", undefined];
+      await list(listed);
+      expect(await said("t1")).toEqual([`PR #42↗${field}`, ...worded]);
+      await list([...listed, newer]);
+      expect(await said("t1")).toEqual(["PR #42↗", ...worded, ...bare]);
+      expect(await said("t2")).toEqual([`PR #42↗${field}`, ...worded, ...bare]);
+    }
   });
 });

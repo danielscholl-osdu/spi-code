@@ -7,7 +7,7 @@ import { useStore } from "zustand";
 import { parseRoute, type Route, replaceRoute } from "../../app/navigation.js";
 import { shiftShortcutLabel } from "../../app/shortcuts.js";
 import { watchStore } from "../../store/watch.js";
-import { requestInSweep } from "../../threads/request-ownership.js";
+import { requestState } from "../../threads/request-ownership.js";
 import { scopeLabel } from "../../threads/scopes.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
@@ -91,6 +91,9 @@ export function ThreadRow({
   const [deleting, setDeleting] = useState(false);
   const snapshot = useStore(watchStore, (state) => state.snapshot);
   const request = thread.thread.request;
+  const state = useStore(threadStore, ({ threads }) =>
+    requestState(threads, thread, snapshot?.body),
+  );
   const settle = () =>
     threadStore.getState().settle(thread, (threads) => {
       const next = routeAfterSettle(threads, thread.id);
@@ -196,7 +199,7 @@ export function ThreadRow({
           {request && (
             <a
               className="sidebar-thread-request"
-              data-state={requestInSweep(snapshot?.body, request.url) ? "owned" : "pending"}
+              data-state={state}
               href={request.url}
               title={request.url}
               onClick={(event) => {
@@ -206,8 +209,8 @@ export function ThreadRow({
               }}
             >
               {request.forge === "github" ? "PR" : "MR"} {request.forge === "github" ? "#" : "!"}
-              {request.requestNumber} ·{" "}
-              {requestInSweep(snapshot?.body, request.url) ? "owned" : "pending"}
+              {request.requestNumber}
+              {state && ` · ${state}`}
               <span aria-hidden="true">↗</span>
             </a>
           )}

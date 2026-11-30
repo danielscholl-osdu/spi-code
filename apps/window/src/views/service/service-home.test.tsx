@@ -507,6 +507,40 @@ it.each(["overview", "pulls"])(
   },
 );
 
+const running = (url: string) => ({
+  ...{ id: "job", label: "Sync PR", noun: "Sync PR", place: "line" as const, time: "now" },
+  ...{ count: 1, names: [], fork: "search", link: { kind: "pr" as const, label: "PR #901", url } },
+});
+
+it.each(["overview", "pulls"])(
+  "draws no dashed row on %s while an Automation job on Today holds the request",
+  async (tab) => {
+    const pr = `${REPO}/pull/901`;
+    const held = current();
+    held.briefing.today?.moving.unshift(running(pr));
+    threadStore.setState({ threads: [requestThread(pr, "github", 901)] });
+    const swap = await mount(held, `#service/search/${tab}`);
+    expect(pendingOn()).toEqual([]);
+    expect(container.querySelector('[data-state="owned"]')).toBeNull();
+    await swap(current());
+    expect(pendingOn()).toEqual([pr]);
+  },
+);
+
+it.each(["overview", "pulls"])(
+  "draws no dashed row on %s for a request a newer Template thread owns",
+  async (tab) => {
+    const pr = `${REPO}/pull/901`;
+    const older = requestThread(pr, "github", 901, { id: "older", updatedAt: 1 });
+    const newer = { id: "newer", scope: "template", updatedAt: 2 };
+    threadStore.setState({ threads: [older, requestThread(pr, "github", 901, newer)] });
+    await mount(current(), `#service/search/${tab}`);
+    expect(pendingOn()).toEqual([]);
+    await act(async () => threadStore.setState({ threads: [older] }));
+    expect(pendingOn()).toEqual([pr]);
+  },
+);
+
 it("marks the row inside a fold that holds a thread's request", async () => {
   threadStore.setState({ threads: [requestThread(`${REPO}/pull/72`, "github", 72)] });
   await mount(current(), "#service/search/pulls/72");

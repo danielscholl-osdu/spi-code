@@ -14,7 +14,7 @@ export function usePendingRequests(
 ): PendingRequest[] {
   const threads = useStore(threadStore, (state) => state.threads);
   return pendingRequests(threads, sweep).filter(
-    ({ scopes }) => scope === undefined || scopes.includes(scope),
+    ({ thread }) => scope === undefined || thread.thread.scope === scope,
   );
 }
 

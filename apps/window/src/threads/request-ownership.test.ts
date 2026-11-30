@@ -39,6 +39,11 @@ const cause = (kind: string, url: string) => ({
   kind,
   forks: [{ fork: "search", objects: [{ id: url, url }] }],
 });
+const job = (url: string, more: object = {}) => ({
+  ...{ id: url, label: "It", noun: "Sync PR", place: "line", count: 1, names: [] },
+  ...{ time: "now", fork: "search", link: link(url) },
+  ...more,
+});
 const open = (url: string) => ({ total: 1, shown: [{ iid: 910, url }], drafts: 0, idle: 0 });
 const upstream = (more: object) => ({
   upstreamSecurity: {
@@ -55,6 +60,7 @@ const finished = (state: "merged" | "closed", more: object = {}) => ({
 type Drawn = {
   lines?: object[];
   causes?: object[];
+  moving?: object[];
   overview?: ServiceRow[];
   after?: object[];
   page?: object[];
@@ -62,14 +68,15 @@ type Drawn = {
 };
 /** A sweep whose one fork, search, draws what the case gives. */
 function sweep(drawn: Drawn = {}): ViewSnapshot {
-  const { lines = [], causes = [], overview = [], after = [], page = [], service = {} } = drawn;
+  const { lines = [], causes = [], moving = [] } = drawn;
+  const { overview = [], after = [], page = [], service = {} } = drawn;
   const view = {
     upstream: UPSTREAM,
     overview: { sections: [{ id: "waiting", label: "To do", rows: overview }], after },
     work: { sections: page },
   };
   return {
-    briefing: { lines, today: { causes: { rows: causes } } },
+    briefing: { lines, today: { causes: { rows: causes }, moving }, environment: {} },
     services: [{ service: "search", home: { repo: "Azure/osdu-spi-search" }, view, ...service }],
   } as unknown as ViewSnapshot;
 }
@@ -98,6 +105,17 @@ it.each<[string, string, Drawn]>([
   ["a release in Today's Backlog", PR, { causes: [cause("release", PR)] }],
   ["a Dependabot PR in Today's Backlog", PR, { causes: [cause("dependabot", PR)] }],
   ["another PR in Today's Backlog", PR, { causes: [cause("other", PR)] }],
+  ["an Automation job on Today", PR, { moving: [job(PR)] }],
+  [
+    "a merge request's Automation job on Today",
+    MR,
+    { moving: [job(MR, { link: link(MR, "mr") })] },
+  ],
+  [
+    "the environment's Automation job on Today",
+    PR,
+    { moving: [job(PR, { id: "environment", place: "environment", fork: undefined })] },
+  ],
   ["an Overview row", PR, { overview: [row(PR)] }],
   ["an Overview row kept from an older read", PR, { overview: [row(PR, { held: true })] }],
   ["a merge request's Overview row", MR, { overview: [row(MR, { link: link(MR, "mr") })] }],
@@ -200,6 +218,10 @@ it.each<[string, string, Drawn]>([
   ],
   ["an alert cause", PR, { causes: [cause("alert", PR)] }],
   ["an issue cause", PR, { causes: [cause("issue", PR)] }],
+  ["an Automation job's run", PR, { moving: [job(PR, { link: link(PR, "run") })] }],
+  ["a scheduled Automation row", PR, { moving: [job(PR, { at: LONG_AGO })] }],
+  ["an Automation job of no fork", PR, { moving: [job(PR, { fork: undefined })] }],
+  ["a second read of an Automation job", PR, { moving: [job(`${PR}8`), job(PR)] }],
   [
     "a fleet member its group draws no row for",
     PR,
