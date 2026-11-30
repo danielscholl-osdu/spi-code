@@ -48,6 +48,17 @@ it("says which pass has no timings when its report is missing or cut short, and 
   expect(summary(result)).toContain("| a.test.ts | 4.0 |  |  |");
 });
 
+it("reports one pass alone in its own column, without calling the other missing", () => {
+  const result = timings([undefined, pass(file("a.test.ts", 4))], "/repo", [2]);
+
+  expect(result.unavailable).toEqual([]);
+  expect(result.rows).toEqual([{ file: "a.test.ts", seconds: [null, 4], failed: false }]);
+  expect(summary(result)).toContain("| File | Pass 2 (s) |");
+  expect(summary(result)).toContain("| a.test.ts | 4.0 |");
+  expect(summary(result)).toContain("1 files; pass 2 4 s of test time.");
+  expect(timings([pass(file("a.test.ts", 4)), undefined], "/repo", [2]).unavailable).toEqual([2]);
+});
+
 it("says so when nothing was recorded", () => {
   const result = timings([undefined, undefined], "/repo");
 
