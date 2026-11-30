@@ -228,6 +228,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
   let packSerial = 0;
   /** Drafts whose Stop was pressed before the host started their thread, by serial. */
   const stopAsked = new Set<number>();
+  /** Deletes waiting on a fresh list to say where to go; without one they go as if none is open. */
+  const leaving = new Set<(threads: readonly ThreadSummary[]) => void>();
   return createStore<ThreadsState>()((set, get) => {
     /** The host's threads, with what this window knows sooner: threads it started and messages it sent. */
     const showThreads = () => {
@@ -268,6 +270,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       request("threads.list", {}, (reply) => {
         if (reply.type !== "threads.result") {
           setListed(null);
+          for (const leave of leaving) leave([]);
           return;
         }
         onListed?.(reply.payload.threads.filter(({ id }) => !get().deleted[id]));
@@ -359,6 +362,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         next = failDraft(next, gone ?? "The host restarted before the thread started.");
       if (gone && next?.chip?.state === "packing" && next.subject)
         next = { ...next, chip: { state: "done", ok: false, id: next.subject.id, reason: gone } };
+      for (const leave of leaving) leave([]);
       for (const serial of stopAsked) if (!replayed.has(serial)) stopAsked.delete(serial);
       set({
         threads: null,
@@ -588,7 +592,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             return;
           }
           forget(thread.id);
-          list(onRemoved);
+          const leave = (threads: readonly ThreadSummary[]) => {
+            if (leaving.delete(leave)) onRemoved?.(threads);
+          };
+          leaving.add(leave);
+          list(leave);
         });
       },
       dismissUndo: () => set({ undo: null }),

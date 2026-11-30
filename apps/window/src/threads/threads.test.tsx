@@ -757,6 +757,21 @@ describe("deleting a done thread", () => {
     expect(window.location.hash).toBe("#thread/second");
   });
 
+  it.each(["refused", "lost with its host"])(
+    "goes to Today when the list read after the delete is %s",
+    async (how) => {
+      if (how === "refused") host.failing.add("threads.list");
+      else host.silent.add("threads.list");
+      await ask("gone");
+      await answer("Delete");
+      if (how !== "refused") {
+        expect(window.location.hash).toBe("#thread/gone");
+        await act(async () => host.unavailable("The host stopped."));
+      }
+      expect(window.location.hash).toBe("#today");
+    },
+  );
+
   it("leaves an Undo on offer when a delete is refused", async () => {
     await click(buttonNamed("Mark done"));
     expect(threadStore.getState().undo?.id).toBe("open");
