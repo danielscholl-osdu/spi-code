@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { CanWait, Forming, ReleaseVersion, RepoLine, ViewSnapshot } from "@spi-code/contracts";
-import type { Route } from "../app/routes.js";
 import { clockTime, timedText } from "../time.js";
 import { inspectId } from "../views/environment/timeline.js";
-import { upstreamIds } from "../views/upstream/session.js";
 
 export type SelectionKind =
   | "queue"
@@ -388,74 +386,4 @@ export function snapshotHasSelection(snapshot: ViewSnapshot, id: string): boolea
     ) ??
       false)
   );
-}
-
-/** Membership, not the current DOM, decides whether selection survives a route change. */
-export function routeSelectionIds(snapshot: ViewSnapshot, route: Route): string[] {
-  const { briefing } = snapshot;
-  const queue = [...briefing.focus, ...briefing.rest];
-  const repos = briefing.repositories.rows;
-  switch (route.kind) {
-    case "thread":
-      return [];
-    case "today":
-      return [
-        ...queue.map(({ id }) => id),
-        ...TODAY_GROUPS.map((group) => todayGroupRow(snapshot, group).id),
-        ...(briefing.canWait?.chips.length ? [CAN_WAIT_ID] : []),
-        ...releaseRows(snapshot).map(({ id }) => id),
-      ];
-    case "service":
-      return [
-        ...queue.filter(({ scope }) => scope === route.id).map(({ id }) => id),
-        ...briefing.flow.rows.filter(({ fork }) => fork === route.id).map(({ inspect }) => inspect),
-        ...repos.filter(({ id }) => id === `repo:${route.id}`).map(({ id }) => id),
-        ...briefing.themes
-          .filter(
-            (theme) =>
-              [...theme.certain, ...theme.possible].some(({ fork }) => fork === route.id) ||
-              theme.exposed.includes(route.id),
-          )
-          .map((theme) => `theme:${theme.id}`),
-        ...(snapshot.stations.find(({ service }) => service === route.id)?.stations ?? []).map(
-          (station) => `station:${route.id}:${station.id}`,
-        ),
-      ];
-    case "engineering-system":
-      return [
-        ...queue.filter(({ id }) => id === "rollout").map(({ id }) => id),
-        ...repos.filter(({ name }) => name === "osdu-spi").map(({ id }) => id),
-      ];
-    case "environment":
-      return [
-        briefing.flow.inspect,
-        ...briefing.flow.also.flatMap(({ inspect }) => (inspect ? [inspect] : [])),
-        ...(
-          snapshot.readings.find(({ anchor }) => anchor.kind === "environment")?.content?.items ??
-          []
-        ).map(({ id }) => id),
-        ...briefing.environment.lanes.flatMap((lane) =>
-          lane.events.map((event) => inspectId(lane, event)),
-        ),
-        ...repos
-          .filter(({ name }) => name === "osdu-spi-stack")
-          .flatMap((repo) => [
-            repo.id,
-            ...repo.sections.flatMap((section) =>
-              section.lines.flatMap((line) => (line.id ? [line.id] : [])),
-            ),
-          ]),
-      ];
-    case "releases":
-      return snapshot.releases.lines.map(({ id }) => id);
-    case "release":
-      return snapshot.releases.lines
-        .filter(({ month }) => month === route.month)
-        .map(({ id }) => id);
-    case "upstream":
-      return snapshot.upstreamPlace ? upstreamIds(snapshot.upstreamPlace) : [];
-    case "security":
-    case "evidence":
-      return [];
-  }
 }

@@ -132,16 +132,15 @@ function stateOf(queue: Queue): State {
 /** One pair per Today word in Today's order, Blocked first; a row draws two and, past two, names all on hover. */
 export function todayStatus(held: readonly Held[]) {
   const words = new Map<string, UpstreamPair>();
-  for (const { line: { section, status, headline, members }, member } of held) {
-    const said = status?.length ? status : [{ n: 1, word: headline }];
-    for (const { n, word } of members.length > 1 ? [{ n: 1, word: said[0]?.word ?? headline }] : said) {
-      const pair: UpstreamPair = words.get(`${section}:${word}`) ?? { count: count(0), word, section, member: member.id };
-      words.set(`${section}:${word}`, { ...pair, count: count(pair.count.n + n) });
-    }
+  for (const { section, status, headline } of held.map(({ line }) => line)) {
+    const word = status?.[0]?.word ?? headline;
+    const pair: UpstreamPair = words.get(`${section}:${word}`) ?? { count: count(0), word, section };
+    words.set(`${section}:${word}`, { ...pair, count: count(pair.count.n + 1) });
   }
   const pairs = [...words.values()];
   const names = pairs.map(({ count: { n }, word }) => `${n} ${word}`).join(" · ");
-  return { pairs, status: pairs.slice(0, 2), ...(pairs.length > 2 ? { split: names } : {}) };
+  const members = held.map(({ member }) => member.id);
+  return { pairs, members, status: pairs.slice(0, 2), ...(pairs.length > 2 ? { split: names } : {}) };
 }
 
 /** What every row of a fork shares: the commits, their split on hover, its marks and what opens. */
@@ -170,7 +169,7 @@ function memberRow(queue: Queue, input: UpstreamInput): UpstreamRow | undefined 
   const { line, member } = lead;
   const { up, read, behind } = queue;
   const shared = base(queue, input);
-  const { status, split: words } = todayStatus(queue.held);
+  const { status, split: words, members } = todayStatus(queue.held);
   const hover = [words, shared.split].filter(Boolean).join("\n");
   const split = syncSplit(up);
   const inPr =
@@ -192,6 +191,7 @@ function memberRow(queue: Queue, input: UpstreamInput): UpstreamRow | undefined 
     tone: line.section === "blocked" ? "bad" : "warn",
     ...(detail ? { detail } : {}),
     status,
+    members,
     ...(hover ? { split: hover } : {}),
     ...(member.primary ? { link: member.primary } : {}),
     ...(member.since ? { at: member.since } : {}),

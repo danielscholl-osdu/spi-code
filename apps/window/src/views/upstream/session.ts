@@ -42,17 +42,3 @@ export function rowOf(
     HOLDS.flatMap((holds) => SHEETS.flatMap((sheet) => on(sheet, holds) ?? []))[0]
   );
 }
-
-/** Every id that opens a row of the place. */
-export function upstreamIds(place: UpstreamPlace): string[] {
-  const rows = SHEETS.flatMap((sheet) => rowsIn(place, sheet));
-  return [
-    ...new Set(
-      rows.flatMap(({ id, ids, groups }) => [
-        id,
-        ...(ids ?? []),
-        ...(groups?.flatMap(({ items }) => items.map((item) => item.id)) ?? []),
-      ]),
-    ),
-  ];
-}

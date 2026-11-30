@@ -6,6 +6,7 @@ import { useCallback, useId, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
 import {
   type OpenSelection,
+  openSelection,
   replaceRoute,
   setOpenSelection,
   useOpenSelection,
@@ -83,7 +84,7 @@ const choose = (sheet: Partial<Sheet>) => {
   upstreamSession.setState(sheet);
 };
 
-/** The row the open selection names; a newly opened one on another sheet brings that sheet. */
+/** The row the open selection names; the first time one resolves on another sheet, it brings that sheet. */
 function useOpenRow(place: UpstreamPlace | undefined, sheet: Sheet | undefined) {
   const open: OpenSelection | null = useOpenSelection();
   const id = open?.kind === "item" ? open.id : undefined;
@@ -94,7 +95,7 @@ function useOpenRow(place: UpstreamPlace | undefined, sheet: Sheet | undefined) 
       ? found.sheet
       : undefined;
   useLayoutEffect(() => {
-    if (!place || followed.current === id) return;
+    if (id && (!found || followed.current === id)) return;
     followed.current = id;
     if (away) upstreamSession.setState(away);
   });
@@ -107,7 +108,7 @@ export default function Upstream({
   stage: asked,
 }: {
   store?: typeof watchStore;
-  /** The stage a link asks for, chosen as if by hand. */
+  /** The stage a link asks for; what is open under the link stays open. */
   stage?: UpstreamStageId | undefined;
 }) {
   const snapshot = useStore(store, (state) => state.snapshot?.body ?? null);
@@ -117,7 +118,8 @@ export default function Upstream({
   const panel = useId();
   useLayoutEffect(() => {
     if (!asked) return;
-    choose({ stage: asked, lens: "fork" });
+    if (!openSelection()) setOpenSelection(null);
+    upstreamSession.setState({ stage: asked, lens: "fork" });
     replaceRoute({ kind: "upstream" });
   }, [asked]);
   const place = snapshot?.upstreamPlace;

@@ -351,11 +351,13 @@ export function navigate(destination: Destination) {
   emit();
 }
 
-/** Shows a route in place of the current history entry, as a sent draft becomes its thread. */
+/** Shows a route in place of the current history entry, with what is open on it, as a sent draft becomes its thread. */
 export function replaceRoute(destination: Destination) {
   const hash = routeHash(destination);
   if (window.location.hash === hash) return;
+  const open = openedAt(window.location.hash);
   window.history.replaceState(window.history.state, "", hash);
+  if (open) opened = { ...open, hash };
   emit();
 }
 

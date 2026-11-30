@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { sentenceHeadline } from "../brief/headline.js";
 import { matchingSyncRange, verifiedLatestSync } from "../collect/upstream.js";
 import type { PastPrFact, SyncRange, UpstreamCommit } from "../facts.js";
 import { encodeProject } from "../forge.js";
@@ -32,6 +33,7 @@ const PROOF: Readonly<Record<string, readonly Source[]>> = Object.freeze({
   "cascade-missed": ["issues", "runs", "history"],
   "lane-deploy": ["deployments"],
 });
+const proofOf = ({ member }: Held) => PROOF[member.id.split(":")[0] ?? ""] ?? SOURCES;
 
 /** One fork's latest sync of the last 14 days, what Today says of it, and what each of its own sources proves. */
 interface SyncFork {
@@ -66,11 +68,15 @@ function rangeRead(reads: SweepReads, upstream: string, range: SyncRange | undef
 
 export function syncForks({ facts, reads, model, now, forks, lines }: UpstreamInput): SyncFork[] {
   const services = new Map(model.upstream.forks.map((fork) => [fork.service, fork]));
+  const deploys = new Map(model.forkDeployments.map(({ fork, read }) => [fork, read]));
+  const terminal = new Set(model.lines.flatMap(({ fork, lane }) => (lane.last ? [fork.id] : [])));
   return forks.map(({ id, repo, upstream, read }): SyncFork => {
     const fact = facts.github.data?.repos[repo];
     const repository = (held: boolean) => sourceRead(reads.github, "github", [repo], held) !== "not read";
     const past = repository(!!fact?.pastPrs);
-    const deployed = repository(!!fact && fact.deploymentRead !== "unread");
+    // A cut page proves the latest result only when it holds it.
+    const page = deploys.get(id) ?? "unread";
+    const deployed = repository(page === "capped" ? terminal.has(id) : page === "complete");
     const record = reads.github?.find((one) => one.source === "github" && one.object === repo);
     const { latest, lowerBound, ...verified } = past
       ? verifiedLatestSync(fact, record, facts.github.error !== undefined, now)
@@ -79,11 +85,10 @@ export function syncForks({ facts, reads, model, now, forks, lines }: UpstreamIn
     const ranged = rangeRead(reads, upstream, range) === "read";
     const proof = { ...read, deployments: deployed ? "read" : "not read", history: past ? "read" : "not read" } as const;
     const today = heldOf(lines, id, ["integration"]);
-    const proved = ({ member }: Held) =>
-      (PROOF[member.id.split(":")[0] ?? ""] ?? SOURCES).every((source) => proof[source] !== "not read");
+    const proved = (one: Held) => proofOf(one).every((source) => proof[source] !== "not read");
     const held = today.filter(proved);
     // One failed read of the repository is one gap, whichever of its lists is asked for.
-    const whole = read.prs === "not read" ? "prs" : undefined;
+    const whole = read.prs === "not read" && !repository(true) ? "prs" : undefined;
     const gap = (missed: boolean, source: Parameters<typeof gapOf>[1]) => (missed ? [gapOf(id, source)] : []);
     const fork = services.get(id);
     return {
@@ -99,10 +104,11 @@ export function syncForks({ facts, reads, model, now, forks, lines }: UpstreamIn
         issues: gap(read.issues !== "read", "issues"),
         runs: gap(read.runs !== "read", "runs"),
         deployments: gap(!deployed, whole ?? "deployments"),
-        history: gap(lowerBound, (past ? undefined : whole) ?? "history"),
+        history: gap(lowerBound, whole ?? "history"),
       },
       cascadeWaits:
-        !!fork && read.prs === "read" && read.runs === "read" && !!cascadeMonitor(fork, facts.runs.data?.[repo], now),
+        !!fork && !!latest && read.prs === "read" && read.runs === "read" &&
+        cascadeMonitor(fork, facts.runs.data?.[repo], now)?.merge.number === latest.number,
     };
   });
 }
@@ -139,7 +145,12 @@ function todayRow(fork: SyncFork): UpstreamRow[] {
   if (!lead) return [];
   const { line, member } = lead;
   const { primary, since, age } = member;
-  const { status, split } = todayStatus(fork.held);
+  const { status, split, members } = todayStatus(fork.held);
+  const gaps = distinct([
+    ...fork.held.flatMap((one) => missing([fork], proofOf(one))),
+    ...(fork.kept ? github(fork) : []),
+  ]);
+  const check = line.status?.[0]?.word === "failing" && !member.blockedBy;
   const also = alsoOf(primary, others.flatMap((one) => one.member.primary ?? []));
   const deadline = fork.held
     .flatMap((one) => one.member.deadline ?? [])
@@ -151,10 +162,11 @@ function todayRow(fork: SyncFork): UpstreamRow[] {
       icon: "merge",
       tone: line.section === "blocked" ? "bad" : "warn",
       where: { fork: fork.id },
-      what: line.detail ?? (primary?.kind === "pr" ? "Integration PR" : (line.what ?? line.headline)),
+      what: (check ? line.detail : line.detail && sentenceHeadline(line.detail)) ?? (primary?.kind === "pr" ? "Integration PR" : (line.what ?? line.headline)),
       status,
+      members,
       ...(split ? { split } : {}),
-      ...(fork.kept ? { gaps: github(fork) } : {}),
+      ...(gaps.length ? { gaps } : {}),
       ...(primary ? { link: { kind: primary.kind, label: primary.label, url: primary.url } } : {}),
       ...(since ? { at: since } : {}),
       ...(age ? { age } : {}),

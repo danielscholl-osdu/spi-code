@@ -16,7 +16,6 @@ import {
   setOpenSelection,
 } from "../../app/navigation.js";
 import { Shell } from "../../app/Shell.js";
-import { routeSelectionIds } from "../../panels/selection-rows.js";
 import { PINS_STORAGE_KEY } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
@@ -323,6 +322,81 @@ it("keeps an open row over a sweep, follows none that left, and lets go by hand 
   expect([openSelection(), ...rowsOpen()]).toEqual([null]);
 });
 
+it("follows an id when a sweep first brings its row, unless a stage was chosen by hand first", async () => {
+  const before = homes();
+  if (before.upstreamPlace) before.upstreamPlace.stages.queued.fork = { sections: [] };
+  await select(item("conflict:search"));
+  await render(before);
+  expect([stageNow(), ...rowsOpen()]).toEqual(["open"]);
+  await render(homes());
+  expect([stageNow(), ...rowsOpen()]).toEqual(["queued", "conflict:search"]);
+  await unmountPage();
+  upstreamSession.setState({ lens: "fork" }, true);
+  await select(item("conflict:search"));
+  await render(before);
+  await click('[data-station="synced"] .fleet-hit');
+  await render(homes());
+  expect([stageNow(), ...rowsOpen()]).toEqual(["synced"]);
+});
+
+it("reopens on Evidence's Back the row saved under a stage's link, and a link alone opens none", async () => {
+  window.location.hash = "#evidence?from=upstream%2Fqueued&open=item%7Econflict%3Asearch";
+  await render(homes(), false, <Shell />);
+  const route = parseRoute(window.location.hash);
+  if (route?.kind !== "evidence") throw new Error("Evidence did not open");
+  await act(async () => leaveEvidence(route));
+  expect([window.location.hash, stageNow(), ...rowsOpen()]).toEqual([
+    "#upstream",
+    "queued",
+    "conflict:search",
+  ]);
+  await act(async () => navigate({ kind: "upstream", stage: "queued" }));
+  expect([window.location.hash, openSelection(), ...rowsOpen()]).toEqual(["#upstream", null]);
+});
+
+const OLD = "2026-11-05T00:00:00Z";
+const NEW = "2026-11-06T13:00:00Z";
+it.each([
+  ["one that shares a word", { failed: 2 }, { a: OLD, b: NEW }, ["a", "b"], 1],
+  [
+    "one past the two pairs drawn",
+    { stopped: 1, failed: 1 },
+    { a: OLD, b: OLD, c: NEW },
+    ["a", "b", "c"],
+    1,
+  ],
+  ["none of them", { failed: 2 }, { a: OLD, b: OLD }, ["a", "b"], 0],
+  ["only one it does not count", { failed: 1 }, { a: OLD, b: NEW }, ["a"], 0],
+])(
+  "draws the new dot from every member a row counts: %s",
+  async (_, status, sinces, members, dots) => {
+    const body = queued({
+      id: "a",
+      ids: ["b", "c"],
+      members,
+      status: Object.entries(status).map(([word, n], at) => ({
+        count: { n, atLeast: false },
+        word,
+        section: "blocked",
+        member: ["a", "b"][at],
+      })),
+    });
+    const [one] = body.briefing.lines ?? [];
+    const member = one?.members[0];
+    if (!one || !member || !body.briefing.today) throw new Error("The fixture has no Today line");
+    body.briefing.lines = [
+      { ...one, members: Object.entries(sinces).map(([id, since]) => ({ ...member, id, since })) },
+    ];
+    body.briefing.today.history = {
+      ...body.briefing.today.history,
+      basis: "seen",
+      from: "2026-11-06T00:00:00Z",
+    };
+    await render(body);
+    expect(text(".yours-new")).toHaveLength(dots);
+  },
+);
+
 it.each([
   ["a row's mark", ".yours-status .today-gap", ["b"]],
   ["a cell's mark", '[data-station="queued"] .today-gap', ["a"]],
@@ -371,7 +445,6 @@ it.each(["snapshot-1106.json", "snapshot-59d6895.json"] as const)(
     const place = body.upstreamPlace;
     if (!place) throw new Error("The fixture has no Upstream place");
     await render(body);
-    const ids = routeSelectionIds(body, { kind: "upstream" });
     for (const { id } of members) {
       const homes = Object.values(place.stages).flatMap(({ fork }) =>
         fork.sections.flatMap(({ rows }) =>
@@ -379,7 +452,6 @@ it.each(["snapshot-1106.json", "snapshot-59d6895.json"] as const)(
         ),
       );
       expect(homes, id).toHaveLength(1);
-      expect(ids).toContain(id);
       await select(item(id));
       expect(rowsOpen(), id).toEqual([homes[0]?.id]);
       await act(async () => navigate({ kind: "upstream" }));

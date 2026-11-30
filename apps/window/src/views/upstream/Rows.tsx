@@ -139,7 +139,7 @@ function StageRow({
   const what = typeof row.what === "string" ? row.what : figureText(row.what);
   const name =
     "fork" in where ? where.fork : "text" in where ? where.text : figureText(where.figure);
-  const held = status.flatMap(({ member }) => members.get(member ?? "") ?? []);
+  const held = row.members?.flatMap((id) => members.get(id) ?? []) ?? [];
   const since =
     history && isNew(held, history) && `New since ${clockTime(history.from, { hint: false })}`;
   const line = (

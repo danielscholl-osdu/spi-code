@@ -121,41 +121,47 @@ describe("Synced on the 16 Nov sweep", () => {
       fork.sections[0]?.rows.map((row) => [
         row.id,
         whatOf(row),
-        row.status.map(({ count, word, section, member }) => [text(count), word, section, member]),
+        row.status.map(({ count, word, section }) => [text(count), word, section]),
+        row.members,
         row.link?.label,
       ]),
     ).toEqual([
       [
         "gate2:indexer-queue",
-        "deploy lane",
-        [["1", "failing", "waiting", "gate2:indexer-queue"]],
+        "Deploy lane",
+        [["1", "failing", "waiting"]],
+        ["gate2:indexer-queue"],
         "PR #67",
       ],
-      ["gate2:legal", "deploy lane", [["1", "failing", "waiting", "gate2:legal"]], "PR #90"],
+      ["gate2:legal", "Deploy lane", [["1", "failing", "waiting"]], ["gate2:legal"], "PR #90"],
       [
         "gate2:entitlements",
-        "deploy lane",
-        [["1", "failing", "waiting", "gate2:entitlements"]],
+        "Deploy lane",
+        [["1", "failing", "waiting"]],
+        ["gate2:entitlements"],
         "PR #152",
       ],
-      ["gate2:schema", "deploy lane", [["1", "failing", "waiting", "gate2:schema"]], "PR #104"],
-      ["gate2:indexer", "deploy lane", [["1", "failing", "waiting", "gate2:indexer"]], "PR #73"],
+      ["gate2:schema", "Deploy lane", [["1", "failing", "waiting"]], ["gate2:schema"], "PR #104"],
+      ["gate2:indexer", "Deploy lane", [["1", "failing", "waiting"]], ["gate2:indexer"], "PR #73"],
       [
         "gate2:storage",
         "Validation Summary",
-        [["1", "failing", "waiting", "gate2:storage"]],
+        [["1", "failing", "waiting"]],
+        ["gate2:storage"],
         "PR #83",
       ],
       [
         "lane-deploy:partition",
         "Environment lane",
-        [["1", "failed", "waiting", "lane-deploy:partition"]],
+        [["1", "failed", "waiting"]],
+        ["lane-deploy:partition"],
         "deployment FAILURE",
       ],
       [
         "gate2:search",
         "Integration PR",
-        [["1", "to approve", "waiting", "gate2:search"]],
+        [["1", "to approve", "waiting"]],
+        ["gate2:search"],
         "PR #76",
       ],
     ]);
@@ -208,6 +214,8 @@ const shortHistory = (facts: Facts) => {
   kept.push({ ...filler, number: 20_000, updatedAt: "2026-11-08T12:00:00Z" });
   list.splice(0, list.length, ...kept);
 };
+const deployed = (...states: string[]) =>
+  states.map((state) => ({ createdAt: "2026-11-16T00:00:00Z", state }));
 const none = (_: ReturnType<typeof sweep1116Facts>) => {};
 
 it.each([
@@ -295,6 +303,37 @@ it.each([
     shortHistory,
     [undefined, "11+ synced", "last 14d", "search's sync history"],
     ["1+", "search's sync history, search's sync range"],
+  ],
+  ...(
+    [
+      ["its deployments were cut before any result", "capped", ["PENDING"], true],
+      ["its deployments were cut after the latest result", "capped", ["PENDING", "SUCCESS"], false],
+      ["its deployments were saved empty, with no read of them", undefined, [], true],
+    ] as const
+  ).map(
+    ([name, deploymentRead, states, missed]) =>
+      [
+        name,
+        recorded,
+        (facts: Facts) =>
+          Object.assign(facts.github.data?.repos[SEARCH] ?? {}, {
+            deploymentRead,
+            deployments: deployed(...states),
+          }),
+        [missed ? undefined : "ok", "11 synced", "last 14d", missed ? "search's deployments" : ""],
+        ["1", "search's sync range"],
+      ] as const,
+  ),
+  [
+    "its open pull requests and its deployments were each not read",
+    recorded,
+    (facts: Facts) =>
+      Object.assign(facts.github.data?.repos[SEARCH] ?? {}, {
+        prsUnread: true,
+        deploymentRead: "unread",
+      }),
+    [undefined, "11 synced", "last 14d", "search's pull requests, search's deployments"],
+    ["1", "search's sync range"],
   ],
   [
     "GitLab failed",
@@ -480,7 +519,7 @@ it.each([
     [line("blocked", "failed", "Upstream sync", "merge conflict", ["conflict:file", "file"])],
     ["bad", "1 stopped", "11 synced · last 14d"],
     [1, 0],
-    [["conflict:file", "merge conflict", "1 failed blocked", "upstream:synced:file", undefined]],
+    [["conflict:file", "Merge conflict", "1 failed blocked", "upstream:synced:file", undefined]],
   ],
   [
     "a PR failing on a blocked lane stays amber",
@@ -540,36 +579,6 @@ it.each([
     ],
   ],
   [
-    "two pairs of each member all count, and the row draws two",
-    [
-      {
-        ...line("blocked", "stopped", "Cascade", undefined, ["cascade:file", "file"]),
-        status: [
-          { n: 1, word: "stopped" },
-          { n: 1, word: "failed" },
-        ],
-      },
-      {
-        ...line("waiting", "failing", "Integration PR", undefined, ["gate2:file", "file"]),
-        status: [
-          { n: 1, word: "failing" },
-          { n: 2, word: "to approve" },
-        ],
-      },
-    ],
-    ["bad", "2 stopped", "1 failing · 2 to approve"],
-    [2, 3],
-    [
-      [
-        "cascade:file",
-        "Integration PR",
-        "1 stopped blocked, 1 failed blocked",
-        "upstream:synced:file, gate2:file",
-        "1 stopped · 1 failed · 1 failing · 2 to approve",
-      ],
-    ],
-  ],
-  [
     "another station's member and one of no fork are not Synced's",
     [
       line("waiting", "to review", "Sync PR", undefined, ["gate1:file", "file", "sync"]),
@@ -607,6 +616,8 @@ it.each([
       .filter(({ station }) => station === "integration")
       .map(({ fork }) => fork),
   );
+  for (const row of sections.filter(({ id }) => id !== "history").flatMap((one) => one.rows))
+    expect(row.members, row.id).toEqual([row.id, ...(row.ids?.slice(1) ?? [])]);
   const synced = sections.find(({ id }) => id === "history")?.rows ?? [];
   expect(synced.filter(({ where }) => "fork" in where && acting.has(where.fork))).toEqual([]);
 });
@@ -661,6 +672,15 @@ it.each([
     "0",
     "2+",
   ],
+  [
+    "search's deployments, cut before any result",
+    recorded,
+    unread({ deploymentRead: "capped", deployments: deployed("PENDING") }),
+    "1 failing",
+    "1+ failed",
+    "0",
+    "2+",
+  ],
   ["search's sync history", recorded, shortHistory, "1 failing", "1 failed", "0", "2+"],
 ] as const)(
   "raises only what the source could hold: %s",
@@ -677,6 +697,43 @@ it.each([
     expect([text(chips.blocked), text(chips.todo)]).toEqual([blocked, todo]);
   },
 );
+
+it.each([
+  ["read", recorded, "1 stopped", "1", undefined],
+  ["cut", kept(SEARCH, "issues", cut("issues")), "1+ stopped", "1+", "search's issues"],
+] as const)(
+  "marks a conflict whose issue list was %s, and keeps its own count",
+  (_, reads, value, chip, gaps) => {
+    const lines = [
+      line("blocked", "failed", "Upstream sync", "merge conflict", [
+        "conflict:search",
+        "search",
+        "integration",
+        "issue",
+      ]),
+    ];
+    const given = { ...source(sweep1116Facts(), reads), lines };
+    const [row] = section(given).fork.sections[0]?.rows ?? [];
+    expect([
+      row?.id,
+      row?.status.map(({ count, word }) => `${text(count)} ${word}`).join(", "),
+      row?.gaps?.map((gap) => gap.text).join(", "),
+    ]).toEqual(["conflict:search", "1 failed", gaps]);
+    expect([cellOf(given)[1], text(stage(given).chips.blocked)]).toEqual([value, chip]);
+  },
+);
+
+it.each([
+  ["failing", "deploy lane", "stack:lanes", "Deploy lane"],
+  ["to approve", "branch to update first", undefined, "Branch to update first"],
+  ["failing", "codeql", undefined, "codeql"],
+  ["to upgrade", "os-core-common", undefined, "os-core-common"],
+])("prints Today's %s detail %s in sentence case unless it is a name", (word, detail, by, what) => {
+  const one = line("waiting", word, "Integration PR", detail, ["gate2:file", "file"]);
+  const members = one.members.map((member) => ({ ...member, ...(by ? { blockedBy: by } : {}) }));
+  const given = { ...source(sweep1116Facts()), lines: [{ ...one, members }] };
+  expect(section(given).fork.sections[0]?.rows.map(whatOf)).toEqual([what]);
+});
 
 /** Search holds a member of each kind; only those whose own source was read count. */
 it.each([
@@ -756,6 +813,8 @@ it.each([
     undefined,
   ],
   ["its pull requests were not read", github(FAILED), [], undefined],
+  ["its past pull requests were cut", github(cut("pastPrs page limit")), [], undefined],
+  ["the wait is an older sync's", recorded, [], undefined, 71 as number],
   [
     "Today already has its row",
     recorded,
@@ -769,15 +828,18 @@ it.each([
     ],
     undefined,
   ],
-] as const)("a passive cascade wait is a figure and no row: %s", (_, reads, lines, notes) => {
-  const given = { ...source(sweep1116Facts(), reads), lines };
-  const fork = given.model.upstream.forks.find(({ service }) => service === "search");
-  Object.assign(fork ?? {}, {
-    phase: "merged",
-    syncMerged: { number: 72, url: "https://example.test/72", at: "2026-11-17T01:02:00Z" },
-  });
-  expect(section(given).notes).toEqual(notes);
-  expect(drawn(given).filter(([, , what]) => /cascade/i.test(String(what))).length).toBe(
-    lines.length,
-  );
-});
+] as const)(
+  "a passive cascade wait is a figure and no row: %s",
+  (_, reads, lines, notes, number = 72) => {
+    const given = { ...source(sweep1116Facts(), reads), lines };
+    const fork = given.model.upstream.forks.find(({ service }) => service === "search");
+    Object.assign(fork ?? {}, {
+      phase: "merged",
+      syncMerged: { number, url: "https://example.test/72", at: "2026-11-17T01:02:00Z" },
+    });
+    expect(section(given).notes).toEqual(notes);
+    expect(drawn(given).filter(([, , what]) => /cascade/i.test(String(what))).length).toBe(
+      lines.length,
+    );
+  },
+);

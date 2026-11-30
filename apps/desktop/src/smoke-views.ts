@@ -1383,7 +1383,7 @@ export async function captureSmokeViews(
               "view.snapshot",
               ViewSnapshotSchema.parse({
                 ...snapshot,
-                cursor: snapshot.cursor + 1,
+                cursor: scheduledCursor++,
                 tree: [
                   ...snapshot.tree.filter(({ id }) => !id.startsWith("service:")),
                   ...services,

@@ -25,7 +25,7 @@ export const UpstreamPairSchema = UpstreamFigureSchema.extend({
   tone: z.enum(["ok", "bad"]).optional(),
   title: z.string().optional(),
   section: z.enum(["blocked", "waiting"]).optional(),
-  /** The Today member this pair is the Status of. */
+  /** In snapshots saved before rows named their `members`. */
   member: IdentifierSchema.optional(),
 });
 
@@ -67,6 +67,8 @@ export const UpstreamRowSchema = z.strictObject({
   detail: z.string().optional(),
   names: z.array(z.string()).optional(),
   status: z.array(UpstreamPairSchema).max(2),
+  /** Every Today member the row counts, drawn in Status or not. */
+  members: z.array(IdentifierSchema).optional(),
   gaps: z.array(UpstreamGapSchema).optional(),
   link: LinkSchema.optional(),
   at: ObservedAtSchema.optional(),
