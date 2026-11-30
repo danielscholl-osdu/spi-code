@@ -167,6 +167,22 @@ let root: string;
 let database: DatabaseSync;
 let storePath: string;
 const hosts: ThreadRoutes[] = [];
+
+async function waitForThreadsLock() {
+  await vi.waitFor(
+    () => {
+      const probe = new DatabaseSync(`${storePath}.threads-lock`);
+      try {
+        probe.exec("BEGIN EXCLUSIVE");
+        probe.exec("ROLLBACK");
+      } finally {
+        probe.close();
+      }
+    },
+    { timeout: WAIT_TIMEOUT_MS },
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "spi-thread-adapter-")));
@@ -177,6 +193,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
   database.close();
+  await waitForThreadsLock();
   rmSync(root, { recursive: true, force: true });
 });
 
