@@ -8,6 +8,8 @@ For Today, [spi-code-today.md](spi-code-today.md) now owns its header, flow, mar
 
 For the Upstream place, [spi-code-upstream.md](spi-code-upstream.md) wins over the rulings below, its ports, popovers, ⌀ and pill colour included.
 
+For the service page, its pinned sidebar row and its Find result, [spi-code-service-views.md](spi-code-service-views.md) wins over the rulings below, its ⌀ included.
+
 The rulings read newest first: Z (draft 6 and later) overrides X (the operator's pass), which overrides the older rulings further down. Where an older ruling says "Detail", read it as the opened row on Today or the popover on a place (Z2, Z3).
 
 ## Draft 4: the operator's pass

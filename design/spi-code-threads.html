@@ -496,7 +496,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
   <section>
     <h2>Threads in the sidebar and on a service</h2>
     <p>In the sidebar, threads nest under their service's pinned row. Threads of unpinned services, and of the program, the template and the environment, go under Other threads. Each row ends with its status: a spinner for Working, an alert for Waiting on you, a check for Done, otherwise its age. "Settled N ›" sits at the sidebar's foot, above the gear, and opens the settled list in place.</p>
-    <p>A service page gains a Threads tab after Security, with the count of threads that are Waiting on you or Working. It lists every thread scoped to that service, settled ones under a fold. Template and Environment list theirs under their reading.</p>
+    <p>A service page has a Threads tab after Security, which shows threads Waiting on you in amber, else those Working in grey. It lists every thread scoped to that service, settled ones under a fold. Template and Environment list theirs under their reading.</p>
   </section>
 
   <section>
@@ -639,7 +639,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
           <tr><td><b>CT-07</b> Seatbelt on macOS, a restricted token on Windows</td><td>The SDK's sandbox for Copilot's tools and <code>@microsoft/mxc-sdk</code> for host-run commands. On Windows that means Windows 11 and MXC's required telemetry</td></tr>
           <tr><td><b>CT-10, CT-13, CT-14</b> Commands and each commit and push are cards with bindings</td><td>Copilot runs no commands until spicode-7ay; then a command is an approval row. Commit, and Push / Open request as one button, are pressed by the operator; Copilot has no way to do either</td></tr>
           <tr><td><b>Milestones</b> Threads at M3, code threads at M5</td><td>One threads epic carries both, in the build order above</td></tr>
-          <tr><td><b>Service home</b> A subtree under a pinned service and Copilot actions are out of scope</td><td>Threads nest under their service's pinned sidebar row. The service page gains a Threads tab and an Ask icon after the pin, and rows gain Ask about this</td></tr>
+          <tr><td><b>Service home</b> A subtree under a pinned service and Copilot actions are out of scope</td><td>Threads nest under their service's pinned sidebar row. The service page gains a Threads tab and an Ask icon after the pin, and rows core has an item for gain Ask about this</td></tr>
         </tbody>
       </table></div>
       <p class="note">Unchanged: the host drives Copilot through the SDK (CP-01 to CP-03), one runtime and no MCP server, SPI Code's own worktrees, the sandbox's write, home and environment rules (CT-08, CT-09), no commands when the sandbox can't start (CT-07), one right panel that exists only in a thread (PS-11), threads by status (PS-08, TH-07), now nested under their service with Settled at the sidebar's foot, the context chip's contents and budget (PS-14), the thread marker on an owned row (TH-05, PS-15), the model picker (CP-09), and M4's cards for program operations.</p>

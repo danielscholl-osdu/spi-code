@@ -133,7 +133,7 @@ The sheet takes the full centre width, with no cap. Forks that hold something co
 
 Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
 
-The chevron expands a fork and is named “Expand `<fork>` details”; the fork name opens its service page. A value that navigates ends in ›. Fork names never break at a hyphen.
+The chevron expands a fork and is named “Expand `<fork>` details”; the fork name opens its [service page](spi-code-service-views.md). A value that navigates ends in ›. Fork names never break at a hyphen.
 
 ## Sidebar
 
@@ -162,5 +162,4 @@ At 840 px a second Status pair aligns under the number. At 520 px Status sits di
 ## Left for later
 
 - The alert trend, such as “4 new this week”, waits until core keeps a baseline.
-- ⌀ on places and pages other than Today is later work.
-- Service-page section names matching Today's new names are later work; service pages keep their own section names here.
+- ⌀ on places other than Today, Upstream and the service page is later work.
