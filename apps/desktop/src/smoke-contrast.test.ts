@@ -12,6 +12,7 @@ import {
   EXCLUSIONS,
   judge,
   type Layer,
+  measures,
   parseColor,
 } from "./smoke-contrast.js";
 
@@ -271,4 +272,14 @@ it("fails on unmeasured text, a view that measured nothing of its own, and a req
   expect(() => assertContrast(report({ views: absent }))).toThrow(
     'today / neutral / dark / hovered: did not measure sidebar-word[data-tone=bad] "stopped"',
   );
+});
+
+it.each([
+  ["running 2h", true],
+  ["running", false],
+  ["not running 2h", false],
+])("matches a timed text by its words: %s", (text, matched) => {
+  const needed = { selector: "service-result-running", text: "running", timed: true as const };
+  expect(measures(needed, { selector: "span.service-result-running", text })).toBe(matched);
+  expect(measures(needed, { selector: "span.service-result", text })).toBe(false);
 });

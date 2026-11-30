@@ -784,8 +784,16 @@ async function rendered(window: BrowserWindow, condition: string): Promise<void>
 
 const STATES = ["rest", "hover"] as const;
 
-/** A text a view must measure in a state: a fragment of its selector, and its words. */
-type Required = Partial<Record<(typeof STATES)[number], { selector: string; text: string }[]>>;
+/** A text a view must measure in a state: a fragment of its selector, and its words; timed, the words before a time. */
+type RequiredText = { selector: string; text: string; timed?: true };
+type Required = Partial<Record<(typeof STATES)[number], RequiredText[]>>;
+
+export const measures = (
+  { selector, text, timed }: RequiredText,
+  item: Pick<Judged, "selector" | "text">,
+): boolean =>
+  item.selector.includes(selector) &&
+  (timed ? item.text.startsWith(`${text} `) : item.text === text);
 
 const PINS_KEY = "spi-code.sidebar.pins.v3";
 const PINNED_STOPPED = "entitlements";
@@ -1033,10 +1041,7 @@ export async function assertRenderedContrast(
         failures: failures.size,
         unmeasured: missing.size,
         absent: (required[ctx.state] ?? [])
-          .filter(
-            ({ selector, text }) =>
-              !judged.some((item) => item.selector.includes(selector) && item.text === text),
-          )
+          .filter((needed) => !judged.some((item) => measures(needed, item)))
           .map(({ selector, text }) => `${selector} "${text}"`),
       });
       console.log(
@@ -1221,9 +1226,9 @@ export async function assertRenderedContrast(
       rest: [
         { selector: "yours-head-button", text: "Environment timeout" },
         { selector: "yours-what", text: "Deploy and Test · Prove" },
-        { selector: "service-held", text: "Runs not read" },
+        { selector: "service-held", text: "Runs not read · Showing the read from", timed: true },
         { selector: "service-result", text: "failing" },
-        { selector: "service-result-running", text: "running" },
+        { selector: "service-result-running", text: "running", timed: true },
         { selector: "yours-what", text: "running on PR #112" },
       ],
     });

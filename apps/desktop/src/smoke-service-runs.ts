@@ -22,6 +22,13 @@ function failed(
     notes: [{ text: notes }],
     status: [{ count: { n: 1, atLeast: false }, word: "failed" }],
     link: { label: "Run", url: `${RUNS}/${run}/attempts/1`, kind: "run" as const },
+    groups: [
+      {
+        id: "jobs",
+        label: "Failed job",
+        items: [{ id: "job", title: row.what, detail: "Attempt 1" }],
+      },
+    ],
   };
 }
 
@@ -40,20 +47,25 @@ function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
       result: RESULTS[state],
       at: before((states.length - at) * 8),
       attempt: 1,
-      on: "main",
-      url: `${RUNS}/${id * 100 + at}`,
+      on: rest.notes ? "PR #112" : "main",
+      url: `${RUNS}/${id * 100 + at}/attempts/1`,
     }));
     return { id: `workflow:${id}`, icon, part, what: "", status: [], bars, ...rest };
   }
   const main = failed(
     { id: "main:search", icon: "branch", part: "Validation", what: "Environment timeout" },
     "Deploy and Test · Prove",
-    205,
+    204,
   );
   const sync = failed(
     { id: "run:103#1", icon: "upstream", part: "Sync Upstream", what: "Update upstream branch" },
     "Sync upstream",
     103,
+  );
+  const cascade = failed(
+    { id: "run:301#1", icon: "merge", part: "Cascade Integration", what: "Merge into main" },
+    "Cascade",
+    301,
   );
   return {
     chip: { blocked: 1, other: 1, atLeast: true },
@@ -61,12 +73,23 @@ function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
       {
         id: "blocked",
         label: "Failed",
-        rows: [{ ...main, tone: "bad", tabs: ["overview"], item: main.id, at: before(8) }],
+        rows: [
+          {
+            ...main,
+            tone: "bad",
+            status: [{ count: { n: 1, atLeast: false }, word: "failing" }],
+            link: { ...main.link, label: "Attempt 1" },
+            tabs: ["overview"],
+            item: main.id,
+            at: before(16),
+          },
+          { ...cascade, at: before(8) },
+        ],
         held: [
           {
             text: "Runs not read",
-            at: before(16),
-            rows: [{ ...sync, held: true, at: before(16) }],
+            at: before(8),
+            rows: [{ ...sync, held: true, at: before(8) }],
           },
         ],
       },
@@ -83,15 +106,33 @@ function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
             {
               tone: "bad",
               result: "failing",
-              running: { text: "running", at: before(1), as: "age" },
+              at: before(16),
+              running: { text: "running", at: before(8), as: "age" },
             },
           ),
-          workflow(3, "merge", "Cascade Integration", ["passed", "passed"], { result: "passed" }),
+          workflow(3, "merge", "Cascade Integration", ["passed", "failed"], {
+            result: "failed",
+            at: before(8),
+          }),
           workflow(4, "shield", "CodeQL Analysis", ["running"], {
             tone: "work",
             notes: [{ text: "running on PR #112" }],
             gaps: [{ id: "4", text: "CodeQL Analysis" }],
           }),
+        ],
+        held: [
+          {
+            text: "Runs not read",
+            at: before(8),
+            rows: [
+              workflow(1, "upstream", "Sync Upstream", ["passed", "passed", "passed", "failed"], {
+                result: "failed",
+                gaps: [{ id: "1", text: "Sync Upstream" }],
+                held: true,
+                at: before(8),
+              }),
+            ],
+          },
         ],
       },
     ],
