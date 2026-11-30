@@ -11,7 +11,7 @@ import {
 } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
 import { goBack, openEvidence, routeHash, setOpenSelection } from "../app/navigation.js";
 import { Shell } from "../app/Shell.js";
@@ -134,6 +134,11 @@ function fakeHost() {
       case "thread.unsettle":
         statuses.set(request.payload.threadId, "Open");
         return send("thread.unsettled", request.id, { threadId: request.payload.threadId });
+      case "thread.delete": {
+        const { threadId } = request.payload;
+        started.splice(0, started.length, ...started.filter(({ id }) => id !== threadId));
+        return send("thread.deleted", request.id, { threadId, deleted: true });
+      }
       case "thread.seen":
         return send("thread.seen.result", request.id, { threadId: request.payload.threadId });
       case "models.list":
@@ -183,7 +188,13 @@ function fakeHost() {
     replyToLatest: (type: Request["type"], payload: unknown) => {
       const request = [...posted].reverse().find((entry) => entry.type === type);
       if (!request) throw new Error(`No posted ${type}`);
-      send(type === "thread.settle" ? "thread.settled" : "thread.unsettled", request.id, payload);
+      const reply =
+        type === "thread.settle"
+          ? "thread.settled"
+          : type === "thread.delete"
+            ? "thread.deleted"
+            : "thread.unsettled";
+      send(reply, request.id, payload);
     },
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
     relist: () => send("threads.result", "push", { threads: summaries() }),
@@ -613,6 +624,144 @@ it("settles with Undo, keeps settled threads in the footer, and nests below a pi
   await act(async () => pin("indexer"));
   expect(group("Other threads")).toEqual([]);
   expect(all('#app-sidebar [data-nested] [data-thread-row="t1"]')).toHaveLength(1);
+});
+
+describe("deleting a done thread", () => {
+  const rows = (name: string) =>
+    all(`#app-sidebar [aria-label="${name}"] [data-thread-row]`).map(
+      (row) => row.dataset.threadRow,
+    );
+  const menu = async (id: string) => {
+    await act(async () =>
+      container
+        .querySelector(`[data-thread-row="${id}"]`)
+        ?.dispatchEvent(
+          new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
+        ),
+    );
+    return [
+      ...document.querySelectorAll<HTMLElement>(`[data-thread-menu="${id}"] [role="menuitem"]`),
+    ];
+  };
+  const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+  const answer = async (label: string) => {
+    const button = [...(dialog()?.querySelectorAll("button") ?? [])].find(
+      ({ textContent }) => textContent === label,
+    );
+    if (!button) throw new Error(`No ${label}`);
+    await click(button);
+  };
+  const ask = async (id: string) => {
+    const item = (await menu(id)).find(({ textContent }) => textContent === "Delete");
+    if (!item) throw new Error("No Delete");
+    await click(item);
+  };
+  const landed = {
+    scope: "indexer",
+    title: "Landed",
+    landsIn: {
+      target: "fork-main" as const,
+      branch: "spi/landed",
+      baseRef: "refs/remotes/origin/main",
+      worktree: "/worktrees/landed",
+      head: "a".repeat(40),
+    },
+    request: {
+      forge: "github" as const,
+      repository: "osdu/indexer",
+      requestNumber: 12,
+      url: "https://github.com/osdu/indexer/pull/12",
+    },
+  };
+
+  beforeEach(async () => {
+    host.addThread("open", { scope: "legal", title: "Still open" }, "Open");
+    host.addThread("gone", landed, "Settled");
+    host.addThread("other", { scope: "storage", title: "Other" }, "Settled");
+    await act(async () => {
+      host.relist();
+      window.location.hash = "#thread/gone";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await click(buttonNamed(/^Done 2/));
+  });
+
+  it("asks first, sends nothing on Cancel, and is offered on done rows only", async () => {
+    expect((await menu("open")).map(({ textContent }) => textContent)).toEqual([
+      "Open",
+      "Mark done",
+    ]);
+    await ask("gone");
+    expect(dialog()?.textContent).toContain("Delete “Landed”?");
+    expect(dialog()?.textContent).toContain("spi/landed");
+    expect(dialog()?.textContent).toContain("PR #12");
+    await answer("Cancel");
+    expect(dialog()).toBeNull();
+    expect(host.sent("thread.delete")).toEqual([]);
+    expect(rows("Done threads")).toEqual(["gone", "other"]);
+  });
+
+  it("forgets the thread for good and moves off its page", async () => {
+    await ask("gone");
+    await answer("Delete");
+    expect(host.sent("thread.delete").map(({ payload }) => payload)).toEqual([
+      { threadId: "gone" },
+    ]);
+    expect(window.location.hash).toBe("#thread/open");
+    expect(rows("Done threads")).toEqual(["other"]);
+    expect(buttonNamed(/^Done 1/)).toBeTruthy();
+
+    // A list and an event the host sent before it deleted the thread.
+    await act(async () => {
+      host.addThread("gone", landed, "Settled");
+      host.relist();
+      host.events("gone", [
+        { threadId: "gone", sequence: 9, at: 1, type: "thread.seen", seenSequence: 8 },
+      ]);
+    });
+    expect(rows("Done threads")).toEqual(["other"]);
+    expect(Object.keys(threadStore.getState().events)).not.toContain("gone");
+
+    const subscribed = host.sent("thread.subscribe").length;
+    await act(async () => {
+      threadStore.getState().open("gone");
+      host.hello();
+    });
+    expect(
+      host
+        .sent("thread.subscribe")
+        .slice(subscribed)
+        .map(({ payload }) => payload),
+    ).not.toContainEqual(expect.objectContaining({ threadId: "gone" }));
+  });
+
+  it("forgets a thread on its journal's delete, before the host answers", async () => {
+    host.silent.add("thread.delete");
+    await ask("gone");
+    await answer("Delete");
+    expect(rows("Done threads")).toEqual(["gone", "other"]);
+    await act(async () =>
+      host.events("gone", [{ threadId: "gone", sequence: 9, at: 1, type: "thread.deleted" }]),
+    );
+    expect(rows("Done threads")).toEqual(["other"]);
+    await act(async () => {
+      window.location.hash = "#today";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      host.replyToLatest("thread.delete", { threadId: "gone", deleted: true });
+    });
+    expect(window.location.hash).toBe("#today");
+  });
+
+  it("keeps the row and says why when the host refuses", async () => {
+    host.failing.add("thread.delete");
+    await ask("other");
+    await answer("Delete");
+    expect(rows("Done threads")).toEqual(["gone", "other"]);
+    expect(document.querySelector(".settle-toast")?.textContent).toBe(
+      "Not deleted: Other. Host request failed",
+    );
+    expect(window.location.hash).toBe("#thread/gone");
+  });
 });
 
 it("chooses from the refreshed list after settling and does not override newer navigation", async () => {

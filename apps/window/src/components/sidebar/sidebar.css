@@ -86,11 +86,20 @@
 .thread-item:is(:hover, :focus-within) .sidebar-thread-settle { display: grid; }
 .thread-item:is(:hover, :focus-within):has(.sidebar-thread-settle) .sidebar-thread-end { visibility: hidden; }
 .sidebar-settled { flex: none; display: flex; flex-direction: column; min-height: 0; padding: 4px 8px; border-top: 1px solid var(--border-soft); }
-.sidebar-settled-list { max-height: 40vh; overflow-y: auto; padding-bottom: 4px !important; }
+.sidebar-settled-list { max-height: 40vh; overflow-y: auto; padding-top: 4px !important; }
 .sidebar-settled-row { display: flex; align-items: center; gap: 6px; }
 .sidebar-settled-toggle { flex: 1; display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-sm); text-align: left; cursor: default; }
 .sidebar-settled-toggle:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .sidebar-settled-toggle:disabled { opacity: 0.7; }
 .sidebar-settled-toggle .sidebar-thread-count { margin-left: auto; }
 .sidebar-settled-chevron { margin-left: 6px; transition: transform .12s ease-out; }
-.sidebar-settled[data-open] .sidebar-settled-chevron { transform: rotate(-90deg); }
+.sidebar-settled[data-open] .sidebar-settled-chevron { transform: rotate(90deg); }
+.thread-delete-backdrop { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.25); -webkit-app-region: no-drag; }
+.thread-delete { position: fixed; top: 50%; left: 50%; z-index: 41; box-sizing: border-box; width: min(400px, calc(100vw - 48px)); padding: 18px 20px 16px; transform: translate(-50%, -50%); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); box-shadow: 0 20px 60px rgb(0 0 0 / 0.24); color: var(--text); font: var(--text-md)/1.5 var(--font-sans); outline: none; -webkit-app-region: no-drag; }
+.thread-delete-title { margin: 0; color: var(--text-strong); font-size: var(--text-lg); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.thread-delete-why { margin: 6px 0 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.thread-delete-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.thread-delete-button { padding: 4px 12px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font: inherit; cursor: default; }
+.thread-delete-button:hover { background: var(--hover); }
+.thread-delete-button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.thread-delete-button[data-danger] { border-color: var(--error); color: var(--error-text); font-weight: 600; }

@@ -9,11 +9,12 @@ const SHOWN_MS = 6000;
 
 export function SettleToast() {
   const undo = useStore(threadStore, (state) => state.undo);
+  const notDeleted = useStore(threadStore, (state) => state.notDeleted);
   useEffect(() => {
-    if (!undo) return;
+    if (!undo && !notDeleted) return;
     const timer = setTimeout(() => threadStore.getState().dismissUndo(), SHOWN_MS);
     return () => clearTimeout(timer);
-  }, [undo]);
+  }, [undo, notDeleted]);
   return (
     <div className="pin-notice settle-toast" data-placement="window" role="status">
       {undo && (
@@ -29,6 +30,11 @@ export function SettleToast() {
           >
             Undo
           </button>
+        </span>
+      )}
+      {notDeleted && (
+        <span className="pin-notice-body">
+          <span className="pin-notice-text">{notDeleted}</span>
         </span>
       )}
     </div>

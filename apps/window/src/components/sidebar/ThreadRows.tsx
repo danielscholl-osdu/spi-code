@@ -4,7 +4,7 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
-import { parseRoute, type Route } from "../../app/navigation.js";
+import { parseRoute, type Route, replaceRoute } from "../../app/navigation.js";
 import { shiftShortcutLabel } from "../../app/shortcuts.js";
 import { watchStore } from "../../store/watch.js";
 import { requestInSweep } from "../../threads/request-ownership.js";
@@ -12,6 +12,7 @@ import { scopeLabel } from "../../threads/scopes.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
 import { Icon } from "../icons/Icon.js";
+import { DeleteThreadDialog } from "./DeleteThreadDialog.js";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui-sidebar.js";
 
 export function age(at: number, now: number): string {
@@ -87,12 +88,18 @@ export function ThreadRow({
   onNavigate(route: Route): void;
 }) {
   const now = useNow(60_000);
+  const [deleting, setDeleting] = useState(false);
   const snapshot = useStore(watchStore, (state) => state.snapshot);
   const request = thread.thread.request;
   const settle = () =>
     threadStore.getState().settle(thread, (threads) => {
       const next = routeAfterSettle(threads, thread.id);
       if (next) onNavigate(next);
+    });
+  const remove = () =>
+    threadStore.getState().remove(thread, (threads) => {
+      const next = routeAfterSettle(threads, thread.id);
+      if (next) replaceRoute(next);
     });
   const unreadable = thread.status === "Can't be read";
   const open = () => {
@@ -150,12 +157,21 @@ export function ThreadRow({
                   </ContextMenu.Item>
                   <ContextMenu.Separator className="sidebar-menu-separator" />
                   {thread.status === "Settled" ? (
-                    <ContextMenu.Item
-                      className="pin-menu-item"
-                      onClick={() => threadStore.getState().unsettle(thread.id)}
-                    >
-                      Reopen
-                    </ContextMenu.Item>
+                    <>
+                      <ContextMenu.Item
+                        className="pin-menu-item"
+                        onClick={() => threadStore.getState().unsettle(thread.id)}
+                      >
+                        Reopen
+                      </ContextMenu.Item>
+                      <ContextMenu.Item
+                        className="pin-menu-item"
+                        data-danger
+                        onClick={() => setDeleting(true)}
+                      >
+                        Delete
+                      </ContextMenu.Item>
+                    </>
                   ) : (
                     <ContextMenu.Item
                       className="pin-menu-item"
@@ -169,6 +185,14 @@ export function ThreadRow({
               </ContextMenu.Positioner>
             </ContextMenu.Portal>
           </ContextMenu.Root>
+          {thread.status === "Settled" && (
+            <DeleteThreadDialog
+              thread={thread}
+              open={deleting}
+              onOpenChange={setDeleting}
+              onDelete={remove}
+            />
+          )}
           {request && (
             <a
               className="sidebar-thread-request"
@@ -252,13 +276,6 @@ export function SettledFooter({
   }, [settled.length]);
   return (
     <div className="sidebar-settled" data-open={open || undefined}>
-      {open && (
-        <SidebarMenu aria-label="Done threads" className="sidebar-settled-list">
-          {settled.map((thread) => (
-            <ThreadRow key={thread.id} thread={thread} current={current} onNavigate={onNavigate} />
-          ))}
-        </SidebarMenu>
-      )}
       <div className="sidebar-settled-row">
         <button
           type="button"
@@ -271,6 +288,13 @@ export function SettledFooter({
           <Icon name="chevR" size={13} stroke={2} className="sidebar-settled-chevron" />
         </button>
       </div>
+      {open && (
+        <SidebarMenu aria-label="Done threads" className="sidebar-settled-list">
+          {settled.map((thread) => (
+            <ThreadRow key={thread.id} thread={thread} current={current} onNavigate={onNavigate} />
+          ))}
+        </SidebarMenu>
+      )}
     </div>
   );
 }

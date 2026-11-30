@@ -75,6 +75,8 @@ type ThreadsState = {
   pending: Readonly<Record<string, PendingSend>>;
   /** Threads whose Stop was pressed and whose turn has not ended. */
   stopping: Readonly<Record<string, true>>;
+  /** Threads the host deleted, which a list or event it sent earlier must not bring back. */
+  deleted: Readonly<Record<string, true>>;
   /** The host's last list, which `threads` shows with what this window knows sooner. */
   listed: readonly ThreadSummary[] | null;
   /** Threads the host started for this window that its list does not hold yet. */
@@ -85,6 +87,8 @@ type ThreadsState = {
   /** The row or popover open now, which ⌘N carries. */
   target: AskTarget | null;
   undo: { id: string; title: string } | null;
+  /** Why the last delete was refused, until dismissed or replaced. */
+  notDeleted: string | null;
   setTarget(target: AskTarget | null): void;
   startDraft(
     scope: string,
@@ -112,6 +116,8 @@ type ThreadsState = {
   settle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
   unsettle(threadId: string, options?: { restore?: boolean }): void;
   toggle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
+  /** Deletes a thread for good; its worktree and branch stay. */
+  remove(thread: ThreadSummary, onRemoved?: (threads: readonly ThreadSummary[]) => void): void;
   dismissUndo(): void;
   choose(key: string, choice: ModelChoice): void;
   listModels(): void;
@@ -244,7 +250,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }),
       });
     };
-    const setListed = (threads: readonly ThreadSummary[] | null) => {
+    const setListed = (listed: readonly ThreadSummary[] | null) => {
+      const { deleted } = get();
+      const threads = listed?.filter(({ id }) => !deleted[id]) ?? null;
       set(({ started }) => ({
         listed: threads,
         started: threads
@@ -261,11 +269,24 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           setListed(null);
           return;
         }
-        onListed?.(reply.payload.threads);
+        onListed?.(reply.payload.threads.filter(({ id }) => !get().deleted[id]));
       });
     const subscribe = (threadId: string) => {
       const fromSequence = get().events[threadId]?.at(-1)?.sequence ?? 0;
       request("thread.subscribe", { threadId, fromSequence });
+    };
+    const forget = (threadId: string) => {
+      set((state) => ({
+        deleted: { ...state.deleted, [threadId]: true },
+        events: without(state.events, threadId),
+        failures: without(state.failures, threadId),
+        choices: without(state.choices, threadId),
+        pending: without(state.pending, threadId),
+        stopping: without(state.stopping, threadId),
+        started: without(state.started, threadId),
+        undo: state.undo?.id === threadId ? null : state.undo,
+      }));
+      setListed(get().listed);
     };
     const message = (
       threadId: string,
@@ -355,6 +376,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       failures: {},
       pending: {},
       stopping: {},
+      deleted: {},
       listed: null,
       started: {},
       catalog: null,
@@ -362,6 +384,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       draft: null,
       target: null,
       undo: null,
+      notDeleted: null,
       setTarget: (target) => set({ target }),
       startDraft(scope, target, from, text, landsIn) {
         draftSerial += 1;
@@ -510,6 +533,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         });
       },
       open(threadId) {
+        if (get().deleted[threadId]) return;
         if (!get().catalog) get().listModels();
         const summary = get().threads?.find((thread) => thread.id === threadId);
         if (summary?.status === "Can't be read") return;
@@ -529,7 +553,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             set(({ failures }) => ({ failures: { ...failures, [thread.id]: reason } }));
             return;
           }
-          set({ undo: { id: thread.id, title: thread.thread.title ?? "Untitled thread" } });
+          set({
+            undo: { id: thread.id, title: thread.thread.title ?? "Untitled thread" },
+            notDeleted: null,
+          });
           list(onSettled);
         });
       },
@@ -552,7 +579,22 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         if (thread.status === "Settled") get().unsettle(thread.id);
         else get().settle(thread, onSettled);
       },
-      dismissUndo: () => set({ undo: null }),
+      remove(thread, onRemoved) {
+        request("thread.delete", { threadId: thread.id }, (reply) => {
+          const reason = failed(reply);
+          if (reason) {
+            set({
+              undo: null,
+              notDeleted: `Not deleted: ${thread.thread.title ?? "Untitled thread"}. ${reason}`,
+            });
+          } else {
+            forget(thread.id);
+            onRemoved?.(get().threads ?? []);
+          }
+          list();
+        });
+      },
+      dismissUndo: () => set({ undo: null, notDeleted: null }),
       choose: (key, choice) => set(({ choices }) => ({ choices: { ...choices, [key]: choice } })),
       listModels: () => request("models.list", {}),
       receive(input) {
@@ -586,6 +628,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         else if (reply.type === "models.result") set({ catalog: reply.payload });
         else if (reply.type === "thread.events") {
           const { threadId, events } = reply.payload;
+          if (get().deleted[threadId]) return;
+          if (events.some(({ type }) => type === "thread.deleted")) {
+            forget(threadId);
+            return;
+          }
           const known = get().events[threadId] ?? [];
           const after = known.at(-1)?.sequence ?? 0;
           const fresh = events.filter(({ sequence }) => sequence > after);
