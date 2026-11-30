@@ -4,8 +4,10 @@
 import type { ServiceAlertRow } from "@spi-code/contracts";
 import { Fragment, useState } from "react";
 import { LinkPill } from "../../components/kit/LinkPill.js";
-import { ListSection, listsOf, NotRead } from "./lists.js";
+import { ListSection, listsOf } from "./lists.js";
+import { NotRead } from "./NotRead.js";
 import type { ServiceTab, TabProps } from "./tabs.js";
+import "./security.css";
 
 type Alert = ServiceAlertRow["alerts"][number];
 

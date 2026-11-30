@@ -63,9 +63,15 @@ try {
       typeOnly: true,
     },
     {
-      bindings: ["import type { ServiceAlertRow, ServiceUpstreamSecurity }"],
+      bindings: ["import type { ServiceUpstreamSecurity }"],
       source: "watch/service-upstream",
       module: "service-upstream",
+      typeOnly: true,
+    },
+    {
+      bindings: ["import type { ServiceAlertRow }"],
+      source: "watch/service-security",
+      module: "service-security",
       typeOnly: true,
     },
     {

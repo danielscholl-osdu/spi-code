@@ -6,7 +6,8 @@ import { LinkPill } from "../../components/kit/LinkPill.js";
 import { PendingList, useForkPending } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { When } from "../../time.js";
-import { ListSection, listsOf, NotRead } from "./lists.js";
+import { ListSection, listsOf } from "./lists.js";
+import { NotRead } from "./NotRead.js";
 import type { ServiceTab, TabProps } from "./tabs.js";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

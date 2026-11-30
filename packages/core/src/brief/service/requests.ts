@@ -9,7 +9,7 @@ import type { LineModel } from "../../model/lines.js";
 import type { SweepReads } from "../../sweep/index.js";
 import { plainText } from "../../readings/index.js";
 import { isSyncTracker, syncPair } from "../repo-today.js";
-import { readOf } from "../service-upstream.js";
+import { readOf } from "../read-of.js";
 import { listRead, listReads } from "../service-work.js";
 import type { ServiceRow } from "./contract.js";
 

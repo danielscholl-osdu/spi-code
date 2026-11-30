@@ -12,7 +12,7 @@ import type { SweepReads } from "../../sweep/index.js";
 import type { UpstreamGap } from "../../upstream/contract.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";
-import { readOf } from "../service-upstream.js";
+import { readOf } from "../read-of.js";
 import { forkRequests } from "./requests.js";
 
 /** What a held row was kept from; "record" is the repository's, older than its own fresh lists. */

@@ -9,7 +9,7 @@ import { plainText } from "../readings/index.js";
 import type { SweepReads } from "../sweep/index.js";
 import { gateOf } from "./pr-gate.js";
 import { syncCompanions } from "./repo-today.js";
-import { readOf } from "./service-upstream.js";
+import { readOf } from "./read-of.js";
 import { checksOf } from "./service-work-checks.js";
 
 const time = (at?: string) => at && Number.isFinite(Date.parse(at)) ? at : undefined;

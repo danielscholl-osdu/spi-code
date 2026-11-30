@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { SecurityCount, SecurityLaneId, SecurityList, SecurityUnread } from "./contract.js";
-import { closedFix, groupOf, NO_FILE, readOf } from "../brief/service-upstream.js";
+import { readOf } from "../brief/read-of.js";
+import { closedFix, groupOf, NO_FILE } from "../brief/service-security.js";
 import type { CoreContext } from "../context.js";
 import type {
   CodeAlertFact,

@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { ObservedAtSchema } from "./evidence.js";
-import { ReadFields } from "./service-upstream.js";
+import { ReadFields } from "./service-read.js";
 
 const WorkLink = z.strictObject({ number: z.int().positive(), url: z.string() });
 const WorkRow = WorkLink.extend({
