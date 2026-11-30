@@ -593,7 +593,7 @@ it("stops between every filesystem operation without starting another or droppin
     return cutDb;
   };
   const run = (name: (typeof operations)[number], args: never[]) =>
-    (actual[name] as (...input: never[]) => Promise<unknown>)(...args) as never;
+    (actual[name] as (...input: never[]) => Promise<unknown>)(...args);
   const mockOperations = (
     operation: (name: (typeof operations)[number], args: never[]) => Promise<unknown>,
   ) => {
