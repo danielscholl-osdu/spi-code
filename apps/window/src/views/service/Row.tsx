@@ -231,6 +231,7 @@ function FoldItem({ row, context }: { row: ChildRow; context: RowContext }) {
               <Parts parts={notes} />
             </small>
           )}
+          {row.link && <RequestOwner url={row.link.url} compact />}
         </span>
         <span className="yours-when">
           <When row={row} />

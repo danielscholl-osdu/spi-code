@@ -872,16 +872,21 @@ describe("Thread and Changes", () => {
           body: {
             ...fixture,
             services: fixture.services?.map((service) =>
-              service.service === "partition" && service.work
+              service.service === "partition" && service.view?.work
                 ? {
                     ...service,
-                    work: {
-                      ...service.work,
-                      pulls: {
-                        ...service.work.pulls,
-                        rows: service.work.pulls.rows.map((row, index) =>
-                          index === 0 ? { ...row, number: 42, url } : row,
-                        ),
+                    view: {
+                      ...service.view,
+                      work: {
+                        ...service.view.work,
+                        sections: service.view.work.sections.map((section, at) => ({
+                          ...section,
+                          rows: section.rows.map((row, index) =>
+                            at === 0 && index === 0 && row.link
+                              ? { ...row, link: { ...row.link, url } }
+                              : row,
+                          ),
+                        })),
                       },
                     },
                   }

@@ -1,0 +1,283 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { Link, ServiceRow, ViewSnapshot } from "@spi-code/contracts";
+import { expect, it } from "vitest";
+import {
+  onFork,
+  pendingRequests,
+  requestInSweep,
+  requestKey,
+  threadOwningRequest,
+} from "./request-ownership.js";
+import type { ThreadSummary } from "./store.js";
+
+const PR = "https://github.com/Azure/osdu-spi-search/pull/77";
+const UPSTREAM = "https://community.opengroup.org/osdu/platform/system/search-service";
+const MR = `${UPSTREAM}/-/merge_requests/910`;
+
+const link = (url: string, kind: Link["kind"] = "pr") => ({ kind, label: "it", url });
+const bare = { part: "Main", icon: "branch", what: "It", status: [] };
+const row = (url: string, more: object = {}) =>
+  ({ ...bare, id: url, link: link(url), ...more }) as unknown as ServiceRow;
+const fold = (url: string) =>
+  row(url, { link: undefined, fold: [{ id: "merged", rows: [row(url)] }] });
+const section = (rows: ServiceRow[], held: ServiceRow[] = []) => ({
+  id: "history",
+  label: "It",
+  rows,
+  ...(held.length ? { held: [{ text: "not read", rows: held }] } : {}),
+});
+const member = (url: string, more: object = {}) => ({
+  id: url,
+  ids: [],
+  fork: "search",
+  primary: link(url),
+  ...more,
+});
+const cause = (kind: string, url: string) => ({
+  kind,
+  forks: [{ fork: "search", objects: [{ id: url, url }] }],
+});
+const open = (url: string) => ({ total: 1, shown: [{ iid: 910, url }], drafts: 0, idle: 0 });
+const upstream = (more: object) => ({
+  upstreamSecurity: {
+    upstream: { count: 0, toPort: { read: true }, nextSync: { read: true }, ...more },
+  },
+});
+const pulls = (rows: object[]) => ({ work: { pulls: { rows }, issues: { rows: [] } } });
+const listed = { number: 77, title: "It", url: PR, state: "merged", head: "a", base: "main" };
+
+type Drawn = {
+  lines?: object[];
+  causes?: object[];
+  overview?: ServiceRow[];
+  after?: object[];
+  page?: object[];
+  service?: object;
+};
+/** A sweep whose one fork, search, draws what the case gives. */
+function sweep(drawn: Drawn = {}): ViewSnapshot {
+  const { lines = [], causes = [], overview = [], after = [], page = [], service = {} } = drawn;
+  const view = {
+    upstream: UPSTREAM,
+    overview: { sections: [{ id: "waiting", label: "To do", rows: overview }], after },
+    work: { sections: page },
+  };
+  return {
+    briefing: { lines, today: { causes: { rows: causes } } },
+    services: [{ service: "search", home: { repo: "Azure/osdu-spi-search" }, view, ...service }],
+  } as unknown as ViewSnapshot;
+}
+
+type Request = NonNullable<ThreadSummary["thread"]["request"]>;
+const request = (url = PR): Request => ({
+  forge: url.includes("merge_requests") ? "gitlab" : "github",
+  repository: "any",
+  requestNumber: Number(/\d+$/.exec(url)?.[0]),
+  url,
+});
+const thread = (id: string, url: string | null = PR, more: object = {}, updatedAt = 1) =>
+  ({
+    id,
+    thread: { scope: "search", title: id, ...(url ? { request: request(url) } : {}), ...more },
+    status: "Open",
+    sequence: 1,
+    updatedAt,
+    settledAt: null,
+    done: false,
+  }) as ThreadSummary;
+
+it.each<[string, string, Drawn]>([
+  ["a Today member", PR, { lines: [{ members: [member(PR)] }] }],
+  ["a member of a Today group", PR, { lines: [{ members: [member(PR), member(MR)] }] }],
+  ["a release in Today's Backlog", PR, { causes: [cause("release", PR)] }],
+  ["a Dependabot PR in Today's Backlog", PR, { causes: [cause("dependabot", PR)] }],
+  ["another PR in Today's Backlog", PR, { causes: [cause("other", PR)] }],
+  ["an Overview row", PR, { overview: [row(PR)] }],
+  ["an Overview row kept from an older read", PR, { overview: [row(PR, { held: true })] }],
+  ["a merge request's Overview row", MR, { overview: [row(MR, { link: link(MR, "mr") })] }],
+  ["Overview's Backlog", PR, { after: [section([row(PR)])] }],
+  ["Overview's Backlog under a band", PR, { after: [section([], [row(PR)])] }],
+  ["a fold in Overview's Activity", PR, { after: [section([fold(PR)])] }],
+  ["a PRs and issues row", PR, { page: [section([row(PR)])] }],
+  ["a PRs and issues row under a band", PR, { page: [section([], [row(PR)])] }],
+  ["a fold in PRs and issues' Activity", PR, { page: [section([fold(PR)])] }],
+  ["a fold under a band", PR, { page: [section([], [fold(PR)])] }],
+  [
+    "a saved sweep's older list, which its tab draws",
+    PR,
+    { service: { view: undefined, ...pulls([listed]) } },
+  ],
+  ["Open upstream", MR, { service: upstream({ open: { read: true, list: open(MR) } }) }],
+  [
+    "Open upstream's kept rows",
+    MR,
+    { service: upstream({ open: { read: false, list: open(MR) } }) },
+  ],
+  [
+    "a merge to port",
+    MR,
+    { service: upstream({ open: { read: true }, toPort: { read: true, mrs: [{ url: MR }] } }) },
+  ],
+])("is cleared by %s", (_, url, drawn) => {
+  expect(pendingRequests([thread("t", url)], sweep(drawn))).toEqual([]);
+});
+
+it.each<[string, string, Drawn]>([
+  ["no row", PR, {}],
+  ["an older work record Activity leaves out", PR, { service: pulls([listed]) }],
+  ["an open PR only that record lists", PR, { service: pulls([{ ...listed, state: "open" }]) }],
+  [
+    "Open upstream counting it as a draft or an idle one",
+    MR,
+    {
+      service: upstream({
+        open: { read: true, list: { total: 2, shown: [], drafts: 1, idle: 1 } },
+      }),
+    },
+  ],
+  ["Open upstream not read", MR, { service: upstream({ open: { read: false } }) }],
+  [
+    "Open upstream read, its kept rows another's",
+    MR,
+    {
+      service: upstream({ open: { read: false, list: open(`${UPSTREAM}/-/merge_requests/898`) } }),
+    },
+  ],
+  [
+    "a heading for a list not read",
+    PR,
+    { page: [{ ...section([]), gap: "search's pull requests" }] },
+  ],
+  [
+    "the next sync's PR",
+    PR,
+    {
+      service: upstream({
+        open: { read: true },
+        nextSync: { read: true, queue: { behind: 1, held: { pr: { url: PR } }, next: [] } },
+      }),
+    },
+  ],
+  ["a link in an opened row", PR, { overview: [row("x", { link: undefined, also: [link(PR)] })] }],
+  [
+    "a link in an opened row's group",
+    PR,
+    {
+      overview: [
+        row("x", { link: undefined, groups: [{ id: "g", items: [{ id: "i", link: link(PR) }] }] }),
+      ],
+    },
+  ],
+  ["a retry's link", PR, { overview: [row("x", { link: link("x", "run"), retry: link(PR) })] }],
+  ["a row of another kind", PR, { overview: [row(PR, { link: link(PR, "other") })] }],
+  [
+    "a Today member with no link out",
+    PR,
+    { lines: [{ members: [{ ...member(PR), primary: undefined }] }] },
+  ],
+  ["an alert cause", PR, { causes: [cause("alert", PR)] }],
+  ["an issue cause", PR, { causes: [cause("issue", PR)] }],
+  [
+    "a fleet member its group draws no row for",
+    PR,
+    { lines: [{ members: [member(PR, { fork: "fleet" }), member(MR)] }] },
+  ],
+  [
+    "a fork whose page was not read",
+    PR,
+    { service: { home: undefined, view: undefined, ...pulls([listed]) } },
+  ],
+])("stays pending past %s", (_, url, drawn) => {
+  expect(pendingRequests([thread("t", url)], sweep(drawn)).map(({ key }) => key)).toEqual([
+    requestKey(url),
+  ]);
+});
+
+it("is pending again when its row leaves in a later sweep", () => {
+  const threads = [thread("t")];
+  const states = [sweep(), sweep({ overview: [row(PR)] }), sweep()];
+  expect(states.map((state) => pendingRequests(threads, state).length)).toEqual([1, 0, 1]);
+});
+
+it.each([
+  ["GitHub's repository case", PR, "https://github.com/azure/OSDU-SPI-search/pull/77"],
+  ["the host's case", PR, "https://GITHUB.com/Azure/osdu-spi-search/pull/77"],
+  ["a trailing slash", PR, `${PR}/`],
+  ["a query", PR, `${PR}?w=1`],
+  ["a fragment", PR, `${PR}#issuecomment-1`],
+  ["all of them", PR, "https://GitHub.com/AZURE/osdu-spi-search/pull/77/?w=1#top"],
+  ["GitLab's route without /-/", MR, MR.replace("/-/", "/")],
+  ["GitLab's routes with a query and a slash", MR, `${MR.replace("/-/", "/")}/?tab=1#note_2`],
+  ["a path that is no request's", "https://example.com/a", "https://example.com/a/?b#c"],
+])("spells one request alike through %s", (_, a, b) => {
+  expect(requestKey(b)).toBe(requestKey(a));
+  expect(requestInSweep(sweep({ overview: [row(a)] }), b)).toBe(true);
+});
+
+it.each([
+  ["host", PR, PR.replace("github.com", "github.example.com")],
+  ["repository", PR, PR.replace("search", "storage")],
+  ["number", PR, `${PR}1`],
+  ["kind", PR, PR.replace("/pull/", "/issues/")],
+  ["kind on one host", PR, PR.replace("/pull/", "/merge_requests/")],
+  ["page of the request", PR, `${PR}/files`],
+  ["GitLab project", MR, MR.replace("search-service", "storage")],
+  ["GitLab project's case", MR, MR.replace("osdu/platform", "OSDU/platform")],
+  ["GitLab host", MR, MR.replace("community.opengroup.org", "gitlab.com")],
+])("keeps requests of another %s apart", (_, a, b) => {
+  expect(requestKey(b)).not.toBe(requestKey(a));
+  expect(requestInSweep(sweep({ overview: [row(a)] }), b)).toBe(false);
+});
+
+const landed = (url: string) => ({
+  landsIn: { target: "request", forge: "github", repository: "any", requestNumber: 77 },
+  request: request(url),
+});
+it.each<[string, ThreadSummary[], string]>([
+  ["the newest", [thread("a", PR, {}, 1), thread("b", PR, {}, 2)], "b"],
+  ["an id where they are as new", [thread("b"), thread("a")], "a"],
+  ["the newest across spellings", [thread("a", `${PR}/`, {}, 3), thread("b", PR, {}, 2)], "a"],
+  ["one attached to it", [thread("a", PR, {}, 1), thread("b", null, landed(PR), 2)], "b"],
+  ["the one that opened it", [thread("a", PR, {}, 2), thread("b", null, landed(PR), 1)], "a"],
+])("gives a request one owner, %s, dashed as solid", (_, threads, owner) => {
+  for (const order of [threads, [...threads].reverse()]) {
+    const pending = pendingRequests(order, sweep());
+    expect(pending.map(({ thread }) => thread.id)).toEqual([owner]);
+    expect(threadOwningRequest(order, undefined, [PR])?.id).toBe(owner);
+  }
+});
+
+it("keeps a request once when two threads share its title, and two requests apart", () => {
+  const twice = [thread("a", PR, { title: "One" }), thread("b", PR, { title: "One" })];
+  expect(pendingRequests(twice, sweep())).toHaveLength(1);
+  const two = [thread("a", PR, { title: "One" }), thread("b", `${PR}1`, { title: "One" })];
+  expect(new Set(pendingRequests(two, sweep()).map(({ key }) => key)).size).toBe(2);
+});
+
+it("draws nothing pending until the threads are listed", () => {
+  expect(pendingRequests(null, sweep())).toEqual([]);
+  expect(pendingRequests([], sweep())).toEqual([]);
+  expect(threadOwningRequest(null, undefined, [PR])).toBeUndefined();
+});
+
+it("claims nothing cleared without a sweep", () => {
+  expect(requestInSweep(null, PR)).toBe(false);
+  expect(pendingRequests([thread("t")], null)).toHaveLength(1);
+});
+
+it.each<[string, boolean, string, Partial<Request>, object?]>([
+  ["its own repository's", true, PR, {}],
+  ["its repository in another case", true, PR.replace("Azure", "AZURE"), {}],
+  ["its upstream project's", true, MR, {}],
+  ["its upstream project's older route", true, MR.replace("/-/", "/"), {}],
+  ["another repository's", false, PR.replace("search", "storage"), {}],
+  ["another host's", false, PR.replace("github.com", "github.example.com"), {}],
+  ["another project's", false, MR.replace("search-service", "storage"), {}],
+  ["another forge's", false, PR, { forge: "gitlab" }],
+  ["another number's", false, PR, { requestNumber: 78 }],
+  ["an upstream project not read", true, MR, {}, { view: undefined }],
+])("lands a request on a fork: %s", (_, on, url, more, service = {}) => {
+  expect(onFork(sweep({ service }), "search", { ...request(url), ...more })).toBe(on);
+});

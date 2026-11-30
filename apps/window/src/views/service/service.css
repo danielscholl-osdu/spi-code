@@ -50,6 +50,7 @@
 .service-page .today-table { --yours-columns: 18px 156px minmax(0, 1fr) 134px 124px 92px; max-width: none; }
 .service-overview .today-table:empty { display: none; }
 .service-overview :is(.yours-section, .today-calm):last-child { margin-bottom: 0; }
+.service-overview .yours-section[data-section="pending"]:first-child { margin-top: 0; }
 .service-page :is(.yours-what, .yours-where) { overflow-wrap: anywhere; }
 .service-page .yours-what small { line-height: 20px; }
 .service-page .yours-open { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }

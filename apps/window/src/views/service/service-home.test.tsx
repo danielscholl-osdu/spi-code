@@ -331,7 +331,7 @@ it("draws a thread's PR dashed on the place before a sweep holds it, then solid 
   const swap = await mount(unswept, "#service/search/pulls");
   expect(marks(pr.url)).toEqual({ pending: 1, owned: 0 });
   expect(marks(mr)).toEqual({ pending: 0, owned: 0 });
-  expect($(`[data-request="${pr.url}"]`)?.textContent).toContain("pending · not yet in a sweep");
+  expect($(`[data-request="${pr.url}"]`)?.textContent).toContain("from a thread1pendingThread ›");
   await swap(swept);
   expect(marks(pr.url)).toEqual({ pending: 0, owned: 1 });
   expect($(`[data-row="pulls:${pr.number}"] [data-state="owned"]`)).not.toBeNull();
@@ -340,16 +340,21 @@ it("draws a thread's PR dashed on the place before a sweep holds it, then solid 
   expect(marks(mr)).toEqual({ pending: 1, owned: 0 });
 });
 
-const requestThread = (url: string, forge: "github" | "gitlab", requestNumber: number) => ({
-  id: `thread-${forge}`,
+const requestThread = (
+  url: string,
+  forge: "github" | "gitlab",
+  requestNumber: number,
+  more: { id?: string; scope?: string; updatedAt?: number } = {},
+) => ({
+  id: more.id ?? `thread-${forge}`,
   thread: {
-    scope: "search",
+    scope: more.scope ?? "search",
     title: "Fix the request",
     request: { forge, repository: "fixture/repository", requestNumber, url },
   },
   status: "Open" as const,
   sequence: 1,
-  updatedAt: 1,
+  updatedAt: more.updatedAt ?? 1,
   settledAt: null,
   done: false,
 });
@@ -399,3 +404,123 @@ it.each([
     expect(requestMarks(spelled)).toEqual({ pending: 0, owned: 1 });
   },
 );
+
+const REPO = "https://github.com/Azure/osdu-spi-search";
+const PROJECT = "https://community.opengroup.org/osdu/platform/system/search-service";
+const pendingOn = () =>
+  [...container.querySelectorAll<HTMLElement>('[data-state="pending"]')].map(
+    ({ dataset }) => dataset.request,
+  );
+
+it("draws a fork's pending requests after To do on its own tabs, in no count", async () => {
+  const pr = `${REPO}/pull/901`;
+  const mr = `${PROJECT}/-/merge_requests/9001`;
+  const tabs = () =>
+    [...container.querySelectorAll('[role="tab"]')].map(({ textContent }) => textContent);
+  await mount(current(), "#service/search");
+  await act(async () => threadStore.setState({ threads: [] }));
+  const bare = tabs();
+  await act(async () =>
+    threadStore.setState({
+      threads: [
+        requestThread(pr, "github", 901, { id: "a" }),
+        requestThread(mr, "gitlab", 9001, { id: "b" }),
+        requestThread(`${REPO}/pull/902`, "github", 902, { id: "c", scope: "template" }),
+        requestThread(`${REPO}/pull/903`, "github", 903, { id: "d", scope: "environment" }),
+        requestThread(`${REPO}/pull/904`, "github", 904, { id: "e", scope: "storage" }),
+        requestThread(`${REPO}-other/pull/905`, "github", 905, { id: "f" }),
+        requestThread(`${PROJECT}-other/-/merge_requests/906`, "gitlab", 906, { id: "g" }),
+      ],
+    }),
+  );
+  expect(pendingOn()).toEqual([pr, mr]);
+  const section = $('[data-section="pending"]');
+  expect(section?.previousElementSibling?.getAttribute("data-section")).toBe("waiting");
+  expect(section?.nextElementSibling?.getAttribute("data-section")).toBe("can-wait");
+  expect($(`[data-request="${mr}"]`)?.textContent).toContain("Draft MR");
+  expect(tabs()).toEqual(bare);
+
+  await act(async () => navigate({ kind: "service", id: "search", tab: "pulls" }));
+  expect(pendingOn()).toEqual([pr]);
+  const work = $('[data-section="pending"]');
+  expect(work?.previousElementSibling?.getAttribute("data-section")).toBe("waiting");
+  expect(work?.nextElementSibling?.getAttribute("data-section")).toBe("can-wait");
+  await act(async () => navigate({ kind: "service", id: "search", tab: "upstream" }));
+  expect(pendingOn()).toEqual([mr]);
+  for (const tab of ["runs", "security"]) {
+    await act(async () => navigate({ kind: "service", id: "search", tab }));
+    expect(pendingOn()).toEqual([]);
+  }
+  await act(async () => threadStore.setState({ threads: null }));
+  await act(async () => navigate({ kind: "service", id: "search" }));
+  expect(pendingOn()).toEqual([]);
+});
+
+it("keeps a pending request where the tab that would hold it was not read", async () => {
+  const body = current();
+  const search = body.services?.find(({ service }) => service === "search");
+  if (!search) throw new Error("Fixture needs search");
+  search.view = undefined;
+  search.work = undefined;
+  search.upstreamSecurity = undefined;
+  const pr = `${REPO}/pull/901`;
+  const mr = `${PROJECT}/-/merge_requests/9001`;
+  threadStore.setState({
+    threads: [requestThread(pr, "github", 901), requestThread(mr, "gitlab", 9001)],
+  });
+  await mount(body, "#service/search");
+  expect(pendingOn()).toEqual([pr, mr]);
+  await act(async () => navigate({ kind: "service", id: "search", tab: "pulls" }));
+  expect(pendingOn()).toEqual([pr]);
+  await act(async () => navigate({ kind: "service", id: "search", tab: "upstream" }));
+  expect(pendingOn()).toEqual([mr]);
+});
+
+it.each(["overview", "pulls"])(
+  "marks a row kept from an older read on %s, and draws no dashed one",
+  async (tab) => {
+    const { service } = JSON.parse(readGenerated("service/states.json")).held;
+    const body = current();
+    body.services = body.services?.map((own) => (own.service === "search" ? service : own));
+    const pr = `${REPO}/pull/77`;
+    threadStore.setState({ threads: [requestThread(`${pr}/?w=1`, "github", 77)] });
+    await mount(body, `#service/search/${tab}`);
+    expect(pendingOn()).toEqual([]);
+    expect($('[data-row="gate1:search"][data-held] [data-state="owned"]')).not.toBeNull();
+  },
+);
+
+it("marks the row inside a fold that holds a thread's request", async () => {
+  threadStore.setState({ threads: [requestThread(`${REPO}/pull/72`, "github", 72)] });
+  await mount(current(), "#service/search/pulls/72");
+  expect(pendingOn()).toEqual([]);
+  expect($('[data-row="pulls:72"] [data-state="owned"]')).not.toBeNull();
+  expect(container.querySelectorAll('[data-state="owned"]')).toHaveLength(1);
+});
+
+it("gives a request two threads share one row, and the dashed and the solid one owner", async () => {
+  const swept = current();
+  const pr = `${REPO}/pull/77`;
+  const unswept: ViewSnapshot = JSON.parse(
+    JSON.stringify(swept).replaceAll(`${pr}"`, `${REPO}/pull/1077"`),
+  );
+  threadStore.setState({
+    threads: [
+      requestThread(pr, "github", 77, { id: "older", updatedAt: 1 }),
+      requestThread(`${pr}/`, "github", 77, { id: "newer", updatedAt: 2 }),
+    ],
+  });
+  const swap = await mount(unswept, "#service/search/pulls");
+  expect(pendingOn()).toEqual([`${pr}/`]);
+  await click('[data-section="pending"] button');
+  expect(window.location.hash).toBe("#thread/newer");
+  await act(async () => navigate({ kind: "service", id: "search", tab: "pulls" }));
+  await swap(swept);
+  expect(pendingOn()).toEqual([]);
+  expect(container.querySelectorAll('[data-state="owned"]')).toHaveLength(1);
+  await click('[data-state="owned"]');
+  expect(window.location.hash).toBe("#thread/newer");
+  await act(async () => navigate({ kind: "service", id: "search", tab: "pulls" }));
+  await swap(unswept);
+  expect(pendingOn()).toEqual([`${pr}/`]);
+});

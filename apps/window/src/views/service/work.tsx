@@ -1,9 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { PendingRequests } from "../../threads/PendingRequests.js";
 import { GapMark } from "../today/marks.js";
 import { ItemLink } from "../upstream/Rows.js";
+import { Pending } from "./Pending.js";
 import type { RowContext } from "./Row.js";
 import { TabSections } from "./TabSection.js";
 import type { ServiceTab, TabProps } from "./tabs.js";
@@ -29,18 +29,20 @@ function Work({ id, home, snapshot, row, tab, focus }: TabProps) {
       {page ? (
         <div className="today-table">
           <TabSections sections={acts} context={context} />
-          <PendingRequests sweep={snapshot} scope={id} forge="github" />
+          <Pending snapshot={snapshot} id={id} forge="github" />
           <TabSections sections={rest} head={acts.length === 0} context={context} />
         </div>
       ) : (
-        <div className="yours-section" data-section="can-wait">
-          <div className="yours-head">
-            <h2>
-              <GapMark what={`${id}'s pull requests and issues`} />
-              PRs and issues not read
-            </h2>
+        <div className="today-table">
+          <Pending snapshot={snapshot} id={id} forge="github" />
+          <div className="yours-section" data-section="can-wait">
+            <div className="yours-head">
+              <h2>
+                <GapMark what={`${id}'s pull requests and issues`} />
+                PRs and issues not read
+              </h2>
+            </div>
           </div>
-          <PendingRequests sweep={snapshot} scope={id} forge="github" />
         </div>
       )}
       <p className="service-foot">

@@ -3,7 +3,7 @@
 
 import type { ServiceUpstream } from "@spi-code/contracts";
 import { LinkPill } from "../../components/kit/LinkPill.js";
-import { PendingRequests } from "../../threads/PendingRequests.js";
+import { PendingList, useForkPending } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { When } from "../../time.js";
 import { ListSection, listsOf, NotRead } from "./lists.js";
@@ -106,7 +106,14 @@ function NextSync({ id, nextSync }: { id: string; nextSync: ServiceUpstream["nex
 /** What upstream holds for this fork: provider changes to port, the next sync, and its open MRs. */
 export function Upstream({ id, snapshot }: TabProps) {
   const lists = listsOf(snapshot, id);
-  if (!lists) return <NotRead id={id} what="Upstream" />;
+  const pending = <PendingList shown={useForkPending(snapshot, id, "gitlab")} />;
+  if (!lists)
+    return (
+      <>
+        <NotRead id={id} what="Upstream" />
+        {pending}
+      </>
+    );
   const { toPort, nextSync, open } = lists.upstream;
   const rest = open.list
     ? [
@@ -138,7 +145,7 @@ export function Upstream({ id, snapshot }: TabProps) {
         before={
           <>
             {!open.read && <NotRead id={id} what="Open upstream" at={open.at} />}
-            <PendingRequests sweep={snapshot} scope={id} forge="gitlab" />
+            {pending}
           </>
         }
         after={

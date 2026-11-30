@@ -5,6 +5,7 @@ import { Automation } from "./overview/Automation.js";
 import { Blocked } from "./overview/Blocked.js";
 import { OverviewCalm } from "./overview/OverviewCalm.js";
 import { Todo } from "./overview/Todo.js";
+import { Pending } from "./Pending.js";
 import type { RowContext } from "./Row.js";
 import { TabSections } from "./TabSection.js";
 import type { TabProps } from "./tabs.js";
@@ -21,6 +22,7 @@ export function Overview(props: TabProps) {
           <OverviewCalm {...props} calm={view.overview.calm} />
           <Blocked view={view} context={context} />
           <Todo view={view} context={context} />
+          <Pending snapshot={snapshot} id={id} />
           <Automation view={view} context={context} />
           <TabSections
             sections={view.overview.after ?? SAVED_AFTER}
@@ -29,9 +31,14 @@ export function Overview(props: TabProps) {
           />
         </div>
       ) : (
-        <p className="service-quiet" data-quiet="unread">
-          ⌀ This fork's rows were not read.
-        </p>
+        <>
+          <p className="service-quiet" data-quiet="unread">
+            ⌀ This fork's rows were not read.
+          </p>
+          <div className="today-table">
+            <Pending snapshot={snapshot} id={id} />
+          </div>
+        </>
       )}
     </div>
   );
