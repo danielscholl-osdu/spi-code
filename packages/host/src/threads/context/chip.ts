@@ -12,7 +12,7 @@ import {
   readState,
   withRecords,
 } from "./sweep.js";
-import { RADAR_TOOL } from "./upstream.js";
+import { flattenUpstreamWords, RADAR_TOOL } from "./upstream.js";
 export const CHIP_BYTE_BUDGET = 6000;
 
 /** PS-14: an over-budget chip keeps only these, in this order, and says so. */
@@ -238,7 +238,8 @@ function cut(whole: Draft, { budget, lists, tool }: PlaceFit) {
 
 function pack(draft: Record<string, unknown>, redactor: SpiRedactor, fit?: PlaceFit): ChipOutcome {
   try {
-    const whole = redactSpiValue(draft, redactor) as Draft;
+    const safe = redactSpiValue(draft, redactor);
+    const whole = (fit?.tool === RADAR_TOOL ? flattenUpstreamWords(safe, redactor) : safe) as Draft;
     const { id, sweptAt } = whole;
     if (typeof id !== "string" || typeof sweptAt !== "string" || !Array.isArray(whole.evidence)) {
       return { ok: false, reason: "Context chip withheld." };

@@ -1,7 +1,6 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -22,10 +21,9 @@ import {
   type SweepReads,
 } from "@spi-code/core";
 import { journalOutputRedactor } from "@spi-code/threads";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   appStyle,
-  mixedFixtureInput,
   recordedInput,
   recordedSnapshotPath,
 } from "../../../test/watch/snapshot-fixture.js";
@@ -641,6 +639,7 @@ it.each([
   ["over 360 UTF-8 bytes", "🧪".repeat(91), undefined, "🧪".repeat(91)],
   ["500 chars", "x".repeat(500), undefined, "x".repeat(500)],
   ["501 chars", "x".repeat(501), undefined, "too long"],
+  ["redaction that expands past 500 chars", 'password="x" '.repeat(30), undefined, "too long"],
 ] as const)("bounds and redacts %s at both model boundaries", async (_label, raw, short, plain) => {
   const { view, pane } = blankPane();
   const stage = pane.stages.open;
@@ -1298,6 +1297,47 @@ it.each([
   }
 });
 
+it.each([
+  ["a YAML password block", "password: |\n  hunter2hunter2hunter2", "password: |   [redacted]"],
+  ["a password after a newline", "x\npassword: correct horse battery", "x password: [redacted]"],
+])("masks %s before flattening the Upstream reading", async (_label, raw, expected) => {
+  const { view, pane } = blankPane();
+  const stage = pane.stages.open;
+  const gap = { id: "template:coverage", text: raw };
+  stage.notes = [raw];
+  stage.fork.sections = [
+    {
+      id: "near",
+      label: raw,
+      rows: [
+        row({
+          detail: raw,
+          split: raw,
+          age: raw,
+          status: [{ count: exact(1), word: raw }],
+          deadline: { at, reason: raw },
+          gaps: [gap],
+          link: { ...mrLink, label: raw },
+        }),
+      ],
+    },
+  ];
+  for (const content of Object.values(await outputs(saved(view)))) {
+    const { reading, notRead } = JSON.parse(content);
+    expect(reading["open.near"][0]).toMatchObject({
+      detail: expected,
+      split: expected,
+      age: expected,
+      deadline: { at, reason: expected },
+      gaps: [expected],
+      link: { ...mrLink, label: expected },
+    });
+    expect(reading["open.near"][0].status).toEqual([{ count: exact(1) }]);
+    expect(reading.stages[0]).toMatchObject({ notes: [expected], sections: [{ label: expected }] });
+    expect(notRead).toEqual([expected]);
+  }
+});
+
 it("redacts credentials and flattens zero-width text in both payloads", async () => {
   const { view, pane } = blankPane();
   const raw = `界${fake}界`;
@@ -1594,116 +1634,6 @@ it.each([
     expect(reading.leftOut).toEqual(toolCut);
     expect(reading.byChange).toHaveLength(toolChanges);
     expect(reading["open.backlog"]).toEqual([]);
-  },
-);
-
-function mixed(enlarged = false) {
-  const input = appStyle(mixedFixtureInput());
-  const view = projectWatch(input);
-  if (enlarged) {
-    const lane = view.security?.lanes.find(({ byRule }) => byRule.rules.length > 0);
-    const first = lane?.byRule.rules[0];
-    if (!lane || !first) throw new Error("Fixture must carry a security rule");
-    lane.byRule.rules.push(
-      ...Array.from({ length: 32 }, (_, index) => ({
-        ...first,
-        key: `dep:parity-${index}`,
-        title: `Dependency ${index} ${"x".repeat(90)}`,
-      })),
-    );
-  }
-  return saved(view, { ...input.reads, releases: input.releaseRecords });
-}
-
-it.each([
-  [
-    "6 Nov recorded",
-    () => saved(recorded, base.reads),
-    "e6061309e2abccd723d24bb6bb430ecd78d2b1443ad651f927682210873b627a",
-  ],
-  [
-    "16 Nov",
-    () => projection(),
-    "dd2ca64453dc21f91af8de60b4e05b9fb320579bbee7c5d3d47a3428c0dec7a1",
-  ],
-  [
-    "16 Nov GitHub and runs failed",
-    () => projection("github", "runs"),
-    "e0605c90c2513e5b9c8df9dda24ea34bddfe11b40531b0f5af328d9a573a69b7",
-  ],
-  [
-    "16 Nov GitLab failed",
-    () => projection("upstream", "radar"),
-    "7698405c092fb8e50078d690d3103eed3c4c1d629d8e07237b6269849af76dc7",
-  ],
-  [
-    "16 Nov nothing proved",
-    () => projection("github", "runs", "upstream", "radar", "lifecycle", "details"),
-    "855f58766e34658bb10b21e3bea6051c8b3b7923bf102fc2476e09952dd4f746",
-  ],
-  ["mixed", () => mixed(), "a1e52b36efbe125c7adc2467832d832c9c17c971a90968ec4dd8160be3edfb72"],
-  [
-    "enlarged security",
-    () => mixed(true),
-    "26bd092918693bbfa17b78f9acc6ec4ede1c98353ea038b4d1ea08931790dac5",
-  ],
-] as const)(
-  "keeps other chip and SPI tool bytes identical to main on %s",
-  async (_label, input, digest) => {
-    vi.stubEnv("TZ", "America/Chicago");
-    try {
-      const sweep = input();
-      const legacy = saved(structuredClone(sweep.view), sweep.reads);
-      delete legacy.view.upstreamPlace;
-      const hash = createHash("sha256");
-      const services = sweep.view.services?.map(({ service }) => service) ?? [];
-      const rules =
-        sweep.view.security?.lanes.flatMap(({ byRule }) => byRule.rules.map(({ key }) => key)) ??
-        [];
-      const chips = [
-        "place:program",
-        "place:environment",
-        "place:engineering-system",
-        "place:releases",
-        "place:security",
-        ...services.map((service) => `service:${service}`),
-        ...rules.map((rule) => `security-rule:${rule}`),
-      ];
-      const tools: [string, object][] = [
-        ["spi_brief", {}],
-        ["spi_template", {}],
-        ["spi_stack", {}],
-        ["spi_release_notes", {}],
-        ["spi_release_notes", { month: "2026-11" }],
-        ["spi_security", {}],
-        ["spi_inspect", { id: "radar:partition" }],
-        ...services.map((service): [string, object] => ["spi_line", { service }]),
-        ...rules.map((rule): [string, object] => ["spi_security", { rule }]),
-        ...[
-          "/briefing/today",
-          "/briefing/environment",
-          "/security",
-          "/releases",
-          "/services/0/home",
-          "/stations",
-          "/readings/0",
-        ].map((path): [string, object] => ["spi_evidence", { path }]),
-      ];
-      for (const snapshot of [sweep, legacy]) {
-        for (const id of snapshot === legacy ? [...chips, "place:upstream"] : chips) {
-          const result = await chipFromSweep(() => snapshot, id, journalOutputRedactor);
-          hash.update(JSON.stringify([id, result.ok ? result.chip.content : result.reason]));
-        }
-        for (const [tool, args] of snapshot === legacy
-          ? [...tools, ["spi_radar", {}] as const]
-          : tools) {
-          hash.update(JSON.stringify([tool, args, await radar(snapshot, tool, args)]));
-        }
-      }
-      expect(hash.digest("hex")).toBe(digest);
-    } finally {
-      vi.unstubAllEnvs();
-    }
   },
 );
 

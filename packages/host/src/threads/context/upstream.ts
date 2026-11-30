@@ -10,6 +10,8 @@ import type {
   UpstreamStageId,
   ViewSnapshot,
 } from "@spi-code/contracts";
+import type { JsonValue } from "@spi-code/threads";
+import type { SpiRedactor } from "./redaction.js";
 import { isShortTitle } from "./security.js";
 import { NOT_READ, readState, readStateAt } from "./sweep.js";
 
@@ -32,8 +34,28 @@ const OFF_LINE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const WORD_LIMIT = 500;
 const title = (text: string, fallback?: string) =>
   text === "" || isShortTitle(text) ? text : fallback;
-const words = (text: string) =>
-  [...text].length <= WORD_LIMIT ? text.replace(OFF_LINE, " ") : "too long";
+const words = (text: string) => ([...text].length <= WORD_LIMIT ? text : "too long");
+const WORD_FIELDS = /^(age|detail|gaps|label|name|notRead|notes|reason|split|text|what|word)$/u;
+
+export function flattenUpstreamWords(payload: JsonValue, journal: SpiRedactor): JsonValue {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  const fields = payload as Record<string, JsonValue>;
+  const flatten = (value: JsonValue) => {
+    if (typeof value !== "string") return value;
+    const line = value.replace(OFF_LINE, " ");
+    const safe = line === value ? line : journal.value(line);
+    return typeof safe === "string" && [...safe].length <= WORD_LIMIT ? safe : "too long";
+  };
+  const format = (key: string, value: JsonValue) => {
+    if (!WORD_FIELDS.test(key)) return value;
+    if (!Array.isArray(value)) return flatten(value);
+    const lines = value.map(flatten);
+    return key === "gaps" ? [...new Set(lines)] : lines;
+  };
+  const text = JSON.stringify({ reading: fields.reading, notRead: fields.notRead }, format);
+  return { ...fields, ...JSON.parse(text) };
+}
+
 const counted = (count: UpstreamCount) => ({
   n: count.n,
   atLeast: count.atLeast,

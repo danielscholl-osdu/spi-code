@@ -27,7 +27,7 @@ import {
   sourcesAt,
   withRecords,
 } from "../threads/context/sweep.js";
-import { RADAR_TOOL } from "../threads/context/upstream.js";
+import { flattenUpstreamWords, RADAR_TOOL } from "../threads/context/upstream.js";
 import {
   buildGatedTool,
   checkStubTier,
@@ -348,7 +348,8 @@ function resultJson(
 ): string {
   let text: string;
   try {
-    const safe = redactSpiValue(value, journal);
+    const redacted = redactSpiValue(value, journal);
+    const safe = readingLists ? flattenUpstreamWords(redacted, journal) : redacted;
     if (safe === null || typeof safe !== "object" || Array.isArray(safe)) {
       throw new Error(WITHHELD);
     }
