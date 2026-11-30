@@ -12,11 +12,12 @@ function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
   const unread = count === null || tab.held?.(props);
   return (
     <>
-      {tab.chips?.(props).map(({ tone, figure, word }) => (
+      {tab.chips?.(props).map(({ tone, figure, word, at }) => (
         <span
-          key={`${tone} ${word}`}
+          key={`${tone} ${word} ${at}`}
           className="service-tab-count"
           data-tone={tone}
+          data-at={at}
           title={`${figure} ${word}`}
         >
           {figure}

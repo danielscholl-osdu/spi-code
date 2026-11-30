@@ -8,7 +8,7 @@ import { readRecordSchema } from "./sweep/record.js";
 export const RECENT_LIMIT = 60;
 export const WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const HOUSEKEEPING: ReadonlySet<string> = new Set([
-  "Cascade Monitor", "Integration Branch Cleanup", "Scorecard", "GHCR Retention",
+  "Cascade Monitor", "Integration Branch Cleanup", "OpenSSF Scorecard", "Dependabot Validation", "GHCR Retention",
   "Settings Apply", "Adopt Fork", "Copilot Setup Steps",
 ]);
 

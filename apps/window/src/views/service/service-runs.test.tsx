@@ -49,7 +49,9 @@ const cells = (row: string) =>
 const chips = () => {
   const tab = $('[data-tab="runs"]');
   return [...(tab?.querySelectorAll<HTMLElement>(".service-tab-count") ?? [])]
-    .map((chip) => `${chip.dataset.tone ?? "grey"} ${chip.firstChild?.textContent}`)
+    .map(({ dataset: { tone = "grey", at }, firstChild }) =>
+      [tone, firstChild?.textContent, ...(at ? [at] : [])].join(" "),
+    )
     .concat(tab?.querySelector(".service-tab-gap") ? ["⚠"] : []);
 };
 
@@ -105,6 +107,22 @@ it.each([
   expect($(".ask-about, .upstream-opened .yours-place")).toBeNull();
   expect($('[data-row="workflow:5"] .service-result .today-gap')).not.toBeNull();
 });
+
+it.each([
+  [1, 1, true, ["bad 1 wide", "bad 1+ narrow", "grey 1+", "⚠"]],
+  [1, 1, false, ["bad 1", "grey 1"]],
+  [2, 0, true, ["bad 2+", "⚠"]],
+])(
+  "marks the part of a split chip a narrow bar leaves: %i red, %i grey",
+  async (blocked, other, atLeast, drawn) => {
+    const body = stateOf("runsRed");
+    const runs = body.services?.find(({ service }) => service === "search")?.view?.runs;
+    if (!runs) throw new Error("No Runs page");
+    runs.chip = { blocked, other, atLeast };
+    await mount(body, "search");
+    expect(chips()).toEqual(drawn);
+  },
+);
 
 it.each([
   ["runsRed", "search", 2],

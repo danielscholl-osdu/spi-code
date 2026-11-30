@@ -80,16 +80,15 @@ function Runs({ id, view, snapshot, row: open, focus }: TabProps) {
 function chips(view: ServiceView | undefined): TabChip[] {
   if (!view?.runs) return [];
   const { blocked, other, atLeast } = view.runs.chip;
-  return [
-    ...(blocked
+  const reds: Pick<TabChip, "figure" | "at">[] =
+    atLeast && other
       ? [
-          {
-            tone: "bad" as const,
-            figure: `${blocked}${atLeast && !other ? "+" : ""}`,
-            word: "failed",
-          },
+          { figure: `${blocked}`, at: "wide" },
+          { figure: `${blocked}+`, at: "narrow" },
         ]
-      : []),
+      : [{ figure: `${blocked}${atLeast ? "+" : ""}` }];
+  return [
+    ...(blocked ? reds.map((chip) => ({ tone: "bad" as const, word: "failed", ...chip })) : []),
     ...(other ? [{ figure: `${other}${atLeast ? "+" : ""}`, word: "failed" }] : []),
   ];
 }

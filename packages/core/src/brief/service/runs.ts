@@ -41,6 +41,10 @@ const ICONS: readonly (readonly [RegExp, ServiceRow["icon"]])[] = Object.freeze(
   [/sync-template/, "layers"], [/sync/, "upstream"], [/cascade/, "merge"], [/validat|build/, "branch"],
   [/codeql/, "shield"], [/release/, "tag"],
 ]);
+const ORDER: readonly string[] = Object.freeze([
+  "Sync Upstream", "Sync Template", "Cascade Integration", "Validation", "Build and Test", "CodeQL Analysis",
+  "Release Management",
+]);
 const ONE = Object.freeze({ n: 1, atLeast: false });
 const HELD = "Runs not read";
 const iconOf = (path: string | undefined, name: string): ServiceRow["icon"] => {
@@ -290,8 +294,9 @@ export function runsPage(
   const shown = workflows.filter(({ folded }) => !folded);
   const folded = workflows.filter((workflow) => workflow.folded).sort((a, b) => a.name.localeCompare(b.name));
   const failing = (id: number) => rows.filter(({ workflow }) => workflow?.id === id);
-  const ranks = new Map(shown.map(({ id }) =>
-    [id, Math.min(shown.length + blocked.length, ...failing(id).map((entry) => (isRed(entry) ? order(entry) : blocked.length)))]));
+  const placeOf = (name: string) => blocked.length + 1 + (ORDER.includes(name) ? ORDER.indexOf(name) : ORDER.length);
+  const ranks = new Map(shown.map(({ id, name }) =>
+    [id, Math.min(placeOf(name), ...failing(id).map((entry) => (isRed(entry) ? order(entry) : blocked.length)))]));
   const rank = ({ id }: Workflow) => ranks.get(id) ?? 0;
   const strips = [...shown].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id - b.id)
     .map((workflow): HeldRow => ({

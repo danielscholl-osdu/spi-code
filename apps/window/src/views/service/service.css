@@ -21,6 +21,7 @@
 .service-tab-count[data-tone="warn"] { background: var(--warning-surface); color: var(--warning-text); }
 .service-tab-gap { display: inline-flex; color: var(--warning-text); }
 .service-tab-gap svg { fill: var(--warning-surface); }
+@container today (width >= 640px) { .service-tab-count[data-at="narrow"] { display: none; } }
 @container today (640px <= width < 900px) {
   .service-tabs { gap: 0; }
   .service-tab { gap: 5px; padding-inline: 7px; font-size: var(--text-sm); }
@@ -29,7 +30,7 @@
   .service-tabs { gap: 0; scrollbar-width: none; }
   .service-tab { gap: 3px; padding-inline: 4px; font-size: var(--text-sm); }
   .service-tab-count { padding-inline: 5px; }
-  .service-tab-word, .service-tab-count:not([data-tone], [data-unread]) { display: none; }
+  .service-tab-word, .service-tab-count:not([data-tone], [data-unread]), .service-tab-count[data-at="wide"] { display: none; }
 }
 .service-flow .fleet-lane--stations .fleet-cell { height: 76px; }
 .service-flow .fleet-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -66,7 +66,8 @@ export function serviceViewsResponse(path: string) {
     ...[
       "Cascade Monitor",
       "Integration Branch Cleanup",
-      "Scorecard",
+      "OpenSSF Scorecard",
+      "Dependabot Validation",
       "GHCR Retention",
       "Settings Apply",
       "Adopt Fork",

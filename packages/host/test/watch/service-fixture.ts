@@ -241,7 +241,7 @@ export const NAMES = {
   6: "Release Management",
 } as const;
 const PATHS = ["", "validate", "sync", "sync-template", "cascade", "codeql", "release"];
-const HOUSEKEEPING = ["Cascade Monitor", "GHCR Retention", "Scorecard", "Settings Apply"];
+const HOUSEKEEPING = ["Cascade Monitor", "GHCR Retention", "OpenSSF Scorecard", "Settings Apply"];
 const DAY_MS = 86_400_000;
 const before = (ms: number) => new Date(Date.parse(NOW) - ms).toISOString();
 

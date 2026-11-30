@@ -29,8 +29,14 @@ export type TabProps = {
   reading?: boolean | undefined;
 };
 
-/** "2 to do": what on the tab waits on someone; with no tone, what is only not fine. */
-export type TabChip = { tone?: "bad" | "warn"; figure: string; word: string };
+/** "2 to do": what on the tab waits on someone; with no tone, what is only not fine, hidden in a narrow bar. */
+export type TabChip = {
+  tone?: "bad" | "warn";
+  figure: string;
+  word: string;
+  /** The only width of bar it is drawn in. */
+  at?: "wide" | "narrow";
+};
 
 export type ServiceTab = {
   id: string;

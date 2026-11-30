@@ -930,6 +930,8 @@ test("a branch-only read after a failed recent page cannot claim 14 days of cove
 
 test.each([
   actionWorkflow(1, "Cascade Monitor"),
+  actionWorkflow(1, "OpenSSF Scorecard"),
+  actionWorkflow(1, "Dependabot Validation"),
   { ...actionWorkflow(1, "CodeQL"), path: "dynamic/codeql.yml" },
 ])("$name stays in Failing now until its latest failure clears", async (workflow) => {
   const list = { total: 1, workflows: [workflow] };

@@ -385,10 +385,15 @@ it("holds a failure carried from before its workflow's first read, in no count",
       unreadWorkflow(history, 5);
       history.failures.push({ run: attempt(entry, 5, 9001, { conclusion: "failure" }) });
       history.workflows?.push({
-        ...{ id: 22, name: "Scorecard", path: ".github/workflows/scorecard.yml", state: "active" },
+        ...{
+          id: 22,
+          name: "OpenSSF Scorecard",
+          path: ".github/workflows/scorecard.yml",
+          state: "active",
+        },
         unread: true,
       });
-      const other = attempt(entry, 22, 9022, { name: "Scorecard", conclusion: "failure" });
+      const other = attempt(entry, 22, 9022, { name: "OpenSSF Scorecard", conclusion: "failure" });
       history.failures.push({ run: other });
     }),
   );
@@ -399,7 +404,7 @@ it("holds a failure carried from before its workflow's first read, in no count",
   expect(section(runs, "failed")?.held).toMatchObject([{ text: "Runs not read" }]);
   expect(section(runs, "failed")?.held?.[0]?.at).toBeUndefined();
   expect(chip(runs)).toBe("0 red, 0 grey+");
-  expect(word(runs, "Scorecard")).toBe("⚠");
+  expect(word(runs, "OpenSSF Scorecard")).toBe("⚠");
   expect(row(runs, "workflows:folded")?.part).toBe("3 more workflows");
 });
 
@@ -685,12 +690,44 @@ describe("a workflow's row", () => {
   });
 });
 
+it("orders the workflows below the failing ones, then any other by name, then the fold", () => {
+  const more: Change = (history) => {
+    const others = ["Publish docs", "Build and Test", "Build docs"];
+    const { result: _, ...base } = state(history, 5);
+    for (const [at, name] of others.entries())
+      history.workflows?.push({ ...base, id: 50 + at, name, path: `.github/workflows/w${at}.yml` });
+  };
+  const parts = (runs: Page) => section(runs, "workflows")?.rows.map(({ part }) => part);
+  const rest = [
+    "Build and Test",
+    "CodeQL Analysis",
+    "Release Management",
+    "Build docs",
+    "Publish docs",
+    "4 more workflows",
+  ];
+  expect(parts(page("file", green(more)))).toEqual([
+    "Sync Upstream",
+    "Sync Template",
+    "Cascade Integration",
+    "Validation",
+    ...rest,
+  ]);
+  expect(parts(page("search", red(more)))).toEqual([
+    "Validation",
+    "Sync Upstream",
+    "Sync Template",
+    "Cascade Integration",
+    ...rest,
+  ]);
+});
+
 describe("housekeeping", () => {
   it("folds to one row with no Status", () => {
     const fold = row(page("file", green()), "workflows:folded");
     expect(fold).toMatchObject({
       part: "4 more workflows",
-      what: "Cascade Monitor, GHCR Retention, Scorecard, Settings Apply",
+      what: "Cascade Monitor, GHCR Retention, OpenSSF Scorecard, Settings Apply",
       status: [],
     });
     expect(fold?.groups?.[0]?.items[0]).toEqual({
@@ -701,35 +738,25 @@ describe("housekeeping", () => {
     });
   });
 
-  it("folds one whose failure a later run cleared", () => {
-    const runs = page(
-      "file",
-      green((history, _, entry) => {
-        const run = attempt(entry, 22, 9022, { name: "Scorecard" });
-        history.workflows?.push({
-          ...state(history, 5),
-          ...{ id: 22, name: "Scorecard", path: ".github/workflows/scorecard.yml", result: run },
-        });
-      }),
-    );
-    expect(row(runs, "workflows:folded")?.part).toBe("4 more workflows");
-    expect(strip(runs, "Scorecard")).toBeUndefined();
-  });
+  const housekept = (id: number, name: string, conclusion: string) =>
+    green((history, _, entry) => {
+      const run = attempt(entry, id, 9022, { name, conclusion });
+      const path = `.github/workflows/workflow-${id}.yml`;
+      history.workflows?.push({ ...state(history, 5), id, name, path, result: run });
+      if (conclusion === "failure") history.failures.push({ run });
+    });
 
-  it("keeps its own row while its failure stands", () => {
-    const runs = page(
-      "file",
-      green((history, _, entry) => {
-        const run = attempt(entry, 22, 9022, { name: "Scorecard", conclusion: "failure" });
-        history.workflows?.push({
-          ...state(history, 5),
-          ...{ id: 22, name: "Scorecard", path: ".github/workflows/scorecard.yml", result: run },
-        });
-        history.failures.push({ run });
-      }),
-    );
-    expect(row(runs, "workflows:folded")?.part).toBe("3 more workflows");
-    expect(word(runs, "Scorecard")).toBe("failed");
+  it.each([
+    [22, "OpenSSF Scorecard", "4 more workflows", "3 more workflows"],
+    [24, "Dependabot Validation", "5 more workflows", "4 more workflows"],
+  ])("folds %i, %s, unless its failure stands", (id, name, folded, others) => {
+    const cleared = page("file", housekept(id, name, "success"));
+    expect(row(cleared, "workflows:folded")?.part).toBe(folded);
+    expect(strip(cleared, name)).toBeUndefined();
+
+    const runs = page("file", housekept(id, name, "failure"));
+    expect(row(runs, "workflows:folded")?.part).toBe(others);
+    expect(word(runs, name)).toBe("failed");
     expect(failed(runs)).toEqual(["grey run:9022#1 Run: Cause not read | 1 failed"]);
   });
 
