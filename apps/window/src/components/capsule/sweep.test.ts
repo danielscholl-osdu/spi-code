@@ -3,6 +3,7 @@
 
 import { AREAS, type Envelope } from "@spi-code/contracts";
 import { expect, it } from "vitest";
+import { clockTime } from "../../time.js";
 import { after, midSweep, SWEEP_START } from "../sweep/test-helper.js";
 import { sourceState, sweepFill, sweepSegment, sweepTone, sweepWords } from "./sweep.js";
 
@@ -104,6 +105,32 @@ it.each([
   expect(view.tone).toBe(tone);
   expect(view.text).toBe(text);
   expect(view.sentence).toMatch(sentence);
+});
+
+it.each([
+  [
+    "this sweep's time when it read a source",
+    [at("fresh", { observedAt: after(-30) })],
+    after(-60),
+  ],
+  [
+    "the newest kept read when this sweep read nothing",
+    [at("failed", { observedAt: after(-900) }), at("failed", { observedAt: after(-600) })],
+    after(-600),
+  ],
+  [
+    "no time when nothing was ever read",
+    [{ source: "runs", state: "failed", completeness: { kind: "complete" } } as Envelope],
+    null,
+  ],
+] as const)("claims as the last read %s, also while a sweep runs", (_, sources, read) => {
+  const unread = AREAS.slice(sources.length).map(
+    (source): Envelope => ({ source, state: "unread" }),
+  );
+  const body = snapshot([...sources, ...unread]);
+  const lead = read ? `Last read ${clockTime(read, { now })}` : "Nothing read";
+  for (const progress of [null, midSweep({ first: false })])
+    expect(sweepSegment(body, progress as never, null, now).sentence.split(" · ")[0]).toBe(lead);
 });
 
 it("adds only a future next sweep to the sentence", () => {

@@ -200,7 +200,7 @@ export function SidebarSweep() {
   const labelId = useId();
   const [open, setOpen] = useState(false);
   const [tip, setTip] = useState(false);
-  /** Focus a closing popover hands back opens no tip. */
+  /** Focus a closing popover hands back, from its popup or the body, opens no tip. */
   const handedBack = useRef(false);
   const toggle = (next: boolean) => {
     handedBack.current = !next;
@@ -216,9 +216,12 @@ export function SidebarSweep() {
     <Popover.Root open={open} onOpenChange={toggle}>
       <Tooltip.Root
         open={tip && !open}
-        onOpenChange={(next, { reason }) =>
-          setTip(next && !(reason === "trigger-focus" && handedBack.current))
-        }
+        onOpenChange={(next, { reason, event }) => {
+          const from = event instanceof FocusEvent ? event.relatedTarget : null;
+          const elsewhere =
+            from instanceof Element && from.closest("[data-sweep-popover]") === null;
+          setTip(next && !(reason === "trigger-focus" && handedBack.current && !elsewhere));
+        }}
       >
         <Tooltip.Trigger
           delay={100}

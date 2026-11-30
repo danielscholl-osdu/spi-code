@@ -376,7 +376,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .rowstudy .footer-sweep .sg{gap:6px;padding:0 8px}
 .rowstudy svg.i{width:14px;height:14px}
 .rowstudy .shellrow .prog{top:42px}
-.rowstudy .sbpart{width:232px;height:44px;flex:none;display:flex;align-items:center;gap:22px;padding-left:16px;margin-left:-16px;margin-right:8px;background:var(--sidebar);border-right:1px solid var(--border);align-self:stretch;color:var(--muted)}
+.rowstudy .sbpart{width:232px;height:44px;flex:none;display:flex;align-items:center;gap:22px;padding:0 12px 0 16px;margin-left:-16px;margin-right:8px;background:var(--sidebar);border-right:1px solid var(--border);align-self:stretch;color:var(--muted)}
 .pop{width:320px;border:1px solid var(--border);border-radius:10px;background:var(--surface);font:13px/1.4 var(--app);color:var(--text);box-shadow:0 8px 24px #00000014;overflow:hidden}
 .pop .ph{display:flex;gap:8px;align-items:baseline;padding:12px 14px 8px}
 .pop .ph b{color:var(--strong)} .pop .ph .bad{color:var(--error-text);font-weight:600}
@@ -582,17 +582,17 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
     <p class="shot-cap">At 1280 px, Today on a calm morning · title and date take the room to the end; Today has no pin control</p>
     <div class="shot"><div class="rowstudy">
-      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Wednesday 11 Nov</span></span></div>
+      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Wednesday 11 Nov</span></span></div>
     </div></div>
 
     <p class="shot-cap">At 1280 px with the Line sheet docked · the centre is under 800 px; chips hide, but storage's pin control stays at its end against the sheet</p>
     <div class="shot"><div class="rowstudy">
-      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">storage</span></span><button class="pin-control filled" title="Unpin storage from sidebar (⌘⇧P)" aria-label="Unpin storage from sidebar (⌘⇧P)"><svg class="i"><use href="#i-pin"/></svg></button><span class="rppart"><b style="color:var(--strong)">Line</b><span>· 13 forks</span><span style="flex:1"></span><span>Undock</span><span>✕</span></span></div>
+      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">storage</span></span><button class="pin-control filled" title="Unpin storage from sidebar (⌘⇧P)" aria-label="Unpin storage from sidebar (⌘⇧P)"><svg class="i"><use href="#i-pin"/></svg></button><span class="rppart"><b style="color:var(--strong)">Line</b><span>· 13 forks</span><span style="flex:1"></span><span>Undock</span><span>✕</span></span></div>
     </div></div>
 
     <p class="shot-cap">At 1280 px on Environment, a later sweep running · the fixed place has no pin control; the progress line spans the whole row</p>
     <div class="shot"><div class="rowstudy">
-      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Environment</span></span><span class="prog"><i style="width:60%"></i></span></div>
+      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Environment</span></span><span class="prog"><i style="width:60%"></i></span></div>
     </div></div>
 
     <p class="shot-cap">At 740 px on Windows · the off-canvas sidebar's toggle carries the urgent dot; Upstream's pin control stays at the end, clear of the caption buttons</p>
@@ -619,11 +619,13 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl compact">
         <thead><tr><th>Sweep</th><th>Icon</th><th>Shows</th><th>Hover and accessible name</th></tr></thead>
         <tbody>
-          <tr><td>Every area read</td><td>Refresh, muted</td><td>08:58, muted</td><td>Last read 08:58</td></tr>
-          <tr><td>Some area stale, incomplete or cut</td><td>Alert, amber</td><td>08:58</td><td>Last read 08:58 · 1 incomplete, 1 stale</td></tr>
-          <tr><td>Some area failed</td><td>Alert, red</td><td>08:58</td><td>Last read 08:58 · 1 failed, 1 incomplete, 1 stale</td></tr>
+          <tr><td>Every area read</td><td>Refresh, muted</td><td>The icon alone</td><td>Last read 08:58</td></tr>
+          <tr><td>Some area stale, incomplete or cut</td><td>Alert, amber</td><td>1 incomplete</td><td>Last read 08:58 · 1 incomplete, 1 stale</td></tr>
+          <tr><td>Some area failed</td><td>Alert, red</td><td>1 failed</td><td>Last read 08:58 · 1 failed, 1 incomplete, 1 stale</td></tr>
+          <tr><td>No area read, data kept from 08:12</td><td>Alert, red</td><td>11 failed</td><td>Last read 08:12 · 11 failed</td></tr>
+          <tr><td>No area ever read</td><td>Alert, red</td><td>1 failed</td><td>Nothing read · 1 failed, 10 not read yet</td></tr>
           <tr><td>First sweep running</td><td>Spinner, accent</td><td>First sweep</td><td>First sweep · 9 of 12 sources done</td></tr>
-          <tr><td>A later sweep running</td><td>Spinner, accent</td><td>Sweeping</td><td>Last read 08:02 · sweeping, 4 of 12 sources done</td></tr>
+          <tr><td>A later sweep running</td><td>Spinner, accent</td><td>4 of 12</td><td>Last read 08:02 · sweeping, 4 of 12 sources done</td></tr>
           <tr><td>First sweep stopped or cancelled, no snapshot</td><td>Alert, red</td><td>First sweep stopped</td><td>First sweep stopped</td></tr>
           <tr><td>No snapshot and no sweep yet</td><td>Refresh, muted</td><td>Not swept</td><td>Waiting for the first sweep</td></tr>
         </tbody>
@@ -1216,7 +1218,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
     <p class="shot-cap">A later sweep at 1280 px · the brief stays; only the footer sweep and the progress line change</p>
     <div class="shot"><div class="rowstudy">
-      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Wednesday 11 Nov</span></span><span class="prog"><i style="width:35%"></i></span></div>
+      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Wednesday 11 Nov</span></span><span class="prog"><i style="width:35%"></i></span></div>
     </div></div>
 
     <div class="tblwrap">

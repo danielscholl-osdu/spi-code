@@ -54,6 +54,17 @@ const running = (progress: SweepProgress | null | undefined) =>
 
 const count = (progress: SweepProgress) => `${settled(progress)} of ${progress.sources.length}`;
 
+/** The sweep's time when it read a source, else the newest read kept from an earlier one. */
+function lastRead(sources: readonly Envelope[], sweptAt: string, now: number): string {
+  const reads = sources.flatMap((source) =>
+    source.state !== "unread" && source.observedAt ? [Date.parse(source.observedAt)] : [],
+  );
+  if (reads.length === 0) return "Nothing read";
+  const newest = Math.max(...reads);
+  const at = newest < Date.parse(sweptAt) ? new Date(newest).toISOString() : sweptAt;
+  return `Last read ${clockTime(at, { now })}`;
+}
+
 /** The sweep's icon, tone and words, and the sentence its tip reads. */
 export function sweepSegment(
   snapshot: SweepLineSnapshot | null,
@@ -86,14 +97,15 @@ export function sweepSegment(
   }
   const next = nextSweepAt && Date.parse(nextSweepAt) > now ? nextSweepAt : null;
   const tail = next ? ` · next ${clockTime(next, { now, hint: false })}` : "";
+  const sources = sweepSources(snapshot).map(({ envelope }) => envelope);
+  const read = lastRead(sources, snapshot.sweptAt, now);
   if (live)
     return {
       tone: "run",
       icon: "loader",
       text: count(live),
-      sentence: `Last read ${clockTime(snapshot.sweptAt, { now })} · sweeping, ${count(live)} sources done${tail}`,
+      sentence: `${read} · sweeping, ${count(live)} sources done${tail}`,
     };
-  const sources = sweepSources(snapshot).map(({ envelope }) => envelope);
   const tone = sweepTone(sources);
   const words = sweepWords(sources);
   const { detail } = freshnessGlyph({ sources, sweptAt: snapshot.sweptAt, now });
@@ -101,7 +113,7 @@ export function sweepSegment(
     tone,
     icon: tone === "fine" ? "refresh" : "alert",
     ...(words ? { text: words } : {}),
-    sentence: `Last read ${clockTime(snapshot.sweptAt, { now })}${detail ? ` · ${detail}` : ""}${tail}`,
+    sentence: `${read}${detail ? ` · ${detail}` : ""}${tail}`,
   };
 }
 

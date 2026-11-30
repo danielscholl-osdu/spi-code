@@ -132,6 +132,27 @@ it("shows the accessible name in a tip on focus, but not over its popover or on 
   expect(tip()).toBe(glyphName());
 });
 
+it("shows the tip when focus comes back after a press elsewhere closed the popover", async () => {
+  show(fixture());
+  await mount();
+  await openPopover();
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  const elsewhere = container.querySelector<HTMLElement>('[data-sidebar-row="security"]');
+  expect(elsewhere).not.toBeNull();
+  await act(async () => {
+    for (const type of ["pointerdown", "mousedown"])
+      elsewhere?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    elsewhere?.focus();
+    for (const type of ["pointerup", "mouseup", "click"])
+      elsewhere?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+  });
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  expect(popover()).toBeNull();
+  expect(document.activeElement).toBe(elsewhere);
+  await act(async () => glyph()?.focus());
+  expect(document.querySelector("[data-sweep-tip]")?.textContent).toBe(glyphName());
+});
+
 it("words the footer by what is wrong, lists only that in the popover, and opens the sweep Evidence", async () => {
   const body = fixture();
   show(body);
