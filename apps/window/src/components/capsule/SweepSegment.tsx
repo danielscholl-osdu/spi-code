@@ -4,7 +4,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { blocksWatch } from "@spi-code/contracts";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { openEvidence } from "../../app/navigation.js";
 import { openReadiness } from "../../settings/readiness.js";
@@ -199,14 +199,27 @@ function SweepPopover({ now, onClose }: { now: number; onClose(): void }) {
 export function SidebarSweep() {
   const labelId = useId();
   const [open, setOpen] = useState(false);
+  const [tip, setTip] = useState(false);
+  /** Focus a closing popover hands back opens no tip. */
+  const handedBack = useRef(false);
+  const toggle = (next: boolean) => {
+    handedBack.current = !next;
+    setTip(false);
+    setOpen(next);
+  };
   const snapshot = useStore(watchStore, (state) => state.snapshot?.body ?? null);
   const progress = useStore(watchStore, (state) => state.progress);
   const nextSweepAt = useStore(watchStore, (state) => state.sweep?.nextSweepAt);
   const now = useNow(30_000, nextSweepAt ? Date.parse(nextSweepAt) : undefined);
   const view = sweepSegment(snapshot, progress, nextSweepAt, now);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Tooltip.Root disabled={open}>
+    <Popover.Root open={open} onOpenChange={toggle}>
+      <Tooltip.Root
+        open={tip && !open}
+        onOpenChange={(next, { reason }) =>
+          setTip(next && !(reason === "trigger-focus" && handedBack.current))
+        }
+      >
         <Tooltip.Trigger
           delay={100}
           render={
@@ -217,6 +230,9 @@ export function SidebarSweep() {
               data-field="freshness"
               data-tone={view.tone}
               aria-labelledby={labelId}
+              onBlur={() => {
+                handedBack.current = false;
+              }}
             />
           }
         >
@@ -241,7 +257,7 @@ export function SidebarSweep() {
       <Popover.Portal>
         <Popover.Positioner side="top" sideOffset={8} align="end" className="capsule-positioner">
           <Popover.Popup className="capsule-popup" data-sweep-popover="" data-keeps-popover="">
-            <SweepPopover now={now} onClose={() => setOpen(false)} />
+            <SweepPopover now={now} onClose={() => toggle(false)} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

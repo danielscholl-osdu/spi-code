@@ -107,7 +107,7 @@ it("adds only a future next sweep to the sweep's accessible name, expiring on ti
   expect(glyphName()).not.toContain("next");
 });
 
-it("shows the accessible name in a tip on focus, and no tip over its open popover", async () => {
+it("shows the accessible name in a tip on focus, but not over its popover or on the focus it hands back", async () => {
   const body = fixture();
   show(body);
   await mount();
@@ -116,6 +116,20 @@ it("shows the accessible name in a tip on focus, and no tip over its open popove
   expect(tip()).toBe(glyphName());
   await openPopover();
   expect(tip()).toBeUndefined();
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  expect(popover()?.contains(document.activeElement)).toBe(true);
+  await act(async () =>
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    ),
+  );
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  expect(popover()).toBeNull();
+  expect(document.activeElement).toBe(glyph());
+  expect(tip()).toBeUndefined();
+  await act(async () => glyph()?.blur());
+  await act(async () => glyph()?.focus());
+  expect(tip()).toBe(glyphName());
 });
 
 it("words the footer by what is wrong, lists only that in the popover, and opens the sweep Evidence", async () => {
