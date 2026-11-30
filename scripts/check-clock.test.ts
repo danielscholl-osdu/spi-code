@@ -240,3 +240,57 @@ it("reads the time zone scripts/check started in", () => {
   },
   120_000,
 );
+
+it.each(["--as-is", "--shifted"])(
+  "scripts/check %s fails when vitest finds no test to run",
+  (option) => {
+    const directory = mkdtempSync(join(tmpdir(), "spi code no tests-"));
+    const root = fileURLToPath(new URL("../", import.meta.url));
+    try {
+      execFileSync("git", ["init", "--quiet", directory]);
+      cpSync(join(root, "scripts/check"), join(directory, "check"));
+      symlinkSync(join(root, "node_modules"), join(directory, "node_modules"), "junction");
+      mkdirSync(join(directory, "scripts"));
+      for (const script of ["watch-generated.mjs", "third-party-notices.mjs"])
+        writeFileSync(join(directory, "scripts", script), "");
+      writeFileSync(
+        join(directory, "run-vitest.mjs"),
+        `import { spawnSync } from "node:child_process";
+const args = ${JSON.stringify([join(root, "node_modules/vitest/vitest.mjs"), "run", "--config", join(root, "vitest.config.ts")])};
+process.exitCode = spawnSync(process.execPath, args, { stdio: "inherit" }).status ?? 1;
+`,
+      );
+      writeFileSync(
+        join(directory, "package.json"),
+        JSON.stringify({
+          type: "module",
+          scripts: {
+            lint: "node -e 0",
+            typecheck: "node -e 0",
+            test: "node run-vitest.mjs",
+            "check:headers": "node -e 0",
+          },
+        }),
+      );
+
+      const result = spawnSync("bash", ["check", option], {
+        cwd: directory,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          SPI_TEST_CLOCK_SHIFT: "",
+          SPI_TEST_ZONE: "",
+          SPI_CHECK_REPORT_DIR: "",
+        },
+        timeout: 60_000,
+      });
+
+      const output = result.stdout + result.stderr;
+      expect(output).toContain("No test files found");
+      expect(result.status, output).toBe(1);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);

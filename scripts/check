@@ -4,24 +4,32 @@
 #
 # The checks a bead must pass. CI runs all of them and scripts/land waits for it; see docs/sdlc.md.
 #   scripts/check           everything: lint, typecheck, every test twice, headers, licenses
+#   scripts/check --as-is   everything but the second test pass
+#   scripts/check --shifted the second test pass alone: typecheck and every test, once, with
+#                           the clock 400 days forward in another zone
 #   scripts/check --static  before a landing waits on CI: lint, typecheck and headers, no test
 #   scripts/check --quick   while building or reviewing: lint, typecheck, headers, and once,
 #                           the tests the diff against main reaches and the packages that
 #                           depend on what it changes
 set -euo pipefail
 
+usage="usage: scripts/check [--as-is | --shifted | --quick | --static]"
 quick=
 static=
+as_is=1
+shifted=1
 if (($# > 1)); then
-  echo "check: unexpected option $2 (usage: scripts/check [--quick | --static])" >&2
+  echo "check: unexpected option $2 ($usage)" >&2
   exit 2
 fi
 case ${1:-} in
   "") ;;
+  --as-is) shifted= ;;
+  --shifted) as_is= ;;
   --quick) quick=1 ;;
   --static) static=1 ;;
   *)
-    echo "check: unknown option $1 (usage: scripts/check [--quick | --static])" >&2
+    echo "check: unknown option $1 ($usage)" >&2
     exit 2
     ;;
 esac
@@ -102,28 +110,46 @@ if [[ -f package.json ]]; then
   fi
   # The steps of `pnpm run check`, spelled out so the watch fixtures are generated from the
   # typechecked build before the tests, and the test step can take the reporter.
-  pnpm run lint
+  if [[ -n $as_is ]]; then
+    pnpm run lint
+  fi
   pnpm run typecheck
   node scripts/watch-generated.mjs
-  if ((${#report[@]})); then
-    pnpm run test "${report[@]}" "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-1.json"
-  else
-    pnpm run test
+  if [[ -n $as_is ]]; then
+    if ((${#report[@]})); then
+      pnpm run test "${report[@]}" "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-1.json"
+    else
+      pnpm run test
+    fi
+    pnpm run check:headers
   fi
-  pnpm run check:headers
-  # A second zone too, so a test that only passes in this machine's zone fails here, not in CI.
-  zone=UTC
-  if [[ $(node -e 'process.stdout.write(String(new Date().getTimezoneOffset()))') == 0 ]]; then
-    zone=Pacific/Kiritimati
+  if [[ -n $shifted ]]; then
+    # A second zone too, so a test that only passes in this machine's zone fails here, not in CI.
+    zone=UTC
+    if [[ $(node -e 'process.stdout.write(String(new Date().getTimezoneOffset()))') == 0 ]]; then
+      zone=Pacific/Kiritimati
+    fi
+    echo "check: testing with the wall clock 400 days forward in time zone $zone"
+    if ((${#report[@]})); then
+      SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1 pnpm run test "${report[@]}" "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-2.json"
+    else
+      SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1 pnpm run test
+    fi
   fi
-  echo "check: testing with the wall clock 400 days forward in time zone $zone"
-  if ((${#report[@]})); then
-    SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1 pnpm run test "${report[@]}" "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-2.json"
-  else
-    SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1 pnpm run test
+  if [[ -n $as_is ]]; then
+    node scripts/third-party-notices.mjs
   fi
-  node scripts/third-party-notices.mjs
+  if [[ -z $as_is ]]; then
+    echo "check: shifted pass only; scripts/check --as-is runs the rest"
+  elif [[ -z $shifted ]]; then
+    echo "check: as-is pass only; scripts/check --shifted runs every test again"
+  fi
   exit 0
+fi
+
+if [[ -z $as_is || -z $shifted ]]; then
+  echo "check: no package.json, so $1 has no test to run" >&2
+  exit 1
 fi
 
 # Until the M0 scaffold adds package.json, the repo is docs and scripts only.

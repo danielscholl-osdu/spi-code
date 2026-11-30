@@ -81,10 +81,12 @@ jobs:
           retention-days: 30
 
   check:
-    name: check / ${{ matrix.os }} / ${{ matrix.arch }}
+    name: check / ${{ matrix.os }} / ${{ matrix.arch }} / ${{ matrix.pass }}
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-latest, windows-latest]
+        pass: [as-is, shifted]
         include:
           - os: macos-latest
             arch: arm64
@@ -107,19 +109,19 @@ jobs:
           cache: pnpm
       - name: Install pinned dependencies
         run: pnpm install --frozen-lockfile
-      - name: Check (pnpm check, shifted clock and licenses)
+      - name: Check (${{ matrix.pass }} pass)
         env:
           SPI_CHECK_REPORT_DIR: build/test-report
           VITEST_MAX_WORKERS: ${{ matrix.workers }}
-        run: bash scripts/check
+        run: bash scripts/check --${{ matrix.pass }}
       - name: Summarize test timings
         if: always()
-        run: node scripts/test-timings.mjs build/test-report >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/test-timings.mjs build/test-report ${{ matrix.pass }} >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test timings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: timings-${{ matrix.os }}-${{ github.sha }}
+          name: timings-${{ matrix.os }}-${{ matrix.pass }}-${{ github.sha }}
           path: build/test-report/timings.json
           if-no-files-found: warn
           retention-days: 30

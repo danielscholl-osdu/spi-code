@@ -211,7 +211,100 @@ it("with no option runs the whole check, the shifted pass and the notices", () =
   ]);
 }, 90_000);
 
-it.each([[[]], [["--quick"]]])(
+const asIs = [
+  { args: ["lint"], shifted: "" },
+  { args: ["typecheck"], shifted: "" },
+  { args: ["watch-generated"], shifted: "" },
+  { args: ["test"], shifted: "" },
+  { args: ["check:headers"], shifted: "" },
+  { args: [], shifted: "" },
+];
+const shifted = [
+  { args: ["typecheck"], shifted: "" },
+  { args: ["watch-generated"], shifted: "" },
+  { args: ["test"], shifted: "1" },
+];
+
+it.each([
+  ["--as-is", asIs],
+  ["--shifted", shifted],
+])(
+  "%s runs its own pass of the whole check and no other",
+  (option, calls) => {
+    const repo = fixture();
+
+    const result = repo.check(option);
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(repo.calls()).toEqual(calls);
+  },
+  90_000,
+);
+
+it("the two passes together run every step of the whole check", () => {
+  const repo = fixture();
+
+  expect(repo.check().status).toBe(0);
+
+  const steps = (calls: unknown[]) => new Set(calls.map((call) => JSON.stringify(call)));
+  expect(steps([...asIs, ...shifted])).toEqual(steps(repo.calls()));
+}, 90_000);
+
+it.each(["--as-is", "--shifted"])(
+  "%s fails when its test run fails",
+  (option) => {
+    const repo = fixture();
+
+    const result = repo.checkWith({ RECORD_FAILS: "test" }, option);
+
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(repo.calls().at(-1)?.args).toEqual(["test"]);
+  },
+  90_000,
+);
+
+it.each(["--as-is", "--shifted"])("%s fails in a repository with no test to run", (option) => {
+  const repo = fixture();
+  rmSync(join(repo.directory, "package.json"));
+
+  const result = repo.check(option);
+
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`no package.json, so ${option} has no test to run`);
+});
+
+it.each([
+  ["--as-is", 1, ""],
+  ["--shifted", 2, "1"],
+])(
+  "%s keeps the JSON report of its own pass",
+  (option, pass, clock) => {
+    const repo = fixture();
+
+    const result = repo.checkWith({ SPI_CHECK_REPORT_DIR: "reports" }, option);
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(repo.calls().filter((call) => call.args[0] === "test")).toEqual([
+      { args: reporter(pass), shifted: clock },
+    ]);
+  },
+  90_000,
+);
+
+it("CI runs both passes on macOS and Windows, each into its own timings", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/packaged-smoke.yml"), "utf8");
+  const job = workflow.slice(workflow.indexOf("\n  check:\n"));
+
+  expect(job).toMatch(/^ {8}os: \[macos-latest, windows-latest\]$/m);
+  expect(job).toMatch(/^ {8}pass: \[as-is, shifted\]$/m);
+  expect(job).not.toMatch(/^ +(exclude|if: (?!always\(\)$)|continue-on-error)/m);
+  expect(job).toMatch(/^ +run: bash scripts\/check --\$\{\{ matrix\.pass \}\}$/m);
+  expect(job).toMatch(
+    /^ +name: timings-\$\{\{ matrix\.os \}\}-\$\{\{ matrix\.pass \}\}-\$\{\{ github\.sha \}\}$/m,
+  );
+});
+
+it.each([[[]], [["--quick"]], [["--as-is"]], [["--shifted"]]])(
   "with options %j fails before any test when the watch fixtures cannot be generated",
   (args) => {
     const repo = fixture();
@@ -226,15 +319,18 @@ it.each([[[]], [["--quick"]]])(
   90_000,
 );
 
-it("refuses an option it does not know, before running anything", () => {
-  const repo = fixture();
+it.each(["--fast", "--", "--as-is=1", "shifted"])(
+  "refuses option %s, before running anything",
+  (option) => {
+    const repo = fixture();
 
-  const result = repo.check("--fast");
+    const result = repo.check(option);
 
-  expect(result.status).toBe(2);
-  expect(result.stderr).toContain("unknown option --fast");
-  expect(repo.calls()).toEqual([]);
-});
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`unknown option ${option}`);
+    expect(repo.calls()).toEqual([]);
+  },
+);
 
 it("fails when the project helper fails, before running any test", () => {
   const repo = fixture();
@@ -247,13 +343,18 @@ it("fails when the project helper fails, before running any test", () => {
   expect(result.stdout).not.toContain("quick pass only");
 }, 90_000);
 
-it("refuses a second option, before running anything", () => {
+it.each([
+  ["--quick", "--typo"],
+  ["--as-is", "--shifted"],
+  ["--shifted", "--quick"],
+  ["--shifted", "--shifted"],
+])("refuses %s with a second option %s, before running anything", (first, second) => {
   const repo = fixture();
 
-  const result = repo.check("--quick", "--typo");
+  const result = repo.check(first, second);
 
   expect(result.status).toBe(2);
-  expect(result.stderr).toContain("unexpected option --typo");
+  expect(result.stderr).toContain(`unexpected option ${second}`);
   expect(repo.calls()).toEqual([]);
 });
 
@@ -319,14 +420,17 @@ it("spells out exactly the steps of the package's check script, so the two canno
   );
 });
 
-it("refuses Bun 1.3.3 with the minimum version before running checks", () => {
-  const repo = fixture();
-  repo.write("old-bun.sh", "bun() { echo 1.3.3; }\n");
-  const result = repo.checkWith(
-    { BASH_ENV: join(repo.directory, "old-bun.sh").replaceAll("\\", "/") },
-    "--quick",
-  );
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain("Bun >= 1.3.13 required for record-sweep tests; found 1.3.3");
-  expect(repo.calls()).toEqual([]);
-});
+it.each(["--quick", "--as-is", "--shifted"])(
+  "refuses Bun 1.3.3 with the minimum version before running %s",
+  (option) => {
+    const repo = fixture();
+    repo.write("old-bun.sh", "bun() { echo 1.3.3; }\n");
+    const result = repo.checkWith(
+      { BASH_ENV: join(repo.directory, "old-bun.sh").replaceAll("\\", "/") },
+      option,
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Bun >= 1.3.13 required for record-sweep tests; found 1.3.3");
+    expect(repo.calls()).toEqual([]);
+  },
+);

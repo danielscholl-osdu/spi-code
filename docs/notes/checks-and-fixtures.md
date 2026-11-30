@@ -51,7 +51,10 @@ The frozen rib oracle stays unchanged; its comparison ignores only U+00A0.
 `scripts/check` repeats Vitest with `SPI_TEST_CLOCK_SHIFT=1`, moving the wall
 clock 400 days forward to catch expiring fixtures before they break main.
 The shifted clock still ticks, leaves real timers alone, and allows explicit
-fake clocks. Both passes respect `VITEST_MAX_WORKERS`. Tests with dated fixtures
+fake clocks. CI runs the passes as separate jobs on both platforms: `--as-is` (lint,
+typecheck, tests, headers and notices) and `--shifted` (typecheck and tests). One job
+ran past its 30 minutes on Windows, and macOS alone reached 25.8.
+Both passes generate the Watch fixtures and respect `VITEST_MAX_WORKERS`. Tests with dated fixtures
 should inject a clock or pin their own fake time rather than read today's date.
 
 `scripts/check` also validates production dependency licenses offline and writes
