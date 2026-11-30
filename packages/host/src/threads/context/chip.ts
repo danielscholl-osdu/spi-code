@@ -12,6 +12,7 @@ import {
   readState,
   withRecords,
 } from "./sweep.js";
+import { RADAR_TOOL } from "./upstream.js";
 export const CHIP_BYTE_BUDGET = 6000;
 
 /** PS-14: an over-budget chip keeps only these, in this order, and says so. */
@@ -85,12 +86,14 @@ function full({ kind, result }: InspectAnswer, { sweptAt, reads }: ChipSweep) {
 
 /** A place's chip carries its reading; its evidence is the pointer spi_evidence answers. */
 function placeFull(id: string, found: PlaceRead, { sweptAt, reads }: ChipSweep) {
-  const notRead = gapsOf(found.state, found.notRead);
+  const notRead =
+    found.fit?.tool === RADAR_TOOL ? (found.notRead ?? []) : gapsOf(found.state, found.notRead);
   return {
     id,
     kind: found.kind ?? "place",
     title: found.place,
     sweptAt,
+    ...(found.nextSync === undefined ? {} : { nextSync: found.nextSync }),
     completeness: notRead.length === 0 ? "complete" : "partial",
     notRead,
     reading: found.reading,
@@ -106,7 +109,7 @@ type Draft = {
 } & PackedChip["chip"];
 
 const PLACE_TOOLS: Readonly<Record<string, string>> = {
-  "place:upstream": "spi_radar",
+  "place:upstream": RADAR_TOOL,
   "place:engineering-system": "spi_template",
   "place:security": "spi_security",
   "place:releases": "spi_release_notes",
@@ -175,16 +178,20 @@ export function packPlace(
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
-/** Drops whole items from the end of the fit's lists, the last list first, until the chip fits. */
-function cut(whole: Draft, { budget, lists, tool }: PlaceFit): PackedChip["chip"] | undefined {
-  const reading = whole.reading;
+/** Drops whole items from the end of the fit's lists, the last list first. */
+export function cutReading<T>(
+  reading: JsonValue | undefined,
+  budget: number,
+  lists: readonly string[],
+  build: (reading: JsonValue, named: readonly string[]) => T,
+): T | undefined {
   if (reading === null || typeof reading !== "object" || Array.isArray(reading)) return undefined;
   const fields = reading as { readonly [key: string]: JsonValue };
   const kept = lists.flatMap((name) => {
     const items = fields[name];
     return Array.isArray(items) ? [{ name, items: [...items], total: items.length }] : [];
   });
-  const build = () => {
+  const shortened = () => {
     const short = kept.filter(({ items, total }) => items.length < total);
     const leftOut = Object.fromEntries(
       short.map(({ name, items, total }) => [name, total - items.length]),
@@ -192,24 +199,37 @@ function cut(whole: Draft, { budget, lists, tool }: PlaceFit): PackedChip["chip"
     const named = short.map(
       ({ name, items, total }) => `${total - items.length} of ${total} ${name}`,
     );
-    return {
-      ...whole,
-      reading: {
+    return build(
+      {
         ...fields,
         ...Object.fromEntries(kept.map(({ name, items }) => [name, items])),
         leftOut,
       },
-      trimmed: `Over ${budget} UTF-8 bytes, so this chip left out ${named.join(" and ")}. Use ${tool} for the rest.`,
-    } as PackedChip["chip"];
+      named,
+    );
   };
   for (const list of [...kept].reverse()) {
     while (list.items.length > 0) {
       list.items.pop();
-      const chip = build();
-      if (size(chip) <= budget) return chip;
+      const result = shortened();
+      if (size(result) <= budget) return result;
     }
   }
   return undefined;
+}
+
+function cut(whole: Draft, { budget, lists, tool }: PlaceFit) {
+  return cutReading(
+    whole.reading,
+    budget,
+    lists,
+    (reading, named) =>
+      ({
+        ...whole,
+        reading,
+        trimmed: `Over ${budget} UTF-8 bytes, so this chip left out ${named.join(" and ")}. Use ${tool} for the rest.`,
+      }) as PackedChip["chip"],
+  );
 }
 
 function pack(draft: Record<string, unknown>, redactor: SpiRedactor, fit?: PlaceFit): ChipOutcome {

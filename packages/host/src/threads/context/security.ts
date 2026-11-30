@@ -49,14 +49,15 @@ const ELLIPSIS = "…";
 const OFF_LINE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const encoded = (text: string) => Buffer.byteLength(JSON.stringify(text)) - 2;
 
+export const isShortTitle = (text: string) =>
+  text.length > 0 &&
+  !OFF_LINE.test(text) &&
+  [...text].length <= TITLE_MAX_CHARS &&
+  encoded(text) <= TITLE_MAX_BYTES;
+
 /** The scanner's title exactly as written when it is one line within the bound, otherwise the rule key. */
 function titleOf({ title, key, list }: SecurityRuleRow): string {
-  const sendable =
-    title.length > 0 &&
-    !(list === "code" && key.endsWith(`:${title}`)) &&
-    !OFF_LINE.test(title) &&
-    [...title].length <= TITLE_MAX_CHARS &&
-    encoded(title) <= TITLE_MAX_BYTES;
+  const sendable = isShortTitle(title) && !(list === "code" && key.endsWith(`:${title}`));
   return sendable ? title : key;
 }
 

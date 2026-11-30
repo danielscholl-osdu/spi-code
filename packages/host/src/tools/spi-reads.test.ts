@@ -92,7 +92,20 @@ describe("SPI read tools over the saved sweep", () => {
   it.each([
     ["spi_brief", (out: never) => expect(out).toMatchObject({ headline: view.briefing.headline })],
     ["spi_line", (out: never) => expect(out).toMatchObject({ home: legal?.home })],
-    ["spi_radar", (out: never) => expect(out).toMatchObject({ reading: reading("upstream") })],
+    [
+      "spi_radar",
+      (out: never) =>
+        expect(out).toMatchObject({
+          at: "/upstreamPlace",
+          reading: {
+            stages: [
+              { id: "open", value: { count: { n: 93, atLeast: false } } },
+              expect.anything(),
+              expect.anything(),
+            ],
+          },
+        }),
+    ],
     [
       "spi_template",
       (out: never) => expect(out).toMatchObject({ reading: reading("engineering") }),
@@ -159,6 +172,7 @@ describe("SPI read tools over the saved sweep", () => {
       facts: { ...recorded.facts, radar: emptyFacts().radar },
       reads,
     });
+    delete sweep.view.upstreamPlace;
     const upstream = await call("spi_radar", {}, sweep);
     expect(upstream).toMatchObject({ read: "partly read", notRead: ["radar"] });
     const tiles = Object.fromEntries(

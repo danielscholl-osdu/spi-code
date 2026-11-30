@@ -26,6 +26,7 @@ import {
   readState,
   readStateAt,
 } from "./sweep.js";
+import { upstreamReading } from "./upstream.js";
 
 type Content = NonNullable<Reading["content"]>;
 
@@ -42,6 +43,7 @@ export interface PlaceRead {
   readonly kind?: string;
   /** A JSON pointer into the saved sweep that spi_evidence can take. */
   readonly at?: string;
+  readonly nextSync?: string | undefined;
   readonly state: ReadState;
   readonly reading: Content | typeof NOT_READ | { readonly [key: string]: unknown };
   /** What the place itself says it did not read, beside its areas. */
@@ -69,7 +71,9 @@ interface Place {
   readonly at?: string;
   readonly masks?: Partial<Record<AreaName, (content: Content) => Content>>;
   /** A place drawn from its own part of the snapshot rather than a reading. */
-  readonly own?: (view: ViewSnapshot) => Pick<PlaceRead, "reading" | "notRead" | "fit">;
+  readonly own?: (
+    view: ViewSnapshot,
+  ) => (Omit<PlaceRead, "place" | "state"> & { readonly state?: ReadState }) | undefined;
 }
 
 const areas =
@@ -84,6 +88,7 @@ export const PLACES: Readonly<Record<string, Place>> = {
     anchor: "upstream",
     state: areas("upstream", "radar"),
     masks: { radar: withoutRadar },
+    own: upstreamReading,
   },
   "place:engineering-system": {
     place: "Template",
@@ -173,8 +178,8 @@ export function readPlace(view: ViewSnapshot, id: string): PlaceRead | undefined
   }
   const place = Object.hasOwn(PLACES, id) ? PLACES[id] : undefined;
   if (!place) return undefined;
-  const state = place.state(view);
   const own = place.own?.(view);
+  const state = own?.state ?? place.state(view);
   const at = id === "place:security" ? securityAt(view) : place.at;
   if (own)
     return {

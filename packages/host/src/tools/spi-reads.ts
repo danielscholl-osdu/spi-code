@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { resolvePointer, type ViewSnapshot } from "@spi-code/contracts";
+import type { JsonValue } from "@spi-code/threads";
 import { z } from "zod";
+import { cutReading } from "../threads/context/chip.js";
 import { SPI_GUIDE } from "../threads/context/knowledge.js";
 import { readPlace } from "../threads/context/places.js";
 import { redactSpiText, redactSpiValue, type SpiRedactor } from "../threads/context/redaction.js";
@@ -25,6 +27,7 @@ import {
   sourcesAt,
   withRecords,
 } from "../threads/context/sweep.js";
+import { RADAR_TOOL } from "../threads/context/upstream.js";
 import {
   buildGatedTool,
   checkStubTier,
@@ -43,6 +46,8 @@ type Answer =
       readonly place: string;
       /** A JSON pointer into the saved sweep that spi_evidence can take. */
       readonly at?: string;
+      readonly nextSync?: string | undefined;
+      readonly notRead?: readonly string[];
       readonly state: ReadState;
       readonly value: Fields;
       /** Top-level lists that give up whole items, in order, to fit the result budget. */
@@ -51,6 +56,7 @@ type Answer =
       readonly always?: boolean;
       /** Refused rather than sent when its lists are cut and it is still over budget. */
       readonly bounded?: boolean;
+      readonly readingLists?: readonly string[];
     };
 
 interface SpiRead<A> {
@@ -71,8 +77,11 @@ const place = (id: string) => ({
   read: ({ view }: SavedSweep): Answer => {
     const found = readPlace(view, id);
     if (!found) return { found: false, reason: `The saved sweep has no place ${id}.` };
-    const { reading: content, ...rest } = found;
-    return { ...rest, value: { reading: content } };
+    const { reading: content, fit, ...rest } = found;
+    const value = { reading: content };
+    return fit?.tool === RADAR_TOOL
+      ? { ...rest, value, always: true, bounded: true, readingLists: fit.lists }
+      : { ...rest, value };
   },
 });
 
@@ -145,8 +154,9 @@ const READS: readonly SpiRead<Fields>[] = [
     },
   }),
   define({
-    metadata: metadata("spi_radar"),
-    description: "Upstream: what the next sync carries per fork and the MRs that would break one.",
+    metadata: metadata(RADAR_TOOL),
+    description:
+      "Upstream: Open upstream, Queued and Synced by fork, with changes shared across forks and what was not read.",
     args: none,
     ...place("place:upstream"),
   }),
@@ -334,6 +344,7 @@ function resultJson(
   lists: readonly string[],
   journal: SpiRedactor,
   bounded = false,
+  readingLists?: readonly string[],
 ): string {
   let text: string;
   try {
@@ -342,6 +353,16 @@ function resultJson(
       throw new Error(WITHHELD);
     }
     text = JSON.stringify(lists.length ? fit(safe as Fields, lists) : safe);
+    if (readingLists && Buffer.byteLength(text) > SPI_RESULT_BYTE_BUDGET) {
+      const fields = safe as { readonly [key: string]: JsonValue };
+      const fitted = cutReading(
+        fields.reading,
+        SPI_RESULT_BYTE_BUDGET,
+        readingLists,
+        (reading) => ({ ...fields, reading }),
+      );
+      if (fitted) text = JSON.stringify(fitted);
+    }
   } catch {
     throw new Error(WITHHELD);
   }
@@ -357,25 +378,37 @@ async function answerFor(
   answer: (sweep: SavedSweep) => Answer | Promise<Answer>,
   journal: SpiRedactor,
 ): Promise<string> {
-  const render = (value: Fields, lists: readonly string[] = [], bounded = false) =>
-    resultJson(value, lists, journal, bounded);
+  const render = (value: Fields) => resultJson(value, [], journal);
   if (!sweep) return render({ read: NOT_READ, reason: "No sweep has been saved." });
   const found = await answer(sweep);
   if ("found" in found)
     return render({ sweptAt: sweep.view.sweptAt, found: false, reason: found.reason });
-  const { place: name, at, state, value, lists, always, bounded } = found;
+  const {
+    place: name,
+    at,
+    nextSync,
+    notRead,
+    state,
+    value,
+    lists,
+    always,
+    bounded,
+    readingLists,
+  } = found;
+  const missing = readingLists ? (notRead ?? []) : state.notRead;
   const head = {
     place: name,
     sweptAt: sweep.view.sweptAt,
+    ...(nextSync === undefined ? {} : { nextSync }),
     ...(at === undefined ? {} : { at }),
     read: state.read,
     areas: withRecords(state.areas, sweep.reads),
-    ...(state.notRead.length ? { notRead: state.notRead } : {}),
+    ...(missing.length ? { notRead: missing } : {}),
     ...(state.failed.length ? { failed: state.failed } : {}),
   };
   return state.read === NOT_READ && !always
     ? render(head)
-    : render({ ...head, ...value }, lists, bounded);
+    : resultJson({ ...head, ...value }, lists ?? [], journal, bounded, readingLists);
 }
 
 /** The SDK forwards thrown messages to the model. */

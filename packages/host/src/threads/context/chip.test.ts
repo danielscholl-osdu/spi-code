@@ -158,6 +158,25 @@ describe("a place chip", () => {
     expect(legal.chip.chip.reading).toEqual(whole?.content);
   });
 
+  it("packs the Upstream pane as a place with its evidence pointer", async () => {
+    const packed = await chipFromSweep(() => sweepAt(view.sweptAt), "place:upstream", plain);
+    if (!packed.ok) throw new Error(packed.reason);
+    expect(packed.chip.chip).toMatchObject({
+      id: "place:upstream",
+      kind: "place",
+      title: "Upstream",
+      evidence: ["/upstreamPlace"],
+      nextSync: "2026-11-07T00:00:00.000Z",
+      reading: {
+        stages: [
+          { id: "open", value: { count: { n: 93, atLeast: false } } },
+          expect.anything(),
+          expect.anything(),
+        ],
+      },
+    });
+  });
+
   it("packs Security from its pane as not read, and Environment and Program as theirs", async () => {
     const security = await chipFromSweep(() => sweepAt(view.sweptAt), "place:security", plain);
     if (!security.ok) throw new Error(security.reason);
