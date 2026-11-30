@@ -18,7 +18,7 @@ it("gives each place its line and where its source falls in the first sweep", ()
       { kind: "release", month: "2026-11" },
     ].map((route) => placeLine(route as Parameters<typeof placeLine>[0], progress)),
   ).toEqual([
-    "Upstream opens after the first sweep. It is read 9th of 12.",
+    "Upstream opens after the first sweep.",
     "Environment opens after the first sweep. It is read 6th of 12.",
     "Template opens after the first sweep. It is read 7th of 12.",
     "Releases opens after the first sweep. It is read 12th of 12.",
@@ -29,13 +29,13 @@ it("gives each place its line and where its source falls in the first sweep", ()
 });
 
 it("leaves out the position before any progress or when the sweep does not read the source", () => {
-  expect(placeLine({ kind: "upstream" }, null)).toBe("Upstream opens after the first sweep.");
+  expect(placeLine({ kind: "security" }, null)).toBe("Security opens after the first sweep.");
   const progress = midSweep();
   const without = {
     ...progress,
-    sources: progress.sources.filter(({ source }) => source !== "upstream"),
+    sources: progress.sources.filter(({ source }) => source !== "security"),
   };
-  expect(placeLine({ kind: "upstream" }, without)).toBe("Upstream opens after the first sweep.");
+  expect(placeLine({ kind: "security" }, without)).toBe("Security opens after the first sweep.");
   expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal)).toEqual([
     "1st",
     "2nd",

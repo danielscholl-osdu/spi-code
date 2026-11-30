@@ -19,7 +19,6 @@ export type SmokeGeometry =
       rightPanels: number;
       panelToggles: number;
     }
-  | { rule: "related"; panel: SmokeRect; label: SmokeRect; labelText: string; values: SmokeRect[] }
   | { rule: "headers"; panes: SmokeRect[]; headers: { rect: SmokeRect; rule: number }[] }
   | { rule: "settings"; viewport: SmokeRect; dialog: SmokeRect }
   | { rule: "sweep-visible"; viewport: SmokeRect; panel: SmokeRect; elements: SmokeRect[] }
@@ -246,28 +245,6 @@ export function assertSmokeGeometry(
       assert(Array.isArray(value.panes), "Window panes missing");
       for (const pane of value.panes) rect(pane);
       windowEdges(value.viewport, value.scroll, value.panes);
-      break;
-    }
-    case "related": {
-      rect(value.panel);
-      rect(value.label);
-      assert(
-        typeof value.labelText === "string" && value.labelText.trim().length > 0,
-        "Related label missing",
-      );
-      assert(Array.isArray(value.values) && value.values.length > 0, "Related values missing");
-      for (const item of value.values) {
-        rect(item);
-        assert(item.width >= 160, `Related value squeezed to ${item.width} px`);
-        assert(
-          item.x >= value.panel.x && item.x + item.width <= value.panel.x + value.panel.width,
-          "Related value outside panel",
-        );
-      }
-      assert(
-        value.values[0].x >= value.label.x + value.label.width,
-        "Related value must sit beside its label",
-      );
       break;
     }
     case "headers": {

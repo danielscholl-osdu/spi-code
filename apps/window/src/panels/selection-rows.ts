@@ -5,7 +5,7 @@ import type { CanWait, Forming, ReleaseVersion, RepoLine, ViewSnapshot } from "@
 import type { Route } from "../app/routes.js";
 import { clockTime, timedText } from "../time.js";
 import { inspectId } from "../views/environment/timeline.js";
-import { upstreamItemRows, upstreamSelectionIds } from "../views/upstream/reading.js";
+import { upstreamIds } from "../views/upstream/session.js";
 
 export type SelectionKind =
   | "queue"
@@ -368,9 +368,7 @@ export function selectionRows(snapshot: ViewSnapshot): SelectionRow[] {
       (row) => row.entries?.length,
     ),
   );
-  // An Upstream item the briefing already lists keeps that row; only its own items are added.
-  const ids = new Set(rows.map(({ id }) => id));
-  return [...rows, ...upstreamItemRows(snapshot).filter(({ id }) => !ids.has(id))];
+  return rows;
 }
 
 /** An inspect reference elsewhere in the sweep still keeps a Related selection alive. */
@@ -455,7 +453,7 @@ export function routeSelectionIds(snapshot: ViewSnapshot, route: Route): string[
         .filter(({ month }) => month === route.month)
         .map(({ id }) => id);
     case "upstream":
-      return upstreamSelectionIds(snapshot);
+      return snapshot.upstreamPlace ? upstreamIds(snapshot.upstreamPlace) : [];
     case "security":
     case "evidence":
       return [];

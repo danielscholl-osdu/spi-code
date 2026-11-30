@@ -425,13 +425,15 @@ it("shows a newer sweep that stopped over the last completed list, with its reas
   expect(list()?.querySelectorAll(".sweep-row")).toHaveLength(12);
 });
 
-it("opens each place with one line before the first snapshot, its sidebar row muted", async () => {
+it("reads the fleet on Upstream and opens each other place with one line before the first snapshot, its sidebar row muted", async () => {
   window.location.hash = "#upstream";
   watchStore.setState({ snapshot: null, setup: null, progress: midSweep() });
   await mount();
   const main = () => container.querySelector("[data-before-sweep] .place-before-sweep");
   expect(container.querySelector("main header h1")?.textContent).toBe("Upstream");
-  expect(main()?.textContent).toBe("Upstream opens after the first sweep. It is read 9th of 12.");
+  expect(main()).toBeNull();
+  expect(container.querySelector("main .today-calm")?.textContent).toBe("Reading the fleet.");
+  expect(container.querySelector("main .fleet")).toBeNull();
   const row = (key: string) =>
     container.querySelector<HTMLElement>(`.app-sidebar [data-sidebar-row="${key}"]`);
   expect(row("upstream")?.hasAttribute("data-before-sweep")).toBe(true);

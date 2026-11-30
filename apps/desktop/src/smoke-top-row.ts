@@ -17,7 +17,7 @@ const STATES = [
 const BROKEN = [
   {
     width: 740,
-    css: "@container (width < 800px) { .centre-end > .pin-control { display: none; } }",
+    css: "@container (width < 800px) { .centre-end .pin-control { display: none; } }",
     rejects: /^Top-row pin control is not drawn$/,
     what: "the old under-800 px hide",
   },
@@ -34,7 +34,7 @@ export const PIN_END_PROBE = `(() => {
   const rect = item => item ? (({ x, y, width, height }) => ({ x, y, width, height }))(item.getBoundingClientRect()) : null;
   const bar = document.querySelector(".centre-bar").getBoundingClientRect();
   const end = document.querySelector(".centre-end");
-  const pin = end.querySelector(":scope > .pin-control");
+  const pin = end.querySelector(".pin-control");
   const ask = end.querySelector(":scope > .ask-in");
   const overlay = navigator.windowControlsOverlay;
   const area = document.querySelector(".shell").dataset.windowControls === "overlay" && overlay?.visible ? overlay.getTitlebarAreaRect() : null;
@@ -77,7 +77,7 @@ export async function captureTopRowPins(
     for (const { route, place, pinned, ask } of STATES) {
       await js(`location.hash = ${JSON.stringify(`#${route}`)}`);
       await rendered(
-        `document.querySelector("[data-place]")?.textContent === ${JSON.stringify(place)} && document.querySelector(".centre-end > .pin-control[data-pinned=${pinned}]")`,
+        `document.querySelector("[data-place]")?.textContent === ${JSON.stringify(place)} && document.querySelector(".centre-end .pin-control[data-pinned=${pinned}]")`,
       );
       const asks = await js<number>(`document.querySelectorAll(".centre-end > .ask-in").length`);
       assert.equal(asks, ask ? 1 : 0, `${place} top row ${ask ? "lacks" : "has"} Ask`);
@@ -140,15 +140,15 @@ async function captureHover(
   });
   const { nodeId }: { nodeId: number } = await debug.sendCommand("DOM.querySelector", {
     nodeId: root.nodeId,
-    selector: ".centre-end > .pin-control[data-pinned=true]",
+    selector: ".centre-end .pin-control[data-pinned=true]",
   });
   await debug.sendCommand("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
   try {
     await rendered(
-      `getComputedStyle(document.querySelector(".centre-end > .pin-control[data-pinned=true] .pin-control-off")).visibility === "visible"`,
+      `getComputedStyle(document.querySelector(".centre-end .pin-control[data-pinned=true] .pin-control-off")).visibility === "visible"`,
     ).catch(() => {});
     const shown = await window.webContents.executeJavaScript(`(() => {
-      const pin = document.querySelector(".centre-end > .pin-control[data-pinned=true]");
+      const pin = document.querySelector(".centre-end .pin-control[data-pinned=true]");
       const seen = (name) => getComputedStyle(pin.querySelector(name)).visibility === "visible";
       return { pin: seen(".pin-control-pin"), off: seen(".pin-control-off") };
     })()`);

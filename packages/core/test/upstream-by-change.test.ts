@@ -9,6 +9,7 @@ import type { SweepReads } from "../src/sweep/index";
 import { byChange } from "../src/upstream/by-change";
 import {
   classifyUpstream,
+  titleKey,
   type UpstreamInput,
   type UpstreamMember,
 } from "../src/upstream/classify";
@@ -126,16 +127,16 @@ describe("By change on the 16 Nov sweep", () => {
       [
         "backlog",
         "9 forks",
-        "Draft: [TEST] CImpl modular deploy and cimpl-stack core acceptance (do not merge)",
+        "[TEST] CImpl modular deploy and cimpl-stack core acceptance (do not merge)",
         "9 draft",
       ],
       [
         "backlog",
         "3 forks",
-        "Draft: Draft: TEST ONLY: CImpl acceptance with in-cluster tester credentials (do not merge)",
+        "TEST ONLY: CImpl acceptance with in-cluster tester credentials (do not merge)",
         "3 draft",
       ],
-      ["backlog", "8 forks", "[DRAFT] Added requirements.md and test-cases.md", "8 draft"],
+      ["backlog", "8 forks", "Added requirements.md and test-cases.md", "8 draft"],
       ["backlog", "2 forks", "os-core-common 5.4.1", "1 draft, 2 to upgrade"],
       ["backlog", "10 forks", "Single drafts", "18 draft"],
       ["backlog", "3 forks", "fix(azure): upgrade core-lib-azure to 3.0.1", "3 quiet"],
@@ -211,10 +212,10 @@ describe("By change on the 16 Nov sweep", () => {
     ]);
     const unread = named(input(), "queued", "os-core-common 8.5.0");
     expect(unread).toEqual([
-      "waiting",
+      "moving",
       "3 forks",
       "os-core-common 8.5.0",
-      "6 to upgrade",
+      "6 queued",
       "workflow's commit parents, crs-conversion's commit parents, unit's commit parents",
     ]);
   });
@@ -398,6 +399,14 @@ it.each([
     [["review", "2 forks", "A", "2 in review, 1+ to adapt", "unit's merge request diffs"]],
   ],
   [
+    "a draft's title drops its marks, and one without them joins it",
+    [
+      mr("file", "[DRAFT] Draft: A", "draft", { key: titleKey("[DRAFT] Draft: A") }),
+      mr("unit", "A", "quiet", { key: titleKey("A"), at: "2026-10-01T00:00:00Z" }),
+    ],
+    [["backlog", "2 forks", "A", "1 draft", undefined]],
+  ],
+  [
     "a held member is outside every group",
     [mr("file", "A", "in review"), mr("unit", "A", "in review", { read: false })],
     [["review", "file", "A", "1 in review", undefined]],
@@ -452,6 +461,11 @@ it.each([
     ["moving", "2 forks", "A", "2 queued", "file's commit diffs, unit's commit diffs"],
   ],
   [
+    "parents not read: it may be a merge, with no effect of its own",
+    [commit("file", "A", "to rule"), commit("unit", "A", "to rule", { merge: undefined })],
+    ["waiting", "2 forks", "A", "1+ to rule", "unit's commit parents"],
+  ],
+  [
     "one effect not read",
     [commit("file", "A", "arrives"), commit("unit", "A", "not read", { diff: "partial" })],
     ["moving", "2 forks", "A", "1+ arriving", "unit's commit diffs"],
@@ -494,13 +508,14 @@ it("a group of synced commits is at least when a fork's history was not read", (
 });
 
 it("says no calm line over a To do row", () => {
-  expect(rowsOf(input(), "queued")[0]?.status[0]?.word).toBe("to upgrade");
-  expect(byChange(input(), "queued").calm).toBeUndefined();
+  const given = input(everyParent());
+  expect(rowsOf(given, "queued")[0]?.status[0]?.word).toBe("to upgrade");
+  expect(byChange(given, "queued").calm).toBeUndefined();
 });
 
 it("says By fork's passive rows when no change was read", () => {
   const given = input();
-  const member = { id: "gate2:file", fork: "file", station: "integration" };
+  const member = { id: "gate2:file", fork: "file", ids: [], station: "integration" };
   const lines = [{ section: "waiting", what: "Integration PR", status: [], members: [member] }];
   const acting = { ...given, lines: lines as unknown as UpstreamInput["lines"] };
   expect(byChange(acting, "synced").sections.map(({ id }) => id)).toEqual(["history"]);

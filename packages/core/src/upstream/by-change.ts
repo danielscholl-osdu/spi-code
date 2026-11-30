@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { forks as forksFigure, count, gapOf, newestFirst, type Readiness, type UpstreamEffect, type UpstreamInput, type UpstreamMember } from "./classify.js";
+import { forks as forksFigure, count, distinct, gapOf, newestFirst, type Readiness, type UpstreamEffect, undrafted, type UpstreamInput, type UpstreamMember } from "./classify.js";
 import type { UpstreamGap, UpstreamItem, UpstreamLens, UpstreamPair, UpstreamRow, UpstreamSection, UpstreamStageId } from "./contract.js";
 import { openSection } from "./open.js";
 import { queuedSection } from "./queued.js";
@@ -28,7 +28,6 @@ const EFFECTS: readonly UpstreamEffect[] = Object.freeze([...ACTIONS, "arrives",
 const acts = ({ effect }: Change) => !!effect && ACTIONS.includes(effect);
 
 const forksOf = (members: readonly Change[]) => [...new Set(members.map(({ fork }) => fork))];
-const once = (gaps: readonly UpstreamGap[]) => [...new Map(gaps.map((gap) => [gap.id, gap])).values()];
 
 const readiest = (members: readonly Change[]): Readiness =>
   READY.find((readiness) => members.some((member) => member.readiness === readiness)) ?? "not read";
@@ -52,14 +51,14 @@ const effectGaps = ({ effect, fork, diff }: Change, filterRead: boolean, stage: 
     ? []
     : [
         ...(filterRead ? [] : [gapOf(fork, "filter")]),
-        ...(diff === "read" ? [] : [gapOf(fork, stage === "open" ? "merge request diffs" : "commit diffs")]),
+        ...(diff === "read" ? [] : [gapOf(fork, stage === "open" ? "mrDiffs" : "commitDiffs")]),
       ];
 
 /** What a change's own sources did not give. */
 const ownGaps = ({ stage, effects }: Changes, members: readonly Change[]): UpstreamGap[] => [
-  ...members.flatMap(({ readiness, fork }) => (readiness === "not read" ? [gapOf(fork, "merge status")] : [])),
+  ...members.flatMap(({ readiness, fork }) => (readiness === "not read" ? [gapOf(fork, "status")] : [])),
   ...effects.filter(({ fork }) => members.some((member) => member.fork === fork && member.effect === "not read")).map(({ gap }) => gap),
-  ...(stage === "open" ? [] : members.flatMap(({ merge, fork }) => (merge === undefined ? [gapOf(fork, "commit parents")] : []))),
+  ...(stage === "open" ? [] : members.flatMap(({ merge, fork }) => (merge === undefined ? [gapOf(fork, "parents")] : []))),
 ];
 
 /** The readiest members, or what the sync does with them; "+" when an unread source could raise the count. */
@@ -95,7 +94,7 @@ function itemOf(change: Change, named: "fork" | "both" | "title"): UpstreamItem 
     id,
     link,
     ...(named === "both" ? { lead: fork } : {}),
-    title: named === "fork" ? fork : title,
+    title: named === "fork" ? fork : readiness === "draft" ? undrafted(title) : title,
     ...(detail ? { detail } : {}),
     at,
   };
@@ -110,15 +109,16 @@ function groupRow(all: Changes, members: readonly Change[]): UpstreamRow {
   const { kind, value } = newest.key;
   const ids = forksOf(members);
   const raisers = kind === "title" ? all.lists : [...all.lists, ...all.effects];
-  const gaps = once([...raisers.map(({ gap }) => gap), ...ownGaps(all, members)]);
-  const backlog = stage === "open" && ["draft", "quiet"].includes(readiest(members));
+  const gaps = distinct([...raisers.map(({ gap }) => gap), ...ownGaps(all, members)]);
+  const first = stage === "open" ? readiest(members) : undefined;
+  const backlog = first === "draft" || first === "quiet";
   const id = `upstream:${stage}:change:${kind}:${value}`;
   return {
     id,
     icon: ICONS[stage],
     ...(stage === "queued" && members.some(acts) ? { tone: "warn" as const } : {}),
     where: { figure: forksFigure(ids.length, raisers.some(({ fork }) => !ids.includes(fork))) },
-    what: kind === "title" ? newest.title : value,
+    what: kind !== "title" ? value : first === "draft" ? undrafted(newest.title) : newest.title,
     ...(kind === "halt" ? { detail: `${ids.join(", ")} · no filter rule` } : {}),
     names: ids,
     status: statusOf(stage, members, raisers.length > 0),
@@ -130,7 +130,7 @@ function groupRow(all: Changes, members: readonly Change[]): UpstreamRow {
 
 /** One open merge request no other fork shares. */
 function singleRow(all: Changes, change: Change): UpstreamRow {
-  const gaps = once(ownGaps(all, [change]));
+  const gaps = distinct(ownGaps(all, [change]));
   return {
     id: change.id,
     icon: ICONS[all.stage],
@@ -153,7 +153,7 @@ function singlesRow(
   const at = (oldest ? members.at(-1) : members[0])?.at;
   if (!at) return [];
   const ids = forksOf(members);
-  const gaps = once([...all.lists.map(({ gap }) => gap), ...(all.stage === "open" ? [] : ownGaps(all, members))]);
+  const gaps = distinct([...all.lists.map(({ gap }) => gap), ...(all.stage === "open" ? [] : ownGaps(all, members))]);
   const row = `upstream:${all.stage}:change:${id}`;
   return [
     {
@@ -214,13 +214,16 @@ function sharedSections(all: Changes): UpstreamSection[] {
 function changesOf(input: UpstreamInput, stage: UpstreamStageId): Changes {
   if (stage === "synced") {
     const forks = syncForks(input);
-    const lists = forks.flatMap(({ id, latest, history, unreadRange }) => {
-      const gap = unreadRange ?? (latest ? undefined : history);
+    const lists = forks.flatMap(({ id, latest, unread, unreadRange }) => {
+      const gap = unreadRange ?? (latest ? undefined : unread.history[0]);
       return gap ? [{ fork: id, gap }] : [];
     });
     return { stage, members: syncedMembers(forks), lists, effects: [] };
   }
-  const members = input.members.filter((member) => member.stage === stage && member.read);
+  // A commit whose parents were not read may be a merge, which has no effect of its own.
+  const members = input.members
+    .filter((member) => member.stage === stage && member.read)
+    .map((member) => (stage === "queued" && member.merge === undefined ? { ...member, effect: "not read" as const } : member));
   const source = stage === "open" ? "list" : "queue";
   const filters = new Map(input.forks.map(({ id, read }) => [id, read.filter === "read"]));
   return {
@@ -228,7 +231,7 @@ function changesOf(input: UpstreamInput, stage: UpstreamStageId): Changes {
     members,
     lists: input.forks
       .filter(({ read }) => read[source] !== "read")
-      .map(({ id }) => ({ fork: id, gap: gapOf(id, stage === "open" ? "merge requests" : "upstream queue") })),
+      .map(({ id }) => ({ fork: id, gap: gapOf(id, source) })),
     effects: members.flatMap((member) =>
       effectGaps(member, filters.get(member.fork) ?? false, stage).map((gap) => ({ fork: member.fork, gap })),
     ),

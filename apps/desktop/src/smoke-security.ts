@@ -58,13 +58,13 @@ export function securitySnapshots(
 }
 
 /**
- * Every text box inside the Security page sits inside the centre pane, and neither the page, the
+ * Every text box inside the page sits inside the centre pane, and neither the page, the
  * pane nor anything in it scrolls sideways. Returns the offenders, each with its text and widths.
  */
-export const SECURITY_OVERFLOW = `(() => {
+export const pageOverflow = (selector: string) => `(() => {
   const body = document.querySelector(".centre-body");
-  const page = body?.querySelector(".security-pane");
-  if (!body || !page) return ["no Security page in the centre pane"];
+  const page = body?.querySelector(${JSON.stringify(selector)});
+  if (!body || !page) return ["no page in the centre pane"];
   const box = body.getBoundingClientRect();
   const left = box.left + body.clientLeft;
   const right = left + body.clientWidth;
@@ -98,21 +98,26 @@ export const SECURITY_OVERFLOW = `(() => {
   return found;
 })()`;
 
-type Context = Pick<TodayCaptureContext, "window" | "output" | "rendered" | "fixture"> & {
+export type SmokePageContext = Pick<
+  TodayCaptureContext,
+  "window" | "output" | "rendered" | "fixture"
+> & {
   setupState: SetupState;
 };
 
-async function settle(context: Context, condition: string) {
+async function settle(context: SmokePageContext, condition: string) {
   await context.rendered(condition);
   await context.rendered(condition);
 }
 
-async function assertInside(context: Context, where: string) {
-  const found: string[] = await context.window.webContents.executeJavaScript(SECURITY_OVERFLOW);
+async function assertInside(context: SmokePageContext, where: string) {
+  const found: string[] = await context.window.webContents.executeJavaScript(
+    pageOverflow(".security-pane"),
+  );
   assert.deepEqual(found, [], `Security at ${where}`);
 }
 
-async function click(context: Context, selector: string): Promise<boolean> {
+async function click(context: SmokePageContext, selector: string): Promise<boolean> {
   return context.window.webContents.executeJavaScript(`(() => {
     const target = document.querySelector(${JSON.stringify(selector)});
     if (!target) return false;
@@ -121,7 +126,7 @@ async function click(context: Context, selector: string): Promise<boolean> {
   })()`);
 }
 
-async function capture(context: Context, file: string, alt: string, figures: string[]) {
+async function capture(context: SmokePageContext, file: string, alt: string, figures: string[]) {
   const image = await context.window.webContents.capturePage();
   const png = image.toPNG();
   assertSmokeImage(file, { ...image.getSize(), bitmap: image.toBitmap(), bytes: png.length });
@@ -132,7 +137,7 @@ async function capture(context: Context, file: string, alt: string, figures: str
 }
 
 /** Every bar, both views, a bar's first rule opened and its first repository opened. */
-async function walk(context: Context, pane: SecurityPane, where: string) {
+async function walk(context: SmokePageContext, pane: SecurityPane, where: string) {
   for (const lane of pane.lanes) {
     const at = `${where} ${lane.id}`;
     assert(await click(context, LANE(lane.id)), `${at}: no bar name`);
@@ -167,7 +172,7 @@ async function walk(context: Context, pane: SecurityPane, where: string) {
 }
 
 /** Scrolls the page to its top, or an opened row to the top; says whether the row's first line clears the column heads. */
-async function reveal(context: Context, row?: string): Promise<boolean> {
+async function reveal(context: SmokePageContext, row?: string): Promise<boolean> {
   const clear: boolean = await context.window.webContents.executeJavaScript(`(() => {
     const scroller = [...document.querySelector(".centre-body").children].find((element) =>
       /auto|scroll/.test(getComputedStyle(element).overflowY));
@@ -185,7 +190,12 @@ async function reveal(context: Context, row?: string): Promise<boolean> {
   return clear;
 }
 
-async function show(context: Context, snapshot: ViewSnapshot, pane: SecurityPane, cursor: number) {
+async function show(
+  context: SmokePageContext,
+  snapshot: ViewSnapshot,
+  pane: SecurityPane,
+  cursor: number,
+) {
   const { window, fixture } = context;
   await window.webContents.executeJavaScript('location.hash = "#today"');
   await context.rendered(
@@ -201,7 +211,11 @@ async function show(context: Context, snapshot: ViewSnapshot, pane: SecurityPane
 }
 
 /** Today's Backlog row and Template's repository link each open the Security page. */
-async function doorsOpenSecurity(context: Context, snapshot: ViewSnapshot, cursor: number) {
+async function doorsOpenSecurity(
+  context: SmokePageContext,
+  snapshot: ViewSnapshot,
+  cursor: number,
+) {
   const { window, fixture } = context;
   fixture("view.snapshot", { ...snapshot, cursor });
   await window.webContents.executeJavaScript('location.hash = "#today"');
@@ -227,7 +241,7 @@ async function doorsOpenSecurity(context: Context, snapshot: ViewSnapshot, curso
 }
 
 /** Opens the first rule core offers Ask on, beside an Also button when one has it, and checks Ask sits at the left. */
-async function openAsk(context: Context, pane: SecurityPane) {
+async function openAsk(context: SmokePageContext, pane: SecurityPane) {
   const eligible = pane.lanes.flatMap((lane) =>
     lane.byRule.rules.filter(({ opened }) => opened.ask).map((rule) => ({ lane, rule })),
   );
@@ -255,7 +269,7 @@ async function openAsk(context: Context, pane: SecurityPane) {
 }
 
 /** Opens the rule core gives the scanner's help and a CWE, so the enriched facts are captured. */
-async function openEnriched(context: Context, pane: SecurityPane) {
+async function openEnriched(context: SmokePageContext, pane: SecurityPane) {
   const found = pane.lanes.flatMap((lane) =>
     lane.byRule.rules
       .filter(({ opened }) => opened.help && opened.cwe)
@@ -280,7 +294,10 @@ async function openEnriched(context: Context, pane: SecurityPane) {
  * then an opened rule and an opened repository at 740. Every bar and view is walked for overflow
  * at each width before its capture.
  */
-export async function captureSecurity(context: Context, fixturePath: string): Promise<string[]> {
+export async function captureSecurity(
+  context: SmokePageContext,
+  fixturePath: string,
+): Promise<string[]> {
   const { window, output, fixture, setupState } = context;
   const scenes = securitySnapshots(fixturePath);
   const figures: string[] = [];

@@ -71,6 +71,7 @@ import {
   captureTodayStates,
 } from "./smoke-today-states.js";
 import { captureTopRowPins, PIN_END_PROBE } from "./smoke-top-row.js";
+import { captureUpstream } from "./smoke-upstream.js";
 
 const sweepSchedule = {
   sweepMs: 300_000,
@@ -717,10 +718,6 @@ async function measure(
           rightPanels: document.querySelectorAll("#app-right-panel").length,
           panelToggles: document.querySelectorAll("[aria-controls=app-right-panel], [aria-label='Toggle right panel'], [aria-label='Close detail']").length,
           panes: [...document.querySelectorAll(".app-sidebar:not([inert]), .middle-frame, .right-panel-frame")].map(rect) };
-      case "related":
-        return { rule: "related", panel: rect(element(".popover")),
-          label: rect(element(".popover-fields dt")), labelText: element(".popover-fields dt").textContent,
-          values: [...document.querySelectorAll(".popover-fields dd")].map(rect) };
       case "headers": {
         const inner = item => {
           const bounds = rect(item);
@@ -809,12 +806,6 @@ interface BrokenProof {
 }
 
 const BREAKS: Partial<Record<string, BrokenProof>> = {
-  "upstream-theme/1440": {
-    rule: "related",
-    selector: ".popover-fields dd",
-    property: "width",
-    value: "159px",
-  },
   "strip-20/740": {
     rule: "drag",
     selector: ".centre-row > .toggle-room",
@@ -1045,21 +1036,14 @@ export async function captureSmokeViews(
         {
           id: message.payload.id,
           class: "TOOLCHAIN",
-          cause: "The Related width geometry fixture.",
+          cause: "The smoke's inspected item.",
           effect: "",
           next: "",
           why: "",
           evidence: [],
           approval: null,
           actions: [],
-          related: [
-            {
-              state:
-                "A deliberately long Related label that wraps over multiple lines in a popover",
-              text: "The Related value retains its full reading width.",
-            },
-            { state: "", text: "A second value without a label also keeps its width." },
-          ],
+          related: [],
         },
         message.id,
       );
@@ -1308,10 +1292,18 @@ export async function captureSmokeViews(
               );
             } else {
               fixture(window, "sweep.progress", state);
+              if (surface.id === "first-sweep-place") {
+                await window.webContents.executeJavaScript('location.hash = "#upstream"');
+                await rendered(
+                  window,
+                  'document.querySelector(".upstream-pane .today-calm")?.textContent === "Reading the fleet." && !document.querySelector(".upstream-pane .fleet")',
+                );
+                await window.webContents.executeJavaScript('location.hash = "#security"');
+              }
               await rendered(
                 window,
                 surface.id === "first-sweep-place"
-                  ? 'document.querySelector(".place-before-sweep")?.textContent.includes("9th of 12")'
+                  ? 'document.querySelector(".place-before-sweep")?.textContent.includes("11th of 12")'
                   : 'document.querySelectorAll(".today-first .sweep-row").length === 12',
               );
             }
@@ -1322,36 +1314,9 @@ export async function captureSmokeViews(
               'document.querySelector(".service-alert-count").click()',
             );
           }
-          if (surface.id === "upstream-item") {
+          if (surface.id === "upstream-row") {
             await window.webContents.executeJavaScript(
-              "document.querySelector(\".place-item-content[data-selection-id='campaign:toolchain:os-core-common%208.5.0']\").click()",
-            );
-          }
-          if (surface.id === "upstream-theme") {
-            await window.webContents.executeJavaScript(`{
-              localStorage.setItem("spi-code.panes", JSON.stringify({
-                widths: { sidebar: 232, rightPanel: 280 },
-                open: { sidebar: true, rightPanel: false }
-              }));
-            }`);
-            const loaded = once(window.webContents, "did-finish-load");
-            window.webContents.reload();
-            await loaded;
-            await rendered(window, 'document.querySelector(".shell [data-sidebar-row=settings]")');
-            fixture(window, "view.snapshot", snapshot);
-            fixture(window, "sweep.status", {
-              remaining: 4865,
-              floor: 100,
-              resetAt: "2026-11-06T15:36:00.000Z",
-              deferredAreas: [],
-              nextSweepAt: null,
-              schedule: sweepSchedule,
-              lastSweep: null,
-            });
-            fixture(window, "setup.state", ready);
-            await rendered(window, 'document.querySelector(".upstream .place-reading")');
-            await window.webContents.executeJavaScript(
-              'document.querySelector(".upstream-theme-head").click()',
+              'document.querySelector(".upstream-pane .yours-head-button").click()',
             );
           }
           if (surface.id.startsWith("settings") && surface.id !== first.id) {
@@ -1664,11 +1629,11 @@ export async function captureSmokeViews(
           }
           if (surface.id.startsWith("evidence-header-") || surface.id === "first-sweep-evidence")
             await leaveEvidence(window);
-          if (surface.id === "upstream-item" || surface.id === "upstream-theme") {
+          if (surface.id === "upstream-row") {
             await window.webContents.executeJavaScript(
-              'document.querySelector(".popover .popover-close").click()',
+              'document.querySelector(".upstream-pane [data-open] .yours-head-button").click()',
             );
-            await rendered(window, '!document.querySelector(".popover")');
+            await rendered(window, '!document.querySelector(".upstream-opened")');
           }
         }
         section(`captures ${viewportWidth}/${appearance}`);
@@ -1832,6 +1797,18 @@ export async function captureSmokeViews(
       fixturePath,
     );
     section("Security");
+    await captureUpstream(
+      {
+        window,
+        output,
+        rendered: (condition) => rendered(window, condition),
+        fixture: (type, payload) => fixture(window, type, payload),
+        setupState: ready,
+      },
+      snapshot,
+      progress.running,
+    );
+    section("Upstream");
     await historyKeys(window, () => {
       fixture(window, "view.snapshot", snapshot);
       fixture(window, "setup.state", ready);
@@ -1892,8 +1869,8 @@ export async function captureSmokeViews(
 <h1>Packaged Watch views</h1><p>Nov 6 projection: ${snapshot.sweptAt}. Content bounds: 1440, 900 and 740 x 800.
 Appearance pinned in the app. Fixture clock: Nov 6, 09:04 America/Chicago, except scheduled
 Sweep surfaces: idle and not-ready at 08:04, sweeping at 08:08, saved-with-failure at 09:04.
-Setup sign-ins are intercepted fixtures, never live authentication. Related and 20-service probes vary the projection;
-the 20-service probe counts the pinned service rows and holds the top row and its drag span at 740 px.
+Setup sign-ins are intercepted fixtures, never live authentication. The 20-service probe varies the projection,
+counts the pinned service rows and holds the top row and its drag span at 740 px.
 First-sweep surfaces inject schema-valid sweep.progress messages through the same smoke-only preload channel as
 view.snapshot and setup.state. This screenshot phase precedes host startup, so it cannot feed the real host progress path;
 the persisted-snapshot and supervision host proof runs separately, after these fixtures are removed.

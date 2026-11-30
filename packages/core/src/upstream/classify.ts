@@ -78,10 +78,26 @@ export const counted = ({ n, atLeast }: UpstreamCount) => `${n}${atLeast ? "+" :
 /** Every gap once, in order. */
 export const distinct = (gaps: readonly UpstreamGap[]) => [...new Map(gaps.map((gap) => [gap.id, gap])).values()];
 
-/** The one gap for a fork's source, so each place that marks it names it alike. */
-export const gapOf = (fork: string, source: string): UpstreamGap => ({
-  id: `upstream:${fork}:${source.replace(/ /g, "-")}`,
-  text: `${fork}'s ${source}`,
+/** Each source's words in a gap, so every place that marks it names it alike. */
+const GAP_WORDS = Object.freeze({
+  list: "merge requests",
+  status: "merge status",
+  mrDiffs: "merge request diffs",
+  filter: "filter",
+  queue: "upstream queue",
+  commitDiffs: "commit diffs",
+  parents: "commit parents",
+  prs: "pull requests",
+  issues: "issues",
+  runs: "runs",
+  deployments: "deployments",
+  history: "sync history",
+  range: "sync range",
+});
+
+export const gapOf = (fork: string, source: keyof typeof GAP_WORDS): UpstreamGap => ({
+  id: `upstream:${fork}:${GAP_WORDS[source].replace(/ /g, "-")}`,
+  text: `${fork}'s ${GAP_WORDS[source]}`,
 });
 
 export const newestFirst = (a: { at: string; id: string }, b: { at: string; id: string }) =>
@@ -98,9 +114,13 @@ export function readinessOf(mr: MrFact, now: Date): Readiness {
   return mr.mergeStatus === "mergeable" ? "near merge" : "in review";
 }
 
-const titleKey = (title: string): UpstreamKey => ({
+/** A draft's title without the marks that only say so: "Draft: Draft: Title", "[DRAFT] Title". */
+export const undrafted = (title: string) =>
+  title.replace(/^(?:\s*(?:draft:|\[draft\]))+\s*/i, "") || title;
+
+export const titleKey = (title: string): UpstreamKey => ({
   kind: "title",
-  value: title.replace(/^\s*draft:/i, "").trim().replace(/\s+/g, " ").toLowerCase(),
+  value: undrafted(title).trim().replace(/\s+/g, " ").toLowerCase(),
 });
 
 const highest = (values: readonly string[], newer: (a: string, b: string) => boolean) =>

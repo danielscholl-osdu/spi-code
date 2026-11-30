@@ -4,11 +4,9 @@
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { type OpenSelection, setOpenSelection, useOpenSelection } from "../../app/navigation.js";
-import type { SelectionField } from "../../panels/selection-rows.js";
 import { plainTitle } from "../../text.js";
-import { TimedText, timedText } from "../../time.js";
+import { timedText } from "../../time.js";
 import { type BodyPlace, type OpenedContent, todayContent } from "../opened-body/content.js";
-import "./opening.css";
 
 export const openingKey = ({ kind, id }: OpenSelection) => `${kind}~${id}`;
 
@@ -129,36 +127,4 @@ function rawItemContent(
     ...(item.evidence[0] ? { primary: item.evidence[0] } : {}),
     links: item.evidence,
   };
-}
-
-/** A row's own reading under the body, for a selection the sweep carries as facts, not a story; "·" reads blank. */
-export function PopoverFields({ fields }: { fields: readonly SelectionField[] }) {
-  if (!fields.length) return null;
-  return (
-    <dl className="popover-fields">
-      {fields.map(({ label, value, href }, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: labels repeat (Detail lines) and values can too.
-        <div key={index}>
-          <dt>{label}</dt>
-          <dd>
-            {href ? (
-              <a
-                href={href}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void window.spi?.openExternal(href);
-                }}
-              >
-                <TimedText text={value} hint={false} />
-              </a>
-            ) : value === "·" ? (
-              ""
-            ) : (
-              <TimedText text={value} hint={false} />
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
 }

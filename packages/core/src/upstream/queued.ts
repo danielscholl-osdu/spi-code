@@ -14,7 +14,7 @@ import { queuedGroups, queuedSplit } from "./queued-opened.js";
 const rowId = (id: string) => `upstream:queued:${id}`;
 const commits = (n: UpstreamCount): UpstreamFigure => ({ count: n, word: n.n === 1 && !n.atLeast ? "commit" : "commits" });
 
-type Held = { line: TodayLine; member: TodayMember };
+export type Held = { line: TodayLine; member: TodayMember };
 type State = "blocked" | "waiting" | "running" | "pr" | "queued" | "current" | "unread";
 
 type Source = "queue" | "prs" | "issues" | "runs" | "judged";
@@ -47,8 +47,27 @@ interface Queue {
 
 const missing = ({ unread }: Queue, sources: readonly Source[]) => sources.flatMap((source) => unread[source]);
 
-const STATIONS: ReadonlySet<TodayMember["station"]> = new Set(["upstream", "sync"]);
-const isPort = ({ id }: TodayMember) => id.startsWith("port:");
+const STATIONS = Object.freeze(["upstream", "sync"] as const);
+
+/** Today's members of one fork at these stations, Blocked first; a port is never one. */
+export const heldOf = (
+  lines: readonly TodayLine[],
+  fork: string,
+  stations: readonly TodayMember["station"][],
+): Held[] =>
+  (["blocked", "waiting"] as const).flatMap((section) =>
+    lines
+      .filter((line) => line.section === section)
+      .flatMap((line) =>
+        line.members
+          .filter((member) => member.fork === fork && stations.includes(member.station) && !member.id.startsWith("port:"))
+          .map((member) => ({ line, member })),
+      ),
+  );
+
+/** A row's further pills: each link once, and not the row's own. */
+export const alsoOf = <T extends { url: string }>(own: T | undefined, links: readonly T[]) =>
+  links.filter(({ url }, at, all) => url !== own?.url && all.findIndex((link) => link.url === url) === at);
 const PROOF: Readonly<Record<string, "issues" | "runs" | "prs">> = Object.freeze({ halt: "issues", "sync-run": "runs", gate1: "prs" });
 
 /** Whether the source a Today member rests on was read, whole or cut; a prediction rests on the diffs that say it. */
@@ -68,27 +87,19 @@ function queueOf(fork: UpstreamFork, up: UpFork, input: UpstreamInput): Queue {
   const members = input.members.filter(
     (member) => member.fork === id && member.stage === "queued" && member.read,
   );
-  const today = (["blocked", "waiting"] as const).flatMap((section) =>
-    input.lines
-      .filter((line) => line.section === section)
-      .flatMap((line) =>
-        line.members
-          .filter((member) => member.fork === id && STATIONS.has(member.station) && !isPort(member))
-          .map((member) => ({ line, member })),
-      ),
-  );
-  const gap = (missed: boolean, source: string) => (missed ? [gapOf(id, source)] : []);
+  const today = heldOf(input.lines, id, STATIONS);
+  const gap = (missed: boolean, source: Parameters<typeof gapOf>[1]) => (missed ? [gapOf(id, source)] : []);
   const unread = {
-    queue: gap(read.queue !== "read", "upstream queue"),
-    prs: gap(read.prs !== "read", "pull requests"),
+    queue: gap(read.queue !== "read", "queue"),
+    prs: gap(read.prs !== "read", "prs"),
     issues: gap(read.issues !== "read", "issues"),
     runs: gap(read.runs !== "read", "runs"),
     judged: [
       ...gap(members.length > 0 && read.filter !== "read", "filter"),
-      ...gap(members.some(({ diff }) => diff !== "read"), "commit diffs"),
+      ...gap(members.some(({ diff }) => diff !== "read"), "commitDiffs"),
     ],
   };
-  const parents = gap(members.some(({ merge }) => merge === undefined), "commit parents");
+  const parents = gap(members.some(({ merge }) => merge === undefined), "parents");
   return {
     id,
     up,
@@ -121,10 +132,12 @@ function stateOf(queue: Queue): State {
 /** One pair per Today word in Today's order, Blocked first; a row draws two and, past two, names all on hover. */
 export function todayStatus(held: readonly Held[]) {
   const words = new Map<string, UpstreamPair>();
-  for (const { line: { section, status, headline }, member } of held) {
-    const word = status?.[0]?.word ?? headline;
-    const pair: UpstreamPair = words.get(`${section}:${word}`) ?? { count: count(0), word, section, member: member.id };
-    words.set(`${section}:${word}`, { ...pair, count: count(pair.count.n + 1) });
+  for (const { line: { section, status, headline, members }, member } of held) {
+    const said = status?.length ? status : [{ n: 1, word: headline }];
+    for (const { n, word } of members.length > 1 ? [{ n: 1, word: said[0]?.word ?? headline }] : said) {
+      const pair: UpstreamPair = words.get(`${section}:${word}`) ?? { count: count(0), word, section, member: member.id };
+      words.set(`${section}:${word}`, { ...pair, count: count(pair.count.n + n) });
+    }
   }
   const pairs = [...words.values()];
   const names = pairs.map(({ count: { n }, word }) => `${n} ${word}`).join(" · ");
@@ -169,9 +182,7 @@ function memberRow(queue: Queue, input: UpstreamInput): UpstreamRow | undefined 
   const deadline = queue.held
     .flatMap((held) => held.member.deadline ?? [])
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
-  const also = [...others.flatMap((held) => held.member.primary ?? []), ...(shared.also ?? [])].filter(
-    ({ url }, at, all) => url !== member.primary?.url && all.findIndex((link) => link.url === url) === at,
-  );
+  const also = alsoOf(member.primary, [...others.flatMap((held) => held.member.primary ?? []), ...(shared.also ?? [])]);
   const { also: _also, ...rest } = shared;
   return {
     ...rest,

@@ -6,6 +6,8 @@ import {
   parseMessage,
   type TodayMemberStation,
   TodayMemberStationSchema,
+  type UpstreamStageId,
+  UpstreamStageIdSchema,
 } from "@spi-code/contracts";
 import {
   createContext,
@@ -33,7 +35,7 @@ export const PLACES = [
 ] as const satisfies readonly Route[];
 
 export type PlaceRoute =
-  | { kind: "upstream" }
+  | { kind: "upstream"; stage?: UpstreamStageId }
   | EnvironmentRoute
   | { kind: "engineering-system" }
   | { kind: "releases"; section?: ReleasesSection }
@@ -219,6 +221,10 @@ export function parseRoute(hash: string): Route | undefined {
     return rest !== undefined && THREAD_ID.test(rest) ? { kind: "thread", id: rest } : undefined;
   if (head === "environment" && rest !== undefined)
     return ENVIRONMENT_RANGE.test(rest) ? { kind: "environment", range: rest } : undefined;
+  if (head === "upstream" && rest !== undefined) {
+    const stage = UpstreamStageIdSchema.safeParse(rest);
+    return { kind: "upstream", ...(stage.success ? { stage: stage.data } : {}) };
+  }
   if (PLAIN.has(head)) return rest === undefined ? ({ kind: head } as Route) : undefined;
   switch (head) {
     case "release":
@@ -244,6 +250,8 @@ export function routeHash(route: Route): string {
       return `#thread/${encodeURIComponent(route.id)}`;
     case "releases":
       return route.section ? `#releases/${route.section}` : "#releases";
+    case "upstream":
+      return route.stage ? `#upstream/${route.stage}` : "#upstream";
     case "environment":
       return route.range ? `#environment/${route.range}` : "#environment";
     case "evidence": {

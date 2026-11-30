@@ -15,7 +15,7 @@ function forksFigureOf(members: readonly UpstreamMember[], lists: readonly Upstr
 }
 
 const rowId = (id: string) => `upstream:open:${id}`;
-const listGap = (fork: string) => gapOf(fork, "merge requests");
+const listGap = (fork: string) => gapOf(fork, "list");
 const filterGap = (fork: string) => gapOf(fork, "filter");
 
 /** One fork's non-draft merge requests that moved in 30 days: the readiest first, then what they would do. */
@@ -41,9 +41,9 @@ function forkRow({ id: fork, read }: UpstreamFork, members: readonly UpstreamMem
   const action = ACTIONS.find((word) => shown.some(({ effect }) => effect === word));
   const gaps = [
     ...(cut ? [listGap(fork)] : []),
-    ...(unread ? [gapOf(fork, "merge status")] : []),
+    ...(unread ? [gapOf(fork, "status")] : []),
     ...(read.filter === "read" ? [] : [filterGap(fork)]),
-    ...(shown.some(({ diff }) => diff !== "read") ? [gapOf(fork, "merge request diffs")] : []),
+    ...(shown.some(({ diff }) => diff !== "read") ? [gapOf(fork, "mrDiffs")] : []),
   ];
   return {
     id: rowId(fork),
@@ -143,7 +143,7 @@ export function openSection({ forks, members }: UpstreamInput): UpstreamSectionR
   const shown = sections.filter(({ rows }) => rows.length > 0);
   const counted = [
     ...lists.map(({ id }) => listGap(id)),
-    ...of("not read").map(({ fork }) => gapOf(fork, "merge status")),
+    ...of("not read").map(({ fork }) => gapOf(fork, "status")),
   ];
   const filters = forks.filter(({ id, read }) => read.filter !== "read" && drawn.has(rowId(id)));
   const gaps = [...counted, ...filters.map(({ id }) => filterGap(id))];

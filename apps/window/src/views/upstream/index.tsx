@@ -1,141 +1,177 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Theme } from "@spi-code/contracts";
-import { Fragment, useRef } from "react";
+import type { UpstreamPlace, UpstreamStage, UpstreamStageId } from "@spi-code/contracts";
+import { useCallback, useId, useLayoutEffect, useRef } from "react";
 import { useStore } from "zustand";
-import { navigate } from "../../app/navigation.js";
-import { treeServices } from "../../app/queue.js";
-import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
-import { PopoverFields, usePlaceOpening } from "../../components/place/opening.js";
-import { Place } from "../../components/place/Place.js";
-import { Popover } from "../../components/popover/Popover.js";
+import {
+  type OpenSelection,
+  replaceRoute,
+  setOpenSelection,
+  useOpenSelection,
+} from "../../app/navigation.js";
+import { PinControl } from "../../components/pin/PinControl.js";
+import { placeLine } from "../../components/sweep/BeforeFirstSweep.js";
+import { openFreshness } from "../../components/sweep/reveal.js";
 import { placePin } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
-import { TimedText } from "../../time.js";
-import { upstreamOpening } from "./opening.js";
-import { upstreamReading } from "./reading.js";
+import { CALM_PARTIAL, Calm } from "../today/calm.js";
+import { countWords } from "../today/counts.js";
+import { TodayFrame } from "../today/Frame.js";
+import { todayRead } from "../today/read.js";
+import { Flow } from "./Flow.js";
+import { Lens } from "./Rows.js";
+import { type LensId, rowOf, type Sheet, upstreamSession } from "./session.js";
+import "../today/today.css";
 import "./upstream.css";
 
-function ThemeSub({ theme }: { theme: Theme }) {
-  const forks = new Set([
-    ...theme.certain.map(({ fork }) => fork),
-    ...theme.possible.map(({ fork }) => fork),
-    ...theme.exposed,
-  ]);
+const LENSES = [
+  { id: "fork", label: "By fork" },
+  { id: "change", label: "By change" },
+] as const satisfies readonly { id: LensId; label: string }[];
+
+function Tabs({
+  stage,
+  lens,
+  panel,
+  onLens,
+}: {
+  stage: UpstreamStage;
+  lens: LensId;
+  panel: string;
+  onLens(lens: LensId): void;
+}) {
   return (
-    <p className="upstream-theme-sub">
-      {theme.sub.split(/([a-z0-9]+(?:-[a-z0-9]+)*)/g).map((part, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: tokens can repeat within a sentence
-        <Fragment key={index}>
-          {forks.has(part) ? (
-            <button
-              type="button"
-              className="upstream-fork"
-              title={`Open ${part}`}
-              onClick={() => navigate({ kind: "service", id: part })}
-            >
-              {part}
-            </button>
-          ) : (
-            part
-          )}
-        </Fragment>
-      ))}
-    </p>
+    <div className="today-tabrow">
+      <div className="today-tabs" role="tablist" aria-label={stage.label}>
+        {LENSES.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`${panel}-${id}`}
+            className="today-tab"
+            aria-selected={id === lens}
+            aria-controls={panel}
+            onClick={() => onLens(id)}
+          >
+            {label}
+            {id === "fork" &&
+              countWords(stage.chips).map(({ tone, text }) => (
+                <span key={tone} className="today-tab-count" data-tone={tone}>
+                  {text}
+                </span>
+              ))}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
-export default function Upstream({ store = watchStore }: { store?: typeof watchStore }) {
-  const pane = useRef<HTMLDivElement>(null);
-  const snapshot = useStore(store, (state) => state.snapshot?.body);
-  const { marked, anchor, opener, openItem, close } = usePlaceOpening(pane, snapshot);
-  if (!snapshot) return null;
-  const reading = upstreamReading(snapshot);
-  const { horizon, themes } = snapshot.briefing;
-  const opening = upstreamOpening(snapshot, marked);
+/** The sheet showing. The opening stage is read once, so no sweep moves the reader off it. */
+function useSheet(opens: UpstreamStageId | undefined): Sheet | undefined {
+  const { stage, lens } = useStore(upstreamSession);
+  const opened = useRef<UpstreamStageId>(undefined);
+  opened.current ??= opens;
+  const shown = stage ?? opened.current;
+  return shown && { stage: shown, lens };
+}
+
+const choose = (sheet: Partial<Sheet>) => {
+  setOpenSelection(null);
+  upstreamSession.setState(sheet);
+};
+
+/** The row the open selection names; a newly opened one on another sheet brings that sheet. */
+function useOpenRow(place: UpstreamPlace | undefined, sheet: Sheet | undefined) {
+  const open: OpenSelection | null = useOpenSelection();
+  const id = open?.kind === "item" ? open.id : undefined;
+  const found = place && sheet && id ? rowOf(place, id, sheet) : undefined;
+  const followed = useRef<string>(undefined);
+  const away =
+    found && (found.sheet.stage !== sheet?.stage || found.sheet.lens !== sheet.lens)
+      ? found.sheet
+      : undefined;
+  useLayoutEffect(() => {
+    if (!place || followed.current === id) return;
+    followed.current = id;
+    if (away) upstreamSession.setState(away);
+  });
+  return away ? undefined : found?.row.id;
+}
+
+/** Upstream: its three stages, and the chosen one by fork or by change. */
+export default function Upstream({
+  store = watchStore,
+  stage: asked,
+}: {
+  store?: typeof watchStore;
+  /** The stage a link asks for, chosen as if by hand. */
+  stage?: UpstreamStageId | undefined;
+}) {
+  const snapshot = useStore(store, (state) => state.snapshot?.body ?? null);
+  const progress = useStore(store, (state) => state.progress);
+  const requested = useStore(store, (state) => state.sweepRequest !== null);
+  const requestReadAgain = useStore(store, (state) => state.requestReadAgain);
+  const panel = useId();
+  useLayoutEffect(() => {
+    if (!asked) return;
+    choose({ stage: asked, lens: "fork" });
+    replaceRoute({ kind: "upstream" });
+  }, [asked]);
+  const place = snapshot?.upstreamPlace;
+  const read = { ...todayRead(snapshot, progress, requested), gaps: place?.gaps ?? [] };
+  const sheet = useSheet(place?.opens);
+  const openRow = useOpenRow(place, sheet);
+  const toggle = useCallback((selection: OpenSelection | null, member?: string) => {
+    setOpenSelection(selection, member ? { kind: "item", id: member } : null);
+  }, []);
+  const stage = sheet && place?.stages[sheet.stage];
   return (
-    <div className="upstream" ref={pane}>
-      <Place
+    <div className="today upstream-pane">
+      <TodayFrame
         name="Upstream"
-        pin={placePin("upstream")}
-        reading={reading}
-        snapshot={snapshot}
-        services={treeServices(snapshot.tree)}
-        onNavigate={navigate}
-        onSelect={openItem}
-        actions={
-          <button
-            type="button"
-            title="Open Forks with Upstream highlighted"
-            onClick={() => navigate({ kind: "today", tab: "forks", station: "upstream" })}
-          >
-            Forks ›
-          </button>
-        }
-      />
-      {themes.length > 0 && (
-        <section className="upstream-ahead" aria-label="Further ahead">
-          <h2>Further ahead</h2>
-          <SectionEvidence
-            evidence={snapshot}
-            prefixes={["/briefing/horizon", "/briefing/themes"]}
+        read={read}
+        sweeping={read.reading}
+        onReadAgain={() => void Promise.resolve(requestReadAgain()).catch(() => undefined)}
+        onOpenEvidence={() => openFreshness(snapshot)}
+        end={<PinControl name="Upstream" pin={placePin("upstream")} />}
+      >
+        {snapshot && place && stage ? (
+          <>
+            <Flow
+              place={place}
+              stage={stage.id}
+              onStage={(id) => choose({ stage: id, lens: "fork" })}
+            />
+            <Tabs
+              stage={stage}
+              lens={sheet.lens}
+              panel={panel}
+              onLens={(lens) => choose({ stage: stage.id, lens })}
+            />
+            <div role="tabpanel" id={panel} aria-labelledby={`${panel}-${sheet.lens}`}>
+              <Lens
+                lens={stage[sheet.lens]}
+                notes={sheet.lens === "fork" ? stage.notes : undefined}
+                snapshot={snapshot}
+                reading={read.reading}
+                open={openRow}
+                onToggle={toggle}
+              />
+            </div>
+          </>
+        ) : snapshot ? (
+          <Calm line={{ text: CALM_PARTIAL, aside: "partial read", mark: "alert" }} />
+        ) : (
+          <Calm
+            line={{
+              text: read.reading ? "Reading the fleet." : placeLine({ kind: "upstream" }, null),
+            }}
           />
-          {horizon.headline && (
-            <p className="upstream-ahead-headline" data-pointer="/briefing/horizon/headline">
-              <TimedText text={horizon.headline} hint={false} />
-            </p>
-          )}
-          <ul>
-            {themes.map((theme, index) => {
-              const head = { kind: "theme", id: theme.id };
-              const item = [...snapshot.briefing.focus, ...snapshot.briefing.rest].find(
-                ({ id }) => id === theme.inspect,
-              );
-              return (
-                <li
-                  className="upstream-theme"
-                  key={theme.id}
-                  data-theme-id={theme.id}
-                  data-pointer={`/briefing/themes/${index}`}
-                  data-selected={
-                    (marked?.kind === "theme" && marked.id === theme.id) ||
-                    (marked?.kind === "item" && marked.id === theme.inspect) ||
-                    undefined
-                  }
-                >
-                  <button type="button" className="upstream-theme-head" {...opener(head)}>
-                    <span className="upstream-theme-kind" data-tone={theme.tone}>
-                      {theme.kind}
-                    </span>
-                    <span className="upstream-theme-title">{theme.title}</span>
-                    {theme.when && (
-                      <span className="upstream-theme-when">
-                        <TimedText text={theme.when} hint={false} />
-                      </span>
-                    )}
-                  </button>
-                  {theme.sub && <ThemeSub theme={theme} />}
-                  {item && (
-                    <button
-                      type="button"
-                      className="upstream-theme-item upstream-fork"
-                      {...opener({ kind: "item", id: item.id })}
-                    >
-                      <TimedText text={item.title} hint={false} />
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-      {opening && marked && anchor && (
-        <Popover anchor={anchor} selection={marked} content={opening.content} onClose={close}>
-          <PopoverFields fields={opening.fields} />
-        </Popover>
-      )}
+        )}
+      </TodayFrame>
     </div>
   );
 }

@@ -3,11 +3,11 @@
 
 import type { UpstreamCell, UpstreamPlace, UpstreamStageId } from "@spi-code/contracts";
 import { Fragment } from "react";
-import { useNow } from "../../../components/evidence/useNow.js";
-import type { IconName } from "../../../components/icons/Icon.js";
-import { type BoxCell, Cell, Track } from "../../today/FleetFlow.js";
-import { relative } from "../../today/parts.js";
-import { figureText, gapText, shown } from "./words.js";
+import { useNow } from "../../components/evidence/useNow.js";
+import type { IconName } from "../../components/icons/Icon.js";
+import { type BoxCell, Cell, Track } from "../today/FleetFlow.js";
+import { relative } from "../today/parts.js";
+import { figureText, gapSelection, gapText, shown } from "./words.js";
 
 export const STAGES: readonly UpstreamStageId[] = ["open", "queued", "synced"];
 const ICONS: Readonly<Record<UpstreamStageId, IconName>> = {
@@ -44,7 +44,7 @@ function boxOf(
     more: more && `· ${figureText(more)}`,
     sub: sub.length ? subText(sub, now) : undefined,
     title: cell.title,
-    gap: gaps.length ? { text: gapText(gaps), selection: null } : undefined,
+    gap: gaps.length ? { text: gapText(gaps), selection: gapSelection(gaps) ?? null } : undefined,
   };
 }
 
