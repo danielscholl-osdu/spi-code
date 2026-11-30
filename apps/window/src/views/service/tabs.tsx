@@ -42,6 +42,8 @@ export type ServiceTab = {
   /** The count's tone, when what it counts waits on someone. */
   tone?: (props: Omit<TabProps, "row" | "focus">) => TabChip["tone"] | undefined;
   chips?: (props: Omit<TabProps, "row" | "focus">) => TabChip[];
+  /** A source that could hide one of the chips' rows was not read. */
+  partial?: (props: Omit<TabProps, "row" | "focus">) => boolean;
   Panel: ComponentType<TabProps>;
 };
 
@@ -62,6 +64,7 @@ export const TABS: readonly ServiceTab[] = [
               : []),
           ]
         : [],
+    partial: ({ view }) => !!view && (view.chips.blocked.atLeast || view.chips.todo.atLeast),
   },
   UPSTREAM_TAB,
   { id: "pulls", label: "Pull requests", Panel: Pulls, count: pullCount, held: pullsHeld },

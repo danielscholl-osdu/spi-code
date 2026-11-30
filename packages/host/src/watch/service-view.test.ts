@@ -10,11 +10,13 @@ import {
   forkOf,
   headRun,
   keptLists,
+  listsApart,
   merged,
   radarUnread,
   redMain,
   running,
   sweep1116Input,
+  unreadBy,
 } from "../../test/watch/service-fixture.js";
 import { appStyle, recordedInput } from "../../test/watch/snapshot-fixture.js";
 import { projectWatch, type WatchInput } from "./project.js";
@@ -573,4 +575,464 @@ it.each<[what: string, fork: string, edit: Edit, calm: string | undefined]>([
   ["a row needs action", "search", () => undefined, undefined],
 ])("says the calm line only when %s", (_, fork, edit, calm) => {
   expect(page(fork, edit).view.overview.calm).toBe(calm);
+});
+
+/** What the page claims of a fork: its cells, its rows, its totals and what it says was not read. */
+function claims(fork: string, edit: Edit, cells: readonly ServiceCellId[]) {
+  const { view, home, cell } = page(fork, edit);
+  const figure = ({ n, atLeast }: { n: number; atLeast: boolean }) => `${n}${atLeast ? "+" : ""}`;
+  const { mark } = home ?? {};
+  return {
+    cells: cells.map((id) => {
+      const { value, tone, gap } = cell(id) ?? {};
+      return [id, value, tone ?? "", gap ?? ""].join(" · ");
+    }),
+    rows: view.overview.sections.flatMap(({ rows, held }) => [
+      ...rows.map((row) => (row.held ? `${row.id} held` : row.id)),
+      ...(held ? [`${held.text} · ${held.at}`] : []),
+    ]),
+    chips: [figure(view.chips.blocked), figure(view.chips.todo)],
+    mark: mark?.kind === "count" ? `${mark.count} ${mark.tone}` : mark?.kind,
+    gaps: view.gaps.map(({ text }) => text),
+    ...(view.overview.calm ? { calm: view.overview.calm } : {}),
+  };
+}
+
+const AT = "2026-11-17T00:52:00Z";
+const ALERT = "security:dependabot:org.asynchttpclient:async-http-client";
+const alerted: Edit = ({ input }) => critical(input, ["legal", "partition"]);
+const cleared =
+  (then: (entry: Fork) => WatchInput | undefined): Edit =>
+  (entry) => {
+    clear(entry);
+    return then(entry);
+  };
+
+describe("what a page claims stands on its own reads", () => {
+  it.each<
+    [
+      state: string,
+      fork: string,
+      edit: Edit,
+      cells: readonly ServiceCellId[],
+      expected: ReturnType<typeof claims>,
+    ]
+  >([
+    [
+      "every read fresh",
+      "search",
+      (entry) => listsApart(entry, []) && undefined,
+      ["upstream", "sync", "integration", "template", "main"],
+      {
+        cells: [
+          "upstream · Stopped · bad · ",
+          "sync · To upgrade · warn · ",
+          "integration · To approve · warn · ",
+          "template · To dispatch · warn · ",
+          "main · Passing · ok · ",
+        ],
+        rows: ["sync-run:search", "rollout:search", "gate2:search", "gate1:search"],
+        chips: ["1", "3"],
+        mark: "4 error",
+        gaps: [],
+      },
+    ],
+    [
+      "runs failed on a kept red Main",
+      "search",
+      (entry) => {
+        redMain(entry);
+        return unreadBy(entry, "runs");
+      },
+      ["upstream", "main"],
+      {
+        cells: ["upstream · Stopped ·  · search's runs", "main · Failing ·  · search's runs"],
+        rows: [
+          "main:search held",
+          "sync-run:search held",
+          `Runs not read · ${AT}`,
+          "rollout:search",
+          "gate2:search",
+          "gate1:search",
+        ],
+        chips: ["0+", "3+"],
+        mark: "3 warning",
+        gaps: ["runs"],
+      },
+    ],
+    [
+      "runs failed with no member",
+      "file",
+      cleared((entry) => unreadBy(entry, "runs")),
+      ["main"],
+      {
+        cells: ["main · ? ·  · file's runs"],
+        rows: [],
+        chips: ["0+", "0+"],
+        mark: "unread",
+        gaps: ["runs"],
+        calm: "partial",
+      },
+    ],
+    [
+      "security failed on a kept alert",
+      "legal",
+      (entry) => {
+        alerted(entry);
+        return unreadBy(entry, "security");
+      },
+      [],
+      {
+        cells: [],
+        rows: ["gate2:legal", `${ALERT} held`, `Security not read · ${AT}`],
+        chips: ["0", "1+"],
+        mark: "1 warning",
+        gaps: ["security"],
+      },
+    ],
+    [
+      "another fork's security failed on the same alert",
+      "legal",
+      (entry) => {
+        alerted(entry);
+        return unreadBy(forkOf(entry.input, "partition"), "security");
+      },
+      [],
+      {
+        cells: [],
+        rows: ["gate2:legal", ALERT],
+        chips: ["0", "2"],
+        mark: "2 warning",
+        gaps: [],
+      },
+    ],
+    [
+      "security failed with no alert kept",
+      "file",
+      cleared((entry) => unreadBy(entry, "security")),
+      [],
+      {
+        cells: [],
+        rows: [],
+        chips: ["0", "0+"],
+        mark: "unread",
+        gaps: ["security"],
+        calm: "partial",
+      },
+    ],
+    [
+      "only issues failed, on a halt",
+      "crs-conversion",
+      (entry) => listsApart(entry, ["issues"]),
+      ["upstream", "sync"],
+      {
+        cells: ["upstream · Stopped ·  · crs-conversion's issues", "sync · To review · warn · "],
+        rows: [
+          "halt:crs-conversion held",
+          `Issues not read · ${AT}`,
+          "rollout:crs-conversion",
+          "gate1:crs-conversion",
+        ],
+        chips: ["0+", "2+"],
+        mark: "2 warning",
+        gaps: ["issues"],
+      },
+    ],
+    [
+      "only issues failed, on pull requests",
+      "search",
+      (entry) => listsApart(entry, ["issues"]),
+      ["sync", "integration", "release", "dependabot", "other"],
+      {
+        cells: [
+          "sync · To upgrade · warn · ",
+          "integration · To approve · warn · ",
+          "release · 1 ·  · ",
+          "dependabot · 2 ·  · ",
+          "other · 1 ·  · ",
+        ],
+        rows: ["sync-run:search", "rollout:search", "gate2:search", "gate1:search"],
+        chips: ["1+", "3+"],
+        mark: "4 error",
+        gaps: ["issues"],
+      },
+    ],
+    [
+      "the open list failed",
+      "search",
+      (entry) => listsApart(entry, ["pullRequests"]),
+      ["sync", "integration", "dependabot"],
+      {
+        cells: [
+          "sync · To upgrade ·  · search's pull requests",
+          "integration · To approve ·  · search's pull requests",
+          "dependabot · 2+ ·  · search's pull requests",
+        ],
+        rows: [
+          "sync-run:search",
+          "rollout:search",
+          "gate2:search held",
+          "gate1:search held",
+          `Pull requests not read · ${AT}`,
+        ],
+        chips: ["1+", "1+"],
+        mark: "2 error",
+        gaps: ["pull requests"],
+      },
+    ],
+    [
+      "only the merged history failed",
+      "search",
+      (entry) => listsApart(entry, ["pastPrs"]),
+      ["sync", "integration", "dependabot"],
+      {
+        cells: [
+          "sync · To upgrade · warn · search's merged pull requests",
+          "integration · To approve · warn · search's merged pull requests",
+          "dependabot · 2+ ·  · search's merged pull requests",
+        ],
+        rows: ["sync-run:search", "rollout:search", "gate2:search", "gate1:search"],
+        chips: ["1+", "3+"],
+        mark: "4 error",
+        gaps: ["merged pull requests"],
+      },
+    ],
+    [
+      "the freshly read open list no longer holds a kept member",
+      "search",
+      (entry) =>
+        listsApart(entry, ["issues"], ({ pullRequests: { data } }) => {
+          if (data) data.rows = data.rows.filter(({ number }) => number !== 77);
+          if (data) data.total = data.rows.length;
+        }),
+      ["sync", "integration"],
+      {
+        cells: [
+          "sync · To upgrade ·  · search's issues",
+          "integration · To approve · warn · search's issues",
+        ],
+        rows: [
+          "sync-run:search",
+          "rollout:search",
+          "gate2:search",
+          "gate1:search held",
+          `Issues not read · ${AT}`,
+        ],
+        chips: ["1+", "2+"],
+        mark: "3 error",
+        gaps: ["issues"],
+      },
+    ],
+    [
+      "a fresh merged list has a kept member",
+      "search",
+      (entry) =>
+        listsApart(entry, ["issues"], ({ pastPrs: { data } }) => {
+          const [sync] = entry.github.prs.filter(({ number }) => number === 77);
+          if (sync && data)
+            data.rows = [...data.rows, { ...sync, base: "fork_upstream", mergedAt: AT }];
+        }),
+      ["sync", "integration"],
+      {
+        cells: [
+          "sync · To upgrade ·  · search's issues",
+          "integration · To approve · warn · search's issues",
+        ],
+        rows: [
+          "sync-run:search",
+          "rollout:search",
+          "gate2:search",
+          "gate1:search held",
+          `Issues not read · ${AT}`,
+        ],
+        chips: ["1+", "2+"],
+        mark: "3 error",
+        gaps: ["issues"],
+      },
+    ],
+    ...(
+      [
+        [
+          "template failed",
+          ({ input }) => void Object.assign(input.facts.template, { error: "HTTP 504" }),
+          "template",
+          "0+",
+        ],
+        [
+          "the fork's template comparison failed",
+          (entry) => unreadBy(entry, "template"),
+          "template",
+          "0+",
+        ],
+        [
+          "the fork's template coverage was not read",
+          ({ input, github }) =>
+            void delete input.facts.template.data?.compares[github.marker ?? ""],
+          "template",
+          "0+",
+        ],
+        [
+          "approvals failed",
+          ({ input }) => void Object.assign(input.facts.approvals, { error: "HTTP 504" }),
+          "approvals",
+          "0",
+        ],
+      ] as const satisfies [string, Edit, string, string][]
+    ).map(
+      ([state, edit, gap, blocked]): [
+        string,
+        string,
+        Edit,
+        readonly ServiceCellId[],
+        ReturnType<typeof claims>,
+      ] => [
+        state,
+        "file",
+        cleared(edit),
+        ["template"],
+        {
+          cells: [`template · ? ·  · file's ${gap}`],
+          rows: [],
+          chips: [blocked, "0+"],
+          mark: "unread",
+          gaps: [gap],
+          calm: "partial",
+        },
+      ],
+    ),
+    [
+      "template failed on a kept dispatch",
+      "search",
+      (entry) => unreadBy(entry, "template"),
+      ["template"],
+      {
+        cells: ["template · To dispatch ·  · search's template"],
+        rows: [
+          "sync-run:search",
+          "gate2:search",
+          "gate1:search",
+          "rollout:search held",
+          `Template not read · ${AT}`,
+        ],
+        chips: ["1+", "2+"],
+        mark: "3 error",
+        gaps: ["template"],
+      },
+    ],
+    ...(
+      [
+        ["runs", "Runs", "runs", ["runs"]],
+        ["github", "Pull requests", "pull requests", ["pull requests", "issues"]],
+      ] as const
+    ).map(
+      ([area, band, word, gaps]): [
+        string,
+        string,
+        Edit,
+        readonly ServiceCellId[],
+        ReturnType<typeof claims>,
+      ] => [
+        `${word} failed on an overdue monitor`,
+        "file",
+        (entry) => {
+          merged(entry);
+          return unreadBy(entry, area);
+        },
+        ["integration"],
+        {
+          cells: [`integration · ? ·  · file's ${word}`],
+          rows: ["cascade-missed:file held", `${band} not read · ${AT}`],
+          chips: ["0+", "0+"],
+          mark: "unread",
+          gaps: [...gaps],
+        },
+      ],
+    ),
+  ])("%s: %s", (_, fork, edit, cells, expected) => {
+    expect(claims(fork, edit, cells)).toEqual(expected);
+  });
+});
+
+it("draws no green and no 0 on a cell that was not read whole", () => {
+  for (const fork of FORKS) {
+    const cells = [keptLists, (entry: Fork) => unreadBy(entry, "runs"), radarUnread].flatMap(
+      (edit) => page(fork, edit).view.cells.filter(({ gap, id }) => gap && id !== "environment"),
+    );
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      expect(cell).not.toMatchObject({ tone: "ok" });
+      expect(cell).not.toMatchObject({ value: "0" });
+    }
+  }
+});
+
+it("holds a fleet's alert on the fork whose own alerts were not read, and counts it on the other", () => {
+  const { snapshot } = page("legal", (entry) => {
+    alerted(entry);
+    return unreadBy(entry, "security");
+  });
+  const read = ["legal", "partition"].map((fork) => {
+    const view = viewOf(snapshot, fork);
+    const row = rowsOf(view).find(({ id }) => id === ALERT);
+    return [row?.held, view.chips.todo];
+  });
+  expect(read).toEqual([
+    [true, { n: 1, atLeast: true }],
+    [undefined, { n: 2, atLeast: false }],
+  ]);
+});
+
+it("leaves a fork's place in Today's fleet to Today's own reading", () => {
+  const { home, snapshot } = page("file", (entry) => {
+    merged(entry);
+    return unreadBy(entry, "runs");
+  });
+  expect(home).toMatchObject({ mark: { kind: "unread" }, forks: "count" });
+  expect(snapshot.briefing.today?.fleet?.forks.yours).toContain("file");
+  expect(page("search").home).not.toHaveProperty("forks");
+});
+
+it("asks only about a row core's inspector opens", () => {
+  const input = appStyle(recordedInput());
+  const items = FORKS.flatMap((fork) =>
+    rowsOf(viewOf(projectWatch(input), fork)).flatMap(({ item }) => item ?? []),
+  );
+  expect(items).toContain("conflict:entitlements:121");
+  expect(items.filter((id) => id.startsWith("rollout"))).toEqual([]);
+});
+
+it.each([
+  [
+    ["legal"],
+    [
+      ["Rule", "GHSA-0000-0000-0001"],
+      ["Path", "provider/legal-azure/pom.xml"],
+    ],
+  ],
+  [["legal", "legal"], undefined],
+])("opens a fork's one alert on its rule and path: %j", (forks, expected) => {
+  const { view } = page("legal", ({ input }) => {
+    critical(input, forks);
+    const alerts = input.facts.security.data?.["Azure/osdu-spi-legal"]?.dependabot ?? [];
+    const second = alerts.filter(({ number }) => number === 900)[1];
+    if (second)
+      alerts.splice(alerts.indexOf(second), 1, { ...second, number: 901, url: `${second.url}1` });
+  });
+  const groups = rowsOf(view).find(({ id }) => id === ALERT)?.groups;
+  expect(groups?.flatMap(({ items }) => items.map(({ lead, title }) => [lead, title]))).toEqual(
+    expected,
+  );
+});
+
+it.each([
+  ["search", "gate2:search", [["Not carried", "Sync #77", undefined]]],
+  ["search", "sync-run:search", undefined],
+])("a row of %s opens on what nothing else on the page says: %s", (fork, id, expected) => {
+  const row = rowsOf(page(fork).view).find((found) => found.id === id);
+  const items = row?.groups?.flatMap((group) =>
+    ["carries", "queued"].includes(group.id) ? group.items : [],
+  );
+  expect(
+    items?.length ? items.map(({ lead, title, link }) => [lead, title, link?.url]) : undefined,
+  ).toEqual(expected);
 });

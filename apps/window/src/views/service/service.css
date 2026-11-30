@@ -19,6 +19,8 @@
 .service-tab-count[data-tone] { font-weight: 500; }
 .service-tab-count[data-tone="bad"] { background: var(--error-surface); color: var(--error-text); }
 .service-tab-count[data-tone="warn"] { background: var(--warning-surface); color: var(--warning-text); }
+.service-tab-gap { display: inline-flex; color: var(--warning-text); }
+.service-tab-gap svg { fill: var(--warning-surface); }
 @container today (640px <= width < 900px) {
   .service-tabs { gap: 0; }
   .service-tab { gap: 5px; padding-inline: 7px; font-size: var(--text-sm); }

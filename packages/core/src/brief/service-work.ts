@@ -3,7 +3,7 @@
 
 import type { ServiceHome } from "@spi-code/contracts";
 import type { ServiceIssue, ServicePull, ServiceWork } from "@spi-code/contracts";
-import type { Facts, GithubList, IssueFact, PrFact } from "../facts.js";
+import type { Facts, GithubList, GithubLists, IssueFact, PrFact } from "../facts.js";
 import type { Model } from "../model/index.js";
 import { plainText } from "../readings/index.js";
 import type { SweepReads } from "../sweep/index.js";
@@ -31,6 +31,9 @@ function issueRow(issue: IssueFact & { closedAt?: string }, state: ServiceIssue[
 function listRead(area: Facts["github"], list: GithubList<unknown>) {
   return readOf({ ...area, at: list.read.observedAt }, [list.read], () => true, !!list.data);
 }
+
+/** Whether a fork's merged and closed pull requests were read this sweep. */
+export const pastRead = (facts: Facts, lists: GithubLists) => listRead(facts.github, lists.pastPrs).read;
 
 /** What each of a fork's open lists was read as, and when; its lists when they are kept apart. */
 export function listReads(facts: Facts, reads: SweepReads, repo: string) {

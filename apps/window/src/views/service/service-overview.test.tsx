@@ -207,6 +207,27 @@ it("opens a sync PR on what it needs, then its own facts", async () => {
   );
 });
 
+const COMMIT = "https://community.opengroup.org/osdu/platform/system/search-service/-/commit";
+it("starts a thread from the fork, with every link the opened row draws", async () => {
+  const { threadStore } = await import("../../threads/store.js");
+  await mount(stateOf("busy"), "search", { row: "gate1:search" });
+  const { target } = threadStore.getState();
+  expect(target).toMatchObject({
+    subject: "gate1:search",
+    scope: "search",
+    origin: "Started from search › 10 commits",
+  });
+  const drawn = [...container.querySelectorAll<HTMLElement>(".upstream-item [title*='/commit/']")];
+  expect(drawn).toHaveLength(1);
+  expect(target?.urls).toEqual([
+    "https://github.com/Azure/osdu-spi-search/pull/77",
+    `${COMMIT}/3e8b5376576b6e1404af0f8724a40ee437a58397`,
+    "https://github.com/Azure/osdu-spi-search/pull/77/checks",
+    "https://github.com/Azure/osdu-spi-search/pull/77/files",
+    `${COMMIT}/a6d57bff9a6db7d4d6e81354c73619e47b403875`,
+  ]);
+});
+
 it("opens a red main on its failed job and its environment, and leads to Runs", async () => {
   await mount(stateOf("red"), "search", { row: "main:search" });
   expect(

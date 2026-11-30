@@ -12858,6 +12858,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "partition's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:partition"
@@ -12999,8 +13000,7 @@
                   "at": "2026-11-06T08:03:42Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:partition"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -14690,6 +14690,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "entitlements's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:entitlements"
@@ -14879,8 +14880,7 @@
                   "at": "2026-11-06T08:11:20Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:entitlements"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -16503,6 +16503,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "legal's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:legal"
@@ -16677,8 +16678,7 @@
                   "at": "2026-11-06T08:11:14Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:legal"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -17880,6 +17880,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "schema's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:schema"
@@ -18049,8 +18050,7 @@
                   "at": "2026-11-06T08:13:54Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:schema"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -19336,6 +19336,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "file's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:file"
@@ -19498,8 +19499,7 @@
                   "at": "2026-11-06T08:10:29Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:file"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -20881,6 +20881,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "storage's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:storage"
@@ -21053,8 +21054,7 @@
                   "at": "2026-11-06T08:08:35Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:storage"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -22235,6 +22235,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "indexer's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:indexer"
@@ -22419,8 +22420,7 @@
                   "at": "2026-11-06T08:07:07Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:indexer"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -23579,6 +23579,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "search's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:search"
@@ -23741,8 +23742,7 @@
                   "at": "2026-11-06T08:17:26Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:search"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -24916,6 +24916,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "workflow's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:workflow"
@@ -25078,8 +25079,7 @@
                   "at": "2026-11-06T08:15:40Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:workflow"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -26082,6 +26082,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "indexer-queue's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:indexer-queue"
@@ -26214,8 +26215,7 @@
                   "at": "2026-11-06T08:04:55Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:indexer-queue"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -27353,6 +27353,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "unit's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:unit"
@@ -27526,8 +27527,7 @@
                   "at": "2026-11-06T08:11:54Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:unit"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -28486,6 +28486,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "crs-catalog's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:crs-catalog"
@@ -28597,8 +28598,7 @@
                   "at": "2026-11-06T08:12:11Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:crs-catalog"
+                  "what": "Template 7d269b5"
                 }
               ]
             }
@@ -29533,6 +29533,7 @@
             "id": "template",
             "value": "To review",
             "tone": "warn",
+            "gap": "crs-conversion's approvals",
             "target": {
               "kind": "row",
               "id": "rollout:crs-conversion"
@@ -29699,8 +29700,7 @@
                   "at": "2026-11-06T08:13:48Z",
                   "age": "5h",
                   "part": "Template sync",
-                  "what": "Template 7d269b5",
-                  "item": "rollout:crs-conversion"
+                  "what": "Template 7d269b5"
                 }
               ]
             }

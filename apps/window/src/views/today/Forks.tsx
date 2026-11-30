@@ -104,7 +104,7 @@ export function readFork(fleet: TodayFleet, fork: string, home: ServiceHome | un
   );
   const unread =
     !home ||
-    home.mark.kind === "unread" ||
+    (home.forks ?? home.mark.kind) === "unread" ||
     fleet.doors.some((figure) => figure.notRead.includes(fork)) ||
     [...stations.values()].some(Boolean) ||
     (Object.keys(DOORS) as Door[]).some((id) => doorUnread(id, home));
@@ -116,7 +116,7 @@ const QUIET = new Set<ServiceHomeStation["state"]>(["green", "ready"]);
 /** Work or a state that is not quiet anywhere but the Release door. */
 function holdsWork(home: ServiceHome) {
   return (
-    home.mark.kind === "count" ||
+    (home.forks ?? home.mark.kind) === "count" ||
     home.stations.some(({ state, pr }) => !QUIET.has(state) || pr !== undefined) ||
     home.doors.some(
       ({ id, count, prs }) => id !== "release" && ((count ?? 0) > 0 || prs.length > 0),

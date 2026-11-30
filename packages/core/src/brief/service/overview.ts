@@ -6,13 +6,13 @@ import { failedChecks, prVerdict } from "../../model/checks.js";
 import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { failedJobs, SUMMARY_JOB } from "../../model/rerun-rule.js";
 import { plainText } from "../../readings/index.js";
-import { plural, short } from "../../util.js";
+import { names, plural, short } from "../../util.js";
 import type { Link } from "../index.js";
 import { todayLineFailing } from "../lines.js";
 import { causeBeside } from "../service-home.js";
 import type { ServicePart, ServiceRow, ServiceSection } from "./contract.js";
 import type { ViewInput } from "./index.js";
-import type { ForkMember, HeldObjects } from "./members.js";
+import type { ForkMember } from "./members.js";
 
 type Part = Pick<ServiceRow, "part" | "icon" | "tabs">;
 const UPSTREAM = Object.freeze<Part>({ part: "Upstream sync", icon: "upstream", tabs: ["upstream"] });
@@ -73,7 +73,8 @@ function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, en
   const failed = failedChecks(pr).map(({ name }) => name).filter((name) => name !== SUMMARY_JOB);
   const holds = queued?.kind === "gate1" && upFork.syncPr?.number === pr.number ? upFork.syncPr.holds : undefined;
   const carries = queued?.kind === "gate2" ? home.stations.find(({ id }) => id === "integration")?.line : undefined;
-  if (carries) groups.push({ id: "carries", items: [{ id: "carries", lead: "Carries", title: sentence(carries.replace(/^carries /, "")) }] });
+  const without = carries?.split(", not ")[1];
+  if (without) groups.push({ id: "carries", items: [{ id: "carries", lead: "Not carried", title: `Sync ${without}` }] });
   return {
     what: holds !== undefined ? plural(holds, "commit") : plainText(pr.title),
     notes: [
@@ -99,6 +100,24 @@ function environmentGroup({ model }: ViewInput, { folded }: QueueItem): Words["g
   }];
 }
 
+/** The fork's one alert under a row: its rule and its path. */
+function alertGroup({ model, line, alerts }: ViewInput, queued: QueueItem): Words["groups"] {
+  const row = model.repositories.rows.find(({ repo }) => repo === line.fork.repo);
+  const own = (row?.alerts ?? []).filter((group) =>
+    queued.id === `security:${group.source}:${group.name.toLowerCase()}` &&
+    group.owner !== "upstream" && group.reach === "shipped" && group.severity === "critical");
+  const url = own.length === 1 && own[0]?.count === 1 ? own[0].url : undefined;
+  const dependency = alerts?.dependabot?.find((alert) => alert.url === url);
+  const code = alerts?.code?.find((alert) => alert.url === url);
+  const rule = dependency?.advisory ?? code?.rule;
+  const path = dependency?.manifest ?? code?.path;
+  const items = [
+    ...(rule ? [{ id: "rule", lead: "Rule", title: rule }] : []),
+    ...(path ? [{ id: "path", lead: "Path", title: path }] : []),
+  ];
+  return items.length ? [{ id: "alert", items }] : [];
+}
+
 function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefined): Words {
   const { home, upFork, line: fork, schedule } = input;
   const { line, member } = entry;
@@ -113,8 +132,14 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
   const outside = Math.max(0, (upFork.behind ?? 0) - (upFork.syncPr?.holds ?? 0));
   const queuedNote = note(outside ? `${outside} queued` : undefined);
   const retry: ServicePart[] = schedule ? [{ text: "retries", at: schedule, as: "in" }] : [];
-  const queuedGroup: Words["groups"] = upFork.syncPr?.holds
-    ? [{ id: "queued", label: "Queued", items: [{ id: "queued", lead: `PR #${upFork.syncPr.number}`, title: `holds ${plural(upFork.syncPr.holds, "commit")}` }] }]
+  const syncPr = upFork.syncPr;
+  const queuedGroup: Words["groups"] = syncPr?.holds && !input.shown.has(syncPr.url)
+    ? [{
+        id: "queued", label: "Queued", items: [{
+          id: "queued", title: `holds ${plural(syncPr.holds, "commit")}`,
+          link: { label: `PR #${syncPr.number}`, url: syncPr.url, kind: "pr" as const },
+        }],
+      }]
     : [];
   switch (queued?.kind) {
     case "main": {
@@ -157,7 +182,7 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
       };
     }
     case "security":
-      return { what: plainText(line.detail ?? line.headline), notes: note(line.detail && !line.headline.includes(line.detail) ? line.headline : undefined), groups: [], rest: [cause, ...effect] };
+      return { what: plainText(line.detail ?? line.headline), notes: note(line.detail && !line.headline.includes(line.detail) ? line.headline : undefined), groups: alertGroup(input, queued), rest: [cause, ...effect] };
     default:
   }
   return {
@@ -236,7 +261,7 @@ function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow 
     ...(restText ? { rest: restText } : {}),
     ...(also.length ? { also } : {}),
     ...(held ? { held: true as const } : {}),
-    ...(member && !flying ? { item: entry.id } : {}),
+    ...(queued && !flying ? { item: entry.id } : {}),
   };
 }
 
@@ -244,7 +269,7 @@ const LABELS = Object.freeze({ blocked: "Blocked", waiting: "To do" });
 
 /** Overview's Blocked and To do, and what is under way until Automation has its own rows. */
 export function serviceSections(
-  input: ViewInput, members: readonly ForkMember[], flights: readonly ForkMember[], lists: HeldObjects,
+  input: ViewInput, members: readonly ForkMember[], flights: readonly ForkMember[],
 ): ServiceSection[] {
   const { fork, model } = input;
   const time = (at: string | undefined) => (at && Number.isFinite(Date.parse(at)) ? Date.parse(at) : Infinity);
@@ -263,12 +288,13 @@ export function serviceSections(
   const sections = (["blocked", "waiting"] as const).flatMap((id): ServiceSection[] => {
     const entries = sorted.filter(({ line }) => line.section === id);
     if (entries.length === 0) return [];
-    const kinds = new Set(entries.flatMap(({ held, member }) => (held ? lists.get(member?.subject ?? member?.primary?.url ?? "") ?? [] : [])));
-    const times = [...kinds].flatMap((kind) => input.listReads[kind].at ?? []).sort();
-    const text = kinds.size === 2 ? "Pull requests and issues not read" : kinds.has("issues") ? "Issues not read" : "Pull requests not read";
+    const { held } = input.evidence;
+    const kept = [...new Set(entries.flatMap((entry) => entry.held ?? []))].map((source) => held[source]);
+    const words = [...new Set(kept.map(({ word }) => word))];
+    const times = kept.flatMap(({ at }) => at ?? []).sort();
     return [{
       id, label: LABELS[id], rows: entries.map((entry) => rowOf(input, entry)),
-      ...(kinds.size ? { held: { text, ...(times[0] ? { at: times[0] } : {}) } } : {}),
+      ...(words.length ? { held: { text: `${sentence(names(words))} not read`, ...(times[0] ? { at: times[0] } : {}) } } : {}),
     }];
   });
   return flights.length

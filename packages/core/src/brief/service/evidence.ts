@@ -1,0 +1,116 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { isDeepStrictEqual } from "node:util";
+import type { AreaName, Facts } from "../../facts.js";
+import type { ReadRecord } from "../../evidence/index.js";
+import type { Model } from "../../model/index.js";
+import type { LineModel } from "../../model/lines.js";
+import type { ItemKind } from "../../model/queue.js";
+import { templateReads } from "../../readings/engineering.js";
+import type { SweepReads } from "../../sweep/index.js";
+import type { UpstreamGap } from "../../upstream/contract.js";
+import type { TodayMember } from "../lines.js";
+import { listReads, pastRead } from "../service-work.js";
+import { readOf } from "../service-upstream.js";
+
+/** What a held row was kept from; "record" is the repository's, older than its own fresh lists. */
+export type HeldSource = "pulls" | "issues" | "record" | "runs" | "security" | "radar" | "template";
+
+export type Sources = Readonly<Record<"pulls" | "runs" | "upstream", boolean>>;
+type EvidenceInput = { model: Model; facts: Facts; reads: SweepReads };
+
+const STANDS_ON: Partial<Record<ItemKind, readonly HeldSource[]>> = Object.freeze({
+  main: ["runs"], "sync-run": ["runs"], cascade: ["runs"], "template-run": ["runs"],
+  "cascade-missed": ["pulls", "runs"], "lane-deploy": ["pulls"],
+  halt: ["issues"], conflict: ["issues"], labels: ["issues"],
+  security: ["security"], radar: ["radar"], rollout: ["template"],
+});
+
+export const failedRead = (reads: SweepReads, area: AreaName, source: string) =>
+  reads[area]?.some((read) =>
+    (read.source === source || read.object === source) && read.failure !== undefined,
+  ) ?? false;
+
+/** What one fork's page may claim: each claim's own reads, down to the list a row is drawn from. */
+export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineModel, sources: Sources) {
+  const { id, repo } = line.fork;
+  const github = facts.github.data?.repos[repo];
+  const alerts = facts.security.data?.[repo];
+  const { lists, pulls, issues } = listReads(facts, reads, repo);
+  const failed = (area: AreaName) => failedRead(reads, area, repo);
+  const past = !lists || pastRead(facts, lists);
+  const open = lists?.pullRequests.data;
+  const openRead = !!open && pulls.read && open.total === open.rows.length;
+  const history = openRead && !past;
+  const issuesOnly = openRead && past && !issues.read;
+  // A repository record kept for its issues alone still holds the pull requests the lists read.
+  const pullsStand = sources.pulls || (issuesOnly && isDeepStrictEqual(open.rows, github?.prs) &&
+    isDeepStrictEqual(lists?.pastPrs.data?.rows, github?.pastPrs));
+  const issuesWhole = (github?.openIssues ?? 0) <= (github?.issues.length ?? 0);
+  const fork = Object.freeze({
+    upstream: sources.upstream, "pull requests": sources.pulls, runs: sources.runs,
+    "upstream radar": !!facts.radar.data?.services[id] && !facts.radar.error && !failed("radar"),
+    template: !!facts.template.data && !facts.template.error,
+    environment: !!facts.lifecycle.data && !facts.lifecycle.error,
+    approvals: !!facts.approvals.data && !facts.approvals.error && !failed("approvals"),
+    checks: !!facts.details.data && !facts.details.error,
+    security: !facts.security.error && !!alerts?.dependabot && !!alerts.code,
+    issues: issuesWhole,
+  });
+  const compared = templateReads("template", reads.template, [{ repo }]);
+  const covered = model.template.rows.find((row) => row.repo === repo)?.behind !== undefined;
+  const page = {
+    ...fork,
+    "pull requests": pullsStand || history || issuesOnly,
+    "merged pull requests": sources.pulls || !history,
+    template: fork.template && !compared.failed && !compared.cut && covered,
+    security: fork.security && !failed("security"),
+    issues: issuesWhole && issues.read,
+  };
+  const record = history ? "merged pull requests" : issuesOnly ? "issues" : "pull requests";
+  const at = (area: "github" | "runs" | "security" | "upstream" | "template", ...names: string[]) =>
+    readOf(facts[area], reads[area], (read: ReadRecord) => names.includes(read.source) || names.includes(read.object), true).at;
+  const held: Readonly<Record<HeldSource, { read: boolean; word: string; at: string | undefined }>> = {
+    pulls: { read: pulls.read, word: "pull requests", at: pulls.at },
+    issues: { read: issues.read, word: "issues", at: issues.at },
+    record: { read: false, word: record, at: at("github", repo) },
+    runs: { read: sources.runs, word: "runs", at: at("runs", repo) },
+    security: { read: !facts.security.error && !failed("security"), word: "security", at: at("security", repo) },
+    radar: {
+      read: sources.upstream && !facts.radar.error, word: sources.upstream ? "upstream radar" : "upstream",
+      at: sources.upstream ? facts.radar.at : at("upstream", line.fork.upstream),
+    },
+    template: { read: page.template, word: "template", at: at("template", repo, "template") },
+  };
+  const gone = (url: string) =>
+    (!!open && pulls.read && !open.rows.some((pr) => pr.url === url)) ||
+    (past && !!lists?.pastPrs.data?.rows.some((pr) => pr.url === url && pr.mergedAt));
+  /** The sources a row was kept from: none when this sweep read every one it stands on. */
+  const heldFrom = (itemId: string, member: TodayMember | undefined): readonly HeldSource[] => {
+    const kind = model.queue.items.find((item) => item.id === itemId)?.kind ?? (member ? undefined : "rollout");
+    const url = member?.subject ?? member?.primary?.url ?? "";
+    const own = kind && STANDS_ON[kind];
+    const object = new RegExp(`^https://github\\.com/${repo}/(pull|issues)/\\d+$`, "i").exec(url)?.[1];
+    const stands = own ?? (object === "pull" ? ["pulls"] as const : object ? ["issues"] as const : []);
+    const unread = stands.filter((source) => !held[source].read);
+    return !unread.length && object === "pull" && gone(url) ? ["record"] : unread;
+  };
+  return {
+    gaps: Object.entries(page).flatMap(([text, ok]): UpstreamGap[] => (ok ? [] : [{ id: `${id}:${text}`, text }])),
+    /** What Today's Forks tab reads of the fork: its own sources, whatever its lists say apart. */
+    forksRead: Object.values(fork).every(Boolean),
+    /** The open pull requests on the page are the ones the sweep read. */
+    pulls: pullsStand,
+    /** The open list was read, whatever was not beside it. */
+    openList: pulls.read,
+    record,
+    template: page.template,
+    approvals: page.approvals,
+    issues: issues.read,
+    held,
+    heldFrom,
+  };
+}
+
+export type ForkEvidence = ReturnType<typeof forkEvidence>;

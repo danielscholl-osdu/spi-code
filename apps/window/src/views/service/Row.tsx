@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Link, ServiceRow, TodayLine, ViewSnapshot } from "@spi-code/contracts";
+import type { Link, ServiceRow, ViewSnapshot } from "@spi-code/contracts";
 import { useEffect, useRef } from "react";
 import { navigate } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
@@ -13,7 +13,6 @@ import { RequestOwner } from "../../threads/RequestOwner.js";
 import { timedText } from "../../time.js";
 import { countText } from "../today/counts.js";
 import { Ago, Due, PlaceLink, Row, Status } from "../today/parts.js";
-import { todayRowOf } from "../today/Table.js";
 import { Group } from "../upstream/Rows.js";
 import "../upstream/upstream.css";
 import { PullBody } from "./PullBody.js";
@@ -28,7 +27,6 @@ const runLabel = (label: string) => (/^Attempt \d+$/.test(label) ? label : "Run"
 export type RowContext = {
   id: string;
   snapshot: ViewSnapshot;
-  lines: readonly TodayLine[];
   open: string | undefined;
   focus: number | undefined;
   toggle(row: string | undefined): void;
@@ -70,7 +68,7 @@ function Opened({
   context: RowContext;
   onClose(): void;
 }) {
-  const { id, lines } = context;
+  const { id } = context;
   const pull = pullOf(row, context);
   const groups = row.groups ?? [];
   const links: Link[] = [
@@ -83,18 +81,14 @@ function Opened({
         }))
       : []),
   ];
-  const selection = todayRowOf(lines, row.id);
   const content: OpenedContent = {
     title: row.what,
-    place: {
-      label: "Today",
-      destination: { kind: "today" },
-      ...(selection ? { selection } : {}),
-    },
+    place: { label: id, destination: { kind: "service", id, tab: "overview", row: row.id } },
     subject: row.item ? { kind: "item", id: row.item } : null,
     ...(row.item ? { scope: id } : {}),
     ...(row.link ? { primary: row.link } : {}),
     links,
+    shown: groups.flatMap(({ items }) => items.flatMap(({ link }) => link ?? [])),
   };
   return (
     <div className="upstream-opened">

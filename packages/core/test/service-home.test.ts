@@ -1513,10 +1513,7 @@ describe("a red Main", () => {
         .flatMap(({ members }) => members)
         .some(({ id, fork }) => id === "main:legal" && fork === "legal"),
     ).toBe(true);
-    expect(retained.home.mark).toMatchObject({
-      kind: "count",
-      count: yours(retained).length,
-    });
+    expect(retained.home.mark).toMatchObject({ kind: "count", count: 1 });
     expect(todayCounts({ lines: retained.lines }).total).toBe(
       todayCounts({ lines: fresh.lines }).total,
     );

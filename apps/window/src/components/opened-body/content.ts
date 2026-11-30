@@ -35,6 +35,8 @@ export type OpenedContent = {
   /** The one fork the subject belongs to, which a thread about it is scoped to. */
   scope?: string;
   links?: readonly Link[];
+  /** Links the body already draws, for Ask about this alone. */
+  shown?: readonly Link[];
   notRead?: readonly string[];
 };
 

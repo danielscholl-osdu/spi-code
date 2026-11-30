@@ -22,13 +22,19 @@ const memberTone = ({ held, line }: ForkMember): Pick<ServiceCell, "tone"> =>
 
 const STANDS_ON = Object.freeze({
   upstream: ["upstream", "pulls", "runs"], sync: ["pulls", "runs"], integration: ["pulls", "runs"], main: ["runs"],
-  template: ["pulls"], release: ["pulls"], dependabot: ["pulls"], other: ["pulls"],
+  template: ["pulls", "template", "approvals"], release: ["pulls"], dependabot: ["pulls"], other: ["pulls"],
 } as const);
-const SOURCES = Object.freeze({ upstream: "upstream", pulls: "pull requests", runs: "runs" });
 
-function unreadText({ fork, sources }: ViewInput, id: keyof typeof STANDS_ON): string {
-  const failed = STANDS_ON[id].filter((source) => !sources[source]).map((source) => SOURCES[source]);
-  return failed.length ? `${fork}'s ${failed.join(" and ")}` : `part of ${fork}`;
+/** What a cell's triangle says was not read: what it stands on, and what its held members were kept from. */
+function unreadText({ fork, evidence, sources }: ViewInput, id: keyof typeof STANDS_ON, members: readonly ForkMember[]): string {
+  const { held, record, pulls, template, approvals } = evidence;
+  const read = { ...sources, pulls, template, approvals };
+  const words = { upstream: "upstream", pulls: record, runs: "runs", template: "template", approvals: "approvals" };
+  const failed = new Set<string>([
+    ...STANDS_ON[id].filter((source) => !read[source]).map((source) => words[source]),
+    ...members.flatMap((member) => member.held ?? []).map((source) => held[source].word),
+  ]);
+  return failed.size ? `${fork}'s ${[...failed].join(" and ")}` : `part of ${fork}`;
 }
 
 /** The PR a run on main covers: the one its title names, when the merged PRs hold it. */
@@ -39,10 +45,11 @@ function runPart({ line }: ViewInput, run: RunFact | undefined): ServicePart[] {
   return [...prPart(pr), { at: run.status === "completed" ? run.updatedAt : run.createdAt, as: "age" }];
 }
 
-function mainCell(input: ViewInput, station: Station): Omit<ServiceCell, "id" | "target"> {
+function mainCell(input: ViewInput, station: Station, held: ForkMember | undefined): Omit<ServiceCell, "id" | "target"> {
   const { line } = input;
   const active = input.runs?.main[0];
   const red = line.mainRed;
+  if (held?.held) return { value: capital(held.word), sub: [{ text: red?.run.name || "Validation" }] };
   switch (station.state) {
     case "stopped":
       return { value: "Failing", tone: "bad", sub: [{ text: red?.later ? "re-running" : red?.run.name || "Validation" }] };
@@ -65,7 +72,8 @@ function upstreamCell(input: ViewInput, station: Station, held: ForkMember | und
     const sub: ServicePart[] = halted
       ? ageOf(held?.member?.since ?? input.line.halt?.issue?.createdAt, "ago")
       : schedule ? [{ text: "retry", at: schedule, as: "in" }] : [];
-    return { value: "Stopped", tone: "bad", sub };
+    const read = held ? !held.held : input.line.halt ? input.evidence.issues : input.sources.runs;
+    return { value: "Stopped", ...(read ? { tone: "bad" as const } : {}), sub };
   }
   if (station.notRead || station.state === "unread") return { value: "?", unread: true };
   if (station.state === "in-progress")
@@ -79,6 +87,8 @@ function prCell(input: ViewInput, station: Station, held: ForkMember | undefined
   const unread = station.notRead || station.state === "unread";
   const monitor = station.id === "integration" ? cascadeMonitor(upFork, runs, input.now) : undefined;
   const open = prPart(station.pr);
+  const missed = (monitor && station.state === "waiting-on-person") || held?.id.startsWith("cascade-missed:");
+  if (missed && !station.pr && !(input.evidence.openList && input.sources.runs)) return { value: "?", unread: true };
   if (monitor && !station.pr && station.nextAt) {
     const due: ServicePart[] = [{ text: monitor.overdue ? "due" : "at", at: monitor.at, as: "clock" }];
     if (station.state === "waiting-on-person") return { value: "Didn't start", tone: "warn", sub: due };
@@ -103,6 +113,7 @@ function doorCell(input: ViewInput, id: "template" | "release" | "dependabot" | 
   const release = id === "release" ? home.releasePr : undefined;
   const partial = door?.count == null || (id === "release" && !release?.age && (release !== undefined || count > 0));
   if (held) return { value: capital(held.word), ...memberTone(held) };
+  if (id === "template" && !(input.evidence.template && input.evidence.approvals)) return { value: "?", unread: true };
   if (id === "template" && input.templateRunning && !partial) return { value: "Running", tone: "work" };
   if (partial) {
     if (door?.count != null && count > 0) return { value: String(count), spoken: " open" };
@@ -143,34 +154,41 @@ const TABS = Object.freeze({ upstream: "upstream", sync: "pulls", integration: "
 /** Today's flow for one fork: the word Forks shows for each cell, then which or when. */
 export function serviceFlow(input: ViewInput, members: readonly ForkMember[], rows: readonly ServiceRow[]): ServiceCell[] {
   const { fork, home } = input;
-  const memberAt = (id: CellId) => members.find(({ member, line }) =>
-    member && !line.rollout ? member.station === id : id === "template" && !!line.rollout);
+  const membersAt = (id: CellId) => members.filter(({ id: own, member, line }) =>
+    id === "main" ? own === `main:${fork}`
+      : member && !line.rollout ? member.station === id : id === "template" && !!line.rollout);
+  const memberAt = (id: CellId) => {
+    const at = membersAt(id);
+    return at.find(({ held }) => !held) ?? at[0];
+  };
   const shown = new Set(rows.map(({ id }) => id));
   const rowAt = (id: CellId, attached: string | undefined) => {
-    const own = id === "main" ? `main:${fork}` : memberAt(id)?.id;
-    const row = [own, attached].find((entry) => entry && (shown.has(entry) || home.overview.some((old) => old.id === entry)));
+    const row = [id === "main" ? `main:${fork}` : memberAt(id)?.id, attached].find((entry) => entry && (shown.has(entry) || home.overview.some((old) => old.id === entry)));
     return row ? { kind: "row" as const, id: row } : undefined;
   };
   const stations = home.stations.map((station): ServiceCell => {
     const { id } = station;
-    const held = id === "main" ? undefined : memberAt(id);
-    const { sub, ...cell } = id === "main" ? mainCell(input, station)
+    const held = memberAt(id);
+    const { sub, ...cell } = id === "main" ? mainCell(input, station, held)
       : id === "upstream" ? upstreamCell(input, station, held) : prCell(input, station, held);
-    const unread = station.notRead || station.state === "unread";
+    const unread = station.notRead || station.state === "unread" || cell.unread || membersAt(id).some((entry) => entry.held);
     const quiet = cell.value === "0" && !cell.unread;
     const target = rowAt(id, station.row) ??
       (quiet ? undefined : { kind: "tab" as const, id: cell.value === "Waiting" ? "upstream" as const : TABS[id] });
     return {
       id, ...cell, ...(sub?.length ? { sub } : {}),
-      ...(unread ? { gap: unreadText(input, id) } : {}), ...(target ? { target } : {}),
+      ...(unread ? { gap: unreadText(input, id, membersAt(id)) } : {}), ...(target ? { target } : {}),
     };
   });
   const doors = (["template", "release", "dependabot", "other"] as const).map((id): ServiceCell => {
     const door = home.doors.find((entry) => entry.id === id);
+    const at = id === "template" ? membersAt(id) : [];
     const cell = doorCell(input, id, id === "template" ? memberAt(id) : undefined);
+    const unread = door?.count == null || at.some(({ held }) => held) ||
+      (id === "template" && !(input.evidence.template && input.evidence.approvals));
     const target = rowAt(id, door?.row) ?? (cell.value === "0" ? undefined : { kind: "tab" as const, id: "pulls" as const });
     return {
-      id, ...cell, ...(door?.count == null ? { gap: unreadText(input, id) } : {}), ...(target ? { target } : {}),
+      id, ...cell, ...(unread ? { gap: unreadText(input, id, at) } : {}), ...(target ? { target } : {}),
     };
   });
   const [main] = stations.filter(({ id }) => id === "main");

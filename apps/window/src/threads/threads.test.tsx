@@ -1326,7 +1326,7 @@ it("holds a continuation whose finding did not pack, and a removed finding sends
   });
 });
 
-it("counts a service's Waiting and Working threads on its Threads tab as the sidebar shows them", async () => {
+it("counts a service's Waiting threads on its Threads tab, else its Working ones, of those the sidebar shows", async () => {
   for (const id of readPins()) if (services.includes(id)) unpin(id);
   await act(async () => pin("partition"));
   host.addThread("a", { scope: "partition", title: "A" }, "Working");
@@ -1342,12 +1342,16 @@ it("counts a service's Waiting and Working threads on its Threads tab as the sid
       ["Working", "Waiting on you"].includes(dataset.status ?? ""),
     ).length;
   expect(sidebar()).toBe(2);
-  expect(tab()).toBe(`Threads${sidebar()}`);
+  expect(tab()).toBe("Threads1");
 
   host.statuses.set("c", "Working");
   await act(async () => host.relist());
   expect(sidebar()).toBe(3);
-  expect(tab()).toBe(`Threads${sidebar()}`);
+  expect(tab()).toBe("Threads1");
+
+  host.statuses.set("b", "Working");
+  await act(async () => host.relist());
+  expect(tab()).toBe("Threads3");
 
   await click(
     container.querySelector<HTMLElement>('[role="tab"][data-tab="threads"]') as HTMLElement,

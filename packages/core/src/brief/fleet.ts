@@ -183,8 +183,9 @@ export function todayFleet(
     const cause = causes.rows.find(({ kind, forkCount }) => kind === door.id && (kind !== "other" || forkCount > 0));
     return cause ? { ...door, target: { kind: "cause", row: cause.id } as const } : door;
   });
-  const yours = homes.filter(({ home }) => home?.mark.kind === "count");
-  const rest = homes.filter(({ home }) => home?.mark.kind !== "count");
+  const sortedBy = ({ home }: ForkHome) => home?.forks ?? home?.mark.kind;
+  const yours = homes.filter((fork) => sortedBy(fork) === "count");
+  const rest = homes.filter((fork) => sortedBy(fork) !== "count");
   const stopped = new Set(stations.flatMap((station) => station.stopped));
   const version = environment.facts.find(({ label }) => label === "Running")?.figure;
   const unread = reads.deployments.filter(({ read }) => read === "unread").map(({ fork }) => fork);

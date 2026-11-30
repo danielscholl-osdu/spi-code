@@ -408,8 +408,9 @@ describe("Today's situation lines", () => {
         );
       }
       for (const { service, home } of snapshot.services) {
-        expect(fleet.forks.yours.includes(service), name).toBe(home?.mark.kind === "count");
-        expect(fleet.forks.rest.forks.includes(service), name).toBe(home?.mark.kind !== "count");
+        const yours = (home?.forks ?? home?.mark.kind) === "count";
+        expect(fleet.forks.yours.includes(service), name).toBe(yours);
+        expect(fleet.forks.rest.forks.includes(service), name).toBe(!yours);
       }
     }
   });

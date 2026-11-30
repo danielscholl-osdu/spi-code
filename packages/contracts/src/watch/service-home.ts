@@ -85,6 +85,8 @@ export const ServiceHomeSchema = z.strictObject({
   openPrTotal: z.int().nonnegative().optional(),
   overview: z.array(OverviewRowSchema),
   mark: MarkSchema,
+  /** What Today's Forks tab sorts the fork by, where it is not the mark: its own rows, then its reads. */
+  forks: z.enum(["count", "check", "unread"]).optional(),
 });
 
 export type ServiceHome = z.infer<typeof ServiceHomeSchema>;

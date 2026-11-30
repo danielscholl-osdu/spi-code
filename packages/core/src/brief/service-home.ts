@@ -4,7 +4,7 @@
 import type { ServiceHome, ServiceHomeDoor, ServiceHomeRow, ServiceHomeStation } from "@spi-code/contracts";
 import { when } from "@spi-code/contracts";
 import type { CoreContext } from "../context.js";
-import type { AreaName, Facts, IssueFact, PastPrFact, PrFact } from "../facts.js";
+import type { Facts, IssueFact, PastPrFact, PrFact } from "../facts.js";
 import { groupUrl } from "../inspect/repo.js";
 import { cascadeMonitor } from "../model/cascade-monitor.js";
 import { prVerdict } from "../model/checks.js";
@@ -23,10 +23,9 @@ import type { FocusItem } from "./index.js";
 import { type TodayFlight, todayInFlight, type TodayLine } from "./lines.js";
 import { linkKind } from "./move.js";
 import { gateOf } from "./pr-gate.js";
-import { listReads } from "./service-work.js";
 import { rolloutVisual } from "./place-visuals.js";
-import { forkMembers, heldObjects, statusSums } from "./service/members.js";
-import type { UpstreamGap } from "../upstream/contract.js";
+import { failedRead, forkEvidence } from "./service/evidence.js";
+import { forkMembers, statusSums } from "./service/members.js";
 import type { TodayPile } from "./today-summary.js";
 
 const VERSION = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
@@ -202,10 +201,10 @@ function integrationHolds(line: LineModel, fork: UpFork, issues: readonly IssueF
   return `carries sync #${merged.number}, not #${queued.number}`;
 }
 
-function stationsOf(
-  input: HomeInput, line: LineModel, fork: UpFork, rows: readonly ServiceHomeRow[],
+export function stationsOf(
+  input: Pick<HomeInput, "model" | "facts" | "now" | "lines">, line: LineModel, fork: UpFork, rows: ServiceHome["overview"],
   pullsRead: boolean, runsRead: boolean, upstreamRead: boolean,
-): ServiceHomeStation[] {
+): ServiceHome["stations"] {
   const { facts, model, now } = input;
   const runs = runsRead ? facts.runs.data?.[fork.repo] : undefined;
   const cellState = (id: StationId) => {
@@ -331,11 +330,6 @@ export function doorsOf(line: LineModel, rows: readonly ServiceHome["overview"][
   });
 }
 
-const failedRead = (reads: SweepReads, area: AreaName, source: string) =>
-  reads[area]?.some((read) =>
-    (read.source === source || read.object === source) && read.failure !== undefined,
-  ) ?? false;
-
 /** Whether each source a fork's stations stand on was read: every open PR, its runs and its upstream. */
 export function forkReads(facts: Facts, reads: SweepReads, line: LineModel) {
   const { repo, upstream } = line.fork;
@@ -348,26 +342,6 @@ export function forkReads(facts: Facts, reads: SweepReads, line: LineModel) {
   };
 }
 
-/** What the fork's page stands on that this sweep did not read. */
-export function forkGaps(facts: Facts, reads: SweepReads, line: LineModel): UpstreamGap[] {
-  const { id, repo } = line.fork;
-  const { pulls, runs, upstream } = forkReads(facts, reads, line);
-  const failed = (area: AreaName, source: string) => failedRead(reads, area, source);
-  const github = facts.github.data?.repos[repo];
-  const alerts = facts.security.data?.[repo];
-  const read = Object.freeze({
-    upstream, "pull requests": pulls, runs,
-    "upstream radar": !!facts.radar.data?.services[id] && !facts.radar.error && !failed("radar", repo),
-    template: !!facts.template.data && !facts.template.error,
-    environment: !!facts.lifecycle.data && !facts.lifecycle.error,
-    approvals: !!facts.approvals.data && !facts.approvals.error && !failed("approvals", repo),
-    checks: !!facts.details.data && !facts.details.error,
-    security: !facts.security.error && !!alerts?.dependabot && !!alerts.code,
-    issues: listReads(facts, reads, repo).issues.read && (github?.openIssues ?? 0) <= (github?.issues.length ?? 0),
-  });
-  return Object.entries(read).flatMap(([text, ok]) => (ok ? [] : [{ id: `${id}:${text}`, text }]));
-}
-
 export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
   const { model, facts, reads, versions } = input;
   const slots = rolloutVisual(input)?.slots ?? [];
@@ -378,10 +352,16 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
     if (!fork) return [];
     const github = facts.github.data?.repos[repo];
     const openPrTotal = github?.openPrs;
-    const gaps = forkGaps(facts, reads, line);
-    const { pulls: complete, runs: runsRead, upstream: upstreamRead } = forkReads(facts, reads, line);
+    const sources = forkReads(facts, reads, line);
+    const { pulls: complete, runs: runsRead, upstream: upstreamRead } = sources;
+    const evidence = forkEvidence(input, line, sources);
     const rows = overviewOf(input, line, flights);
-    const { blocked, waiting } = statusSums(forkMembers(input.lines, id, heldObjects(facts, reads, repo)));
+    const { blocked, waiting } = statusSums(forkMembers(input.lines, id, evidence));
+    const mark: ServiceHome["mark"] = blocked + waiting > 0
+      ? { kind: "count", count: blocked + waiting, tone: blocked > 0 ? "error" : "warning" }
+      : { kind: evidence.gaps.length > 0 ? "unread" : "check" };
+    const forks = rows.some(({ section }) => section === "blocked" || section === "waiting") ? "count"
+      : evidence.forksRead ? "check" : "unread";
     const slot = slots.find((candidate) => candidate.service === id);
     const template = !slot || slot.state === "unknown" ? "unknown" : slot.state === "done" ? "current" : "behind";
     const version = versions.find(({ service }) => service === id);
@@ -395,9 +375,8 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
       doors: doorsOf(line, rows, complete),
       ...(openPrTotal !== undefined ? { openPrTotal } : {}),
       overview: rows,
-      mark: blocked + waiting > 0
-        ? { kind: "count", count: blocked + waiting, tone: blocked > 0 ? "error" : "warning" }
-        : { kind: gaps.length > 0 ? "unread" : "check" },
+      mark,
+      ...(forks === mark.kind ? {} : { forks }),
     }]];
   }));
 }

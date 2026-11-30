@@ -15,15 +15,6 @@ import "./scope-threads.css";
 const needsAttention = ({ status }: ThreadSummary) =>
   status === "Waiting on you" || status === "Working";
 
-/** How many of a scope's threads are Waiting on you or Working; null until the host lists them. */
-export function activeThreadCount(
-  threads: readonly ThreadSummary[] | null | undefined,
-  scope: string,
-): number | null {
-  if (!threads) return null;
-  return threads.filter((thread) => thread.thread.scope === scope && needsAttention(thread)).length;
-}
-
 function Row({ thread, now }: { thread: ThreadSummary; now: number }) {
   return (
     <li>

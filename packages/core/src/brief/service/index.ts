@@ -4,7 +4,7 @@
 import type { ServiceHome } from "@spi-code/contracts";
 import { GITLAB_HOST } from "../../config.js";
 import type { CoreContext } from "../../context.js";
-import type { Facts, ForkRuns } from "../../facts.js";
+import type { Facts, ForkRuns, RepoAlerts } from "../../facts.js";
 import type { Model } from "../../model/index.js";
 import type { LineModel } from "../../model/lines.js";
 import type { QueueItem } from "../../model/queue.js";
@@ -13,12 +13,12 @@ import type { SweepReads } from "../../sweep/index.js";
 import type { todayFleet } from "../fleet.js";
 import type { FocusItem } from "../index.js";
 import { todayInFlight, type TodayLine } from "../lines.js";
-import { forkGaps, forkReads } from "../service-home.js";
-import { listReads } from "../service-work.js";
+import { doorsOf, forkReads, stationsOf } from "../service-home.js";
 import type { TodayMoving } from "../today-summary.js";
 import type { ServiceView } from "./contract.js";
+import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
-import { forkMembers, heldObjects, statusSums } from "./members.js";
+import { forkMembers, statusSums } from "./members.js";
 import { serviceSections } from "./overview.js";
 
 type Source = {
@@ -47,8 +47,11 @@ export type ViewInput = Pick<Source, "model" | "now" | "fleet" | "environment"> 
   /** The template commit the rollout brings. */
   target: string | undefined;
   sources: ReturnType<typeof forkReads>;
-  listReads: ReturnType<typeof listReads>;
+  evidence: ForkEvidence;
+  alerts: RepoAlerts | undefined;
   templateRunning: boolean;
+  /** What the page's rows open. */
+  shown: ReadonlySet<string>;
 };
 
 // What an unread source can hide, as Today's own counts have it: these can hide no Blocked row.
@@ -61,22 +64,29 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     .map(({ line, member }) => ({ ...line, members: [member], forks: [member.fork], status: [{ n: 1, word: "running" }] }));
   return new Map(model.lines.flatMap((line): [string, ServiceView][] => {
     const { id: fork, repo } = line.fork;
-    const home = homes.get(fork);
+    const sweep = homes.get(fork);
     const upFork = model.upstream.forks.find(({ service }) => service === fork);
-    if (!home || !upFork) return [];
+    if (!sweep || !upFork) return [];
+    const sources = forkReads(facts, reads, line);
+    const evidence = forkEvidence(source, line, sources);
+    const home = evidence.pulls === sources.pulls ? sweep : {
+      ...sweep,
+      stations: stationsOf(source, line, upFork, sweep.overview, evidence.pulls, sources.runs, sources.upstream),
+      doors: doorsOf(line, sweep.overview, evidence.pulls),
+    };
+    const members = forkMembers(lines, fork, evidence);
+    const active = new Set(members.map(({ id }) => id));
+    const flights = forkMembers(flown, fork, evidence).filter(({ id }) => !active.has(id));
     const input: ViewInput = {
       model, now: source.now, fleet: source.fleet, environment: source.environment,
       fork, line, upFork, home, queue: model.queue.items,
       runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
-      sources: forkReads(facts, reads, line), listReads: listReads(facts, reads, repo),
+      sources, evidence, alerts: facts.security.data?.[repo],
       templateRunning: source.moving.some((row) => row.place === "engineering" && !row.at && row.fork === fork),
+      shown: new Set([...members, ...flights].flatMap(({ member }) => member?.primary?.url ?? [])),
     };
-    const held = heldObjects(facts, reads, repo);
-    const members = forkMembers(lines, fork, held);
-    const active = new Set(members.map(({ id }) => id));
-    const flights = forkMembers(flown, fork, held).filter(({ id }) => !active.has(id));
-    const sections = serviceSections(input, members, flights, held);
-    const unread = forkGaps(facts, reads, line);
+    const sections = serviceSections(input, members, flights);
+    const unread = evidence.gaps;
     const cells = serviceFlow(input, members, sections.flatMap(({ rows }) => rows));
     const use = cells.find(({ id }) => id === "environment")?.gap;
     const gaps = use && !unread.some(({ text }) => text === "environment")

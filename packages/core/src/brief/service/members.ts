@@ -1,10 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Facts } from "../../facts.js";
-import type { SweepReads } from "../../sweep/index.js";
 import type { TodayLine, TodayMember } from "../lines.js";
-import { listReads } from "../service-work.js";
+import type { ForkEvidence, HeldSource } from "./evidence.js";
 
 /** One Today member as its fork counts it. The dispatch line has none to give a fork. */
 export interface ForkMember {
@@ -13,33 +11,20 @@ export interface ForkMember {
   member?: TodayMember;
   n: number;
   word: string;
-  held: boolean;
-}
-
-export type HeldObjects = ReadonlyMap<string, "pulls" | "issues">;
-
-/** The urls of the open pull requests and issues kept from a list this sweep did not read. */
-export function heldObjects(facts: Facts, reads: SweepReads, repo: string): HeldObjects {
-  const github = facts.github.data?.repos[repo];
-  const { lists, pulls, issues } = listReads(facts, reads, repo);
-  const held = new Map<string, "pulls" | "issues">();
-  if (!pulls.read)
-    for (const { url } of lists ? (lists.pullRequests.data?.rows ?? []) : (github?.prs ?? [])) held.set(url, "pulls");
-  if (!issues.read)
-    for (const { url } of lists ? (lists.issues.data?.rows ?? []) : (github?.issues ?? [])) held.set(url, "issues");
-  return held;
+  /** What it was kept from, when the sweep did not read all it stands on. */
+  held?: readonly HeldSource[];
 }
 
 const isPort = ({ ids }: TodayMember) => ids.some((id) => id.startsWith("port:"));
 
 /** A fork's part of Today: its own members, its dispatch, and what one fleet count names it in. */
-export function forkMembers(lines: readonly TodayLine[], fork: string, held: HeldObjects): ForkMember[] {
+export function forkMembers(lines: readonly TodayLine[], fork: string, { heldFrom }: Pick<ForkEvidence, "heldFrom">): ForkMember[] {
   const found = new Map<string, ForkMember>();
   const add = (line: TodayLine, id: string, n: number, member?: TodayMember) => {
     if (found.has(id)) return;
     const word = line.status?.[0]?.word ?? (line.section === "blocked" ? "blocked" : "to do");
-    const url = member?.subject ?? member?.primary?.url;
-    found.set(id, { id, line, n, word, held: !!url && held.has(url), ...(member ? { member } : {}) });
+    const held = heldFrom(id, member);
+    found.set(id, { id, line, n, word, ...(held.length ? { held } : {}), ...(member ? { member } : {}) });
   };
   for (const line of lines) {
     const members = line.members.filter((member) => !isPort(member));

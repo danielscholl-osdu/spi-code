@@ -4,6 +4,7 @@
 import type {
   AreaEnvelope,
   ReadRecord,
+  ServiceView,
   SweepProgress,
   SweepStatus,
   UpstreamPlace,
@@ -32,6 +33,9 @@ export type EvidenceSnapshot = SweepLineSnapshot & {
   reads: readonly ReadRecord[];
   briefing: Pick<ViewSnapshot["briefing"], "lines" | "today">;
   upstreamPlace?: Pick<UpstreamPlace, "gaps"> | undefined;
+  services?:
+    | readonly { service: string; view?: Pick<ServiceView, "gaps"> | undefined }[]
+    | undefined;
 };
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -246,8 +250,13 @@ export function EvidencePage({
       : null;
   const asked = selection?.kind === "gap" ? selection.id : undefined;
   const upstream = snapshot?.upstreamPlace?.gaps;
+  const own =
+    from.kind === "service"
+      ? snapshot?.services?.find(({ service }) => service === from.id)?.view?.gaps
+      : undefined;
   const ofUpstream = asked ? upstream?.some(({ id }) => id === asked) : from.kind === "upstream";
-  const gaps = (ofUpstream && upstream) || (snapshot ? todayGaps(snapshot) : []);
+  const ofService = !!own?.length && (!asked || own.some(({ id }) => id === asked));
+  const gaps = (ofService ? own : ofUpstream && upstream) || (snapshot ? todayGaps(snapshot) : []);
   const gapSelected = gaps.find(({ id }) => id !== undefined && id === asked)?.id;
   return (
     <div className="evidence evidence-page" data-evidence-page="">

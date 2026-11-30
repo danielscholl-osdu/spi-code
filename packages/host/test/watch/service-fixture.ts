@@ -6,10 +6,13 @@ import { fileURLToPath } from "node:url";
 import type { ViewSnapshot } from "@spi-code/contracts";
 import {
   AREAS,
+  type AreaName,
   type DependencyAlertFact,
   emptyFacts,
   type Facts,
   type ForkRuns,
+  type GithubLists,
+  type ReadRecord,
   type RepoFact,
   type RunFact,
 } from "@spi-code/core";
@@ -118,20 +121,53 @@ export function running(entry: Fork): undefined {
   ];
 }
 
+const complete = { kind: "complete" as const };
+const failedRecord = (source: string, object: string): ReadRecord => ({
+  source,
+  object,
+  observedAt: NOW,
+  retainedFrom: "2026-11-17T00:52:00Z",
+  completeness: complete,
+  failure: "HTTP 504: Gateway Timeout",
+});
+
+/** One of the fork's sources was not read this sweep; what it held is kept from 00:52. */
+export function unreadBy({ input, repo }: Fork, area: AreaName): WatchInput {
+  const records = [...(input.reads[area] ?? []), failedRecord(area, repo)];
+  return { ...input, reads: { ...input.reads, [area]: records } };
+}
+
 /** The fork's lists were not read this sweep; their rows are the ones kept from 00:52. */
-export function keptLists({ input, repo }: Fork): WatchInput {
-  const github = [
-    ...(input.reads.github ?? []),
-    {
-      source: "github",
-      object: repo,
-      observedAt: NOW,
-      retainedFrom: "2026-11-17T00:52:00Z",
-      completeness: { kind: "complete" as const },
-      failure: "HTTP 504: Gateway Timeout",
-    },
-  ];
-  return { ...input, reads: { ...input.reads, github } };
+export const keptLists = (entry: Fork) => unreadBy(entry, "github");
+
+/** The fork's repository record is kept from 00:52, beside its lists, all read but the ones named. */
+export function listsApart(
+  entry: Fork,
+  failed: readonly (keyof GithubLists)[],
+  edit: (lists: GithubLists) => void = () => undefined,
+): WatchInput {
+  const { github, input, repo } = entry;
+  const list = <T>(name: keyof GithubLists, rows: T[], total = rows.length) => ({
+    read: failed.includes(name)
+      ? failedRecord("github-list", `${repo}@${name}`)
+      : {
+          source: "github-list",
+          object: `${repo}@${name}`,
+          observedAt: NOW,
+          completeness: complete,
+        },
+    data: { rows, total },
+  });
+  const lists = {
+    pullRequests: list("pullRequests", github.prs, github.openPrs),
+    issues: list("issues", github.issues, github.openIssues),
+    pastPrs: list("pastPrs", github.pastPrs ?? []),
+    closedIssues: list("closedIssues", github.closedIssues ?? []),
+  };
+  edit(lists);
+  const { data } = input.facts.github;
+  if (data) data.lists = { ...data.lists, [repo]: lists };
+  return keptLists(entry);
 }
 
 /** The fork's radar was not read. */

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ServiceHome, ServiceView } from "@spi-code/contracts";
-import { navigate } from "../../app/navigation.js";
+import { openEvidence } from "../../app/navigation.js";
 import { PaneTitle } from "../../app/title-row.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
@@ -49,7 +49,7 @@ export function Header({
                 className="today-read-gap today-tipped"
                 data-tip={words}
                 aria-label={`${gaps.length} not read. ${words}. Opens Evidence`}
-                onClick={() => navigate({ kind: "evidence", from: { kind: "service", id } })}
+                onClick={() => openEvidence(gaps[0] && { kind: "gap", id: gaps[0].id })}
               >
                 <Icon name="alert" size={14} stroke={2} />
                 {gaps.length} not read

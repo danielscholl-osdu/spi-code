@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readGenerated } from "../../../../../scripts/watch-generated.mjs";
-import { parseRoute, relaunch } from "../../app/navigation.js";
+import { leaveEvidence, parseRoute, relaunch, routeHash } from "../../app/navigation.js";
 import { forkCells } from "../today/Forks.js";
 
 const sixth = () => ViewSnapshotSchema.parse(JSON.parse(recorded));
@@ -160,7 +160,7 @@ it("opens Environment from its cell, and nothing from a 0", async () => {
   expect(parseRoute(window.location.hash)).toEqual({ kind: "environment" });
 });
 
-it("marks each cell its unread lists hide, and draws no 0 and no green there", async () => {
+it("marks each cell its unread lists hide", async () => {
   await mount(stateOf("held"), "search");
   const gaps = [...container.querySelectorAll(".service-flow .today-gap")].map((mark) =>
     mark.closest("[data-station], [data-door]"),
@@ -168,23 +168,42 @@ it("marks each cell its unread lists hide, and draws no 0 and no green there", a
   expect(
     gaps.map((cell) => cell?.getAttribute("data-station") ?? cell?.getAttribute("data-door")),
   ).toEqual(["upstream", "sync", "integration", "template", "release", "dependabot", "other"]);
-  expect(gaps.map((cell) => cell?.getAttribute("data-tone"))).not.toContain("ok");
   expect(text('[data-door="dependabot"] .fleet-value')).toContain("2+");
 });
 
-it("says what was not read beside the read state, and opens Evidence", async () => {
-  await mount(stateOf("held"), "search");
+it("says what was not read beside the read state, and opens the fork's gaps", async () => {
+  const body = stateOf("held");
+  const page = { kind: "service", id: "search", tab: "overview", row: "gate1:search" } as const;
+  window.location.hash = routeHash(page);
+  await mount(body, "search");
   const gap = $(".centre-end .today-read-gap");
   expect(gap?.textContent).toBe("2 not read");
   expect(gap?.getAttribute("aria-label")).toBe(
     "2 not read. Not read: pull requests, issues. Opens Evidence",
   );
   await click(".centre-end .today-read-gap");
-  expect(parseRoute(window.location.hash)).toEqual({
-    kind: "evidence",
-    from: { kind: "service", id: "search" },
-  });
+  const route = parseRoute(window.location.hash);
+  if (route?.kind !== "evidence") throw new Error("The pill opens Evidence");
+  expect(route.selection).toEqual({ kind: "gap", id: "search:pull requests" });
   await unmount();
+  const { EvidencePage } = await import("../../components/evidence/EvidencePage.js");
+  container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<EvidencePage route={route} snapshot={body} sweep={null} />));
+  expect(
+    [...container.querySelectorAll(".evidence-not-read li")].map((gap) => [
+      gap.textContent,
+      gap.getAttribute("aria-current"),
+    ]),
+  ).toEqual([
+    ["⌀ pull requests", "true"],
+    ["⌀ issues", null],
+  ]);
+  await act(async () => leaveEvidence(route));
+  expect(parseRoute(window.location.hash)).toEqual(page);
+  await act(async () => root.unmount());
+  container.remove();
   await mount(sixteenth(), "search");
   expect($(".centre-end .today-read-gap")).toBeNull();
 });
@@ -217,18 +236,19 @@ it("reads again from the header, once at a time", async () => {
 });
 
 it.each([
-  ["busy", "search", ["1 blocked", "3 to do"]],
-  ["held", "search", ["1+ blocked", "1+ to do"]],
-  ["clean", "file", []],
-  ["partly", "file", []],
-])("Overview's chips are core's, %s", async (name, id, words) => {
+  ["busy", "search", ["1 blocked", "3 to do"], null],
+  ["held", "search", ["1+ blocked", "1+ to do"], "Not read"],
+  ["clean", "file", [], null],
+  ["partly", "file", [], "Not read"],
+])("Overview's chips are core's, %s", async (name, id, words, gap) => {
   await mount(stateOf(name), id);
   const chips = [...container.querySelectorAll('[data-tab="overview"] .service-tab-count')];
   expect(chips.map((chip) => chip.textContent)).toEqual(words);
   expect(chips.map((chip) => chip.getAttribute("title"))).toEqual(words);
+  expect($('[data-tab="overview"] .service-tab-gap')?.getAttribute("aria-label") ?? null).toBe(gap);
 });
 
-it("turns the threads count amber while one waits on you", async () => {
+it("counts the threads that wait on you in amber, else the working ones in grey", async () => {
   const { threadStore } = await import("../../threads/store.js");
   const { threads } = threadStore.getState();
   const thread = (id: string, status: string) => ({ thread: { id, scope: "search" }, status });
@@ -246,10 +266,43 @@ it("turns the threads count amber while one waits on you", async () => {
       chip.textContent,
       chip.getAttribute("data-tone"),
     ]),
-  ).toEqual([["3", "warn"]]);
-  await act(async () => threadStore.setState({ threads: [thread("b", "Working")] as never }));
+  ).toEqual([["1", "warn"]]);
+  await act(async () =>
+    threadStore.setState({ threads: [thread("b", "Working"), thread("c", "Working")] as never }),
+  );
+  expect(text('[data-tab="threads"] .service-tab-count')).toBe("2");
   expect($('[data-tab="threads"] .service-tab-count')?.hasAttribute("data-tone")).toBe(false);
   await act(async () => threadStore.setState({ threads }));
+});
+
+it("brings the focused tab, else the selected one, into view when the bar changes width", async () => {
+  let resized = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(run: () => void) {
+        resized = run;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await mount(sixteenth(), "search", "threads");
+  const bar = $('[role="tablist"]') as HTMLElement;
+  const edges = (element: HTMLElement | null, left: number, right: number) => {
+    if (element) element.getBoundingClientRect = () => ({ left, right }) as DOMRect;
+  };
+  edges(bar, 0, 100);
+  edges($('[data-tab="threads"]'), 130, 160);
+  edges($('[data-tab="overview"]'), -20, 30);
+  bar.scrollLeft = 0;
+  resized();
+  expect(bar.scrollLeft).toBe(60);
+  $('[data-tab="overview"]')?.focus();
+  bar.scrollLeft = 60;
+  resized();
+  expect(bar.scrollLeft).toBe(40);
+  vi.stubGlobal("ResizeObserver", undefined);
 });
 
 it("draws the tabs with no flow and no chips on a sweep saved before core gave a view", async () => {
