@@ -824,8 +824,9 @@ const TOP_PINNED = pinControl("Upstream", true);
 const TOP_UNPINNED = pinControl(FIND_UNPINNED, false);
 const BLOCKED_ROW = "conflict:entitlements:121";
 const SERVICE_BLOCKED = [
-  { selector: "[data-state=stopped]", text: "Integration" },
-  { selector: "[data-state=stopped]", text: "Main" },
+  { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failed" },
+  { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failing" },
+  { selector: "service-tab-count[data-tone=bad]", text: "2" },
   { selector: "service-section-head", text: "Blocked" },
   { selector: "service-row-path", text: RED_MAIN.path },
   { selector: "service-row-verdict", text: "Environment" },
@@ -833,9 +834,10 @@ const SERVICE_BLOCKED = [
 ];
 
 const SERVICE_CLOCK = "storage";
-const SERVICE_CLOCK_WORDS = [{ selector: "[data-state=waiting-on-clock]", text: "Upstream" }];
+const SERVICE_CLOCK_WORDS = [{ selector: "fleet-value", text: "11 behind" }];
 const SERVICE_WAITING = [
-  { selector: "[data-state=waiting-on-person]", text: "Upstream" },
+  { selector: "[data-tone=warn]", text: "8 behind" },
+  { selector: "service-tab-count[data-tone=warn]", text: "2+" },
   { selector: "service-section-head", text: "Waiting on you" },
 ];
 
@@ -1210,7 +1212,7 @@ export async function assertRenderedContrast(
     await js(`location.hash = "#service/${SERVICE_CLOCK}"`);
     await rendered(
       window,
-      `document.querySelector(".service-page[aria-label=${SERVICE_CLOCK}] [data-state=waiting-on-clock]")`,
+      `document.querySelector(".service-page[aria-label=${SERVICE_CLOCK}] [data-station=upstream] .fleet-sub")`,
     );
     await everyShade("service-clock", ".service-page", { rest: SERVICE_CLOCK_WORDS });
     await js(`location.hash = "#${RUNS_ROUTE}"`);
@@ -1227,7 +1229,7 @@ export async function assertRenderedContrast(
     await js(`location.hash = "#service/${FIND_UNPINNED}"`);
     await rendered(
       window,
-      `document.querySelector(".service-page[aria-label=${FIND_UNPINNED}] .flow") && document.querySelector(".centre-end .pin-control")`,
+      `document.querySelector(".service-page[aria-label=${FIND_UNPINNED}] .service-flow") && document.querySelector(".centre-end .pin-control")`,
     );
     await everyShade("service", ".service-page", {
       rest: [TOP_UNPINNED, ...SERVICE_WAITING],

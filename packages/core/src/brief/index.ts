@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 export { forkReads, serviceHome } from "./service-home.js";
+export { serviceViews } from "./service/index.js";
 export { serviceRuns } from "./service-runs.js";
 export { serviceWork } from "./service-work.js";
 export { serviceUpstream } from "./service-upstream.js";

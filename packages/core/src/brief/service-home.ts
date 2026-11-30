@@ -23,7 +23,10 @@ import type { FocusItem } from "./index.js";
 import { type TodayFlight, todayInFlight, type TodayLine } from "./lines.js";
 import { linkKind } from "./move.js";
 import { gateOf } from "./pr-gate.js";
+import { listReads } from "./service-work.js";
 import { rolloutVisual } from "./place-visuals.js";
+import { forkMembers, heldObjects, statusSums } from "./service/members.js";
+import type { UpstreamGap } from "../upstream/contract.js";
 import type { TodayPile } from "./today-summary.js";
 
 const VERSION = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
@@ -55,7 +58,7 @@ const oldest = (a: ServiceHomeRow, b: ServiceHomeRow) =>
   (a.since ? Date.parse(a.since) : Infinity) - (b.since ? Date.parse(b.since) : Infinity);
 const overviewOrder = Object.freeze({ blocked: 0, waiting: 1, shared: 2, "can-wait": 3 });
 
-function causeBeside(headline: string, cause: string): string {
+export function causeBeside(headline: string, cause: string): string {
   const head = headline.trim().toLowerCase();
   const said = cause.trim().replace(/\.$/, "").toLowerCase();
   if (said === head) return "";
@@ -345,6 +348,26 @@ export function forkReads(facts: Facts, reads: SweepReads, line: LineModel) {
   };
 }
 
+/** What the fork's page stands on that this sweep did not read. */
+export function forkGaps(facts: Facts, reads: SweepReads, line: LineModel): UpstreamGap[] {
+  const { id, repo } = line.fork;
+  const { pulls, runs, upstream } = forkReads(facts, reads, line);
+  const failed = (area: AreaName, source: string) => failedRead(reads, area, source);
+  const github = facts.github.data?.repos[repo];
+  const alerts = facts.security.data?.[repo];
+  const read = Object.freeze({
+    upstream, "pull requests": pulls, runs,
+    "upstream radar": !!facts.radar.data?.services[id] && !facts.radar.error && !failed("radar", repo),
+    template: !!facts.template.data && !facts.template.error,
+    environment: !!facts.lifecycle.data && !facts.lifecycle.error,
+    approvals: !!facts.approvals.data && !facts.approvals.error && !failed("approvals", repo),
+    checks: !!facts.details.data && !facts.details.error,
+    security: !facts.security.error && !!alerts?.dependabot && !!alerts.code,
+    issues: listReads(facts, reads, repo).issues.read && (github?.openIssues ?? 0) <= (github?.issues.length ?? 0),
+  });
+  return Object.entries(read).flatMap(([text, ok]) => (ok ? [] : [{ id: `${id}:${text}`, text }]));
+}
+
 export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
   const { model, facts, reads, versions } = input;
   const slots = rolloutVisual(input)?.slots ?? [];
@@ -355,18 +378,10 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
     if (!fork) return [];
     const github = facts.github.data?.repos[repo];
     const openPrTotal = github?.openPrs;
-    const failed = (area: AreaName, source: string) => failedRead(reads, area, source);
+    const gaps = forkGaps(facts, reads, line);
     const { pulls: complete, runs: runsRead, upstream: upstreamRead } = forkReads(facts, reads, line);
     const rows = overviewOf(input, line, flights);
-    const yours = rows.filter((row) => row.section === "blocked" || row.section === "waiting");
-    const unread = !complete || !runsRead || !upstreamRead ||
-      !facts.radar.data?.services[id] || !!facts.radar.error || failed("radar", repo) ||
-      !facts.template.data || !!facts.template.error ||
-      !facts.lifecycle.data || !!facts.lifecycle.error ||
-      !facts.approvals.data || !!facts.approvals.error || failed("approvals", repo) ||
-      !facts.details.data || !!facts.details.error ||
-      !!facts.security.error || !facts.security.data?.[repo]?.dependabot || !facts.security.data?.[repo]?.code ||
-      (github?.openIssues ?? 0) > (github?.issues.length ?? 0);
+    const { blocked, waiting } = statusSums(forkMembers(input.lines, id, heldObjects(facts, reads, repo)));
     const slot = slots.find((candidate) => candidate.service === id);
     const template = !slot || slot.state === "unknown" ? "unknown" : slot.state === "done" ? "current" : "behind";
     const version = versions.find(({ service }) => service === id);
@@ -380,9 +395,9 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
       doors: doorsOf(line, rows, complete),
       ...(openPrTotal !== undefined ? { openPrTotal } : {}),
       overview: rows,
-      mark: yours.length > 0
-        ? { kind: "count", count: yours.length, tone: yours.some((row) => row.section === "blocked") ? "error" : "warning" }
-        : { kind: unread ? "unread" : "check" },
+      mark: blocked + waiting > 0
+        ? { kind: "count", count: blocked + waiting, tone: blocked > 0 ? "error" : "warning" }
+        : { kind: gaps.length > 0 ? "unread" : "check" },
     }]];
   }));
 }

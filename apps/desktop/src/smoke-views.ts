@@ -58,6 +58,7 @@ import { captureRepositories } from "./smoke-repositories.js";
 import { captureResets } from "./smoke-reset.js";
 import { captureRollout } from "./smoke-rollout.js";
 import { captureSecurity } from "./smoke-security.js";
+import { captureService } from "./smoke-service.js";
 import { withServiceLists } from "./smoke-service-lists.js";
 import { withSmokeServiceRuns } from "./smoke-service-runs.js";
 import { captureSidebarPins } from "./smoke-sidebar.js";
@@ -557,7 +558,7 @@ async function captureSweepRulings(
   await captureSettled(
     window,
     `document.querySelector('${search} [data-tab="overview"][aria-selected="true"]') &&
-      document.querySelector('${search} [data-door="unread"]')`,
+      document.querySelector('${search} [data-door="dependabot"] .today-gap')`,
     join(output, `service-doors-incomplete-${appearance}.png`),
   );
   await show(
@@ -573,7 +574,7 @@ async function captureSweepRulings(
   await show(recorded, cursor + 2, "#service/entitlements");
   await captureSettled(
     window,
-    `document.querySelector('.service-page[aria-label="entitlements"] [data-station="upstream"][data-state="stopped"] .flow-word')?.textContent === "Sync halted"`,
+    `document.querySelector('.service-page[aria-label="entitlements"] [data-station="upstream"][data-tone="bad"] .fleet-value')?.textContent === "Stopped"`,
     join(output, `service-sync-halted-${appearance}.png`),
   );
   await window.webContents.executeJavaScript('location.hash = "#today"');
@@ -1774,6 +1775,18 @@ export async function captureSmokeViews(
     );
     await captureResets(todayContext, fixturePath);
     section("Today states");
+    await captureService(
+      {
+        window,
+        output,
+        rendered: (condition) => rendered(window, condition),
+        fixture: (type, payload) => fixture(window, type, payload),
+        setupState: ready,
+      },
+      mornings.bad.snapshot,
+      "indexer",
+    );
+    section("service page");
     await captureForks(
       {
         window,

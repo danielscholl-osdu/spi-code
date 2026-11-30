@@ -8,6 +8,12 @@ import { detailFeed, recordedDetailAnswers } from "./detail-feed.js";
 import { RESET_FIXTURES, resetFixturePath, resetSnapshot } from "./reset-fixture.js";
 import { SECURITY_FIXTURES, securityFixture, securityFixturePath } from "./security-fixture.js";
 import {
+  servicePath,
+  serviceStates,
+  serviceStatesPath,
+  sweep1116Input,
+} from "./service-fixture.js";
+import {
   acknowledgedSnapshot,
   acknowledgedSnapshotPath,
   appStyle,
@@ -59,6 +65,8 @@ export const watchOutputs: readonly WatchOutput[] = [
   output(detailFeedPath, async () =>
     detailFeed(projectWatch(appStyle(recordedInput())).briefing, await recordedDetailAnswers()),
   ),
+  output(servicePath, () => projectWatch(sweep1116Input())),
+  output(serviceStatesPath, serviceStates),
   ...RESET_FIXTURES.map((name) => output(resetFixturePath(name), () => resetSnapshot(name))),
   ...SECURITY_FIXTURES.map((name) =>
     output(securityFixturePath(name), () => securityFixture(name)),

@@ -11,6 +11,14 @@ export * from "./reading.js";
 export * from "./security.js";
 export * from "./service-home.js";
 export * from "./service-upstream.js";
+export type {
+  ServiceCell,
+  ServiceCellId,
+  ServicePart,
+  ServiceRow,
+  ServiceSection,
+  ServiceView,
+} from "./service-view.js";
 export type { ServiceIssue, ServicePull, ServiceWork } from "./service-work.js";
 export * from "./setup.js";
 export * from "./snapshot.js";

@@ -15,6 +15,7 @@ import {
   type ReleaseBody,
   type ReleaseReads,
   type SweepReads,
+  serviceViews,
   todayFleet,
   todaySummary,
 } from "@spi-code/core";
@@ -110,6 +111,23 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     context: input.context,
     fleet: briefing.today.fleet,
   }).moving;
+  const views = serviceViews({
+    model,
+    facts: input.facts,
+    reads: input.reads,
+    now,
+    context: input.context,
+    lines: briefing.lines,
+    items: [...briefing.focus, ...briefing.rest],
+    homes: new Map(services.flatMap(({ service, home }) => (home ? [[service, home]] : []))),
+    fleet: briefing.today.fleet,
+    environment: briefing.environment,
+    moving: briefing.today.moving,
+  });
+  const viewed = services.map((service) => {
+    const view = views.get(service.service);
+    return view ? { ...service, view } : service;
+  });
   releases.today = today;
   const platform = platformReleased(documents, input.facts, input.context);
   const readings = placeReadings(model, input, briefing, documents, campaigns);
@@ -144,7 +162,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
       }),
     },
     stations,
-    services,
+    services: viewed,
     security: projectSecurity(model, input, now),
     upstreamPlace: projectUpstream(model, input, briefing, now),
     tree: treeOf(input, now),
@@ -164,7 +182,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
       stations,
       releases,
       platform,
-      services,
+      services: viewed,
       runs,
     }),
     selection: input.selection ?? null,

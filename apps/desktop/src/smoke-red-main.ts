@@ -1,18 +1,42 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { ServiceView, ViewSnapshot } from "@spi-code/contracts";
 
 export const RED_MAIN = {
   path: "Validation › Deploy and Test › Prove",
   evidence: "Lane deploy failed 08:44 in attempt 1",
 };
 
+/** The flow's Main cell of a fork whose Main failed. */
+export function redMainCell(view: ServiceView, row: string): ServiceView {
+  const cells = view.cells.map((cell) =>
+    cell.id === "main"
+      ? {
+          id: cell.id,
+          value: "Failing",
+          tone: "bad" as const,
+          sub: [{ text: "Validation" }],
+          target: { kind: "row" as const, id: row },
+        }
+      : cell,
+  );
+  return { ...view, cells };
+}
+
 /** A fork whose Main failed on the environment, as the service page draws it: a washed row and a red station. */
 export function withRedMain(snapshot: ViewSnapshot, service: string): ViewSnapshot {
-  const home = snapshot.services?.find((entry) => entry.service === service)?.home;
+  const entry = snapshot.services?.find((found) => found.service === service);
+  const home = entry?.home;
   if (!home) return snapshot;
   const id = `main:${service}`;
+  if (entry.view) {
+    const { blocked, todo } = entry.view.chips;
+    entry.view = {
+      ...redMainCell(entry.view, id),
+      chips: { blocked: { ...blocked, n: blocked.n + 1 }, todo },
+    };
+  }
   const run = `https://github.com/Azure/osdu-spi-${service}/actions/runs/18842`;
   home.stations = home.stations.map((station) =>
     station.id === "main"

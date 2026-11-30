@@ -1,0 +1,96 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { ServiceHome } from "@spi-code/contracts";
+import { GITLAB_HOST } from "../../config.js";
+import type { CoreContext } from "../../context.js";
+import type { Facts, ForkRuns } from "../../facts.js";
+import type { Model } from "../../model/index.js";
+import type { LineModel } from "../../model/lines.js";
+import type { QueueItem } from "../../model/queue.js";
+import type { UpFork } from "../../model/upstream.js";
+import type { SweepReads } from "../../sweep/index.js";
+import type { todayFleet } from "../fleet.js";
+import type { FocusItem } from "../index.js";
+import { todayInFlight, type TodayLine } from "../lines.js";
+import { forkGaps, forkReads } from "../service-home.js";
+import { listReads } from "../service-work.js";
+import type { TodayMoving } from "../today-summary.js";
+import type { ServiceView } from "./contract.js";
+import { type FlowEnvironment, serviceFlow } from "./flow.js";
+import { forkMembers, heldObjects, statusSums } from "./members.js";
+import { serviceSections } from "./overview.js";
+
+type Source = {
+  model: Model;
+  facts: Facts;
+  reads: SweepReads;
+  now: Date;
+  context: CoreContext;
+  lines: readonly TodayLine[];
+  items: readonly FocusItem[];
+  homes: ReadonlyMap<string, ServiceHome>;
+  fleet: Pick<ReturnType<typeof todayFleet>, "environment">;
+  environment: FlowEnvironment;
+  moving: readonly Pick<TodayMoving, "place" | "at" | "fork">[];
+};
+
+export type ViewInput = Pick<Source, "model" | "now" | "fleet" | "environment"> & {
+  fork: string;
+  line: LineModel;
+  upFork: UpFork;
+  home: ServiceHome;
+  queue: readonly QueueItem[];
+  runs: ForkRuns | undefined;
+  /** When the next Sync Upstream runs. */
+  schedule: string | undefined;
+  /** The template commit the rollout brings. */
+  target: string | undefined;
+  sources: ReturnType<typeof forkReads>;
+  listReads: ReturnType<typeof listReads>;
+  templateRunning: boolean;
+};
+
+// What an unread source can hide, as Today's own counts have it: these can hide no Blocked row.
+const HIDES_NO_BLOCKED: ReadonlySet<string> = new Set(["upstream radar", "approvals", "security"]);
+
+/** Each fork's page: its flow and its Overview, in Today's words. */
+export function serviceViews(source: Source): Map<string, ServiceView> {
+  const { model, facts, reads, homes, lines } = source;
+  const flown = todayInFlight(model, source.items, source.now, source.context, source)
+    .map(({ line, member }) => ({ ...line, members: [member], forks: [member.fork], status: [{ n: 1, word: "running" }] }));
+  return new Map(model.lines.flatMap((line): [string, ServiceView][] => {
+    const { id: fork, repo } = line.fork;
+    const home = homes.get(fork);
+    const upFork = model.upstream.forks.find(({ service }) => service === fork);
+    if (!home || !upFork) return [];
+    const input: ViewInput = {
+      model, now: source.now, fleet: source.fleet, environment: source.environment,
+      fork, line, upFork, home, queue: model.queue.items,
+      runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
+      sources: forkReads(facts, reads, line), listReads: listReads(facts, reads, repo),
+      templateRunning: source.moving.some((row) => row.place === "engineering" && !row.at && row.fork === fork),
+    };
+    const held = heldObjects(facts, reads, repo);
+    const members = forkMembers(lines, fork, held);
+    const active = new Set(members.map(({ id }) => id));
+    const flights = forkMembers(flown, fork, held).filter(({ id }) => !active.has(id));
+    const sections = serviceSections(input, members, flights, held);
+    const unread = forkGaps(facts, reads, line);
+    const cells = serviceFlow(input, members, sections.flatMap(({ rows }) => rows));
+    const use = cells.find(({ id }) => id === "environment")?.gap;
+    const gaps = use && !unread.some(({ text }) => text === "environment")
+      ? [...unread, { id: `${fork}:environment`, text: use }] : unread;
+    const sums = statusSums(members);
+    const { state, notRead } = source.fleet.environment;
+    const hidesBlocked = state === "unread" || unread.some(({ text }) => !HIDES_NO_BLOCKED.has(text));
+    const hidesTodo = state === "unread" || !!notRead?.length || unread.length > 0;
+    return [[fork, {
+      upstream: `https://${GITLAB_HOST}/${line.fork.upstream}`,
+      cells,
+      chips: { blocked: { n: sums.blocked, atLeast: hidesBlocked }, todo: { n: sums.waiting, atLeast: hidesTodo } },
+      gaps,
+      overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections },
+    }]];
+  }));
+}

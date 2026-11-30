@@ -91,9 +91,9 @@ describe("Today's situation lines", () => {
     );
     for (const { name, path } of fixtures) {
       const snapshot = snapshotAt(path);
-      const services = (snapshot.services ?? []).map(({ service, home }) => {
+      const services = (snapshot.services ?? []).map(({ service, home, view }) => {
         if (!home) throw new Error(`${name}: ${service} is missing its home`);
-        return { service, home };
+        return { service, home, view };
       });
       const entries = todayMembers(snapshot.briefing);
       const rows = services.flatMap(({ service, home }) =>
@@ -130,17 +130,15 @@ describe("Today's situation lines", () => {
           } else if (member.primary) expect(links?.[0], name).toEqual(member.primary);
         }
       }
-      for (const { service, home } of services) {
-        const yours = home.overview.filter(
-          ({ section }) => section === "blocked" || section === "waiting",
-        );
+      for (const { service, home, view } of services) {
+        const rows = (id: string) => home.overview.filter(({ section }) => section === id).length;
+        const blocked = view?.chips.blocked.n ?? rows("blocked");
+        const todo = view?.chips.todo.n ?? rows("waiting");
         expect(home.mark.kind === "count" ? home.mark.count : 0, `${name} ${service}`).toBe(
-          yours.length,
+          blocked + todo,
         );
         if (home.mark.kind === "count")
-          expect(home.mark.tone).toBe(
-            yours.some((r) => r.section === "blocked") ? "error" : "warning",
-          );
+          expect(home.mark.tone, `${name} ${service}`).toBe(blocked > 0 ? "error" : "warning");
         const known = [
           ...home.stations.flatMap(({ pr }) => (pr ? [pr.number] : [])),
           ...home.doors.flatMap(({ prs }) => prs.map((pr) => pr.number)),

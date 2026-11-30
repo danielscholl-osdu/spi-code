@@ -26,6 +26,7 @@ export interface ProvenanceView {
   readonly services: readonly {
     readonly runs: readonly { readonly id: string }[];
     readonly home?: ServiceHome;
+    readonly view?: unknown;
     readonly work?: ServiceWork | undefined;
     readonly upstreamSecurity?: unknown;
   }[];
@@ -54,15 +55,13 @@ export function snapshotProvenance(
       template: platform.template?.source,
     }),
     ...services.flatMap((service, i) => [
-      ...(service.home
-        ? [
-            {
-              path: `/services/${i}/home`,
-              areas: AREAS.filter((area) => area !== "auth"),
-              attributed: "sweep" as const,
-            },
-          ]
-        : []),
+      ...(["home", "view"] as const)
+        .filter((part) => service[part])
+        .map((part) => ({
+          path: `/services/${i}/${part}`,
+          areas: AREAS.filter((area) => area !== "auth"),
+          attributed: "sweep" as const,
+        })),
       ...serviceRunsProvenance(
         input,
         model.lines[i]?.fork.repo ?? "",

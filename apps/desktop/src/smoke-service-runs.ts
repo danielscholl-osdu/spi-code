@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ViewSnapshot } from "@spi-code/contracts";
+import { redMainCell } from "./smoke-red-main.js";
 
 export const RUNS_ROUTE = "service/search/runs";
 export const RUNS_FAILURE = ".service-page[aria-label=search] .service-run-failure";
@@ -80,6 +81,7 @@ export function withSmokeServiceRuns(snapshot: ViewSnapshot): ViewSnapshot {
       service.service === "search"
         ? {
             ...service,
+            ...(service.view ? { view: redMainCell(service.view, "main:search") } : {}),
             ...(service.home
               ? {
                   home: {

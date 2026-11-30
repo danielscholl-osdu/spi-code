@@ -32,6 +32,19 @@ function listRead(area: Facts["github"], list: GithubList<unknown>) {
   return readOf({ ...area, at: list.read.observedAt }, [list.read], () => true, !!list.data);
 }
 
+/** What each of a fork's open lists was read as, and when; its lists when they are kept apart. */
+export function listReads(facts: Facts, reads: SweepReads, repo: string) {
+  const github = facts.github.data?.repos[repo];
+  const lists = facts.github.data?.lists?.[repo];
+  const read = readOf(facts.github, reads.github,
+    (record) => record.source === repo || record.object === repo, !!github);
+  return {
+    lists,
+    pulls: lists ? listRead(facts.github, lists.pullRequests) : read,
+    issues: lists ? listRead(facts.github, lists.issues) : read,
+  };
+}
+
 export function serviceWork(
   model: Model,
   facts: Facts,
@@ -42,12 +55,8 @@ export function serviceWork(
   return new Map(model.lines.map((line) => {
     const { id, repo } = line.fork;
     const github = facts.github.data?.repos[repo];
-    const read = readOf(facts.github, reads.github,
-      (record) => record.source === repo || record.object === repo, !!github);
+    const { lists, pulls: pullsRead, issues: issuesRead } = listReads(facts, reads, repo);
     const home = homes.get(id);
-    const lists = facts.github.data?.lists?.[repo];
-    const pullsRead = lists ? listRead(facts.github, lists.pullRequests) : read;
-    const issuesRead = lists ? listRead(facts.github, lists.issues) : read;
     const past = lists ? lists.pastPrs.data?.rows : github ? line.past : undefined;
     const pastState = lists && listRead(facts.github, lists.pastPrs);
     const pastRead = pastState?.read ?? past !== undefined;

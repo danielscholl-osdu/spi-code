@@ -92,6 +92,14 @@ try {
       module: "upstream-place",
       typeOnly: true,
     },
+    {
+      bindings: [
+        "export type { ServiceCell, ServicePart, ServiceRow, ServiceSection, ServiceView }",
+      ],
+      source: "watch/service-view",
+      module: "service-view",
+      typeOnly: true,
+    },
     ...["base", "by-repo", "by-rule", "opened-rule", "top"].map((name) => ({
       bindings: [],
       source: `watch/security/${name}`,

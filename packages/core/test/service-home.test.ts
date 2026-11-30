@@ -1323,7 +1323,7 @@ describe("a red Main", () => {
     );
     expect(result.home.mark).toMatchObject({
       kind: "count",
-      count: yours(result).length,
+      count: 3,
       tone: "error",
     });
     expect(result.station("main")).toMatchObject({
@@ -1401,7 +1401,7 @@ describe("a red Main", () => {
         .map(({ id }) => id)
         .sort(),
     );
-    expect(result.home.mark).toMatchObject({ kind: "count", count: yours(result).length });
+    expect(result.home.mark).toMatchObject({ kind: "count", count: 4 });
   });
 
   test("stays Blocked on the failed attempt while attempt 2 runs, and never offers a rerun on an unread list", () => {

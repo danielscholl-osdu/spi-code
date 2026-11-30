@@ -12809,6 +12809,204 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/partition",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "8 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:partition"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-30T20:50:26Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-30T21:27:38Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:partition"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 16d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-partition/pull/198"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "1",
+            "spoken": " open",
+            "target": {
+              "kind": "row",
+              "id": "can:repositories:https://github.com/Azure/osdu-spi-partition/pull/218"
+            }
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #219"
+              },
+              {
+                "at": "2026-11-05T14:47:34Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "partition:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "partition:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:partition",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to rule"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 69785fa5",
+                    "url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/69785fa552c905baf34b9c4f7251f7c1c51488df",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-16T12:39:01.000+00:00",
+                  "age": "51d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "rest": "Queued upstream commits add schemathesis-tests, which the fork's filter has no rule for. 8 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "No filter rule for schemathesis-tests",
+                  "next": "Add schemathesis-tests to top_level in .github/upstream-filter.yml before the next Sync Upstream.",
+                  "item": "radar:partition",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:partition",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #220",
+                    "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:03:42Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:partition"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 3,
@@ -14441,6 +14639,255 @@
           "tone": "error"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/security-and-compliance/entitlements",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "0 behind",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "upstream"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-05T16:29:10Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "Failed",
+            "tone": "bad",
+            "sub": [
+              {
+                "at": "2026-11-05T16:30:59Z",
+                "as": "ago"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "conflict:entitlements:121"
+            }
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:entitlements"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 16d",
+            "target": {
+              "kind": "row",
+              "id": "release-red:Azure/osdu-spi-entitlements#89"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #122"
+              },
+              {
+                "at": "2026-11-05T21:21:47Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 1,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "entitlements:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "entitlements:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "blocked",
+              "label": "Blocked",
+              "rows": [
+                {
+                  "id": "conflict:entitlements:121",
+                  "icon": "merge",
+                  "tone": "bad",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "failed"
+                    }
+                  ],
+                  "link": {
+                    "label": "issue #121",
+                    "url": "https://github.com/Azure/osdu-spi-entitlements/issues/121",
+                    "kind": "issue"
+                  },
+                  "at": "2026-11-05T16:30:59Z",
+                  "age": "21h",
+                  "rest": "Cascade blocked: Integration Validation Failed: Build/Test Errors - 2026-11-05.",
+                  "part": "Integration",
+                  "what": "Merge conflict",
+                  "notes": [
+                    {
+                      "text": "Cascade Integration"
+                    }
+                  ],
+                  "next": "Resolve the conflict named in the issue on the fork, then dispatch the cascade.",
+                  "item": "conflict:entitlements:121",
+                  "tabs": ["runs"]
+                }
+              ]
+            },
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "release-red:Azure/osdu-spi-entitlements#89",
+                  "icon": "tag",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to do"
+                    },
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "failing",
+                      "tone": "bad"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #89",
+                    "url": "https://github.com/Azure/osdu-spi-entitlements/pull/89",
+                    "kind": "pr"
+                  },
+                  "at": "2026-10-20T18:45:39Z",
+                  "age": "16d",
+                  "also": [
+                    {
+                      "label": "check 📊 Code Coverage › Setup Maven",
+                      "url": "https://github.com/Azure/osdu-spi-entitlements/actions/runs/42109055691/job/127532471691",
+                      "kind": "job"
+                    }
+                  ],
+                  "part": "Release PR",
+                  "what": "chore: release 1.2.2",
+                  "notes": [
+                    {
+                      "text": "📊 Code Coverage"
+                    }
+                  ],
+                  "next": "Open the failed job (📊 Code Coverage, step Setup Maven).",
+                  "item": "release-red:Azure/osdu-spi-entitlements#89"
+                },
+                {
+                  "id": "rollout:entitlements",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #123",
+                    "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:11:20Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:entitlements"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 2,
@@ -16008,6 +16455,238 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "17 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:legal"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-30T20:57:17Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-30T21:29:49Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:legal"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 15d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-legal/pull/48"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #65"
+              },
+              {
+                "at": "2026-11-05T14:18:24Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "legal:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "legal:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:legal",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 0cab1090",
+                    "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/0cab109017b316cfd6a037c6c603ad4ee293f3c1",
+                    "kind": "commit"
+                  },
+                  "at": "2026-08-28T16:55:18.000+00:00",
+                  "age": "69d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:legal",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 0cab1090",
+                            "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/0cab109017b316cfd6a037c6c603ad4ee293f3c1",
+                            "kind": "commit"
+                          },
+                          "title": "Migrate Legal to Spring Boot 4 on Java 17",
+                          "detail": "os-core-common 8.4.1-boot4-SNAPSHOT"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.4.1-boot4-SNAPSHOT, os-core-common trusted-fix-java17-spring-boot-4-SNAPSHOT and os-core-common 8.5.0. 17 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "also": [
+                    {
+                      "label": "run",
+                      "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/85453c2ed2bbbb6b3d65384c112443fb5774f00b",
+                      "kind": "commit"
+                    },
+                    {
+                      "label": "run",
+                      "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/79cbd07824030a0b993939763a8e869721ba698a",
+                      "kind": "commit"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.4.1-boot4-SNAPSHOT"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.4.1-boot4-SNAPSHOT on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:legal",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:legal",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #66",
+                    "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:11:14Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:legal"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 2,
@@ -17152,6 +17831,233 @@
           "kind": "count",
           "count": 2,
           "tone": "warning"
+        }
+      },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/schema-service",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "16 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:schema"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-30T20:58:39Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-30T21:31:33Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:schema"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 23d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-schema/pull/40"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #80"
+              },
+              {
+                "at": "2026-11-05T14:22:06Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "schema:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "schema:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:schema",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 28d5a930",
+                    "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/28d5a93096f69a90ee3df7727103d2394e09c789",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-16T16:33:50.000+00:00",
+                  "age": "50d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:schema",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 28d5a930",
+                            "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/28d5a93096f69a90ee3df7727103d2394e09c789",
+                            "kind": "commit"
+                          },
+                          "title": "Migrate Schema to Spring Boot 4 / Spring 7 on Java 17",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0. 16 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "also": [
+                    {
+                      "label": "run",
+                      "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/d708bac1910407e175278e721a86fe20249e18bf",
+                      "kind": "commit"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:schema",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:schema",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #81",
+                    "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:13:54Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:schema"
+                }
+              ]
+            }
+          ]
         }
       },
       "work": {
@@ -18382,6 +19288,226 @@
           "kind": "count",
           "count": 2,
           "tone": "warning"
+        }
+      },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/file",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "5 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:file"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-04T03:01:21Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-04T03:27:53Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:file"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 23d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-file/pull/55"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #92"
+              },
+              {
+                "at": "2026-11-05T14:20:29Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "file:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "file:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:file",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 4d0ff1f4",
+                    "url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-10T18:42:42.000+00:00",
+                  "age": "56d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:file",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 4d0ff1f4",
+                            "url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0. 5 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:file",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:file",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #93",
+                    "url": "https://github.com/Azure/osdu-spi-file/pull/93",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:10:29Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:file"
+                }
+              ]
+            }
+          ]
         }
       },
       "work": {
@@ -19710,6 +20836,222 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/storage",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "11 behind",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "upstream"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "To upgrade",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "PR #58"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "gate1:storage"
+            }
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-03T02:38:47Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:storage"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 2d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-storage/pull/57"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #60"
+              },
+              {
+                "at": "2026-11-05T14:49:48Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "storage:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "storage:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "gate1:storage",
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-storage/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:29:19Z",
+                  "age": "1d 13h",
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:storage",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 9acda5e5",
+                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerability fixes",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "11 upstream commits wait on this PR.",
+                  "part": "Sync PR",
+                  "what": "11 commits",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
+                  "item": "gate1:storage",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:storage",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:08:35Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:storage"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 3,
@@ -20835,6 +22177,233 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/indexer-service",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "25 behind",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "upstream"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "To upgrade",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "PR #58"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "gate1:indexer"
+            }
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-31T12:38:48Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:indexer"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 14d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #60"
+              },
+              {
+                "at": "2026-11-05T15:18:41Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "indexer:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "indexer:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "gate1:indexer",
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:33:17Z",
+                  "age": "1d 13h",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:indexer",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 7749dc4b",
+                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "25 upstream commits wait on this PR.",
+                  "also": [
+                    {
+                      "label": "run",
+                      "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
+                      "kind": "commit"
+                    }
+                  ],
+                  "part": "Sync PR",
+                  "what": "23 commits",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
+                  "item": "gate1:indexer",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:indexer",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:07:07Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:indexer"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 3,
@@ -21936,6 +23505,226 @@
           "kind": "count",
           "count": 2,
           "tone": "warning"
+        }
+      },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/search-service",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "6 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:search"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-04T00:44:58Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-04T03:02:41Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:search"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 20d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-search/pull/29"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #60"
+              },
+              {
+                "at": "2026-11-05T16:04:13Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "search:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "search:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:search",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit aded8a3f",
+                    "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/aded8a3f3eb04154f291d4af4e33116514e40599",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-15T14:42:23.000+00:00",
+                  "age": "51d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:search",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit aded8a3f",
+                            "url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/aded8a3f3eb04154f291d4af4e33116514e40599",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0. 6 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:search",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:search",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-search/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:17:26Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:search"
+                }
+              ]
+            }
+          ]
         }
       },
       "work": {
@@ -23056,6 +24845,226 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "7 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:workflow"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-31T02:37:55Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-31T12:22:23Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:workflow"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 9d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-workflow/pull/38"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #50"
+              },
+              {
+                "at": "2026-11-05T14:59:34Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "workflow:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "workflow:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:workflow",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit d6847cea",
+                    "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/commit/d6847cea52b94f697ab67ef471f1bfeff33b6d93",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-23T14:35:24.000+00:00",
+                  "age": "43d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:workflow",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit d6847cea",
+                            "url": "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow/-/commit/d6847cea52b94f697ab67ef471f1bfeff33b6d93",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0. 7 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:workflow",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:workflow",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #51",
+                    "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:15:40Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:workflow"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 2,
@@ -24008,6 +26017,189 @@
           "kind": "count",
           "count": 2,
           "tone": "warning"
+        }
+      },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/indexer-queue",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "3 behind",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "upstream"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "To review",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "PR #58"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "gate1:indexer-queue"
+            }
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:indexer-queue"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 14d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-indexer-queue/pull/45"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #60"
+              },
+              {
+                "at": "2026-11-05T14:55:22Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "indexer-queue:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "indexer-queue:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "gate1:indexer-queue",
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:19:54Z",
+                  "age": "1d 13h",
+                  "rest": "3 upstream commits wait on this PR.",
+                  "part": "Sync PR",
+                  "what": "3 commits",
+                  "item": "gate1:indexer-queue",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:indexer-queue",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:04:55Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:indexer-queue"
+                }
+              ]
+            }
+          ]
         }
       },
       "work": {
@@ -25092,6 +27284,237 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/reference/unit-service",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "7 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:unit"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-04T20:12:24Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-04T20:31:31Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:unit"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 14d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-unit/pull/21"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #42"
+              },
+              {
+                "at": "2026-11-05T15:05:56Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "unit:upstream radar",
+            "text": "upstream radar"
+          },
+          {
+            "id": "unit:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "unit:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:unit",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 3a69766c",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/commit/3a69766c25b03b450d95b55ef21c013c63ef407f",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-18T13:46:20.000+00:00",
+                  "age": "49d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:unit",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 3a69766c",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/commit/3a69766c25b03b450d95b55ef21c013c63ef407f",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4.0.8 / Spring Framework 7.0.9 on Java 17 (M27 vulnerability remediation)",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0. 7 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "also": [
+                    {
+                      "label": "run",
+                      "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/commit/d4b65bdf42503bf50bdbed11249c06bd9c0c4fe0",
+                      "kind": "commit"
+                    }
+                  ],
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:unit",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:unit",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #43",
+                    "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:11:54Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:unit"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 2,
@@ -25995,6 +28418,174 @@
           "tone": "warning"
         }
       },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/reference/crs-catalog-service",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "0 behind",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "upstream"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-05T15:45:27Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-05T16:01:50Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:crs-catalog"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 14d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-crs-catalog/pull/19"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #42"
+              },
+              {
+                "at": "2026-11-05T16:14:06Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 1,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "crs-catalog:upstream radar",
+            "text": "upstream radar"
+          },
+          {
+            "id": "crs-catalog:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "crs-catalog:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "rollout:crs-catalog",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #43",
+                    "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:12:11Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:crs-catalog"
+                }
+              ]
+            }
+          ]
+        }
+      },
       "work": {
         "pulls": {
           "count": 2,
@@ -26872,6 +29463,230 @@
           "kind": "count",
           "count": 2,
           "tone": "warning"
+        }
+      },
+      "view": {
+        "upstream": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service",
+        "cells": [
+          {
+            "id": "upstream",
+            "value": "5 behind",
+            "tone": "warn",
+            "sub": [
+              {
+                "text": "sync",
+                "at": "2026-11-07T00:00:00.000Z",
+                "as": "in"
+              }
+            ],
+            "target": {
+              "kind": "row",
+              "id": "radar:crs-conversion"
+            }
+          },
+          {
+            "id": "sync",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-10-31T13:22:09Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "integration",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open",
+            "sub": [
+              {
+                "text": "merged",
+                "at": "2026-11-02T21:37:48Z",
+                "as": "age"
+              }
+            ]
+          },
+          {
+            "id": "template",
+            "value": "To review",
+            "tone": "warn",
+            "target": {
+              "kind": "row",
+              "id": "rollout:crs-conversion"
+            }
+          },
+          {
+            "id": "release",
+            "value": "1",
+            "spoken": " open",
+            "more": "· 14d",
+            "target": {
+              "kind": "row",
+              "id": "can:releases:https://github.com/Azure/osdu-spi-crs-conversion/pull/17"
+            }
+          },
+          {
+            "id": "dependabot",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "other",
+            "value": "0",
+            "tone": "ok",
+            "spoken": " open"
+          },
+          {
+            "id": "main",
+            "value": "Passing",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "PR #29"
+              },
+              {
+                "at": "2026-11-05T15:14:48Z",
+                "as": "age"
+              }
+            ],
+            "target": {
+              "kind": "tab",
+              "id": "runs"
+            }
+          },
+          {
+            "id": "environment",
+            "value": "v0.35.3",
+            "tone": "ok",
+            "sub": [
+              {
+                "text": "ready"
+              }
+            ],
+            "target": {
+              "kind": "place",
+              "id": "environment"
+            }
+          }
+        ],
+        "chips": {
+          "blocked": {
+            "n": 0,
+            "atLeast": false
+          },
+          "todo": {
+            "n": 2,
+            "atLeast": true
+          }
+        },
+        "gaps": [
+          {
+            "id": "crs-conversion:upstream radar",
+            "text": "upstream radar"
+          },
+          {
+            "id": "crs-conversion:approvals",
+            "text": "approvals"
+          },
+          {
+            "id": "crs-conversion:security",
+            "text": "security"
+          }
+        ],
+        "overview": {
+          "sections": [
+            {
+              "id": "waiting",
+              "label": "To do",
+              "rows": [
+                {
+                  "id": "radar:crs-conversion",
+                  "icon": "upstream",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit 80e3497b",
+                    "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/commit/80e3497b7e5c8cba61810c2fb51c9e9fb9e5ea17",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-17T15:59:17.000+00:00",
+                  "age": "49d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "groups": [
+                    {
+                      "id": "needs",
+                      "label": "Needs action",
+                      "tone": "warn",
+                      "items": [
+                        {
+                          "id": "radar:crs-conversion",
+                          "lead": "To upgrade",
+                          "link": {
+                            "label": "commit 80e3497b",
+                            "url": "https://community.opengroup.org/osdu/platform/system/reference/crs-conversion-service/-/commit/80e3497b7e5c8cba61810c2fb51c9e9fb9e5ea17",
+                            "kind": "commit"
+                          },
+                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
+                          "detail": "os-core-common 8.5.0"
+                        }
+                      ]
+                    }
+                  ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0. 5 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 8.5.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:crs-conversion",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "rollout:crs-conversion",
+                  "icon": "layers",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #30",
+                    "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:13:48Z",
+                  "age": "5h",
+                  "part": "Template sync",
+                  "what": "Template 7d269b5",
+                  "item": "rollout:crs-conversion"
+                }
+              ]
+            }
+          ]
         }
       },
       "work": {
@@ -40654,6 +43469,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/0/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/0/work/pulls",
       "areas": [
         "fleet",
@@ -40792,6 +43623,22 @@
     },
     {
       "path": "/services/1/home",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/services/1/view",
       "areas": [
         "fleet",
         "github",
@@ -40960,6 +43807,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/2/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/2/work/pulls",
       "areas": [
         "fleet",
@@ -41098,6 +43961,22 @@
     },
     {
       "path": "/services/3/home",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/services/3/view",
       "areas": [
         "fleet",
         "github",
@@ -41266,6 +44145,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/4/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/4/work/pulls",
       "areas": [
         "fleet",
@@ -41404,6 +44299,22 @@
     },
     {
       "path": "/services/5/home",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/services/5/view",
       "areas": [
         "fleet",
         "github",
@@ -41572,6 +44483,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/6/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/6/work/pulls",
       "areas": [
         "fleet",
@@ -41710,6 +44637,22 @@
     },
     {
       "path": "/services/7/home",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/services/7/view",
       "areas": [
         "fleet",
         "github",
@@ -41878,6 +44821,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/8/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/8/work/pulls",
       "areas": [
         "fleet",
@@ -42023,6 +44982,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/9/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/9/work/pulls",
       "areas": [
         "fleet",
@@ -42141,6 +45116,22 @@
     },
     {
       "path": "/services/10/home",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/services/10/view",
       "areas": [
         "fleet",
         "github",
@@ -42305,6 +45296,22 @@
       "attributed": "sweep"
     },
     {
+      "path": "/services/11/view",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/services/11/work/pulls",
       "areas": [
         "fleet",
@@ -42443,6 +45450,22 @@
     },
     {
       "path": "/services/12/home",
+      "areas": [
+        "fleet",
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/services/12/view",
       "areas": [
         "fleet",
         "github",

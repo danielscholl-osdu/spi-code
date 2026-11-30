@@ -8,7 +8,7 @@ import { dayLine, Time } from "../../time.js";
 import { forksWord } from "./fleet.js";
 import type { TodayRead } from "./read.js";
 
-function ReadState({ read }: { read: TodayRead }) {
+export function ReadState({ read }: { read: TodayRead }) {
   const { sweptAt, reading, count } = read;
   const progress = count ? `${count.done} of ${count.of}` : null;
   if (!sweptAt)

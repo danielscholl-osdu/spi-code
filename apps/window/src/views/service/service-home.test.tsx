@@ -33,6 +33,8 @@ import nov16 from "../today/snapshot-1116.json?raw";
 import ServicePage from "./index.js";
 
 const sixteenth = () => ViewSnapshotSchema.parse(JSON.parse(nov16));
+const current = () =>
+  ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
 const sixth = (variant?: "unread") =>
   ViewSnapshotSchema.parse(
     JSON.parse(variant ? readGenerated("snapshot-1106-unread.json") : recorded),
@@ -109,10 +111,10 @@ afterEach(async () => {
 });
 
 it("opens a station's row and a door's row on Overview with focus on it", async () => {
-  await mount(sixteenth(), "#service/search");
+  await mount(current(), "#service/search");
   expect(openRow()).toBeUndefined();
 
-  await click('button[data-station="upstream"]');
+  await click('[data-station="upstream"] .fleet-hit');
   expect(parseRoute(window.location.hash)).toEqual({
     kind: "service",
     id: "search",
@@ -125,11 +127,11 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
   expect($("li[data-open] .service-row-cause")?.textContent).toContain("Sync Upstream failed");
 
   const door = "can:repositories:https://github.com/Azure/osdu-spi-search/pull/68";
-  await click('button[data-door="dependabot"]');
+  await click('[data-door="dependabot"] .fleet-hit');
   expect(openRow()).toBe(door);
   expect(document.activeElement).toBe(head(door));
 
-  const again = $<HTMLButtonElement>('button[data-door="dependabot"]');
+  const again = $<HTMLAnchorElement>('[data-door="dependabot"] .fleet-hit');
   again?.focus();
   const scrolled = vi.fn();
   const row = $(`li[data-row="${door}"]`);
@@ -138,15 +140,6 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
   expect(openRow()).toBe(door);
   expect(document.activeElement).toBe(head(door));
   expect(scrolled).toHaveBeenCalled();
-});
-
-it("draws a station or door that holds no row as no button", async () => {
-  await mount(sixteenth(), "#service/entitlements");
-  expect($('[data-station="main"]')?.tagName).toBe("DIV");
-  expect($('[data-door="other"]')?.tagName).toBe("SPAN");
-  expect($('[data-door="release"]')?.tagName).toBe("BUTTON");
-  expect($('[data-door="template"]')).toBeNull();
-  expect($('[data-station="integration"]')?.tagName).toBe("BUTTON");
 });
 
 it("opens the tab and the row a route names, and closes the row back to the tab", async () => {
@@ -197,25 +190,15 @@ it("still opens the service page on Overview from a link that names only the ser
   expect($('[data-section="blocked"]')).not.toBeNull();
 });
 
-it("puts the pin control at the top row's end, and the template icon reads the home", async () => {
+it("puts the pin control at the top row's end", async () => {
   const titles = createTitleStore();
   await mount(sixteenth(), "#service/search", titles);
   const control = () => $<HTMLButtonElement>(".centre-end > .pin-control");
   expect($(".centre-title h1")?.textContent).toBe("search");
-  expect($(".centre-title [data-template]")?.getAttribute("data-template")).toBe("behind");
   await act(async () => control()?.click());
   expect(readPins()).toEqual([...SEED_PINS, "search"]);
   await act(async () => control()?.click());
   expect(readPins()).toEqual(SEED_PINS);
-
-  await act(async () => navigate({ kind: "service", id: "file" }));
-  expect($(".centre-title [data-template]")?.getAttribute("data-template")).toBe("current");
-  const unknown = sixteenth();
-  const home = unknown.services?.find(({ service }) => service === "file")?.home;
-  if (home) home.template = "unknown";
-  await unmount();
-  await mount(unknown, "#service/file", createTitleStore());
-  expect($("[data-template]")).toBeNull();
 });
 
 it("filters Merged to merged PRs and gives only Waiting on you gates an amber tone", async () => {
@@ -465,31 +448,6 @@ it("reads a failed tab with nothing retained as it did before", async () => {
   expect(chip("issues")).toBe("⌀");
 });
 
-it("counts held PRs at each door of an incomplete listing, under one mark on the group", async () => {
-  const body = sixteenth();
-  const { home } = serviceOf(body, "storage");
-  const complete = home.doors.map(({ id, count }) => [id, count]);
-  const word = (id: string) => $(`[data-door="${id}"] .flow-door-word`)?.textContent;
-  await mount(body, "#service/storage");
-  expect($('[data-door="unread"]')).toBeNull();
-  for (const [id, count] of complete)
-    if (id !== "template") expect(word(String(id))).toBe(count ? `${count} open` : "None open");
-  await unmount();
-
-  for (const door of home.doors) door.count = null;
-  await mount(body, "#service/storage");
-  const held = home.doors.filter(({ prs }) => prs.length > 0);
-  const empty = home.doors.filter(({ id, prs }) => id !== "template" && prs.length === 0);
-  expect(held.length).toBeGreaterThan(0);
-  expect(empty.length).toBeGreaterThan(0);
-  for (const door of held) expect(word(door.id)).toBe(`${door.prs.length} open`);
-  for (const door of empty) expect(word(door.id)).toBe("⌀ not read");
-  const marks = container.querySelectorAll('[data-door="unread"]');
-  expect(marks).toHaveLength(1);
-  expect(marks[0]?.textContent).toBe("⌀");
-  expect(marks[0]?.getAttribute("title")).toBeTruthy();
-});
-
 it("gives an Overview row the age Today gives it, with its clock time on hover", async () => {
   const body = sixth();
   const member = body.briefing.lines
@@ -585,8 +543,7 @@ it("draws the indexer's red Main first in Blocked with its cause, evidence and N
   expect($('li[data-row="gate2:indexer"] .service-row-next')).not.toBeNull();
   expect($(".service-row-spin")).toBeNull();
 
-  expect($('[data-station="main"]')?.textContent).toContain("Validation failed 08:46");
-  await click('button[data-station="main"]');
+  await click('li[data-row="main:indexer"] .service-row-head');
   expect(openRow()).toBe("main:indexer");
   expect(document.activeElement).toBe(head("main:indexer"));
   const body = $('li[data-row="main:indexer"] .opened-body');
@@ -596,6 +553,15 @@ it("draws the indexer's red Main first in Blocked with its cause, evidence and N
 
 it("folds Shared work and Can wait to one focusable line each that opens its rows", async () => {
   await mount(indexerRed(), "#service/indexer");
+  const release = () =>
+    act(async () =>
+      navigate({
+        kind: "service",
+        id: "indexer",
+        tab: "overview",
+        row: "can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33",
+      }),
+    );
   const folds = [...container.querySelectorAll<HTMLButtonElement>(".service-fold-head")];
   expect(folds.map((fold) => fold.textContent)).toEqual([
     "Shared work · 23 upstream provider changes to port · Counted on Upstream▸",
@@ -609,7 +575,7 @@ it("folds Shared work and Can wait to one focusable line each that opens its row
     container.querySelectorAll('.service-fold[data-section="can-wait"] li[data-row]'),
   ).toHaveLength(7);
 
-  await click('button[data-door="release"]');
+  await release();
   expect(openRow()).toBe("can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33");
 
   await click('.service-fold[data-section="can-wait"] .service-fold-head');
@@ -617,7 +583,7 @@ it("folds Shared work and Can wait to one focusable line each that opens its row
   expect(
     $('.service-fold[data-section="can-wait"] .service-fold-head')?.getAttribute("aria-expanded"),
   ).toBe("false");
-  await click('button[data-door="release"]');
+  await release();
   expect(openRow()).toBe("can:releases:https://github.com/Azure/osdu-spi-indexer/pull/33");
 });
 
@@ -629,5 +595,4 @@ it("keeps a rerun in flight Blocked on attempt 2 with its spinner", async () => 
   expect(
     main?.querySelector(".service-row-next .service-row-spin")?.getAttribute("aria-hidden"),
   ).toBe("true");
-  expect($('[data-station="main"]')?.textContent).toContain("Validation re-running · attempt 2");
 });

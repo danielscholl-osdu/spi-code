@@ -1,0 +1,236 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { PrFact } from "../../facts.js";
+import { failedChecks, prVerdict } from "../../model/checks.js";
+import type { ItemKind, QueueItem } from "../../model/queue.js";
+import { failedJobs, SUMMARY_JOB } from "../../model/rerun-rule.js";
+import { plainText } from "../../readings/index.js";
+import { plural, short } from "../../util.js";
+import { todayLineFailing } from "../lines.js";
+import { causeBeside } from "../service-home.js";
+import type { ServicePart, ServiceRow, ServiceSection } from "./contract.js";
+import type { ViewInput } from "./index.js";
+import type { ForkMember, HeldObjects } from "./members.js";
+
+type Part = Pick<ServiceRow, "part" | "icon" | "tabs">;
+const UPSTREAM = Object.freeze<Part>({ part: "Upstream sync", icon: "upstream", tabs: ["upstream"] });
+const FAILED_SYNC = Object.freeze<Part>({ ...UPSTREAM, tabs: ["runs", "upstream"] });
+const CASCADE = Object.freeze<Part>({ part: "Integration", icon: "merge", tabs: ["runs"] });
+const LANE = Object.freeze<Part>({ part: "Environment lane", icon: "server" });
+const TEMPLATE = Object.freeze<Part>({ part: "Template sync", icon: "layers" });
+const PARTS: Partial<Record<ItemKind, Part>> = Object.freeze({
+  halt: FAILED_SYNC, "sync-run": FAILED_SYNC, radar: UPSTREAM,
+  gate1: { part: "Sync PR", icon: "syncPr", tabs: ["upstream"] },
+  gate2: { part: "Integration PR", icon: "merge" },
+  conflict: CASCADE, cascade: CASCADE, "cascade-missed": CASCADE, labels: CASCADE,
+  main: { part: "Main", icon: "branch", tabs: ["runs"] },
+  "lane-deploy": LANE, lanes: LANE, maintenance: LANE, access: { part: "Fork image", icon: "server" },
+  rollout: TEMPLATE, "template-run": { ...TEMPLATE, tabs: ["runs"] }, "template-pr": TEMPLATE, "template-red": TEMPLATE,
+  "release-red": { part: "Release PR", icon: "tag" },
+  security: { part: "Critical alert", icon: "shield" },
+} satisfies Partial<Record<ItemKind, Part>>);
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const note = (text: string | undefined): ServicePart[] => (text ? [{ text }] : []);
+const firstSentence = (text: string) => text.split(/(?<=\.)\s+(?=[A-Z])/)[0] ?? text;
+
+/** The move, unless it only says what Status does. */
+function nextOf(word: string, next: string | undefined): string | undefined {
+  if (!next || (word === "to review" && /^Review the .*\bPR\b/.test(next))) return undefined;
+  return firstSentence(next).replace(/; the reason is in the cause above\.$/, ".");
+}
+
+function prOf({ line }: ViewInput, url: string | undefined): PrFact | undefined {
+  return line.prs.find(({ pr }) => pr.url === url)?.pr;
+}
+
+type Words = { what: string; notes: ServicePart[]; groups: NonNullable<ServiceRow["groups"]>; rest: string[] };
+
+function upgradeGroup(queue: readonly QueueItem[], ids: readonly string[], kind: "radar"): Words["groups"] {
+  const found = queue.filter((item) => ids.includes(item.id) && item.kind === kind && item.cls === "TOOLCHAIN");
+  const items = found.flatMap((item) => {
+    const commit = item.cause.find(({ label }) => label === "commit");
+    const value = item.cause.find(({ label }) => label === "value")?.value;
+    if (!commit) return [];
+    return [{
+      id: item.id, lead: "To upgrade", title: plainText(commit.value.replace(/^[0-9a-f]{7,} · /, "")),
+      ...(value ? { detail: value } : {}),
+      ...(commit.url ? { link: { label: `commit ${commit.value.split(" ")[0]}`, url: commit.url, kind: "commit" as const } } : {}),
+    }];
+  });
+  return items.length ? [{ id: "needs", label: "Needs action", tone: "warn", items }] : [];
+}
+
+function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, entry: ForkMember): Words {
+  const { home, queue, upFork } = input;
+  const ids = entry.member?.ids ?? [];
+  const groups = upgradeGroup(queue, ids, "radar");
+  const value = queue.find((item) => ids.includes(item.id) && item.cls === "TOOLCHAIN")
+    ?.cause.find(({ label }) => label === "value")?.value;
+  const failed = failedChecks(pr).map(({ name }) => name).filter((name) => name !== SUMMARY_JOB);
+  const holds = queued?.kind === "gate1" && upFork.syncPr?.number === pr.number ? upFork.syncPr.holds : undefined;
+  const carries = queued?.kind === "gate2" ? home.stations.find(({ id }) => id === "integration")?.line : undefined;
+  if (carries) groups.push({ id: "carries", items: [{ id: "carries", lead: "Carries", title: sentence(carries.replace(/^carries /, "")) }] });
+  return {
+    what: holds !== undefined ? plural(holds, "commit") : plainText(pr.title),
+    notes: [
+      ...note(value), ...note(carries?.split(",")[0]),
+      ...note(pr.mergeState === "BEHIND" ? "branch is behind main" : undefined),
+      ...note([...new Set(failed)].join(", ") || (entry.word === "failing" ? entry.line.detail : undefined)),
+    ],
+    groups,
+    rest: [],
+  };
+}
+
+function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefined): Words {
+  const { home, upFork, line: fork, schedule } = input;
+  const { line, member } = entry;
+  const row = home.overview.find(({ id }) => id === entry.id);
+  const cause = causeBeside(line.headline, member?.cause ?? line.cause);
+  const effect = member?.effect && !/^Nothing (else )?waits on it\.$/.test(member.effect) ? [member.effect] : [];
+  const pr = prOf(input, member?.primary?.url);
+  if (entry.id.startsWith("rollout:") && member)
+    return { what: `Template ${short(input.target ?? "")}`.trim(), notes: [], groups: [], rest: [] };
+  if (!member) return { what: "Template sync", notes: note(line.headline), groups: [], rest: [] };
+  if (pr) return { ...prWords(input, pr, queued, entry), rest: effect };
+  const outside = Math.max(0, (upFork.behind ?? 0) - (upFork.syncPr?.holds ?? 0));
+  const queuedNote = note(outside ? `${outside} queued` : undefined);
+  const retry: ServicePart[] = schedule ? [{ text: "retries", at: schedule, as: "in" }] : [];
+  const queuedGroup: Words["groups"] = upFork.syncPr?.holds
+    ? [{ id: "queued", label: "Queued", items: [{ id: "queued", lead: `PR #${upFork.syncPr.number}`, title: `holds ${plural(upFork.syncPr.holds, "commit")}` }] }]
+    : [];
+  switch (queued?.kind) {
+    case "main": {
+      if (!row?.failure) break;
+      const { reason, path, verdict } = row.failure;
+      const jobs = failedJobs(fork.mainRed?.jobs).filter(({ name }) => name !== SUMMARY_JOB);
+      return {
+        what: plainText(reason ?? path), notes: reason ? note(path.replaceAll(" › ", " · ")) : [],
+        groups: [
+          ...(jobs.length ? [{
+            id: "jobs", label: jobs.length === 1 ? "Failed job" : "Failed jobs", tone: "warn" as const,
+            items: jobs.map((job) => ({ id: `job:${job.name}`, lead: job.name, title: job.failedStep ?? "failed", detail: `Attempt ${queued.rerun?.attempt ?? 1}` })),
+          }] : []),
+          { id: "proof", label: "Proof", items: [
+            { id: "verdict", lead: "Verdict", title: verdict },
+            ...(row.evidence ? [{ id: "evidence", lead: "Lane", title: plainText(row.evidence) }] : []),
+          ] },
+        ],
+        rest: [],
+      };
+    }
+    case "sync-run":
+      return {
+        what: plainText(line.headline),
+        notes: [{ text: "Sync Upstream" }, ...note(line.proved?.replace(/^at /, "")), ...retry, ...queuedNote],
+        groups: queuedGroup, rest: [cause, ...effect],
+      };
+    case "halt":
+      return { what: sentence(line.detail ?? line.headline), notes: [{ text: "Sync Upstream" }, ...queuedNote], groups: queuedGroup, rest: [cause, ...effect] };
+    case "conflict":
+      return { what: "Merge conflict", notes: note("Cascade Integration"), groups: [], rest: [cause, ...effect] };
+    case "cascade-missed": {
+      const merge = upFork.syncMerged;
+      return { what: "Cascade didn't start", notes: note(merge && `from sync PR #${merge.number}`), groups: [], rest: [cause, ...effect] };
+    }
+    case "radar": {
+      const value = queued.cause.find(({ label }) => label === "value")?.value;
+      const upgrade = queued.cls === "TOOLCHAIN";
+      return {
+        what: upgrade ? line.headline : sentence(line.detail ?? line.headline),
+        notes: upgrade ? note(value) : [], groups: upgradeGroup([queued], [queued.id], "radar"), rest: [cause, ...effect],
+      };
+    }
+    case "security":
+      return { what: plainText(line.detail ?? line.headline), notes: note(line.detail ? line.headline : undefined), groups: [], rest: [cause, ...effect] };
+    default:
+  }
+  return {
+    what: plainText(line.headline),
+    notes: note(line.detail && !line.headline.includes(line.detail) ? line.detail : undefined),
+    groups: [], rest: [cause, ...effect],
+  };
+}
+
+function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow {
+  const { home, queue } = input;
+  const { line, member, word, n, held } = entry;
+  const queued = queue.find((item) => item.id === entry.id);
+  const row = home.overview.find(({ id }) => id === entry.id);
+  const isRollout = entry.id.startsWith("rollout:");
+  const part = !member ? { ...TEMPLATE, part: "Template" } : isRollout ? TEMPLATE
+    : (queued && PARTS[queued.kind]) ?? { part: sentence(line.what ?? "Fork"), icon: "pr" as const };
+  const { what, notes, groups, rest } = wordsOf(input, entry, queued);
+  const pr = prOf(input, member?.primary?.url);
+  const link = row?.failure ? row.links[0] : member?.primary;
+  const red = !flying && pr && !["failing", "failed"].includes(word) && prVerdict(pr) === "red";
+  const said = new Set(groups.flatMap(({ items }) => items.flatMap((item) => item.link?.url ?? [])));
+  const also = (row?.links ?? []).filter(({ url }) => url !== link?.url && !said.has(url));
+  const behind = queued?.kind === "gate2" && pr?.mergeState === "BEHIND" && word === "to approve";
+  const next = flying || !member ? undefined
+    : behind ? "Update the branch, then approve it and merge with a merge commit." : nextOf(word, row?.failure ? row.next : (member.steps[0] ?? row?.next));
+  const restText = rest.filter((text) => text && text.replace(/\.$/, "") !== what).map(plainText).join(" ");
+  const deadline = member?.deadline ?? (member ? undefined : line.deadline);
+  const one = { n: 1, atLeast: false };
+  return {
+    id: entry.id,
+    ...part,
+    tone: flying ? "work" : line.section === "blocked" ? "bad" : "warn",
+    what,
+    ...(notes.length ? { notes } : {}),
+    status: [
+      { count: { n, atLeast: false }, word: flying ? "running" : word },
+      ...(red ? [{ count: one, word: "failing", tone: "bad" as const }]
+        : row?.rerunning && !flying ? [{ count: one, word: "running" }] : []),
+    ],
+    ...(link ? { link: { label: link.label, url: link.url, kind: link.kind ?? "other" } } : {}),
+    ...(!link && part.icon === "layers" ? { place: "template" as const } : {}),
+    ...(member?.since ? { at: member.since } : {}),
+    ...(member?.age ? { age: member.age } : {}),
+    ...(deadline && !flying ? { deadline } : {}),
+    ...(next && next.replace(/\.$/, "") !== what ? { next } : {}),
+    ...(groups.length ? { groups } : {}),
+    ...(restText ? { rest: restText } : {}),
+    ...(also.length ? { also } : {}),
+    ...(held ? { held: true as const } : {}),
+    ...(member && !flying ? { item: entry.id } : {}),
+  };
+}
+
+const LABELS = Object.freeze({ blocked: "Blocked", waiting: "To do" });
+
+/** Overview's Blocked and To do, and what is under way until Automation has its own rows. */
+export function serviceSections(
+  input: ViewInput, members: readonly ForkMember[], flights: readonly ForkMember[], lists: HeldObjects,
+): ServiceSection[] {
+  const { fork, model } = input;
+  const time = (at: string | undefined) => (at && Number.isFinite(Date.parse(at)) ? Date.parse(at) : Infinity);
+  const failing = ({ line, member }: ForkMember) => !!member && todayLineFailing(model, { ...line, members: [member] });
+  const rank = (entry: ForkMember): number[] => [
+    entry.held ? 1 : 0,
+    entry.id === `main:${fork}` ? 0 : 1,
+    time((entry.member?.deadline ?? (entry.member ? undefined : entry.line.deadline))?.at),
+    failing(entry) ? 0 : 1,
+    time(entry.member?.since),
+  ];
+  const sorted = [...members].map((entry) => ({ entry, key: rank(entry) })).sort((a, b) => {
+    const at = a.key.findIndex((value, i) => value !== b.key[i]);
+    return at < 0 ? a.entry.id.localeCompare(b.entry.id) : (a.key[at] ?? 0) < (b.key[at] ?? 0) ? -1 : 1;
+  }).map(({ entry }) => entry);
+  const sections = (["blocked", "waiting"] as const).flatMap((id): ServiceSection[] => {
+    const entries = sorted.filter(({ line }) => line.section === id);
+    if (entries.length === 0) return [];
+    const kinds = new Set(entries.flatMap(({ held, member }) => (held ? lists.get(member?.subject ?? member?.primary?.url ?? "") ?? [] : [])));
+    const times = [...kinds].flatMap((kind) => input.listReads[kind].at ?? []).sort();
+    const text = kinds.size === 2 ? "Pull requests and issues not read" : kinds.has("issues") ? "Issues not read" : "Pull requests not read";
+    return [{
+      id, label: LABELS[id], rows: entries.map((entry) => rowOf(input, entry)),
+      ...(kinds.size ? { held: { text, ...(times[0] ? { at: times[0] } : {}) } } : {}),
+    }];
+  });
+  return flights.length
+    ? [...sections, { id: "moving", label: "Automation", rows: flights.map((entry) => rowOf(input, entry, true)) }]
+    : sections;
+}
