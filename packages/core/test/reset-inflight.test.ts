@@ -5,10 +5,12 @@ import { describe, expect, test } from "vitest";
 import "./utc";
 import { flowActions } from "../src/act/flow";
 import { dispatchActions, laneActions } from "../src/act/rerun";
+import { attentionOf, LEAD_TIME_MS } from "../src/attention";
 import { buildBriefing, todayFleet } from "../src/brief/index";
 import { todayLines } from "../src/brief/lines";
 import { createContext, defaultContext } from "../src/context";
 import type { Facts, JobDetail, LifecycleRun } from "../src/facts";
+import { inspectItem } from "../src/inspect/item";
 import { buildModel, type Model } from "../src/model/index";
 import { heldText, overdue, usualText } from "../src/model/stack";
 import { environmentReading } from "../src/readings/environment";
@@ -33,6 +35,7 @@ function job(name: string, start: number, end: number | undefined, specs: StepSp
   );
   return {
     id: 141_458_976_987 + start,
+    attempt: 1,
     name,
     status: end === undefined ? "in_progress" : "completed",
     ...(end === undefined ? {} : { conclusion: cut?.[1] ?? "success", completedAt: at(end) }),
@@ -158,6 +161,7 @@ describe("a reset in flight", () => {
     expect(model.stack.maintenance).toMatchObject({ state: "set", run: { kind: "reset" } });
     expect(maintenanceItem(model)).toBeUndefined();
     expect(model.stack.inflight?.run).toMatchObject({ id: 46_298_877_101, kind: "reset" });
+    expect(model.stack).not.toHaveProperty("handling");
   });
 
   test.each([
@@ -314,6 +318,9 @@ describe("a reset in flight", () => {
     const at0 = project(withResets(undefined), plain);
     for (const resets of [[runningReset()], [reset(undefined, { status: "queued" })]])
       expect(JSON.stringify(project(withResets(resets), plain))).toBe(JSON.stringify(at0));
+    const { stack } = project(failedThen([], [later({})]), plain).model;
+    expect(stack.inflight?.run.kind).toBe("refresh");
+    expect(stack).not.toHaveProperty("handling");
   });
 });
 
@@ -499,5 +506,296 @@ describe("resets not read", () => {
     const read = project(withResets([])).model;
     expect(read.rollout?.held).toBeUndefined();
     expect(read.upstream.envHeld).toBeUndefined();
+  });
+});
+
+/** A refresh that failed after setting maintenance, then the resets given and any other refreshes. */
+function failedThen(
+  resets: LifecycleRun[],
+  refreshes: Partial<LifecycleRun>[] = [],
+  change: Partial<LifecycleRun> = {},
+): Facts {
+  const facts = withResets(resets);
+  const [refresh] = lifecycle(facts).refresh;
+  if (!refresh) throw new Error("fixture has a refresh");
+  const failed: LifecycleRun = {
+    ...refresh,
+    id: 900,
+    attempt: 1,
+    createdAt: at(-120),
+    updatedAt: at(-60),
+    status: "completed",
+    conclusion: "failure",
+    jobs: [
+      job("refresh", -115, -60, [
+        ["Quiesce (set maintenance)", "success", -110, -100],
+        ["Wait for Flux", "failure", -100, -60],
+      ]),
+    ],
+    ...change,
+  };
+  lifecycle(facts).refresh = [
+    ...refreshes.map((over, i) => ({ ...failed, id: 901 + i, ...over })),
+    failed,
+    ...lifecycle(facts).refresh,
+  ];
+  return facts;
+}
+
+function failedItem(facts: Facts) {
+  const { model, items, env } = project(facts);
+  const item = items.find(({ id }) => id === "stack:900");
+  const queued = model.queue.items.find(({ id }) => id === "stack:900");
+  return {
+    model,
+    env,
+    item,
+    queued,
+    inspected: queued && inspectItem(model, queued, NOW, app),
+    attention: item && attentionOf(item, model, { now: NOW, leadTimeMs: LEAD_TIME_MS }).attention,
+    rows: environmentLines(today(facts).lines),
+  };
+}
+
+/** A refresh or upgrade of the fixture's own shape, after the failed one. */
+const later = (over: Partial<LifecycleRun>): Partial<LifecycleRun> => ({
+  attempt: 1,
+  status: "in_progress",
+  createdAt: at(0),
+  updatedAt: at(600),
+  conclusion: undefined,
+  jobs: [job("refresh", 10, undefined, [["spi reconcile", undefined, 20]])],
+  ...over,
+});
+const stopped = (over: Partial<LifecycleRun>) => later({ status: "completed", ...over });
+const ended = (conclusion: string) =>
+  reset([...declared(), drained(), job("teardown", 584, 640, [["spi down", conclusion]])], {
+    status: "completed",
+    conclusion,
+    updatedAt: at(640),
+  });
+
+/** Jobs as the newer attempt's listing gives them. */
+const onAttempt = (attempt: number, jobs: JobDetail[]) => jobs.map((j) => ({ ...j, attempt }));
+const untimed = (key: "startedAt" | "completedAt", jobs: JobDetail[]) =>
+  jobs.map((j) => ({ ...j, [key]: undefined }));
+const failedJob = (from: number, to: number) =>
+  job("refresh", from, to, [
+    ["Quiesce (set maintenance)", "success", from, from + 1],
+    ["Wait for Flux", "failure", from + 1, to],
+  ]);
+/** The failed refresh, re-run under its old dispatch time. */
+const rerun = (from: number, to: number): Partial<LifecycleRun> => ({
+  updatedAt: at(to),
+  attempt: 2,
+  jobs: onAttempt(2, [failedJob(from, to)]),
+});
+function retained(facts: Facts, kind: "refresh" | "reset" | "upgrade"): Facts {
+  lifecycle(facts).retainedFrom = { [kind]: at(-30) };
+  return facts;
+}
+
+/** What the failed run's own times can fail to prove, with a run in flight after it. */
+const UNPROVEN: readonly [string, (resets: LifecycleRun[]) => Facts][] = [
+  ["the failed run's jobs unread", (r) => failedThen(r, [], { jobs: undefined })],
+  ["no job listed for the failed run", (r) => failedThen(r, [], { jobs: [] })],
+  ["an earlier attempt's jobs on the failed run", (r) => failedThen(r, [], { attempt: 2 })],
+  [
+    "unnumbered jobs on a failed run that was re-run",
+    (r) =>
+      failedThen(r, [], { attempt: 2, jobs: [{ ...failedJob(-115, -60), attempt: undefined }] }),
+  ],
+  [
+    "a failed job with no end",
+    (r) => failedThen(r, [], { jobs: untimed("completedAt", [failedJob(-115, -60)]) }),
+  ],
+  ["no time the failed run ended", (r) => failedThen(r, [], { updatedAt: "" })],
+];
+
+describe("a failed refresh while a run is in flight", () => {
+  test.each<[string, () => Facts]>([
+    ["a reset", () => failedThen([runningReset()])],
+    [
+      "a reset dispatched before it and started after it ended",
+      () => failedThen([{ ...runningReset(), createdAt: at(-200) }]),
+    ],
+    [
+      "a reset whose first job started the second it ended",
+      () => failedThen([runningReset()], [], { updatedAt: at(5), jobs: [failedJob(-115, 5)] }),
+    ],
+    ["a refresh", () => failedThen([], [later({})])],
+    [
+      "a reset, with unnumbered jobs on a failed first attempt,",
+      () =>
+        failedThen([runningReset()], [], {
+          jobs: [{ ...failedJob(-115, -60), attempt: undefined }],
+        }),
+    ],
+    ["an upgrade", () => failedThen([], [later({ kind: "upgrade", target: "v0.99.0" })])],
+    [
+      "a refresh, with resets not read",
+      () => {
+        const facts = failedThen([], [later({})]);
+        delete lifecycle(facts).reset;
+        return facts;
+      },
+    ],
+    [
+      "a reset beside a later cancelled refresh",
+      () => failedThen([runningReset()], [stopped({ createdAt: at(60), conclusion: "cancelled" })]),
+    ],
+    [
+      "a reset, after a refresh that was cancelled",
+      () => failedThen([runningReset()], [], { conclusion: "cancelled" }),
+    ],
+  ])("%s in progress after it handles it: nothing asks for a re-dispatch", (_, build) => {
+    const { item, queued, inspected, rows, env } = failedItem(build());
+    expect(rows).toEqual([]);
+    expect(item).toMatchObject({ actor: "system", next: "Wait for the run in flight." });
+    expect(inspected?.next).toBe("Wait for the run in flight.");
+    expect(JSON.stringify([item, inspected, env])).not.toMatch(/re-dispatch/i);
+    expect(queued?.cause).toContainEqual(
+      expect.objectContaining({ label: "first", url: expect.stringContaining("/actions/runs/") }),
+    );
+  });
+
+  test.each<[string, string, () => Facts]>([
+    ["a queued reset", "queued now", () => failedThen([reset(undefined, { status: "queued" })])],
+    [
+      "a reset queued between jobs",
+      "queued now",
+      () => failedThen([reset([...declared(), drained()], { status: "queued" })]),
+    ],
+    [
+      "a reset waiting for approval",
+      "waiting now",
+      () => failedThen([reset(undefined, { status: "waiting" })]),
+    ],
+    [
+      "a queued refresh",
+      "queued now",
+      () => failedThen([], [later({ status: "pending", jobs: undefined })]),
+    ],
+    [
+      "a reset that started before the failed run's re-run ended",
+      "in teardown › spi down now",
+      () => failedThen([runningReset()], [], rerun(590, 600)),
+    ],
+    [
+      "a reset in progress from before a second failure",
+      "in teardown › spi down now",
+      () =>
+        failedThen(
+          [runningReset()],
+          [
+            stopped({
+              createdAt: at(60),
+              updatedAt: at(90),
+              conclusion: "failure",
+              jobs: [failedJob(65, 90)],
+            }),
+          ],
+        ),
+    ],
+    [
+      "a reset that started before an older run's re-run ended, beyond the eight attempts kept",
+      "in teardown › spi down now",
+      () =>
+        failedThen(
+          [runningReset()],
+          Array.from({ length: 8 }, (_, i) =>
+            stopped({
+              createdAt: at(-50 + i),
+              updatedAt: at(-30 + i),
+              conclusion: "failure",
+              jobs: [failedJob(-45 + i, -30 + i)],
+            }),
+          ),
+          rerun(590, 600),
+        ),
+    ],
+    ["a reset whose jobs are unread", "in progress now", () => failedThen([reset(undefined)])],
+    [
+      "a reset with no job started",
+      "in progress now",
+      () => failedThen([reset([{ ...job("declare", 5, undefined, []), status: "queued" }])]),
+    ],
+    [
+      "a re-run reset shown with its first attempt's jobs",
+      "in teardown › spi down now",
+      () => failedThen([{ ...runningReset(), attempt: 2 }]),
+    ],
+    [
+      "a reset with a job whose start is missing",
+      "in teardown › spi down now",
+      () => {
+        const run = runningReset();
+        const [first, ...rest] = run.jobs ?? [];
+        return failedThen([
+          { ...run, jobs: [...untimed("startedAt", first ? [first] : []), ...rest] },
+        ]);
+      },
+    ],
+    ...(["refresh", "reset"] as const).map((kind): [string, string, () => Facts] => [
+      `a reset, with the ${kind} listing retained,`,
+      "in teardown › spi down now",
+      () => retained(failedThen([runningReset()]), kind),
+    ]),
+    ...UNPROVEN.map(([name, build]): [string, string, () => Facts] => [
+      `a reset, with ${name},`,
+      "in teardown › spi down now",
+      () => build([runningReset()]),
+    ]),
+  ])(
+    "%s proves nothing: it stays the operator's, with no re-dispatch advice",
+    (_, words, build) => {
+      const { model } = project(build());
+      const queued = model.queue.items.find(({ kind }) => kind === "stack");
+      const { items } = project(build());
+      const item = items.find(({ id }) => id === queued?.id);
+      const inspected = queued && inspectItem(model, queued, NOW, app);
+      const rows = environmentLines(today(build()).lines);
+      expect(queued?.text).toContain(words);
+      expect(rows).toMatchObject([{ section: "blocked", members: [{ id: queued?.id }] }]);
+      expect(rows[0]?.members[0]?.steps).toEqual(["Wait for the run in flight."]);
+      expect(item).toMatchObject({ actor: "operator", next: "Wait for the run in flight." });
+      expect(inspected?.next).toBe("Wait for the run in flight.");
+      expect(JSON.stringify([item, inspected])).not.toMatch(/re-dispatch/i);
+    },
+  );
+
+  test.each<[string, () => Facts]>([
+    ["a reset that failed", () => failedThen([ended("failure")])],
+    ["a reset that was cancelled", () => failedThen([ended("cancelled")])],
+    ["a refresh that failed", () => failedThen([], [stopped({ conclusion: "failure" })])],
+  ])("%s without clearing it leaves it the operator's again", (_, build) => {
+    const { item, inspected, rows } = failedItem(build());
+    const next = "Fix the cause the last attempt names, then re-dispatch it.";
+    expect(rows).toMatchObject([{ section: "blocked", members: [{ id: "stack:900" }] }]);
+    expect(item).toMatchObject({ actor: "operator", next });
+    expect(inspected?.next).toBe(next);
+  });
+
+  test("it interrupts whether or not the run in flight is handling it, and after that run ends", () => {
+    for (const resets of [
+      [runningReset()],
+      [reset(undefined, { status: "queued" })],
+      [ended("failure")],
+    ])
+      expect(failedItem(failedThen(resets)).attention).toBe("interrupt");
+  });
+});
+
+test("a green reset after a failed refresh leaves attempts and readiness as they were", () => {
+  const cleared = reset(
+    [...declared(), drained(), job("verify", 600, 640, [["Clear maintenance", "success"]])],
+    { status: "completed", conclusion: "success", updatedAt: at(650) },
+  );
+  const { stack } = project(failedThen([cleared])).model;
+  expect(stack.maintenance.state).toBe("clear");
+  expect(stack.attempts.map(({ run }) => run.id)).toEqual([900]);
+  expect(stack.deployable).toEqual({
+    state: "unknown",
+    reason: "no lifecycle run in the window says",
   });
 });

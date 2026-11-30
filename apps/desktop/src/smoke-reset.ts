@@ -40,6 +40,21 @@ const TODAY = [
   },
 ] as const;
 
+const ITEM = '.environment .place-item[data-item-id^="stack:"]';
+
+/** The Environment place while a reset runs, then with a refresh that failed before it. */
+const PLACE = [
+  { name: "running", shot: "environment-reset", drawn: "true" },
+  {
+    name: "failed-running",
+    shot: "environment-reset-failed-running",
+    drawn: `(() => {
+      const item = document.querySelector('${ITEM}')?.textContent ?? "";
+      return item.includes("Wait for the run in flight") && !/re-dispatch/i.test(item);
+    })()`,
+  },
+] as const;
+
 /** Today with a reset running, maintenance stuck and resets not read, and Environment in a reset. */
 export async function captureResets(context: TodayCaptureContext, fixturePath: string) {
   const { window, output, rendered } = context;
@@ -75,18 +90,23 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
     }
     await captureTodayFrame(context, join(output, `today-reset-${name}-1440-light.png`));
   }
-  await showToday(context, read("running"), "#today", "light", 1440);
-  await window.webContents.executeJavaScript('location.hash = "#environment"');
-  const place = `/Reset running since .*, at teardown/.test(document.querySelector(".environment .env-status")?.textContent ?? "")`;
-  await rendered(place);
-  await rendered(place);
-  const frame = (await window.webContents.capturePage()).toPNG();
-  assert.equal(
+  for (const { name, shot, drawn } of PLACE) {
+    await showToday(context, read(name), "#today", "light", 1440);
+    await window.webContents.executeJavaScript('location.hash = "#environment"');
+    const place = `/Reset running since .*, at teardown/.test(document.querySelector(".environment .env-status")?.textContent ?? "") && ${drawn}`;
+    await rendered(place);
     await window.webContents.executeJavaScript(
-      `${RAW_TIME}.test(document.querySelector(".environment").textContent)`,
-    ),
-    false,
-    "Environment draws no raw time",
-  );
-  writeFileSync(join(output, "environment-reset-1440-light.png"), frame);
+      `document.querySelector('${ITEM}')?.scrollIntoView({ block: "end" })`,
+    );
+    await rendered(place);
+    const frame = (await window.webContents.capturePage()).toPNG();
+    assert.equal(
+      await window.webContents.executeJavaScript(
+        `${RAW_TIME}.test(document.querySelector(".environment").textContent)`,
+      ),
+      false,
+      `Environment ${name} draws no raw time`,
+    );
+    writeFileSync(join(output, `${shot}-1440-light.png`), frame);
+  }
 }

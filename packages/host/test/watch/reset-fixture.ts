@@ -11,6 +11,7 @@ export const RESET_FIXTURES = Object.freeze([
   "stuck",
   "unread",
   "unread-settled",
+  "failed-running",
 ] as const);
 export type ResetFixture = (typeof RESET_FIXTURES)[number];
 
@@ -34,6 +35,7 @@ function job(name: string, steps: readonly Step[]): Job {
   const failed = steps.some(([, conclusion]) => conclusion === "failure");
   return {
     id: RUN + (steps[0]?.[2] ?? 0),
+    attempt: 1,
     name,
     status: open ? "in_progress" : "completed",
     ...(open ? {} : { conclusion: failed ? "failure" : "success", completedAt: at(end) }),
@@ -83,31 +85,34 @@ function reset(stuck: boolean): LifecycleRun {
 }
 
 /** The last green refresh's successor, stopped after it set maintenance. */
-function stoppedRefresh(green: LifecycleRun): LifecycleRun {
+function stoppedRefresh(green: LifecycleRun, dispatched = 0): LifecycleRun {
+  const after = (seconds: number) => at(dispatched + seconds);
   const step = (name: string, conclusion: string, seconds: number) => ({
     number: seconds,
     name,
     status: "completed",
     conclusion,
-    startedAt: at(seconds),
-    completedAt: at(seconds),
+    startedAt: after(seconds),
+    completedAt: after(seconds),
   });
   return {
     ...green,
     id: RUN - 1,
+    attempt: 1,
     url: `${URL_BASE}/${RUN - 1}`,
     status: "completed",
     conclusion: "failure",
-    createdAt: at(0),
-    updatedAt: at(300),
+    createdAt: after(0),
+    updatedAt: after(300),
     jobs: [
       {
         id: RUN - 1,
+        attempt: 1,
         name: "refresh",
         status: "completed",
         conclusion: "failure",
-        startedAt: at(5),
-        completedAt: at(300),
+        startedAt: after(5),
+        completedAt: after(300),
         url: `${URL_BASE}/${RUN - 1}/job/refresh`,
         steps: [
           step("Quiesce (set maintenance)", "success", 20),
@@ -122,6 +127,7 @@ function stoppedRefresh(green: LifecycleRun): LifecycleRun {
 /**
  * The calm morning with a reset deleting the environment, with a reset that failed and left
  * maintenance set, or with no reset listing read: maintenance left by a refresh, or settled.
+ * The last is a reset deleting the environment after a refresh failed half an hour earlier.
  */
 export function resetInput(name: ResetFixture): WatchInput {
   const input = calmInput();
@@ -131,6 +137,9 @@ export function resetInput(name: ResetFixture): WatchInput {
   if (name === "unread" || name === "unread-settled") {
     delete lifecycle.reset;
     if (name === "unread") lifecycle.refresh = [stoppedRefresh(green), ...lifecycle.refresh];
+  } else if (name === "failed-running") {
+    lifecycle.refresh = [stoppedRefresh(green, -1800), ...lifecycle.refresh];
+    lifecycle.reset = [reset(false)];
   } else lifecycle.reset = [reset(name === "stuck")];
   return input;
 }
