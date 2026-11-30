@@ -337,6 +337,22 @@ it("continues the other target and later records after an lstat failure", async 
   expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
 });
 
+it("keeps a record when lstat of a folder above the target fails", async () => {
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, null);
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(fs.lstat).mockImplementation(async (path) => {
+    if (String(path) === join(root, "thread-temp"))
+      throw Object.assign(new Error("synthetic EACCES"), { code: "EACCES" });
+    return actual.lstat(path);
+  });
+
+  await start();
+
+  expect(existsSync(tempPath())).toBe(true);
+  expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+});
+
 it("leaves partial progress after a removal failure and completes the other target and next record", async () => {
   await fs.mkdir(join(tempPath(), "locked"), { recursive: true });
   await fs.writeFile(join(tempPath(), "locked", "keep"), "keep");
@@ -418,6 +434,23 @@ it("keeps a record when removal reports success but the target is still there", 
   await fs.mkdir(tempPath(), { recursive: true });
   queue(threadA, null);
   vi.mocked(fs.rmdir).mockResolvedValueOnce();
+
+  await start();
+
+  expect(existsSync(tempPath())).toBe(true);
+  expect(records()).toEqual([{ rowid: 1, thread_id: threadA }]);
+});
+
+it("keeps a record when its pre-removal lstat fails", async () => {
+  await fs.mkdir(tempPath(), { recursive: true });
+  queue(threadA, null);
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let targetLooks = 0;
+  vi.mocked(fs.lstat).mockImplementation(async (path) => {
+    if (String(path) === tempPath() && ++targetLooks === 2)
+      throw Object.assign(new Error("synthetic EIO"), { code: "EIO" });
+    return actual.lstat(path);
+  });
 
   await start();
 
@@ -613,6 +646,65 @@ it("stops between every filesystem operation without starting another or droppin
     cutDb.close();
     await actual.rm(cutRoot, { recursive: true, force: true });
   }
+
+  let idleStops = 0;
+  for (let cut = 0; cut < total; cut++) {
+    const cutRoot = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "spi-thread-cleanup-gap-")));
+    const cutDb = await makeTree(cutRoot);
+    let calls = 0;
+    let startedAfterStop = 0;
+    let stopped = false;
+    let stopResult: Promise<void> | undefined;
+    let observedStop = () => {};
+    const attemptedStop = new Promise<void>((resolve) => {
+      observedStop = resolve;
+    });
+    let cleanup: ReturnType<typeof startThreadCleanup>;
+    let before = 0;
+    mockOperations(async (name, args) => {
+      if (stopped) startedAfterStop++;
+      const at = calls++;
+      const pending = run(name, args);
+      if (at === cut) {
+        let hop = pending.then(
+          () => undefined,
+          () => undefined,
+        );
+        for (let depth = 0; depth < cut % 8; depth++) hop = hop.then(() => undefined);
+        void hop.then(() => {
+          before = (
+            cutDb.prepare("SELECT count(*) AS count FROM thread_pending_cleanup").get() as {
+              count: number;
+            }
+          ).count;
+          stopResult = cleanup.stop();
+          if (stopResult === undefined) {
+            stopped = true;
+            idleStops++;
+          }
+          observedStop();
+        });
+      }
+      return pending;
+    });
+    cleanup = startThreadCleanup(cutDb, cutRoot);
+    await cleanup.done;
+    await attemptedStop;
+    expect(stopResult === undefined || stopResult === cleanup.done).toBe(true);
+    expect(startedAfterStop).toBe(0);
+    if (stopped) {
+      expect(
+        (
+          cutDb.prepare("SELECT count(*) AS count FROM thread_pending_cleanup").get() as {
+            count: number;
+          }
+        ).count,
+      ).toBe(before);
+    }
+    cutDb.close();
+    await actual.rm(cutRoot, { recursive: true, force: true });
+  }
+  expect(idleStops).toBeGreaterThan(0);
 });
 
 it("keeps the exact damaged row when another row has the same valid prefix", async () => {
