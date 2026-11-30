@@ -12,7 +12,7 @@ import { readRunHistory } from "../../service-runs.js";
 import { rangeRead } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
 import type { ServiceCell, ServiceRow, ServiceSection } from "./contract.js";
-import { coveredPr, environmentGap, gapOf } from "./flow.js";
+import { activeRun, coveredPr, environmentGap, gapOf } from "./flow.js";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
 import { CASCADE, FAILED_SYNC, LANE, MAIN, rowOf, TEMPLATE, UPSTREAM } from "./overview.js";
@@ -20,8 +20,8 @@ import { CASCADE, FAILED_SYNC, LANE, MAIN, rowOf, TEMPLATE, UPSTREAM } from "./o
 type Target = NonNullable<ServiceCell["target"]>;
 type Work = {
   section?: ServiceSection;
-  /** The row a cell opens while that row is why it says Running or Waiting. */
-  targets: ReadonlyMap<ServiceCell["id"], Target>;
+  /** The row a cell opens, by the cell and the word it says of that row's own operation. */
+  targets: ReadonlyMap<`${ServiceCell["id"]}:${"Running" | "Waiting"}`, Target>;
 };
 
 const QUEUED: ReadonlySet<string> = new Set(["queued", "pending", "requested"]);
@@ -32,13 +32,13 @@ const running = (): ServiceRow["status"] => [{ count: ONE, word: "running" }];
 function marked({ fork, evidence }: ViewInput, text: string | undefined): Pick<ServiceRow, "gaps"> {
   if (!text) return {};
   const own = evidence.gaps.find((gap) => text.includes(gap.text));
-  return { gaps: [{ id: own?.id ?? (text.startsWith("the environment") ? "environment:readiness" : fork), text }] };
+  return { gaps: [{ id: own?.id ?? fork, text }] };
 }
 
-/** Queued or executing on its own; a run that waits for a person is neither. */
-function inFlight({ facts, line }: ViewInput, run: RunFact): boolean {
+/** Queued or executing on its own; a run this sweep's approvals hold for a person is neither. */
+function inFlight({ facts, line, evidence }: ViewInput, run: RunFact): boolean {
   if (run.status !== "in_progress" && !QUEUED.has(run.status)) return false;
-  return !facts.approvals.data?.[line.fork.repo]?.some((waiting) =>
+  return !evidence.approvals || !facts.approvals.data?.[line.fork.repo]?.some((waiting) =>
     waiting.pr !== null && waiting.id === run.id && waiting.sha === run.sha);
 }
 
@@ -49,14 +49,16 @@ function startOf({ facts, line }: ViewInput, run: RunFact): string | undefined {
   return attempt?.startedAt ?? (run.attempt === 1 ? run.createdAt : undefined);
 }
 
+const runId = ({ id, attempt }: RunFact) => `automation:run:${id}#${attempt}`;
+
 function runRow(input: ViewInput, run: RunFact, part: typeof CASCADE, cell: "upstream" | "integration" | "main"): ServiceRow {
   const at = startOf(input, run);
   const covers = cell === "main" ? coveredPr(input, run) : undefined;
   const notes = [...(covers ? [{ text: `PR #${covers.number}` }] : []), ...(QUEUED.has(run.status) ? [{ text: "queued" }] : [])];
   return {
-    id: `automation:run:${run.id}#${run.attempt}`, ...part, tone: "work", what: run.name,
+    id: runId(run), ...part, tone: "work", what: run.name,
     ...(notes.length ? { notes } : {}),
-    status: running(), ...marked(input, gapOf(input, cell)),
+    status: running(), ...marked(input, gapOf(input, cell, [], ["approvals"])),
     link: { kind: "run", label: run.name, url: run.url },
     ...(at ? { at } : {}),
   };
@@ -102,10 +104,11 @@ function laneRow(input: ViewInput): ServiceRow | undefined {
       !inFlightReadFresh("github", line.fork.repo, facts, reads)) return undefined;
   const borrow = environment.borrows?.find(({ id }) => id === lane.id);
   const [link] = borrow?.links ?? [];
+  const gap = environmentGap(fleet.environment);
   return {
     id: `automation:lane:${lane.id}`, ...LANE, tone: "work", what: "Deployment",
     ...(borrow?.branch ? { notes: [{ text: borrow.branch }] } : {}),
-    status: running(), ...marked(input, environmentGap(fleet.environment)),
+    status: running(), ...(gap ? { gaps: [{ id: `${fork}:environment`, text: gap }] } : {}),
     ...(link ? { link } : { place: "environment" as const }),
     ...(borrow ? { at: borrow.start } : {}),
   };
@@ -177,7 +180,7 @@ function cascadeScheduled(input: ViewInput): ServiceRow | undefined {
   const { number, url, at } = monitor.merge;
   const commits = mergedCommits(input, number);
   return {
-    id: `automation:cascade:${monitor.at}`, ...CASCADE, tabs: ["upstream"],
+    id: `automation:cascade:${monitor.at}`, part: CASCADE.part, icon: CASCADE.icon,
     what: commits === undefined ? "Cascade Integration" : plural(commits, "commit"),
     notes: [{ text: `from sync PR #${number}` }],
     status: [{ count: ONE, word: "waiting" }],
@@ -213,18 +216,18 @@ export function automation(
   const scheduled = [waiting ?? [], syncScheduled(input, sections) ?? [], templateScheduled(input, sections) ?? []].flat().sort(order);
   const rows = [...work, ...scheduled];
 
-  const targets = new Map<ServiceCell["id"], Target>();
-  const opens = (cell: ServiceCell["id"], found: readonly ServiceRow[]) => {
-    const [row] = [...found].sort(order);
-    if (row) targets.set(cell, { kind: "row", id: row.id });
+  const targets = new Map<`${ServiceCell["id"]}:${"Running" | "Waiting"}`, Target>();
+  const opens = (cell: ServiceCell["id"], row: ServiceRow | undefined) => {
+    if (row) targets.set(`${cell}:Running`, { kind: "row", id: row.id });
   };
   const at = (station: string) => flying.filter(({ id }) =>
-    flights.some((entry) => entry.id === id && entry.member?.station === station));
-  opens("sync", syncs.length ? syncs : at("sync"));
-  opens("main", mains);
-  opens("integration", line.cascadePr ? at("integration") : [...cascades, ...active]);
+    flights.some((entry) => entry.id === id && entry.member?.station === station)).sort(order)[0];
+  const own = (found: readonly ServiceRow[], run: RunFact | undefined) => found.find(({ id }) => run && id === runId(run));
+  const cascade = activeRun(input, "cascade");
+  opens("sync", line.syncPr ? at("sync") : own(syncs, activeRun(input, "sync")));
+  opens("main", mains[0]);
+  opens("integration", line.cascadePr ? at("integration") : cascade ? own(cascades, cascade) : active[0]);
   opens("template", at("template"));
-  if (waiting?.due && !targets.has("integration"))
-    targets.set("integration", { kind: "row", id: waiting.id, until: { at: waiting.due, tab: "upstream" } });
+  if (waiting?.due) targets.set("integration:Waiting", { kind: "row", id: waiting.id, until: { at: waiting.due, tab: "upstream" } });
   return { ...(rows.length ? { section: { id: "moving", label: "Automation", rows } } : {}), targets };
 }

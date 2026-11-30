@@ -591,9 +591,9 @@ function claims(fork: string, edit: Edit, cells: readonly ServiceCellId[]) {
       const { value, tone, gap } = cell(id) ?? {};
       return [id, value, tone ?? "", gap ?? ""].join(" · ");
     }),
-    rows: view.overview.sections.flatMap(({ rows, held }) => [
+    rows: view.overview.sections.flatMap(({ id: section, rows, held }) => [
       ...rows
-        .filter(({ id }) => !id.startsWith("automation:"))
+        .filter(({ id, held }) => section !== "moving" || held || !id.startsWith("automation:"))
         .map((row) => (row.held ? `${row.id} held` : row.id)),
       ...(held ? [`${held.text} · ${held.at}`] : []),
     ]),
@@ -641,6 +641,37 @@ describe("what a page claims stands on its own reads", () => {
         chips: ["1", "3"],
         mark: "4 error",
         gaps: [],
+      },
+    ],
+    [
+      "every read fresh, with work under way",
+      "file",
+      cleared(running),
+      ["main"],
+      {
+        cells: ["main · Running · work · "],
+        rows: [],
+        chips: ["0", "0"],
+        mark: "check",
+        gaps: [],
+        calm: "clear",
+      },
+    ],
+    [
+      "the lists failed beside work under way",
+      "file",
+      cleared((entry) => {
+        running(entry);
+        return keptLists(entry);
+      }),
+      ["main"],
+      {
+        cells: ["main · Running · work · "],
+        rows: [],
+        chips: ["0+", "0+"],
+        mark: "unread",
+        gaps: ["pull requests", "issues"],
+        calm: "partial",
       },
     ],
     [

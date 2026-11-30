@@ -94,6 +94,7 @@ function page(fork: string, ...edits: Edit[]) {
     said: rows.map(said),
     needs: needs.flatMap((section) => section.rows),
     chips: [view.chips.blocked.n, view.chips.todo.n],
+    gaps: view.gaps.map(({ id }) => id),
     cell: (id: string) => view.cells.find((cell) => cell.id === id),
   };
 }
@@ -253,18 +254,19 @@ const redRerunning: Edit = ({ runs }) => {
   );
   runs.mainRunJobs = { ...runs.mainRunJobs, [`${head.id}#1`]: failed };
 };
-/** The run waits for a person to approve it. */
+/** The runs wait for a person to approve them. */
 const approvalBound =
-  (id: number): Edit =>
+  (...ids: number[]): Edit =>
   ({ facts, repo, url, runs }) => {
-    const bound = [...runs.sync, ...runs.cascade, ...runs.main].find((entry) => entry.id === id);
-    if (!bound || !facts.approvals.data) throw new Error(`No run ${id}`);
+    const known = [...runs.sync, ...runs.cascade, ...runs.main];
+    const bound = known.filter(({ id }) => ids.includes(id));
+    if (bound.length !== ids.length || !facts.approvals.data) throw new Error(`No run ${ids}`);
     const pr = {
       ...{ number: 914, title: "Change", url: `${url}/pull/914`, author: "someone" },
-      ...{ association: "NONE", draft: false, headSha: bound.sha },
-      ...{ files: [], changedFiles: 0, additions: 0, deletions: 0 },
+      ...{ association: "NONE", draft: false, files: [] },
+      ...{ changedFiles: 0, additions: 0, deletions: 0 },
     };
-    facts.approvals.data[repo] = [{ ...bound, pr }];
+    facts.approvals.data[repo] = bound.map((run) => ({ ...run, pr: { ...pr, headSha: run.sha } }));
   };
 /** The fork's record is kept from before, beside lists this sweep read, but for the ones named. */
 const listsApart =
@@ -313,6 +315,10 @@ const autoMerge: Edit = (entry) => {
   open({ ...pr, checks: check("COMPLETED") })(entry);
   entry.dismissed = "gate2:file";
 };
+
+const EARLIER = "2026-11-17T00:10:00Z";
+const label = tracking("cascade-active");
+const reviewed = open({ checks: check("COMPLETED") });
 
 const PR_ROW = "gate1:file | Sync upstream, Build | 1 running | at 2026-11-17T00:30:00Z";
 const RUN = (id: number, what: string, when = " | at 2026-11-17T00:58:00Z") =>
@@ -460,6 +466,43 @@ describe("Automation holds what each state proves", () => {
       idle,
     ],
     ["an approval-bound sync", "file", [clear, sync(500), approvalBound(500)], idle],
+    ...(
+      [
+        ["the fork's approvals kept from before", unread("approvals")],
+        [
+          "the approvals failed",
+          ({ facts }: Entry) => void Object.assign(facts.approvals, { error: "HTTP 504" }),
+        ],
+      ] as [string, Edit][]
+    ).map(
+      ([what, edit]): Case => [
+        `${what}, a sync, a cascade and a main run bound by them`,
+        "file",
+        [
+          ...[clear, sync(500), cascade(501, { sha: "b" }), main(600, { sha: "c" })],
+          ...[approvalBound(500, 501, 600), edit],
+        ],
+        [
+          RUN(500, "Sync Upstream", " | △ file's approvals | at 2026-11-17T00:58:00Z"),
+          RUN(501, "Cascade Integration", " | △ file's approvals | at 2026-11-17T00:58:00Z"),
+          RUN(600, "Validation", " | △ file's approvals | at 2026-11-17T00:58:00Z"),
+          ...idle,
+        ],
+      ],
+    ),
+    [
+      "a run beside the pull requests and the approvals not read",
+      "file",
+      [clear, sync(500), unread("github"), unread("approvals")],
+      [
+        RUN(
+          500,
+          "Sync Upstream",
+          " | △ file's pull requests and approvals | at 2026-11-17T00:58:00Z",
+        ),
+        sync0,
+      ],
+    ],
     ["a red main re-running, under its own row", "file", [redRerunning], idle],
     [
       "a different main run after the red one",
@@ -681,6 +724,62 @@ test.each<
     "Failing",
     { kind: "row", id: "main:file" },
   ],
+  [
+    "two syncs, the one whose start it says",
+    "file",
+    [clear, sync(500, { createdAt: EARLIER }), sync(501)],
+    "sync",
+    "Running",
+    { kind: "row", id: "automation:run:501#1" },
+  ],
+  [
+    "a sync PR no row holds, a sync run beside it",
+    "file",
+    [clear, sync(500), reviewed, (entry) => void Object.assign(entry, { dismissed: "gate1:file" })],
+    "sync",
+    "Running",
+    { kind: "tab", id: "pulls" },
+  ],
+  [
+    "two cascades, the one whose start it says",
+    "file",
+    [clear, cascade(500, { createdAt: EARLIER }), cascade(501)],
+    "integration",
+    "Running",
+    { kind: "row", id: "automation:run:501#1" },
+  ],
+  [
+    "a cascade after the newer sync merge, an older one going",
+    "file",
+    [merged, cascade(500, { createdAt: EARLIER }), cascade(501)],
+    "integration",
+    "Running",
+    { kind: "row", id: "automation:run:501#1" },
+  ],
+  [
+    "a cascade that waits for a person, an older one going",
+    "file",
+    [clear, cascade(500, { createdAt: EARLIER }), cascade(501, { status: "waiting" })],
+    "integration",
+    "Running",
+    { kind: "tab", id: "pulls" },
+  ],
+  [
+    "a wait, an older cascade going",
+    "file",
+    [merged, cascade(500, { createdAt: EARLIER }), before],
+    "integration",
+    "Waiting",
+    { kind: "row", id: CASCADE, until: { at: MONITOR, tab: "upstream" } },
+  ],
+  [
+    "a wait whose row has gone, an older cascade going",
+    "file",
+    [merged, cascade(500, { createdAt: EARLIER }), at(MONITOR)],
+    "integration",
+    "Waiting",
+    { kind: "tab", id: "upstream" },
+  ],
   ["auto-merge", "file", [autoMerge], "integration", "Running", { kind: "tab", id: "pulls" }],
   [
     "a wait",
@@ -710,6 +809,38 @@ test.each<
 ])("%s opens from its cell", (_, fork, edits, cell, value, target) => {
   const found = page(fork, ...edits).cell(cell);
   expect([found?.value, found?.target]).toEqual([value, target]);
+});
+
+test.each<[what: string, edits: Edit[], sub: unknown]>([
+  [
+    "the run still going, not the newest",
+    [
+      clear,
+      cascade(500, { createdAt: EARLIER }),
+      cascade(501, { status: "completed", conclusion: "success" }),
+    ],
+    [{ at: EARLIER, as: "age" }],
+  ],
+  [
+    "no run, for a label alone",
+    [clear, label, cascade(501, { status: "completed", conclusion: "success" })],
+    undefined,
+  ],
+])("Integration's Running says the start of %s", (_, edits, sub) => {
+  const found = page("file", ...edits).cell("integration");
+  expect([found?.value, found?.sub]).toEqual(["Running", sub]);
+});
+
+test("a lane's triangle opens the page's own gap", () => {
+  const { rows, gaps } = page("file", lane(), noResets);
+  const [own] = rows.flatMap((row) => row.gaps ?? []);
+  expect(own).toEqual({ id: "file:environment", text: "the environment's resets" });
+  expect(gaps).toEqual(["file:environment"]);
+});
+
+test("a wait says Upstream in its Open column alone", () => {
+  const [row] = page("file", merged, before).rows;
+  expect([row?.id, row?.opens, row?.tabs]).toEqual([CASCADE, "upstream", undefined]);
 });
 
 test.each<[fork: string, edits: Edit[], blocked: number, todo: number]>([
