@@ -8,4 +8,4 @@ export {
   type SelectionStore,
   selectionStore,
 } from "./selection.js";
-export { routeSelectionIds, type SelectionRow, selectionRows } from "./selection-rows.js";
+export { type SelectionRow, selectionRows } from "./selection-rows.js";

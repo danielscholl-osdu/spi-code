@@ -470,6 +470,15 @@ it.each([
     [commit("file", "A", "arrives"), commit("unit", "A", "not read", { diff: "partial" })],
     ["moving", "2 forks", "A", "1+ arriving", "unit's commit diffs"],
   ],
+  [
+    "a known merge with an unread diff joins nothing",
+    [
+      commit("file", "A", "to upgrade", library("os-core-common 10.0.0")),
+      commit("unit", "B", "to upgrade", library("os-core-common 10.0.0")),
+      commit("search", "Merge branch", "not read", { diff: "not read", merge: true }),
+    ],
+    ["waiting", "2 forks", "os-core-common 10.0.0", "2 to upgrade", undefined],
+  ],
 ] as const)("a queued group's Status: %s", (_, members, row) => {
   expect(drawn(holding(...members), "queued")).toEqual([row]);
 });

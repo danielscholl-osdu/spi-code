@@ -15,6 +15,7 @@ interface Unread {
 }
 interface Changes {
   stage: UpstreamStageId;
+  /** No known merge commit: it joins no group, so it could raise none. */
   members: readonly Change[];
   /** Lists, queues and ranges: any of them could raise any count. */
   lists: readonly Unread[];
@@ -200,7 +201,7 @@ function openSections(all: Changes): UpstreamSection[] {
 }
 
 function sharedSections(all: Changes): UpstreamSection[] {
-  const { groups, singles } = grouped(all.members.filter(({ merge }) => merge !== true));
+  const { groups, singles } = grouped(all.members);
   const rows = (members: readonly Change[][]) => members.map((group) => groupRow(all, group)).sort(byAge);
   const alone = singlesRow(all, singles, { id: "singles", what: "Single changes", word: all.stage });
   if (all.stage === "synced")
@@ -218,11 +219,11 @@ function changesOf(input: UpstreamInput, stage: UpstreamStageId): Changes {
       const gap = unreadRange ?? (latest ? undefined : unread.history[0]);
       return gap ? [{ fork: id, gap }] : [];
     });
-    return { stage, members: syncedMembers(forks), lists, effects: [] };
+    return { stage, members: syncedMembers(forks).filter(({ merge }) => merge !== true), lists, effects: [] };
   }
   // A commit whose parents were not read may be a merge, which has no effect of its own.
   const members = input.members
-    .filter((member) => member.stage === stage && member.read)
+    .filter((member) => member.stage === stage && member.read && member.merge !== true)
     .map((member) => (stage === "queued" && member.merge === undefined ? { ...member, effect: "not read" as const } : member));
   const source = stage === "open" ? "list" : "queue";
   const filters = new Map(input.forks.map(({ id, read }) => [id, read.filter === "read"]));

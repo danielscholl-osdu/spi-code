@@ -461,8 +461,9 @@ describe("Queued on 16 Nov", () => {
     without(sweep, "crs-conversion", "issues");
     const stage = queued(sweep);
     const row = rowOf(stage, "crs-conversion");
-    expect([pairs(row), row.split]).toEqual([
+    expect([pairs(row), row.members, row.split]).toEqual([
       "1 failed, 1 to rule",
+      ["sync-run:crs-conversion", "radar:crs-conversion", "gate1:crs-conversion"],
       "1 failed · 1 to rule · 1 to review\n13 not read · oldest 60d",
     ]);
     expect(cell(stage)).toMatchObject({
