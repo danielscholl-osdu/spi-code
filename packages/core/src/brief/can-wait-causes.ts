@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CanWaitCause, CanWaitCauses } from "@spi-code/contracts";
+import { type CanWaitCause, type CanWaitCauses, ObservedAtSchema } from "@spi-code/contracts";
 import { plainText } from "../readings/index.js";
 import { age } from "../util.js";
 import { sentenceHeadline } from "./headline.js";
@@ -108,7 +108,7 @@ export function canWaitCauses(
         ...(members[0].notRead ? { notRead: true as const } : {}),
         objects: members.map(({ id, url, label, since, count }) => ({
           id, url, label, age: age(since, now), count: count ?? 1,
-          ...(MARKED.has(kind) && since && Number.isFinite(Date.parse(since)) ? { since } : {}),
+          ...(MARKED.has(kind) && ObservedAtSchema.safeParse(since).success ? { since } : {}),
         })),
       })),
     };

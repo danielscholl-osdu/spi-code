@@ -333,7 +333,10 @@ export class WatchRoutes {
       const at = runsObservedAt(state.data.facts, reads);
       const pulls = (reads.github ?? [])
         .filter(({ object }) => state.data.facts.github.data?.repos[object])
-        .map(({ observedAt }) => Date.parse(observedAt));
+        .flatMap(({ observedAt, retainedFrom, failure }) => {
+          const read = retainedFrom ?? (failure === undefined ? observedAt : undefined);
+          return read === undefined ? [] : [Date.parse(read)];
+        });
       const known = (time: number) => (Number.isSafeInteger(time) ? time : null);
       return {
         observedAt: known(at === undefined ? Number.NaN : Date.parse(at)),

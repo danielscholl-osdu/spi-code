@@ -1210,26 +1210,38 @@ describe("view.subscribe from the last look", () => {
     expect(seenStore().baseline(fleet)).toMatchObject({ at: clock.getTime(), earlierAt: null });
   });
 
-  it("starts a look no later than its snapshot's open-PR reads", async () => {
-    clock = new Date("2026-10-12T23:00:00Z");
-    const pulls = "2026-10-12T21:58:10.000Z";
-    const github = Object.keys(input.facts.github.data?.repos ?? {}).map((object) => ({
-      source: "github",
-      object,
-      observedAt: pulls,
-      completeness: { kind: "complete" as const },
-    }));
-    write(undefined, { ...input.reads, github });
-    await subscribe();
-    expect(seenStore().baseline(fleet)).toMatchObject({
-      observedAt: Date.parse(observed),
-      pullsAt: Date.parse(pulls),
-    });
-    clock = new Date("2026-10-13T08:00:00Z");
-    write();
-    const { view } = await subscribe();
-    expect(view.briefing.today?.newFrom).toBe(pulls);
-  });
+  it.each([
+    ["read", "2026-10-12T21:58:10.000Z", {}],
+    [
+      "failed and retained",
+      "2026-10-12T20:00:00.000Z",
+      { failure: "HTTP 504", retainedFrom: "2026-10-12T20:00:00.000Z" },
+    ],
+    ["failed with nothing retained", "2026-10-12T21:58:10.000Z", { failure: "HTTP 504" }],
+  ])(
+    "starts a look no later than its snapshot's open-PR reads: one %s",
+    async (_, pulls, first) => {
+      clock = new Date("2026-10-12T23:00:00Z");
+      const github = Object.keys(input.facts.github.data?.repos ?? {}).map((object, at) => ({
+        source: "github",
+        object,
+        observedAt:
+          at === 0 && "failure" in first ? "2026-10-12T21:58:05.000Z" : "2026-10-12T21:58:10.000Z",
+        completeness: { kind: "complete" as const },
+        ...(at === 0 ? first : {}),
+      }));
+      write(undefined, { ...input.reads, github });
+      await subscribe();
+      expect(seenStore().baseline(fleet)).toMatchObject({
+        observedAt: Date.parse(observed),
+        pullsAt: Date.parse(pulls),
+      });
+      clock = new Date("2026-10-13T08:00:00Z");
+      write();
+      const { view } = await subscribe();
+      expect(view.briefing.today?.newFrom).toBe(pulls);
+    },
+  );
 
   it("counts a look's day in the host's zone", () => {
     const zoned = earlierLook(

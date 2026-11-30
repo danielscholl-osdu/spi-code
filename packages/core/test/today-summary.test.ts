@@ -324,6 +324,14 @@ test("a Dependabot or Other object carries when its PR opened, and a program one
       .flatMap(({ forks }) => forks.filter(({ fork }) => fork === "osdu-spi-stack"));
   expect(program().length).toBeGreaterThan(0);
   expect(program().every(({ notRead }) => notRead === undefined)).toBe(true);
+  for (const createdAt of ["2026-10-12", "not a time"]) {
+    bump.createdAt = createdAt;
+    const held = program()
+      .flatMap(({ objects }) => objects)
+      .find(({ url }) => url === bump.url);
+    expect(held).toBeDefined();
+    expect(held).not.toHaveProperty("since");
+  }
   stack.openPrs = stack.prs.length + 1;
   expect(program().every(({ notRead }) => notRead)).toBe(true);
 });
