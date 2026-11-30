@@ -202,7 +202,9 @@ it("opens a sync PR on what it needs, then its own facts", async () => {
     ["Labels", "upstream-sync, human-required"],
     ["Issue #78 ↗", "Tracking issue"],
   ]);
-  expect(text(".opened-body-sources")).toBe("Checks↗Files↗Upstream ›✦Ask about this");
+  expect(text(".opened-body-sources")).toBe(
+    "Commit 3e8b537↗Checks↗Files↗Upstream ›✦Ask about this",
+  );
 });
 
 it("opens a red main on its failed job and its environment, and leads to Runs", async () => {

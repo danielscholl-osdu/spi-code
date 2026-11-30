@@ -402,6 +402,15 @@ it.each([
   },
 );
 
+it.each([
+  ["search", "10 commits", undefined, ["commit 3e8b5376"]],
+  ["crs-conversion", "7 commits", "13 upstream commits wait on this PR.", []],
+])("a Sync PR says what its What and group do not: %s", (fork, what, rest, commits) => {
+  const row = rowsOf(page(fork).view).find(({ id }) => id === `gate1:${fork}`);
+  const also = row?.also?.filter(({ kind }) => kind === "commit") ?? [];
+  expect([row?.what, row?.rest, also.map(({ label }) => label)]).toEqual([what, rest, commits]);
+});
+
 it("reads the environment ready with no lane on 6 Nov, and in maintenance while a run holds it", () => {
   const input = appStyle(recordedInput());
   expect(viewOf(projectWatch(input), "file").cells.at(-1)).toMatchObject({

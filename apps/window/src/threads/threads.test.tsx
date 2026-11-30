@@ -21,7 +21,6 @@ import recorded from "../components/opened-body/sweep-1116.json?raw";
 import { pin, readPins, unpin } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
-import nov16 from "../views/today/snapshot-1116.json?raw";
 import { scopePickerStore } from "./picker.js";
 import { CHIP_ONLY_PROMPT, type ChipResult, type ThreadSummary, threadStore } from "./store.js";
 

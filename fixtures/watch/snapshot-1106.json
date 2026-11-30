@@ -16635,12 +16635,12 @@
                   "rest": "Queued upstream commits move the root pom to os-core-common 8.4.1-boot4-SNAPSHOT, os-core-common trusted-fix-java17-spring-boot-4-SNAPSHOT and os-core-common 8.5.0. 17 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
                   "also": [
                     {
-                      "label": "run",
+                      "label": "commit 85453c2e",
                       "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/85453c2ed2bbbb6b3d65384c112443fb5774f00b",
                       "kind": "commit"
                     },
                     {
-                      "label": "run",
+                      "label": "commit 79cbd078",
                       "url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/79cbd07824030a0b993939763a8e869721ba698a",
                       "kind": "commit"
                     }
@@ -18012,7 +18012,7 @@
                   "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0. 16 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
                   "also": [
                     {
-                      "label": "run",
+                      "label": "commit d708bac1",
                       "url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/d708bac1910407e175278e721a86fe20249e18bf",
                       "kind": "commit"
                     }
@@ -22377,6 +22377,14 @@
                           "title": "Review the sync PR on GitHub and merge it."
                         }
                       ]
+                    }
+                  ],
+                  "rest": "25 upstream commits wait on this PR.",
+                  "also": [
+                    {
+                      "label": "commit f9643b16",
+                      "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
+                      "kind": "commit"
                     }
                   ],
                   "part": "Sync PR",
@@ -27481,7 +27489,7 @@
                   "rest": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0. 7 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
                   "also": [
                     {
-                      "label": "run",
+                      "label": "commit d4b65bdf",
                       "url": "https://community.opengroup.org/osdu/platform/system/reference/unit-service/-/commit/d4b65bdf42503bf50bdbed11249c06bd9c0c4fe0",
                       "kind": "commit"
                     }

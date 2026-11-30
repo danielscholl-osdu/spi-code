@@ -82,7 +82,7 @@ function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, en
       ...note([...new Set(failed)].join(", ") || (entry.word === "failing" ? entry.line.detail : undefined)),
     ],
     groups,
-    rest: holds === undefined ? effect : effect.filter((text) => !/^\d+ upstream commits? waits? on this PR\.$/.test(text)),
+    rest: holds === undefined ? effect : effect.filter((text) => !text.startsWith(`${plural(holds, "upstream commit")} wait`)),
   };
 }
 
@@ -173,13 +173,19 @@ function ownAlerts(repo: string, link: Link | undefined): Link | undefined {
   return owner && owner !== repo ? { label: "Alerts", url: `https://github.com/${repo}/security/${page}`, kind: "other" } : link;
 }
 
-/** Links that open no more than the row's own: the pill's attempt, and a PR's commit beside its group's. */
-function repeats({ line }: ViewInput, row: ViewInput["home"]["overview"][number] | undefined, groups: Words["groups"], pr: PrFact | undefined) {
+/** Links that open no more than the row's own: the pill's attempt, and what its groups already link. */
+function repeats({ line }: ViewInput, row: ViewInput["home"]["overview"][number] | undefined, groups: Words["groups"]) {
   const red = row?.failure ? line.mainRed : undefined;
   const own = groups.flatMap(({ items }) => items.flatMap(({ link }) => link ?? []));
   const opened = new Set([...own.map(({ url }) => url), ...(red ? [red.run.url] : []), ...(red && !red.later ? red.jobs.map(({ url }) => url) : [])]);
-  const commits = pr && own.some(({ kind }) => kind === "commit");
-  return ({ url, kind }: Link) => opened.has(url) || (commits && kind === "commit");
+  return ({ url }: Link) => opened.has(url);
+}
+
+/** A commit link whose label does not say which commit, labelled with its sha. */
+function commitLabelled(link: Link): Link {
+  const sha = link.kind === "commit" && !/\b[0-9a-f]{7,40}\b/.test(link.label)
+    ? link.url.match(/\/commit\/([0-9a-f]{7,40})\b/)?.[1] : undefined;
+  return sha ? { ...link, label: `commit ${short(sha, 8)}` } : link;
 }
 
 function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow {
@@ -194,8 +200,8 @@ function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow 
   const pr = prOf(input, member?.primary?.url);
   const link = ownAlerts(input.line.fork.repo, row?.failure ? row.links[0] : member?.primary);
   const red = !flying && pr && !["failing", "failed"].includes(word) && prVerdict(pr) === "red";
-  const repeated = repeats(input, row, groups, pr);
-  const also = (row?.links ?? []).filter((other) => other.url !== link?.url && !repeated(other));
+  const repeated = repeats(input, row, groups);
+  const also = (row?.links ?? []).filter((other) => other.url !== link?.url && !repeated(other)).map(commitLabelled);
   const behind = queued?.kind === "gate2" && pr?.mergeState === "BEHIND" && word === "to approve";
   const { next, after }: ReturnType<typeof moveOf> = flying || !member ? {}
     : behind ? { next: "Update the branch, then approve it and merge with a merge commit." }

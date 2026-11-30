@@ -5,8 +5,8 @@
 .service-version { color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .centre-title > .service-version { display: inline; flex: none; }
 .centre-bar:has(.service-read) { height: auto; min-height: var(--pane-header-height); }
-.centre-bar:has(.service-read) .centre-row { display: flex; flex-wrap: wrap; min-height: calc(var(--pane-header-height) - 1px); }
-.centre-bar:has(.service-read) .centre-end { margin-left: auto; }
+.centre-bar:has(.service-read) .centre-row { grid-template-columns: minmax(max-content, 1fr) auto; min-height: calc(var(--pane-header-height) - 1px); }
+.service-read { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; padding-block: 4px; }
 .service-home { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .service-tabs { display: flex; gap: 2px; overflow-x: auto; border-bottom: 1px solid var(--border); }
 .service-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); font: inherit; white-space: nowrap; cursor: pointer; }
