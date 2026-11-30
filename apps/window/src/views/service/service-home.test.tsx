@@ -185,6 +185,73 @@ it("opens a saved sweep's own rows without saying what it covered", async () => 
   expect($('[data-section="can-wait"] .today-gap')).not.toBeNull();
 });
 
+it("opens a saved tracker's number on the PR the saved sweep pairs it with", async () => {
+  const body = sixteenth();
+  await mount(body, "#service/search/issues/78");
+  expect(openRows()).toEqual(["pulls:77"]);
+  expect($('[data-row="issues:78"]')).toBeNull();
+  await unmount();
+
+  const work = body.services?.find(({ service }) => service === "search")?.work;
+  if (work) work.pulls.rows = work.pulls.rows.filter(({ number }) => number !== 77);
+  await mount(body, "#service/search/issues/78");
+  expect(openRows()).toEqual(["issues:78"]);
+});
+
+it.each([
+  "#service/search",
+  `#service/search/overview/${encodeURIComponent("can:releases:https://github.com/Azure/osdu-spi-search/pull/29")}`,
+])("says Overview's last sections were not read on a view saved without them: %s", async (hash) => {
+  const body = current();
+  const view = body.services?.find(({ service }) => service === "search")?.view;
+  delete view?.overview.after;
+  await mount(body, hash);
+  expect(selected()).toBe("overview");
+  expect(openRows()).toEqual([]);
+  for (const [section, words] of [
+    ["can-wait", "Backlog not read"],
+    ["history", "Activity not read"],
+  ]) {
+    expect($(`[data-section="${section}"]`)?.textContent).toBe(words);
+    expect($(`[data-section="${section}"] .today-gap`)).not.toBeNull();
+  }
+});
+
+it("keeps a saved open copy's people and checks out of a request that finished", async () => {
+  const body = current();
+  const work = body.services?.find(({ service }) => service === "search")?.work;
+  const old = work?.pulls.rows.find(({ number }) => number === 81);
+  if (!work || !old) throw new Error("No #81");
+  const { number, url, title, head: branch, base } = old;
+  work.pulls.rows = [
+    {
+      ...{ number, url, title, head: branch, base, state: "open", author: "kept-author" },
+      ...{ draft: false, labels: [], reviewers: ["kept-reviewer"] },
+      checks: { state: "failing", passed: 0, skipped: 0, failed: ["kept-check"] },
+    } as (typeof work.pulls.rows)[number],
+  ];
+  await mount(body, "#service/search/pulls/81");
+  expect(openRows()).toEqual(["activity:dependabot", "pulls:81"]);
+  const opened = $('[role="tabpanel"]')?.textContent;
+  expect(opened).toContain("Branch");
+  expect(opened).not.toContain("kept-");
+});
+
+it.each(["pulls", "overview"])("gives a held row's icon no tone on %s", async (tab) => {
+  const body = current();
+  const { fork, service } = JSON.parse(readGenerated("service/states.json")).held;
+  body.services = body.services?.map((entry) => (entry.service === fork ? service : entry));
+  await mount(body, `#service/search/${tab}`);
+  const tones = [...container.querySelectorAll<HTMLElement>("[data-row][data-held]")].map((row) => [
+    row.dataset.row,
+    row.querySelector<HTMLElement>(".today-tile")?.dataset.tone,
+  ]);
+  expect(tones.length).toBeGreaterThan(1);
+  expect(tones.filter(([, tone]) => tone !== undefined)).toEqual([]);
+  if (tab === "overview")
+    expect($('[data-row="rollout:search"] [data-tone="warn"]')).not.toBeNull();
+});
+
 it("says PRs and issues were not read on a sweep saved without them", async () => {
   const body = sixteenth();
   for (const service of body.services ?? []) delete service.work;

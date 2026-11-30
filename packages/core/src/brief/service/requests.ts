@@ -5,11 +5,10 @@ import { CLOSED_ISSUE_PAGE } from "../../collect/github-read.js";
 import { PAST_PR_PAGE } from "../../config.js";
 import type { Facts, IssueFact, PastPrFact, PrFact } from "../../facts.js";
 import { classifyPr, type PrClass } from "../../model/attribution.js";
-import type { Model } from "../../model/index.js";
 import type { LineModel } from "../../model/lines.js";
 import type { SweepReads } from "../../sweep/index.js";
 import { plainText } from "../../readings/index.js";
-import { isSyncTracker, syncCompanions } from "../repo-today.js";
+import { isSyncTracker, syncPair } from "../repo-today.js";
 import { readOf } from "../service-upstream.js";
 import { listRead, listReads } from "../service-work.js";
 import type { ServiceRow } from "./contract.js";
@@ -90,7 +89,7 @@ function ended(done: Pick<PastPrFact, "mergedAt" | "closedAt">, doneAt: string |
 
 /** One fork's requests, each in the newest state any of its lists proves. */
 export function forkRequests(
-  { model, facts, reads }: { model: Model; facts: Facts; reads: SweepReads }, line: LineModel,
+  { facts, reads }: { facts: Facts; reads: SweepReads }, line: LineModel,
 ): Requests {
   const { repo } = line.fork;
   const github = facts.github.data?.repos[repo];
@@ -131,17 +130,21 @@ export function forkRequests(
     ...(github?.issues ?? []).filter((issue) => closedOver(issue, record.at)),
   ].map(({ url }) => url).filter((url) => !still.has(url)));
   const listed = (kind: "pulls" | "issues", read: boolean) => read && total[kind] === copies[kind].length;
-  const companions = syncCompanions(model);
-  const row = model.work.forks.find((entry) => entry.repo === repo);
-  const repository = !!row?.read && !row.unreadPrs && !row.unreadIssues;
   const historyBack = bound(past ?? [], PAST_PR_PAGE, lists?.pastPrs.data?.wholeSince);
+  const finishedPulls = [...merges.values()].filter(({ url }) => !still.has(url));
+  const whole = listed("pulls", pulls.read) && listed("issues", issues.read);
+  /** Every sync PR the tracker could have been opened for was read. */
+  const proved = (issue: IssueFact) => whole && pastState.read &&
+    (historyBack === null || (historyBack !== undefined && time(historyBack) < time(issue.createdAt)));
+  const pair = syncPair(open.pulls, open.issues, finishedPulls);
+  const companions = new Map(pair && proved(pair.issue) ? [[pair.issue.url, pair.pr.url]] : []);
   const pulled: OpenList = { rows: open.pulls.map(pullRow), read: pulls.read, whole: listed("pulls", pulls.read), at: pulls.at };
   return {
     pulls: pulled,
     issues: { rows: open.issues.map(issueRow), read: issues.read, whole: listed("issues", issues.read), at: issues.at },
     past: {
       read: pastState.read, at: pastState.at, since: historyBack,
-      rows: [...merges.values()].filter(({ url }) => !still.has(url)).map((pr): Done => {
+      rows: finishedPulls.map((pr): Done => {
         const at = dated(pr.mergedAt ?? pr.closedAt);
         return {
           route: `pulls:${pr.number}`, url: pr.url, number: pr.number, title: plainText(pr.title), part: partOf(pr), fact: pr,
@@ -160,10 +163,6 @@ export function forkRequests(
     record: new Map([...line.prs.map(({ pr }) => pullRow(pr)), ...(github?.issues ?? []).map(issueRow)].map((row) => [row.url, row])),
     finished: (url) => !!url && finished.has(url),
     companions,
-    unpaired: ({ issue }) => {
-      if (!issue || companions.has(issue.url) || !isSyncTracker(issue)) return false;
-      const back = pastState.read && (historyBack === null || (historyBack !== undefined && time(historyBack) < time(issue.createdAt)));
-      return !repository || !pulled.whole || !back;
-    },
+    unpaired: ({ issue }) => !!issue && isSyncTracker(issue) && !proved(issue),
   };
 }

@@ -8,6 +8,7 @@ import { Todo } from "./overview/Todo.js";
 import type { RowContext } from "./Row.js";
 import { TabSections } from "./TabSection.js";
 import type { TabProps } from "./tabs.js";
+import { SAVED_AFTER } from "./work.logic.js";
 
 /** The fork's rows under Today's columns: what needs someone, what runs, what waits and what finished. */
 export function Overview(props: TabProps) {
@@ -22,7 +23,7 @@ export function Overview(props: TabProps) {
           <Todo view={view} context={context} />
           <Automation view={view} context={context} />
           <TabSections
-            sections={view.overview.after ?? []}
+            sections={view.overview.after ?? SAVED_AFTER}
             head={view.overview.sections.length === 0}
             context={context}
           />

@@ -35,7 +35,7 @@ import { pinOf } from "../store/pins.js";
 import { plainTitle } from "../text.js";
 import { scopeLabel } from "../threads/scopes.js";
 import type { ThreadSummary } from "../threads/store.js";
-import { TABS } from "../views/service/tabs.js";
+import { TABS, type TabFigures } from "../views/service/tabs.js";
 import { openRequests } from "../views/service/work.logic.js";
 import { causeRow } from "../views/today/CanWait.js";
 import { rowWhere } from "../views/today/parts.js";
@@ -58,6 +58,8 @@ export type PaletteItem = {
   keywords: readonly string[];
   external?: string;
   count?: number | string | null;
+  /** Printed in place of a count, as the tab bar prints them. */
+  figures?: TabFigures;
   children?: PaletteGroup;
   target: PaletteTarget;
   /** What ⌘↩ pins besides opening it; Today, Settings and Today's rows pin nothing. */
@@ -126,13 +128,17 @@ function serviceChildren(
     });
   }
   for (const tab of TABS) {
-    if (!tab.count) continue;
+    const props = { id, home: service.home, snapshot: body, threads };
+    const figures = tab.figures?.(props);
+    const count = tab.count?.(props);
+    if (!figures && count === undefined) continue;
     items.push({
       value: `on:${id}:${tab.id}`,
       label: tab.label,
       kind: "",
       keywords: [id],
-      count: tab.count({ id, home: service.home, snapshot: body, threads }),
+      ...(figures ? { figures } : {}),
+      ...(count === undefined ? {} : { count }),
       target: { kind: "route", route: { kind: "service", id, tab: tab.id } },
     });
   }

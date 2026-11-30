@@ -4,7 +4,7 @@
 import type { ServiceIssue, ServicePull, ServiceRow, ViewSnapshot } from "@spi-code/contracts";
 import { countText } from "../today/counts.js";
 import type { TabSectionData } from "./TabSection.js";
-import type { ServiceTab, TabChip, TabProps } from "./tabs.js";
+import type { TabFigures, TabProps } from "./tabs.js";
 
 type WorkPage = {
   /** Absent on a sweep saved before core gave the tab. */
@@ -18,6 +18,11 @@ const serviceOf = (snapshot: ViewSnapshot, id: string) =>
 export const serviceWorkOf = (snapshot: ViewSnapshot, id: string) => serviceOf(snapshot, id)?.work;
 
 const UNKNOWN = "what this saved sweep covered";
+/** Overview's sections on a view saved before core gave them. */
+export const SAVED_AFTER: readonly TabSectionData[] = [
+  { id: "can-wait", label: "Backlog", gap: UNKNOWN, rows: [] },
+  { id: "history", label: "Activity", gap: UNKNOWN, rows: [] },
+];
 
 function savedRow(tab: "pulls" | "issues", row: ServicePull | ServiceIssue): ServiceRow {
   const pull = tab === "pulls";
@@ -50,12 +55,19 @@ export function workPage({ snapshot, id }: ServiceProps): WorkPage | null {
   if (service?.view?.work) return service.view.work;
   const saved = service?.work;
   if (!saved) return null;
+  const pulls = new Set(saved.pulls.rows.map(({ url }) => url));
+  const riding = saved.issues.rows.filter(({ tracks }) => tracks && pulls.has(tracks.url));
   const rows = [
-    ...saved.pulls.rows.map((row) => ({ open: row.state === "open", row: savedRow("pulls", row) })),
-    ...saved.issues.rows.map((row) => ({
-      open: row.state === "open",
-      row: savedRow("issues", row),
-    })),
+    ...saved.pulls.rows.map((pull) => {
+      const ids = riding.flatMap(({ number, tracks }) =>
+        tracks?.url === pull.url ? [`issues:${number}`] : [],
+      );
+      const row = savedRow("pulls", pull);
+      return { open: pull.state === "open", row: ids.length ? { ...row, ids } : row };
+    }),
+    ...saved.issues.rows
+      .filter((row) => !riding.includes(row))
+      .map((row) => ({ open: row.state === "open", row: savedRow("issues", row) })),
   ];
   const of = (open: boolean) => rows.filter((entry) => entry.open === open).map(({ row }) => row);
   return {
@@ -81,34 +93,20 @@ export function openRequests(props: ServiceProps): Request[] {
     });
 }
 
-export function workChips(props: ServiceProps): TabChip[] {
+/** The tab's figures, as the tab bar and Find both print them. */
+export function workFigures(props: ServiceProps): TabFigures {
   const chip = workPage(props)?.chip;
-  if (!chip) return [];
+  if (!chip) return { chips: [], partial: true };
   const { blocked, todo, open } = chip;
-  if (blocked.n || todo.n)
-    return [
-      { tone: "bad" as const, pair: blocked, word: "blocked" },
-      { tone: "warn" as const, pair: todo, word: "to do" },
-    ]
+  const acts = [
+    { tone: "bad" as const, pair: blocked, word: "blocked" },
+    { tone: "warn" as const, pair: todo, word: "to do" },
+  ];
+  const shown = acts.some(({ pair }) => pair.n) ? acts : [{ pair: open, word: "open" }];
+  return {
+    chips: shown
       .filter(({ pair }) => pair.n)
-      .map(({ pair, ...chip }) => ({ ...chip, figure: countText(pair), bare: true }));
-  return open.n ? [{ figure: countText(open), word: "open", bare: true }] : [];
-}
-
-/** The tab bar's figure where it stands alone, as in Find; null when nothing proves one. */
-export function workCount(props: ServiceProps): number | string | null {
-  const chip = workPage(props)?.chip;
-  if (!chip) return null;
-  const { blocked, todo, open } = chip;
-  const acts = blocked.n + todo.n;
-  const { n, atLeast } = acts ? { n: acts, atLeast: blocked.atLeast || todo.atLeast } : open;
-  if (atLeast) return n ? `${n}+` : null;
-  return n;
-}
-
-export function workPartial(props: Parameters<NonNullable<ServiceTab["partial"]>>[0]): boolean {
-  const chip = workPage(props)?.chip;
-  if (!chip) return true;
-  const { blocked, todo, open } = chip;
-  return blocked.n + todo.n ? blocked.atLeast || todo.atLeast : open.atLeast;
+      .map(({ pair, ...chip }) => ({ ...chip, figure: countText(pair), bare: true as const })),
+    partial: shown.some(({ pair }) => pair.atLeast),
+  };
 }

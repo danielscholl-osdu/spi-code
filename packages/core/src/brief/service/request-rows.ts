@@ -119,15 +119,16 @@ function doneRows(list: Past, from: number, to: number, trackers: ReadonlyMap<st
   const missing = !covers(list.since, from);
   return PART_ORDER.flatMap((part): ServiceRow[] => {
     const own = rows.filter((done) => done.part === part);
-    const atLeast = missing || list.rows.some((done) => done.part === part && (!done.end || !done.at));
+    const atLeast = (end: Ended["end"]) => missing ||
+      list.rows.some((done) => done.part === part && (done.end ? done.end === end && !done.at : true));
     const children = own.map((done) => ({ done, row: doneRow(done, !list.read, trackers.get(done.url)) }))
       .sort((a, b) => newest(a.row, b.row));
     const [only] = children;
     if (!only) return [];
-    if (children.length === 1 && !atLeast) return [only.row];
+    if (children.length === 1 && !atLeast(only.done.end)) return [only.row];
     const ends = (["merged", "closed"] as const).map((end) => ({ end, rows: children.filter(({ done }) => done.end === end).map(({ row }) => row) }))
       .filter((group) => group.rows.length);
-    const count = (group: (typeof ends)[number]) => ({ n: group.rows.length, atLeast });
+    const count = (group: (typeof ends)[number]) => ({ n: group.rows.length, atLeast: atLeast(group.end) });
     return [foldRow(
       `activity:${part}`, part,
       ends.map((group) => ({
@@ -151,15 +152,17 @@ function windowOf(bounds: readonly (string | null | undefined)[], length: "24h" 
   const oldest = Math.max(...bounds.flatMap((since) => since ?? []).map(time));
   const proved = now - oldest - 1;
   const hours = Math.floor(proved / HOUR);
-  if (hours < 1) return `${Math.max(1, Math.floor(proved / 60_000))}m`;
+  const minutes = Math.floor(proved / 60_000);
+  if (minutes < 1) return undefined;
+  if (hours < 1) return `${minutes}m`;
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-type RunList = { rows: ServiceRow[]; read: boolean; at: string | undefined; since: string | null | undefined };
+export type RunList = { rows: ServiceRow[]; read: boolean; at: string | undefined; since: string | null | undefined };
 /** Activity over its window: each list's own rows, and what each did not cover. */
 export function activity(
   { fork, now }: Pick<ViewInput, "fork" | "now">, length: "24h" | "14d", lists: readonly Past[],
-  trackers: ReadonlyMap<string, Open>, runs?: RunList,
+  trackers: ReadonlyMap<string, Open>, runs: readonly RunList[] = [],
 ): TabSection | undefined {
   const to = now.getTime();
   const from = to - (length === "14d" ? 14 : 1) * DAY;
@@ -169,7 +172,7 @@ export function activity(
       short: !covers(list.since, from) ? `older ${list.source}`
         : list.rows.some(({ end, at }) => !end || !at) ? `${list.source.replace(/s$/, "")} times` : undefined,
     })),
-    ...(runs ? [{ ...runs, source: "runs", heldAs: "Runs", short: covers(runs.since, from) ? undefined : "older runs" }] : []),
+    ...runs.map((list) => ({ ...list, source: "runs", heldAs: "Runs", short: covers(list.since, from) ? undefined : "older runs" })),
   ];
   const gaps = drawn.flatMap(({ read, source, short }) => (read ? short ?? [] : source));
   const rows = drawn.flatMap((list) => (list.read ? list.rows : [])).sort(newest);

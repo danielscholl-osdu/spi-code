@@ -42,6 +42,7 @@ import type { createWatchStore } from "../store/watch.js";
 import { scopeOfRoute } from "../threads/scopes.js";
 import { askFromFind } from "../threads/start.js";
 import { NEW_THREAD, threadStore } from "../threads/store.js";
+import { Figures } from "../views/service/TabBar.js";
 import { openCause } from "../views/today/CanWait.js";
 import { openTodayLine } from "../views/today/Table.js";
 import {
@@ -281,6 +282,11 @@ function PaletteContent({
                   <ServiceMark mark={home} />
                   <span className="palette-label">{item.label}</span>
                   {kind && <span className="palette-kind">{kind}</span>}
+                  {item.figures && (
+                    <span className="palette-kind palette-figures">
+                      <Figures {...item.figures} />
+                    </span>
+                  )}
                   {(item.count === null || !!item.count) && (
                     <span
                       className="palette-kind service-tab-count"

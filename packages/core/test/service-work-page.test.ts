@@ -16,6 +16,7 @@ import type {
   RunFact,
 } from "../src/facts";
 import { emptyFacts } from "../src/facts";
+import type { ServiceRun } from "../src/service-runs";
 import type { SweepReads } from "../src/sweep/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { type PageSection, sectionLines, servicePages, tabLines } from "./service-page";
@@ -365,7 +366,82 @@ describe("each open request is counted once, where its member or nothing puts it
         "  Pull requests not read 00:52",
         "  ~gate1:file | 1 to review",
         "Backlog △ file's pull requests",
+        "  issues:6 | upstream-sync, human-required | 1 open",
       ],
+    ],
+    [
+      "a tracker beside issues read in part",
+      [open(5, SYNC), issue(6, TRACKED), of("openIssues", 140)],
+      [
+        "0+ blocked, 1+ to do, 1+ open",
+        "To do",
+        "  gate1:file | 1 to review",
+        "Backlog △ every one of file's issues",
+        "  issues:6 | upstream-sync, human-required | 1 open",
+      ],
+    ],
+    [
+      "a tracker that lost its labels while merged pull requests failed",
+      [
+        open(5, SYNC),
+        issue(6, TRACKED),
+        lists({ pastPrs: "failed" }),
+        ({ facts, repo }) => {
+          const [own] = facts.github.data?.lists?.[repo]?.issues.data?.rows ?? [];
+          const { data } = facts.github.data?.lists?.[repo]?.issues ?? {};
+          if (own && data) data.rows = [{ ...own, labels: [] }];
+        },
+      ],
+      [
+        "0 blocked, 1 to do, 2 open",
+        "To do",
+        "  gate1:file | 1 to review",
+        "Backlog",
+        "  issues:6 | 1 open",
+      ],
+    ],
+    [
+      "a tracker whose pull request is no longer a sync PR by its newest copy",
+      [
+        open(5, SYNC),
+        issue(6, TRACKED),
+        lists({ kept: true }),
+        ({ facts, repo }) => {
+          const { data } = facts.github.data?.lists?.[repo]?.pullRequests ?? {};
+          if (data) data.rows = data.rows.map((pr) => ({ ...pr, base: "main" }));
+        },
+      ],
+      [
+        "0+ blocked, 1+ to do, 2 open",
+        "To do",
+        "  gate1:file | 1 to review",
+        "Backlog",
+        "  issues:6 | upstream-sync, human-required | 1 open",
+      ],
+    ],
+    [
+      "a tracker older than a full past page reaches",
+      [
+        open(5, { ...SYNC, createdAt: "2026-11-15T00:00:00Z" }),
+        issue(6, TRACKED),
+        times(100, (n) => closedPr(1000 + n, ago(n / 1000))),
+      ],
+      [
+        "0 blocked, 1 to do, 1+ open",
+        "To do",
+        "  gate1:file | 1 to review",
+        "Backlog",
+        "  issues:6 | upstream-sync, human-required | 1 open",
+      ],
+    ],
+    [
+      "a tracker a full past page reaches back past",
+      [
+        open(5, { ...SYNC, createdAt: "2026-11-15T00:00:00Z" }),
+        issue(6, TRACKED),
+        times(100, (n) => closedPr(1000 + n, ago(n / 10))),
+      ],
+      ["0 blocked, 1 to do, 1 open", "To do", "  gate1:file | 1 to review"],
     ],
     [
       "a tracker whose merged pull requests were not read",
@@ -760,6 +836,47 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       ],
     ],
     [
+      "a merge, a close and a close with no finish",
+      [merged(3), closedPr(4, ago(2)), done(5, { closedAt: "not read", updatedAt: ago(1) })],
+      [
+        "0 blocked, 0 to do, 0 open",
+        "Activity 14d △ file's merged pull request times",
+        "  activity:other | 1 merged, 1+ closed",
+        "    Merged: 3",
+        "    Closed: 4",
+      ],
+    ],
+    [
+      "a merge beside a close with no finish",
+      [merged(3), done(5, { closedAt: "not read", updatedAt: ago(1) })],
+      [
+        "0 blocked, 0 to do, 0 open",
+        "Activity 14d △ file's merged pull request times",
+        "  pulls:3 | 1 merged",
+      ],
+    ],
+    [
+      "a merge, a close and one whose outcome was not read",
+      [merged(3), closedPr(4, ago(2)), done(5, { updatedAt: ago(1) })],
+      [
+        "0 blocked, 0 to do, 0 open",
+        "Activity 14d △ file's merged pull request times",
+        "  activity:other | 1+ merged, 1+ closed",
+        "    Merged: 3",
+        "    Closed: 4",
+      ],
+    ],
+    [
+      "a full page that proves twenty seconds",
+      [times(100, (n) => closedPr(1000 + n, ago(20 / 86_400)))],
+      [
+        "0 blocked, 0 to do, 0 open",
+        "Activity △ file's older merged pull requests",
+        "  activity:other | 100+ closed",
+        "    100 rows",
+      ],
+    ],
+    [
       "a class of its own beside the rest",
       [
         merged(3, ago(1), SYNC),
@@ -878,6 +995,56 @@ const finished =
       },
       ...edit,
     });
+  };
+/** The fork's run history holds one more attempt than its recent lists do. */
+const attempted =
+  (file: string, id: number, edit: Partial<ServiceRun> = {}, failure?: string): Edit =>
+  ({ facts, repo, url }) => {
+    const prior = facts.serviceRuns?.[repo]?.history?.runs ?? [];
+    const run = {
+      ...{ id, workflowId: 1, name: "Sync Upstream", path: `.github/workflows/${file}` },
+      ...{ branch: "main", event: "schedule", attempt: 1, status: "completed" },
+      ...{ conclusion: "failure", createdAt: ago(0.2), updatedAt: ago(0.2) },
+      ...{ url: `${url}/actions/runs/${id}`, ...edit },
+    };
+    const read = { source: "runs", object: "recent", observedAt: NOW, completeness: complete };
+    const failed = failure ? { failure, retainedFrom: KEPT } : {};
+    const history = { cut: false, runs: [...prior, run], failures: [], workflows: [] };
+    const state = { id: 1, name: run.name, path: run.path, state: "active", lastReadAt: KEPT };
+    facts.serviceRuns = {
+      [repo]: {
+        history: { ...history, workflows: [state] },
+        jobs: [],
+        read: { ...read, ...failed },
+      },
+    };
+  };
+const cutRuns =
+  (file: string): Edit =>
+  ({ reads, repo, runs }) => {
+    const reason = `repos/${repo}/actions/workflows/${file}/runs?per_page=5: run read cut`;
+    const completeness = { kind: "cut" as const, read: 4, total: 5, reason };
+    reads.runs = [{ source: repo, object: "fork-runs", observedAt: NOW, completeness }];
+    if (file === "cascade.yml") runs.cascadeReadAt = null;
+  };
+/** A sync run that ended before these reads brought nothing; one that ended after them proves nothing. */
+const broughtNothingBy =
+  (at: string): Edit =>
+  ({ facts, reads, repo, fork, runs }) => {
+    const upstream = sweep1116Context.fleet.forks.find(({ id }) => id === fork)?.upstream ?? "";
+    const entry = facts.upstream.data?.[upstream];
+    if (entry) entry.lag = 0;
+    const read = { observedAt: at, completeness: complete };
+    reads.github = [{ ...read, source: repo, object: repo }];
+    reads.upstream = [{ ...read, source: upstream, object: upstream }];
+    reads.runs = [
+      { ...read, source: "Azure/another", object: "fork-runs" },
+      { ...read, source: repo, object: "fork-runs", observedAt: NOW },
+    ];
+    runs.history = {
+      sync: { from: ago(9), complete: false },
+      template: { from: ago(9), complete: false },
+    };
   };
 const error =
   (area: "security" | "runs"): Edit =>
@@ -1031,6 +1198,87 @@ describe("Overview's Activity is what finished in a day", () => {
       ["Activity 24h", "  run:10#1 | 1 failed", "  run:10#2 | 1 passed"],
     ],
     [
+      "an attempt only the run history holds, beside the recent list's own",
+      [
+        attempted("sync.yml@refs/heads/main", 10),
+        attempted("sync.yml", 10, { attempt: 2, conclusion: "success", updatedAt: ago(0.1) }),
+        attempted("codeql.yml", 11),
+        attempted("validate.yml", 12, { event: "schedule" }),
+        attempted("sync.yml", 13, { updatedAt: ago(1.001) }),
+        attempted("sync.yml", 14, { status: "in_progress" }),
+        finished("sync", 10, { attempt: 2 }),
+      ],
+      ["Activity 24h", "  run:10#2 | 1 passed", "  run:10#1 | 1 failed"],
+    ],
+    [
+      "an attempt of a run history kept from before",
+      [attempted("sync.yml", 10, {}, "HTTP 504"), finished("sync", 10, { attempt: 2 })],
+      [
+        "Activity △ file's runs",
+        "  run:10#2 | 1 passed",
+        "  Runs not read 00:52",
+        "  ~run:10#1 | 1 failed",
+      ],
+    ],
+    [
+      "no run read, recent or kept",
+      [
+        attempted("sync.yml", 10, {}, "HTTP 504"),
+        finished("sync", 10, { attempt: 2 }),
+        error("runs"),
+      ],
+      [
+        "Activity △ file's runs",
+        "  Runs not read 00:52",
+        "  ~run:10#2 | 1 passed",
+        "  ~run:10#1 | 1 failed",
+      ],
+    ],
+    [
+      "four cascades of a list recorded as cut, the oldest inside it",
+      [
+        cutRuns("cascade.yml"),
+        ...[1, 2, 3, 4].map((id) => finished("cascade", id, { updatedAt: ago(id / 10) })),
+      ],
+      [
+        "Activity 9h △ file's older runs",
+        "  run:1#1 | 1 passed",
+        "  run:2#1 | 1 passed",
+        "  run:3#1 | 1 passed",
+        "  run:4#1 | 1 passed",
+      ],
+    ],
+    [
+      "cascades kept from a cut read whose record went with it",
+      [
+        ({ runs }) => void Object.assign(runs, { cascadeReadAt: null }),
+        finished("cascade", 1, { updatedAt: ago(0.2) }),
+      ],
+      ["Activity 4h △ file's older runs", "  run:1#1 | 1 passed"],
+    ],
+    [
+      "a main list recorded as cut",
+      [
+        cutRuns("validate.yml"),
+        finished("main", 1, { conclusion: "failure", updatedAt: ago(0.2) }),
+      ],
+      ["Activity 4h △ file's older runs", "  run:1#1 | 1 failed"],
+    ],
+    [
+      "a list recorded as cut that holds none",
+      [cutRuns("template.yml"), finished("sync", 1)],
+      ["Activity △ file's older runs", "  run:1#1 | 1 passed"],
+    ],
+    [
+      "a run proved to bring nothing, and one newer than the reads that prove it",
+      [
+        broughtNothingBy(ago(0.1)),
+        finished("sync", 10, { updatedAt: ago(0.2) }),
+        finished("sync", 11, { updatedAt: ago(0.05) }),
+      ],
+      ["Activity 24h", "  run:11#1 | 1 passed", "  run:10#1 | 1 nothing new"],
+    ],
+    [
       "a failed sync, one that waits, one cancelled",
       [
         finished("sync", 10, { conclusion: "failure" }),
@@ -1091,6 +1339,23 @@ describe("Overview's Activity is what finished in a day", () => {
       ],
     ],
   ])("%s", overview("Activity"));
+});
+
+test("the sidebar's mark is Today's while the page reads one of its requests closed since", () => {
+  const edits = [
+    quiet,
+    noAlerts,
+    open(5, SYNC),
+    closedPr(5, ago(0.01), SYNC),
+    lists({ kept: true }),
+  ];
+  const { homes, views } = pages("16 Nov", "file", edits);
+  const { mark, forks } = homes.get("file") ?? {};
+  expect({ mark, forks }).toEqual({
+    mark: { kind: "count", count: 1, tone: "warning" },
+    forks: undefined,
+  });
+  expect(views.get("file")?.chips.todo.n).toBe(0);
 });
 
 test("a request two members name is the first one's", () => {

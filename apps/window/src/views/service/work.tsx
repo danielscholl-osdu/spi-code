@@ -7,7 +7,7 @@ import { ItemLink } from "../upstream/Rows.js";
 import type { RowContext } from "./Row.js";
 import { TabSections } from "./TabSection.js";
 import type { ServiceTab, TabProps } from "./tabs.js";
-import { workChips, workCount, workPage, workPartial } from "./work.logic.js";
+import { workFigures, workPage } from "./work.logic.js";
 
 /** Every open request in one section, then what merged or closed. */
 function Work({ id, home, snapshot, row, tab, focus }: TabProps) {
@@ -60,8 +60,6 @@ export const workTab: ServiceTab = {
   id: "pulls",
   also: ["issues"],
   label: "PRs and issues",
-  count: workCount,
-  chips: workChips,
-  partial: workPartial,
+  figures: workFigures,
   Panel: Work,
 };

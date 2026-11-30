@@ -41,6 +41,9 @@ export type TabChip = {
   at?: "wide" | "narrow";
 };
 
+/** A tab's chips, and whether a source that could hide one of their rows was not read. */
+export type TabFigures = { chips: readonly TabChip[]; partial: boolean };
+
 export type ServiceTab = {
   id: string;
   /** Other ids a route may give it, from before tabs were joined. */
@@ -52,6 +55,8 @@ export type ServiceTab = {
   held?: (props: Omit<TabProps, "row" | "focus" | "tab">) => boolean;
   /** The count's tone, when what it counts waits on someone. */
   tone?: (props: Omit<TabProps, "row" | "focus" | "tab">) => TabChip["tone"];
+  /** Drawn in place of the count and the chips, in the bar and in Find. */
+  figures?: (props: Omit<TabProps, "row" | "focus" | "tab">) => TabFigures;
   /** Drawn in place of the count. */
   chips?: (props: Omit<TabProps, "row" | "focus" | "tab">) => TabChip[];
   /** A source that could hide one of the chips' rows was not read. */
