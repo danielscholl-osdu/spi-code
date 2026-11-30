@@ -56,12 +56,16 @@ const count = (progress: SweepProgress) => `${settled(progress)} of ${progress.s
 
 /** The sweep's time when it read a source, else the newest read kept from an earlier one. */
 function lastRead(sources: readonly Envelope[], sweptAt: string, now: number): string {
-  const reads = sources.flatMap((source) =>
-    source.state !== "unread" && source.observedAt ? [Date.parse(source.observedAt)] : [],
-  );
-  if (reads.length === 0) return "Nothing read";
-  const newest = Math.max(...reads);
-  const at = newest < Date.parse(sweptAt) ? new Date(newest).toISOString() : sweptAt;
+  const newest = sources
+    .flatMap((source) =>
+      source.state !== "unread" && source.observedAt ? [source.observedAt] : [],
+    )
+    .reduce<string | null>(
+      (latest, at) => (latest !== null && Date.parse(latest) >= Date.parse(at) ? latest : at),
+      null,
+    );
+  if (newest === null) return "Nothing read";
+  const at = Date.parse(newest) < Date.parse(sweptAt) ? newest : sweptAt;
   return `Last read ${clockTime(at, { now })}`;
 }
 
