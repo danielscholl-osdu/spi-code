@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, type ViewSnapshot, ViewSnapshotSchema } from "@spi-co
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { readFixture } from "../../../../scripts/watch-generated.mjs";
+import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
 import {
   navigate,
   openSelection,
@@ -649,11 +649,14 @@ it("Escape closes only the palette above a place popover and returns focus insid
   expect(document.activeElement).toBe(control);
 });
 
+const service1116 = () =>
+  ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
+
 it.each([
-  ["#77", "pulls", "77"],
-  ["missing or unresolvable owners", "issues", "65"],
-])("finds service work under Search and opens the row in place: %s", async (query, tab, number) => {
-  const nov16 = ViewSnapshotSchema.parse(JSON.parse(snapshot1116));
+  ["#77", "pulls", "77", "gate1:search"],
+  ["missing or unresolvable owners", "issues", "65", "issues:65"],
+])("finds a request under Search and opens its row: %s", async (query, tab, number, row) => {
+  const nov16 = service1116();
   await act(async () => watchStore.setState({ snapshot: { cursor: nov16.cursor, body: nov16 } }));
   await shortcut({ ctrlKey: true });
   await type(query);
@@ -664,33 +667,29 @@ it.each([
   await act(async () => result?.click());
   expect(window.location.hash).toBe(`#service/search/${tab}/${number}`);
   expect(
-    container.querySelector(
-      `[role="tabpanel"] [data-row="${number}"] button[aria-expanded="true"]`,
-    ),
+    container.querySelector(`[role="tabpanel"] [data-row="${row}"] button[aria-expanded="true"]`),
   ).not.toBeNull();
 });
 
-it("offers the built tabs with their tab counts and keeps the companion out of Find", async () => {
-  const nov16 = ViewSnapshotSchema.parse(JSON.parse(snapshot1116));
-  await act(async () => watchStore.setState({ snapshot: { cursor: nov16.cursor, body: nov16 } }));
-  await act(async () => navigate({ kind: "service", id: "search" }));
-  await shortcut({ ctrlKey: true });
-  await type("search");
-  const group = palette()?.querySelector('[data-group="on:search"]');
-  expect(group?.textContent).toContain("PR #77");
-  expect(group?.textContent).not.toContain("Issue #78");
-  const countedTabs = ["upstream", "pulls", "issues", "runs", "security", "threads"];
+it("finds the requests PRs and issues draws open, and each tab with its own figure", async () => {
+  const nov16 = service1116();
+  const children = buildPaletteGroups(nov16)
+    .flatMap(({ items }) => items)
+    .find(({ children }) => children?.value === "on:search")?.children?.items;
   expect(
-    [...(group?.querySelectorAll(".palette-row") ?? [])]
-      .slice(-countedTabs.length)
-      .map((row) => row.textContent),
-  ).toEqual(
-    countedTabs.map((tab) =>
-      tab === "runs"
-        ? "Runs⌀"
-        : container.querySelector(`[role="tab"][data-tab="${tab}"]`)?.textContent,
-    ),
-  );
+    children?.filter(({ value }) => /:(pulls|issues):\d+$/.test(value)).map(({ value }) => value),
+  ).toEqual([
+    "on:search:pulls:76",
+    "on:search:pulls:77",
+    "on:search:pulls:29",
+    "on:search:pulls:69",
+    "on:search:pulls:68",
+    "on:search:pulls:71",
+    "on:search:issues:65",
+    "on:search:issues:73",
+  ]);
+  expect(children?.find(({ value }) => value === "on:search:pulls")?.count).toBe(2);
+  expect(children?.some(({ value }) => value === "on:search:issues")).toBe(false);
 });
 
 it("opens the highlighted PR on GitHub with Command+Enter", async () => {

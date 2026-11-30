@@ -12,9 +12,4 @@
 .panel-body .service-page { font-size: var(--text-sm); }
 .thread-evidence > section + section { margin-top: 20px; }
 /* A place drawn in the panel: its row's source drops under its words, beside the age. */
-.panel-body .service-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
-.panel-body .service-row-open { grid-column: 1; grid-row: 2; justify-self: start; }
 .panel-body .service-row-age { grid-column: 2; grid-row: 1; }
-.panel-body .work-row { grid-template-columns: auto minmax(0, 1fr) auto; }
-.panel-body .work-status { grid-column: 2; grid-row: 2; }
-.panel-body .work-row .service-row-age { grid-column: 3; grid-row: 1; }

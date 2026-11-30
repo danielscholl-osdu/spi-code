@@ -13,6 +13,7 @@ import type { UpstreamGap } from "../../upstream/contract.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";
 import { readOf } from "../service-upstream.js";
+import { forkRequests } from "./requests.js";
 
 /** What a held row was kept from; "record" is the repository's, older than its own fresh lists. */
 export type HeldSource = "pulls" | "issues" | "record" | "runs" | "security" | "radar" | "template";
@@ -83,6 +84,7 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     },
     template: { read: page.template, word: "template", at: at("template", repo, "template") },
   };
+  const requests = forkRequests({ model, facts, reads }, line);
   const gone = (url: string) =>
     (!!open && pulls.read && !open.rows.some((pr) => pr.url === url)) ||
     (past && !!lists?.pastPrs.data?.rows.some((pr) => pr.url === url && pr.mergedAt));
@@ -110,6 +112,8 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     issues: issues.read,
     held,
     heldFrom,
+    requests,
+    finished: requests.finished,
   };
 }
 

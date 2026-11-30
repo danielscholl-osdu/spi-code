@@ -12,7 +12,6 @@ import { AskButton } from "../../threads/AskButton.js";
 /** The page of the fork's repository a tab is about; the repository itself for the rest. */
 const PAGES: Readonly<Record<string, string>> = {
   pulls: "/pulls",
-  issues: "/issues",
   runs: "/actions",
   security: "/security",
 };

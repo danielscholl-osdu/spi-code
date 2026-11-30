@@ -27,7 +27,6 @@ const titles = [
   ".yours-head h2, .yours-where button, .yours-what, .today-calm",
   ".security-fig-label, .security-fig-who, .security-rule-title, .security-rule-sub, .security-repo-name small, .security-repo-top, .security-repo-rule-pill",
   ROW_LINES,
-  ".service-fold-head",
 ].join(", ");
 
 export const emoji = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|\u20E3/u;

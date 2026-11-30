@@ -549,9 +549,9 @@ async function captureSweepRulings(
   const search = '.service-page[aria-label="search"]';
   await captureSettled(
     window,
-    `document.querySelector('${search} [data-work="pr"] .service-list-unread') &&
-      document.querySelector('${search} [data-work="pr"] [data-row="507"]') &&
-      document.querySelector('${search} [data-tab="pulls"] .service-tab-count')?.textContent === "2 ⌀"`,
+    `document.querySelector('${search} .service-work .service-held') &&
+      document.querySelector('${search} .service-work [data-row="pulls:607"][data-held]') &&
+      document.querySelector('${search} [data-tab="pulls"] .service-tab-gap')`,
     join(output, `service-pulls-retained-${appearance}.png`),
   );
   await window.webContents.executeJavaScript('location.hash = "#service/search"');
@@ -1698,15 +1698,14 @@ export async function captureSmokeViews(
           await window.webContents.executeJavaScript(
             `void (Date.now = () => ${Date.parse(serviceSnapshot.sweptAt)})`,
           );
-          for (const [tab, kind, number] of [
-            ["pulls", "pr", searchWork?.pulls.rows.find(({ state }) => state === "open")?.number],
+          for (const [tab, rows] of [
+            ["pulls", searchWork?.pulls.rows.filter(({ state }) => state === "open")],
             [
               "issues",
-              "issue",
-              searchWork?.issues.rows.find(({ state, tracks }) => state === "open" && !tracks)
-                ?.number,
+              searchWork?.issues.rows.filter(({ state, tracks }) => state === "open" && !tracks),
             ],
           ] as const) {
+            const number = rows?.[0]?.number;
             assert(number, `Search fixture has a row for ${tab}`);
             await window.webContents.executeJavaScript(
               `location.hash = "#service/search/${tab}/${number}"`,
@@ -1714,7 +1713,8 @@ export async function captureSmokeViews(
             await captureSettled(
               window,
               `location.hash === "#service/search/${tab}/${number}" &&
-                document.querySelector('.service-page[aria-label="search"] [data-work=${kind}] [data-row="${number}"][data-open]')`,
+                document.querySelector('.service-page[aria-label="search"] [data-tab="pulls"][aria-selected="true"]') &&
+                document.querySelector('.service-page[aria-label="search"] .service-work [data-row][data-open]')`,
               join(output, `service-${tab}-${appearance}.png`),
             );
           }
@@ -1922,7 +1922,7 @@ ${VIEW_WIDTHS.map(
 ).join("\n")}
 <p><a href="forks.html">Today Forks, folded, unfolded and scrolled</a></p>
 <ul>${[
-      ["service-pulls-retained", "Retained Pull requests"],
+      ["service-pulls-retained", "PRs and issues kept from an older read"],
       ["service-doors-incomplete", "Incomplete service doors"],
       ["service-sync-halted", "Sync halted"],
       ["today-port", "Today's port row"],
@@ -1935,7 +1935,7 @@ ${VIEW_WIDTHS.map(
             .join(" · ")}</li>`,
       )
       .join("")}</ul>
-<h1>Search service tabs</h1><p>Compare the open row in each tab with the
+<h1>Search's PRs and issues</h1><p>Compare the open row of each kind with the
 <a href="service-design.html">service home mock</a>.</p>
 ${["pulls", "issues"]
   .map(

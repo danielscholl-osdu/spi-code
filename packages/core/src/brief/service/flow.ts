@@ -100,7 +100,8 @@ function prCell(input: ViewInput, station: Station, held: ForkMember | undefined
   const { upFork, runs } = input;
   const unread = station.notRead || station.state === "unread";
   const monitor = station.id === "integration" ? cascadeMonitor(upFork, runs, input.now) : undefined;
-  const open = prPart(station.pr);
+  const pr = station.pr && !input.requests.finished(station.pr.url) ? station.pr : undefined;
+  const open = prPart(pr);
   const missed = (monitor && station.state === "waiting-on-person") || held?.id.startsWith("cascade-missed:");
   if (missed && !station.pr && !(input.evidence.openList && input.sources.runs)) return { value: "?", unread: true };
   if (monitor && !station.pr && station.nextAt) {
@@ -115,15 +116,15 @@ function prCell(input: ViewInput, station: Station, held: ForkMember | undefined
   if (station.state === "stopped") return { value: "Failing", tone: "warn", sub: open };
   if (!unread && station.state === "in-progress")
     return { value: "Running", tone: "work", sub: open.length ? open : ageOf(activeRun(input, station.id === "sync" ? "sync" : "cascade")?.createdAt) };
-  if (unread) return station.pr ? { value: "1+", sub: open } : { value: "?", unread: true };
-  if (station.pr) return { value: "1", spoken: " open", sub: open };
+  if (unread) return pr ? { value: "1+", sub: open } : { value: "?", unread: true };
+  if (pr) return { value: "1", spoken: " open", sub: open };
   return { value: "0", tone: "ok", spoken: " open", sub: merged((station.id === "sync" ? upFork.syncMerged : upFork.merged)?.at) };
 }
 
 function doorCell(input: ViewInput, id: "template" | "release" | "dependabot" | "other", held: ForkMember | undefined): Omit<ServiceCell, "id" | "target"> {
   const { home } = input;
   const door = home.doors.find((entry) => entry.id === id);
-  const count = door?.count ?? door?.prs.length ?? 0;
+  const count = door?.count ?? door?.prs.filter(({ url }) => !input.requests.finished(url)).length ?? 0;
   const release = id === "release" ? home.releasePr : undefined;
   const partial = door?.count == null || (id === "release" && !release?.age && (release !== undefined || count > 0));
   if (held) return { value: capital(held.word), ...memberTone(held) };
@@ -174,6 +175,7 @@ export function serviceFlow(
   targets: ReadonlyMap<string, NonNullable<ServiceCell["target"]>>,
 ): ServiceCell[] {
   const { fork, home } = input;
+  const ids = (row: Pick<ServiceRow, "id" | "ids">) => [row.id, ...(row.ids ?? [])];
   const membersAt = (id: CellId) => members.filter(({ id: own, member, line }) =>
     id === "main" ? own === `main:${fork}`
       : member && !line.rollout ? member.station === id : id === "template" && !!line.rollout);
@@ -181,9 +183,9 @@ export function serviceFlow(
     const at = membersAt(id);
     return at.find(({ held }) => !held) ?? at[0];
   };
-  const shown = new Set(rows.map(({ id }) => id));
+  const shown = new Set(rows.flatMap((row) => [...ids(row), ...(row.fold ?? []).flatMap((group) => group.rows.flatMap(ids))]));
   const rowAt = (id: CellId, attached: string | undefined) => {
-    const row = [id === "main" ? `main:${fork}` : memberAt(id)?.id, attached].find((entry) => entry && (shown.has(entry) || home.overview.some((old) => old.id === entry)));
+    const row = [id === "main" ? `main:${fork}` : memberAt(id)?.id, attached].find((entry) => entry && shown.has(entry));
     return row ? { kind: "row" as const, id: row } : undefined;
   };
   const stations = home.stations.map((station): ServiceCell => {

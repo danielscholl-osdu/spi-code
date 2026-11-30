@@ -36,6 +36,7 @@ import { plainTitle } from "../text.js";
 import { scopeLabel } from "../threads/scopes.js";
 import type { ThreadSummary } from "../threads/store.js";
 import { TABS } from "../views/service/tabs.js";
+import { openRequests } from "../views/service/work.logic.js";
 import { causeRow } from "../views/today/CanWait.js";
 import { rowWhere } from "../views/today/parts.js";
 import { drawnCauses } from "../views/today/Table.js";
@@ -114,24 +115,15 @@ function serviceChildren(
   const service = body.services?.find((entry) => entry.service === id);
   if (!service?.home) return undefined;
   const items: PaletteItem[] = [];
-  for (const [tab, label, rows] of [
-    ["pulls", "PR", service.work?.pulls.rows.filter(({ state }) => state === "open")],
-    [
-      "issues",
-      "Issue",
-      service.work?.issues.rows.filter(({ state, tracks }) => state === "open" && !tracks),
-    ],
-  ] as const) {
-    for (const row of rows ?? []) {
-      items.push({
-        value: `on:${id}:${tab}:${row.number}`,
-        label: `${label} #${row.number} · ${row.title}`,
-        kind: "",
-        keywords: [id],
-        external: row.url,
-        target: { kind: "route", route: { kind: "service", id, tab, row: String(row.number) } },
-      });
-    }
+  for (const { row, route } of openRequests({ snapshot: body, id })) {
+    items.push({
+      value: `on:${id}:${route.tab}:${route.row}`,
+      label: `${route.tab === "pulls" ? "PR" : "Issue"} #${route.row} · ${row.what}`,
+      kind: "",
+      keywords: [id],
+      ...(row.link ? { external: row.link.url } : {}),
+      target: { kind: "route", route: { kind: "service", id, ...route } },
+    });
   }
   for (const tab of TABS) {
     if (!tab.count) continue;

@@ -28,6 +28,7 @@ import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
 import type { SweepProgress, SweepState } from "../../src/sweep/sweeper.js";
+import { servicePages, tabLines } from "../service-page";
 
 const START = "2026-10-14T00:00:00.000Z";
 const aliases = (query: string, pattern: RegExp, value: unknown) =>
@@ -1852,6 +1853,49 @@ function listHarness() {
   };
 }
 
+const SAID: Readonly<Record<keyof GithubLists, string[]>> = {
+  pullRequests: [
+    "0+ blocked, 0+ to do, 1+ open",
+    "Backlog △ partition's pull requests",
+    "  issues:12 | 1 open",
+    "Activity 14d",
+    "  activity:other | 2 merged",
+    "    1 32",
+    "  issues:52 | 1 closed",
+  ],
+  issues: [
+    "0+ blocked, 0+ to do, 1+ open",
+    "Backlog",
+    "  pulls:2 | 1 open",
+    "  Issues not read 00:00",
+    "  ~issues:11 | 1 open",
+    "Activity 14d",
+    "  activity:other | 2 merged",
+    "    1 32",
+    "  issues:52 | 1 closed",
+  ],
+  pastPrs: [
+    "0+ blocked, 0+ to do, 2 open",
+    "Backlog",
+    "  pulls:2 | 1 open",
+    "  issues:12 | 1 open",
+    "Activity △ partition's merged pull requests",
+    "  issues:52 | 1 closed",
+    "  Merged pull requests not read 00:00",
+    "  ~pulls:31 | 1 merged",
+  ],
+  closedIssues: [
+    "0+ blocked, 0+ to do, 2 open",
+    "Backlog",
+    "  pulls:2 | 1 open",
+    "  issues:12 | 1 open",
+    "Activity △ partition's closed issues",
+    "  activity:other | 2 merged",
+    "    1 32",
+    "  Closed issues not read 00:00",
+    "  ~issues:51 | 1 closed",
+  ],
+};
 test.each(githubListFields)(
   "the sweeper retains only the failed %s list beside the legacy repository",
   async (field) => {
@@ -1909,6 +1953,9 @@ test.each(githubListFields)(
         { state: "merged" },
       ]);
     }
+
+    const page = servicePages(facts, reads, clock.now(), ctx).views.get("partition");
+    expect(page && tabLines(page)).toEqual(SAID[field]);
 
     h.fail(undefined);
     h.next();

@@ -15,13 +15,16 @@ import type { FocusItem } from "../index.js";
 import { todayInFlight, type TodayLine } from "../lines.js";
 import { doorsOf, forkReads, stationsOf } from "../service-home.js";
 import type { TodayMoving } from "../today-summary.js";
+import { afterSections, type Causes, emptySyncs } from "./after.js";
 import { automation } from "./automation.js";
 import type { ServiceView } from "./contract.js";
 import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
 import { forkMembers, statusSums } from "./members.js";
 import { serviceSections } from "./overview.js";
+import type { Requests } from "./requests.js";
 import { runsPage } from "./runs.js";
+import { workPage } from "./work.js";
 
 type Source = {
   model: Model;
@@ -35,6 +38,7 @@ type Source = {
   fleet: Pick<ReturnType<typeof todayFleet>, "environment">;
   environment: FlowEnvironment;
   moving: readonly Pick<TodayMoving, "place" | "at" | "fork">[];
+  causes: Causes;
 };
 
 export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "fleet" | "environment"> & {
@@ -50,6 +54,7 @@ export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "flee
   target: string | undefined;
   sources: ReturnType<typeof forkReads>;
   evidence: ForkEvidence;
+  requests: Requests;
   alerts: RepoAlerts | undefined;
   templateRunning: boolean;
   /** What the page's rows open. */
@@ -64,6 +69,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
   const { model, facts, reads, homes, lines } = source;
   const flown = todayInFlight(model, source.items, source.now, source.context, source)
     .map(({ line, member }) => ({ ...line, members: [member], forks: [member.fork], status: [{ n: 1, word: "running" }] }));
+  const empty = emptySyncs(source);
   return new Map(model.lines.flatMap((line): [string, ServiceView][] => {
     const { id: fork, repo } = line.fork;
     const sweep = homes.get(fork);
@@ -71,6 +77,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     if (!sweep || !upFork) return [];
     const sources = forkReads(facts, reads, line);
     const evidence = forkEvidence(source, line, sources);
+    const { requests } = evidence;
     const home = evidence.pulls === sources.pulls ? sweep : {
       ...sweep,
       stations: stationsOf(source, line, upFork, sweep.overview, evidence.pulls, sources.runs, sources.upstream),
@@ -83,7 +90,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,
       fork, line, upFork, home, queue: model.queue.items,
       runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
-      sources, evidence, alerts: facts.security.data?.[repo],
+      sources, evidence, requests, alerts: facts.security.data?.[repo],
       templateRunning: source.moving.some((row) => row.place === "engineering" && !row.at && row.fork === fork),
       shown: new Set([...members, ...flights].flatMap(({ member }) => member?.primary?.url ?? [])),
     };
@@ -91,7 +98,9 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const { section, targets } = automation(input, needs, flights);
     const sections = section ? [...needs, section] : needs;
     const unread = evidence.gaps;
-    const cells = serviceFlow(input, members, sections.flatMap(({ rows }) => rows), targets);
+    const after = afterSections(input, source.causes, empty);
+    const shown = [...sections.flatMap(({ rows }) => rows), ...after.flatMap(({ rows, held }) => [...rows, ...(held ?? []).flatMap((group) => group.rows)])];
+    const cells = serviceFlow(input, members, shown, targets);
     const use = cells.find(({ id }) => id === "environment")?.gap;
     const gaps = use && !unread.some(({ text }) => text === "environment")
       ? [...unread, { id: `${fork}:environment`, text: use }] : unread;
@@ -105,7 +114,8 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       chips: { blocked: { n: sums.blocked, atLeast: hidesBlocked }, todo: { n: sums.waiting, atLeast: hidesTodo } },
       gaps,
       runs: runsPage(input, facts.serviceRuns?.[repo], !!facts.runs.error, sections),
-      overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections },
+      work: workPage(input, members, needs, section),
+      overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections, after },
     }]];
   }));
 }

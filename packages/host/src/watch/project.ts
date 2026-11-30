@@ -123,6 +123,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     fleet: briefing.today.fleet,
     environment: briefing.environment,
     moving: briefing.today.moving,
+    causes: briefing.today.causes,
   });
   const viewed = services.map((service) => {
     const view = views.get(service.service);

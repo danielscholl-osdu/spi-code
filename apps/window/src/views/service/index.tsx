@@ -12,7 +12,7 @@ import { todayRead } from "../today/read.js";
 import { ServiceFlow } from "./flow.js";
 import { Header } from "./Header.js";
 import { TabBar } from "./TabBar.js";
-import { TABS } from "./tabs.js";
+import { TABS, tabOf } from "./tabs.js";
 import "../today/today.css";
 import "./service.css";
 
@@ -35,8 +35,7 @@ export default function ServicePage({
   const service = snapshot?.services?.find((entry) => entry.service === id);
   const { home, view } = service ?? {};
   const read = todayRead(snapshot ?? null, progress, requested);
-  const [first] = TABS;
-  const active = TABS.find((entry) => entry.id === tab) ?? first;
+  const active = tabOf(tab);
   return (
     <section className="service-page today" data-view-pane="service" aria-label={id}>
       <Header id={id} home={home} view={view} tab={active?.id ?? ""} />
@@ -82,7 +81,7 @@ function Home({
   const threads = useStore(threadStore, (state) => state.threads);
   const [focus, setFocus] = useState(0);
   const [first] = TABS;
-  const active = TABS.find((entry) => entry.id === tab) ?? first;
+  const active = tabOf(tab);
   if (!active) return null;
   const props = { id, home, view, snapshot, threads, reading };
   return (
@@ -104,7 +103,12 @@ function Home({
         }
       />
       <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${active.id}`}>
-        <active.Panel {...props} row={tab === active.id ? row : undefined} focus={focus} />
+        <active.Panel
+          {...props}
+          tab={tab}
+          row={tab && (tab === active.id || active.also?.includes(tab)) ? row : undefined}
+          focus={focus}
+        />
       </div>
     </div>
   );

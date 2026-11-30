@@ -93,7 +93,12 @@ it("draws Blocked before To do, red main first, then the deadline, then the olde
   await mount(stateOf("red"), "search");
   expect(
     [...container.querySelectorAll(".yours-head h2")].map((heading) => words(heading)),
-  ).toEqual(["Blocked", "To do"]);
+  ).toEqual([
+    "Blocked",
+    "To do",
+    expect.stringMatching(/^Backlog/),
+    expect.stringMatching(/^Activity/),
+  ]);
   expect(rows("blocked")).toEqual(["main:search", "sync-run:search"]);
   expect(rows("waiting")).toEqual(["rollout:search", "gate2:search", "gate1:search"]);
   expect(container.querySelectorAll(".yours-cols")).toHaveLength(1);
@@ -254,12 +259,11 @@ it("opens nothing on a row core has no item for, and leads it to Template", asyn
   expect(window.location.hash).toBe("#engineering-system");
 });
 
-it("says the rows were not read, and keeps the folds, on a sweep saved before core gave a view", async () => {
+it("says the rows were not read on a sweep saved before core gave a view", async () => {
   const body = stateOf("busy");
   for (const service of body.services ?? []) delete service.view;
   await mount(body, "search");
   expect(text(".service-quiet")).toBe("⌀ This fork's rows were not read.");
-  expect(text('.service-fold[data-section="can-wait"] b')).toBe("Can wait 6");
 });
 
 it.each(["UTC", "Pacific/Kiritimati"])(
