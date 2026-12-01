@@ -31,7 +31,7 @@ import {
   flattenUpstreamWords,
   isUpstreamFit,
   RADAR_TOOL,
-  UPSTREAM_ROW_TOOL,
+  UPSTREAM_ROW_KIND,
 } from "../threads/context/upstream.js";
 import {
   buildGatedTool,
@@ -78,9 +78,10 @@ const metadata = (name: string): ToolMetadata =>
 const reading = (view: ViewSnapshot, match: (anchor: Fields) => boolean) =>
   view.readings.find(({ anchor }) => match(anchor))?.content ?? NOT_READ;
 
-function placeAnswer({ reading, fit, kind, ...rest }: PlaceRead): Answer {
+function placeAnswer(found: PlaceRead): Answer {
+  const { reading, fit, kind, ...rest } = found;
   const value = { ...(kind === undefined ? {} : { kind }), reading };
-  return fit && isUpstreamFit(fit.tool)
+  return fit && isUpstreamFit(found)
     ? { ...rest, value, bounded: true, readingLists: fit.lists }
     : { ...rest, value };
 }
@@ -247,11 +248,11 @@ const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_inspect"),
     description:
-      "One item by id (a Today member, station:, upstream:, release:, run:, hold:, theme:, pr:, issue: and the like): cause, effect, next step, evidence and what was not read.",
+      "One item by id: cause, effect, next step, evidence and what was not read. An Upstream pane row id (including an mr: id) gives its reading. Items that do not fit are counted in leftOut.",
     args: z.strictObject({ id: z.string().min(1) }),
     read: async (sweep, { id }) => {
       const row = readPlace(sweep.view, id);
-      if (row?.fit?.tool === UPSTREAM_ROW_TOOL) return placeAnswer(row);
+      if (row?.kind === UPSTREAM_ROW_KIND) return placeAnswer(row);
       const answer = await sweep.inspect(id);
       if (!answer) return { found: false, reason: `Nothing in the saved sweep has the id ${id}.` };
       return {

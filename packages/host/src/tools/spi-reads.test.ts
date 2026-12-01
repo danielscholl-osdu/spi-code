@@ -205,6 +205,17 @@ describe("SPI read tools over the saved sweep", () => {
     expect(await call(name, args)).toMatchObject({ sweptAt: view.sweptAt, found: false });
   });
 
+  it.each(["place:upstream", "place:security", "service:storage"])(
+    "spi_inspect refuses the place id %s",
+    async (id) => {
+      expect(await call("spi_inspect", { id })).toEqual({
+        sweptAt: "2026-11-06T14:02:00.133Z",
+        found: false,
+        reason: `Nothing in the saved sweep has the id ${id}.`,
+      });
+    },
+  );
+
   it.each(ALL.filter((name) => name !== "spi_inspect"))(
     "%s gives an at that spi_evidence can answer",
     async (name) => {

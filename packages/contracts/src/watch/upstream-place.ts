@@ -161,7 +161,7 @@ export function upstreamRowSubject(
         return member ? { kind: "today" as const, line, member } : undefined;
       }
       if (id === `upstream:${stage.id}:${fork}`) return { kind: "fork" as const, row, stage, fork };
-      const iid = /^mr:[^!\s]+!([1-9][0-9]*)$/u.exec(id)?.[1];
+      const iid = /^mr:[^!\s\p{Cc}\p{Cf}]+!([1-9][0-9]*)$/u.exec(id)?.[1];
       if (iid) return { kind: "mr" as const, row, stage, fork, iid };
     }
   }

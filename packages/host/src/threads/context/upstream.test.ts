@@ -2026,6 +2026,28 @@ it("does not follow a pane id that disappeared or promote an alias when lines ar
   expect(JSON.parse(prior.chip.content)).toMatchObject({ sweptAt: "2026-11-06T14:02:00.133Z" });
 });
 
+it("offers no subject for a merge request row without a fork", () => {
+  const { upstreamPlace: pane, briefing } = structuredClone(recorded);
+  const id = "mr:osdu/platform/system/storage!1248";
+  const change = pane?.stages.open.change.sections
+    .flatMap(({ rows }) => rows)
+    .find((row) => row.id === id);
+  if (!change) throw new Error("Expected the recorded storage merge request row");
+  change.where = forksFigure(2);
+  expect(upstreamRowSubject(pane, briefing.lines, id)).toBeUndefined();
+});
+
+it("offers no subject when a pane row and its Today member name different forks", () => {
+  const { upstreamPlace: pane, briefing } = projected([]).view;
+  const id = "upstream:open:storage";
+  const member = briefing.lines
+    ?.flatMap(({ members }) => members)
+    .find((member) => member.id === "gate1:workflow");
+  if (!member) throw new Error("Expected the recorded workflow Today member");
+  member.id = id;
+  expect(upstreamRowSubject(pane, briefing.lines, id)).toBeUndefined();
+});
+
 it.each([
   {
     name: "credentials",
@@ -2234,6 +2256,43 @@ it("preserves earlier groups, Status and gaps when fitting 100 items in UTF-8 by
   }
 });
 
+it("keeps the counts of groups emptied by the chip bound", async () => {
+  const { view, pane } = blankPane();
+  const id = "upstream:open:storage";
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    id: `item:${i}`,
+    title: `${i} ${"t".repeat(100)}`,
+  }));
+  pane.stages.open.fork.sections = [
+    {
+      id: "review",
+      label: "Review",
+      rows: [
+        row({
+          id,
+          groups: [
+            { id: "first", label: "First", count: exact(40), items: items.slice(0, 40) },
+            { id: "second", label: "Second", count: exact(30), items: items.slice(40, 70) },
+            { id: "third", label: "Third", count: exact(30), items: items.slice(70) },
+          ],
+        }),
+      ],
+    },
+  ];
+  const { chip, bytes } = await rowOutputs(saved(view), id);
+  expect(bytes).toBeLessThanOrEqual(6000);
+  expect(chip.reading).toHaveProperty("groups.0.items.length", 40);
+  expect(chip.reading).toHaveProperty("groups.1", {
+    label: "Second",
+    count: { n: 30, atLeast: false },
+  });
+  expect(chip.reading).toHaveProperty("groups.2", {
+    label: "Third",
+    count: { n: 30, atLeast: false },
+  });
+  expect(chip.reading).toHaveProperty("leftOut", { "groups.1.items": 30, "groups.2.items": 30 });
+});
+
 it("keeps the merge count without an item list and falls back when the reading cannot fit", async () => {
   const { view, pane } = blankPane();
   const id = "upstream:queued:storage";
@@ -2308,3 +2367,24 @@ it("does not claim an open row's wrong fork, shared id, malformed MR, or nested 
     groups: [{ items: [{ title: "Only under the row" }] }],
   });
 });
+
+it.each(["mr:project\u0000!794", "mr:project\u202E!794"])(
+  "refuses a pane MR id containing a control character (%j)",
+  async (id) => {
+    const { view, pane } = blankPane();
+    pane.stages.open.change.sections = [
+      { id: "review", label: "Review", rows: [row({ id, rest: "Open" })] },
+    ];
+    const sweep = saved(view);
+    expect(upstreamRowSubject(pane, view.briefing.lines, id)).toBeUndefined();
+    expect(await chipFromSweep(() => sweep, id, journalOutputRedactor)).toEqual({
+      ok: false,
+      reason: `Nothing in the latest sweep has the id ${id}.`,
+    });
+    expect(JSON.parse(await radar(sweep, "spi_inspect", { id }))).toEqual({
+      sweptAt: "2026-11-06T14:02:00.133Z",
+      found: false,
+      reason: `Nothing in the saved sweep has the id ${id}.`,
+    });
+  },
+);

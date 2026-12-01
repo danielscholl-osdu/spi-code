@@ -86,9 +86,7 @@ function full({ kind, result }: InspectAnswer, { sweptAt, reads }: ChipSweep) {
 
 /** A place's chip carries its reading; its evidence is the pointer spi_evidence answers. */
 function placeFull(id: string, found: PlaceRead, { sweptAt, reads }: ChipSweep) {
-  const notRead = isUpstreamFit(found.fit?.tool)
-    ? (found.notRead ?? [])
-    : gapsOf(found.state, found.notRead);
+  const notRead = isUpstreamFit(found) ? (found.notRead ?? []) : gapsOf(found.state, found.notRead);
   return {
     id,
     kind: found.kind ?? "place",
@@ -174,7 +172,7 @@ export function packPlace(
   sweep: ChipSweep,
   redactor: SpiRedactor,
 ): ChipOutcome {
-  return pack(placeFull(id, found, sweep), redactor, found.fit);
+  return pack(placeFull(id, found, sweep), redactor, found);
 }
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -200,6 +198,7 @@ export function cutReading<T>(
   budget: number,
   lists: readonly ReadingList[],
   build: (reading: JsonValue, named: readonly string[]) => T,
+  { omitEmptyGroups = false } = {},
 ): T | undefined {
   if (reading === null || typeof reading !== "object" || Array.isArray(reading)) return undefined;
   const fields = { ...reading } as ReadingFields;
@@ -211,7 +210,9 @@ export function cutReading<T>(
     if (!Array.isArray(items)) return [];
     const copy = [...items];
     parent[key] = copy;
-    return [{ name, items: copy, total: items.length }];
+    return [
+      { name, parent, key, items: copy, total: items.length, nested: typeof path !== "string" },
+    ];
   });
   const shortened = () => {
     const short = kept.filter(({ items, total }) => items.length < total);
@@ -230,6 +231,7 @@ export function cutReading<T>(
   for (const list of [...kept].reverse()) {
     while (list.items.length > 0) {
       list.items.pop();
+      if (omitEmptyGroups && list.nested && list.items.length === 0) delete list.parent[list.key];
       const result = shortened();
       if (size(result) <= budget) return result;
     }
@@ -248,17 +250,25 @@ function cut(whole: Draft, { budget, lists, tool }: PlaceFit) {
         reading,
         trimmed: `Over ${budget} UTF-8 bytes, so this chip left out ${named.join(" and ")}. Use ${tool} for the rest.`,
       }) as PackedChip["chip"],
+    { omitEmptyGroups: true },
   );
 }
 
-function pack(draft: Record<string, unknown>, redactor: SpiRedactor, fit?: PlaceFit): ChipOutcome {
+function pack(
+  draft: Record<string, unknown>,
+  redactor: SpiRedactor,
+  place?: PlaceRead,
+): ChipOutcome {
   try {
     const safe = redactSpiValue(draft, redactor);
-    const whole = (isUpstreamFit(fit?.tool) ? flattenUpstreamWords(safe, redactor) : safe) as Draft;
+    const whole = (
+      place && isUpstreamFit(place) ? flattenUpstreamWords(safe, redactor) : safe
+    ) as Draft;
     const { id, sweptAt } = whole;
     if (typeof id !== "string" || typeof sweptAt !== "string" || !Array.isArray(whole.evidence)) {
       return { ok: false, reason: "Context chip withheld." };
     }
+    const fit = place?.fit;
     const budget = fit?.budget ?? CHIP_BYTE_BUDGET;
     const fullContent = JSON.stringify(whole);
     const trimmed = Buffer.byteLength(fullContent) > budget;
