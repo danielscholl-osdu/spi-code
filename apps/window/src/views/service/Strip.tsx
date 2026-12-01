@@ -47,7 +47,11 @@ export function Result({ row: { result, gaps, running } }: { row: ServiceRow }) 
           <GapMark key={id} what={text} />
         ))}
       </span>
-      {running && <span className="service-result-running">{partsText([running], now)}</span>}
+      {running && (
+        <span className="service-result-running" data-state={running.text}>
+          {partsText([running], now)}
+        </span>
+      )}
     </span>
   );
 }

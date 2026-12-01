@@ -66,7 +66,7 @@ export function Section({
 export type StatusPair = {
   n: number | string;
   word: string;
-  tone?: "ok" | "bad" | undefined;
+  tone?: "ok" | "bad" | "work" | undefined;
   title?: string | undefined;
 };
 
