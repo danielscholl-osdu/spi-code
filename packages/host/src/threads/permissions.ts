@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import type { PermissionHandler, PermissionRequest } from "@github/copilot-sdk";
+import type { PermissionHandler, PermissionRequest } from "@microsoft/copilot-sdk";
 import { type AccessMode, REDACTION_MARKER, type RuntimeEvents } from "@spi-code/threads";
 import type { SandboxWorkspace } from "../copilot/sandbox.js";
 

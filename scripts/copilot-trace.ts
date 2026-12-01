@@ -1,14 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { register } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import {
   type Message,
   PROTOCOL_VERSION,
@@ -78,20 +77,6 @@ const { appStyle, mixedFixtureInput } = (await import(
 )) as typeof import("../packages/host/build/watch/snapshot-fixture.js");
 const PIN = ["repos", "azure", "osdu-spi-partition", "checkout", "README.md"];
 const LONG = 2000;
-
-function readCredential(): string {
-  const stored = execFileSync(
-    "/usr/bin/security",
-    ["find-generic-password", "-s", "gh:github.com", "-w"],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000 },
-  ).trim();
-  const wrapper = "go-keyring-base64:";
-  const token = stored.startsWith(wrapper)
-    ? Buffer.from(stored.slice(wrapper.length), "base64").toString("utf8")
-    : stored;
-  if (!token) throw new Error("Credential unavailable");
-  return token;
-}
 
 type Op<K extends TraceOp["op"]> = Extract<TraceOp, { op: K }>;
 type SendOp = Extract<HostOp, { action: "send" }>;
@@ -207,7 +192,7 @@ function recording(runtime: CopilotRuntime, recorder: Recorder) {
 
 type Live = Awaited<ReturnType<typeof liveHarness>>;
 
-async function liveHarness(token: string) {
+async function liveHarness(tokens: Set<string>) {
   const directory = await mkdtemp(join(await realpath(tmpdir()), "spi-copilot-trace-"));
   const storePath = join(directory, "runs.sqlite");
   openStore(storePath).close();
@@ -265,10 +250,14 @@ async function liveHarness(token: string) {
       git: async () => git,
       workspaces: (runner) => new ScopeWorkspaces(runner),
       runtime: async (onCredential) => {
-        const runtime = new CopilotRuntime(
-          { appDataDir: directory, capturedPath, onCredential },
-          async () => token,
-        );
+        const runtime = new CopilotRuntime({
+          appDataDir: directory,
+          capturedPath,
+          onCredential: (token) => {
+            tokens.add(token);
+            onCredential(token);
+          },
+        });
         recording(runtime, recorder);
         return runtime;
       },
@@ -465,17 +454,18 @@ const scenarios: Record<Scenario, (live: Live) => Promise<string[]>> = {
   },
 };
 
-function finalize(ops: TraceOp[], token: string, directory: string): TraceOp[] {
+function finalize(ops: TraceOp[], tokens: ReadonlySet<string>, directory: string): TraceOp[] {
   const home = homedir();
   const original = JSON.parse(
     JSON.stringify(ops).replaceAll(directory, "$APP_DATA").replaceAll(home, "~"),
   ) as JsonValue[];
-  const { journal } = createToolOutputRedactor([token]);
+  const { journal } = createToolOutputRedactor(tokens);
   const redacted = original.map((op) => journal.value(op));
   const changed = protectedChanges(original, redacted);
   if (changed.length) throw new Error(`Redaction changed protected fields: ${changed.join(", ")}`);
   const text = JSON.stringify(redacted);
-  if (text.includes(token)) throw new Error("The trace holds the session credential.");
+  if ([...tokens].some((token) => text.includes(token)))
+    throw new Error("The trace holds the session credential.");
   const leaks = findLeaks(text);
   if (leaks.length) throw new Error(`The trace holds ${leaks.join(", ")}.`);
   return redacted.map(shorten) as TraceOp[];
@@ -491,18 +481,20 @@ function shorten(value: JsonValue): JsonValue {
   return value;
 }
 
-let token = "";
+const tokens = new Set<string>();
 function diagnostic(error: unknown): string {
   const message = error instanceof Error ? error.message : "unknown error";
-  const redacted = token ? message.replaceAll(token, "[redacted]") : message;
+  const redacted = [...tokens].reduce(
+    (text, token) => text.replaceAll(token, "[redacted]"),
+    message,
+  );
   return findLeaks(redacted).length ? "[redacted]" : redacted;
 }
 
 let live: Live | undefined;
 let failed = false;
 try {
-  token = readCredential();
-  live = await liveHarness(token);
+  live = await liveHarness(tokens);
   for (const scenario of chosen) {
     const recorder = live.begin();
     recorder.log({ op: "trace", scenario, sdk, scope });
@@ -517,7 +509,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     const opened = new Set(recorder.ops.flatMap((op) => (op.op === "open" ? [op.sessionId] : [])));
     const own = recorder.ops.filter((op) => !("sessionId" in op) || opened.has(op.sessionId));
-    const ops = finalize(own, token, live.directory);
+    const ops = finalize(own, tokens, live.directory);
     console.log(`${scenario}: ${outcomes.join(", ")}`);
     if (scenario === "spi-tool") {
       for (const line of usageAround(ops)) console.log(`  ${line}`);

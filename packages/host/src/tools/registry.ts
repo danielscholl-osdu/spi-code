@@ -1,7 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { SessionConfig, Tool, ToolHandler, ToolInvocation } from "@github/copilot-sdk";
+import type {
+  CreateSessionOptions,
+  Tool,
+  ToolHandler,
+  ToolInvocation,
+} from "@microsoft/copilot-sdk";
 import { z } from "zod";
 import { buildPermissionGate, buildSessionToolFilter } from "./permission-gate.js";
 import { APPENDIX_A_TOOLS, type ToolMetadata } from "./tool-names.js";
@@ -81,18 +86,11 @@ export function buildGatedTool<S extends z.ZodType>(
   };
 }
 
-export type StubSessionConfig = Pick<SessionConfig, "onPermissionRequest"> & {
-  registry: GatedTool[];
-  tools: GatedTool["tool"][];
-  availableTools: string[];
-  onPermissionRequest: NonNullable<SessionConfig["onPermissionRequest"]>;
-};
-
 // The check is host-supplied, never taken from model arguments; M0 has no approval store.
 export function createStubSessionConfig(
   check: TierCheck = checkStubTier,
   implemented: readonly GatedTool[] = [],
-): StubSessionConfig {
+) {
   const registry = APPENDIX_A_TOOLS.map(
     (metadata) =>
       implemented.find(({ name }) => name === metadata.name) ??
@@ -100,9 +98,11 @@ export function createStubSessionConfig(
   );
   const tools = registry.map(({ tool }) => tool);
   const config = {
-    tools,
-    ...buildSessionToolFilter(tools.map((tool) => tool.name)),
-    onPermissionRequest: buildPermissionGate(),
-  } satisfies Pick<SessionConfig, "tools" | "availableTools" | "onPermissionRequest">;
+    tools: {
+      definitions: tools,
+      ...buildSessionToolFilter(tools.map((tool) => tool.name)),
+    },
+    permissions: { onRequest: buildPermissionGate() },
+  } satisfies Pick<CreateSessionOptions, "tools" | "permissions">;
   return { ...config, registry };
 }

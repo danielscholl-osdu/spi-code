@@ -6,10 +6,10 @@ import { join } from "node:path";
 import type {
   CopilotClient,
   CopilotSession,
+  CreateSessionOptions,
   MessageOptions,
   PermissionHandler,
-  SessionConfig,
-} from "@github/copilot-sdk";
+} from "@microsoft/copilot-sdk";
 import {
   buildSandboxConfig,
   type CopilotSandboxState,
@@ -22,10 +22,10 @@ import {
   sandboxUnavailable,
 } from "./sandbox.js";
 
-export type ThreadSessionOptions = Pick<
-  SessionConfig,
-  "model" | "reasoningEffort" | "systemMessage" | "tools" | "hooks"
-> & {
+export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemMessage"> & {
+  readonly reasoningEffort?: NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"];
+  readonly tools?: NonNullable<CreateSessionOptions["tools"]>["definitions"];
+  readonly hooks?: NonNullable<CreateSessionOptions["hooks"]>["handlers"];
   readonly resumeId?: string;
   readonly onPermissionRequest: PermissionHandler;
   readonly onPermissionDenied?: PermissionHandler;
@@ -95,20 +95,23 @@ export async function openSandboxedThread(
   const preflights = platform === "darwin" && workspace.clonePath !== undefined;
   const initialTools = sandboxToolList(customTools, state, workspace);
   if (preflights) initialTools.push("builtin:bash");
-  const config: SessionConfig = {
+  const config: CreateSessionOptions = {
     model: options.model ?? "auto",
-    ...(options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort }),
+    ...(options.reasoningEffort === undefined
+      ? {}
+      : { inference: { reasoningEffort: options.reasoningEffort } }),
     ...(options.systemMessage ? { systemMessage: options.systemMessage } : {}),
-    ...(options.tools ? { tools: options.tools } : {}),
-    ...(options.hooks ? { hooks: options.hooks } : {}),
-    availableTools: initialTools,
-    gitHubToken: token,
+    ...(options.hooks ? { hooks: { handlers: options.hooks } } : {}),
+    tools: {
+      ...(options.tools ? { definitions: options.tools } : {}),
+      availableTools: initialTools,
+      search: { enabled: false },
+    },
+    github: { token },
     workingDirectory: workspace.worktreePath ?? workspace.clonePath ?? workspace.tempPath,
     enableConfigDiscovery: false,
-    toolSearch: { enabled: false },
-    streaming: true,
-    sandboxConfig,
-    onPermissionRequest: permission,
+    events: { streaming: true },
+    permissions: { sandbox: sandboxConfig, onRequest: permission },
   };
   let setupDir: string | undefined;
   const cleanSetup = () =>
@@ -122,7 +125,7 @@ export async function openSandboxedThread(
     void cleanSetup().catch(() => {});
   });
   const updateTools = (availableTools: string[]) =>
-    session.rpc.options.update({ availableTools, toolFilterPrecedence: "excluded" });
+    session.rpc.options.update({ tools: { availableTools, filterPrecedence: "excluded" } });
   try {
     if (preflights) {
       try {
@@ -139,19 +142,23 @@ export async function openSandboxedThread(
         );
         const filesystem = sandboxConfig.userPolicy?.filesystem;
         await session.rpc.options.update({
-          availableTools: initialTools,
-          toolFilterPrecedence: "excluded",
-          sandboxConfig: {
-            ...sandboxConfig,
-            userPolicy: {
-              ...sandboxConfig.userPolicy,
-              filesystem: {
-                ...filesystem,
-                readonlyPaths: [...(filesystem?.readonlyPaths ?? []), script],
+          tools: {
+            availableTools: initialTools,
+            filterPrecedence: "excluded",
+            shell: { initScripts: [{ path: script, shell: "bash" }] },
+          },
+          permissions: {
+            sandbox: {
+              ...sandboxConfig,
+              userPolicy: {
+                ...sandboxConfig.userPolicy,
+                filesystem: {
+                  ...filesystem,
+                  readonlyPaths: [...(filesystem?.readonlyPaths ?? []), script],
+                },
               },
             },
           },
-          shell: { initScripts: [{ path: script, shell: "bash" }] },
         });
         await session.rpc.tools.initializeAndValidate();
         state = await runSandboxPreflight(

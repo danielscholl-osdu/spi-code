@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 
 export type HostOp =
   | {
@@ -48,22 +49,24 @@ export type Scenario = (typeof SCENARIOS)[number];
 // Resolves to the source folder from both test/traces and build/traces.
 export const tracesRoot = fileURLToPath(new URL("../../test/traces/", import.meta.url));
 
-function packageVersion(from: string): string {
-  let directory = from;
-  for (;;) {
-    const candidate = join(directory, "node_modules", "@github", "copilot-sdk", "package.json");
-    try {
-      return (JSON.parse(readFileSync(candidate, "utf8")) as { version: string }).version;
-    } catch {
-      const parent = dirname(directory);
-      if (parent === directory) throw new Error("The Copilot SDK is not installed.");
-      directory = parent;
-    }
-  }
-}
-
 export function installedSdkVersion(): string {
-  return packageVersion(dirname(dirname(tracesRoot)));
+  const require = createRequire(import.meta.url);
+  const name = "@microsoft/copilot-sdk";
+  let directory = dirname(require.resolve(name));
+  for (;;) {
+    try {
+      const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
+        name?: string;
+        version?: string;
+      };
+      if (manifest.name === name && manifest.version) return manifest.version;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const parent = dirname(directory);
+    if (parent === directory) throw new Error("The Copilot SDK version could not be resolved.");
+    directory = parent;
+  }
 }
 
 export function traceVersions(): string[] {

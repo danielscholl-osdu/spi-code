@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { CopilotClient, type ToolResultObject } from "@github/copilot-sdk";
+import { CopilotClient, RuntimeConnection, type ToolResultObject } from "@microsoft/copilot-sdk";
 import { buildClientOptions } from "../packages/host/dist/copilot/runtime.js";
 import { modelOutputRedactor } from "../packages/threads/dist/index.js";
 
@@ -46,64 +46,69 @@ async function runShell(
   let failureHookSaw = observation(undefined);
   const session = await client.createSession({
     model: "auto",
-    ...(token === undefined ? {} : { gitHubToken: token }),
+    ...(token === undefined ? {} : { github: { token } }),
     workingDirectory: cwd,
-    streaming: true,
-    availableTools: ["builtin:bash"],
-    toolSearch: { enabled: false },
+    events: { streaming: true },
+    tools: { availableTools: ["builtin:bash"], search: { enabled: false } },
     enableConfigDiscovery: false,
-    sandboxConfig: {
-      enabled: true,
-      allowBypass: false,
-      allowDevToolAccess: false,
-      addCurrentWorkingDirectory: false,
-      auth: { gh: false, git: false },
-      userPolicy: {
-        filesystem: { readwritePaths: [cwd], deniedPaths: [homedir()] },
-        network: { allowOutbound: false, allowLocalNetwork: false },
-        seatbelt: { keychainAccess: false },
+    permissions: {
+      sandbox: {
+        enabled: true,
+        allowBypass: false,
+        allowDevToolAccess: false,
+        allowTempStorage: false,
+        addCurrentWorkingDirectory: false,
+        auth: { gh: false, git: false },
+        userPolicy: {
+          capabilities: [],
+          filesystem: { readwritePaths: [cwd], deniedPaths: [homedir()] },
+          network: { allowOutbound: false, allowLocalNetwork: false },
+          seatbelt: { keychainAccess: false },
+        },
       },
-    },
-    onPermissionRequest: (request) => {
-      if (
-        request.kind !== "shell" ||
-        request.fullCommandText !== command ||
-        request.requestSandboxBypass ||
-        request.managedApprovalRequired
-      ) {
-        return { kind: "reject" };
-      }
-      return { kind: "approve-once" };
+      onRequest: (request) => {
+        if (
+          request.kind !== "shell" ||
+          request.fullCommandText !== command ||
+          request.requestSandboxBypass ||
+          request.managedApprovalRequired
+        ) {
+          return { kind: "reject" };
+        }
+        return { kind: "approve-once" };
+      },
     },
     hooks: {
-      onPreToolUse: ({ toolName, toolArgs }) => {
-        if (
-          (toolName === "bash" || toolName === "builtin:bash") &&
-          commandOf(toolArgs) === command
-        ) {
-          if (injectInvalidMode) {
-            return {
-              permissionDecision: "allow",
-              modifiedArgs: { command, description: "Read the probe fixture", mode: fixture },
-            };
+      handlers: {
+        onPreToolUse: ({ toolName, toolArgs }) => {
+          if (
+            (toolName === "bash" || toolName === "builtin:bash") &&
+            commandOf(toolArgs) === command
+          ) {
+            if (injectInvalidMode) {
+              return {
+                permissionDecision: "allow",
+                modifiedArgs: { command, description: "Read the probe fixture", mode: fixture },
+              };
+            }
+            return { permissionDecision: "allow" };
           }
-          return { permissionDecision: "allow" };
-        }
-        return { permissionDecision: "deny" };
-      },
-      onPostToolUse: ({ toolResult }) => {
-        successHookSaw = observation(toolResult.textResultForLlm);
-        return { modifiedResult: redact(toolResult) };
-      },
-      onPostToolUseFailure: ({ error }) => {
-        failureHookSaw = observation(error);
-        return {
-          additionalContext: "",
-          modifiedResult: {
-            resultType: "failure",
-            textResultForLlm: modelOutputRedactor.text(error),
-          },
-        };
+          return { permissionDecision: "deny" };
+        },
+        onPostToolUse: ({ toolResult }) => {
+          successHookSaw = observation(toolResult.textResultForLlm);
+          return { modifiedResult: redact(toolResult) };
+        },
+        onPostToolUseFailure: ({ error }) => {
+          failureHookSaw = observation(error);
+          return {
+            additionalContext: "",
+            modifiedResult: {
+              resultType: "failure",
+              textResultForLlm: modelOutputRedactor.text(error),
+            },
+          };
+        },
       },
     },
   });
@@ -172,10 +177,13 @@ async function probe() {
       ...options,
       ...(existingLogin
         ? {
-            mode: "copilot-cli",
-            useLoggedInUser: true,
-            baseDirectory: join(homedir(), ".copilot"),
-            env: { ...options.env, HOME: homedir(), USERPROFILE: homedir() },
+            mode: "coding-agent",
+            github: { useLoggedInUser: true },
+            runtime: RuntimeConnection.forSpawnedStdio({
+              ...options.runtime,
+              baseDirectory: join(homedir(), ".copilot"),
+              env: { ...options.runtime.env, HOME: homedir(), USERPROFILE: homedir() },
+            }),
           }
         : {}),
     });

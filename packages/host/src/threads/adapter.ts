@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import type { Tool, ToolResultObject } from "@github/copilot-sdk";
+import type { Tool, ToolResultObject } from "@microsoft/copilot-sdk";
 import { ReasoningEffortSchema } from "@spi-code/contracts";
 import type {
   AccessMode,

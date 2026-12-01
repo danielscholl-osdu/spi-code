@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CopilotClient, type CopilotSession } from "@github/copilot-sdk";
+import { CopilotClient, type CopilotSession, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { captureLoginShellPath, ghAuthToken } from "../env/shell-environment.js";
 import {
   buildAuthEnvironment,
@@ -68,18 +68,23 @@ async function exercise(runtime: CopilotRuntime, isolationOnly = false) {
 }
 
 async function sentinelControl(options: RuntimeOptions, home: string, token: string) {
+  const config = buildClientOptions(options);
   const client = new CopilotClient({
-    ...buildClientOptions(options),
-    mode: "copilot-cli",
-    baseDirectory: join(home, ".copilot"),
-    gitHubToken: token,
+    ...config,
+    mode: "coding-agent",
+    runtime: RuntimeConnection.forSpawnedStdio({
+      ...config.runtime,
+      baseDirectory: join(home, ".copilot"),
+      env: { ...config.runtime.env, HOME: home, USERPROFILE: home },
+    }),
+    github: { ...config.github, token },
   });
   try {
     await client.start();
     const session = await client.createSession({
       model: "auto",
-      availableTools: ["mcp:*"],
-      onPermissionRequest: stubToolSource.onPermissionRequest,
+      tools: { availableTools: ["mcp:*"] },
+      permissions: { onRequest: stubToolSource.onPermissionRequest },
       enableConfigDiscovery: true,
     });
     try {
@@ -112,7 +117,7 @@ async function probe() {
   const root = await mkdtemp(join(tmpdir(), "spicode-copilot-"));
   const appDataDir = join(root, "app-data");
   const home = join(root, "home");
-  const report: Record<string, unknown> = { tokenSource: "gh", sdk: "1.0.26" };
+  const report: Record<string, unknown> = { tokenSource: "gh", sdk: "2.0.2" };
   const secrets: string[] = [];
   let runtime: CopilotRuntime | undefined;
   try {
@@ -129,18 +134,6 @@ async function probe() {
     report.tokenLength = realToken.length;
     const env = authEnv;
     const options = { appDataDir, capturedPath: captured.path, env };
-    runtime = new CopilotRuntime({ ...options, credentialMode: "session" }, readToken);
-    await runtime.start();
-    try {
-      const trial = await runtime.createSession();
-      await trial.disconnect();
-      throw new Error("Short-lived provider unexpectedly succeeded; reassess CP-03 fallback.");
-    } catch (error) {
-      if (!(error instanceof Error) || !error.message.includes("more than 3600 seconds"))
-        throw error;
-      report.providerFinding = error.message;
-    }
-    await runtime.stop();
     report.credentialMode = "client-level-fallback";
     runtime = new CopilotRuntime(options, readToken);
     await runtime.start();
@@ -172,9 +165,7 @@ async function probe() {
     } catch (error) {
       if (
         !(error instanceof Error) ||
-        !error.message.includes(
-          "Session was not created with authentication info or custom provider",
-        )
+        !/\b401\b.*(?:Unauthorized|Bad credentials)/i.test(error.message)
       )
         throw error;
       sessionRejected = true;

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PermissionRequest } from "@github/copilot-sdk";
+import type { PermissionRequest } from "@microsoft/copilot-sdk";
 
 export type CopilotPermissionKind = PermissionRequest["kind"];
 

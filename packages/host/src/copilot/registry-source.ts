@@ -13,8 +13,8 @@ export function registrySource(observe: (event: ToolObservation) => void) {
   const config = createStubSessionConfig();
   let permissionId = 0;
   return {
-    ...config,
-    tools: config.tools.map((tool) => ({
+    availableTools: config.tools.availableTools,
+    tools: config.tools.definitions.map((tool) => ({
       ...tool,
       async handler(args: unknown, invocation: Parameters<typeof tool.handler>[1]) {
         try {
@@ -31,8 +31,8 @@ export function registrySource(observe: (event: ToolObservation) => void) {
         }
       },
     })),
-    onPermissionRequest: async (...args: Parameters<typeof config.onPermissionRequest>) => {
-      const result = await config.onPermissionRequest(...args);
+    onPermissionRequest: async (...args: Parameters<typeof config.permissions.onRequest>) => {
+      const result = await config.permissions.onRequest(...args);
       const decision = result.kind === "attributed" ? result.result : result;
       observe({
         callId: `permission-${++permissionId}`,

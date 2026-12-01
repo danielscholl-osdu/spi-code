@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CopilotSession } from "@github/copilot-sdk";
+import type { CopilotSession } from "@microsoft/copilot-sdk";
 import { type Message, type ModelCatalogResult, PROTOCOL_VERSION } from "@spi-code/contracts";
 import { registrySource } from "../copilot/registry-source.js";
 import { CopilotRuntime, type RuntimeOptions, streamTurn } from "../copilot/runtime.js";

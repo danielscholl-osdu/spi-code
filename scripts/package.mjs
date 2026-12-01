@@ -141,6 +141,12 @@ export function assertRuntimeEvidence(
   assert.deepEqual(listenerCheck.listeners, [], "Packaged process tree has TCP listeners");
   assert.equal(runtime.transport, "stdio");
   assert(
+    typeof runtime.handshakeMs === "number" &&
+      Number.isFinite(runtime.handshakeMs) &&
+      runtime.handshakeMs >= 0,
+    "Missing runtime handshake duration",
+  );
+  assert(
     (platform === "darwin" && arch === "arm64") || (platform === "win32" && arch === "x64"),
     "Unsupported packaged runtime platform",
   );
@@ -168,7 +174,7 @@ export function assertRuntimeEvidence(
     resources,
     "app.asar.unpacked",
     "node_modules",
-    `@github/copilot-sdk-${target}`,
+    `@microsoft/copilot-sdk-${target}`,
     "prebuilds",
     target,
     platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime",

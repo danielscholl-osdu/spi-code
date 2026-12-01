@@ -126,7 +126,7 @@ Not built in the threads epic, each to come later as its own work: plan mode, th
 
 ## Authority
 
-Copilot has its own file tools in a thread, and every one of them runs inside the Copilot SDK's sandbox, set through the session's `sandboxConfig`: view, glob and grep once the thread has a clone, and create, edit and apply_patch once it has a worktree, each offered only after the host's sandbox preflight passes. The SDK's shell runs that preflight and is never offered to Copilot. The engine sets the policy; the operator's approval decides whether a call runs at all.
+Copilot has its own file tools in a thread, and every one of them runs inside the Copilot SDK's sandbox, set through the session's `permissions.sandbox`: view, glob and grep once the thread has a clone, and create, edit and apply_patch once it has a worktree, each offered only after the host's sandbox preflight passes. The SDK's shell runs that preflight and is never offered to Copilot. The engine sets the policy; the operator's approval decides whether a call runs at all.
 
 Commands are not offered until they run as a host-run tool (spicode-7ay).
 
@@ -193,12 +193,12 @@ The sandbox has been observed on macOS only. The Windows checks (spicode-xia.17)
 | TH-08 | Two access modes are carried: Supervised and Auto-accept edits. Plan mode, the terminal drawer, the diff panel, Open in editor, attachments, @ files, $ and / come later. |
 | CP-04, CP-05, NF-01 | The built-in file tools are on, inside the sandbox, once its preflight passes, with edits behind an approval. The shell runs only that preflight; commands wait for spicode-7ay. URL fetch, memory and subagent tools stay off. |
 | EV-05 | Ruling T6. |
-| CT-07 | The SDK's `sandboxConfig` for Copilot's tools and `@microsoft/mxc-sdk` for host-run commands, in place of a hand-written Seatbelt profile and Windows restricted token. |
+| CT-07 | The SDK's `permissions.sandbox` for Copilot's tools and `@microsoft/mxc-sdk` for host-run commands, in place of a hand-written Seatbelt profile and Windows restricted token. |
 | CT-04 | A push that changes `.github/` needs the request's number typed, or the target branch's name for a new request. |
 | CT-10, CT-13, CT-14 | Copilot runs no commands until spicode-7ay; then a command is an approval row. Commit is a button the operator presses, and Push / Open request is one button that pushes and opens a draft. A changed file's diff is on the Changes tab. |
 | CT-11 | Ruling T9. The host's own `git add` and `git commit` run confined under `@microsoft/mxc-sdk`. Status, diff and push run outside the sandbox. All of them run with hooks off, name the clone's git folder directly, never follow the worktree's `.git` file and check the repository config; status and diff pass `--ignore-submodules=all`. |
 | Milestones | A Threads row carries both, in the build order above. |
-| Open questions | The `sandboxConfig` question is settled; the Windows question is whether the SDK's sandbox engages there. |
+| Open questions | The `permissions.sandbox` question is settled; the Windows question is whether the SDK's sandbox engages there. |
 | Today and places, Z7 | Ask about this is the one Copilot control on a row or popover. |
 | Service page | Threads nest under their service's pinned sidebar row. The service page gains a Threads tab and an Ask icon after the pin, rows core has an item for gain Ask about this, and a request a thread opened shows pending until a sweep reads it. |
 

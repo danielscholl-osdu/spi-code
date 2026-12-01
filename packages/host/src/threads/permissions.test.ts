@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { PermissionRequest } from "@github/copilot-sdk";
+import type { PermissionRequest } from "@microsoft/copilot-sdk";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, expect, it, vi } from "vitest";
 import {

@@ -9,10 +9,12 @@ import {
   CopilotClient,
   type CopilotClientOptions,
   type CopilotSession,
+  type CreateSessionOptions,
   type PermissionHandler,
-  type SessionConfig,
+  RuntimeConnection,
+  type SpawnedStdioRuntimeConnection,
   type Tool,
-} from "@github/copilot-sdk";
+} from "@microsoft/copilot-sdk";
 import type { ToolInstaller } from "@spi-code/tools";
 import { ghAuthToken } from "../env/shell-environment.js";
 import {
@@ -30,8 +32,8 @@ import {
 export type { SandboxWorkspace } from "./sandbox.js";
 export type { ThreadCopilotSession, ThreadSessionOptions } from "./thread-session.js";
 
-export const tokenLifetimeSeconds = 60;
 const threadClientIdleMs = 30_000;
+const threadDetachMs = 700;
 export type TokenSource = () => Promise<string>;
 export type ModelCatalog = Awaited<ReturnType<CopilotClient["rpc"]["models"]["list"]>>;
 type AccountQuota = Awaited<ReturnType<CopilotClient["rpc"]["account"]["getQuota"]>>;
@@ -110,14 +112,13 @@ export interface RuntimeOptions {
   readonly installer?: Pick<ToolInstaller, "binDir">;
   readonly env?: NodeJS.ProcessEnv;
   readonly cliPath?: string;
-  readonly credentialMode?: "client" | "session";
   readonly onCredential?: (token: string) => void;
 }
 
 export function resolveRuntimePath(): string {
   const platform = `${process.platform}-${process.arch}`;
   const require = createRequire(import.meta.url);
-  const root = dirname(require.resolve(`@github/copilot-sdk-${platform}/package.json`));
+  const root = dirname(require.resolve(`@microsoft/copilot-sdk-${platform}/package.json`));
   const path = unpackRuntimePath(
     join(
       root,
@@ -147,7 +148,7 @@ export function buildClientOptions(
   options: RuntimeOptions,
   authEnvironment?: NodeJS.ProcessEnv | string,
   runtimeTemp?: string,
-): CopilotClientOptions {
+): CopilotClientOptions & { runtime: SpawnedStdioRuntimeConnection } {
   const cliPath = options.cliPath ?? resolveRuntimePath();
   if (!isAbsolute(cliPath) || !isAbsolute(options.appDataDir)) {
     throw new Error("Copilot runtime and app data paths must be absolute.");
@@ -209,33 +210,28 @@ export function buildClientOptions(
     GH_PROMPT_DISABLED: "1",
   });
   return {
-    connection: { kind: "stdio", path: cliPath },
+    runtime: RuntimeConnection.forSpawnedStdio({
+      path: cliPath,
+      baseDirectory: join(options.appDataDir, "copilot"),
+      workingDirectory: options.appDataDir,
+      env: { ...env, ...homes },
+    }),
     mode: "empty",
-    baseDirectory: join(options.appDataDir, "copilot"),
-    workingDirectory: options.appDataDir,
-    useLoggedInUser: false,
-    logLevel: "none",
-    env: { ...env, ...homes },
+    github: { useLoggedInUser: false },
+    observability: { logLevel: "none" },
   };
 }
 
-export function buildSessionOptions(
-  readToken: TokenSource,
-  source: SessionToolSource,
-  model = "auto",
-): SessionConfig {
+export function buildSessionOptions(source: SessionToolSource, model = "auto") {
   return {
     model,
-    streaming: true,
-    availableTools: [...source.availableTools],
-    ...(source.tools ? { tools: source.tools } : {}),
-    onPermissionRequest: source.onPermissionRequest,
-    gitHubTokenProvider: async () => ({
-      kind: "token",
-      accessToken: validateToken(await readToken()),
-      expiresIn: tokenLifetimeSeconds,
-    }),
-  };
+    events: { streaming: true },
+    tools: {
+      availableTools: [...source.availableTools],
+      ...(source.tools ? { definitions: source.tools } : {}),
+    },
+    permissions: { onRequest: source.onPermissionRequest },
+  } satisfies CreateSessionOptions;
 }
 
 export function listModelsWithToken<T>(
@@ -246,7 +242,7 @@ export function listModelsWithToken<T>(
   return client.rpc.models.list({ gitHubToken });
 }
 
-type CredentialMode = "client" | "session" | "thread";
+type CredentialMode = "client" | "thread";
 
 function connected(client: CopilotClient): boolean {
   try {
@@ -306,7 +302,7 @@ export class CopilotRuntime {
   }
 
   private async acquire(
-    mode: CredentialMode = this.mode ?? this.options.credentialMode ?? "client",
+    mode: CredentialMode = this.mode ?? "client",
   ): Promise<{ client: CopilotClient; token: string }> {
     const env = await buildAuthEnvironment(this.options);
     const token = await this.readToken(env);
@@ -317,10 +313,9 @@ export class CopilotRuntime {
     await this.disposeClient();
     const runtimeTemp = mode === "thread" ? this.threadRuntimeTemp : undefined;
     if (runtimeTemp) await mkdir(runtimeTemp, { recursive: true, mode: 0o700 });
-    const client = new CopilotClient({
-      ...buildClientOptions(this.options, env, runtimeTemp),
-      ...(mode === "client" ? { gitHubToken: token } : {}),
-    });
+    const config = buildClientOptions(this.options, env, runtimeTemp);
+    if (mode === "client") config.github = { ...config.github, token };
+    const client = new CopilotClient(config);
     try {
       await client.start();
     } catch (error) {
@@ -366,19 +361,25 @@ export class CopilotRuntime {
 
   createSession(model = "auto"): Promise<CopilotSession> {
     return this.serialize(async () => {
-      const { client } = await this.acquire(this.options.credentialMode ?? "client");
-      const { gitHubTokenProvider, ...config } = buildSessionOptions(
-        this.readToken,
-        this.source,
-        model,
-      );
-      const session = await client.createSession({
-        ...config,
-        ...(this.options.credentialMode === "session" ? { gitHubTokenProvider } : {}),
-      });
+      const { client } = await this.acquire("client");
+      const session = await client.createSession(buildSessionOptions(this.source, model));
       sessionTokens.set(session, { initial: new Set(this.tokens), current: this.tokens });
       return session;
     });
+  }
+
+  private async detachThread(thread: ThreadCopilotSession): Promise<void> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const detached = await Promise.race([
+      thread.release().then(
+        () => true,
+        () => false,
+      ),
+      new Promise<false>((resolve) => {
+        timeout = setTimeout(() => resolve(false), threadDetachMs);
+      }),
+    ]).finally(() => clearTimeout(timeout));
+    if (!detached) await this.disposeClient(true);
   }
 
   openThreadSession(
@@ -389,12 +390,15 @@ export class CopilotRuntime {
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "copilot", "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
-      const { client, token } = await this.acquire("thread");
+      let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);
       if (options.resumeId !== undefined) {
         const previous = this.threadSessions.get(options.resumeId);
         this.threadSessions.delete(options.resumeId);
-        await previous?.release();
+        if (previous) {
+          await this.detachThread(previous);
+          if (this.client !== client) ({ client, token } = await this.acquire("thread"));
+        }
       }
       let released = false;
       const thread = await openSandboxedThread(
@@ -431,20 +435,17 @@ export class CopilotRuntime {
           return this.serialize(async () => {
             if (this.threadSessions.get(thread.sessionId) === thread) {
               this.threadSessions.delete(thread.sessionId);
+              await this.detachThread(thread);
             }
-            try {
-              await thread.release();
-            } finally {
-              if (this.client === client && this.threadSessions.size === 0) {
-                clearTimeout(this.threadIdleTimer);
-                this.threadIdleTimer = setTimeout(() => {
-                  void this.serialize(async () => {
-                    if (this.client === client && this.threadSessions.size === 0)
-                      await this.disposeClient();
-                  }).catch(() => {});
-                }, threadClientIdleMs);
-                this.threadIdleTimer.unref();
-              }
+            if (this.client === client && this.threadSessions.size === 0) {
+              clearTimeout(this.threadIdleTimer);
+              this.threadIdleTimer = setTimeout(() => {
+                void this.serialize(async () => {
+                  if (this.client === client && this.threadSessions.size === 0)
+                    await this.disposeClient();
+                }).catch(() => {});
+              }, threadClientIdleMs);
+              this.threadIdleTimer.unref();
             }
           });
         },

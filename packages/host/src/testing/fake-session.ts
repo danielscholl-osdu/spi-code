@@ -1,15 +1,17 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PermissionRequest, SessionConfig, ToolInvocation } from "@github/copilot-sdk";
+import type {
+  PermissionHandler,
+  PermissionRequest,
+  Tool,
+  ToolInvocation,
+} from "@microsoft/copilot-sdk";
+import { buildSessionOptions, type SessionToolSource } from "../copilot/runtime.js";
 
-export type FakeSessionConfig = Pick<
-  SessionConfig,
-  "tools" | "availableTools" | "onPermissionRequest"
-> & {
-  tools: NonNullable<SessionConfig["tools"]>;
-  availableTools: string[];
-  onPermissionRequest: NonNullable<SessionConfig["onPermissionRequest"]>;
+type FakeSessionConfig = {
+  tools: { definitions?: Tool[]; availableTools: string[] };
+  permissions: { onRequest: PermissionHandler };
 };
 
 export type FakeSessionStep =
@@ -19,14 +21,17 @@ export type FakeSessionStep =
 export class FakeSession {
   readonly sessionId = "fake-session";
   private callId = 0;
+  private readonly config: FakeSessionConfig;
 
-  constructor(private readonly config: FakeSessionConfig) {}
+  constructor(config: FakeSessionConfig | SessionToolSource) {
+    this.config = "permissions" in config ? config : buildSessionOptions(config);
+  }
 
   async callTool(name: string, args: unknown): Promise<unknown> {
-    if (!this.config.availableTools.includes(`custom:${name}`)) {
+    if (!this.config.tools.availableTools.includes(`custom:${name}`)) {
       throw new Error(`${name}: not available in this session.`);
     }
-    const tool = this.config.tools.find((candidate) => candidate.name === name);
+    const tool = this.config.tools.definitions?.find((candidate) => candidate.name === name);
     if (!tool?.handler) {
       throw new Error(`${name}: no registered handler.`);
     }
@@ -40,7 +45,7 @@ export class FakeSession {
   }
 
   async requestPermission(request: PermissionRequest, effect: () => unknown): Promise<unknown> {
-    const result = await this.config.onPermissionRequest(request, { sessionId: this.sessionId });
+    const result = await this.config.permissions.onRequest(request, { sessionId: this.sessionId });
     const decision = result.kind === "attributed" ? result.result : result;
     if (
       decision.kind === "reject" ||

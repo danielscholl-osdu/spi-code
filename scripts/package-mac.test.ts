@@ -373,8 +373,9 @@ describe("packaged smoke gate", () => {
     hostPid: 42,
     nodeVersion: "24.0.0",
     confinement: confined,
-    runtimePath: `${resources}/app.asar.unpacked/node_modules/@github/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime`,
+    runtimePath: `${resources}/app.asar.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime`,
     transport: "stdio",
+    handshakeMs: 104.5,
     ping: { message: "pong: spi-code-packaged-smoke", timestamp: "2026-11-05T00:00:00Z" },
     status: { protocolVersion: 1, version: "1.0.103" },
     listenerCheck: {
@@ -401,7 +402,7 @@ describe("packaged smoke gate", () => {
       const path = platform === "win32" ? win32.join : posix.join;
       const runtimePath = path(
         root,
-        `app.asar.unpacked/node_modules/@github/copilot-sdk-${target}/prebuilds/${target}/copilot-runtime${platform === "win32" ? ".exe" : ""}`,
+        `app.asar.unpacked/node_modules/@microsoft/copilot-sdk-${target}/prebuilds/${target}/copilot-runtime${platform === "win32" ? ".exe" : ""}`,
       );
       const check = (scanDurationMs: number) =>
         assertRuntimeEvidence(
@@ -429,7 +430,7 @@ describe("packaged smoke gate", () => {
     const windowsResources = "C:\\artifacts\\SPI Code\\resources";
     const runtimePath = win32.join(
       windowsResources,
-      "app.asar.unpacked/node_modules/@github/copilot-sdk-win32-x64/prebuilds/win32-x64/copilot-runtime.exe",
+      "app.asar.unpacked/node_modules/@microsoft/copilot-sdk-win32-x64/prebuilds/win32-x64/copilot-runtime.exe",
     );
     const check = (path: string, overrides: Record<string, unknown> = {}) =>
       assertRuntimeEvidence(

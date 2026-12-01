@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CopilotClient } from "@github/copilot-sdk";
+import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assertNoProcessListeners } from "../apps/desktop/dist/smoke-listeners.js";
 import { publishRuntimeProbe } from "../apps/desktop/dist/smoke-runtime-report.js";
 import { buildClientOptions, resolveRuntimePath } from "../packages/host/dist/copilot/runtime.js";
@@ -74,6 +74,7 @@ if (process.argv.includes("--stub-model") && process.argv[3] === "write") {
   }, 8000);
   let handshake;
   try {
+    const started = performance.now();
     await client.start();
     const ping = await client.ping("spi-code-packaged-smoke");
     const status = await client.getStatus();
@@ -84,6 +85,7 @@ if (process.argv.includes("--stub-model") && process.argv[3] === "write") {
       nodeVersion: process.versions.node,
       runtimePath,
       transport: "stdio",
+      handshakeMs: performance.now() - started,
       ping,
       status,
     };

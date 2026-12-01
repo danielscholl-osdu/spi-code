@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
-import type { SessionEvent } from "@github/copilot-sdk";
+import { CopilotClient, type SessionEvent } from "@microsoft/copilot-sdk";
 import {
   type Message,
   PROTOCOL_VERSION,
@@ -506,6 +506,27 @@ it("stops the SDK stream, records partial text as not known and releases before 
   second.finish("second");
   expect(await port.response(next)).toMatchObject({ payload: { outcome: "completed" } });
 });
+
+it.each(["resolves", "rejects", "stalls"] as const)(
+  "stops a turn when SDK abort %s",
+  async (result) => {
+    const {
+      runtime,
+      sessions: [session],
+    } = recordedRuntime("abort-session");
+    if (!session) throw new Error("Incomplete recording");
+    if (result === "rejects") session.abort.mockRejectedValueOnce(new Error("abort failed"));
+    if (result === "stalls") session.abort.mockImplementationOnce(() => new Promise(() => {}));
+    const port = await connect(runtime);
+    const sending = port.send({ prompt: "Stop this turn" });
+    await port.waitForSend(session, sending);
+    session.begin("aborted-turn");
+    const stopping = port.stop();
+    expect(await port.response(stopping, 1200)).toMatchObject({ type: "thread.stopped" });
+    expect(await port.response(sending)).toMatchObject({ payload: { outcome: "stopped" } });
+    expect(session.abort).toHaveBeenCalledOnce();
+  },
+);
 
 it("reopens a moved thread in its worktree while resuming the same history", async () => {
   const { runtime, sessions, open, order } = recordedRuntime("asking-session", "worktree-session");
@@ -1000,6 +1021,36 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
     land.mockRestore();
   }
 });
+
+it.each(["resolves", "rejects", "stalls"] as const)(
+  "commits journal deletion independently of SDK delete, which %s",
+  async (result) => {
+    const remove = vi.spyOn(CopilotClient.prototype, "deleteSession").mockResolvedValue();
+    if (result === "rejects") remove.mockRejectedValue(new Error("delete failed"));
+    if (result === "stalls") remove.mockImplementation(() => new Promise(() => {}));
+    const { runtime } = recordedRuntime();
+    const port = await connect(runtime);
+    const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    database.prepare("INSERT INTO thread_session_ids VALUES (?, ?)").run(port.threadId, sessionId);
+
+    const deleted = port.dispatch("thread.delete", { threadId: port.threadId });
+    expect(await port.response(deleted, 1200)).toMatchObject({
+      type: "thread.deleted",
+      payload: { threadId: port.threadId, deleted: true },
+    });
+    expect(remove).not.toHaveBeenCalled();
+    expect(
+      database
+        .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+        .get(port.threadId),
+    ).toEqual({ count: 0 });
+    expect(
+      database
+        .prepare("SELECT session_id FROM thread_pending_cleanup WHERE thread_id = ?")
+        .get(port.threadId),
+    ).toEqual({ session_id: sessionId });
+  },
+);
 
 it("rolls back all delete writes when one shared-connection write fails", async () => {
   const { runtime } = recordedRuntime();

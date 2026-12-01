@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { setImmediate, setTimeout } from "node:timers/promises";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import type { ThreadCopilotSession, ThreadSessionOptions } from "../../src/copilot/runtime.js";
 import type { HostOp, TraceOp } from "./trace.js";
 

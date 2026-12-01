@@ -1,12 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PermissionHandler, SessionConfig } from "@github/copilot-sdk";
+import type { PermissionHandler } from "@microsoft/copilot-sdk";
 
 // Ported from Keelson's permission-gate.ts without its built-in allow/pass-through paths.
-export function buildSessionToolFilter(
-  projectedCustomToolNames: readonly string[],
-): Pick<SessionConfig, "availableTools"> & { availableTools: string[] } {
+export function buildSessionToolFilter(projectedCustomToolNames: readonly string[]) {
   return { availableTools: projectedCustomToolNames.map((name) => `custom:${name}`) };
 }
 

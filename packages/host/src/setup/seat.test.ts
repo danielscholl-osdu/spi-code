@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CopilotClientOptions } from "@github/copilot-sdk";
+import type { CopilotClientOptions } from "@microsoft/copilot-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { probeCopilotSeat, type SeatClient } from "./seat.js";
 
@@ -43,10 +43,15 @@ describe("Copilot seat probe", () => {
     const { session, client, options } = fixture();
     expect(await probeCopilotSeat(options)).toEqual({ kind: "seat-ok", models: ["seat-model"] });
     expect(client.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ model: "auto", availableTools: [] }),
+      expect.objectContaining({
+        model: "auto",
+        tools: { availableTools: [] },
+        events: { streaming: true },
+        permissions: { onRequest: expect.any(Function) },
+      }),
     );
     const config = client.createSession.mock.calls[0]?.[0];
-    expect(config).not.toHaveProperty("gitHubTokenProvider");
+    expect(config).not.toHaveProperty("github.tokenProvider");
     expect(client.rpc.models.list).toHaveBeenCalledWith({ gitHubToken: "gho_fixture" });
     expect(session.disconnect).toHaveBeenCalledOnce();
     expect(client.stop).toHaveBeenCalledOnce();
@@ -290,14 +295,20 @@ describe("Copilot seat probe", () => {
       options.createClient.mockImplementation((config) => {
         expect(config).toMatchObject({
           mode: "empty",
-          baseDirectory: join(appDataDir, "copilot"),
-          workingDirectory: appDataDir,
-          useLoggedInUser: false,
+          runtime: {
+            kind: "spawned-stdio",
+            baseDirectory: join(appDataDir, "copilot"),
+            workingDirectory: appDataDir,
+          },
+          github: { useLoggedInUser: false, token: "gho_fixture" },
+          observability: { logLevel: "none" },
         });
-        expect(config.env).not.toHaveProperty("GH_TOKEN");
+        const runtime = config.runtime;
+        if (runtime?.kind !== "spawned-stdio") throw new Error("Expected spawned stdio.");
+        expect(runtime.env).not.toHaveProperty("GH_TOKEN");
         client.start.mockImplementation(async () => {
-          await access(config.baseDirectory ?? "");
-          await writeFile(join(config.baseDirectory ?? "", "session"), "probe");
+          await access(runtime.baseDirectory ?? "");
+          await writeFile(join(runtime.baseDirectory ?? "", "session"), "probe");
         });
         return client;
       });

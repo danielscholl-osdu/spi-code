@@ -70,8 +70,8 @@ export async function generateNotices(packageRoots, electronVersion) {
   const visited = new Set();
   /** @type {Map<string, string>} */
   const notices = new Map();
-  /** @param {string} directory @param {boolean} [firstParty] */
-  async function visit(directory, firstParty = false) {
+  /** @param {string} directory @param {boolean} [firstParty] @param {string} [parent] */
+  async function visit(directory, firstParty = false, parent) {
     directory = await realpath(directory);
     if (visited.has(directory)) return;
     visited.add(directory);
@@ -89,19 +89,19 @@ export async function generateNotices(packageRoots, electronVersion) {
       let hasLicense = files.some((file) => /licen[cs]e/i.test(file));
       // These pinned npm archives omit their project's MIT notice.
       if (
-        (pkg.name === "@github/copilot-sdk" ||
-          /^@github\/copilot-sdk-(darwin|linux|linuxmusl|win32)-/.test(pkg.name)) &&
-        pkg.version === "1.0.26" &&
+        (pkg.name === "@microsoft/copilot-sdk" ||
+          /^@microsoft\/copilot-sdk-(darwin|linux|linuxmusl|win32)-/.test(pkg.name)) &&
+        pkg.version === "2.0.2" &&
         pkg.license === "MIT"
       ) {
         texts.unshift(await readFile(join(root, "scripts/licenses/copilot-sdk-MIT.txt"), "utf8"));
         hasLicense = true;
       } else if (
         pkg.name.startsWith("@koromix/koffi-") &&
-        pkg.version === "3.2.1" &&
+        ["3.2.1", "3.3.7"].includes(pkg.version) &&
         pkg.license === "MIT"
       ) {
-        const koffi = await dependencyPath(directory, "koffi", false);
+        const koffi = parent;
         if (!koffi || (await manifest(koffi)).version !== pkg.version)
           throw new Error(`${id}: no matching koffi license source`);
         texts.unshift(await readFile(join(koffi, "LICENSE.txt"), "utf8"));
@@ -118,7 +118,7 @@ export async function generateNotices(packageRoots, electronVersion) {
     const optional = pkg.optionalDependencies ?? {};
     for (const name of Object.keys({ ...pkg.dependencies, ...optional }).sort()) {
       const path = await dependencyPath(directory, name, Object.hasOwn(optional, name));
-      if (path) await visit(path);
+      if (path) await visit(path, false, directory);
     }
   }
   for (const path of packageRoots) await visit(path, true);

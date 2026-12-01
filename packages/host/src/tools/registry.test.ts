@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import type { PermissionRequest, PermissionRequestResult } from "@github/copilot-sdk";
+import type { PermissionRequest, PermissionRequestResult } from "@microsoft/copilot-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { FakeSession } from "../testing/fake-session.js";
@@ -32,8 +32,10 @@ describe("appendix A session boundary", () => {
     const unique = [...new Map(expected.map((tool) => [tool.name, tool])).values()];
     expect(unique.length).toBeGreaterThan(40);
     expect(config.registry.map(({ name, tier }) => ({ name, tier }))).toEqual(unique);
-    expect(new Set(config.tools.map((tool) => tool.name)).size).toBe(config.tools.length);
-    expect(config.availableTools).toEqual(unique.map(({ name }) => `custom:${name}`));
+    expect(new Set(config.tools.definitions.map((tool) => tool.name)).size).toBe(
+      config.tools.definitions.length,
+    );
+    expect(config.tools.availableTools).toEqual(unique.map(({ name }) => `custom:${name}`));
     const session = new FakeSession(config);
     for (const { tool, milestone } of config.registry) {
       expect(tool.defer).toBe("never");
@@ -60,7 +62,7 @@ describe("appendix A session boundary", () => {
       "guard_bypass",
     ];
     for (const name of names) {
-      expect(config.tools.some((tool) => tool.name === name)).toBe(false);
+      expect(config.tools.definitions.some((tool) => tool.name === name)).toBe(false);
       await expect(session.callTool(name, {})).rejects.toThrow("not available");
     }
     for (const [name, args] of [
@@ -143,7 +145,7 @@ describe("appendix A session boundary", () => {
     expect(config.registry.map(({ name }) => name)).toEqual(
       APPENDIX_A_TOOLS.map(({ name }) => name),
     );
-    expect(config.availableTools).not.toContain("custom:spi_inspect");
+    expect(config.tools.availableTools).not.toContain("custom:spi_inspect");
     const session = new FakeSession(config);
     expect(JSON.parse(String(await session.callTool("spi_brief", {})))).toEqual({
       read: "not read",
@@ -296,7 +298,7 @@ describe("SDK permission boundary", () => {
     const effect = vi.fn(() => "outside");
     const session = new FakeSession({
       ...createStubSessionConfig(),
-      onPermissionRequest: () => ({ kind: "approve-once" }),
+      permissions: { onRequest: () => ({ kind: "approve-once" }) },
     });
     await expect(session.requestPermission({ kind: "memory", fact: "test" }, effect)).resolves.toBe(
       "outside",
@@ -308,7 +310,7 @@ describe("SDK permission boundary", () => {
     const effect = vi.fn(() => "outside");
     const session = new FakeSession({
       ...createStubSessionConfig(),
-      onPermissionRequest: () => ({ kind }),
+      permissions: { onRequest: () => ({ kind }) },
     });
     await expect(session.requestPermission({ kind: "memory", fact: "test" }, effect)).resolves.toBe(
       "outside",
@@ -329,7 +331,7 @@ describe("SDK permission boundary", () => {
     const effect = vi.fn();
     const session = new FakeSession({
       ...createStubSessionConfig(),
-      onPermissionRequest: () => decision,
+      permissions: { onRequest: () => decision },
     });
     await expect(
       session.requestPermission({ kind: "memory", fact: "test" }, effect),
@@ -342,7 +344,7 @@ describe("SDK permission boundary", () => {
     const config = createStubSessionConfig();
     const session = new FakeSession(config);
     expect(
-      await config.onPermissionRequest(request, { sessionId: session.sessionId }),
+      await config.permissions.onRequest(request, { sessionId: session.sessionId }),
     ).toMatchObject({ kind: "reject" });
     await expect(session.requestPermission(request, effect)).rejects.toThrow("permission refused");
     expect(effect).not.toHaveBeenCalled();
@@ -353,7 +355,7 @@ describe("SDK permission boundary", () => {
     const config = createStubSessionConfig();
     const session = new FakeSession(config);
     expect(
-      await config.onPermissionRequest(JSON.parse('{"kind":"future-kind"}'), {
+      await config.permissions.onRequest(JSON.parse('{"kind":"future-kind"}'), {
         sessionId: session.sessionId,
       }),
     ).toMatchObject({ kind: "reject" });

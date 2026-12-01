@@ -5,7 +5,12 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { CopilotClient, SessionConfig } from "@github/copilot-sdk";
+import type {
+  CopilotClient,
+  CreateSessionOptions,
+  PermissionRequest,
+  ResumeSessionOptions,
+} from "@microsoft/copilot-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSandboxConfig, type SandboxWorkspace } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
@@ -25,6 +30,35 @@ const workspace: SandboxWorkspace = {
 const git = join(roots.clone, ".git");
 const protectedPaths = [roots.tools, roots.clone, join(git, "hooks"), join(git, "config")];
 
+const closedWorktreePolicy = (runtimeTemp: string) => ({
+  enabled: true,
+  allowBypass: false,
+  addCurrentWorkingDirectory: false,
+  allowDevToolAccess: false,
+  allowTempStorage: false,
+  auth: { git: false, gh: false },
+  userPolicy: {
+    capabilities: [],
+    filesystem: {
+      readwritePaths: [roots.temp, roots.worktree, git],
+      readonlyPaths: [...protectedPaths, join(roots.worktree, ".git")],
+      deniedPaths: [runtimeTemp],
+    },
+    network: {
+      allowOutbound: true,
+      allowLocalNetwork: false,
+      allowedHosts: [
+        "github.com",
+        "api.github.com",
+        "community.opengroup.org",
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+      ],
+    },
+    seatbelt: { keychainAccess: false },
+  },
+});
+
 describe("Copilot sandbox policy", () => {
   it("does not make the Asking clone or its Git directory writable", () => {
     const { worktreePath: _, ...asking } = workspace;
@@ -36,32 +70,7 @@ describe("Copilot sandbox policy", () => {
 
   it("allows a linked worktree and Git metadata while protecting hooks, config and the pointer", () => {
     const runtimeTemp = resolve("app", "copilot", "runtime-temp");
-    expect(buildSandboxConfig(workspace, runtimeTemp)).toEqual({
-      enabled: true,
-      allowBypass: false,
-      addCurrentWorkingDirectory: false,
-      allowDevToolAccess: false,
-      auth: { git: false, gh: false },
-      userPolicy: {
-        filesystem: {
-          readwritePaths: [roots.temp, roots.worktree, git],
-          readonlyPaths: [...protectedPaths, join(roots.worktree, ".git")],
-          deniedPaths: [runtimeTemp],
-        },
-        network: {
-          allowOutbound: true,
-          allowLocalNetwork: false,
-          allowedHosts: [
-            "github.com",
-            "api.github.com",
-            "community.opengroup.org",
-            "repo.maven.apache.org",
-            "repo1.maven.org",
-          ],
-        },
-        seatbelt: { keychainAccess: false },
-      },
-    });
+    expect(buildSandboxConfig(workspace, runtimeTemp)).toEqual(closedWorktreePolicy(runtimeTemp));
   });
 
   it.each([
@@ -114,7 +123,7 @@ const gitEnvironment = {
 
 function recordedRuntime(sample: Sample, canaryRoot: string) {
   const listeners = new Set<(event: unknown) => void>();
-  let config: SessionConfig;
+  let config: CreateSessionOptions;
   const session = {
     sessionId: "thread-session",
     on: vi.fn((eventOrListener: string | ((event: unknown) => void)) => {
@@ -128,7 +137,19 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
     send: vi.fn(async () => "message"),
     rpc: {
       model: { switchTo: vi.fn().mockResolvedValue({}) },
-      options: { update: vi.fn(async (_options: { availableTools: string[] }) => {}) },
+      options: {
+        update: vi.fn(
+          async (
+            _options: Parameters<CopilotClient["createSession"]>[0] & {
+              tools: {
+                availableTools: string[];
+                filterPrecedence: string;
+                shell?: { initScripts: { path: string }[] };
+              };
+            },
+          ) => {},
+        ),
+      },
       sandbox: {
         getEnforcementStatus: vi.fn().mockResolvedValue({ required: false, blocked: false }),
       },
@@ -220,13 +241,21 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
       },
     },
   };
-  const open = async (options: SessionConfig) => {
+  const open = async (options: CreateSessionOptions) => {
     config = options;
     return session;
   };
   const client = {
-    createSession: vi.fn(open),
-    resumeSession: vi.fn(async (_id: string, options: SessionConfig) => open(options)),
+    createSession: vi.fn(
+      async (options: CreateSessionOptions & { readonly availableTools?: string[] }) => {
+        // The platform test reads the initial list independently of the wire shape.
+        Object.defineProperty(options, "availableTools", {
+          get: () => options.tools?.availableTools,
+        });
+        return open(options);
+      },
+    ),
+    resumeSession: vi.fn(async (_id: string, options: ResumeSessionOptions) => open(options)),
   };
   const denied = vi.fn(() => ({ kind: "reject" as const }));
   return {
@@ -241,6 +270,10 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
         { canaryRoot, tempPath: resolve("app", "runtime-temp") },
         {
           ...(resumeId === undefined ? {} : { resumeId }),
+          model: "picked",
+          reasoningEffort: "high",
+          systemMessage: { content: "Fixture guidance" },
+          hooks: { onPostToolUse: () => undefined },
           tools: [{ name: "spi_read", handler: async () => "fixture" }],
           onPermissionRequest: () => ({ kind: "approve-once" }),
           onPermissionDenied: denied,
@@ -249,8 +282,8 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
         (operation) => operation(),
         platform,
       ),
-    permission: (request: Parameters<NonNullable<SessionConfig["onPermissionRequest"]>>[0]) =>
-      config.onPermissionRequest?.(request, { sessionId: session.sessionId }),
+    permission: (request: PermissionRequest) =>
+      config.permissions?.onRequest?.(request, { sessionId: session.sessionId }),
   };
 }
 
@@ -297,11 +330,65 @@ describe("Copilot sandbox preflight", () => {
       const thread = await runtime.open(undefined, "darwin", paths);
       expect(thread.sandbox).toEqual({ kind: "not-confined", reason });
       expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-        availableTools: customOnly,
-        toolFilterPrecedence: "excluded",
+        tools: { availableTools: customOnly, filterPrecedence: "excluded" },
       });
       await thread.send({ prompt: "Ask" });
       expect(runtime.session.send).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([undefined, "session-prior"])(
+    "sends the complete closed policy and tool options (%s)",
+    async (resumeId) => {
+      const runtime = recordedRuntime("blocked", root);
+      const session = await runtime.open(resumeId);
+      try {
+        const config = resumeId
+          ? runtime.client.resumeSession.mock.calls[0]?.[1]
+          : runtime.client.createSession.mock.calls[0]?.[0];
+        const policy = closedWorktreePolicy(resolve("app", "runtime-temp"));
+        expect(config).toMatchObject({
+          model: "picked",
+          inference: { reasoningEffort: "high" },
+          systemMessage: { content: "Fixture guidance" },
+          tools: {
+            availableTools: [...customOnly, "builtin:bash"],
+            definitions: [{ name: "spi_read", handler: expect.any(Function) }],
+            search: { enabled: false },
+          },
+          github: { token: "fixture-token" },
+          workingDirectory: roots.worktree,
+          enableConfigDiscovery: false,
+          events: { streaming: true },
+          hooks: { handlers: { onPostToolUse: expect.any(Function) } },
+          permissions: { onRequest: expect.any(Function) },
+        });
+        expect(config?.permissions?.sandbox).toEqual(policy);
+        const firstUpdate = runtime.session.rpc.options.update.mock.calls[0]?.[0];
+        const script = firstUpdate?.tools.shell?.initScripts[0]?.path;
+        expect(script).toBeDefined();
+        expect(firstUpdate).toEqual({
+          tools: {
+            availableTools: [...customOnly, "builtin:bash"],
+            filterPrecedence: "excluded",
+            shell: { initScripts: [{ path: script, shell: "bash" }] },
+          },
+          permissions: {
+            sandbox: {
+              ...policy,
+              userPolicy: {
+                ...policy.userPolicy,
+                filesystem: {
+                  ...policy.userPolicy.filesystem,
+                  readonlyPaths: [...policy.userPolicy.filesystem.readonlyPaths, script],
+                },
+              },
+            },
+          },
+        });
+      } finally {
+        await session.release();
+      }
     },
   );
 
@@ -311,29 +398,45 @@ describe("Copilot sandbox preflight", () => {
     expect(thread.sandbox).toEqual({ kind: "confined", backend: "seatbelt" });
     expect(
       runtime.session.rpc.options.update.mock.calls.some(([options]) =>
-        options.availableTools.includes("builtin:bash"),
+        options.tools.availableTools.includes("builtin:bash"),
       ),
     ).toBe(true);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      availableTools: [
-        ...customOnly,
-        "builtin:view",
-        "builtin:glob",
-        "builtin:grep",
-        "builtin:create",
-        "builtin:edit",
-        "builtin:apply_patch",
-      ],
-      toolFilterPrecedence: "excluded",
+      tools: {
+        availableTools: [
+          ...customOnly,
+          "builtin:view",
+          "builtin:glob",
+          "builtin:grep",
+          "builtin:create",
+          "builtin:edit",
+          "builtin:apply_patch",
+        ],
+        filterPrecedence: "excluded",
+      },
     });
     runtime.session.rpc.sandbox.getEnforcementStatus.mockResolvedValueOnce({ blocked: true });
     await expect(thread.send({ prompt: "Ask" })).resolves.toMatchObject({
       sandbox: { kind: "not-confined", reason: "sandbox-not-attested" },
     });
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      availableTools: customOnly,
-      toolFilterPrecedence: "excluded",
+      tools: { availableTools: customOnly, filterPrecedence: "excluded" },
     });
+  });
+
+  it("keeps only custom tools when the runtime rejects the preflight policy update", async () => {
+    const runtime = recordedRuntime("blocked", root);
+    runtime.session.rpc.options.update.mockRejectedValueOnce(new Error("update rejected"));
+    const thread = await runtime.open();
+    try {
+      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
+        tools: { availableTools: customOnly, filterPrecedence: "excluded" },
+      });
+    } finally {
+      await thread.release();
+    }
   });
 
   it("offers only file reads alongside custom tools in a confined Asking session", async () => {
@@ -342,8 +445,10 @@ describe("Copilot sandbox preflight", () => {
     const thread = await runtime.open(undefined, "darwin", asking);
     expect(thread.sandbox).toEqual({ kind: "confined", backend: "seatbelt" });
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      availableTools: [...customOnly, "builtin:view", "builtin:glob", "builtin:grep"],
-      toolFilterPrecedence: "excluded",
+      tools: {
+        availableTools: [...customOnly, "builtin:view", "builtin:glob", "builtin:grep"],
+        filterPrecedence: "excluded",
+      },
     });
   });
 
@@ -358,12 +463,12 @@ describe("Copilot sandbox preflight", () => {
       const opened = resumeId
         ? runtime.client.resumeSession.mock.calls[0]?.[1]
         : runtime.client.createSession.mock.calls[0]?.[0];
-      expect(opened?.availableTools).toEqual(customOnly);
+      expect(opened?.tools?.availableTools).toEqual(customOnly);
       const updates = runtime.session.rpc.options.update.mock.calls.map(([options]) => options);
-      expect(updates.some((options) => options.availableTools.includes("builtin:bash"))).toBe(
+      expect(updates.some((options) => options.tools.availableTools.includes("builtin:bash"))).toBe(
         false,
       );
-      expect(updates.some((options) => "shell" in options)).toBe(false);
+      expect(updates.some((options) => "shell" in options.tools)).toBe(false);
       expect(runtime.session.rpc.tools.initializeAndValidate).not.toHaveBeenCalled();
       expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
       expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-not-run" });
@@ -386,14 +491,16 @@ describe("Copilot sandbox preflight", () => {
       thread.sessionId,
       expect.objectContaining({
         continuePendingWork: false,
-        sandboxConfig: buildSandboxConfig(workspace, resolve("app", "runtime-temp")),
+        permissions: {
+          sandbox: closedWorktreePolicy(resolve("app", "runtime-temp")),
+          onRequest: expect.any(Function),
+        },
       }),
     );
     expect(resumedRuntime.session.rpc.tools.execute).not.toHaveBeenCalled();
     expect(resumed.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
     expect(resumedRuntime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      availableTools: customOnly,
-      toolFilterPrecedence: "excluded",
+      tools: { availableTools: customOnly, filterPrecedence: "excluded" },
     });
   });
 
@@ -425,7 +532,7 @@ describe("Copilot sandbox preflight", () => {
       kind: "write" as const,
       requestSandboxBypass: true,
       fileName: "canary",
-    } as Parameters<NonNullable<SessionConfig["onPermissionRequest"]>>[0];
+    } as PermissionRequest;
     await expect(Promise.resolve(runtime.permission(writeRequest))).resolves.toEqual({
       kind: "reject",
     });

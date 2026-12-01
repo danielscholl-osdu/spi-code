@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { inspect } from "node:util";
-import type { CopilotClientOptions } from "@github/copilot-sdk";
+import type { CopilotClientOptions } from "@microsoft/copilot-sdk";
 import { createToolInstaller } from "@spi-code/tools";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ghAuthToken } from "../env/shell-environment.js";
@@ -22,34 +22,38 @@ import {
   resolveRuntimePath,
   streamTurn,
   stubToolSource,
-  tokenLifetimeSeconds,
   unpackRuntimePath,
 } from "./runtime.js";
 
 const fake = vi.hoisted(() => ({
-  configs: [] as CopilotClientOptions[],
+  configs: [] as ReturnType<typeof buildClientOptions>[],
   start: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue([]),
+  forceStop: vi.fn().mockResolvedValue(undefined),
+  quota: vi.fn().mockResolvedValue({ quotaSnapshots: {} }),
   createSession: vi.fn().mockRejectedValue(new Error("session stub")),
   resumeSession: vi.fn().mockRejectedValue(new Error("resume stub")),
   list: vi.fn().mockResolvedValue({ models: [] }),
   construct: vi.fn(),
 }));
 
-vi.mock("@github/copilot-sdk", () => ({
+vi.mock("@microsoft/copilot-sdk", async (original) => ({
+  ...(await original<typeof import("@microsoft/copilot-sdk")>()),
   CopilotClient: class {
     constructor(config: CopilotClientOptions) {
       fake.construct(config);
-      fake.configs.push(config);
+      if (config.runtime?.kind === "spawned-stdio")
+        fake.configs.push({ ...config, runtime: config.runtime });
     }
     start = fake.start;
     stop = fake.stop;
+    forceStop = fake.forceStop;
     createSession = fake.createSession;
     resumeSession = fake.resumeSession;
     getAuthStatus = async () => ({ isAuthenticated: true });
     rpc = {
       models: { list: fake.list },
-      account: { getQuota: async () => ({ quotaSnapshots: {} }) },
+      account: { getQuota: fake.quota },
     };
   },
 }));
@@ -79,6 +83,8 @@ describe("Copilot runtime boundary", () => {
     vi.resetAllMocks();
     fake.start.mockResolvedValue(undefined);
     fake.stop.mockResolvedValue([]);
+    fake.forceStop.mockResolvedValue(undefined);
+    fake.quota.mockResolvedValue({ quotaSnapshots: {} });
     fake.createSession.mockRejectedValue(new Error("session stub"));
     fake.resumeSession.mockRejectedValue(new Error("resume stub"));
     fake.list.mockResolvedValue({ models: [] });
@@ -147,7 +153,7 @@ describe("Copilot runtime boundary", () => {
             expect(actual).not.toHaveProperty(token);
           }
         }
-        const runtimeEnv = fake.configs.at(-1)?.env;
+        const runtimeEnv = fake.configs.at(-1)?.runtime.env;
         expect(runtimeEnv?.PATH).toEqual(expected.PATH);
         expect(runtimeEnv).not.toHaveProperty("KUBECONFIG");
         expect(runtimeEnv).not.toHaveProperty("AZURE_CONFIG_DIR");
@@ -188,7 +194,7 @@ describe("Copilot runtime boundary", () => {
         await symlink("2.83.0", join(appDataDir, "tools", "gh", "current"));
         expect(await tools.binDir("gh")).toBe(bin);
         await runtime.start();
-        expect(fake.configs.at(-1)?.gitHubToken).toBe(token);
+        expect(fake.configs.at(-1)?.github?.token).toBe(token);
         const pathBin = join(root, "shell-bin");
         const decoyToken = "gho_obviouslyFakeLoginShellDecoy";
         await mkdir(pathBin);
@@ -202,7 +208,7 @@ describe("Copilot runtime boundary", () => {
         expect(authEnv.PATH?.split(delimiter)).toEqual([bin, pathBin]);
         expect(inspect(authEnv)).not.toContain(token);
         expect(inspect(authEnv)).not.toContain(decoyToken);
-        expect(inspect(fake.configs.at(-1)?.env)).not.toContain(token);
+        expect(inspect(fake.configs.at(-1)?.runtime.env)).not.toContain(token);
         fake.createSession.mockResolvedValueOnce({ disconnect: vi.fn() });
         fake.list.mockResolvedValueOnce({ models: [{ id: "seat-model" }] });
         expect(await probeCopilotSeat(options)).toEqual({
@@ -216,8 +222,8 @@ describe("Copilot runtime boundary", () => {
             account: "not known",
             usage: "not known",
           });
-          expect(fake.configs.at(-1)?.gitHubToken).toBe(token);
-          expect(fake.configs.at(-1)?.env?.PATH?.split(delimiter)).toEqual([bin]);
+          expect(fake.configs.at(-1)?.github?.token).toBe(token);
+          expect(fake.configs.at(-1)?.runtime.env?.PATH?.split(delimiter)).toEqual([bin]);
         } finally {
           await backend.stop();
         }
@@ -280,11 +286,11 @@ describe("Copilot runtime boundary", () => {
             await runtime.stop();
           }
         }
-        expect(fake.configs[0]?.gitHubToken).toBe(token);
+        expect(fake.configs[0]?.github?.token).toBe(token);
         expect(fake.list).toHaveBeenLastCalledWith({ gitHubToken: token });
         for (const secret of [token, enterpriseToken]) {
           expect(inspect(authEnv)).not.toContain(secret);
-          expect(inspect(fake.configs[0]?.env)).not.toContain(secret);
+          expect(inspect(fake.configs[0]?.runtime.env)).not.toContain(secret);
         }
       } finally {
         await rm(root, { recursive: true, force: true });
@@ -326,8 +332,8 @@ describe("Copilot runtime boundary", () => {
         } finally {
           await runtime.stop();
         }
-        expect(fake.configs[0]?.gitHubToken).toBe(token);
-        expect(inspect(fake.configs[0]?.env)).not.toContain(token);
+        expect(fake.configs[0]?.github?.token).toBe(token);
+        expect(inspect(fake.configs[0]?.runtime.env)).not.toContain(token);
         for (const spy of spies) expect(spy).not.toHaveBeenCalled();
       } finally {
         for (const spy of spies) spy.mockRestore();
@@ -382,7 +388,7 @@ describe("Copilot runtime boundary", () => {
     expect(installer.binDir).toHaveBeenCalledTimes(6);
     expect(installer.binDir).toHaveBeenCalledWith("gh");
     expect(installer.binDir).toHaveBeenCalledWith("glab");
-    expect(fake.configs[0]?.env?.PATH?.split(delimiter)).toEqual([bin, "/bin"]);
+    expect(fake.configs[0]?.runtime.env?.PATH?.split(delimiter)).toEqual([bin, "/bin"]);
     for (const [env, options] of ghRunner.mock.calls) {
       expect(options).toEqual({ hostname: "github.com", timeoutMs: 5000 });
       expect(env.PATH?.split(delimiter)).toEqual([bin, "/bin"]);
@@ -435,9 +441,9 @@ describe("Copilot runtime boundary", () => {
             PATH: [bin, "/bin"].join(delimiter),
             HOME: "/operator",
           });
-          expect(fake.configs[index]?.env?.PATH).toBe([bin, "/bin"].join(delimiter));
-          expect(fake.configs[index]?.env?.HOME).not.toBe("/operator");
-          expect(fake.configs[index]?.gitHubToken).toBe(
+          expect(fake.configs[index]?.runtime.env?.PATH).toBe([bin, "/bin"].join(delimiter));
+          expect(fake.configs[index]?.runtime.env?.HOME).not.toBe("/operator");
+          expect(fake.configs[index]?.github?.token).toBe(
             index === 1 ? "second-fixture" : "first-fixture",
           );
         }
@@ -550,27 +556,46 @@ describe("Copilot runtime boundary", () => {
       },
     });
     expect(options).toMatchObject({
-      connection: { kind: "stdio", path: cliPath },
+      runtime: {
+        kind: "spawned-stdio",
+        path: cliPath,
+        baseDirectory: join("/tmp/spicode-app", "copilot"),
+        workingDirectory: "/tmp/spicode-app",
+      },
       mode: "empty",
-      baseDirectory: join("/tmp/spicode-app", "copilot"),
-      useLoggedInUser: false,
-      workingDirectory: "/tmp/spicode-app",
+      github: { useLoggedInUser: false },
+      observability: { logLevel: "none" },
     });
-    expect(options.env).not.toHaveProperty("GH_TOKEN");
-    expect(options.env).not.toHaveProperty("github_token");
-    expect(options.env).not.toHaveProperty("COPILOT_GITHUB_TOKEN");
-    expect(options).not.toHaveProperty("gitHubToken");
-    expect(options.env).not.toHaveProperty("COPILOT_SDK_AUTH_TOKEN");
-    expect(options.env).not.toHaveProperty("GITHUB_PAT_TOKEN");
-    expect(options.env).not.toHaveProperty("AZURE_CONFIG_DIR");
-    expect(options.env).not.toHaveProperty("ARM_CLIENT_SECRET");
-    expect(options.env).not.toHaveProperty("SSH_AUTH_SOCK");
-    expect(options.env).not.toHaveProperty("SPI_CANARY");
-    expect(options.env).toMatchObject({
+    expect(options.runtime.env).not.toHaveProperty("GH_TOKEN");
+    expect(options.runtime.env).not.toHaveProperty("github_token");
+    expect(options.runtime.env).not.toHaveProperty("COPILOT_GITHUB_TOKEN");
+    expect(options).not.toHaveProperty("github.token");
+    expect(options.runtime.env).not.toHaveProperty("COPILOT_SDK_AUTH_TOKEN");
+    expect(options.runtime.env).not.toHaveProperty("GITHUB_PAT_TOKEN");
+    expect(options.runtime.env).not.toHaveProperty("AZURE_CONFIG_DIR");
+    expect(options.runtime.env).not.toHaveProperty("ARM_CLIENT_SECRET");
+    expect(options.runtime.env).not.toHaveProperty("SSH_AUTH_SOCK");
+    expect(options.runtime.env).not.toHaveProperty("SPI_CANARY");
+    expect(options.runtime.env).toMatchObject({
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
     });
+  });
+
+  it("fails with the existing SDK startup error for a missing explicit executable", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-missing-runtime-"));
+    const cliPath = join(root, "missing-runtime");
+    const { CopilotClient } =
+      await vi.importActual<typeof import("@microsoft/copilot-sdk")>("@microsoft/copilot-sdk");
+    const options = buildClientOptions({ appDataDir: root, capturedPath: "", cliPath });
+    const client = new CopilotClient(options);
+    try {
+      await expect(client.start()).rejects.toThrow(`Copilot CLI not found at ${cliPath}.`);
+    } finally {
+      await client.forceStop();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("isolates every runtime home without mutating the caller or process environment", () => {
@@ -600,16 +625,16 @@ describe("Copilot runtime boundary", () => {
       env,
     });
     for (const name of names) {
-      const path = options.env?.[name];
+      const path = options.runtime.env?.[name];
       expect(path).toBeDefined();
       expect(isAbsolute(path ?? "")).toBe(true);
       expect(relative(appDataDir, path ?? "").startsWith("..")).toBe(false);
-      expect(options.env).not.toHaveProperty(name.toLowerCase());
+      expect(options.runtime.env).not.toHaveProperty(name.toLowerCase());
     }
-    expect(Object.keys(options.env ?? {}).map((name) => name.toUpperCase())).not.toEqual(
+    expect(Object.keys(options.runtime.env ?? {}).map((name) => name.toUpperCase())).not.toEqual(
       expect.arrayContaining(["HOMEDRIVE"]),
     );
-    expect(Object.keys(options.env ?? {}).map((name) => name.toUpperCase())).not.toEqual(
+    expect(Object.keys(options.runtime.env ?? {}).map((name) => name.toUpperCase())).not.toEqual(
       expect.arrayContaining(["HOMEPATH"]),
     );
     expect(env).toEqual(original);
@@ -655,35 +680,23 @@ describe("Copilot runtime boundary", () => {
             await runtime.stop();
           }
         }
-        expect(fake.configs[0]?.gitHubToken).toBe("config-token");
-        expect(fake.configs[0]?.env?.HOME).not.toBe(home);
-        expect(fake.configs[0]?.env?.XDG_CONFIG_HOME).not.toBe(config);
+        expect(fake.configs[0]?.github?.token).toBe("config-token");
+        expect(fake.configs[0]?.runtime.env?.HOME).not.toBe(home);
+        expect(fake.configs[0]?.runtime.env?.XDG_CONFIG_HOME).not.toBe(config);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
     },
   );
 
-  it("gets fresh session credentials with a fixed lifetime and registry policy", async () => {
-    const readToken = vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second");
-    const options = buildSessionOptions(readToken, stubToolSource);
-    expect(options.streaming).toBe(true);
-    expect(options.availableTools).toEqual([]);
-    expect(options.onPermissionRequest).toBe(stubToolSource.onPermissionRequest);
-    expect(await options.gitHubTokenProvider?.({ host: "github.com", reason: "initial" })).toEqual({
-      kind: "token",
-      accessToken: "first",
-      expiresIn: tokenLifetimeSeconds,
+  it("builds streaming sessions with explicit tool definitions and permission handling", () => {
+    const definitions = [{ name: "fixture" }];
+    expect(buildSessionOptions({ ...stubToolSource, tools: definitions }, "chosen")).toEqual({
+      model: "chosen",
+      events: { streaming: true },
+      tools: { availableTools: [], definitions },
+      permissions: { onRequest: stubToolSource.onPermissionRequest },
     });
-    expect(await options.gitHubTokenProvider?.({ host: "github.com", reason: "refresh" })).toEqual({
-      kind: "token",
-      accessToken: "second",
-      expiresIn: 60,
-    });
-    readToken.mockRejectedValueOnce(new Error("signed out"));
-    await expect(
-      options.gitHubTokenProvider?.({ host: "github.com", reason: "initial" }),
-    ).rejects.toThrow("signed out");
   });
 
   it("never uses a tokenless or cached model listing, including after account switches", async () => {
@@ -710,19 +723,20 @@ describe("Copilot runtime boundary", () => {
       async () => token,
     );
     await runtime.start();
-    await runtime.listModels();
+    await runtime.listModelCatalog();
+    expect(fake.quota).toHaveBeenCalledWith({ gitHubToken: "real" });
     await expect(runtime.createSession()).rejects.toThrow("session stub");
-    expect(fake.createSession.mock.calls[0]?.[0]).not.toHaveProperty("gitHubTokenProvider");
+    expect(fake.createSession.mock.calls[0]?.[0]).not.toHaveProperty("github.tokenProvider");
     expect(fake.createSession.mock.calls[0]?.[0]).toMatchObject({
-      availableTools: [],
-      onPermissionRequest: stubToolSource.onPermissionRequest,
+      tools: { availableTools: [] },
+      permissions: { onRequest: stubToolSource.onPermissionRequest },
     });
     token = "invalid";
     fake.list.mockRejectedValueOnce(new Error("unauthorized"));
     await expect(runtime.listModels()).rejects.toThrow("unauthorized");
     token = "real";
     await runtime.listModels();
-    expect(fake.configs.map((config) => config.gitHubToken)).toEqual(["real", "invalid", "real"]);
+    expect(fake.configs.map((config) => config.github?.token)).toEqual(["real", "invalid", "real"]);
     expect(fake.stop).toHaveBeenCalledTimes(2);
     expect(fake.list.mock.calls).toEqual([
       [{ gitHubToken: "real" }],
@@ -770,11 +784,14 @@ describe("Copilot runtime boundary", () => {
       const thread = await runtime.openThreadSession(workspace, {
         onPermissionRequest: permission,
       });
-      expect(fake.configs.at(-1)).not.toHaveProperty("gitHubToken");
+      expect(fake.configs.at(-1)).not.toHaveProperty("github.token");
       expect(fake.createSession).toHaveBeenCalledWith(
         expect.objectContaining({
-          gitHubToken: "first",
-          sandboxConfig: expect.objectContaining({ enabled: true, allowBypass: false }),
+          github: { token: "first" },
+          permissions: {
+            sandbox: expect.objectContaining({ enabled: true, allowBypass: false }),
+            onRequest: expect.any(Function),
+          },
         }),
       );
       token = "second";
@@ -788,13 +805,16 @@ describe("Copilot runtime boundary", () => {
         resumeId: "thread",
         onPermissionRequest: permission,
       });
-      expect(fake.configs.map((config) => config.gitHubToken)).toEqual([undefined, undefined]);
+      expect(fake.configs.map((config) => config.github?.token)).toEqual([undefined, undefined]);
       expect(fake.resumeSession).toHaveBeenCalledWith(
         "thread",
         expect.objectContaining({
-          gitHubToken: "second",
+          github: { token: "second" },
           continuePendingWork: false,
-          sandboxConfig: expect.objectContaining({ enabled: true, allowBypass: false }),
+          permissions: {
+            sandbox: expect.objectContaining({ enabled: true, allowBypass: false }),
+            onRequest: expect.any(Function),
+          },
         }),
       );
     } finally {
@@ -802,6 +822,46 @@ describe("Copilot runtime boundary", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each(["resolves", "rejects", "stalls"] as const)(
+    "reopens after a disconnect that %s",
+    async (result) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-thread-detach-"));
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => "token",
+      );
+      const disconnect = vi.fn(async () => {});
+      if (result === "rejects") disconnect.mockRejectedValueOnce(new Error("detach failed"));
+      if (result === "stalls") disconnect.mockImplementationOnce(() => new Promise(() => {}));
+      const opened = {
+        sessionId: "thread",
+        on: () => () => {},
+        getEvents: async () => [],
+        disconnect,
+        rpc: { options: { update: async () => ({ success: true }) } },
+      };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      fake.createSession.mockResolvedValueOnce(opened);
+      fake.resumeSession.mockResolvedValueOnce({ ...opened, disconnect: async () => {} });
+      try {
+        const thread = await runtime.openThreadSession({ tempPath: root }, options);
+        const releasing = thread.release();
+        const reopened = runtime.openThreadSession(
+          { tempPath: root },
+          { ...options, resumeId: "thread" },
+        );
+        await expect(reopened).resolves.toMatchObject({ sessionId: "thread", connected: true });
+        await releasing;
+        expect(disconnect).toHaveBeenCalledOnce();
+        expect(fake.forceStop).toHaveBeenCalledTimes(result === "resolves" ? 0 : 1);
+        expect(thread.connected).toBe(false);
+      } finally {
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("cleans up a failed start before retrying with a fresh credential", async () => {
     const runtime = new CopilotRuntime(
@@ -811,7 +871,7 @@ describe("Copilot runtime boundary", () => {
     fake.start.mockRejectedValueOnce(new Error("spawn failed"));
     await expect(runtime.start()).rejects.toThrow("spawn failed");
     await runtime.listModels();
-    expect(fake.configs.map((config) => config.gitHubToken)).toEqual(["first", "second"]);
+    expect(fake.configs.map((config) => config.github?.token)).toEqual(["first", "second"]);
     expect(fake.stop).toHaveBeenCalledTimes(1);
     await runtime.stop();
   });

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { type Message, PROTOCOL_VERSION, type ThreadWireEvent } from "@spi-code/contracts";
 import { type JsonValue, journalOutputRedactor } from "@spi-code/threads";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -285,9 +285,13 @@ it.each<{
   { scenario: "denied-read", omitted: "abort" },
   { scenario: "denied-read", omitted: "tool.execution_complete" },
 ])("marks $scenario failed when $omitted is missing", async ({ scenario, omitted }) => {
-  const ops = readTrace(version, scenario).filter(
-    (op) => op.op !== "event" || op.event.type !== omitted,
-  );
+  const ops = readTrace(version, scenario).flatMap((op): TraceOp[] => {
+    if (op.op !== "event") return [op];
+    if (op.event.type === omitted) return [];
+    if (omitted === "abort" && op.event.type === "session.idle")
+      return [{ ...op, event: { ...op.event, data: { ...op.event.data, aborted: false } } }];
+    return [op];
+  });
   const replayed = await replay(ops, `missing-${omitted}`);
   expect(replayed.outcomes).toEqual(["failed"]);
   expect(replayed.events.filter(({ type }) => type === "turn.finished")).toEqual([
@@ -350,7 +354,11 @@ it.each<{
   const observe = (type: SessionEvent["type"]) => {
     const op = ops.find((op) => op.op === "event" && op.event.type === type);
     if (op?.op !== "event") throw new Error(`The ${scenario} trace must include ${type}.`);
-    tracker.observe(op.event);
+    tracker.observe(
+      op.event.type === "session.idle"
+        ? { ...op.event, data: { ...op.event.data, aborted: false } }
+        : op.event,
+    );
   };
   tracker.sent(sent.messageId);
   for (const type of beforeIdle) observe(type);
@@ -386,13 +394,11 @@ it.each([
   const ops = denied.flatMap((op): TraceOp[] => {
     if (op.op !== "event") return [op];
     if (op.event.type === "abort") return ending === "abort" ? [op] : [];
-    if (
-      op.event.type === "session.idle" &&
-      ending === "aborted idle after a later successful tool"
-    ) {
+    if (op.event.type === "session.idle") {
+      const aborted = ending === "aborted idle after a later successful tool";
       return [
-        ...laterTool.map((step) => ({ ...step, sessionId: op.sessionId })),
-        { ...op, event: { ...op.event, data: { ...op.event.data, aborted: true } } },
+        ...(aborted ? laterTool.map((step) => ({ ...step, sessionId: op.sessionId })) : []),
+        { ...op, event: { ...op.event, data: { ...op.event.data, aborted } } },
       ];
     }
     if (op.event.type !== "assistant.turn_end") return [op];

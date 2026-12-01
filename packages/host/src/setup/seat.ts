@@ -3,7 +3,11 @@
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { CopilotClient, type CopilotClientOptions, type SessionConfig } from "@github/copilot-sdk";
+import {
+  CopilotClient,
+  type CopilotClientOptions,
+  type CreateSessionOptions,
+} from "@microsoft/copilot-sdk";
 import {
   buildAuthEnvironment,
   buildClientOptions,
@@ -27,7 +31,7 @@ interface ProbeSession {
 
 export interface SeatClient {
   start(): Promise<void>;
-  createSession(config: SessionConfig): Promise<ProbeSession>;
+  createSession(config: CreateSessionOptions): Promise<ProbeSession>;
   rpc: { models: { list(token: { gitHubToken: string }): Promise<{ models: { id: string }[] }> } };
   stop(): Promise<Error[]>;
   forceStop(): Promise<void>;
@@ -125,15 +129,12 @@ export async function probeCopilotSeat(options: SeatProbeOptions): Promise<SeatR
     await bounded(mkdir(join(options.appDataDir, "copilot"), { recursive: true }), timeoutMs);
     client = (options.createClient ?? ((config) => new CopilotClient(config)))({
       ...config,
-      gitHubToken: token,
+      github: { ...config.github, token },
     });
     phase = "startup";
     await bounded(client.start(), timeoutMs);
     phase = "session";
-    const { gitHubTokenProvider: _, ...sessionConfig } = buildSessionOptions(
-      async () => token,
-      stubToolSource,
-    );
+    const sessionConfig = buildSessionOptions(stubToolSource);
     session = await bounded(client.createSession(sessionConfig), timeoutMs);
     phase = "models";
     const { models } = await bounded(listModelsWithToken(client, token), timeoutMs);

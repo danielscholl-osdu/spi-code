@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
-import type { CopilotSession, SandboxConfig } from "@github/copilot-sdk";
+import type { CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
 
 export interface SandboxWorkspace {
   readonly clonePath?: string;
@@ -105,8 +105,10 @@ export function buildSandboxConfig(
     allowBypass: false,
     addCurrentWorkingDirectory: false,
     allowDevToolAccess: false,
+    allowTempStorage: false,
     auth: { git: false, gh: false },
     userPolicy: {
+      capabilities: [],
       filesystem: {
         readwritePaths,
         readonlyPaths: [...new Set(readonlyPaths)],
