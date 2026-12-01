@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { MouseEvent } from "react";
+import { Fragment, type MouseEvent } from "react";
 import type { FleetCells, FlowCell } from "./fleet.js";
 import { GapMark, Tile } from "./marks.js";
 import "./fleet-flow.css";
@@ -64,8 +64,13 @@ export function Cell({ cell, as }: { cell: BoxCell; as: "station" | "door" }) {
         </span>
         {cell.sub && (
           <span className="fleet-sub" {...hidden}>
-            {cell.parts?.map((part, at) => <span key={part}>{at ? ` · ${part}` : part}</span>) ??
-              cell.sub}
+            {cell.parts?.map((part, at) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a part is its place in the line
+              <Fragment key={at}>
+                {at > 0 && <wbr />}
+                {at > 0 ? ` · ${part}` : part}
+              </Fragment>
+            )) ?? cell.sub}
           </span>
         )}
       </span>

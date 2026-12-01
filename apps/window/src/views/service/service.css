@@ -34,9 +34,9 @@
 }
 .service-flow .fleet-lane--stations .fleet-cell { height: 76px; }
 /* A part that does not fit wraps whole to the hidden second line; the first is cut only when it is longer than the line. */
-.service-flow .fleet-sub { display: flex; flex-wrap: wrap; min-width: 0; height: 19px; overflow: hidden; }
-.service-flow .fleet-sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-@container fleet (width >= 945px) {
+.service-flow .fleet-sub { min-width: 0; height: 19px; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.service-flow .fleet-sub > wbr { white-space: normal; }
+@container fleet not (width < 945px) {
   .service-flow .fleet-flow { grid-template-columns: minmax(0, 1fr) 0 182px 28px 189px; }
   .service-flow .fleet-lane .fleet-cell { column-gap: 6px; padding-inline: 6px; }
 }
