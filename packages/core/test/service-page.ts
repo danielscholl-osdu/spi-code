@@ -41,12 +41,14 @@ export function servicePages(
       service: line.fork.id,
       ...forkReads(facts, reads, line),
     })),
+    rollout: model.rollout,
     template: model.template,
+    templateReads: reads.template,
     stack: model.stack,
   });
   const { moving } = todaySummary({ ...summary, fleet });
   const views = serviceViews({ ...summary, homes, fleet, environment, moving, causes });
-  return { views, causes, homes, lines };
+  return { views, causes, homes, lines, fleet };
 }
 
 export type PageSection = NonNullable<ServiceView["work"]>["sections"][number];
