@@ -28,7 +28,6 @@ export interface ProvenanceView {
     readonly home?: ServiceHome;
     readonly view?: unknown;
     readonly work?: ServiceWork | undefined;
-    readonly upstreamSecurity?: unknown;
   }[];
   readonly runs: readonly RunHit[];
 }
@@ -75,15 +74,6 @@ export function snapshotProvenance(
               areas: AREAS.filter((area) => area !== "auth"),
             },
             { path: `/services/${i}/work/issues`, areas: ["github"] },
-          ]
-        : []),
-      ...(service.upstreamSecurity
-        ? [
-            {
-              path: `/services/${i}/upstreamSecurity/upstream`,
-              areas: ["fleet", "github", "upstream", "radar"] as const,
-              attributed: "sweep" as const,
-            },
           ]
         : []),
       ...runProvenance(`/services/${i}/runs`, service.runs, runs, model.lines[i]?.fork.repo ?? ""),

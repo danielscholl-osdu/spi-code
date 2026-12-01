@@ -695,7 +695,7 @@ it("finds the requests PRs and issues draws open, and each tab with its own figu
       ?.filter(({ value }) => /^on:search:[a-z]+$/.test(value))
       .map(({ label, count, figures }) => [label, count, !!figures]),
   ).toEqual([
-    ["Upstream", 0, false],
+    ["Upstream", undefined, true],
     ["PRs and issues", undefined, true],
     ["Runs", null, false],
     ["Security", undefined, true],

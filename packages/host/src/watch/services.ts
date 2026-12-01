@@ -6,7 +6,6 @@ import {
   type Model,
   releasesToday,
   serviceHome,
-  serviceUpstream,
   serviceWork,
 } from "@spi-code/core";
 import type { ProjectedBriefing } from "./briefing.js";
@@ -93,16 +92,13 @@ export function projectServices(
     versions: releases.versions,
   });
   const work = serviceWork(model, input.facts, input.reads, homes);
-  const upstreamSecurity = serviceUpstream({ model, facts: input.facts, reads: input.reads, now });
   return {
     services: services.map(({ line, ...service }) => {
       const home = homes.get(service.service);
-      const lists = upstreamSecurity.get(service.service);
       return {
         ...service,
         ...projectServiceRuns(input.facts, line, home),
         ...(home ? { home, work: work.get(service.service) } : {}),
-        ...(lists ? { upstreamSecurity: lists } : {}),
       };
     }),
     releases,

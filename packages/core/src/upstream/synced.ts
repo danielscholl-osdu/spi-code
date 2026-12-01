@@ -177,7 +177,7 @@ function todayRow(fork: SyncFork): UpstreamRow[] {
 }
 
 /** The commits a sync brought, with its merge commits only counted. */
-function rangeGroups(fork: string, commits: readonly UpstreamCommit[]): UpstreamGroup[] {
+export function rangeGroups(fork: string, commits: readonly UpstreamCommit[]): UpstreamGroup[] {
   const shown = commits.filter(({ merge }) => merge !== true).sort((a, b) => newestFirst({ ...a, id: a.sha }, { ...b, id: b.sha }));
   const merges = commits.length - shown.length;
   const unread = commits.some(({ merge }) => merge === undefined);

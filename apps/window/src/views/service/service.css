@@ -37,15 +37,6 @@
 .service-overview { display: flex; flex-direction: column; gap: 18px; }
 .service-quiet { margin: 0; color: var(--text-strong); font-size: var(--text-lg); }
 .service-quiet[data-quiet="unread"] { color: var(--text-muted); font-size: var(--text-md); }
-.service-section-head { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 600; }
-.service-section-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
-.service-section-count { color: var(--text-strong); }
-.service-section-box { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--surface); }
-.service-section-box > li { position: relative; }
-.service-section-box > li + li { border-top: 1px solid var(--border-soft); }
-.service-tag { padding: 0 6px; border: 1px solid var(--border-soft); border-radius: 4px; background: var(--surface-raised); color: var(--text-muted); font-size: var(--text-xs); line-height: 18px; white-space: nowrap; }
-.service-row-age { color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: right; }
-.service-section-box > li[data-open] { background: var(--surface-raised); }
 
 .service-page .today-table { --yours-columns: 18px 156px minmax(0, 1fr) 134px 124px 92px; max-width: none; }
 .service-security .today-table { --yours-columns: 18px 156px minmax(0, 1fr) 134px 148px 92px; }

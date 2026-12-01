@@ -15,6 +15,7 @@ import type {
   RunFact,
 } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
+import reads1116 from "./fixtures/upstream-1116-reads.json";
 import { servicePages } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
@@ -23,6 +24,7 @@ const HEAD = "1a4730d327268b5c2a57257fb7289738d4357b0a";
 const MERGED = "2026-11-17T00:20:00Z";
 const MONITOR = "2026-11-17T01:00:00.000Z";
 const READ_AT = "2026-11-17T00:59:00Z";
+const queues = reads1116.upstream as SweepReads["upstream"];
 
 interface Entry {
   facts: Facts;
@@ -48,7 +50,16 @@ function page(fork: string, ...edits: Edit[]) {
   if (!github || !runs || !facts.lifecycle.data) throw new Error(`The 16 Nov sweep lacks ${fork}`);
   facts.lifecycle.data.reset = [];
   const url = `https://github.com/${repo}`;
-  const entry: Entry = { facts, reads: {}, fork, repo, url, github, runs, now: SWEEP_1116_NOW };
+  const entry: Entry = {
+    facts,
+    reads: { upstream: queues },
+    fork,
+    repo,
+    url,
+    github,
+    runs,
+    now: SWEEP_1116_NOW,
+  };
   for (const edit of edits) edit(entry);
   const { reads, now, mirror } = entry;
   const fleet = { ...sweep1116Context.fleet };

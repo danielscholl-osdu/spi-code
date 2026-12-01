@@ -46,7 +46,7 @@ export function servicePages(
   });
   const { moving } = todaySummary({ ...summary, fleet });
   const views = serviceViews({ ...summary, homes, fleet, environment, moving, causes });
-  return { views, causes, homes };
+  return { views, causes, homes, lines };
 }
 
 export type PageSection = NonNullable<ServiceView["work"]>["sections"][number];

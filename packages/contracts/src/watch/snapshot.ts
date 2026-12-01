@@ -17,7 +17,6 @@ import { CampaignSchema, ReadingSchema, SeenStateSchema } from "./reading.js";
 import { SecurityPaneSchema } from "./security.js";
 import { ServiceHomeSchema } from "./service-home.js";
 import { ServiceRunsSchema } from "./service-runs.js";
-import { ServiceUpstreamSecuritySchema } from "./service-upstream.js";
 import { ServiceViewSchema } from "./service-view.js";
 import { ServiceWorkSchema } from "./service-work.js";
 import { ServiceReleaseSchema, ServiceRunSchema, StationsSchema } from "./stations.js";
@@ -54,7 +53,8 @@ export const ViewSnapshotSchema = z
           runHistory: ServiceRunsSchema.optional(),
           view: ServiceViewSchema.optional(),
           work: ServiceWorkSchema.optional(),
-          upstreamSecurity: ServiceUpstreamSecuritySchema.optional(),
+          /** What a sweep saved by an older version held; the fork's view has its upstream now. */
+          upstreamSecurity: z.unknown().optional(),
           runs: z.array(ServiceRunSchema),
           releases: z.array(ServiceReleaseSchema),
           history: z

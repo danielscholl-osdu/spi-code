@@ -1066,4 +1066,13 @@ describe("open pull requests and issues", () => {
   ] as const)("judges %s", (_, records, change, read) => {
     expect(openRead(records, "issues", repo, { ...fact(), ...change })).toBe(read);
   });
+  it.each([
+    ["its list's own rows over the repository's", [whole, list()], 1, "read"],
+    ["its list's own total over the repository's", [whole, list()], 3, "partial"],
+    ["rows with no record of their own", [whole], 3, "read"],
+  ] as const)("judges %s", (_, records, total, read) => {
+    const unread = { ...fact(), ...(records.length > 1 ? { issuesUnread: true as const } : {}) };
+    const own = { read: list(), data: { rows: [{}], total } };
+    expect(openRead(records, "issues", repo, unread, own)).toBe(read);
+  });
 });

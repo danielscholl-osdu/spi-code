@@ -1,40 +1,171 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { ViewSnapshotSchema } from "@spi-code/contracts";
+import { type ServiceView, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
-import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
-import { Upstream } from "./upstream.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readGenerated } from "../../../../../scripts/watch-generated.mjs";
+import { parseRoute, type Registry, useNavigation } from "../../app/navigation.js";
+import { createSelectionStore } from "../../panels/selection.js";
+import { createWatchStore } from "../../store/watch.js";
+import { threadStore } from "../../threads/store.js";
+import ServicePage from "./index.js";
 
+type Page = NonNullable<ServiceView["sync"]>;
+const swept = (): ViewSnapshot =>
+  ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
+
+let container: HTMLElement;
 let unmount = async () => {};
-afterEach(() => unmount());
+function Routed({ registry }: { registry: Registry }) {
+  const { route } = useNavigation(registry);
+  return <>{registry.views[route.kind]?.(route as never)}</>;
+}
 
-it.each([true, false])("an empty open list is empty only when read (read: %s)", async (read) => {
-  const snapshot = ViewSnapshotSchema.parse(JSON.parse(recorded));
-  const service = snapshot.services?.find((entry) => entry.service === "storage");
-  const home = service?.home;
-  if (!service?.upstreamSecurity || !home) throw new Error("storage lists missing");
-  service.upstreamSecurity.upstream.open = {
-    read,
-    at: "2026-11-05T14:00:00.000Z",
-    list: { total: 0, shown: [], drafts: 0, idle: 0 },
+async function mount(
+  fork: string,
+  edit: (page: Page) => Page | undefined = (page) => page,
+  hash = `#service/${fork}/upstream`,
+) {
+  const body = swept();
+  const view = body.services?.find(({ service }) => service === fork)?.view;
+  if (!view?.sync) throw new Error(`No Upstream for ${fork}`);
+  view.sync = edit(view.sync);
+  window.location.hash = hash;
+  const watch = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  watch.setState({ snapshot: { cursor: body.cursor, body } });
+  const registry: Registry = {
+    views: {
+      service: (route) => (
+        <ServicePage id={route.id} tab={route.tab} row={route.row} store={watch} />
+      ),
+    },
+    fallback: { kind: "today" },
   };
-  const container = document.createElement("div");
+  container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () =>
-    root.render(<Upstream id="storage" home={home} snapshot={snapshot} row={undefined} />),
-  );
+  await act(async () => root.render(<Routed registry={registry} />));
   unmount = async () => {
     await act(async () => root.unmount());
     container.remove();
   };
-  const section = container.querySelector("[data-section=open-upstream]");
-  expect(section?.querySelector(".service-section-count")?.textContent).toBe(
-    read ? "0" : undefined,
-  );
-  expect(section?.querySelector(".service-list-empty") !== null).toBe(read);
-  expect(section?.querySelector("[data-unread]") !== null).toBe(!read);
+}
+const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
+const tab = () => container.querySelector('[data-tab="upstream"]');
+const row = (id: string) => container.querySelector<HTMLElement>(`[data-row="${id}"]`);
+const sections = () => all("[data-section]").map(({ dataset }) => dataset.section);
+const none = { n: 0, atLeast: false };
+
+const initialThreads = threadStore.getState();
+beforeEach(() => {
+  window.location.hash = "";
+});
+afterEach(async () => {
+  await unmount();
+  threadStore.setState(initialThreads, true);
+  window.location.hash = "";
+});
+
+it.each<[string, Page["chip"], string, boolean]>([
+  [
+    "both actions",
+    { blocked: { n: 1, atLeast: false }, todo: { n: 2, atLeast: true }, queued: none },
+    "Upstream12+",
+    true,
+  ],
+  [
+    "the queue when nothing needs action",
+    { blocked: none, todo: none, queued: { n: 6, atLeast: false } },
+    "Upstream6",
+    false,
+  ],
+  ["no chip for nothing", { blocked: none, todo: none, queued: none }, "Upstream", false],
+  [
+    "a queue not read as ?",
+    { blocked: none, todo: none, queued: { n: 0, atLeast: true } },
+    "Upstream?",
+    true,
+  ],
+  [
+    "the mark where only an action may hide",
+    { blocked: { n: 0, atLeast: true }, todo: none, queued: { n: 6, atLeast: false } },
+    "Upstream6",
+    true,
+  ],
+])("counts %s", async (_, chip, text, partial) => {
+  await mount("search", (page) => ({ ...page, chip }));
+  expect(tab()?.textContent).toBe(text);
+  expect(tab()?.querySelector(".service-tab-gap") !== null).toBe(partial);
+});
+
+it("says a sweep saved before the tab was not read, and draws no row or count", async () => {
+  await mount("search", () => undefined);
+  expect(sections()).toEqual(["open"]);
+  expect(container.querySelector('[data-section="open"] .today-gap')).not.toBeNull();
+  expect(all("[data-row]")).toEqual([]);
+  expect(tab()?.textContent).toBe("Upstream");
+  expect(tab()?.querySelector(".service-tab-gap")).not.toBeNull();
+});
+
+it.each([
+  ["2099-01-01T00:00:00.000Z", true, true],
+  ["2020-01-01T00:00:00.000Z", false, true],
+])(
+  "keeps the row that opens to the queue once %s has passed, without its time",
+  async (due, timed, kept) => {
+    const passed = ({ sections, chip }: Page): Page => ({
+      chip,
+      sections: sections.map((section) => ({
+        ...section,
+        rows: section.rows.map((own) => (own.due ? { ...own, due } : own)),
+      })),
+    });
+    const id = "automation:sync:2026-11-18T00:00:00.000Z";
+    await mount("workflow", passed);
+    expect(row(id) !== null).toBe(kept);
+    expect(row(id)?.querySelector(".yours-when")?.textContent !== "").toBe(timed);
+    await unmount();
+    await mount("partition", passed);
+    expect(row(id) !== null).toBe(timed);
+  },
+);
+
+it("puts a pending merge request after To do and before Open upstream, in no count", async () => {
+  const url =
+    "https://community.opengroup.org/osdu/platform/system/search-service/-/merge_requests/9001";
+  threadStore.setState({
+    threads: [
+      {
+        id: "thread-9001",
+        thread: {
+          scope: "search",
+          title: "Fix the request",
+          request: { forge: "gitlab", repository: "fixture/repository", requestNumber: 9001, url },
+        },
+        status: "Open",
+        sequence: 1,
+        updatedAt: 1,
+        settledAt: null,
+        done: false,
+      },
+    ],
+  });
+  await mount("search");
+  expect(sections()).toEqual(["blocked", "waiting", "pending", "open", "synced"]);
+  expect(tab()?.textContent).toBe("Upstream12");
+});
+
+it.each<[string, string[]]>([
+  ["upstream:synced:search", ["synced:72"]],
+  [
+    "mr:osdu/platform/system/search-service!904",
+    ["open:draft", "mr:osdu/platform/system/search-service!904"],
+  ],
+  ["mr:osdu/platform/system/search-service!1", []],
+])("opens a saved route to %s where its row is now", async (from, opened) => {
+  await mount("search", undefined, `#service/search/upstream/${encodeURIComponent(from)}`);
+  expect(parseRoute(window.location.hash)).toMatchObject({ id: "search", tab: "upstream" });
+  expect(all("[data-row][data-open]").map(({ dataset }) => dataset.row)).toEqual(opened);
 });

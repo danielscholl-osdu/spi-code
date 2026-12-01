@@ -44,12 +44,14 @@ const job = (url: string, more: object = {}) => ({
   ...{ time: "now", fork: "search", link: link(url) },
   ...more,
 });
-const open = (url: string) => ({ total: 1, shown: [{ iid: 910, url }], drafts: 0, idle: 0 });
-const upstream = (more: object) => ({
-  upstreamSecurity: {
-    upstream: { count: 0, toPort: { read: true }, nextSync: { read: true }, ...more },
-  },
-});
+const change = (url: string) => row(url, { link: link(url, "mr") });
+const folded = (url: string) =>
+  row("open:draft", { link: undefined, fold: [{ id: "draft", rows: [change(url)] }] });
+const commits = (url: string) =>
+  row("sync-run:search", {
+    link: undefined,
+    groups: [{ id: "queued", items: [{ id: "queued", title: "It", link: link(url) }] }],
+  });
 const pulls = (rows: object[]) => ({ work: { pulls: { rows }, issues: { rows: [] } } });
 const listed = { number: 77, title: "It", url: PR, state: "open", head: "a", base: "main" };
 const LONG_AGO = "2026-01-02T00:00:00Z";
@@ -64,16 +66,18 @@ type Drawn = {
   overview?: ServiceRow[];
   after?: object[];
   page?: object[];
+  sync?: object[];
   service?: object;
 };
 /** A sweep whose one fork, search, draws what the case gives. */
 function sweep(drawn: Drawn = {}): ViewSnapshot {
   const { lines = [], causes = [], moving = [] } = drawn;
-  const { overview = [], after = [], page = [], service = {} } = drawn;
+  const { overview = [], after = [], page = [], sync = [], service = {} } = drawn;
   const view = {
     upstream: UPSTREAM,
     overview: { sections: [{ id: "waiting", label: "To do", rows: overview }], after },
     work: { sections: page },
+    sync: { sections: sync },
   };
   return {
     briefing: { lines, today: { causes: { rows: causes }, moving }, environment: {} },
@@ -131,17 +135,11 @@ it.each<[string, string, Drawn]>([
     PR,
     { service: { view: undefined, ...pulls([listed]) } },
   ],
-  ["Open upstream", MR, { service: upstream({ open: { read: true, list: open(MR) } }) }],
-  [
-    "Open upstream's kept rows",
-    MR,
-    { service: upstream({ open: { read: false, list: open(MR) } }) },
-  ],
-  [
-    "a merge to port",
-    MR,
-    { service: upstream({ open: { read: true }, toPort: { read: true, mrs: [{ url: MR }] } }) },
-  ],
+  ["Open upstream", MR, { sync: [section([change(MR)])] }],
+  ["Open upstream's kept rows", MR, { sync: [section([], [change(MR)])] }],
+  ["a draft in Open upstream's fold", MR, { sync: [section([folded(MR)])] }],
+  ["a draft in a kept fold", MR, { sync: [section([], [folded(MR)])] }],
+  ["the Upstream tab's sync PR", PR, { sync: [section([row(PR)])] }],
   ["a record of it merged long ago that no row draws", PR, finished("merged")],
   ["a record of it closed that no row draws", PR, finished("closed")],
   [
@@ -170,35 +168,16 @@ it.each<[string, string, Drawn]>([
   [
     "Open upstream counting it as a draft or an idle one",
     MR,
-    {
-      service: upstream({
-        open: { read: true, list: { total: 2, shown: [], drafts: 1, idle: 1 } },
-      }),
-    },
+    { sync: [section([row("open:draft", { link: undefined })])] },
   ],
-  ["Open upstream not read", MR, { service: upstream({ open: { read: false } }) }],
-  [
-    "Open upstream read, its kept rows another's",
-    MR,
-    {
-      service: upstream({ open: { read: false, list: open(`${UPSTREAM}/-/merge_requests/898`) } }),
-    },
-  ],
+  ["Open upstream not read", MR, { sync: [{ ...section([]), gap: "search's merge requests" }] }],
+  ["Open upstream's rows, all another's", MR, { sync: [section([change(`${MR}8`)])] }],
   [
     "a heading for a list not read",
     PR,
     { page: [{ ...section([]), gap: "search's pull requests" }] },
   ],
-  [
-    "the next sync's PR",
-    PR,
-    {
-      service: upstream({
-        open: { read: true },
-        nextSync: { read: true, queue: { behind: 1, held: { pr: { url: PR } }, next: [] } },
-      }),
-    },
-  ],
+  ["the sync PR an Upstream sync row links", PR, { sync: [section([commits(PR)])] }],
   ["a link in an opened row", PR, { overview: [row("x", { link: undefined, also: [link(PR)] })] }],
   [
     "a link in an opened row's group",

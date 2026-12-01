@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import type { TodayLine } from "../brief/lines.js";
-import { IDLE_MS, MR_LIST } from "../brief/service-upstream.js";
 import { FILTER_PATH } from "../collect/filters.js";
 import type { CoreContext } from "../context.js";
 import type { DiffFact, Facts, MrFact } from "../facts.js";
@@ -13,6 +12,9 @@ import { newerVersion } from "../model/repos.js";
 import type { SweepReads } from "../sweep/index.js";
 import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "./contract.js";
 import { diffRead, openRead, queueRead, runsRead, type SourceRead, sourceRead } from "./source-read.js";
+
+const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
+export const MR_LIST = "merge_requests?state=opened&target_branch=master";
 
 export type Readiness = "draft" | "quiet" | "not read" | "in conflict" | "near merge" | "in review";
 /** What the next sync does with a change; "not read" when its diff or the fork's filter was not. */
@@ -189,12 +191,13 @@ export function classifyUpstream(source: UpstreamSource): UpstreamInput {
     const file = facts.radar.data?.filters[id];
     const queue = facts.upstream.data?.[id];
     const github = facts.github.data?.repos[repo];
+    const lists = facts.github.data?.lists?.[repo];
     const read = {
       list: sourceRead(reads.radar, upstream, [MR_LIST], !!radar),
       filter: sourceRead(reads.radar, repo, [FILTER_PATH], !!file),
       queue: queueRead(reads.upstream, upstream, queue),
-      prs: openRead(reads.github, "pullRequests", repo, github),
-      issues: openRead(reads.github, "issues", repo, github),
+      prs: openRead(reads.github, "pullRequests", repo, github, lists?.pullRequests),
+      issues: openRead(reads.github, "issues", repo, github, lists?.issues),
       runs: runsRead(reads.runs, repo, !!facts.runs.data?.[repo]),
     };
     const filter = read.filter === "read" && file ? parseFilter(file.text) : undefined;

@@ -386,7 +386,7 @@ it.each([
 ] as const)(
   "marks a thread's request owned when the sweep spells its URL with %s",
   async (_, tab, spelled) => {
-    const snapshot = sixteenth();
+    const snapshot = tab === "upstream" ? current() : sixteenth();
     const canonical = {
       pulls: "https://github.com/Azure/osdu-spi-search/pull/71",
       upstream:
@@ -462,7 +462,6 @@ it("keeps a pending request where the tab that would hold it was not read", asyn
   if (!search) throw new Error("Fixture needs search");
   search.view = undefined;
   search.work = undefined;
-  search.upstreamSecurity = undefined;
   const pr = `${REPO}/pull/901`;
   const mr = `${PROJECT}/-/merge_requests/9001`;
   threadStore.setState({

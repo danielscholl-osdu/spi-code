@@ -63,12 +63,6 @@ try {
       typeOnly: true,
     },
     {
-      bindings: ["import type { ServiceUpstreamSecurity }"],
-      source: "watch/service-upstream",
-      module: "service-upstream",
-      typeOnly: true,
-    },
-    {
       bindings: [
         "import type { CanWaitCause, CanWaitCauses }",
         "import type { CanWaitCauses, TodayFleet }",

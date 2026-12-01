@@ -14,6 +14,7 @@ import type { todayFleet } from "../fleet.js";
 import type { FocusItem } from "../index.js";
 import { todayInFlight, type TodayLine } from "../lines.js";
 import { doorsOf, forkReads, stationsOf } from "../service-home.js";
+import { classifyUpstream, type UpstreamFork, type UpstreamMember } from "../../upstream/classify.js";
 import { emptySyncRuns } from "../since.js";
 import type { TodayMoving } from "../today-summary.js";
 import { afterSections, type Causes } from "./after.js";
@@ -26,6 +27,8 @@ import { serviceSections } from "./overview.js";
 import type { Requests } from "./requests.js";
 import { runsPage } from "./runs.js";
 import { securityPage } from "./security.js";
+import { type MergedSync, mergedSyncs, openSync, type SyncQueue, syncQueue } from "./sync-queue.js";
+import { upstreamPage } from "./upstream.js";
 import { workPage } from "./work.js";
 
 type Source = {
@@ -58,6 +61,12 @@ export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "flee
   evidence: ForkEvidence;
   requests: Requests;
   alerts: RepoAlerts | undefined;
+  /** The fork on the Upstream place, its part of the place's one classification, and that whole. */
+  place: ReturnType<typeof classifyUpstream>;
+  at: UpstreamFork;
+  changes: readonly UpstreamMember[];
+  syncs: readonly MergedSync[];
+  waits: SyncQueue;
   templateRunning: boolean;
   /** What the page's rows open. */
   shown: ReadonlySet<string>;
@@ -71,12 +80,14 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
   const { model, facts, reads, homes, lines } = source;
   const flown = todayInFlight(model, source.items, source.now, source.context, source)
     .map(({ line, member }) => ({ ...line, members: [member], forks: [member.fork], status: [{ n: 1, word: "running" }] }));
+  const place = classifyUpstream(source);
   const empty = emptySyncRuns(model, facts, source.now, reads);
   return new Map(model.lines.flatMap((line): [string, ServiceView][] => {
     const { id: fork, repo } = line.fork;
     const sweep = homes.get(fork);
     const upFork = model.upstream.forks.find(({ service }) => service === fork);
-    if (!sweep || !upFork) return [];
+    const at = place.forks.find(({ id }) => id === fork);
+    if (!sweep || !upFork || !at) return [];
     const sources = forkReads(facts, reads, line);
     const evidence = forkEvidence(source, line, sources);
     const { requests } = evidence;
@@ -88,16 +99,22 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const members = forkMembers(lines, fork, evidence, requests.finished);
     const active = new Set(members.map(({ id }) => id));
     const flights = forkMembers(flown, fork, evidence, requests.finished).filter(({ id }) => !active.has(id));
+    const changes = place.members.filter((member) => member.fork === fork);
+    const fact = facts.upstream.data?.[fork];
+    const syncs = mergedSyncs(requests, line, fact?.syncRange, reads.upstream);
+    const waits = syncQueue(at, changes, upFork, fact, syncs, openSync(requests, line, upFork));
     const input: ViewInput = {
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,
       fork, line, upFork, home, queue: model.queue.items,
       runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
+      place, at, changes, syncs, waits,
       sources, evidence, requests, alerts: facts.security.data?.[repo],
       templateRunning: source.moving.some((row) => row.place === "engineering" && !row.at && row.fork === fork),
       shown: new Set([...members, ...flights].flatMap(({ member }) => member?.primary?.url ?? [])),
     };
     const needs = serviceSections(input, members);
-    const { section, targets } = automation(input, needs, flights);
+    const work = automation(input, needs, flights);
+    const { section, targets } = work;
     const sections = section ? [...needs, section] : needs;
     const unread = evidence.gaps;
     const after = afterSections(input, source.causes, empty);
@@ -118,6 +135,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       runs: runsPage(input, facts.serviceRuns?.[repo], !!facts.runs.error, sections),
       work: workPage(input, members, needs, section),
       security: securityPage(input, needs),
+      sync: upstreamPage(input, members, needs, work),
       overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections, after },
     }]];
   }));

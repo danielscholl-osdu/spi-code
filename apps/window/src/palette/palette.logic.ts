@@ -128,7 +128,7 @@ function serviceChildren(
     });
   }
   for (const tab of TABS) {
-    const props = { id, home: service.home, snapshot: body, threads };
+    const props = { id, home: service.home, view: service.view, snapshot: body, threads };
     const figures = tab.figures?.(props);
     const count = tab.count?.(props);
     if (!figures && count === undefined) continue;

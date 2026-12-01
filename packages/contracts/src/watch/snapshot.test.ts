@@ -263,6 +263,13 @@ describe("window reading contract", () => {
   });
 });
 
+it("loads a sweep saved with projections the service page no longer reads", () => {
+  const toPort = { read: true, at: "2026-11-06T14:03:10.309Z", mrs: [] };
+  const retired = { upstreamSecurity: { upstream: { count: 0, toPort } } };
+  const services = snapshot.services?.map((service) => ({ ...service, ...retired }));
+  expect(messages({ ...snapshot, services })).toEqual([]);
+});
+
 describe("a saved Runs view", () => {
   it("replays a strip saved before it carried a label, read as its latest run on any branch", () => {
     const strip = (id: number, startedAt: string, result: string) => ({

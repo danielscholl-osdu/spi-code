@@ -1,0 +1,91 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { titleSha } from "../../collect/upstream.js";
+import type { ReadRecord } from "../../evidence/index.js";
+import type { SyncRange, UpstreamFact } from "../../facts.js";
+import { encodeProject } from "../../forge.js";
+import type { LineModel } from "../../model/lines.js";
+import type { UpFork } from "../../model/upstream.js";
+import type { UpstreamFork, UpstreamMember } from "../../upstream/classify.js";
+import type { UpstreamCount } from "../../upstream/contract.js";
+import type { SourceRead } from "../../upstream/source-read.js";
+import { covers } from "./request-rows.js";
+import type { Done, Requests } from "./requests.js";
+
+const time = (at: string | undefined) => Date.parse(at ?? "");
+const sameSha = (left: string, right: string) => left.startsWith(right) || right.startsWith(left);
+
+/** One merged sync PR, newest first, and the commits it brought when its own range was read. */
+export type MergedSync = { done: Done & { at: string }; range?: SyncRange; unread: "not asked for" | "failed" | "cut" };
+
+/** Each merged sync PR with the range whose whole key it matches; a retained range still serves its own. */
+export function mergedSyncs(
+  { past }: Requests, line: LineModel, range: SyncRange | undefined, records: readonly ReadRecord[] | undefined,
+): MergedSync[] {
+  const syncs = past.rows
+    .filter((done): done is MergedSync["done"] => done.part === "sync" && done.end === "merged" && Number.isFinite(time(done.at)))
+    .sort((a, b) => time(b.at) - time(a.at) || b.number - a.number);
+  return syncs.map((done, at): MergedSync => {
+    const [earlier, before] = [syncs[at + 1], syncs[at + 2]];
+    const alone = earlier && earlier.at !== done.at && earlier.at !== before?.at && covers(past.since, time(earlier.at));
+    const [fromSha, toSha] = [earlier && titleSha(earlier.fact), titleSha(done.fact)];
+    if (!alone || !fromSha || !toSha) return { done, unread: "not asked for" };
+    const object = `projects/${encodeProject(line.fork.upstream)}/repository/compare?from=${fromSha}&to=${toSha}`;
+    const record = records?.find((read) => read.source === "sync-range" && read.object === object);
+    const cut = record?.completeness.kind === "cut";
+    const own = range && !cut && range.pr === done.number && range.fromSha === fromSha && range.toSha === toSha;
+    return { done, ...(own ? { range } : {}), unread: cut ? "cut" : record?.failure !== undefined ? "failed" : "not asked for" };
+  });
+}
+
+export type SyncQueue = {
+  read: SourceRead;
+  /** Its commits in the order the sync takes them, less those a merged sync is proved to hold. */
+  members: UpstreamMember[];
+  /** How many wait, the open sync PR's included; none proved is "?". */
+  behind: UpstreamCount;
+  /** The commits the open sync PR holds, when the split is proved. */
+  inPr?: UpstreamMember[];
+  /** The rest of them; every one when the split is not proved. */
+  outside: UpstreamMember[];
+  /** Those proved outside a pull request. */
+  beyond: UpstreamCount;
+};
+
+const UNKNOWN = Object.freeze({ n: 0, atLeast: true });
+
+/** The fork's open sync PR as this sweep proves it: only an unchanged copy of the one the queue was split by is current. */
+export function openSync({ pulls, finished }: Requests, line: LineModel, { syncPr }: UpFork): "none" | "current" | "unknown" {
+  const open = pulls.rows.filter(({ part }) => part === "sync");
+  if (!pulls.read) return "unknown";
+  if (!open.length) return pulls.whole && (!syncPr || finished(syncPr.url)) ? "none" : "unknown";
+  const copy = line.prs.find(({ pr }) => pr.url === syncPr?.url)?.pr;
+  const listed = open.find(({ url }) => url === copy?.url)?.pr;
+  return open.length === 1 && listed && copy && listed.title === copy.title && listed.headSha === copy.headSha ? "current" : "unknown";
+}
+
+/** A fork's queue as this sweep proves it, split by the open sync PR. */
+export function syncQueue(
+  fork: UpstreamFork, all: readonly UpstreamMember[], upFork: UpFork, fact: UpstreamFact | undefined, syncs: readonly MergedSync[],
+  pull: "none" | "current" | "unknown",
+): SyncQueue {
+  const { id, read } = fork;
+  const base = fact?.synced;
+  const newest = syncs[0];
+  const merged = newest && titleSha(newest.done.fact);
+  const aligned = !merged || !base || sameSha(base, merged);
+  const brought = new Set(syncs.flatMap(({ range }) => range?.commits ?? []).map(({ sha }) => `commit:${id}:${sha}`));
+  const held = all.filter((member) => member.fork === id && member.stage === "queued");
+  const members = held.filter((member) => !brought.has(member.id));
+  const bounded = aligned || (!!newest.range && !!base && sameSha(base, newest.range.fromSha));
+  const whole = read.queue === "read" && held.length === upFork.behind;
+  const behind = read.queue === "not read" || !bounded || (!whole && !members.length)
+    ? UNKNOWN : { n: members.length, atLeast: !whole };
+  const holds = upFork.syncPr?.holds;
+  const split = pull === "current" && read.queue === "read" && aligned && members.length === held.length && holds !== undefined;
+  const inPr = split ? members.slice(0, holds) : undefined;
+  const outside = inPr ? members.slice(inPr.length) : members;
+  const beyond = pull === "none" || inPr ? { n: Math.max(0, behind.n - (inPr?.length ?? 0)), atLeast: behind.atLeast } : UNKNOWN;
+  return { read: read.queue, members, behind, ...(inPr ? { inPr } : {}), outside, beyond };
+}

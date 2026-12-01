@@ -122,7 +122,7 @@
 .yours-row > .today-tile[class] {
   background: none;
 }
-.yours-section[data-section="history"] .yours-row > .today-tile {
+.yours-section:is([data-section="history"], [data-section="synced"]) .yours-row > .today-tile {
   color: var(--text-muted);
 }
 .yours-row > .today-tile svg {

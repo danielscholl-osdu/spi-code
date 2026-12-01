@@ -3,7 +3,7 @@
 
 import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
 import type { ReadRecord } from "../evidence/index.js";
-import type { DiffFact, RepoFact, UpstreamFact } from "../facts.js";
+import type { DiffFact, GithubList, RepoFact, UpstreamFact } from "../facts.js";
 
 /** "partial" is a fresh read that was cut: what it holds stands, and there may be more. */
 export type SourceRead = "read" | "partial" | "not read";
@@ -61,20 +61,23 @@ const OPEN = Object.freeze({
   issues: (repo: RepoFact) => ({ unread: repo.issuesUnread, held: repo.issues.length, total: repo.openIssues }),
 });
 
-/** A fork's open pull requests or issues: the list's own record when the sweep kept one, else its repository's. */
+/** A fork's open pull requests or issues: the list's own record and rows when the sweep kept them, else its repository's. */
 export function openRead(
   records: readonly ReadRecord[] | undefined,
   list: keyof typeof OPEN,
   repo: string,
   fact: RepoFact | undefined,
+  own?: GithubList<unknown>,
 ): SourceRead {
   const key = githubListKey(repo, list);
-  const own = (records ?? []).filter((record) =>
+  const found = (records ?? []).filter((record) =>
     record.source === GITHUB_LIST_SOURCE ? record.object === key : record.source === "github" && record.object === repo,
   );
-  const listed = own.filter(({ source }) => source === GITHUB_LIST_SOURCE);
-  const deciding = listed.length ? listed : own;
-  const open = fact && OPEN[list](fact);
+  const listed = found.filter(({ source }) => source === GITHUB_LIST_SOURCE);
+  const deciding = listed.length ? listed : found;
+  const open = listed.length && own?.data
+    ? { unread: false, held: own.data.rows.length, total: own.data.total }
+    : fact && OPEN[list](fact);
   if (!open || open.unread || open.total === undefined || !deciding.length || deciding.some(unread)) return "not read";
   const cut = deciding.some(
     ({ completeness }) => completeness.kind === "cut" && completeness.reason.startsWith(list),

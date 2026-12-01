@@ -268,6 +268,14 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
 
 const LABELS = Object.freeze({ blocked: "Blocked", waiting: "To do" });
 
+/** The band over the rows kept from an older read, when a section has any. */
+export function heldBand({ evidence }: ViewInput, entries: readonly ForkMember[]): Pick<ServiceSection, "held"> {
+  const kept = [...new Set(entries.flatMap((entry) => entry.held ?? []))].map((source) => evidence.held[source]);
+  const words = [...new Set(kept.map(({ word }) => word))];
+  const times = kept.flatMap(({ at }) => at ?? []).sort();
+  return words.length ? { held: { text: `${sentence(names(words))} not read`, ...(times[0] ? { at: times[0] } : {}) } } : {};
+}
+
 /** Overview's Blocked and To do. */
 export function serviceSections(input: ViewInput, members: readonly ForkMember[]): ServiceSection[] {
   const { fork, model } = input;
@@ -287,13 +295,8 @@ export function serviceSections(input: ViewInput, members: readonly ForkMember[]
   return (["blocked", "waiting"] as const).flatMap((id): ServiceSection[] => {
     const entries = sorted.filter(({ line }) => line.section === id);
     if (entries.length === 0) return [];
-    const { held } = input.evidence;
-    const kept = [...new Set(entries.flatMap((entry) => entry.held ?? []))].map((source) => held[source]);
-    const words = [...new Set(kept.map(({ word }) => word))];
-    const times = kept.flatMap(({ at }) => at ?? []).sort();
     return [{
-      id, label: LABELS[id], rows: entries.map((entry) => rowOf(input, entry)),
-      ...(words.length ? { held: { text: `${sentence(names(words))} not read`, ...(times[0] ? { at: times[0] } : {}) } } : {}),
+      id, label: LABELS[id], rows: entries.map((entry) => rowOf(input, entry)), ...heldBand(input, entries),
     }];
   });
 }

@@ -133,7 +133,7 @@ export const VIEW_SURFACES = [
     name: "Service home: storage, Upstream tab",
     route: "service/storage/upstream",
     place: "storage",
-    selector: ".service-page[aria-label=storage] [data-section=open-upstream]",
+    selector: ".service-page[aria-label=storage] [data-section=open]",
     designSection: "Service home / Upstream (mock: search and storage)",
     qualified: false,
   },

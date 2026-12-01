@@ -133,8 +133,13 @@ const TabSectionSchema = z.strictObject({
     "tests",
     "dependabot",
     "code",
+    "queue",
+    "open",
+    "synced",
   ]),
   label: z.string(),
+  /** Its total, where its list may hold more. */
+  count: UpstreamCountSchema.optional(),
   /** How far back everything in it is proved to go, at most 24h, or 14d. */
   window: z.string().optional(),
   /** What its heading's triangle says was not read. */
@@ -169,6 +174,16 @@ const WorkSchema = z.strictObject({
   }),
   sections: z.array(TabSectionSchema),
 });
+/** Upstream: the fork's part of the Upstream place, with Overview's actions for the sync. */
+const UpstreamPageSchema = z.strictObject({
+  chip: z.strictObject({
+    blocked: UpstreamCountSchema,
+    todo: UpstreamCountSchema,
+    /** The queued commits proved outside the open sync PR. */
+    queued: UpstreamCountSchema,
+  }),
+  sections: z.array(TabSectionSchema),
+});
 /** Security: every open alert by whether it ships and whose code it is in. */
 const SecuritySchema = z.strictObject({
   /** The current alerts in shipped code; in its Overview section's tone when one is critical in SPI code. */
@@ -196,6 +211,8 @@ export const ServiceViewSchema = z.strictObject({
   work: WorkSchema.optional(),
   /** Absent on a sweep saved before core gave it. */
   security: SecuritySchema.optional(),
+  /** Absent on a sweep saved before core gave it. */
+  sync: UpstreamPageSchema.optional(),
 });
 
 export type ServicePart = z.infer<typeof PartSchema>;

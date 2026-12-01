@@ -24,8 +24,8 @@ const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 export const ONE = Object.freeze({ n: 1, atLeast: false });
 const time = (at: string | undefined) => Date.parse(at ?? "");
-const dated = (at: string | undefined) => (Number.isFinite(time(at)) ? { at } : {});
-const newest = (a: Pick<Child, "at" | "id">, b: Pick<Child, "at" | "id">) =>
+export const dated = (at: string | undefined) => (Number.isFinite(time(at)) ? { at } : {});
+export const newest = (a: Pick<Child, "at" | "id">, b: Pick<Child, "at" | "id">) =>
   (time(b.at) || 0) - (time(a.at) || 0) || a.id.localeCompare(b.id);
 const item = (lead: string, title: string | undefined): Item[] => (title ? [{ id: lead.toLowerCase(), lead, title }] : []);
 const linkOf = ({ route, number, url }: Pick<Open, "route" | "number" | "url">): NonNullable<ServiceRow["link"]> =>
@@ -145,7 +145,7 @@ function doneRows(list: Past, from: number, to: number, trackers: ReadonlyMap<st
 export const covers = (since: string | null | undefined, from: number) =>
   since === null || (since !== undefined && time(since) < from);
 
-function windowOf(bounds: readonly (string | null | undefined)[], length: "24h" | "14d", now: number): string | undefined {
+export function windowOf(bounds: readonly (string | null | undefined)[], length: "24h" | "14d", now: number): string | undefined {
   const from = now - (length === "14d" ? 14 : 1) * DAY;
   if (bounds.every((since) => covers(since, from))) return length;
   if (bounds.includes(undefined)) return undefined;

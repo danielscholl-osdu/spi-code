@@ -46,8 +46,11 @@ export function sweep1116Input(now = NOW): WatchInput {
         : [];
     }),
   );
+  const { radar, upstream } = JSON.parse(
+    readFileSync(`${recordedRoot}/upstream-1116-reads.json`, "utf8"),
+  ) as Record<"radar" | "upstream", ReadRecord[]>;
   const context = { ...base.context, clock: { now: () => new Date(now) } };
-  return appStyle({ ...base, facts, reads, context });
+  return appStyle({ ...base, facts, reads: { ...reads, radar, upstream }, context });
 }
 
 export interface Fork {

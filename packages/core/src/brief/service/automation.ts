@@ -18,12 +18,16 @@ import type { ForkMember } from "./members.js";
 import { CASCADE, FAILED_SYNC, LANE, MAIN, rowOf, TEMPLATE, UPSTREAM } from "./overview.js";
 
 type Target = NonNullable<ServiceCell["target"]>;
-type Work = {
+export type Work = {
   section?: ServiceSection;
   /** The row a cell opens, by the cell and the word it says of that row's own operation. */
   targets: ReadonlyMap<`${ServiceCell["id"]}:${"Running" | "Waiting"}`, Target>;
+  /** The rows of the sync, its pull requests and its cascade. */
+  upstream: ReadonlySet<string>;
 };
 
+/** The stations of the sync, its pull request and its integration. */
+export const STATIONS: ReadonlySet<string | undefined> = new Set(["upstream", "sync", "integration"]);
 const QUEUED: ReadonlySet<string> = new Set(["queued", "pending", "requested"]);
 const ONE = Object.freeze({ n: 1, atLeast: false });
 const running = (): ServiceRow["status"] => [{ count: ONE, word: "running" }];
@@ -96,6 +100,12 @@ function activeRow(input: ViewInput, issue: IssueFact): ServiceRow {
   };
 }
 
+/** The lane deploys the integration: its pull request's branch, or the branch it is made from. */
+function integrates({ line, environment }: ViewInput, lane: ServiceRow | undefined): boolean {
+  const branch = environment.borrows?.find(({ id }) => lane?.id === `automation:lane:${id}`)?.branch;
+  return branch !== undefined && (branch === "fork_integration" || branch === line.cascadePr?.pr.head);
+}
+
 function laneRow(input: ViewInput): ServiceRow | undefined {
   const { fork, line, facts, reads, fleet, environment } = input;
   const lane = environment.status?.live?.find((live) => live.fork === fork);
@@ -122,15 +132,14 @@ function daily(crons: readonly string[]): Pick<ServiceRow, "daily"> {
 }
 
 function syncScheduled(input: ViewInput, sections: readonly ServiceSection[]): ServiceRow | undefined {
-  const { fork, schedule, upFork, sources } = input;
+  const { fork, schedule, waits: { behind } } = input;
   const said = sections.some(({ rows }) => rows.some(({ notes }) =>
     notes?.some(({ text, at }) => text === "retries" && at === schedule)));
   if (!schedule || said) return undefined;
-  const behind = sources.upstream ? upFork.behind : undefined;
   return {
     id: `automation:sync:${schedule}`, part: UPSTREAM.part, icon: UPSTREAM.icon, what: "Sync Upstream", ...daily([SYNC_UPSTREAM_CRON]),
-    status: [{ count: { n: behind ?? 0, atLeast: behind === undefined }, word: "behind" }],
-    ...marked(input, behind === undefined ? `${fork}'s upstream` : undefined),
+    status: [{ count: behind, word: "behind" }],
+    ...marked(input, behind.atLeast ? `${fork}'s upstream` : undefined),
     opens: "upstream", due: schedule,
   };
 }
@@ -212,9 +221,16 @@ export function automation(
   const issue = cascades.length ? undefined : activeIssue(input);
   const active = issue ? [activeRow(input, issue)] : [];
   const waiting = cascadeScheduled(input);
-  const work = [...flying, ...syncs, ...cascades, ...active, ...mains, laneRow(input) ?? []].flat().sort(order);
-  const scheduled = [waiting ?? [], syncScheduled(input, sections) ?? [], templateScheduled(input, sections) ?? []].flat().sort(order);
+  const lane = laneRow(input);
+  const sync = syncScheduled(input, sections);
+  const work = [...flying, ...syncs, ...cascades, ...active, ...mains, lane ?? []].flat().sort(order);
+  const scheduled = [waiting ?? [], sync ?? [], templateScheduled(input, sections) ?? []].flat().sort(order);
   const rows = [...work, ...scheduled];
+  const stationed = new Set(flights.filter(({ member }) => STATIONS.has(member?.station)).map(({ id }) => id));
+  const upstream = new Set([
+    ...flying.filter(({ id }) => stationed.has(id)), ...syncs, ...cascades, ...active, waiting ?? [], sync ?? [],
+    integrates(input, lane) ? lane ?? [] : [],
+  ].flat().map(({ id }) => id));
 
   const targets = new Map<`${ServiceCell["id"]}:${"Running" | "Waiting"}`, Target>();
   const opens = (cell: ServiceCell["id"], row: ServiceRow | undefined) => {
@@ -229,5 +245,5 @@ export function automation(
   opens("integration", line.cascadePr ? at("integration") : cascade ? own(cascades, cascade) : active[0]);
   opens("template", at("template"));
   if (waiting?.due) targets.set("integration:Waiting", { kind: "row", id: waiting.id, until: { at: waiting.due, tab: "upstream" } });
-  return { ...(rows.length ? { section: { id: "moving", label: "Automation", rows } } : {}), targets };
+  return { ...(rows.length ? { section: { id: "moving", label: "Automation", rows } } : {}), targets, upstream };
 }

@@ -6,10 +6,11 @@ import type { AreaName, Facts } from "../../facts.js";
 import type { ReadRecord } from "../../evidence/index.js";
 import type { Model } from "../../model/index.js";
 import type { LineModel } from "../../model/lines.js";
-import type { ItemKind } from "../../model/queue.js";
+import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { templateReads } from "../../readings/engineering.js";
 import type { SweepReads } from "../../sweep/index.js";
 import type { UpstreamGap } from "../../upstream/contract.js";
+import { diffRead } from "../../upstream/source-read.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";
 import { readOf } from "../read-of.js";
@@ -88,14 +89,26 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
   const gone = (url: string) =>
     (!!open && pulls.read && !open.rows.some((pr) => pr.url === url)) ||
     (past && !!lists?.pastPrs.data?.rows.some((pr) => pr.url === url && pr.mergedAt));
+  /** Whether the diff of the commit a prediction names was read whole. */
+  const predicted = (item: QueueItem) => {
+    const url = item.cause.find(({ label }) => label === "commit")?.url;
+    const commit = url ? facts.radar.data?.services[id]?.queued.find((queued) => queued.url === url) : undefined;
+    if (!commit?.paths || commit.cut) return false;
+    return !reads.radar || diffRead(reads.radar, line.fork.upstream, `repository/commits/${commit.sha}/diff`, commit) === "read";
+  };
   /** The sources a row was kept from: none when this sweep read every one it stands on. */
   const heldFrom = (itemId: string, member: TodayMember | undefined): readonly HeldSource[] => {
-    const kind = model.queue.items.find((item) => item.id === itemId)?.kind ?? (member ? undefined : "rollout");
+    const item = model.queue.items.find((item) => item.id === itemId);
+    const kind = item?.kind ?? (member ? undefined : "rollout");
     const url = member?.subject ?? member?.primary?.url ?? "";
     const own = kind && STANDS_ON[kind];
     const object = new RegExp(`^https://github\\.com/${repo}/(pull|issues)/\\d+$`, "i").exec(url)?.[1];
     const stands = own ?? (object === "pull" ? ["pulls"] as const : object ? ["issues"] as const : []);
-    const unread = stands.filter((source) => !held[source].read);
+    const claim = item?.kind === "radar" ? item : kind === "gate1"
+      ? model.queue.items.find((own) => own.kind === "radar" && own.cls === "TOOLCHAIN" && member?.ids.includes(own.id)) : undefined;
+    const unread = [...new Set([
+      ...stands.filter((source) => !held[source].read), ...(claim && !predicted(claim) ? ["radar" as const] : []),
+    ])];
     return !unread.length && object === "pull" && gone(url) ? ["record"] : unread;
   };
   return {

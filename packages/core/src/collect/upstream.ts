@@ -62,7 +62,7 @@ function latestInWindow(syncs: readonly MergedSync[], now: Date): MergedSync | u
     ? latest : undefined;
 }
 
-function titleSha(pr: PastPrFact): string | undefined {
+export function titleSha(pr: Pick<PastPrFact, "title">): string | undefined {
   return /\bSync with upstream ([0-9a-f]{7,40})\b/i.exec(pr.title)?.[1]?.toLowerCase();
 }
 

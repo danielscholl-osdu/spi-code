@@ -35,7 +35,7 @@ const runLabel = (label: string) => (/^Attempt \d+$/.test(label) ? label : "Run"
 export type RowContext = {
   id: string;
   snapshot: ViewSnapshot;
-  tab: "overview" | "pulls" | "runs" | "security";
+  tab: "overview" | "upstream" | "pulls" | "runs" | "security";
   /** The id, or another id, of the row the route opens. */
   open: string | undefined;
   focus: number | undefined;

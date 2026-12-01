@@ -43,12 +43,7 @@ function overviewRequests({ view }: Service): string[] {
 const workRequests = (snapshot: ViewSnapshot, { service }: Service) =>
   sectionRequests(workPage({ snapshot, id: service })?.sections ?? []);
 
-/** The Upstream tab's rows; a list it only counts holds none. */
-const upstreamRequests = ({ upstreamSecurity }: Service): string[] =>
-  [
-    ...(upstreamSecurity?.upstream.toPort.mrs ?? []),
-    ...(upstreamSecurity?.upstream.open.list?.shown ?? []),
-  ].map(({ url }) => url);
+const upstreamRequests = ({ view }: Service) => sectionRequests(view?.sync?.sections ?? []);
 
 /** The URL of every PR and MR this sweep draws an addressable row for, on Today or a service page. */
 export function drawnRequests(snapshot: ViewSnapshot): string[] {

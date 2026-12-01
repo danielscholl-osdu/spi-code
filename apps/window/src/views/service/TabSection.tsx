@@ -3,6 +3,7 @@
 
 import type { ServiceView } from "@spi-code/contracts";
 import { Fragment, type ReactNode } from "react";
+import { countText } from "../today/counts.js";
 import { GapMark } from "../today/marks.js";
 import { Section } from "../today/parts.js";
 import { Window } from "../upstream/Rows.js";
@@ -16,6 +17,10 @@ const windowWords = ({ id, window }: TabSectionData) => {
     return window === "24h" || window === "14d"
       ? `Everything that finished in the last ${window === "24h" ? "24 hours" : "14 days"} was read`
       : `Everything that finished was read back ${window}; older was not`;
+  if (id === "synced")
+    return window === "14d"
+      ? "Every sync merged in the last 14 days was read"
+      : `Every merged sync was read back ${window}; older was not`;
   return window === "14d"
     ? "Every strip was read back 14 days"
     : `The oldest run held is ${window} old; older runs were not read`;
@@ -31,7 +36,7 @@ export function TabSection({
   head: boolean;
   context: RowContext;
 }) {
-  const { id, label, window, gap, rows, held = [] } = section;
+  const { id, label, count, window, gap, rows, held = [] } = section;
   const drawn = (shown: TabSectionData["rows"]): ReactNode[] =>
     shown.map((row) => <ServiceRowView key={row.id} row={row} context={context} />);
   const ends = held.map(({ after = rows.length }) => after);
@@ -54,6 +59,7 @@ export function TabSection({
       live={rows.some(({ tone }) => tone === "work")}
       aside={
         <>
+          {count && <span>{countText(count)}</span>}
           {gap && <GapMark what={gap} />}
           {window && <Window length={window} words={windowWords(section)} />}
         </>
