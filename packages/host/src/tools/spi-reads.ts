@@ -248,7 +248,7 @@ const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_inspect"),
     description:
-      "One item by id: cause, effect, next step, evidence and what was not read. An Upstream pane row id (including an mr: id) gives its reading. Items that do not fit are counted in leftOut.",
+      "One item by id (a Today member, station:, upstream:, release:, run:, hold:, theme:, pr:, issue: and the like): cause, effect, next step, evidence and what was not read. An Upstream row (upstream:<stage>:<fork> for one fork, mr:<project>!<iid> for one merge request) whose id is absent from Today gives its reading instead, with counts in leftOut for items that do not fit.",
     args: z.strictObject({ id: z.string().min(1) }),
     read: async (sweep, { id }) => {
       const row = readPlace(sweep.view, id);
