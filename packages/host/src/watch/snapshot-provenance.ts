@@ -12,7 +12,6 @@ import {
   stationProvenance,
 } from "./provenance.js";
 import { type RunHit, runProvenance } from "./recorded-runs.js";
-import { serviceRunsProvenance } from "./service-runs.js";
 
 export interface ProvenanceView {
   readonly briefing: Parameters<typeof briefingProvenance>[0];
@@ -61,12 +60,6 @@ export function snapshotProvenance(
           areas: AREAS.filter((area) => area !== "auth"),
           attributed: "sweep" as const,
         })),
-      ...serviceRunsProvenance(
-        input,
-        model.lines[i]?.fork.repo ?? "",
-        `/services/${i}/runHistory`,
-        now,
-      ),
       ...(service.work
         ? [
             {

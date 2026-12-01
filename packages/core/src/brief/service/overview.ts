@@ -10,6 +10,7 @@ import { names, plural, short } from "../../util.js";
 import type { Link } from "../index.js";
 import { todayLineFailing } from "../lines.js";
 import { causeBeside } from "../service-home.js";
+import { attemptUrl } from "./runs.js";
 import type { ServicePart, ServiceRow, ServiceSection } from "./contract.js";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
@@ -193,9 +194,10 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
   };
 }
 
-/** A package open on several forks links to one of them; this fork's row opens its own alerts. */
+/** A package open on several forks links to one of them; this fork's row opens its own alerts, named by number beside the package's name. */
 function ownAlerts(repo: string, link: Link | undefined): Link | undefined {
-  const [, owner, page] = link?.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/security\/([a-z-]+)\//) ?? [];
+  const [, owner, page, n] = link?.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/security\/([a-z-]+)\/(\d+)?/) ?? [];
+  if (link && owner === repo && page === "dependabot" && n) return { ...link, label: `Dependabot #${n}` };
   return owner && owner !== repo ? { label: "Alerts", url: `https://github.com/${repo}/security/${page}`, kind: "other" } : link;
 }
 
@@ -224,10 +226,16 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
     : (queued && PARTS[queued.kind]) ?? { part: sentence(line.what ?? "Fork"), icon: "pr" as const };
   const { what, notes, groups, rest } = wordsOf(input, entry, queued);
   const pr = prOf(input, member?.primary?.url);
-  const link = ownAlerts(input.line.fork.repo, row?.failure ? row.links[0] : member?.primary);
+  const again = row?.rerunning && !flying ? input.line.mainRed : undefined;
+  const attempt = (n: number | undefined) =>
+    again && n ? { kind: "run" as const, label: `Attempt ${n}`, url: attemptUrl(again.run.url, n) } : undefined;
+  const retry = attempt(again?.later);
+  const link = (retry && attempt(again?.run.attempt)) ??
+    ownAlerts(input.line.fork.repo, row?.failure ? row.links[0] : member?.primary);
   const red = !flying && pr && !["failing", "failed"].includes(word) && prVerdict(pr) === "red";
   const repeated = repeats(input, row, groups);
-  const also = (row?.links ?? []).filter((other) => other.url !== link?.url && !repeated(other)).map(commitLabelled);
+  const also = (row?.links ?? []).filter((other) => other.url !== link?.url && other.url !== retry?.url && !repeated(other))
+    .map(commitLabelled);
   const behind = queued?.kind === "gate2" && pr?.mergeState === "BEHIND" && word === "to approve";
   const { next, after }: ReturnType<typeof moveOf> = flying || !member ? {}
     : behind ? { next: "Update the branch, then approve it and merge with a merge commit." }
@@ -250,9 +258,10 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
     status: [
       { count: { n, atLeast: false }, word: flying ? "running" : word },
       ...(red ? [{ count: one, word: "failing" }]
-        : row?.rerunning && !flying ? [{ count: one, word: "running" }] : []),
+        : again ? [{ count: one, word: "running" }] : []),
     ],
     ...(link ? { link: { label: link.label, url: link.url, kind: link.kind ?? "other" } } : {}),
+    ...(link && retry ? { retry } : {}),
     ...(!link && part.icon === "layers" ? { place: "template" as const } : {}),
     ...(member?.since ? { at: member.since } : {}),
     ...(member?.age ? { age: member.age } : {}),

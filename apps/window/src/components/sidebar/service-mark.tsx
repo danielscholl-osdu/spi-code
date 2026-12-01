@@ -7,19 +7,21 @@ import "./sidebar.css";
 
 export type ServiceMarkView =
   | { kind: "count"; tone: "error" | "warning"; count: number; label: string }
+  | { kind: "refresh"; tone: "work"; label: string }
   | { kind: "check"; tone: "success"; label: string }
   | { kind: "unread"; label: string };
 
 /**
  * A service's one mark, read from its home: its Blocked and Waiting rows as a count, filled in the
- * error tone when any is Blocked; a check when it has none; not read in place of the check. A
- * service the sweep gave no home draws none.
+ * error tone when any is Blocked; not read; what its page shows running; a check when it has none
+ * of them. A service the sweep gave no home draws none.
  */
 export function serviceMark(
   snapshot: ViewSnapshot | undefined,
   service: string,
 ): ServiceMarkView | undefined {
-  const mark = snapshot?.services?.find((entry) => entry.service === service)?.home?.mark;
+  const found = snapshot?.services?.find((entry) => entry.service === service);
+  const mark = found?.home?.mark;
   switch (mark?.kind) {
     case "count":
       return {
@@ -32,6 +34,8 @@ export function serviceMark(
             : `${mark.count} waiting on you`,
       };
     case "check":
+      if (found?.view?.cells.some(({ tone }) => tone === "work"))
+        return { kind: "refresh", tone: "work", label: "Work is running" };
       return { kind: "check", tone: "success", label: "Nothing waiting on you" };
     case "unread":
       return { kind: "unread", label: "Not read" };
@@ -57,6 +61,8 @@ export function ServiceMark({ mark }: { mark: ServiceMarkView | undefined }) {
         mark.count
       ) : mark.kind === "check" ? (
         <Icon name="check" size={15} stroke={2} />
+      ) : mark.kind === "refresh" ? (
+        <Icon name="refresh" size={14} stroke={2} />
       ) : (
         "⌀"
       )}

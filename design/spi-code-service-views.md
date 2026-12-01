@@ -60,7 +60,7 @@ Overview, Upstream, PRs and issues, Runs, Security, Threads.
 | Tab | Its count |
 |---|---|
 | Overview | “1 blocked” and “2 to do”, the first Status number of each row, summed. A count of none is omitted |
-| Upstream | Queued commits |
+| Upstream | Commits queued outside the open sync PR |
 | PRs and issues | Open pull requests and issues |
 | Runs | Failed workflows, red only for failures Overview's Blocked holds |
 | Security | Alerts in shipped code, as a number without tests. In its section's tone when one is critical in shipped SPI code |
@@ -68,7 +68,7 @@ Overview, Upstream, PRs and issues, Runs, Security, Threads.
 
 - Upstream and PRs and issues, when they lead with Blocked or To do, show that sum in place of their grey count, Blocked in red first, then To do in amber.
 - A chip carries “+” when a source that could hide one of its rows was not read, and never for one that could not. The triangle stands in place of an unknown count and beside a lower-bound one: “6+ ⚠”.
-- Open pull requests, open issues and Activity are read and marked apart. A failed Activity read leaves a proven open count alone, and a failed issue read beside six read pull requests shows “6+”.
+- Open pull requests, open issues and Activity are read and marked apart. A failed Activity read leaves a proven open count alone, on the tab and on the flow's doors, and a failed issue read beside six read pull requests shows “6+”.
 
 ## What counts
 
@@ -90,7 +90,7 @@ A Blocked or To do row reads, in What:
 
 A halt's or a dispatch's deadline is its When, on Today's chip. Blocked and To do are ordered: red Main, deadlines soonest first, failing, then oldest.
 
-The next move on a failed run is [the service home's](spi-code-service-home.md#the-next-move-on-a-failed-run). A closed row prints its first sentence and the opened row the rest. A re-run in flight shows both attempts, the failed one first: “1 failing” with Attempt 1, “1 running” with Attempt 2. It has no row in Automation.
+The next move on a failed run is [the service home's](spi-code-service-home.md#the-next-move-on-a-failed-run). A closed row prints its first sentence and the opened row the rest. A re-run in flight shows both attempts, the failed one first: “1 failing” with Attempt 1, “1 running” with Attempt 2, on Overview and Runs. It has no row in Automation.
 
 ## Opened rows
 
@@ -116,7 +116,7 @@ The Upstream place for this fork, classified once, by the place. The sections ar
 - **The Upstream sync row** opens to the commits in a pull request and the commits queued, with links. Commits already on the Sync PR row are one link to it.
 - **A sync PR** opens to Needs action, Arrives, Dropped with its reasons, and Merge commits.
 - **Open upstream** has readiness and effect: near merge, in review, in conflict, not read, newest first within each, then drafts and quiet as one row each.
-- **Synced** has one row per sync PR merged in the last 14 days: “2 commits”, “1 synced”, with the commits between sync targets opened under it, or “range not read”. It never says “on main”. Its integration, waiting or running, is in Automation.
+- **Synced** has one row per sync PR merged in the last 14 days: “2 commits”, “1 synced”, with the commits between sync targets opened under it, or “range not read”, whose opened row says “not asked for”, “failed” or “cut”. It never says “on main”. Its integration, waiting or running, is in Automation.
 
 ## PRs and issues
 
@@ -193,3 +193,4 @@ At 520 px the grey counts and the chip words drop, so the six tabs stay on one l
 
 - Re-run failed jobs, on an opened row, arrives with M4, under the service home's rules and card. Declining or approving the card returns focus to the row.
 - Sync now, on the Upstream sync row, arrives with M4, with Upstream's eligibility and card.
+- The commits of an older sync. A sweep asks for the newest sync's range alone, so an older Synced row says “range not read”.

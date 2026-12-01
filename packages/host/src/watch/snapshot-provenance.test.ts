@@ -440,10 +440,7 @@ describe("area envelopes and provenance", () => {
         },
       },
     };
-    expect(projectWatch(withRunHistory).services?.[0]?.runHistory).toMatchObject({
-      kind: "read",
-      count: 0,
-    });
+    expect(projectWatch(withRunHistory).services?.[0]).not.toHaveProperty("runHistory");
     const variants = [
       base,
       withRunHistory,

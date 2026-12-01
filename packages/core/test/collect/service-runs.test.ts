@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from "vitest";
-import { serviceRuns } from "../../src/brief/service-runs.js";
 import { decideWorkflow, readServiceRuns } from "../../src/collect/service-runs.js";
 import { fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { factsSchema } from "../../src/facts-schema.js";
-import type { ServiceRun, ServiceRunsFact, WorkflowHistory } from "../../src/service-runs.js";
+import {
+  readRunHistory,
+  type ServiceRun,
+  type ServiceRunsFact,
+  type WorkflowHistory,
+  workflowGroups,
+} from "../../src/service-runs.js";
 import {
   actionGh,
   actionPage,
@@ -50,6 +55,19 @@ const jobs = {
     },
   ],
 };
+
+/** What one repository's history holds: its failures, and each drawn workflow's attempts and result. */
+function seen(fact: ServiceRunsFact | undefined) {
+  const history = readRunHistory(fact);
+  if (!history) return { kind: "unread", count: null, workflows: [] } as const;
+  const { cut, failures: failing, runs } = history;
+  const workflows = workflowGroups(runs).map((group) => {
+    const result = history.workflows?.find(({ id }) => id === group[0]?.workflowId)?.result;
+    const label = { result: result?.conclusion ?? "unknown", branch: result?.branch };
+    return { runs: group.sort((a, b) => a.id - b.id || a.attempt - b.attempt), label };
+  });
+  return { kind: "read", count: failing.length, cut, failing, workflows } as const;
+}
 
 async function sweep({
   list = { total: 1, workflows: [actionWorkflow(1)] },
@@ -104,7 +122,7 @@ async function sweep({
     fact,
     paths: paths.slice(1),
     workflow: fact?.history?.workflows?.[0],
-    view: serviceRuns(fact),
+    view: seen(fact),
   };
 }
 
@@ -279,9 +297,9 @@ test("a standing failure is reread while the recent page overlaps and finds a re
     workflows: [
       {
         runs: [
-          { id: 1, attempt: 1, tone: "error" },
-          { id: 1, attempt: 2, tone: "work" },
-          { id: 2, attempt: 1, tone: "success" },
+          { id: 1, attempt: 1, conclusion: "failure" },
+          { id: 1, attempt: 2, status: "in_progress" },
+          { id: 2, attempt: 1, conclusion: "success" },
         ],
       },
     ],
@@ -299,7 +317,6 @@ test.each([true, false])(
     });
     expect(first.paths).toEqual([listPath, mainPath, earlierPath, ...(found ? [jobPath] : [])]);
     expect(first.view).toMatchObject({ count: Number(found) });
-    if (first.view.kind !== "read") throw new Error("Expected run history");
     expect(first.view.workflows[0]?.runs.map(({ attempt }) => attempt)).toEqual(
       found ? [1, 2] : [2],
     );
@@ -381,14 +398,14 @@ test("the four-fork overlay pins list, per-workflow and retry requests across tw
     expect(local(secondPaths).filter((path) => path.includes("/attempts/"))).toEqual([]);
     expect(second[repo]?.history?.failures).toEqual(first[repo]?.history?.failures);
   }
-  expect(serviceRuns(first[serviceViewRepo("search")])).toMatchObject({ cut: false, count: 0 });
-  expect(serviceRuns(first[serviceViewRepo("indexer")])).toMatchObject({
+  expect(seen(first[serviceViewRepo("search")])).toMatchObject({ cut: false, count: 0 });
+  expect(seen(first[serviceViewRepo("indexer")])).toMatchObject({
     count: 1,
     failing: [{ run: { id: 101, attempt: 1 } }],
   });
-  const retry = serviceRuns(first[serviceViewRepo("storage")]);
+  const retry = seen(first[serviceViewRepo("storage")]);
   expect(retry).toMatchObject({ count: 1 });
-  expect(retry.kind === "read" && retry.workflows[0]?.runs).toMatchObject([
+  expect(retry.workflows[0]?.runs).toMatchObject([
     { id: 201, attempt: 1 },
     { id: 201, attempt: 2 },
   ]);
@@ -613,6 +630,12 @@ test.each<{
     wholeSince: fullWindow,
   },
   {
+    label: "c suppresses an older pass while the retry's earlier attempt is held unfinished",
+    runs: [pass, { ...laterRed, status: "in_progress", conclusion: undefined }, cancelledRetry],
+    read: pageRead(actionPage(cancelledRetry, pass)),
+    wholeSince: fullWindow,
+  },
+  {
     label: "c keeps a standing failure through an unresolved retry",
     prior: { result: red },
     runs: [red, cancelledRetry],
@@ -736,6 +759,10 @@ test.each([
     expect(result.paths).toEqual([listPath, mainPath, attempt(retry.attempt - 1)]);
     expect(result.workflow?.result).toBeUndefined();
     expect(result.workflow?.unread).toBe(unread);
+    const record = result.fact?.workflowReads?.find(
+      ({ object }) => object === attempt(retry.attempt - 1),
+    );
+    expect(record?.failure !== undefined).toBe(earlier === forbidden);
     expect(result.view).toMatchObject({ count: 0, workflows: [{ label: { result: "unknown" } }] });
     if (earlier === forbidden || retry.attempt === 3) {
       const next = await sweep({
@@ -965,5 +992,6 @@ test.each([
   };
   const idle = await sweep({ list, previous: clear.facts, recent: actionPage(pr, passed, failed) });
   expect(idle.paths).toEqual([listPath]);
-  expect(idle.view).toMatchObject({ count: 0, workflows: [{ label: { result: "success" } }] });
+  expect(idle.workflow).toBeUndefined();
+  expect(idle.view).toMatchObject({ count: 0 });
 });

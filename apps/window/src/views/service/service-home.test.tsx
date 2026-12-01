@@ -237,6 +237,16 @@ it("keeps a saved open copy's people and checks out of a request that finished",
   expect(opened).not.toContain("kept-");
 });
 
+it("says the skipped checks beside the others", async () => {
+  const body = current();
+  const open = body.services?.find(({ service }) => service === "search")?.work;
+  const pull = open?.pulls.rows.find(({ state }) => state === "open");
+  if (pull?.state !== "open") throw new Error("search has no open pull request");
+  pull.checks = { state: "failing", passed: 3, skipped: 2, failed: ["build"] };
+  await mount(body, `#service/search/pulls/${pull.number}`);
+  expect($('[role="tabpanel"]')?.textContent).toContain("build failed · 3 passed · 2 skipped");
+});
+
 it.each(["pulls", "overview"])("gives a held row's icon no tone on %s", async (tab) => {
   const body = current();
   const { fork, service } = JSON.parse(readGenerated("service/states.json")).held;

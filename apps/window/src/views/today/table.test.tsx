@@ -1910,6 +1910,47 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(fold()?.textContent ?? "").not.toContain(quiet.service);
   });
 
+  it.each([
+    ["its action's word", true, "Didn't start", undefined, ["Didn't start", "warn", false]],
+    ["? where what proves it was not read", true, "?", true, ["?", undefined, true]],
+    ["it with no action", false, "Didn't start", undefined, ["Didn't start", "warn", false]],
+    ["no word the flow lacks", false, "0", undefined, ["0 open", undefined, false]],
+  ] as const)(
+    "reads a cascade that never started as %s",
+    async (_, acting, value, unread, read) => {
+      const body = whole();
+      const line = body.briefing.lines?.find(({ section }) => section === "waiting");
+      const member = line?.members[0];
+      const file = body.services?.find(({ service }) => service === "file");
+      if (!line || !member || !file) throw new Error("16 Nov has file and a To do row");
+      if (acting) {
+        const own = {
+          ...member,
+          id: "cascade-missed:file",
+          fork: "file",
+          station: "integration" as const,
+        };
+        const status = [{ n: 1, word: "didn't start" }];
+        body.briefing.lines?.push({ ...line, id: own.id, status, members: [own] });
+      }
+      file.view = {
+        upstream: "osdu/platform/system/file",
+        cells: [{ id: "integration", value, ...(unread ? { unread } : {}) }],
+        chips: { blocked: { n: 0, atLeast: false }, todo: { n: 0, atLeast: false } },
+        gaps: [],
+        overview: { sections: [] },
+      };
+      await render(body, "#today/forks");
+      if (fold()) await click(fold());
+      const cell = fork("file")?.querySelector('[data-column="integration"]');
+      expect([
+        cell?.textContent,
+        cell?.querySelector<HTMLElement>(".forks-chip")?.dataset.tone,
+        cell?.querySelector(".today-gap") !== null,
+      ]).toEqual(read);
+    },
+  );
+
   it("rounds the Release PR age to the nearest day", async () => {
     await render(loadFixture("snapshot-1106.json"), "#today/forks");
     expect(fork("storage")?.querySelector('[data-column="release"]')?.textContent).toBe("1 · 2d ›");

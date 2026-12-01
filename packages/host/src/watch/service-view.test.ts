@@ -540,16 +540,16 @@ it("is never calm while a row is held, and marks a fork with only held rows as n
 it("counts a line of 1 across the fleet once on each fork it names", () => {
   const { snapshot } = page("legal", ({ input }) => critical(input, ["legal", "partition"]));
   const id = "security:dependabot:org.asynchttpclient:async-http-client";
-  for (const [fork, link] of [
-    ["legal", "https://github.com/Azure/osdu-spi-legal/security/dependabot"],
-    ["partition", "https://github.com/Azure/osdu-spi-partition/security/dependabot/900"],
+  for (const [fork, label, path] of [
+    ["legal", "Alerts", "dependabot"],
+    ["partition", "Dependabot #900", "dependabot/900"],
   ] as const) {
     const row = rowsOf(viewOf(snapshot, fork)).find((found) => found.id === id);
     expect(row).toMatchObject({
       part: "Critical alert",
       what: "async-http-client",
       status: [{ count: { n: 1, atLeast: false }, word: "critical" }],
-      link: { url: link },
+      link: { label, url: `https://github.com/Azure/osdu-spi-${fork}/security/${path}` },
     });
     expect(row).not.toHaveProperty("notes");
     expect(viewOf(snapshot, fork).chips.todo.n).toBe(2);
@@ -839,7 +839,7 @@ describe("what a page claims stands on its own reads", () => {
         cells: [
           "sync · To upgrade · warn · search's merged pull requests",
           "integration · To approve · warn · search's merged pull requests",
-          "dependabot · 2+ ·  · search's merged pull requests",
+          "dependabot · 2 ·  · search's merged pull requests",
         ],
         rows: ["sync-run:search", "rollout:search", "gate2:search", "gate1:search"],
         chips: ["1+", "3+"],

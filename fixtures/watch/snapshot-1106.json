@@ -14767,6 +14767,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 15,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -14804,6 +14805,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 15,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -18260,6 +18262,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -18279,6 +18282,7 @@
               "checks": {
                 "state": "failing",
                 "passed": 15,
+                "skipped": 6,
                 "failed": ["📊 Code Coverage"]
               },
               "gate": "Release PR #89 fails 📊 Code Coverage",
@@ -21786,6 +21790,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -21805,6 +21810,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -24720,6 +24726,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -24739,6 +24746,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -27596,6 +27604,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -27615,6 +27624,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               }
             },
@@ -31479,6 +31489,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -31502,6 +31513,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 7,
+                "skipped": 2,
                 "failed": []
               },
               "gate": "Sync PR needs os-core-common upgraded on the fork first",
@@ -31522,6 +31534,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -35037,6 +35050,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -35060,6 +35074,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 7,
+                "skipped": 2,
                 "failed": []
               },
               "gate": "Sync PR needs os-core-common upgraded on the fork first",
@@ -35080,6 +35095,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -38357,6 +38373,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -38376,6 +38393,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -41310,6 +41328,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -41329,6 +41348,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -43556,6 +43576,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -43579,6 +43600,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 7,
+                "skipped": 2,
                 "failed": []
               },
               "gate": "Sync PR to review",
@@ -43599,6 +43621,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 14,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -46395,6 +46418,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -46414,6 +46438,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -49162,6 +49187,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -49181,6 +49207,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"
@@ -51669,6 +51696,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -51688,6 +51716,7 @@
               "checks": {
                 "state": "passing",
                 "passed": 16,
+                "skipped": 6,
                 "failed": []
               },
               "gate": "Review required"

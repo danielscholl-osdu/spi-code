@@ -16,7 +16,6 @@ import { FormingSchema, ReleaseLineSchema, ReleasesTodaySchema } from "./panes.j
 import { CampaignSchema, ReadingSchema, SeenStateSchema } from "./reading.js";
 import { SecurityPaneSchema } from "./security.js";
 import { ServiceHomeSchema } from "./service-home.js";
-import { ServiceRunsSchema } from "./service-runs.js";
 import { ServiceViewSchema } from "./service-view.js";
 import { ServiceWorkSchema } from "./service-work.js";
 import { ServiceReleaseSchema, ServiceRunSchema, StationsSchema } from "./stations.js";
@@ -50,10 +49,10 @@ export const ViewSnapshotSchema = z
         z.strictObject({
           service: IdentifierSchema,
           home: ServiceHomeSchema.optional(),
-          runHistory: ServiceRunsSchema.optional(),
           view: ServiceViewSchema.optional(),
           work: ServiceWorkSchema.optional(),
-          /** What a sweep saved by an older version held; the fork's view has its upstream now. */
+          /** What a sweep saved by an older version held; the fork's view has both now. */
+          runHistory: z.unknown().optional(),
           upstreamSecurity: z.unknown().optional(),
           runs: z.array(ServiceRunSchema),
           releases: z.array(ServiceReleaseSchema),

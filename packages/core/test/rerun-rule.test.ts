@@ -129,6 +129,6 @@ test("each state's Next sentence", () => {
     "Re-run the failed jobs once. If it fails again, diagnose.",
   );
   expect(next(attempt([timeout], { deployable: false }))).toBe(
-    "Re-run the failed jobs once the environment reads deployable.",
+    "Re-run the failed jobs once the environment reads ready.",
   );
 });

@@ -124,14 +124,16 @@ function prCell(input: ViewInput, station: Station, held: ForkMember | undefined
 function doorCell(input: ViewInput, id: "template" | "release" | "dependabot" | "other", held: ForkMember | undefined): Omit<ServiceCell, "id" | "target"> {
   const { home } = input;
   const door = home.doors.find((entry) => entry.id === id);
-  const count = door?.count ?? door?.prs.filter(({ url }) => !input.requests.finished(url)).length ?? 0;
+  const { finished, pulls } = input.requests;
+  const exact = door?.count ?? (pulls.whole ? pulls.rows.filter(({ part }) => part === id).length : undefined);
+  const count = exact ?? door?.prs.filter(({ url }) => !finished(url)).length ?? 0;
   const release = id === "release" ? home.releasePr : undefined;
-  const partial = door?.count == null || (id === "release" && !release?.age && (release !== undefined || count > 0));
+  const partial = exact === undefined || (id === "release" && !release?.age && (release !== undefined || count > 0));
   if (held) return { value: capital(held.word), ...memberTone(held) };
   if (id === "template" && !(input.evidence.template && input.evidence.approvals)) return { value: "?", unread: true };
   if (id === "template" && input.templateRunning && !partial) return { value: "Running", tone: "work" };
   if (partial) {
-    if (door?.count != null && count > 0) return { value: String(count), spoken: " open" };
+    if (exact !== undefined && count > 0) return { value: String(count), spoken: " open" };
     return count > 0 ? { value: `${count}+`, spoken: " open" } : { value: "?", unread: true };
   }
   if (count === 0) return { value: "0", tone: "ok", spoken: " open" };

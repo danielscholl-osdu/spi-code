@@ -48,6 +48,24 @@ test("keeps the newest attempt and names failed checks beside the passed count",
   ).toEqual({ state: "failing", passed: 1, failed: ["license/cla"] });
 });
 
+test("counts skipped checks apart from the passed", () => {
+  const check = (id: number, conclusion: string, status = "COMPLETED") => ({
+    id,
+    name: `Check ${id}`,
+    status,
+    conclusion,
+  });
+  expect(
+    checksOf([
+      check(1, "SUCCESS"),
+      check(2, "SKIPPED"),
+      check(3, "SKIPPED"),
+      check(4, "NEUTRAL"),
+      check(5, "SKIPPED", "QUEUED"),
+    ]),
+  ).toEqual({ state: "pending", passed: 1, failed: [], skipped: 2 });
+});
+
 test("distinguishes an empty list from skipped and neutral checks", () => {
   expect(checksOf([])).toEqual({ state: null, passed: 0, failed: [], skipped: 0 });
   expect(

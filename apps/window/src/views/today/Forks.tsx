@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type ServiceCell,
   type ServiceHome,
   type ServiceHomeDoor,
   type ServiceHomeStation,
@@ -189,6 +190,7 @@ type Chip = { tone: "ok" | "warn" | "bad" | "work"; glyph?: string; text: string
 
 const RUNNING: Chip = { tone: "work", glyph: "◐", text: "Running" };
 const STOPPED: Chip = { tone: "bad", glyph: "✕", text: "Stopped" };
+const MISSED = wordChip("didn't start", false);
 
 function wordChip(word: string, blocked: boolean): Chip {
   const text = word.charAt(0).toUpperCase() + word.slice(1);
@@ -227,12 +229,15 @@ function stationCell(
   unread: boolean,
   action: Chip | undefined,
   waiting: boolean,
+  flow: ServiceCell | undefined,
 ): ForkCell {
   const chip = (held: Chip): ForkCell => ({ chip: held, unread });
   const stopped = station?.state === "stopped";
   if (id === "upstream" && stopped) return chip(STOPPED);
   if (id === "main" && stopped) return chip(wordChip("failing", true));
   if (id !== "upstream" && id !== "main") {
+    if (action?.text === MISSED.text && flow?.unread) return { value: "?", unread: true };
+    if (!action && flow?.value === MISSED.text) return chip(MISSED);
     if (action) return chip(action);
     if (stopped) return chip(wordChip("failing", false));
   }
@@ -292,7 +297,7 @@ export function forkCells(
   fleet: TodayFleet,
   fork: string,
 ): Readonly<Record<Column, ForkCell>> {
-  const home = snapshot.services?.find(({ service }) => service === fork)?.home;
+  const { home, view } = snapshot.services?.find(({ service }) => service === fork) ?? {};
   const { stations } = readFork(fleet, fork, home);
   const actions = actionWords(snapshot.briefing.lines ?? []);
   const running = templateRunning(snapshot).includes(fork);
@@ -305,6 +310,7 @@ export function forkCells(
       stations.get(id) === true,
       actions.get(`${fork}/${id}`),
       id === "integration" && waiting,
+      view?.cells.find((cell) => cell.id === id),
     );
   const door = (id: Door) =>
     doorCell(

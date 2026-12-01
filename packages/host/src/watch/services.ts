@@ -2,19 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import type { ReleasesPane } from "@spi-code/contracts";
-import {
-  type Model,
-  releasesToday,
-  serviceHome,
-  serviceWork,
-} from "@spi-code/core";
+import { type Model, releasesToday, serviceHome, serviceWork } from "@spi-code/core";
 import type { ProjectedBriefing } from "./briefing.js";
 import type { WatchInput } from "./project.js";
 import { releaseProvenance } from "./provenance.js";
 import type { RunHit } from "./recorded-runs.js";
 import type { projectReleases } from "./releases.js";
 import { serviceReleaseReadTimes } from "./service-release-reads.js";
-import { projectServiceRuns } from "./service-runs.js";
 import { stationSubstate } from "./substate.js";
 
 export function projectStations(model: Model, input: WatchInput) {
@@ -93,11 +87,10 @@ export function projectServices(
   });
   const work = serviceWork(model, input.facts, input.reads, homes);
   return {
-    services: services.map(({ line, ...service }) => {
+    services: services.map(({ line: _, ...service }) => {
       const home = homes.get(service.service);
       return {
         ...service,
-        ...projectServiceRuns(input.facts, line, home),
         ...(home ? { home, work: work.get(service.service) } : {}),
       };
     }),

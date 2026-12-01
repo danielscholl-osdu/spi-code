@@ -19,6 +19,7 @@ type Source = (typeof SOURCES)[number];
 /** The sources that could raise a figure; a word not here could be raised by any. */
 const RAISES: Readonly<Record<string, readonly Source[]>> = Object.freeze({
   stopped: ["prs", "issues", "runs", "history"],
+  "didn't start": ["issues", "runs", "history"],
   failing: ["prs"],
   "to approve": ["prs"],
   failed: ["prs", "deployments"],

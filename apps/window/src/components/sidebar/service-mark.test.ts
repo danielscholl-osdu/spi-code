@@ -31,6 +31,17 @@ it.each([
   else expect(mark).toMatchObject(expected);
 });
 
+it.each([
+  ["a check", "file", "refresh"],
+  ["a count", "search", "count"],
+] as const)("marks running work over %s only where nothing needs action", (_, service, kind) => {
+  const body = ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
+  const [cell] = body.services?.find((found) => found.service === service)?.view?.cells ?? [];
+  if (!cell) throw new Error("16 Nov has the fork's flow");
+  cell.tone = "work";
+  expect(serviceMark(body, service)?.kind).toBe(kind);
+});
+
 it("keeps unit's count although its read failed on 6 Nov", () => {
   expect(sixth.tree.find(({ id }) => id === "service:unit")?.status).toBe("failed");
 });

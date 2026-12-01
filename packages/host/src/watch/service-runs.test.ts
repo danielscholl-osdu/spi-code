@@ -544,7 +544,7 @@ it.each<
   ],
   ["none when only the retry's record is kept", undefined, "area", undefined],
 ])("gives a re-running Main's failed attempt its own time: %s", (_, completedAt, held, at) => {
-  const runs = page("search", (entry) => {
+  const { runs, overview } = view("search", (entry) => {
     redMain(entry);
     const jobs = entry.runs.mainRunJobs?.[MAIN] ?? [];
     for (const job of jobs) {
@@ -556,12 +556,21 @@ it.each<
     if (held === "area") entry.input.facts.runs.error = "HTTP 504";
     return held === "fork" ? unreadBy(entry, "runs") : undefined;
   });
+  if (!runs) throw new Error("No Runs page");
   expect(row(runs, "main:search")).toMatchObject({ link: { label: "Attempt 1" } });
   expect(row(runs, "main:search")?.at).toBe(at);
   expect(row(runs, "main:search")?.retry?.label).toBe(held ? undefined : "Attempt 2");
   expect(row(runs, "main:search")?.status.map(({ word }) => word)).toEqual(
     held ? ["failing"] : ["failing", "running"],
   );
+  if (held) return;
+  const red = overview.sections.flatMap(({ rows }) => rows).find(({ id }) => id === "main:search");
+  const url = `https://github.com/Azure/osdu-spi-search/actions/runs/${MAIN}/attempts`;
+  expect([red?.link, red?.retry]).toEqual([
+    { label: "Attempt 1", url: `${url}/1`, kind: "run" },
+    { label: "Attempt 2", url: `${url}/2`, kind: "run" },
+  ]);
+  expect(red?.also?.map((link) => link.url) ?? []).not.toContain(`${url}/2`);
 });
 
 it.each(["main:search", `run:9001#1`])("gives %s the time its attempt's own run holds", (id) => {

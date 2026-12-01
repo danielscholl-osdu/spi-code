@@ -359,7 +359,7 @@ function describe(
       };
     }
     case "cascade-missed":
-      return { ...base, ...words("Cascade", "stopped"), headline: queued.text };
+      return { ...base, ...words("Cascade", "didn't start"), headline: queued.text };
     case "gate1":
       return {
         ...base,

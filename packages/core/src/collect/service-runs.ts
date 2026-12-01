@@ -120,7 +120,7 @@ export function decideWorkflow(
   const pass = result && !workflowRunFailed(result) ? result : undefined;
   if (read.kind !== "failed" && pass && candidates.some((run) => runOrder(run, pass) > 0 &&
     run.attempt > 1 && !decisiveRun(run) &&
-    candidates.filter((earlier) => earlier.id === run.id && earlier.attempt < run.attempt).length < run.attempt - 1))
+    candidates.filter((earlier) => earlier.id === run.id && earlier.attempt < run.attempt && !unfinishedRun(earlier)).length < run.attempt - 1))
     result = undefined;
 
   let wholeSince = state.wholeSince ? Math.max(cutoff, Date.parse(state.wholeSince)) : Infinity;
@@ -240,9 +240,10 @@ async function collectWorkflow(input: {
       outcome.earlier = run;
       records.push(attemptRead);
     } catch (error) {
-      if (notFound(error)) state.missingAttempts = [...missing, attemptKey(earlier)];
+      const absent = notFound(error);
+      if (absent) state.missingAttempts = [...missing, attemptKey(earlier)];
       else state.unread = true;
-      records.push({ ...attemptRead, failure: errorText(error) });
+      records.push({ ...attemptRead, ...(absent ? {} : { failure: errorText(error) }) });
     }
   }
 

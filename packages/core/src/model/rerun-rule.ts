@@ -80,7 +80,7 @@ const NEXT: Readonly<Record<Exclude<RerunState, "in-flight" | "real">, string>> 
   retried: "Already retried once. Diagnose the failed jobs.",
   unverdicted: "Failed with no Environment verdict. Open the run attempt to decide.",
   eligible: "Re-run the failed jobs once. If it fails again, diagnose.",
-  held: "Re-run the failed jobs once the environment reads deployable.",
+  held: "Re-run the failed jobs once the environment reads ready.",
 });
 
 /** The Next sentence; a real failure takes its class's step and where its fix lands. */

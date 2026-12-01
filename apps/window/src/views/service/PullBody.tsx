@@ -16,6 +16,7 @@ function checksText({ state, passed, skipped, failed }: OpenPull["checks"]): str
   const words = [
     failed.length > 0 && `${failed.join(", ")} failed`,
     passed > 0 && `${passed} passed`,
+    state !== null && skipped && `${skipped} skipped`,
     state === "pending" && "pending",
     state === null &&
       (skipped === undefined

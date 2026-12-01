@@ -33,9 +33,8 @@ describe("the projected 6 Nov recorded sweep", () => {
     expect(input.facts.serviceRuns).toBeUndefined();
     const { services } = projectWatch(input);
     expect(services?.length).toBeGreaterThan(0);
-    for (const service of services ?? []) {
-      expect(service.runHistory).toBeUndefined();
-    }
+    for (const service of services ?? [])
+      expect(service.view?.runs?.sections.filter(({ rows }) => rows.length)).toEqual([]);
   });
 
   it("reads legal as 17 commits incoming, a SNAPSHOT hold and release PR #48 passing", () => {

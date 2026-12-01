@@ -9,7 +9,6 @@ import {
   type ServiceRunsFact, unfinishedRun, WINDOW_MS, type WorkflowHistory, workflowPath,
 } from "../../service-runs.js";
 import { plural } from "../../util.js";
-import { attemptsInOrder } from "../service-runs.js";
 import type { ServiceRow, ServiceSection, ServiceView } from "./contract.js";
 import type { ViewInput } from "./index.js";
 
@@ -54,6 +53,14 @@ const iconOf = (path: string | undefined, name: string): ServiceRow["icon"] => {
 };
 const incomplete = (read: ServiceRunsFact["read"] | undefined) => !read || !!read.failure || read.completeness.kind === "cut";
 export const attemptUrl = (url: string, attempt: number) => `${url.replace(/\/attempts\/\d+$/, "")}/attempts/${attempt}`;
+/** Each run's attempts together, the runs by when their first attempt started. */
+function attemptsInOrder(group: ServiceRun[]) {
+  const first = new Map<number, number>();
+  const start = (run: ServiceRun) => Date.parse(run.startedAt ?? run.createdAt);
+  for (const run of group) first.set(run.id, Math.min(first.get(run.id) ?? Infinity, start(run)));
+  const key = (run: ServiceRun) => first.get(run.id) ?? start(run);
+  return group.sort((a, b) => key(a) - key(b) || a.id - b.id || a.attempt - b.attempt);
+}
 const startOf = (run: ServiceRun) => run.startedAt ?? (run.attempt === 1 ? run.createdAt : undefined);
 const stateOf = ({ status }: ServiceRun) => (status === "in_progress" ? "running" : status);
 const endedAs = ({ conclusion, status }: ServiceRun) => (conclusion || status).replaceAll("_", " ");

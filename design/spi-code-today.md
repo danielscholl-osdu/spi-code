@@ -129,7 +129,7 @@ Activity lists only what ran. Its heading carries a grey clock and the read wind
 
 The sheet takes the full centre width, with no cap. Forks that hold something come first, followed by one fold naming the rest, such as “9 release-only forks · oldest 42d on search”.
 
-Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
+Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “Didn’t start”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
 
 The chevron expands a fork and is named “Expand `<fork>` details”; the fork name opens its [service page](spi-code-service-views.md). A value that navigates ends in ›. Fork names never break at a hyphen.
 

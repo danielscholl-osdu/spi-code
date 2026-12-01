@@ -1,9 +1,19 @@
-# The service page's Upstream and Security lists
+# The service page's lists
 
-A list's `at` is when the rows shown were read: the area's last good read, or a failed read's `retainedFrom`. The radar's open-MR list records its last good read in the radar cache (`list:<project>`) so a per-fork failure can say how old the retained rows are.
+`brief/read-of.ts` is the one reading of a list: what its record proves, and when its rows were read. A record with `retainedFrom` is a missed read even without a `failure`, so its rows are held. The radar's open-MR list records its last good read in the radar cache (`list:<project>`), so a per-fork failure can say how old the retained rows are.
 
 Alerts in tooling paths (`.github`, `scripts`, `docs` and the like) do not ship, so they join the tests group, which then reads "Tests and tooling". Neither counts toward the Security tab.
 
 The security area keeps a repository's two alert lists whole together: one failed list keeps both old ones, and one failed in every repository fails the area. The Security place and Today read that. `facts.securitySources` is the same two requests kept apart, saved even where the area failed, and only the service page reads it. A list GitHub hides (403 or 404) keeps no rows.
 
-The Pull requests and Issues lists follow the same rule: a failed GitHub read of a fork keeps the rows `retain()` put back, with `read: false`. A retained list that was capped keeps `count` null, so the tab chip reads ⌀ alone.
+A failed GitHub read of a fork keeps the rows `retain()` put back as held rows, in no count.
+
+## Upstream
+
+- The tab classifies nothing: its members, groups and Open upstream rows are the Upstream place's, filtered to the fork. `sync-queue.ts` splits the queue by the open sync PR, and proves no split when that PR is not the copy the queue was read with (`openSync`).
+- A merged sync's range is matched by its whole key: the PR, and the targets in its own title and the title of the sync before it. The 6 and 16 Nov sweeps hold no range and no commit parents.
+- `evidence.ts` takes a gate1 member's "to upgrade" from the radar, so a cause diff that was not read whole holds the row as the radar's.
+
+## Retired projections
+
+`upstreamSecurity` and `runHistory` are accepted on a saved sweep and not read.

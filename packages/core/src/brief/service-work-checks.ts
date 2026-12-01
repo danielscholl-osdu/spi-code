@@ -50,12 +50,14 @@ function checkStatus(check: CheckFact): Status {
 }
 
 export function checksOf(facts: readonly CheckFact[]) {
-  const checks = latestChecks(facts).map((check) => ({ name: check.name, status: checkStatus(check) }));
+  const latest = latestChecks(facts);
+  const checks = latest.map((check) => ({ name: check.name, status: checkStatus(check) }));
   const state = pullRequestChecksState(checks);
+  const skipped = latest.filter(({ status, conclusion }) => status === "COMPLETED" && conclusion === "SKIPPED").length;
   return {
     state,
     passed: checks.filter(({ status }) => status === "success").length,
-    ...(state === null ? { skipped: checks.length } : {}),
+    ...(state === null ? { skipped: checks.length } : skipped ? { skipped } : {}),
     failed: [...new Set(checks.filter(({ status }) => status === "failure" || status === "cancelled").map(({ name }) => name))],
   };
 }
