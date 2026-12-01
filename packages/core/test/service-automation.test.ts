@@ -13,6 +13,7 @@ import type {
   PrFact,
   RepoFact,
   RunFact,
+  TemplateFacts,
 } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import reads1116 from "./fixtures/upstream-1116-reads.json";
@@ -21,6 +22,7 @@ import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
 const complete = { kind: "complete" as const };
 const HEAD = "1a4730d327268b5c2a57257fb7289738d4357b0a";
+const BEHIND = "d3ddff562b24cf3b259c8a215fd8b7962df1eb97";
 const MERGED = "2026-11-17T00:20:00Z";
 const MONITOR = "2026-11-17T01:00:00.000Z";
 const READ_AT = "2026-11-17T00:59:00Z";
@@ -66,7 +68,7 @@ function page(fork: string, ...edits: Edit[]) {
   if (mirror !== undefined)
     fleet.forks = fleet.forks.map((known) => (known.id === fork ? { ...known, mirror } : known));
   const context = { ...sweep1116Context, fleet, words: "app" as const, clock: { now: () => now } };
-  const { views } = servicePages(facts, reads, now, context, entry.dismissed);
+  const { views, fleet: today } = servicePages(facts, reads, now, context, entry.dismissed);
   const view = views.get(fork);
   if (!view) throw new Error(`No page for ${fork}`);
   const rows = view.overview.sections.find(({ id }) => id === "moving")?.rows ?? [];
@@ -78,6 +80,9 @@ function page(fork: string, ...edits: Edit[]) {
     chips: [view.chips.blocked.n, view.chips.todo.n],
     gaps: view.gaps.map(({ id }) => id),
     cell: (id: string) => view.cells.find((cell) => cell.id === id),
+    view,
+    views: [...views.values()],
+    today: today.doors.find(({ id }) => id === "template")?.owed?.dispatch,
   };
 }
 
@@ -853,6 +858,162 @@ test("a template PR's checks are its dispatch under way, and nothing is left to 
     template0,
   ]);
   expect(cell("template")?.target).toEqual({ kind: "row", id: "rollout:search" });
+});
+
+const template =
+  (edit: (data: TemplateFacts, entry: Entry) => void): Edit =>
+  (entry) => {
+    const { data } = entry.facts.template;
+    if (!data) throw new Error("No template");
+    edit(data, entry);
+  };
+const templateRead =
+  (edit: Partial<ReadRecord> = {}): Edit =>
+  ({ reads }) => {
+    const read = { source: "Azure/osdu-spi", object: "compare", completeness: complete };
+    reads.template = [{ ...read, observedAt: SWEEP_1116_NOW.toISOString(), ...edit }];
+  };
+/** The one change the fleet lacks touches no synced path. */
+const unsynced = template(({ files }) => void Object.assign(files ?? {}, { [HEAD]: ["doc/a.md"] }));
+const headless: Edit = ({ facts }) => void delete facts.github.data?.repos["Azure/osdu-spi"]?.head;
+const putAway: Edit = (entry) => void Object.assign(entry, { dismissed: "rollout" });
+const templatePr = open({
+  number: 912,
+  head: "template-sync/update",
+  base: "main",
+  headMarker: HEAD,
+});
+const pullsCut: Edit = ({ github }) =>
+  void Object.assign(github, { openPrs: github.prs.length + 1 });
+
+const dispatches = ({ overview }: ReturnType<typeof page>["views"][number]) =>
+  overview.sections
+    .flatMap(({ rows }) => rows)
+    .flatMap(({ id, status, gaps = [] }) =>
+      status
+        .filter(({ word }) => word === "to dispatch")
+        .map(({ count: { n, atLeast } }) => ({
+          row: id.startsWith("automation:") ? "scheduled" : "to do",
+          n: atLeast ? "?" : String(n),
+          gaps: gaps.map(({ text }) => ` △ ${text}`).join(""),
+        })),
+    );
+test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string, today: string]>([
+  ["reach no fork", "search", [unsynced], "scheduled 0", "0", "0"],
+  [
+    "reach no fork, every fork behind",
+    "file",
+    [
+      unsynced,
+      ({ facts }) => {
+        for (const repo of Object.values(facts.github.data?.repos ?? {}))
+          if (repo.marker) repo.marker = BEHIND;
+      },
+    ],
+    "scheduled 0",
+    "0",
+    "0",
+  ],
+  [
+    "have files not read",
+    "search",
+    [template((data) => void delete data.files)],
+    "to do 1",
+    "To dispatch",
+    "7",
+  ],
+  [
+    "have files not read, put away",
+    "search",
+    [template((data) => void delete data.files), putAway],
+    "scheduled 1",
+    "0",
+    "7",
+  ],
+  ["are to dispatch", "search", [], "to do 1", "To dispatch", "7"],
+  ["are to dispatch, put away", "search", [putAway], "scheduled 1", "0", "7"],
+  [
+    "are to dispatch, put away beside cut pull requests",
+    "search",
+    [putAway, pullsCut],
+    "scheduled ? △ what search has to dispatch",
+    "?",
+    "7",
+  ],
+  [
+    "are not started",
+    "search",
+    [(entry) => void entry.runs.template.unshift(run(entry, 700, "Sync Template"))],
+    "scheduled 0",
+    "0",
+    "6",
+  ],
+  ["are merged", "file", [], "scheduled 0", "0", "7"],
+  [
+    "are not read on the fork",
+    "search",
+    [({ github }) => void Object.assign(github, { marker: "abc" })],
+    "scheduled ? △ search's template",
+    "?",
+    "6",
+  ],
+  [
+    "have no head to compare with",
+    "search",
+    [headless, template((data) => void Object.assign(data, { compares: {} }))],
+    "scheduled ? △ search's template",
+    "?",
+    "not read",
+  ],
+  [
+    "have no head beside kept compares",
+    "search",
+    [headless],
+    "scheduled ? △ what search has to dispatch",
+    "0",
+    "not read",
+  ],
+  [
+    "were not read",
+    "search",
+    [unsynced, templateRead({ failure: "HTTP 504" })],
+    "scheduled ? △ search's template",
+    "?",
+    "not read",
+  ],
+  [
+    "were not read, merged before",
+    "file",
+    [templateRead({ failure: "HTTP 504" })],
+    "scheduled ? △ file's template",
+    "?",
+    "7",
+  ],
+  ["are in an open pull request", "search", [templatePr], "scheduled 0", "To review", "6"],
+  [
+    "are in a pull request of a cut list",
+    "search",
+    [templatePr, pullsCut],
+    "scheduled ? △ what search has to dispatch",
+    "To review",
+    "6",
+  ],
+])("a template whose changes %s", (_, fork, edits, row, cell, today) => {
+  const found = page(fork, templateRead(), ...edits);
+  const said = dispatches(found.view).map(({ row, n, gaps }) => `${row} ${n}${gaps}`);
+  expect([said, found.cell("template")?.value, String(found.today ?? "not read")]).toEqual([
+    [row],
+    cell,
+    today,
+  ]);
+  const all = found.views.flatMap(dispatches);
+  const proven = all.reduce((n, entry) => n + (Number(entry.n) || 0), 0);
+  const unproven = all.filter(({ n }) => n === "?").length;
+  if (found.today === undefined) expect([proven, unproven > 0]).toEqual([0, true]);
+  else {
+    expect(proven).toBeLessThanOrEqual(found.today);
+    expect(proven + unproven).toBeGreaterThanOrEqual(found.today);
+  }
 });
 
 /** The range that merged, its compare read whole unless edited. */

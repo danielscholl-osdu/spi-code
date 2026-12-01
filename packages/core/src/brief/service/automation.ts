@@ -11,6 +11,7 @@ import { nextFire, toCrons } from "../../model/schedule.js";
 import { readRunHistory } from "../../service-runs.js";
 import { rangeRead } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
+import { classifyRolloutForks } from "../rollout.js";
 import type { ServiceCell, ServiceRow, ServiceSection } from "./contract.js";
 import { activeRun, coveredPr, environmentGap, gapOf } from "./flow.js";
 import type { ViewInput } from "./index.js";
@@ -144,10 +145,14 @@ function syncScheduled(input: ViewInput, sections: readonly ServiceSection[]): S
   };
 }
 
-/** Nothing of the template is left to dispatch: the fork has it, or a pull request brings it. */
-function nothingToDispatch({ model, line, evidence }: ViewInput): boolean {
-  if (evidence.pulls && line.templatePr) return true;
-  return evidence.template && model.template.rows.some(({ repo, behind }) => repo === line.fork.repo && behind === 0);
+/** The fork's part of Today's template figure: none when a pull request brings the change, unset when not proven. */
+function toDispatch({ model, line, evidence }: ViewInput): number | undefined {
+  if (evidence.pulls && line.templatePr) return 0;
+  if (!evidence.template || !model.template.head) return undefined;
+  if (!model.rollout) return 0;
+  const state = classifyRolloutForks(model.rollout).find(({ fork }) => fork.repo === line.fork.repo)?.state;
+  if (state === "merged" || state === "not-started") return 0;
+  return state === "to-dispatch" && evidence.pulls ? 1 : undefined;
 }
 
 function templateScheduled(input: ViewInput, sections: readonly ServiceSection[]): ServiceRow | undefined {
@@ -161,11 +166,12 @@ function templateScheduled(input: ViewInput, sections: readonly ServiceSection[]
   const dispatch = sections.some(({ rows }) => rows.some(({ id, deadline }) => id === `rollout:${fork}` && deadline));
   if (fire === undefined || dispatch) return undefined;
   const due = new Date(fire).toISOString();
-  const none = nothingToDispatch(input);
+  const n = toDispatch(input);
+  const read = n !== undefined;
   return {
     id: `automation:template:${due}`, ...TEMPLATE, what: "Sync Template", ...daily(texts),
-    status: [{ count: { n: 0, atLeast: !none }, word: "to dispatch" }],
-    ...marked(input, none ? undefined : evidence.template ? `what ${fork} has to dispatch` : `${fork}'s template`),
+    status: [{ count: { n: n ?? 0, atLeast: !read }, word: "to dispatch" }],
+    ...marked(input, read ? undefined : evidence.template ? `what ${fork} has to dispatch` : `${fork}'s template`),
     place: "template", due,
   };
 }
