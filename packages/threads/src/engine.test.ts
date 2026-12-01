@@ -12,6 +12,7 @@ import type {
   RuntimeStop,
   RuntimeTurn,
   ThreadEvent,
+  ThreadSummary,
   WorkspacePreparation,
 } from "./index.js";
 import { ThreadEngine } from "./index.js";
@@ -906,6 +907,90 @@ it("stores manual settlement and a hand-unsettled hold, and refuses both running
     type: "thread.settled",
     reason: "inactivity",
   });
+  database.close();
+});
+
+type Act = "hand" | "idle" | "reopen" | "undo" | "message" | "ask" | "push" | "seen";
+it.each<[string, Act[], ThreadSummary["status"], boolean]>([
+  ["never settled", [], "Open", false],
+  ["settled by hand", ["hand"], "Settled", true],
+  ["settled by hand, then again, then left idle", ["hand", "hand", "idle"], "Settled", true],
+  ["settled by hand, then seen and pushed", ["hand", "seen", "push"], "Settled", true],
+  ["settled by inactivity", ["idle"], "Settled", false],
+  [
+    "settled by inactivity, then by hand, which records nothing",
+    ["idle", "hand"],
+    "Settled",
+    false,
+  ],
+  [
+    "settled by inactivity, then reopened and settled by hand",
+    ["idle", "reopen", "hand"],
+    "Settled",
+    true,
+  ],
+  ["settled by inactivity, then a message", ["idle", "message"], "Open", false],
+  ["settled by hand, then a message", ["hand", "message"], "Open", false],
+  ["settled by hand, then a message running", ["hand", "ask"], "Working", false],
+  ["settled by hand, then a message, then idle", ["hand", "message", "idle"], "Settled", false],
+  ["settled by hand, then reopened", ["hand", "reopen"], "Open", false],
+  ["settled by hand, then undone", ["hand", "undo"], "Open", false],
+  ["settled by hand, then undone, then idle", ["hand", "undo", "idle"], "Settled", false],
+  [
+    "settled by hand, then reopened and idle, which holds it",
+    ["hand", "reopen", "idle"],
+    "Open",
+    false,
+  ],
+  ["settled by hand, reopened, then by hand", ["hand", "reopen", "hand"], "Settled", true],
+])(
+  "marks a thread done only while the operator's settlement stands: %s",
+  async (_, acts, status, markedDone) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+    const { engine, turn, database } = harness();
+    const id = engine.create({ scope: "partition" });
+    for (const act of acts) {
+      vi.setSystemTime(Date.now() + 1000);
+      if (act === "hand") engine.settle(id);
+      else if (act === "idle") engine.autoSettle(Date.now() + 8 * 24 * 60 * 60 * 1000);
+      else if (act === "reopen") engine.unsettle(id);
+      else if (act === "undo") engine.unsettle(id, { restore: true });
+      else if (act === "seen") engine.seen(id, 1);
+      else if (act === "push") engine.publish(id, { head: "a".repeat(40) });
+      else {
+        const sent = engine.send(id, { prompt: "Continue" });
+        const running = await turn();
+        if (act === "ask") continue;
+        running.finish();
+        await sent;
+      }
+    }
+    const said = (from: ThreadEngine<string>) => {
+      const summary = from.list().find((listed) => listed.id === id);
+      return { status: summary?.status, markedDone: summary?.markedDone };
+    };
+    const mark = markedDone ? true : undefined;
+    expect(said(engine)).toEqual({ status, markedDone: mark });
+    const replayed = said(harness(database).engine);
+    expect(replayed).toEqual({ status: status === "Working" ? "Open" : status, markedDone: mark });
+    database.close();
+  },
+);
+
+it.each([
+  ["operator", true],
+  ["inactivity", undefined],
+])("marks a journal settled by %s before held was recorded", (reason, markedDone) => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const at = engine.read(id).updatedAt;
+  database
+    .prepare(
+      "INSERT INTO thread_engine_journal (thread_id, sequence, at, payload) VALUES (?, 2, ?, ?)",
+    )
+    .run(id, at, JSON.stringify({ type: "thread.settled", reason, settledAt: at }));
+  expect(harness(database).engine.read(id).markedDone).toBe(markedDone);
   database.close();
 });
 

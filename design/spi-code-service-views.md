@@ -153,7 +153,7 @@ The sections are To do (“1 waiting”), Working (“1 working”), Open and Do
 
 ## Pending requests
 
-A request a thread opened is a dashed row that opens its thread, until a row of a sweep has its URL: a GitHub pull request on Overview and PRs and issues, a GitLab merge request on Overview and Upstream. A sweep that counts the request without drawing it does not clear it, so a draft merge request stays dashed while Open upstream only counts drafts. Once a row holds it, that row carries the thread's marker. A Template or Environment request shows on Today only.
+A request a thread opened is a dashed row that opens its thread, until a row of a sweep has its URL: a GitHub pull request on Overview and PRs and issues, a GitLab merge request on Overview and Upstream. A sweep that counts the request without drawing it does not clear it, so a draft merge request stays dashed while Open upstream only counts drafts. Once a row holds it, that row carries the thread's marker. A thread marked done draws no dashed row, here or on Today, though one done by inactivity does. A Template or Environment request shows on Today only.
 
 ## Not read
 
