@@ -42,15 +42,17 @@ Something outside the acceptance is not a finding. A fault already on `main` is 
 
 | Bead | Review |
 |---|---|
-| `risk:std` | One reviewer from another provider. One review round; no recheck after a fix round. |
-| `risk:high` | Two seats from different providers, reviewing the same head at the same time. Neither writes to the bead. The orchestrator writes one synthesis, sends one fix round, and one seat rechecks. After that only a blocker buys a cycle. Keelson's `adversarial-review` workflow is the alternative. |
+| `risk:std` | One reviewer from another provider. One review round; after a fix round only the fix is read ("Later rounds"). |
+| `risk:high` | Two seats, each a different vendor from the author, reviewing the same head at the same time. They may share a vendor with each other. Neither writes to the bead. The orchestrator writes one synthesis, sends one fix round, and one seat rechecks. After that only a blocker buys a cycle. Keelson's `adversarial-review` workflow is the alternative. |
 | `review:exempt` | None. `scripts/land` checks that the diff really is Markdown or pages in `design/`. The maintainer's approval is the review. |
 
 The roughly 800-line size cap counts product code only, not tests, smoke or fixtures.
 
 ## Later rounds
 
-After a `risk:std` fix round, the orchestrator reads the fix diff, confirms CI green and records the pass citing the review, with the reviewer's `review.provider` and `review.model`. It pins the fixed head with `scripts/review-head`. No reviewer rechecks it.
+After a `risk:std` fix round, the orchestrator reads the fix diff, confirms CI green and records the pass citing the review, with the reviewer's `review.provider` and `review.model`. It pins the fixed head with `scripts/review-head`.
+
+When the builder is from the orchestrator's own vendor, or the fix changes more than about 150 product lines, the fix comes back to you with a fix-only brief: the reviewed head, the new head and the findings to confirm. Read `git diff <reviewed head> <new head>` only, and reply with the verdict; a finding holds it up only when it is a `blocker`. Don't write to the bead: the orchestrator confirms CI, records the verdict and pins the head. No other recheck follows a `risk:std` fix.
 
 `risk:high` keeps a recheck, except for a fix that changes only tests, which the orchestrator confirms as "Review rounds" in `.agents/orchestration/README.md` says. The review is full; its recheck covers only the fix and the open findings:
 
@@ -76,4 +78,4 @@ bd comment <id> "Review pass, <model>, round <n>: <one-line summary; follow-ups 
 
 Without a pass, record the findings as a comment and leave the metadata alone.
 
-`scripts/review-head` pins the commit being passed (the worktree must be clean) and prints it. `scripts/land` merges that commit onto the `main` it lands on and requires the bead to match the result, file for file. A rebase and a neighbour's landing keep the review valid. So does regenerating the watch fixtures that `scripts/watch-snapshot.mjs` writes, because the full check, which CI runs on the commit being landed, compares those with fresh output. Anything else written after the pass voids it: the orchestrator checks a `risk:std` fix as above; `risk:high` needs a recheck pass, or the orchestrator's confirmation of a fix that changes only tests.
+`scripts/review-head` pins the commit being passed (the worktree must be clean) and prints it. `scripts/land` merges that commit onto the `main` it lands on and requires the bead to match the result, file for file. A rebase and a neighbour's landing keep the review valid. So does regenerating the watch fixtures that `scripts/watch-snapshot.mjs` writes, because the full check, which CI runs on the commit being landed, compares those with fresh output. Anything else written after the pass voids it: a `risk:std` fix is read as in "Later rounds"; `risk:high` needs a recheck pass, or the orchestrator's confirmation of a fix that changes only tests.
