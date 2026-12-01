@@ -1022,35 +1022,30 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
   }
 });
 
-it.each(["resolves", "rejects", "stalls"] as const)(
-  "commits journal deletion independently of SDK delete, which %s",
-  async (result) => {
-    const remove = vi.spyOn(CopilotClient.prototype, "deleteSession").mockResolvedValue();
-    if (result === "rejects") remove.mockRejectedValue(new Error("delete failed"));
-    if (result === "stalls") remove.mockImplementation(() => new Promise(() => {}));
-    const { runtime } = recordedRuntime();
-    const port = await connect(runtime);
-    const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    database.prepare("INSERT INTO thread_session_ids VALUES (?, ?)").run(port.threadId, sessionId);
+it("commits journal deletion independently of SDK delete", async () => {
+  const remove = vi.spyOn(CopilotClient.prototype, "deleteSession").mockResolvedValue();
+  const { runtime } = recordedRuntime();
+  const port = await connect(runtime);
+  const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  database.prepare("INSERT INTO thread_session_ids VALUES (?, ?)").run(port.threadId, sessionId);
 
-    const deleted = port.dispatch("thread.delete", { threadId: port.threadId });
-    expect(await port.response(deleted, 1200)).toMatchObject({
-      type: "thread.deleted",
-      payload: { threadId: port.threadId, deleted: true },
-    });
-    expect(remove).not.toHaveBeenCalled();
-    expect(
-      database
-        .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
-        .get(port.threadId),
-    ).toEqual({ count: 0 });
-    expect(
-      database
-        .prepare("SELECT session_id FROM thread_pending_cleanup WHERE thread_id = ?")
-        .get(port.threadId),
-    ).toEqual({ session_id: sessionId });
-  },
-);
+  const deleted = port.dispatch("thread.delete", { threadId: port.threadId });
+  expect(await port.response(deleted, 1200)).toMatchObject({
+    type: "thread.deleted",
+    payload: { threadId: port.threadId, deleted: true },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toEqual({ count: 0 });
+  expect(
+    database
+      .prepare("SELECT session_id FROM thread_pending_cleanup WHERE thread_id = ?")
+      .get(port.threadId),
+  ).toEqual({ session_id: sessionId });
+});
 
 it("rolls back all delete writes when one shared-connection write fails", async () => {
   const { runtime } = recordedRuntime();

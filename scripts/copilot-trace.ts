@@ -457,7 +457,10 @@ const scenarios: Record<Scenario, (live: Live) => Promise<string[]>> = {
 function finalize(ops: TraceOp[], tokens: ReadonlySet<string>, directory: string): TraceOp[] {
   const home = homedir();
   const original = JSON.parse(
-    JSON.stringify(ops).replaceAll(directory, "$APP_DATA").replaceAll(home, "~"),
+    JSON.stringify(ops)
+      .replaceAll(directory, "$APP_DATA")
+      .replaceAll(home, "~")
+      .replaceAll("api.enterprise.githubcopilot.com", "copilot.example.invalid"),
   ) as JsonValue[];
   const { journal } = createToolOutputRedactor(tokens);
   const redacted = original.map((op) => journal.value(op));

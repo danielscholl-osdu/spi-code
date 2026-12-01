@@ -823,45 +823,81 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
-  it.each(["resolves", "rejects", "stalls"] as const)(
-    "reopens after a disconnect that %s",
-    async (result) => {
-      const root = await mkdtemp(join(tmpdir(), "spicode-thread-detach-"));
-      const runtime = new CopilotRuntime(
-        { appDataDir: root, capturedPath: "" },
-        async () => "token",
-      );
-      const disconnect = vi.fn(async () => {});
-      if (result === "rejects") disconnect.mockRejectedValueOnce(new Error("detach failed"));
-      if (result === "stalls") disconnect.mockImplementationOnce(() => new Promise(() => {}));
-      const opened = {
-        sessionId: "thread",
-        on: () => () => {},
-        getEvents: async () => [],
-        disconnect,
-        rpc: { options: { update: async () => ({ success: true }) } },
-      };
-      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
-      fake.createSession.mockResolvedValueOnce(opened);
-      fake.resumeSession.mockResolvedValueOnce({ ...opened, disconnect: async () => {} });
-      try {
-        const thread = await runtime.openThreadSession({ tempPath: root }, options);
-        const releasing = thread.release();
-        const reopened = runtime.openThreadSession(
-          { tempPath: root },
-          { ...options, resumeId: "thread" },
-        );
-        await expect(reopened).resolves.toMatchObject({ sessionId: "thread", connected: true });
-        await releasing;
-        expect(disconnect).toHaveBeenCalledOnce();
-        expect(fake.forceStop).toHaveBeenCalledTimes(result === "resolves" ? 0 : 1);
-        expect(thread.connected).toBe(false);
-      } finally {
-        await runtime.stop();
-        await rm(root, { recursive: true, force: true });
+  it.each([
+    ["release", "resolves"],
+    ["release", "rejects"],
+    ["release", "stalls"],
+    ["reopen", "resolves"],
+    ["reopen", "rejects"],
+    ["reopen", "stalls"],
+  ] as const)("handles %s when disconnect %s", async (entry, result) => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-thread-detach-"));
+    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => "token");
+    const disconnect = vi.fn(async () => {});
+    if (result === "rejects") disconnect.mockRejectedValueOnce(new Error("detach failed"));
+    if (result === "stalls") disconnect.mockImplementationOnce(() => new Promise(() => {}));
+    const opened = {
+      sessionId: "thread",
+      on: () => () => {},
+      getEvents: async () => [],
+      disconnect,
+      rpc: { options: { update: async () => ({ success: true }) } },
+    };
+    const otherSession = {
+      ...opened,
+      sessionId: "other",
+      disconnect: vi.fn(async () => {}),
+      send: vi.fn(async () => "other-message"),
+    };
+    const workspace = { tempPath: root };
+    const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+    const reopen = () => runtime.openThreadSession(workspace, { ...options, resumeId: "thread" });
+    fake.createSession.mockResolvedValueOnce(opened).mockResolvedValueOnce(otherSession);
+    fake.resumeSession.mockResolvedValueOnce({ ...opened, disconnect: async () => {} });
+    try {
+      const thread = await runtime.openThreadSession(workspace, options);
+      const other = await runtime.openThreadSession(workspace, options);
+      const releasing = entry === "release" ? thread.release() : undefined;
+      const firstOpen = reopen();
+      const detaching = releasing ?? firstOpen;
+      const stalled = result === "stalls";
+      const previousRejected = entry === "reopen" && result === "rejects";
+      if (stalled) {
+        const finished = vi.fn();
+        void detaching.then(finished, finished);
+        await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce(), { timeout: 1500 });
       }
-    },
-  );
+      if (result === "rejects") {
+        await expect(detaching).rejects.toThrow("detach failed");
+      } else {
+        await detaching;
+      }
+
+      expect(disconnect).toHaveBeenCalledOnce();
+      expect(thread.connected).toBe(false);
+      expect(other.connected).toBe(!stalled);
+      expect(otherSession.disconnect).toHaveBeenCalledTimes(stalled ? 1 : 0);
+      expect(fake.forceStop).toHaveBeenCalledTimes(stalled ? 1 : 0);
+      if (previousRejected) expect(fake.resumeSession).not.toHaveBeenCalled();
+      const reopened = previousRejected ? reopen() : firstOpen;
+      await expect(reopened).resolves.toMatchObject({ sessionId: "thread", connected: true });
+      expect(fake.start).toHaveBeenCalledTimes(stalled ? 2 : 1);
+      expect(fake.resumeSession).toHaveBeenCalledOnce();
+
+      if (stalled) {
+        await expect(other.send({ prompt: "Continue" })).rejects.toThrow("Reopen");
+        expect(otherSession.send).not.toHaveBeenCalled();
+      } else {
+        await expect(other.send({ prompt: "Continue" })).resolves.toMatchObject({
+          messageId: "other-message",
+        });
+      }
+    } finally {
+      await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it("cleans up a failed start before retrying with a fresh credential", async () => {
     const runtime = new CopilotRuntime(

@@ -53,12 +53,18 @@ turns through the host. The denied-read recording carries `session.idle.data.abo
 as well as an `abort` event. The replay removes both when it tests the
 absence of abort evidence.
 
-The package comparison uses the matching macOS arm64 and Windows x64
-package jobs. The landed baseline is Packaged smoke run 46722978703.
-The baseline smoke schema did not record elapsed handshake time. The
-2.0.2 smoke records it as `runtime.handshakeMs`, from client start through
-ping and status. Installer sizes and the new handshake duration are
-pending the branch's CI package jobs.
+Installer sizes before the upgrade come from the package artifacts for the
+[landed baseline run 46726993486](https://github.com/danielscholl-osdu/spi-code/actions/runs/46726993486).
+The upgraded smoke reports `runtime.handshakeMs` from client start through
+ping and status.
+
+| Package job | Installer size before | Installer size after | Handshake time after |
+| --- | ---: | ---: | ---: |
+| macOS arm64, DMG | 203,301,752 bytes | Pending | Pending |
+| Windows x64, NSIS | 179,521,446 bytes | Pending | Pending |
+
+Handshake before: not measured on main. The after values are pending the
+package jobs for the fix-round head.
 
 ## Reproduce
 

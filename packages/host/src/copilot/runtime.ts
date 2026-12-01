@@ -371,10 +371,7 @@ export class CopilotRuntime {
   private async detachThread(thread: ThreadCopilotSession): Promise<void> {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const detached = await Promise.race([
-      thread.release().then(
-        () => true,
-        () => false,
-      ),
+      thread.release().then(() => true),
       new Promise<false>((resolve) => {
         timeout = setTimeout(() => resolve(false), threadDetachMs);
       }),
@@ -433,19 +430,22 @@ export class CopilotRuntime {
         release: () => {
           released = true;
           return this.serialize(async () => {
-            if (this.threadSessions.get(thread.sessionId) === thread) {
-              this.threadSessions.delete(thread.sessionId);
-              await this.detachThread(thread);
-            }
-            if (this.client === client && this.threadSessions.size === 0) {
-              clearTimeout(this.threadIdleTimer);
-              this.threadIdleTimer = setTimeout(() => {
-                void this.serialize(async () => {
-                  if (this.client === client && this.threadSessions.size === 0)
-                    await this.disposeClient();
-                }).catch(() => {});
-              }, threadClientIdleMs);
-              this.threadIdleTimer.unref();
+            try {
+              if (this.threadSessions.get(thread.sessionId) === thread) {
+                this.threadSessions.delete(thread.sessionId);
+                await this.detachThread(thread);
+              }
+            } finally {
+              if (this.client === client && this.threadSessions.size === 0) {
+                clearTimeout(this.threadIdleTimer);
+                this.threadIdleTimer = setTimeout(() => {
+                  void this.serialize(async () => {
+                    if (this.client === client && this.threadSessions.size === 0)
+                      await this.disposeClient();
+                  }).catch(() => {});
+                }, threadClientIdleMs);
+                this.threadIdleTimer.unref();
+              }
             }
           });
         },

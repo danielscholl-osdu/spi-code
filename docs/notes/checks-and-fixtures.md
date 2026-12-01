@@ -66,13 +66,18 @@ an identifier outside the generator's allowlist fails the build. Electron's
 remain supplied by electron-builder.
 
 Pinned notice repairs in `scripts/third-party-notices.mjs` cover npm archives
-that omit their upstream MIT text: Copilot SDK/platform 1.0.26 uses the GitHub
-MIT notice from `github/copilot-sdk` LICENSE (blob
-`28a50fa22639e32febe14e4ffc7a732b0ba8c90a`); Koffi platform 3.2.1 uses the
-matching installed `koffi` package's LICENSE.txt. Other missing notices fail;
-version updates require rechecking these repairs. Supplemental shipped notices
-are retained too. `scripts/licenses/t3-code-MIT.txt` preserves T3 Code's LICENSE
-for copied/ported portions, following its `docs/internals/open-source-licenses.md`.
+that omit their upstream MIT text. The `@microsoft/copilot-sdk` 2.0.2 manifest
+points to `github/copilot-agent-runtime`, which returned 404. The public SDK
+tag v2.0.2 identifies the same package in `nodejs/package.json`. Its
+[LICENSE](https://github.com/microsoft/copilot-sdk/blob/v2.0.2/LICENSE) names
+GitHub, Inc. Blob `28a50fa22639e32febe14e4ffc7a732b0ba8c90a` matches
+`scripts/licenses/copilot-sdk-MIT.txt` byte for byte. The SDK and its platform
+packages use that notice at 2.0.2. Each Koffi platform package, 3.2.1 or 3.3.7,
+uses the matching installed `koffi` package's LICENSE.txt. Other missing notices
+fail the build. Recheck these repairs when updating the pins. The generator
+also keeps supplemental notices shipped in the archives.
+`scripts/licenses/t3-code-MIT.txt` preserves T3 Code's LICENSE for copied or
+ported portions, following its `docs/internals/open-source-licenses.md`.
 
 Host and window tests import `@spi-code/core` from its built `dist`, not its source. When you
 mutate core to see a host test fail, run `pnpm tsc -b packages/core` before the test, and again

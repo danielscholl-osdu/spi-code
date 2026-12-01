@@ -20,7 +20,8 @@ adds the shell init script and its read-only path to that policy.
 The returned handle owns the SDK session. Its `sandbox` property contains the
 current typed state and `send` checks that state before sending a turn. The
 thread can use the state's `reason` to explain unavailable shell and file tools.
-Use `release` to disconnect and discard the proof.
+Use `release` to disconnect and discard the proof. If a detach stalls past 700 ms,
+the host retires the shared runtime and ends its other open sessions.
 
 The first shell call on macOS is a host-only preflight. It checks a write
 outside the workspace, verifies the correlated Seatbelt policy and enforcement
