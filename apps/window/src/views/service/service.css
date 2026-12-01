@@ -52,6 +52,8 @@
 .service-page :is(.yours-what, .yours-where) { overflow-wrap: anywhere; }
 .service-page .yours-what small { line-height: 20px; }
 .service-page .yours-open { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.service-page .yours-word-work { padding: 0 3px; }
+.service-page .yours-n2:has(.yours-word-work) { color: var(--work); }
 .service-next { display: flex; gap: 6px; margin-top: 2px; color: var(--text); }
 .service-next > [aria-hidden] { color: var(--text-muted); }
 .service-waiting { margin: 0 0 10px; padding: 0; border: 0; background: none; color: var(--warning-text); font: inherit; cursor: pointer; }

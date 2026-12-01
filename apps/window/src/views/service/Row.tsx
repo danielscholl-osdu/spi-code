@@ -353,10 +353,10 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
         status={
           <>
             <Status
-              pairs={row.status.map(({ count, word, tone }) => ({
+              pairs={row.status.map(({ count, word, tone }, at) => ({
                 n: count.atLeast && count.n === 0 ? "?" : countText(count),
                 word,
-                tone,
+                tone: at > 0 && word === "running" && !row.held ? ("work" as const) : tone,
               }))}
               {...(!row.bars && row.gaps?.length
                 ? { gap: gapText(row.gaps), selection: gapSelection(row.gaps) }
