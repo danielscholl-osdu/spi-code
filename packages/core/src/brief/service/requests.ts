@@ -73,8 +73,8 @@ const issueRow = (issue: IssueFact): Open => ({
 });
 
 function bound(rows: readonly { updatedAt?: string }[], size: number, listed?: string | null): DoneList["since"] {
-  if (rows.length < size) return null;
   if (listed !== undefined) return listed;
+  if (rows.length < size) return null;
   const times = rows.map(({ updatedAt }) => time(updatedAt));
   return times.every(Number.isFinite) ? new Date(Math.min(...times)).toISOString() : undefined;
 }

@@ -636,6 +636,36 @@ test.each<{
     wholeSince: fullWindow,
   },
   {
+    label:
+      "c suppresses an older pass while the retry's earlier attempt is held with no known status",
+    runs: [pass, { ...laterRed, status: "unknown", conclusion: undefined }, cancelledRetry],
+    read: pageRead(actionPage(cancelledRetry, pass)),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "c keeps a failed earlier attempt beside an older one with no known status",
+    runs: [
+      pass,
+      { ...laterRed, status: "unknown", conclusion: undefined },
+      { ...laterRed, attempt: 2 },
+      { ...cancelledRetry, attempt: 3 },
+    ],
+    read: pageRead(actionPage({ ...cancelledRetry, attempt: 3 }, pass)),
+    result: { ...laterRed, attempt: 2 },
+    wholeSince: fullWindow,
+  },
+  {
+    label: "c lets a decisive retry supersede an earlier attempt with no known status",
+    runs: [
+      pass,
+      { ...laterRed, status: "unknown", conclusion: undefined },
+      { ...laterRed, attempt: 2, conclusion: "success" },
+    ],
+    read: pageRead(actionPage({ ...laterRed, attempt: 2, conclusion: "success" }, pass)),
+    result: { ...laterRed, attempt: 2, conclusion: "success" },
+    wholeSince: fullWindow,
+  },
+  {
     label: "c keeps a standing failure through an unresolved retry",
     prior: { result: red },
     runs: [red, cancelledRetry],
@@ -749,9 +779,16 @@ test.each([
     earlier: cancelledRetry,
     warm: false,
   },
+  {
+    label: "cold cancelled with an earlier attempt of no known status",
+    retry: cancelledRetry,
+    earlier: { ...laterRed, status: "unknown", conclusion: undefined },
+    warm: false,
+    again: true,
+  },
 ])(
   "an unread earlier attempt leaves an older pass unknown ($label)",
-  async ({ retry, earlier, warm, unread }) => {
+  async ({ retry, earlier, warm, unread, again }) => {
     const first = warm ? await sweep() : undefined;
     const page = actionPage(retry, pass);
     const result = await sweep({ recent: page, main: page, earlier, previous: first?.facts });
@@ -764,13 +801,13 @@ test.each([
     );
     expect(record?.failure !== undefined).toBe(earlier === forbidden);
     expect(result.view).toMatchObject({ count: 0, workflows: [{ label: { result: "unknown" } }] });
-    if (earlier === forbidden || retry.attempt === 3) {
+    if (earlier === forbidden || retry.attempt === 3 || again) {
       const next = await sweep({
         previous: result.facts,
         recent: page,
         main: page,
         earlier: laterRed,
-        atMs: at + (retry.attempt === 3 ? 6 * 60 * 60_000 : 1000),
+        atMs: at + (earlier !== forbidden ? 6 * 60 * 60_000 : 1000),
       });
       expect(next.paths).toContain(attempt(1));
       expect(next.view).toMatchObject({ count: 1, failing: [{ run: { id: 2, attempt: 1 } }] });

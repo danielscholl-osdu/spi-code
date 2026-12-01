@@ -44,6 +44,7 @@ type Page = { total: number; runs: ServiceRun[] };
 const complete = Object.freeze({ kind: "complete" } as const);
 const oldest = (page: Page) => Math.min(...page.runs.map(({ createdAt }) => Date.parse(createdAt)));
 const overlaps = (page: Page, at: number) => page.total === page.runs.length || oldest(page) <= at;
+const finished = ({ status }: ServiceRun) => status === "completed";
 const notFound = (error: unknown) => error instanceof ForgeError && /\bHTTP 404\b/.test(error.message);
 
 function pageCompleteness(page: Page, limit: number, reason: string): ReadRecord["completeness"] {
@@ -120,7 +121,7 @@ export function decideWorkflow(
   const pass = result && !workflowRunFailed(result) ? result : undefined;
   if (read.kind !== "failed" && pass && candidates.some((run) => runOrder(run, pass) > 0 &&
     run.attempt > 1 && !decisiveRun(run) &&
-    candidates.filter((earlier) => earlier.id === run.id && earlier.attempt < run.attempt && !unfinishedRun(earlier)).length < run.attempt - 1))
+    candidates.filter((earlier) => earlier.id === run.id && earlier.attempt < run.attempt && finished(earlier)).length < run.attempt - 1))
     result = undefined;
 
   let wholeSince = state.wholeSince ? Math.max(cutoff, Date.parse(state.wholeSince)) : Infinity;
@@ -222,7 +223,7 @@ async function collectWorkflow(input: {
       const candidate = { ...retry, attempt };
       const key = attemptKey(candidate);
       const seen = observed.get(key);
-      if (!missing.has(key) && (!seen || unfinishedRun(seen))) {
+      if (!missing.has(key) && (!seen || !finished(seen))) {
         earlier = candidate;
         break;
       }

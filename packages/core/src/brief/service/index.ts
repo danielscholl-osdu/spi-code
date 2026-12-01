@@ -88,10 +88,11 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const upFork = model.upstream.forks.find(({ service }) => service === fork);
     const at = place.forks.find(({ id }) => id === fork);
     if (!sweep || !upFork || !at) return [];
-    const sources = forkReads(facts, reads, line);
-    const evidence = forkEvidence(source, line, sources);
+    const own = forkReads(facts, reads, line);
+    const evidence = forkEvidence(source, line, own);
+    const sources = { ...own, runs: evidence.runs };
     const { requests } = evidence;
-    const home = evidence.pulls === sources.pulls ? sweep : {
+    const home = evidence.pulls === own.pulls && evidence.runs === own.runs ? sweep : {
       ...sweep,
       stations: stationsOf(source, line, upFork, sweep.overview, evidence.pulls, sources.runs, sources.upstream),
       doors: doorsOf(line, sweep.overview, evidence.pulls),
@@ -101,7 +102,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const flights = forkMembers(flown, fork, evidence, requests.finished).filter(({ id }) => !active.has(id));
     const changes = place.members.filter((member) => member.fork === fork);
     const fact = facts.upstream.data?.[fork];
-    const syncs = mergedSyncs(requests, line, fact?.syncRange, reads.upstream);
+    const syncs = mergedSyncs(requests, line, fact?.syncRange, reads.upstream, facts.github.data?.repos[repo]?.upstreamSha?.sha);
     const waits = syncQueue(at, changes, upFork, fact, syncs, openSync(requests, line, upFork));
     const input: ViewInput = {
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,

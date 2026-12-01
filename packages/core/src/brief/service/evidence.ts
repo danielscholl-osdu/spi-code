@@ -10,7 +10,7 @@ import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { templateReads } from "../../readings/engineering.js";
 import type { SweepReads } from "../../sweep/index.js";
 import type { UpstreamGap } from "../../upstream/contract.js";
-import { diffRead } from "../../upstream/source-read.js";
+import { diffRead, runsRead } from "../../upstream/source-read.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";
 import { readOf } from "../read-of.js";
@@ -50,6 +50,9 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
   const pullsStand = sources.pulls || (issuesOnly && isDeepStrictEqual(open.rows, github?.prs) &&
     isDeepStrictEqual(lists?.pastPrs.data?.rows, github?.pastPrs));
   const issuesWhole = (github?.openIssues ?? 0) <= (github?.issues.length ?? 0);
+  const listed = lists?.issues.data;
+  const recorded = reads.runs?.some(({ source, object }) => source === repo && object === "fork-runs");
+  const runs = !sources.runs ? "not read" : recorded ? runsRead(reads.runs, repo, true) : "read";
   const fork = Object.freeze({
     upstream: sources.upstream, "pull requests": sources.pulls, runs: sources.runs,
     "upstream radar": !!facts.radar.data?.services[id] && !facts.radar.error && !failed("radar"),
@@ -65,10 +68,11 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
   const page = {
     ...fork,
     "pull requests": pullsStand || history || issuesOnly,
+    runs: runs === "read",
     "merged pull requests": sources.pulls || !history,
     template: fork.template && !compared.failed && !compared.cut && covered,
     security: fork.security && !failed("security"),
-    issues: issuesWhole && issues.read,
+    issues: (listed ? listed.total === listed.rows.length : issuesWhole) && issues.read,
   };
   const record = history ? "merged pull requests" : issuesOnly ? "issues" : "pull requests";
   const at = (area: "github" | "runs" | "security" | "upstream" | "template", ...names: string[]) =>
@@ -77,7 +81,7 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     pulls: { read: pulls.read, word: "pull requests", at: pulls.at },
     issues: { read: issues.read, word: "issues", at: issues.at },
     record: { read: false, word: record, at: at("github", repo) },
-    runs: { read: sources.runs, word: "runs", at: at("runs", repo) },
+    runs: { read: runs !== "not read", word: "runs", at: at("runs", repo) },
     security: { read: !facts.security.error && !failed("security"), word: "security", at: at("security", repo) },
     radar: {
       read: sources.upstream && !facts.radar.error, word: sources.upstream ? "upstream radar" : "upstream",
@@ -119,6 +123,8 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     pulls: pullsStand,
     /** The open list was read, whatever was not beside it. */
     openList: pulls.read,
+    /** Its runs were read, whole or cut: the rows held are this sweep's. */
+    runs: runs !== "not read",
     record,
     template: page.template,
     approvals: page.approvals,

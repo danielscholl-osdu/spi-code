@@ -7,8 +7,11 @@ import { type OverviewSectionProps, SectionRows } from "./SectionRows.js";
 
 const dueAt = ({ due }: { due?: string | undefined }) => (due ? Date.parse(due) : Infinity);
 
-/** The rows whose scheduled time has not passed here; one that opens to commits keeps its place without it. */
-export function useScheduled(rows: readonly ServiceRow[], keeps = false): ServiceRow[] {
+/** The rows whose scheduled time has not passed here; one the tab keeps has its place without it. */
+export function useScheduled(
+  rows: readonly ServiceRow[],
+  keeps: (row: ServiceRow) => boolean = () => false,
+): ServiceRow[] {
   const next = Math.min(
     ...rows.map(dueAt).filter((due) => Number.isFinite(due) && due > Date.now()),
   );
@@ -16,7 +19,7 @@ export function useScheduled(rows: readonly ServiceRow[], keeps = false): Servic
   return rows.flatMap((row) => {
     if (dueAt(row) > now) return row;
     const { due: _, ...rest } = row;
-    return keeps && row.groups ? rest : [];
+    return keeps(row) ? rest : [];
   });
 }
 

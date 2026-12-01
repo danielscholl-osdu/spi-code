@@ -35,13 +35,17 @@ interface Entry {
   github: RepoFact;
   runs: ForkRuns;
   queue: UpstreamFact;
-  amend?: boolean;
 }
 type PastPr = NonNullable<RepoFact["pastPrs"]>[number];
 type Edit = (entry: Entry) => void;
 type Sweep = "6 Nov" | "16 Nov";
 
-function pages(sweep: Sweep, fork = "search", edits: readonly Edit[] = []) {
+function pages(
+  sweep: Sweep,
+  fork = "search",
+  edits: readonly Edit[] = [],
+  amend?: Parameters<typeof servicePages>[5],
+) {
   const nov16 = sweep === "16 Nov";
   const facts: Facts = nov16
     ? sweep1116Facts()
@@ -57,11 +61,11 @@ function pages(sweep: Sweep, fork = "search", edits: readonly Edit[] = []) {
   for (const edit of edits) edit({ facts, reads, fork, repo, upstream, url, github, runs, queue });
   const now = nov16 ? SWEEP_1116_NOW : new Date(facts.sweep?.at ?? NOW);
   const context = { ...sweep1116Context, words: "app" as const, clock: { now: () => now } };
-  const { views, lines } = servicePages(facts, reads, now, context);
+  const { views, homes, lines } = servicePages(facts, reads, now, context, undefined, amend);
   const place = classifyUpstream({
     ...{ model: sweep1116Model(facts), facts, reads, context, now, lines },
   });
-  return { views, place };
+  return { views, homes, place };
 }
 function view(sweep: Sweep, fork: string, ...edits: Edit[]): ServiceView {
   const found = pages(sweep, fork, edits).views.get(fork);
@@ -105,6 +109,17 @@ const runsFailed: Edit = ({ reads, repo }) => {
   const record = { source: repo, object: "fork-runs", observedAt: NOW, completeness: complete };
   reads.runs = [{ ...record, ...FAILED }];
 };
+const runs = (change?: Partial<ReadRecord>) => read("runs", "fork-runs", change);
+const moreIssues: Edit = ({ github }) => {
+  github.openIssues = github.issues.length + 5;
+};
+/** The fork's marker is not at its newest merged sync. */
+const markerAt =
+  (sha: string): Edit =>
+  ({ github }) => {
+    if (!github.upstreamSha) throw new Error("No marker");
+    github.upstreamSha.sha = sha;
+  };
 
 const resetsRead: Edit = ({ facts }) => {
   if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
@@ -249,6 +264,15 @@ const mergedSince: Edit = (entry) => {
   ];
 };
 const syncs = (rows: readonly PastPr[]) => rows.filter(({ base }) => base === "fork_upstream");
+/** Sync #52 with neither a merge nor a close. */
+const endless = (edit: Partial<PastPr> = {}) =>
+  past((rows) =>
+    rows.map((row) => {
+      if (row.number !== 52) return row;
+      const { mergedAt: _, closedAt: __, ...open } = row;
+      return { ...open, ...edit };
+    }),
+  );
 const padding = (count: number): PastPr[] =>
   Array.from({ length: count }, (_, at) => ({
     ...{
@@ -729,6 +753,33 @@ describe("the sync PR and the queue", () => {
     `,
     ],
     [
+      "runs cut, its rows current",
+      "search",
+      [runs(CUT)],
+      `
+      1+ blocked, 2+ to do, 0 queued
+      Blocked
+        sync-run:search | Sync failed | Sync Upstream · retries | 1 failed | [Queued holds all 10 commits]
+      To do
+        gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
+        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 10] | △ search's commit parents
+    `,
+    ],
+    [
+      "runs retained, no failure",
+      "search",
+      [runs(RETAINED)],
+      `
+      ? blocked, 2+ to do, 0 queued
+      Blocked
+        ~ Runs not read 00:20
+        ~ sync-run:search | Sync failed | Sync Upstream · retries | 1 failed
+      To do
+        gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
+        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 10] | △ search's commit parents
+    `,
+    ],
+    [
       "issues failed, the PRs fresh",
       "crs-conversion",
       [lists({ issues: "failed" })],
@@ -803,6 +854,63 @@ describe("a gate red on the environment alone", () => {
     expect(own.map(({ id }) => id)).toEqual(rows);
   });
 });
+describe("a To do row unread resets hide", () => {
+  test.each<[what: string, fork: string, edits: Edit[], todo: string]>([
+    ["resets read", "legal", [resetsRead], "1"],
+    ["resets never read", "legal", [], "?"],
+    ["resets kept, the gate drawn", "legal", [resetsRead, kept("reset")], "1"],
+    ["resets never read, the gate Blocked", "legal", [refreshFailed], "0"],
+    ["resets never read, its build red too", "legal", [buildRed], "1"],
+    ["resets never read, merged since", "legal", [gate2Merged], "0"],
+    ["resets never read, no red gate", "search", [], "2"],
+    ["resets never read, a gate red on more", "storage", [], "1"],
+  ])("%s", (_, fork, edits, todo) => {
+    expect(n(page(view("16 Nov", fork, ...edits)).chip.todo)).toBe(todo);
+  });
+});
+describe("a fork's runs and issues, each by its own record", () => {
+  /** Today's own figures: what its flow and Forks tab draw a fork from. */
+  const today = (edits: Edit[]) => {
+    const { homes, place } = pages("16 Nov", "search", edits);
+    return {
+      lines: place.lines,
+      homes: [...homes].map(([id, { stations, doors, overview, mark, forks }]) => ({
+        ...{ id, stations, doors, overview, sorted: forks ?? mark.kind },
+      })),
+    };
+  };
+  test.each<[what: string, edits: Edit[], as: Edit[]]>([
+    ["runs cut", [runs(CUT)], []],
+    ["runs retained, no failure", [runs(RETAINED)], []],
+    ["no record of the runs", [runs()], []],
+    ["an issue list short of its own total", [lists({ issues: { total: 200 } })], [lists()]],
+  ])("%s: Today is as it was", (_, edits, as) => {
+    expect(today(edits)).toEqual(today(as));
+  });
+  test("runs retained, no failure: the flow holds no run as current", () => {
+    const main = ({ cells }: ServiceView) => {
+      const { value, gap } = cells.find(({ id }) => id === "main") ?? {};
+      return [value, gap];
+    };
+    expect(main(view("16 Nov", "search"))).toEqual(["Passing", undefined]);
+    expect(main(view("16 Nov", "search", runs(CUT)))).toEqual(["Passing", undefined]);
+    expect(main(view("16 Nov", "search", runs(RETAINED)))).toEqual(["?", "search's runs"]);
+  });
+  test("16 Nov: every fork's runs are read", () => {
+    for (const own of pages("16 Nov").views.values())
+      expect(own.gaps.filter(({ text }) => /runs/.test(text))).toEqual([]);
+  });
+  test.each<[what: string, edits: Edit[], gap: boolean]>([
+    ["the list whole past the repository's total", [lists(), moreIssues], false],
+    ["the list short of its own total", [lists({ issues: { total: 200 } })], true],
+    ["no list, the repository's total past its rows", [moreIssues], true],
+    ["no list, the repository's rows whole", [], false],
+  ])("issues: %s", (_, edits, gap) => {
+    const { gaps, sync } = view("16 Nov", "search", ...edits);
+    expect(gaps.some(({ text }) => text === "issues")).toBe(gap);
+    expect(sync?.chip.blocked.atLeast).toBe(gap);
+  });
+});
 describe("Open upstream", () => {
   test.each<Case>([
     [
@@ -810,7 +918,7 @@ describe("Open upstream", () => {
       "entitlements",
       [],
       `
-      0 blocked, 0 to do, 0 queued
+      0 blocked, ? to do, 0 queued
       Open upstream
         open:draft | drafts | 3 open
           !974 !960 !923
@@ -1017,6 +1125,43 @@ describe("Synced", () => {
     `,
       ],
     ),
+    ...(
+      [
+        ["its fork's branch failed, no range kept", "2+", [queue(FAILED)], true],
+        [
+          "its fork's compare failed, no range kept",
+          "2+",
+          [read("upstream", COMPARE, FAILED)],
+          true,
+        ],
+        ["its fork's branch retained, no failure, no range kept", "2+", [queue(RETAINED)], false],
+        [
+          "its fork's branch failed, a marker past the newest sync",
+          "2+",
+          [queue(FAILED), markerAt("deadbeef")],
+          false,
+        ],
+        [
+          "its fork's branch failed, the marker at an older sync",
+          "2+",
+          [queue(FAILED), markerAt("4f474136")],
+          false,
+        ],
+      ] as const
+    ).map(
+      ([what, todo, edits, failed]): Case => [
+        what,
+        "search",
+        [...edits],
+        `
+      1 blocked, ${todo} to do, ? queued
+      Synced 14d
+        synced:72 | range not read | 1 synced | ${failed ? "[range failed] | △ search's sync range, failed" : "[range not asked for]"}
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
+    `,
+      ],
+    ),
     [
       "a range of another key",
       "search",
@@ -1060,20 +1205,46 @@ describe("Synced", () => {
     [
       "a past sync with no end",
       "search",
-      [
-        past((rows) =>
-          rows.map(({ mergedAt, closedAt, ...row }) =>
-            row.number === 52
-              ? row
-              : { ...row, ...(mergedAt ? { mergedAt } : {}), ...(closedAt ? { closedAt } : {}) },
-          ),
-        ),
-      ],
+      [endless()],
       `
       1 blocked, 2 to do, 0 queued
-      Synced 2+ 14d △ search's older merged pull requests
+      Synced 2+ △ search's older merged pull requests
         synced:72 | range not read | 1 synced | [range not asked for]
         synced:56 | range not read | 1 synced | [range not asked for]
+    `,
+    ],
+    [
+      "a past sync with no end, last updated before the window",
+      "search",
+      [endless({ updatedAt: "2026-10-01T00:00:00Z" })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 14d
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+    `,
+    ],
+    [
+      "a past sync with no end inside a bound",
+      "search",
+      [endless(), lists({ pastPrs: { wholeSince: "2026-11-09T00:00:00Z" } })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 2+ 8d △ search's older merged pull requests
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+    `,
+    ],
+    [
+      "an explicit bound on a page that is not full",
+      "search",
+      [lists({ pastPrs: { wholeSince: "2026-11-09T00:00:00Z" } })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 3+ 8d △ search's older merged pull requests
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -1173,7 +1344,7 @@ describe("one side not read leaves the other's sections", () => {
       Upstream queue △ search's upstream queue
       Open upstream △ search's merge requests
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:72 | range not read | 1 synced | [range failed] | △ search's sync range, failed
         synced:56 | range not read | 1 synced | [range not asked for]
         synced:52 | range not read | 1 synced | [range not asked for]
     `,
@@ -1457,6 +1628,7 @@ describe("what a saved route finds", () => {
     ["workflow", [], "radar:workflow", "gate1:workflow"],
     ["workflow", [queue(), noQueue], "upstream:workflow", undefined],
     ["workflow", [queue(FAILED)], "upstream:queued:workflow", "upstream:queued:workflow"],
+    ["workflow", [queue(FAILED)], "upstream:workflow", "upstream:queued:workflow"],
     [
       "entitlements",
       [],
@@ -1467,7 +1639,29 @@ describe("what a saved route finds", () => {
   ])("%s: %#", (fork, edits, from, to) => {
     expect(addressed(view("16 Nov", fork, ...edits))[from]).toBe(to);
   });
-  test("an alias two rows could answer to finds neither", () => {
+  test.each([
+    ["stack:shared", undefined],
+    ["sync-run:search", "sync-run:search"],
+  ])("%s, an alias two rows could answer to, finds %s", (shared, to) => {
+    const { views } = pages("16 Nov", "search", [], (lines) =>
+      lines.map((line) => ({
+        ...line,
+        members: line.members.map((member) =>
+          ["gate1:search", "gate2:search"].includes(member.id)
+            ? { ...member, ids: [...member.ids, shared] }
+            : member,
+        ),
+      })),
+    );
+    const rows = every(page(views.get("search") as ServiceView)).flatMap(parts);
+    expect(rows.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["gate1:search", "gate2:search"]),
+    );
+    expect(
+      rows.filter(({ id, ids = [] }) => [id, ...ids].includes(shared)).map(({ id }) => id),
+    ).toEqual(to ? [to] : []);
+  });
+  test("no two rows of a fork answer to one id", () => {
     const uses = new Map<string, number>();
     for (const own of pages("16 Nov").views.values()) {
       uses.clear();

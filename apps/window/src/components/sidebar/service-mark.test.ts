@@ -31,11 +31,26 @@ it.each([
   else expect(mark).toMatchObject(expected);
 });
 
+const generated = () =>
+  ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
+
+it.each([
+  ["a lane of its own", "partition", "refresh"],
+  ["a lane of its own", "storage", "refresh"],
+  ["another fork's lanes", "file", "check"],
+] as const)("marks %s on %s as %s where nothing needs action", (_, service, kind) => {
+  const body = generated();
+  const home = body.services?.find((found) => found.service === service)?.home;
+  if (!home) throw new Error("16 Nov has the fork's home");
+  home.mark = { kind: "check" };
+  expect(serviceMark(body, service)?.kind).toBe(kind);
+});
+
 it.each([
   ["a check", "file", "refresh"],
   ["a count", "search", "count"],
 ] as const)("marks running work over %s only where nothing needs action", (_, service, kind) => {
-  const body = ViewSnapshotSchema.parse(JSON.parse(readGenerated("service/snapshot-1116.json")));
+  const body = generated();
   const [cell] = body.services?.find((found) => found.service === service)?.view?.cells ?? [];
   if (!cell) throw new Error("16 Nov has the fork's flow");
   cell.tone = "work";

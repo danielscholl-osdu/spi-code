@@ -283,17 +283,18 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
   const { link, notes, next, fold, closed = [] } = row;
   const body = useId();
   const child = fold?.flatMap(({ rows }) => rows).find((own) => opensAt(own, context));
-  const [unfolded, setUnfolded] = useState(!!child);
+  const focused = opensAt(row, context);
+  const routed = !!child || (!!fold && focused);
+  const [unfolded, setUnfolded] = useState(routed);
   useEffect(() => {
-    if (child) setUnfolded(true);
-  }, [child]);
+    if (routed) setUnfolded(true);
+  }, [routed]);
   const opening = !!fold || opens(row, context);
-  const focused = !fold && opensAt(row, context);
-  const opened = fold ? unfolded || !!child : focused && opening;
+  const opened = fold ? unfolded || routed : focused && opening;
   const head = useFocus(focused, context.focus);
   const press = () => {
     if (!fold) return toggle(row, context, !opened);
-    if (child) toggle(child, context, false);
+    if (routed) toggle(child ?? row, context, false);
     setUnfolded(!opened);
   };
   return (

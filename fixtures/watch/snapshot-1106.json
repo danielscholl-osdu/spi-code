@@ -14270,6 +14270,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:partition",
+                      "ids": ["upstream:partition"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -21089,6 +21090,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:legal",
+                      "ids": ["upstream:legal"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -24113,6 +24115,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:schema",
+                      "ids": ["upstream:schema"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -27169,6 +27172,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:file",
+                      "ids": ["upstream:file"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -30536,6 +30540,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:storage",
+                      "ids": ["upstream:storage"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -34229,6 +34234,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:indexer",
+                      "ids": ["upstream:indexer"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -37541,6 +37547,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:search",
+                      "ids": ["upstream:search"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -40684,6 +40691,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:workflow",
+                      "ids": ["upstream:workflow"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -43347,6 +43355,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:indexer-queue",
+                      "ids": ["upstream:indexer-queue"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -45955,6 +45964,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:unit",
+                      "ids": ["upstream:unit"],
                       "icon": "upstream",
                       "status": [
                         {
@@ -51009,6 +51019,7 @@
                   "rows": [
                     {
                       "id": "upstream:queued:crs-conversion",
+                      "ids": ["upstream:crs-conversion"],
                       "icon": "upstream",
                       "status": [
                         {

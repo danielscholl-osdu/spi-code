@@ -24,7 +24,10 @@ export type MergedSync = { done: Done & { at: string } } & (
 /** Each merged sync PR with the range whose whole key it matches; a retained range still serves its own. */
 export function mergedSyncs(
   { past }: Requests, line: LineModel, range: SyncRange | undefined, records: readonly ReadRecord[] | undefined,
+  marker: string | undefined,
 ): MergedSync[] {
+  // The range is asked for after the fork's own branch and compare, so a failure there leaves none.
+  const barred = records?.some(({ source, failure }) => source === line.fork.upstream && failure !== undefined);
   const syncs = past.rows
     .filter((done): done is MergedSync["done"] => done.part === "sync" && done.end === "merged" && Number.isFinite(time(done.at)))
     .sort((a, b) => time(b.at) - time(a.at) || b.number - a.number);
@@ -38,7 +41,8 @@ export function mergedSyncs(
     const cut = record?.completeness.kind === "cut";
     const own = range && !cut && range.pr === done.number && range.fromSha === fromSha && range.toSha === toSha;
     if (own) return { done, range, ...(rangeRead({ upstream: records }, line.fork.upstream, range) === "read" ? {} : { unread: "held" }) };
-    return { done, unread: cut ? "cut" : record?.failure !== undefined ? "failed" : "not asked for" };
+    const failed = record ? record.failure !== undefined : barred && at === 0 && marker?.toLowerCase().startsWith(toSha);
+    return { done, unread: cut ? "cut" : failed ? "failed" : "not asked for" };
   });
 }
 

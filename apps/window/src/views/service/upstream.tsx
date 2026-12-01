@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow } from "@spi-code/contracts";
 import { shown } from "../upstream/words.js";
 import { useScheduled } from "./overview/Automation.js";
 import { Pending } from "./Pending.js";
@@ -12,11 +13,18 @@ const NOT_READ: readonly TabSectionData[] = [
   { id: "open", label: "Upstream", gap: "what this saved sweep covered", rows: [] },
 ];
 
+/** The scheduled sync that holds queued commits, not only a link to the pull request that does. */
+const ownsCommits = ({ id, groups }: ServiceRow) =>
+  id.startsWith("automation:sync:") && !!groups?.some((group) => group.id !== "queued");
+
 /** The Upstream place for this fork, with Overview's rows for the sync. */
 function Upstream({ id, view, snapshot, row: open, focus }: TabProps) {
   const context: RowContext = { id, snapshot, tab: "upstream", open, focus };
   const page = view?.sync?.sections ?? NOT_READ;
-  const rows = useScheduled(page.find((section) => section.id === "moving")?.rows ?? [], true);
+  const rows = useScheduled(
+    page.find((section) => section.id === "moving")?.rows ?? [],
+    ownsCommits,
+  );
   const sections = page.flatMap((section) => {
     if (section.id !== "moving") return section;
     return rows.length || section.held ? { ...section, rows } : [];

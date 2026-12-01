@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { ServiceView, ViewSnapshot } from "@spi-code/contracts";
 import { Icon } from "../icons/Icon.js";
 import "./sidebar.css";
 
@@ -10,6 +10,13 @@ export type ServiceMarkView =
   | { kind: "refresh"; tone: "work"; label: string }
   | { kind: "check"; tone: "success"; label: string }
   | { kind: "unread"; label: string };
+
+/** Work of the fork's own: what its flow or Automation shows running, less the environment every fork shares. */
+const working = ({ cells, overview }: ServiceView) =>
+  cells.some(({ id, tone }) => id !== "environment" && tone === "work") ||
+  overview.sections.some(
+    ({ id, rows }) => id === "moving" && rows.some(({ tone }) => tone === "work"),
+  );
 
 /**
  * A service's one mark, read from its home: its Blocked and Waiting rows as a count, filled in the
@@ -34,7 +41,7 @@ export function serviceMark(
             : `${mark.count} waiting on you`,
       };
     case "check":
-      if (found?.view?.cells.some(({ tone }) => tone === "work"))
+      if (found?.view && working(found.view))
         return { kind: "refresh", tone: "work", label: "Work is running" };
       return { kind: "check", tone: "success", label: "Nothing waiting on you" };
     case "unread":

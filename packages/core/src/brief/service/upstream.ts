@@ -128,7 +128,7 @@ function actions(input: ViewInput, members: readonly ForkMember[], needs: readon
   const made = (held: boolean): ServiceRow => ({
     id: `upstream:queued:${fork}`, part: UPSTREAM.part, icon: UPSTREAM.icon, what: waits.outside.length ? plural(waits.outside.length, "commit") : "Upstream sync",
     status: [{ count: held ? count(waits.members.length) : waits.behind, word: "behind" }],
-    ...(held ? { held: true as const, groups: commitGroups(input, waits.outside) } : {}),
+    ...(held ? { ids: [`upstream:${fork}`], held: true as const, groups: commitGroups(input, waits.outside) } : {}),
   });
   const own = (row: ServiceRow): ServiceRow =>
     titles.has(row.id) ? pullRow(input, row, titles.get(row.id) ?? row.what)
@@ -243,14 +243,16 @@ function syncedSection(input: ViewInput): TabSection | undefined {
       ...some("groups", groups), ...(past.read ? {} : { held: true as const }),
     };
   });
-  const undated = past.rows.some(({ part, end, at }) => part === "sync" && (!end || !at));
+  const undated = past.rows.some(({ part, end, at, fact }) =>
+    part === "sync" && (!end || !at) && !(Date.parse(fact.updatedAt ?? "") < from));
   const whole = past.read && covers(past.since, from) && !undated;
   if (whole && !rows.length) return undefined;
   if (!past.read && rows.length) return {
     id: "synced", label: "Synced", rows: [],
     held: [{ text: "Merged pull requests not read", ...(past.at ? { at: past.at } : {}), rows }],
   };
-  const window = past.read && rows.length ? windowOf([past.since], "14d", to) : undefined;
+  const proved = past.read && rows.length ? windowOf([past.since], "14d", to) : undefined;
+  const window = undated && proved === "14d" ? undefined : proved;
   return {
     id: "synced", label: "Synced", ...(window ? { window } : {}), rows,
     ...(whole ? {} : { gap: `${fork}'s ${past.read ? "older " : ""}merged pull requests` }),
@@ -258,12 +260,17 @@ function syncedSection(input: ViewInput): TabSection | undefined {
   };
 }
 
-/** Whether a failed refresh or upgrade this sweep did not read could move a gate red on the environment alone into Blocked. */
-function environmentHides({ fork, model: { stack }, line, requests, evidence }: ViewInput, blocked: ReadonlySet<string>): boolean {
+/** The lifecycle runs whose unread result hides a gate red on the environment alone: from Blocked a failed refresh or upgrade, from To do a reset. */
+const LIFECYCLE = Object.freeze({ blocked: ["refresh", "upgrade"], todo: ["reset"] } as const);
+
+/** Whether a lifecycle run this sweep did not read could bring such a gate in beside those drawn. */
+function environmentHides(
+  { fork, model: { stack }, line, requests, evidence }: ViewInput, kind: keyof typeof LIFECYCLE, drawn: ReadonlySet<string>,
+): boolean {
   const unread = evidence.gaps.some(({ text }) => text === "environment") ||
-    (["refresh", "upgrade"] as const).some((kind) => stack.unread.includes(kind) || stack.retainedFrom?.[kind] !== undefined);
+    LIFECYCLE[kind].some((run) => stack.unread.includes(run) || stack.retainedFrom?.[run] !== undefined);
   return unread && Object.entries({ gate1: line.syncPr, gate2: line.cascadePr }).some(([gate, own]) =>
-    own && !blocked.has(`${gate}:${fork}`) && !requests.finished(own.pr.url) &&
+    own && !drawn.has(`${gate}:${fork}`) && !requests.finished(own.pr.url) &&
     own.failures.some(({ cls }) => cls === "ENV") && own.failures.every(({ cls }) => cls === "ENV" || cls === "POLICY"));
 }
 
@@ -288,7 +295,7 @@ function addressed(sections: readonly TabSection[]): TabSection[] {
 export function upstreamPage(input: ViewInput, members: readonly ForkMember[], needs: readonly ServiceSection[], work: Work): Page {
   const { fork, at, waits, requests, evidence } = input;
   const { sections, moving } = actions(input, members, needs, work);
-  const blocked = new Set(sections.filter(({ id }) => id === "blocked").flatMap(({ rows }) => rows.map(({ id }) => id)));
+  const drawn = (...ids: string[]) => new Set(sections.filter(({ id }) => ids.includes(id)).flatMap(({ rows }) => rows.map(({ id }) => id)));
   const unread = at.read.queue === "not read" && !waits.members.length;
   const sum = (id: TabSection["id"]) => sections.filter((section) => section.id === id)
     .flatMap(({ rows }) => rows).reduce((n, { status: [pair] }) => n + (pair?.count.n ?? 0), 0);
@@ -298,8 +305,8 @@ export function upstreamPage(input: ViewInput, members: readonly ForkMember[], n
     (at.read.filter === "read" && waits.members.every(({ diff }) => diff === "read")));
   return {
     chip: {
-      blocked: { n: sum("blocked"), atLeast: hides("blocked") || environmentHides(input, blocked) },
-      todo: { n: sum("waiting"), atLeast: hides("todo") || !predicted },
+      blocked: { n: sum("blocked"), atLeast: hides("blocked") || environmentHides(input, "blocked", drawn("blocked")) },
+      todo: { n: sum("waiting"), atLeast: hides("todo") || !predicted || environmentHides(input, "todo", drawn("blocked", "waiting")) },
       queued: waits.beyond,
     },
     sections: addressed([
