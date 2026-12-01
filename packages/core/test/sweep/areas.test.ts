@@ -1450,6 +1450,162 @@ test("a failed sync range keeps the fork's freshly read head and queue", async (
   });
 });
 
+/** A fork with three merged syncs: the newest's range and one older range can be asked for. */
+function syncHarness() {
+  const h = harness();
+  const project = "projects/osdu%2Fplatform%2Fsystem%2Fpartition";
+  const state = { remaining: 4000, compare: true, branch: true };
+  const calls: string[] = [];
+  const shas = ["aaaaaaaa", "bbbbbbbb", "cccccccc"];
+  const rangeOf = (from: string, to: string) =>
+    `${project}/repository/compare?from=${from}&to=${to}`;
+  const ok = (data: object): ExecOutput => ({ stdout: JSON.stringify(data), stderr: "", exit: 0 });
+  h.setRoute((cmd, args) => {
+    if (cmd === "gh" && args.some((arg) => arg.startsWith("query=") && arg.includes("r_fork0:"))) {
+      const days = ["2026-09-20", "2026-10-05", "2026-10-12"];
+      const nodes = shas.map((sha, i) => ({
+        number: i + 1,
+        title: `Sync with upstream ${sha}`,
+        url: `https://github.com/owner/partition/pull/${i + 1}`,
+        createdAt: `${days[i]}T00:00:00.000Z`,
+        mergedAt: `${days[i]}T00:00:00.000Z`,
+        headRefName: `sync/upstream-${sha}`,
+        baseRefName: "fork_upstream",
+      }));
+      return ok({
+        data: {
+          r_fork0: {
+            nameWithOwner: "owner/partition",
+            url: "https://github.com/owner/partition",
+            pastPrs: { nodes },
+            upstreamLog: {
+              target: {
+                history: { nodes: [{ message: "Upstream-Sha: cccccccc", committedDate: START }] },
+              },
+            },
+          },
+          spicodeBudget: { cost: 2, remaining: state.remaining, resetAt: "2099-01-01T00:00:00Z" },
+        },
+      });
+    }
+    if (cmd !== "glab") return;
+    const path = args.at(-1) ?? "";
+    if (path.startsWith("projects/")) calls.push(path);
+    const fail = { stdout: "", stderr: "GitLab unavailable", exit: 1 };
+    if (path.endsWith("/repository/branches/master"))
+      return state.branch ? ok({ commit: { id: "cccccccc", committed_date: START } }) : fail;
+    const to = /from=\w+&to=(\w+)$/.exec(path)?.[1];
+    if (!to) return;
+    if (!state.compare && to === "bbbbbbbb") return fail;
+    const commit = { id: `${to}00`, title: to, created_at: START, web_url: `https://gitlab/${to}` };
+    return ok({ commits: [{ ...commit, parent_ids: ["p"] }] });
+  });
+  const compares = () => calls.splice(0).filter((path) => path.includes("/compare?"));
+  return {
+    h,
+    state,
+    compares,
+    older: rangeOf("aaaaaaaa", "bbbbbbbb"),
+    newest: rangeOf("bbbbbbbb", "cccccccc"),
+  };
+}
+const OLDER_RANGE = { pr: 2, fromSha: "aaaaaaaa", toSha: "bbbbbbbb" };
+const OLDER_READ = { ...OLDER_RANGE, commits: [{ sha: "bbbbbbbb00" }] };
+
+test("an older sync's range is asked for once, last, and outside the shared compares", async () => {
+  const { h, compares, older, newest } = syncHarness();
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  expect(compares()).toEqual([newest, older]);
+  expect(sweeper.facts.syncRanges).toMatchObject({ partition: [OLDER_READ] });
+  expect(Object.keys(sweeper.cache.upstream)).toEqual([
+    expect.stringContaining("bbbbbbbb...cccccccc"),
+  ]);
+  const radar = sweeper.facts.radar.at;
+  for (const force of [false, true]) {
+    h.advance(force ? GITLAB_EVERY_MS : 1);
+    await sweeper.sweep({ force });
+    expect(compares()).toEqual([]);
+    expect(sweeper.facts.syncRanges).toMatchObject({ partition: [OLDER_READ] });
+    if (!force) expect(sweeper.facts.radar.at).toBe(radar);
+  }
+  const restored = createSweeper(h.options);
+  h.advance(GITLAB_EVERY_MS);
+  await restored.sweep();
+  expect(compares()).toEqual([]);
+});
+
+test("a full compare cache keeps every newest range and takes no older one", async () => {
+  const { h, compares, older, newest } = syncHarness();
+  const sweeper = createSweeper(h.options);
+  const stamp = (i: number) => `2026-01-01T00:${String(i).padStart(2, "0")}:00.000Z`;
+  sweeper.cache.upstream = Object.fromEntries(
+    Array.from({ length: 39 }, (_, i) => [`live-${i}`, { commits: [], usedAt: stamp(i) }]),
+  );
+  const held = Object.keys(sweeper.cache.upstream);
+  await sweeper.sweep();
+  expect(compares()).toEqual([newest, older]);
+  expect(Object.keys(sweeper.cache.upstream).sort()).toEqual(
+    [...held, "osdu%2Fplatform%2Fsystem%2Fpartition:bbbbbbbb...cccccccc"].sort(),
+  );
+});
+
+test("a saved sweep without older ranges loads, and the next one asks", async () => {
+  const { h, compares, older } = syncHarness();
+  await createSweeper(h.options).sweep();
+  compares();
+  const saved = (await h.options.persist.load()) as SweepState<ReturnType<typeof emptyCache>>;
+  delete saved.facts.syncRanges;
+  const options = { ...h.options, persist: { ...h.options.persist, load: async () => saved } };
+  const sweeper = createSweeper(options);
+  h.advance(1);
+  await sweeper.sweep();
+  expect(sweeper.reads.persist).toBeUndefined();
+  expect(compares()).toEqual([older]);
+  expect(sweeper.facts.syncRanges).toMatchObject({ partition: [OLDER_READ] });
+});
+
+test("a sweep that defers any read asks for no older range and keeps the newest's", async () => {
+  const { h, state, compares, older, newest } = syncHarness();
+  state.remaining = 100;
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  expect(sweeper.cache.budget.deferred.length).toBeGreaterThan(0);
+  expect(compares()).toEqual([newest]);
+  expect(sweeper.facts.upstream.data?.partition?.syncRange).toMatchObject({ pr: 3 });
+  expect(sweeper.facts.syncRanges).toEqual({});
+  state.remaining = 4000;
+  h.advance(1);
+  const next = createSweeper({ ...h.options, budget: new GraphqlBudget(h.options.ctx.clock) });
+  await next.sweep();
+  expect(next.cache.budget.deferred).toEqual([]);
+  expect(compares()).toEqual([older]);
+});
+
+test("a failed older range waits for the GitLab cadence, and none is asked of an unread branch", async () => {
+  const { h, state, compares, older, newest } = syncHarness();
+  state.compare = false;
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  expect(compares()).toEqual([newest, older]);
+  const failed = [{ ...OLDER_RANGE, read: { failure: expect.stringContaining("unavailable") } }];
+  expect(sweeper.facts.syncRanges).toMatchObject({ partition: failed });
+  expect(sweeper.reads.upstream?.some(({ object }) => object === older)).toBe(false);
+  h.advance(1);
+  await sweeper.sweep();
+  expect(compares()).toEqual([]);
+  expect(sweeper.facts.syncRanges).toMatchObject({ partition: failed });
+  state.branch = false;
+  h.advance(GITLAB_EVERY_MS);
+  await sweeper.sweep();
+  expect(compares()).toEqual([]);
+  state.branch = state.compare = true;
+  h.advance(1);
+  await sweeper.sweep();
+  expect(compares()).toEqual([older]);
+  expect(sweeper.facts.syncRanges).toMatchObject({ partition: [OLDER_READ] });
+});
+
 test("a fork GitHub answers 502 twice keeps its last-good repo while the other fork reads", async () => {
   const h = harness();
   const rate = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };

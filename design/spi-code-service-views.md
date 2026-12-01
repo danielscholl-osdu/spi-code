@@ -116,7 +116,7 @@ The Upstream place for this fork, classified once, by the place. The sections ar
 - **The Upstream sync row** opens to the commits in a pull request and the commits queued, with links. Commits already on the Sync PR row are one link to it.
 - **A sync PR** opens to Needs action, Arrives, Dropped with its reasons, and Merge commits.
 - **Open upstream** has readiness and effect: near merge, in review, in conflict, not read, newest first within each, then drafts and quiet as one row each.
-- **Synced** has one row per sync PR merged in the last 14 days: “2 commits”, “1 synced”, with the commits between sync targets opened under it, or “range not read”, whose opened row says “not asked for”, “failed” or “cut”. It never says “on main”. Its integration, waiting or running, is in Automation.
+- **Synced** has one row per sync PR merged in the last 14 days: “2 commits”, “1 synced”, with the commits between sync targets opened under it, or “range not read”, whose opened row says “not asked for”, “failed” or “cut”. An older sync's commits are read last and once, and only in a sweep that put off no other read. It never says “on main”. Its integration, waiting or running, is in Automation.
 
 ## PRs and issues
 
@@ -193,4 +193,3 @@ At 520 px the grey counts and the chip words drop, so the six tabs stay on one l
 
 - Re-run failed jobs, on an opened row, arrives with M4, under the service home's rules and card. Declining or approving the card returns focus to the row.
 - Sync now, on the Upstream sync row, arrives with M4, with Upstream's eligibility and card.
-- The commits of an older sync. A sweep asks for the newest sync's range alone, so an older Synced row says “range not read”.

@@ -13,7 +13,7 @@ import { readApprovals, readForkRuns } from "../collect/runs.js";
 import { readSecurity } from "../collect/security.js";
 import { readServiceRuns } from "../collect/service-runs.js";
 import { readTemplate } from "../collect/template.js";
-import { readUpstream } from "../collect/upstream.js";
+import { readOlderRanges, readUpstream } from "../collect/upstream.js";
 import { fleetOf, GITLAB_EVERY_MS, PAST_PR_PAGE, RELEASES_EVERY_MS, SECURITY_EVERY_MS } from "../config.js";
 import { type CoreContext, createContext } from "../context.js";
 import { BudgetPacer, type ReadRecord } from "../evidence/index.js";
@@ -407,7 +407,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       glabNeedsReadiness = false;
       cache.budget.deferred = [];
     },
-    afterAreas: async ({ ctx, exec, facts, cache, force, clock, progress }) => {
+    afterAreas: async ({ ctx, exec, facts, cache, reads, force, clock, progress }) => {
       // Kept even where the area failed: one list can be read in every repository that lost the other.
       if (securitySources) facts.securitySources = securitySources;
       if (readRunHistory) {
@@ -480,6 +480,14 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           endedAt: clock.now().toISOString(), code: "cadence", reason: "not due",
         });
       }
+      // Nothing else reads these, so a sweep that put off any other read asks for none of them.
+      const held = new Set(reads.upstream?.flatMap(({ source, failure }) => (failure === undefined ? [] : [source])));
+      facts.syncRanges = await readOlderRanges(new Glab(exec), {
+        repos: facts.github.data?.repos ?? {}, githubReads: reads.github, githubFailed: facts.github.error !== undefined,
+        compares: cache.upstream, kept: facts.syncRanges,
+        asks: (fork, last) => !cache.budget.deferred.length && !!facts.upstream.data?.[fork.id] && !held.has(fork.upstream) &&
+          due(last?.observedAt, GITLAB_EVERY_MS, clock.now(), force),
+      }, ctx);
       const snapshot = account.snapshot();
       cache.budget = {
         cost: snapshot.spent - baseline.spent, calls: snapshot.calls - baseline.calls,

@@ -175,6 +175,9 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
         ...(workflowReads ?? []),
         ...jobs,
       ]),
+      ...Object.values(input.facts.syncRanges ?? {}).flatMap((ranges) =>
+        ranges.flatMap(({ read }) => read ?? []),
+      ),
     ],
     areas,
     provenance: snapshotProvenance(input, model, now, {

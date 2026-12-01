@@ -273,6 +273,12 @@ export interface SyncRange {
   commits: UpstreamCommit[];
 }
 
+/** A merged sync's range and its compare's own record; no commits were read when that failed or was cut. */
+export interface SyncRangeRead extends Omit<SyncRange, "commits"> {
+  commits?: UpstreamCommit[];
+  read?: ReadRecord;
+}
+
 export interface UpstreamFact {
   service: string;
   head?: { sha: string; at: string; url: string };
@@ -495,6 +501,8 @@ export interface Facts {
   lifecycle: Measured<LifecycleData<LifecycleRun[]>>;
   details: Measured<Record<string, JobDetail>>;
   upstream: Measured<Record<string, UpstreamFact>>;
+  /** Each fork's merged syncs before its newest, newest first. */
+  syncRanges?: Record<string, SyncRangeRead[]> | undefined;
   radar: Measured<RadarFacts>;
   template: Measured<TemplateFacts>;
   auth: Measured<AuthFacts>;

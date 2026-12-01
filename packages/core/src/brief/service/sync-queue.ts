@@ -1,9 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { titleSha } from "../../collect/upstream.js";
+import { rangeKeyAt, titleSha } from "../../collect/upstream.js";
 import type { ReadRecord } from "../../evidence/index.js";
-import type { SyncRange, UpstreamFact } from "../../facts.js";
+import type { SyncRange, SyncRangeRead, UpstreamFact } from "../../facts.js";
 import { encodeProject } from "../../forge.js";
 import type { LineModel } from "../../model/lines.js";
 import type { UpFork } from "../../model/upstream.js";
@@ -23,24 +23,26 @@ export type MergedSync = { done: Done & { at: string } } & (
 
 /** Each merged sync PR with the range whose whole key it matches; a retained range still serves its own. */
 export function mergedSyncs(
-  { past }: Requests, line: LineModel, range: SyncRange | undefined, records: readonly ReadRecord[] | undefined,
-  marker: string | undefined,
+  { past }: Requests, line: LineModel, range: SyncRange | undefined, older: readonly SyncRangeRead[] | undefined,
+  records: readonly ReadRecord[] | undefined, marker: string | undefined,
 ): MergedSync[] {
   // The range is asked for after the fork's own branch and compare, so a failure there leaves none.
   const barred = records?.some(({ source, failure }) => source === line.fork.upstream && failure !== undefined);
   const syncs = past.rows
     .filter((done): done is MergedSync["done"] => done.part === "sync" && done.end === "merged" && Number.isFinite(time(done.at)))
     .sort((a, b) => time(b.at) - time(a.at) || b.number - a.number);
+  const order = syncs.map((done) => ({ pr: done.fact, at: time(done.at) }));
   return syncs.map((done, at): MergedSync => {
-    const [earlier, before] = [syncs[at + 1], syncs[at + 2]];
-    const alone = earlier && earlier.at !== done.at && earlier.at !== before?.at && covers(past.since, time(earlier.at));
-    const [fromSha, toSha] = [earlier && titleSha(earlier.fact), titleSha(done.fact)];
-    if (!alone || !fromSha || !toSha) return { done, unread: "not asked for" };
+    const key = rangeKeyAt(order, at, (earlier) => covers(past.since, earlier));
+    if (!key) return { done, unread: "not asked for" };
+    const { fromSha, toSha } = key;
     const object = `projects/${encodeProject(line.fork.upstream)}/repository/compare?from=${fromSha}&to=${toSha}`;
-    const record = records?.find((read) => read.source === "sync-range" && read.object === object);
+    const kept = older?.find((one) => one.pr === done.number && one.fromSha === fromSha && one.toSha === toSha);
+    const record = records?.find((read) => read.source === "sync-range" && read.object === object) ?? kept?.read;
     const cut = record?.completeness.kind === "cut";
     const own = range && !cut && range.pr === done.number && range.fromSha === fromSha && range.toSha === toSha;
     if (own) return { done, range, ...(rangeRead({ upstream: records }, line.fork.upstream, range) === "read" ? {} : { unread: "held" }) };
+    if (kept?.commits) return { done, range: { ...key, commits: kept.commits } };
     const failed = record ? record.failure !== undefined : barred && at === 0 && marker?.toLowerCase().startsWith(toSha);
     return { done, unread: cut ? "cut" : failed ? "failed" : "not asked for" };
   });

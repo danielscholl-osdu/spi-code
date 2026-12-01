@@ -5,7 +5,7 @@ import { z } from "zod";
 import { PAST_PR_PAGE } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
-import type { PastPrFact, RepoFact, SyncRange, UpstreamCommit, UpstreamFact } from "../facts.js";
+import type { PastPrFact, RepoFact, SyncRange, SyncRangeRead, UpstreamCommit, UpstreamFact } from "../facts.js";
 import { encodeProject, type Glab } from "../forge.js";
 import { classifyPr } from "../model/attribution.js";
 import { errorText, pool } from "../util.js";
@@ -66,16 +66,32 @@ export function titleSha(pr: Pick<PastPrFact, "title">): string | undefined {
   return /\bSync with upstream ([0-9a-f]{7,40})\b/i.exec(pr.title)?.[1]?.toLowerCase();
 }
 
-function rangeKey(
-  repo: RepoFact, past: readonly PastPrFact[], latest: MergedSync, syncs: readonly MergedSync[],
+/** One sync's range among its fork's syncs, newest first; none where its place or its base is not proved. */
+export function rangeKeyAt(
+  syncs: readonly { pr: Pick<PastPrFact, "number" | "title">; at: number }[], index: number,
+  covers: (at: number) => boolean,
 ): SyncRangeKey | undefined {
-  const earlier = syncs[1];
-  if (!earlier || earlier.at === syncs[2]?.at || !pastCovers(past, earlier.at)) return undefined;
-  const toSha = titleSha(latest.pr);
-  const fromSha = titleSha(earlier.pr);
-  const marker = repo.upstreamSha?.sha.toLowerCase();
-  if (!fromSha || !toSha || !marker?.startsWith(toSha)) return undefined;
-  return { pr: latest.pr.number, fromSha, toSha };
+  const [own, earlier] = [syncs[index], syncs[index + 1]];
+  if (!own || !earlier || own.at === syncs[index - 1]?.at || own.at === earlier.at ||
+    earlier.at === syncs[index + 2]?.at || !covers(earlier.at)) return undefined;
+  const [fromSha, toSha] = [titleSha(earlier.pr), titleSha(own.pr)];
+  return fromSha && toSha ? { pr: own.pr.number, fromSha, toSha } : undefined;
+}
+
+function rangeKey(
+  repo: RepoFact, past: readonly PastPrFact[], syncs: readonly MergedSync[],
+): SyncRangeKey | undefined {
+  const key = rangeKeyAt(syncs, 0, (at) => pastCovers(past, at));
+  return key && repo.upstreamSha?.sha.toLowerCase().startsWith(key.toSha) ? key : undefined;
+}
+
+const sameKey = (one: SyncRangeKey, other: SyncRangeKey) =>
+  one.pr === other.pr && one.fromSha === other.fromSha && one.toSha === other.toSha;
+
+function pastProved(repo: RepoFact, read: ReadRecord | undefined, areaFailed: boolean): boolean {
+  return !!read && !areaFailed && read.source === "github" && read.object === repo.repo
+    && read.failure === undefined && read.retainedFrom === undefined && !read.inferred
+    && !(read.completeness.kind === "cut" && read.completeness.reason.startsWith("pastPrs"));
 }
 
 /** An absent latest with no lower bound means no sync was merged in the window. */
@@ -83,11 +99,7 @@ export function verifiedLatestSync(
   repo: RepoFact | undefined, read: ReadRecord | undefined, areaFailed: boolean, now: Date,
 ): VerifiedSync {
   const past = repo?.pastPrs;
-  if (!repo || !past || !read || areaFailed || read.source !== "github" || read.object !== repo.repo
-    || read.failure !== undefined || read.retainedFrom !== undefined || read.inferred
-    || (read.completeness.kind === "cut" && read.completeness.reason.startsWith("pastPrs"))) {
-    return { lowerBound: true };
-  }
+  if (!repo || !past || !pastProved(repo, read, areaFailed)) return { lowerBound: true };
   const syncs = mergedSyncs(past, now);
   const latest = latestInWindow(syncs, now);
   if (!latest) {
@@ -95,7 +107,7 @@ export function verifiedLatestSync(
     return { lowerBound: hasSyncInWindow || !pastCovers(past, now.getTime() - SYNC_WINDOW_MS) };
   }
   if (!pastCovers(past, latest.at)) return { lowerBound: true };
-  const key = rangeKey(repo, past, latest, syncs);
+  const key = rangeKey(repo, past, syncs);
   return {
     latest: latest.pr,
     lowerBound: !pastCovers(past, now.getTime() - SYNC_WINDOW_MS),
@@ -104,9 +116,88 @@ export function verifiedLatestSync(
 }
 
 export function matchingSyncRange(verified: VerifiedSync, range: SyncRange | undefined): SyncRange | undefined {
-  const key = verified.rangeKey;
-  return key && range && range.pr === key.pr && range.fromSha === key.fromSha && range.toSha === key.toSha
-    ? range : undefined;
+  return verified.rangeKey && range && sameKey(verified.rangeKey, range) ? range : undefined;
+}
+
+/** A compare's commits, or how many came before GitLab timed out. */
+async function readCompare(glab: Glab, path: string): Promise<UpstreamCommit[] | ReadRecord["completeness"]> {
+  const result = await glab.rest<RawCompare>(path);
+  if (!result.commits) throw new Error("compare response has no commits");
+  if (result.compare_timeout) return {
+    kind: "cut", reason: "GitLab compare timed out; total is a lower bound",
+    read: result.commits.length, total: result.commits.length + 1,
+  };
+  return result.commits.map((commit) => ({
+    sha: commit.id, title: commit.title, at: commit.created_at, url: commit.web_url,
+    ...(Array.isArray(commit.parent_ids) ? { merge: commit.parent_ids.length > 1 } : {}),
+  }));
+}
+
+const whole = (commits: readonly UpstreamCommit[] | undefined) => commits?.every(({ merge }) => merge !== undefined) ?? false;
+const rangePath = (project: string, { fromSha, toSha }: SyncRangeKey) =>
+  `projects/${project}/repository/compare?from=${fromSha}&to=${toSha}`;
+const compareKey = (project: string, { fromSha, toSha }: SyncRangeKey) => `${project}:${fromSha}...${toSha}`;
+
+type Fork = CoreContext["fleet"]["forks"][number];
+
+export interface OlderRangeInput {
+  readonly repos: Record<string, RepoFact>;
+  readonly githubReads: readonly ReadRecord[] | undefined;
+  readonly githubFailed: boolean;
+  readonly compares: Readonly<UpstreamCompares>;
+  readonly kept: Readonly<Record<string, readonly SyncRangeRead[]>> | undefined;
+  /** Whether a range not read yet may be asked for, given what its last compare left. */
+  readonly asks: (fork: Fork, last: ReadRecord | undefined) => boolean;
+}
+
+const rangeRecord = (project: string, key: SyncRangeKey, ctx: CoreContext): ReadRecord => ({
+  source: "sync-range", object: rangePath(project, key), observedAt: ctx.clock.now().toISOString(),
+  completeness: { kind: "complete" },
+});
+
+async function askRange(glab: Glab, project: string, key: SyncRangeKey, ctx: CoreContext): Promise<SyncRangeRead> {
+  try {
+    const result = await readCompare(glab, rangePath(project, key));
+    const read = rangeRecord(project, key, ctx);
+    return Array.isArray(result) ? { ...key, commits: result, read } : { ...key, read: { ...read, completeness: result } };
+  } catch (error) {
+    return { ...key, read: { ...rangeRecord(project, key, ctx), failure: errorText(error) } };
+  }
+}
+
+/** The range of every sync of the window before the newest; one that was read is never asked for again. */
+export async function readOlderRanges(
+  glab: Glab, { repos, githubReads, githubFailed, compares, kept, asks }: OlderRangeInput, ctx: CoreContext,
+): Promise<Record<string, SyncRangeRead[]>> {
+  const ranges: Record<string, SyncRangeRead[]> = {};
+  const now = ctx.clock.now();
+  const from = now.getTime() - SYNC_WINDOW_MS;
+  await pool(ctx.fleet.forks, 3, async (fork) => {
+    const own = kept?.[fork.id] ?? [];
+    const repo = repos[fork.repo];
+    const past = repo?.pastPrs;
+    const record = githubReads?.find(({ source, object }) => source === "github" && object === fork.repo);
+    if (!past || !pastProved(repo, record, githubFailed)) {
+      if (own.length) ranges[fork.id] = [...own];
+      return;
+    }
+    const project = encodeProject(fork.upstream);
+    const syncs = mergedSyncs(past, now);
+    const found: SyncRangeRead[] = [];
+    for (const [index, { at }] of syncs.entries()) {
+      const key = index > 0 && at >= from ? rangeKeyAt(syncs, index, (before) => pastCovers(past, before)) : undefined;
+      if (!key) continue;
+      const last = own.find((range) => sameKey(range, key));
+      const known = compares[compareKey(project, key)]?.commits;
+      if (last?.commits) found.push(last);
+      else if (key.fromSha === key.toSha) found.push({ ...key, commits: [] });
+      else if (known && whole(known)) found.push({ ...key, commits: known, read: rangeRecord(project, key, ctx) });
+      else if (asks(fork, last?.read)) found.push(await askRange(glab, project, key, ctx));
+      else if (last) found.push(last);
+    }
+    if (found.length) ranges[fork.id] = found;
+  });
+  return ranges;
 }
 
 // A compare between two fixed shas never changes, so only complete reads are kept.
@@ -130,23 +221,13 @@ export async function readUpstream(
     });
     async function compare(path: string, key: string, read: () => ReadRecord): Promise<UpstreamCommit[] | undefined> {
       let commits = compares[key]?.commits;
-      if (!commits || commits.some((commit) => commit.merge === undefined)) {
-        const result = await glab.rest<RawCompare>(path);
-        if (!result.commits) throw new Error("compare response has no commits");
-        if (result.compare_timeout) {
-          reads.push({
-            ...read(),
-            completeness: {
-              kind: "cut", reason: "GitLab compare timed out; total is a lower bound",
-              read: result.commits.length, total: result.commits.length + 1,
-            },
-          });
+      if (!commits || !whole(commits)) {
+        const result = await readCompare(glab, path);
+        if (!Array.isArray(result)) {
+          reads.push({ ...read(), completeness: result });
           return undefined;
         }
-        commits = result.commits.map((commit) => ({
-          sha: commit.id, title: commit.title, at: commit.created_at, url: commit.web_url,
-          ...(Array.isArray(commit.parent_ids) ? { merge: commit.parent_ids.length > 1 } : {}),
-        }));
+        commits = result;
       }
       compares[key] = { commits, usedAt };
       reads.push(read());
@@ -193,14 +274,13 @@ export async function readUpstream(
     if (!repo || !past) return;
     const syncs = mergedSyncs(past, now);
     const latest = latestInWindow(syncs, now);
-    const range = latest && rangeKey(repo, past, latest, syncs);
+    const range = latest && rangeKey(repo, past, syncs);
     if (!range) return;
-    const { fromSha, toSha } = range;
-    const rangePath = `projects/${project}/repository/compare?from=${fromSha}&to=${toSha}`;
-    const rangeRead = () => record(rangePath, "sync-range");
+    const path = rangePath(project, range);
+    const rangeRead = () => record(path, "sync-range");
     try {
-      const commits = fromSha === toSha ? []
-        : await compare(rangePath, `${project}:${fromSha}...${toSha}`, rangeRead);
+      const commits = range.fromSha === range.toSha ? []
+        : await compare(path, compareKey(project, range), rangeRead);
       if (commits) fact.syncRange = { ...range, commits };
     } catch (error) {
       reads.push({ ...rangeRead(), failure: errorText(error) });
