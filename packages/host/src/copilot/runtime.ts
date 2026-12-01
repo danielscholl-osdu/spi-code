@@ -371,7 +371,10 @@ export class CopilotRuntime {
   private async detachThread(thread: ThreadCopilotSession): Promise<void> {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const detached = await Promise.race([
-      thread.release().then(() => true),
+      thread
+        .release()
+        .catch(() => {})
+        .then(() => true),
       new Promise<false>((resolve) => {
         timeout = setTimeout(() => resolve(false), threadDetachMs);
       }),

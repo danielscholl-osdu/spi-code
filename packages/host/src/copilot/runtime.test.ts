@@ -5,14 +5,18 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { inspect } from "node:util";
-import type { CopilotClientOptions } from "@microsoft/copilot-sdk";
+import type { CopilotClientOptions, SessionEvent } from "@microsoft/copilot-sdk";
+import { modelOutputRedactor } from "@spi-code/threads";
 import { createToolInstaller } from "@spi-code/tools";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { turns } from "../../test/traces/relations.js";
+import { readTrace } from "../../test/traces/trace.js";
 import { ghAuthToken } from "../env/shell-environment.js";
 import * as toolEnvironment from "../env/tool-environment.js";
 import { HostExec } from "../exec/host-exec.js";
 import { createConversationBackend } from "../process/conversation.js";
 import { probeCopilotSeat } from "../setup/seat.js";
+import { CopilotThreadAdapter } from "../threads/adapter.js";
 import {
   buildAuthEnvironment,
   buildClientOptions,
@@ -861,27 +865,20 @@ describe("Copilot runtime boundary", () => {
       const firstOpen = reopen();
       const detaching = releasing ?? firstOpen;
       const stalled = result === "stalls";
-      const previousRejected = entry === "reopen" && result === "rejects";
       if (stalled) {
         const finished = vi.fn();
         void detaching.then(finished, finished);
         await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
         await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce(), { timeout: 1500 });
       }
-      if (result === "rejects") {
-        await expect(detaching).rejects.toThrow("detach failed");
-      } else {
-        await detaching;
-      }
+      await detaching;
 
       expect(disconnect).toHaveBeenCalledOnce();
       expect(thread.connected).toBe(false);
       expect(other.connected).toBe(!stalled);
       expect(otherSession.disconnect).toHaveBeenCalledTimes(stalled ? 1 : 0);
       expect(fake.forceStop).toHaveBeenCalledTimes(stalled ? 1 : 0);
-      if (previousRejected) expect(fake.resumeSession).not.toHaveBeenCalled();
-      const reopened = previousRejected ? reopen() : firstOpen;
-      await expect(reopened).resolves.toMatchObject({ sessionId: "thread", connected: true });
+      await expect(firstOpen).resolves.toMatchObject({ sessionId: "thread", connected: true });
       expect(fake.start).toHaveBeenCalledTimes(stalled ? 2 : 1);
       expect(fake.resumeSession).toHaveBeenCalledOnce();
 
@@ -895,6 +892,68 @@ describe("Copilot runtime boundary", () => {
       }
     } finally {
       await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("completes the next adapter turn after the first SDK detach rejects", async () => {
+    const [reply] = turns(readTrace("2.0.2", "spi-tool"));
+    if (!reply?.messageId) throw new Error("Missing recorded reply");
+    const { messageId } = reply;
+    const root = await mkdtemp(join(tmpdir(), "spicode-adapter-detach-"));
+    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => "token");
+    const ids = new Map<string, string>();
+    const adapter = new CopilotThreadAdapter(runtime, ids, modelOutputRedactor);
+    const disconnect = vi.fn().mockRejectedValueOnce(new Error("detach failed"));
+    const opened = {
+      sessionId: "sdk-thread",
+      on: () => () => {},
+      getEvents: async () => [],
+      disconnect,
+      send: vi.fn().mockRejectedValueOnce(new Error("send failed")),
+      rpc: { options: { update: async () => ({ success: true }) } },
+    };
+    let observe: ((event: SessionEvent) => void) | undefined;
+    const send = vi.fn(async () => {
+      for (const event of reply.events) observe?.(event);
+      return messageId;
+    });
+    fake.createSession.mockResolvedValueOnce(opened);
+    fake.resumeSession.mockResolvedValueOnce({
+      ...opened,
+      disconnect: async () => {},
+      on: (listener: string | ((event: SessionEvent) => void)) => {
+        if (typeof listener === "function") observe = listener;
+        return () => {};
+      },
+      send,
+    });
+    const input = {
+      threadId: "thread",
+      thread: { scope: "program" },
+      turnId: "first",
+      signal: new AbortController().signal,
+      workspace: { cwd: root, sandbox: { tempPath: root } },
+      context: { instructions: "", attachments: [] },
+      message: { prompt: "Start" },
+      tools: [],
+    };
+    const events = {
+      delta: vi.fn(),
+      thinking: vi.fn(),
+      toolStarted: vi.fn(),
+      toolFinished: vi.fn(),
+      requestApproval: vi.fn().mockResolvedValue(false),
+    };
+    try {
+      await expect(adapter.run(input, events)).rejects.toThrow("send failed");
+      expect(disconnect).toHaveBeenCalledOnce();
+      const next = { ...input, turnId: "next", message: { prompt: "Continue" } };
+      await expect(adapter.run(next, events)).resolves.toBeUndefined();
+      expect(fake.resumeSession).toHaveBeenCalledExactlyOnceWith("sdk-thread", expect.any(Object));
+      expect(send).toHaveBeenCalledExactlyOnceWith({ prompt: "Continue" });
+    } finally {
+      await adapter.stop();
       await rm(root, { recursive: true, force: true });
     }
   });

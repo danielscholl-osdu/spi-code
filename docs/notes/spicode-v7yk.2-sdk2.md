@@ -55,16 +55,18 @@ absence of abort evidence.
 
 Installer sizes before the upgrade come from the package artifacts for the
 [landed baseline run 46726993486](https://github.com/danielscholl-osdu/spi-code/actions/runs/46726993486).
+The after values come from the package jobs at head
+`8f21080eec407516120cdc84bf77be2e1f86162d` in
+[run 46741003769](https://github.com/danielscholl-osdu/spi-code/actions/runs/46741003769).
 The upgraded smoke reports `runtime.handshakeMs` from client start through
 ping and status.
 
 | Package job | Installer size before | Installer size after | Handshake time after |
 | --- | ---: | ---: | ---: |
-| macOS arm64, DMG | 203,301,752 bytes | Pending | Pending |
-| Windows x64, NSIS | 179,521,446 bytes | Pending | Pending |
+| macOS arm64, DMG | 203,301,752 bytes | 244,590,762 bytes | 529.072167 ms |
+| Windows x64, NSIS | 179,521,446 bytes | 224,635,264 bytes | 48.816 ms |
 
-Handshake before: not measured on main. The after values are pending the
-package jobs for the fix-round head.
+The baseline run did not measure handshake time on main.
 
 ## Reproduce
 
