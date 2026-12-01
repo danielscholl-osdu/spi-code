@@ -184,6 +184,23 @@ const past =
   ({ github }) => {
     github.pastPrs = edit(github.pastPrs ?? []) ?? [];
   };
+/** A sync merged at a target the queue was not read from. */
+const mergedSince: Edit = (entry) => {
+  const { github } = entry;
+  const merged = {
+    ...(github.pastPrs ?? []).find(({ base }) => base === "fork_upstream"),
+  } as PastPr;
+  github.pastPrs = [
+    {
+      ...merged,
+      number: 900,
+      url: `${entry.url}/pull/900`,
+      title: "Sync with upstream 1234567",
+      mergedAt: "2026-11-17T00:30:00Z",
+    },
+    ...(github.pastPrs ?? []),
+  ];
+};
 const syncs = (rows: readonly PastPr[]) => rows.filter(({ base }) => base === "fork_upstream");
 const padding = (count: number): PastPr[] =>
   Array.from({ length: count }, (_, at) => ({
@@ -604,31 +621,50 @@ describe("the sync PR and the queue", () => {
     [
       "a merged sync the queue was not read after",
       "workflow",
-      [
-        noSyncPr,
-        (entry: Entry) => {
-          const { github } = entry;
-          const merged = {
-            ...(github.pastPrs ?? []).find(({ base }) => base === "fork_upstream"),
-          } as PastPr;
-          github.pastPrs = [
-            {
-              ...merged,
-              number: 900,
-              url: `${entry.url}/pull/900`,
-              title: "Sync with upstream 1234567",
-              mergedAt: "2026-11-17T00:30:00Z",
-            },
-            ...(github.pastPrs ?? []),
-          ];
-        },
-      ],
+      [noSyncPr, mergedSince],
       `
       0 blocked, 1 to do, ? queued
       To do
         radar:workflow | Upstream changes need a toolchain upgrade | os-core-common 8.5.0 | 1 to upgrade | [Not read 18] | △ workflow's upstream queue △ workflow's commit parents
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | ? behind | △ workflow's upstream
+    `,
+    ],
+    [
+      "a merged sync the queue was not read after, beside an open sync PR",
+      "workflow",
+      [mergedSince],
+      `
+      0 blocked, 1 to do, ? queued
+      To do
+        gate1:workflow | Sync with upstream 011d8007 (Updated) | os-core-common 8.5.0 · commits not read | 1 to upgrade | [then Review the sync PR on GitHub and merge it.] | △ workflow's sync PR commits
+      Automation
+        automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | ? behind | [Queued commits not read, Not read 18] | △ workflow's upstream △ workflow's upstream queue △ workflow's commit parents
+    `,
+    ],
+    [
+      "the open sync PR under another head",
+      "workflow",
+      [lists(), listed({ headSha: "f00d" })],
+      `
+      0 blocked, 1 to do, ? queued
+      To do
+        gate1:workflow | Sync with upstream 011d8007 (Updated) | os-core-common 8.5.0 · commits not read | 1 to upgrade | [then Review the sync PR on GitHub and merge it.] | △ workflow's sync PR commits
+      Automation
+        automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 18 behind | [Queued commits not read, Not read 18] | △ workflow's commit parents
+    `,
+    ],
+    [
+      "an issue list that may hold more",
+      "search",
+      [lists({ issues: { total: 200 } })],
+      `
+      1+ blocked, 2+ to do, 0 queued
+      Blocked
+        sync-run:search | Sync failed | Sync Upstream · retries | 1 failed | [Queued holds all 10 commits]
+      To do
+        gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
+        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 10] | △ search's commit parents
     `,
     ],
     [
@@ -884,6 +920,53 @@ describe("Synced", () => {
         synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
         synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
         synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+    `,
+    ],
+    [
+      "a range to another target",
+      "search",
+      [ranged({ toSha: "deadbeef" })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 14d
+        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+    `,
+    ],
+    [
+      "a range from a sync past the bound",
+      "search",
+      [
+        ranged(),
+        past((rows) => [...syncs(rows), ...padding(100)]),
+        lists({ pastPrs: { wholeSince: "2026-11-08T00:00:00Z" } }),
+      ],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 3+ 9d △ search's older merged pull requests
+        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+    `,
+    ],
+    [
+      "a past sync with no end",
+      "search",
+      [
+        past((rows) =>
+          rows.map(({ mergedAt, closedAt, ...row }) =>
+            row.number === 52
+              ? row
+              : { ...row, ...(mergedAt ? { mergedAt } : {}), ...(closedAt ? { closedAt } : {}) },
+          ),
+        ),
+      ],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 2+ 14d △ search's older merged pull requests
+        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
     `,
     ],
     [
