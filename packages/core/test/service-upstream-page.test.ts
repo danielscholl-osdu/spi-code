@@ -106,6 +106,53 @@ const runsFailed: Edit = ({ reads, repo }) => {
   reads.runs = [{ ...record, ...FAILED }];
 };
 
+const resetsRead: Edit = ({ facts }) => {
+  if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
+};
+const refreshFailed: Edit = ({ facts }) => {
+  const runs = facts.lifecycle.data?.refresh;
+  const [last] = runs ?? [];
+  if (!runs || !last) throw new Error("No refresh read");
+  const at = { createdAt: "2026-11-17T00:10:00Z", updatedAt: "2026-11-17T00:15:00Z" };
+  runs.unshift({ ...last, id: 999, conclusion: "failure", ...at });
+};
+
+const noEnvironment: Edit = ({ facts }) => {
+  facts.lifecycle.error = "HTTP 504";
+};
+const kept =
+  (kind: "refresh" | "reset" | "upgrade"): Edit =>
+  ({ facts }) => {
+    if (facts.lifecycle.data) facts.lifecycle.data.retainedFrom = { [kind]: KEPT };
+  };
+const noUpgrades: Edit = ({ facts }) => {
+  const data: { upgrade?: unknown } = facts.lifecycle.data ?? {};
+  delete data.upgrade;
+};
+const gate2 = ({ github }: Entry) => {
+  const found = github.prs.find(({ head }) => head.startsWith("release/upstream-"));
+  if (!found) throw new Error("No integration PR");
+  return found;
+};
+const buildRed: Edit = (entry) => {
+  const { checks } = gate2(entry);
+  const deploy = checks.find(
+    ({ name, conclusion }) => name === "Deploy and Test" && conclusion === "FAILURE",
+  );
+  if (!deploy) throw new Error("No deploy lane");
+  checks.push({ ...deploy, name: "Java Build", id: deploy.id + 1 });
+};
+const gate2Merged: Edit = (entry) => {
+  const { number, title, url, head, base, createdAt } = gate2(entry);
+  entry.github.pastPrs = [
+    { number, title, url, head, base, createdAt, updatedAt: NOW, mergedAt: NOW },
+    ...(entry.github.pastPrs ?? []),
+  ];
+};
+const noRadar: Edit = ({ facts }) => {
+  facts.radar.error = "HTTP 504";
+};
+
 type Lists = {
   [List in keyof GithubLists]?:
     | "failed"
@@ -716,6 +763,46 @@ describe("the sync PR and the queue", () => {
     ],
   ])("%s", checks(ACTS));
 });
+describe("a gate red on the environment alone", () => {
+  test.each<[what: string, fork: string, edits: Edit[], blocked: string, rows: string[]]>([
+    ["refreshes and upgrades read", "legal", [], "0", []],
+    ["a refresh that failed", "legal", [refreshFailed], "1", ["gate2:legal"]],
+    ["the environment not read", "legal", [noEnvironment], "?", []],
+    ["refreshes kept from an older read", "legal", [kept("refresh")], "?", []],
+    ["upgrades kept from an older read", "legal", [kept("upgrade")], "?", []],
+    ["upgrades never read", "legal", [noUpgrades], "?", []],
+    ["resets kept, which hold no gate", "legal", [kept("reset")], "0", []],
+    [
+      "already Blocked, and the environment not read",
+      "legal",
+      [refreshFailed, noEnvironment],
+      "1",
+      ["gate2:legal"],
+    ],
+    [
+      "its build red too, and the environment not read",
+      "legal",
+      [buildRed, noEnvironment],
+      "0",
+      [],
+    ],
+    ["merged since, and the environment not read", "legal", [gate2Merged, noEnvironment], "0", []],
+    ["a gate red on more, and the environment not read", "storage", [noEnvironment], "0", []],
+    [
+      "no red gate, and the environment not read",
+      "search",
+      [noEnvironment],
+      "1",
+      ["sync-run:search"],
+    ],
+    ["GitLab not read", "legal", [list(FAILED), queue(FAILED), noQueue, noRadar], "0", []],
+  ])("%s", (_, fork, edits, blocked, rows) => {
+    const { chip, sections } = page(view("16 Nov", fork, resetsRead, ...edits));
+    expect(n(chip.blocked)).toBe(blocked);
+    const own = sections.filter(({ id }) => id === "blocked").flatMap((section) => section.rows);
+    expect(own.map(({ id }) => id)).toEqual(rows);
+  });
+});
 describe("Open upstream", () => {
   test.each<Case>([
     [
@@ -869,9 +956,9 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -882,8 +969,8 @@ describe("Synced", () => {
       1 blocked, 2 to do, 0 queued
       Synced 14d
         synced:72 | 2 commits | Fix cursor paging | 1 synced | [Commits between sync targets 1, Merge commits 1]
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -894,8 +981,8 @@ describe("Synced", () => {
       1 blocked, 2 to do, 0 queued
       Synced 14d
         synced:72 | range not read | 1 synced | [range cut] | △ search's sync range, cut
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -906,10 +993,30 @@ describe("Synced", () => {
       1 blocked, 2 to do, 0 queued
       Synced 14d
         synced:72 | range not read | 1 synced | [range failed] | △ search's sync range, failed
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
+    ...(
+      [
+        ["the newest's range held", "2 to do, 0", rangeRecord(FAILED)],
+        ["the newest's range retained, no failure", "2 to do, 0", rangeRecord(RETAINED)],
+        ["the newest's range kept with its fork's failed read", "2+ to do, ?", queue(FAILED)],
+      ] as const
+    ).map(
+      ([what, chips, edit]): Case => [
+        what,
+        "search",
+        [ranged(), edit],
+        `
+      1 blocked, ${chips} queued
+      Synced 14d
+        synced:72 | 2 commits | Fix cursor paging | 1 synced | [Commits between sync targets 1, Merge commits 1] | △ search's sync range, held
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
+    `,
+      ],
+    ),
     [
       "a range of another key",
       "search",
@@ -917,9 +1024,9 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -929,9 +1036,9 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -945,9 +1052,9 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 3+ 9d △ search's older merged pull requests
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -965,8 +1072,8 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 2+ 14d △ search's older merged pull requests
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -976,9 +1083,9 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
         synced:56 | 2 commits | Fix cursor paging | 1 synced | [Commits between sync targets 1, Merge commits 1]
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -990,8 +1097,8 @@ describe("Synced", () => {
       Synced
         ~ Merged pull requests not read 00:20
         ~ synced:72 | 2 commits | Fix cursor paging | 1 synced | [Commits between sync targets 1, Merge commits 1] | △ search's sync history
-        ~ synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync history △ search's sync range, not asked for
-        ~ synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync history △ search's sync range, not asked for
+        ~ synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync history
+        ~ synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync history
     `,
     ],
     [
@@ -1002,9 +1109,9 @@ describe("Synced", () => {
       1 blocked, 2 to do, 0 queued
       Synced
         ~ Merged pull requests not read 00:20
-        ~ synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync history △ search's sync range, not asked for
-        ~ synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync history △ search's sync range, not asked for
-        ~ synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync history △ search's sync range, not asked for
+        ~ synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync history
+        ~ synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync history
+        ~ synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync history
     `,
     ],
     [
@@ -1026,9 +1133,9 @@ describe("Synced", () => {
       `
       1 blocked, 2 to do, 0 queued
       Synced 3+ 8d △ search's older merged pull requests
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -1066,9 +1173,9 @@ describe("one side not read leaves the other's sections", () => {
       Upstream queue △ search's upstream queue
       Open upstream △ search's merge requests
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -1133,8 +1240,8 @@ describe("one side not read leaves the other's sections", () => {
           !1080 !1187 !1173 !1090 !1091
       Synced
         ~ Merged pull requests not read 00:20
-        ~ synced:76 | range not read | 1 synced | [range not asked for] | △ storage's sync history △ storage's sync range, not asked for
-        ~ synced:58 | range not read | 1 synced | [range not asked for] | △ storage's sync history △ storage's sync range, not asked for
+        ~ synced:76 | range not read | 1 synced | [range not asked for] | △ storage's sync history
+        ~ synced:58 | range not read | 1 synced | [range not asked for] | △ storage's sync history
     `,
     ],
     [
@@ -1157,9 +1264,9 @@ describe("one side not read leaves the other's sections", () => {
         open:quiet | no update in 30d | 5 open
           !878 !880 !882 !865 !820
       Synced 14d
-        synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
-        synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync range, not asked for
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
   ])("%s", checks([...ACTS, "Open upstream", "Synced"]));

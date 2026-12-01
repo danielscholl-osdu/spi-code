@@ -10,14 +10,16 @@ import type { UpFork } from "../../model/upstream.js";
 import type { UpstreamFork, UpstreamMember } from "../../upstream/classify.js";
 import type { UpstreamCount } from "../../upstream/contract.js";
 import type { SourceRead } from "../../upstream/source-read.js";
+import { rangeRead } from "../../upstream/synced.js";
 import { covers } from "./request-rows.js";
 import type { Done, Requests } from "./requests.js";
 
 const time = (at: string | undefined) => Date.parse(at ?? "");
 const sameSha = (left: string, right: string) => left.startsWith(right) || right.startsWith(left);
 
-/** One merged sync PR, newest first, and the commits it brought when its own range was read. */
-export type MergedSync = { done: Done & { at: string }; range?: SyncRange; unread: "not asked for" | "failed" | "cut" };
+/** One merged sync PR, newest first, and the commits it brought when its own range was read, or held from an older read. */
+export type MergedSync = { done: Done & { at: string } } & (
+  | { range: SyncRange; unread?: "held" } | { range?: undefined; unread: "not asked for" | "failed" | "cut" });
 
 /** Each merged sync PR with the range whose whole key it matches; a retained range still serves its own. */
 export function mergedSyncs(
@@ -35,7 +37,8 @@ export function mergedSyncs(
     const record = records?.find((read) => read.source === "sync-range" && read.object === object);
     const cut = record?.completeness.kind === "cut";
     const own = range && !cut && range.pr === done.number && range.fromSha === fromSha && range.toSha === toSha;
-    return { done, ...(own ? { range } : {}), unread: cut ? "cut" : record?.failure !== undefined ? "failed" : "not asked for" };
+    if (own) return { done, range, ...(rangeRead({ upstream: records }, line.fork.upstream, range) === "read" ? {} : { unread: "held" }) };
+    return { done, unread: cut ? "cut" : record?.failure !== undefined ? "failed" : "not asked for" };
   });
 }
 

@@ -14713,12 +14713,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:partition:sync-range",
-                      "text": "partition's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #207",
                     "url": "https://github.com/Azure/osdu-spi-partition/pull/207",
@@ -18168,12 +18162,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:entitlements:sync-range",
-                      "text": "entitlements's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #119",
                     "url": "https://github.com/Azure/osdu-spi-entitlements/pull/119",
@@ -18206,12 +18194,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:entitlements:sync-range",
-                      "text": "entitlements's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -21696,12 +21678,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:legal:sync-range",
-                      "text": "legal's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #57",
                     "url": "https://github.com/Azure/osdu-spi-legal/pull/57",
@@ -21734,12 +21710,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:legal:sync-range",
-                      "text": "legal's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -24672,12 +24642,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:schema:sync-range",
-                      "text": "schema's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #71",
                     "url": "https://github.com/Azure/osdu-spi-schema/pull/71",
@@ -27430,12 +27394,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:file:sync-range",
-                      "text": "file's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #88",
                     "url": "https://github.com/Azure/osdu-spi-file/pull/88",
@@ -27468,12 +27426,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:file:sync-range",
-                      "text": "file's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -27510,12 +27462,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:file:sync-range",
-                      "text": "file's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #78",
                     "url": "https://github.com/Azure/osdu-spi-file/pull/78",
@@ -27548,12 +27494,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:file:sync-range",
-                      "text": "file's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -31355,12 +31295,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:storage:sync-range",
-                      "text": "storage's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #48",
                     "url": "https://github.com/Azure/osdu-spi-storage/pull/48",
@@ -31395,12 +31329,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:storage:sync-range",
-                      "text": "storage's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #42",
                     "url": "https://github.com/Azure/osdu-spi-storage/pull/42",
@@ -31433,12 +31361,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:storage:sync-range",
-                      "text": "storage's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -34876,12 +34798,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:indexer:sync-range",
-                      "text": "indexer's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #47",
                     "url": "https://github.com/Azure/osdu-spi-indexer/pull/47",
@@ -34914,12 +34830,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:indexer:sync-range",
-                      "text": "indexer's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -34956,12 +34866,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:indexer:sync-range",
-                      "text": "indexer's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #37",
                     "url": "https://github.com/Azure/osdu-spi-indexer/pull/37",
@@ -34994,12 +34898,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:indexer:sync-range",
-                      "text": "indexer's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -38199,12 +38097,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:search:sync-range",
-                      "text": "search's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #56",
                     "url": "https://github.com/Azure/osdu-spi-search/pull/56",
@@ -38237,12 +38129,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:search:sync-range",
-                      "text": "search's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -38279,12 +38165,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:search:sync-range",
-                      "text": "search's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #43",
                     "url": "https://github.com/Azure/osdu-spi-search/pull/43",
@@ -38317,12 +38197,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:search:sync-range",
-                      "text": "search's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -41194,12 +41068,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:workflow:sync-range",
-                      "text": "workflow's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #43",
                     "url": "https://github.com/Azure/osdu-spi-workflow/pull/43",
@@ -41234,12 +41102,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:workflow:sync-range",
-                      "text": "workflow's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #40",
                     "url": "https://github.com/Azure/osdu-spi-workflow/pull/40",
@@ -41272,12 +41134,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:workflow:sync-range",
-                      "text": "workflow's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -46284,12 +46140,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:unit:sync-range",
-                      "text": "unit's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #39",
                     "url": "https://github.com/Azure/osdu-spi-unit/pull/39",
@@ -46324,12 +46174,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:unit:sync-range",
-                      "text": "unit's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #29",
                     "url": "https://github.com/Azure/osdu-spi-unit/pull/29",
@@ -46362,12 +46206,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:unit:sync-range",
-                      "text": "unit's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -48973,12 +48811,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-catalog:sync-range",
-                      "text": "crs-catalog's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #40",
                     "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/40",
@@ -49011,12 +48843,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-catalog:sync-range",
-                      "text": "crs-catalog's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -49053,12 +48879,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-catalog:sync-range",
-                      "text": "crs-catalog's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #27",
                     "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/27",
@@ -49093,12 +48913,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-catalog:sync-range",
-                      "text": "crs-catalog's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #21",
                     "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/21",
@@ -49131,12 +48945,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-catalog:sync-range",
-                      "text": "crs-catalog's sync range, not asked for"
                     }
                   ],
                   "link": {
@@ -51602,12 +51410,6 @@
                       "word": "synced"
                     }
                   ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-conversion:sync-range",
-                      "text": "crs-conversion's sync range, not asked for"
-                    }
-                  ],
                   "link": {
                     "label": "PR #22",
                     "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/22",
@@ -51640,12 +51442,6 @@
                         "atLeast": false
                       },
                       "word": "synced"
-                    }
-                  ],
-                  "gaps": [
-                    {
-                      "id": "upstream:crs-conversion:sync-range",
-                      "text": "crs-conversion's sync range, not asked for"
                     }
                   ],
                   "link": {

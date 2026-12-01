@@ -231,8 +231,8 @@ function syncedSection(input: ViewInput): TabSection | undefined {
     const lead = range && groups[0]?.items[0];
     const gaps = [
       ...(past.read ? [] : [gapOf(fork, "history")]),
-      ...(range ? range.commits.some(({ merge }) => merge === undefined) ? [gapOf(fork, "parents")] : []
-        : [{ ...gapOf(fork, "range"), text: `${gapOf(fork, "range").text}, ${unread}` }]),
+      ...(range?.commits.some(({ merge }) => merge === undefined) ? [gapOf(fork, "parents")] : []),
+      ...(unread && unread !== "not asked for" ? [{ ...gapOf(fork, "range"), text: `${gapOf(fork, "range").text}, ${unread}` }] : []),
     ];
     return {
       id: `synced:${done.number}`, ids: [...(index ? [] : [`upstream:synced:${fork}`]), done.url],
@@ -258,6 +258,15 @@ function syncedSection(input: ViewInput): TabSection | undefined {
   };
 }
 
+/** Whether a failed refresh or upgrade this sweep did not read could move a gate red on the environment alone into Blocked. */
+function environmentHides({ fork, model: { stack }, line, requests, evidence }: ViewInput, blocked: ReadonlySet<string>): boolean {
+  const unread = evidence.gaps.some(({ text }) => text === "environment") ||
+    (["refresh", "upgrade"] as const).some((kind) => stack.unread.includes(kind) || stack.retainedFrom?.[kind] !== undefined);
+  return unread && Object.entries({ gate1: line.syncPr, gate2: line.cascadePr }).some(([gate, own]) =>
+    own && !blocked.has(`${gate}:${fork}`) && !requests.finished(own.pr.url) &&
+    own.failures.some(({ cls }) => cls === "ENV") && own.failures.every(({ cls }) => cls === "ENV" || cls === "POLICY"));
+}
+
 type Addressed = Pick<ServiceRow, "id" | "ids">;
 /** Each row under its own id and the aliases that are no other row's. */
 function addressed(sections: readonly TabSection[]): TabSection[] {
@@ -279,6 +288,7 @@ function addressed(sections: readonly TabSection[]): TabSection[] {
 export function upstreamPage(input: ViewInput, members: readonly ForkMember[], needs: readonly ServiceSection[], work: Work): Page {
   const { fork, at, waits, requests, evidence } = input;
   const { sections, moving } = actions(input, members, needs, work);
+  const blocked = new Set(sections.filter(({ id }) => id === "blocked").flatMap(({ rows }) => rows.map(({ id }) => id)));
   const unread = at.read.queue === "not read" && !waits.members.length;
   const sum = (id: TabSection["id"]) => sections.filter((section) => section.id === id)
     .flatMap(({ rows }) => rows).reduce((n, { status: [pair] }) => n + (pair?.count.n ?? 0), 0);
@@ -288,7 +298,7 @@ export function upstreamPage(input: ViewInput, members: readonly ForkMember[], n
     (at.read.filter === "read" && waits.members.every(({ diff }) => diff === "read")));
   return {
     chip: {
-      blocked: { n: sum("blocked"), atLeast: hides("blocked") },
+      blocked: { n: sum("blocked"), atLeast: hides("blocked") || environmentHides(input, blocked) },
       todo: { n: sum("waiting"), atLeast: hides("todo") || !predicted },
       queued: waits.beyond,
     },
