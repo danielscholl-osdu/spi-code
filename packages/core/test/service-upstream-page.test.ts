@@ -4,13 +4,22 @@
 import { describe, expect, test } from "vitest";
 import type { ServiceRow, ServiceView } from "../src/brief/service/contract";
 import type { ReadRecord } from "../src/evidence/index";
-import type { Facts, ForkRuns, GithubLists, RepoFact, SyncRange, UpstreamFact } from "../src/facts";
+import type {
+  Facts,
+  ForkRuns,
+  GithubLists,
+  RepoFact,
+  SyncRange,
+  SyncRangeRead,
+  UpstreamFact,
+} from "../src/facts";
 import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import { classifyUpstream } from "../src/upstream/classify";
 import { upstreamPlace } from "../src/upstream/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import reads1106 from "./fixtures/upstream-1106-reads.json";
+import { ranges1116 } from "./fixtures/upstream-1116-ranges";
 import reads1116 from "./fixtures/upstream-1116-reads.json";
 import { type PageSection, servicePages } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116";
@@ -308,6 +317,24 @@ const rangeRecord =
     const record = { source: "sync-range", object, observedAt: NOW, completeness: complete };
     reads.upstream = [...(reads.upstream ?? []), { ...record, ...change }];
   };
+
+/** The older syncs' recorded ranges, with one fork's edited by PR; undefined leaves that one out. */
+const older =
+  (edits: Readonly<Record<number, Partial<SyncRangeRead> | undefined>> = {}): Edit =>
+  ({ facts, fork }) => {
+    const all = ranges1116();
+    all[fork] = (all[fork] ?? []).flatMap((range) =>
+      range.pr in edits ? (edits[range.pr] ? [{ ...range, ...edits[range.pr] }] : []) : [range],
+    );
+    facts.syncRanges = all;
+  };
+const unreadRange = (change: Partial<ReadRecord>): Partial<SyncRangeRead> => ({
+  commits: undefined,
+  read: {
+    ...{ source: "sync-range", object: "compare", observedAt: NOW, completeness: complete },
+    ...change,
+  },
+});
 
 const n = ({ n: count, atLeast }: { n: number; atLeast: boolean }) =>
   atLeast && count === 0 ? "?" : `${count}${atLeast ? "+" : ""}`;
@@ -1259,6 +1286,111 @@ describe("Synced", () => {
         synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
+    ...(
+      [
+        [
+          "older ranges read",
+          [older()],
+          "3 commits | chore: update NOTICE from fossa-check-notice | 1 synced | [Commits between sync targets 2, Merge commits 1]",
+        ],
+        [
+          "an older range failed",
+          [older({ 56: unreadRange({ failure: "HTTP 504" }) })],
+          "range not read | 1 synced | [range failed] | △ search's sync range, failed",
+        ],
+        [
+          "an older range cut",
+          [older({ 56: unreadRange(CUT) })],
+          "range not read | 1 synced | [range cut] | △ search's sync range, cut",
+        ],
+        [
+          "an older range put off",
+          [older({ 56: undefined })],
+          "range not read | 1 synced | [range not asked for]",
+        ],
+        [
+          "an older range of another PR",
+          [older({ 56: { pr: 57 } })],
+          "range not read | 1 synced | [range not asked for]",
+        ],
+        [
+          "an older range from another sync",
+          [older({ 56: { fromSha: "c0fefe00" } })],
+          "range not read | 1 synced | [range not asked for]",
+        ],
+        [
+          "an older range to another sync",
+          [older({ 56: { toSha: "c0fefe00" } })],
+          "range not read | 1 synced | [range not asked for]",
+        ],
+        [
+          "an older range read since it failed as the newest",
+          [older(), rangeRecord({ failure: "HTTP 504" }, "1017707b", "4f474136")],
+          "3 commits | chore: update NOTICE from fossa-check-notice | 1 synced | [Commits between sync targets 2, Merge commits 1]",
+        ],
+        [
+          "an older range after a failed branch read",
+          [older(), queue(FAILED)],
+          "3 commits | chore: update NOTICE from fossa-check-notice | 1 synced | [Commits between sync targets 2, Merge commits 1]",
+        ],
+      ] as const
+    ).map(
+      ([what, edits, row]): Case => [
+        what,
+        "search",
+        [...edits],
+        `
+      1 blocked, ${what.endsWith("branch read") ? "2+ to do, ?" : "2 to do, 0"} queued
+      Synced 14d
+        synced:72 | ${what.endsWith("branch read") ? "range not read | 1 synced | [range failed] | △ search's sync range, failed" : "range not read | 1 synced | [range not asked for]"}
+        synced:56 | ${row}
+        synced:52 | 0 commits | 1 synced
+    `,
+      ],
+    ),
+    [
+      "a tie with the sync above an older range",
+      "search",
+      [
+        older(),
+        past((rows) => {
+          const at = syncs(rows).find(({ number }) => number === 56)?.mergedAt;
+          return rows.map((row) => (row.number === 72 && at ? { ...row, mergedAt: at } : row));
+        }),
+      ],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 14d
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | 0 commits | 1 synced
+    `,
+    ],
+    [
+      "the newest's range read and an older's not",
+      "search",
+      [ranged(), older({ 56: undefined })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 14d
+        synced:72 | 2 commits | Fix cursor paging | 1 synced | [Commits between sync targets 1, Merge commits 1]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | 0 commits | 1 synced
+    `,
+    ],
+    [
+      "older ranges under a held list",
+      "search",
+      [older(), lists({ pastPrs: "failed" })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced
+        ~ Merged pull requests not read 00:20
+        ~ synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync history
+        ~ synced:56 | 3 commits | chore: update NOTICE from fossa-check-notice | 1 synced | [Commits between sync targets 2, Merge commits 1] | △ search's sync history
+        ~ synced:52 | 0 commits | 1 synced | △ search's sync history
+    `,
+    ],
     [
       "past pull requests failed, rows held",
       "search",
@@ -1610,6 +1742,49 @@ describe("how a merged sync is dated and bounded", () => {
     ]);
     expect(drawn).toEqual(expected);
   });
+});
+
+test("16 Nov: each older sync prints its own commits, and nothing else on the page moves", () => {
+  const main = pages("16 Nov");
+  const own = pages("16 Nov", "search", [older()]);
+  const recorded = ranges1116();
+  const synced = (fork: string, view: ServiceView) =>
+    every(page(view))
+      .filter(({ id }) => id.startsWith("synced:"))
+      .map((row) => ({ fork, row }));
+  const rows = [...own.views].flatMap(([fork, view]) => synced(fork, view));
+  expect(rows).toHaveLength(22);
+  const printed = rows.filter(({ row }) => row.what !== "range not read");
+  expect(printed.map(({ fork, row }) => `${fork} ${row.id} ${row.what}`).sort()).toEqual([
+    "entitlements synced:126 0 commits",
+    "file synced:88 2 commits",
+    "file synced:96 5 commits",
+    "legal synced:69 21 commits",
+    "partition synced:225 8 commits",
+    "partition synced:229 0 commits",
+    "schema synced:84 22 commits",
+    "search synced:52 0 commits",
+    "search synced:56 3 commits",
+    "storage synced:58 15 commits",
+  ]);
+  for (const { fork, row } of printed) {
+    const range = recorded[fork]?.find(({ pr }) => row.id === `synced:${pr}`);
+    const shown = (range?.commits ?? []).filter(({ merge }) => !merge);
+    const items = (row.groups ?? []).flatMap((group) => group.items);
+    expect(items.map(({ id }) => id).sort()).toEqual(
+      shown.map(({ sha }) => `synced:${fork}:${sha}`).sort(),
+    );
+    expect(row.gaps).toBeUndefined();
+  }
+  expect(upstreamPlace(own.place)).toEqual(upstreamPlace(main.place));
+  expect(own.homes).toEqual(main.homes);
+  for (const [fork, { sync, ...rest }] of own.views) {
+    const { sync: was, ...before } = main.views.get(fork) as ServiceView;
+    expect(rest).toEqual(before);
+    expect(sync?.chip).toEqual(was?.chip);
+    const others = (one: typeof sync) => one?.sections.filter(({ id }) => id !== "synced");
+    expect(others(sync)).toEqual(others(was));
+  }
 });
 
 describe("what a saved route finds", () => {

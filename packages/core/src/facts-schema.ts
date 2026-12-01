@@ -257,6 +257,13 @@ const upstreamCommit = z.object({
   merge: z.boolean().optional(),
 });
 
+const syncRange = z.object({
+  pr: z.number(),
+  fromSha: z.string(),
+  toSha: z.string(),
+  commits: z.array(upstreamCommit),
+});
+
 const upstreamFact = z.object({
   service: z.string(),
   head: z.object({ sha: z.string(), at: z.string(), url: z.string() }).optional(),
@@ -264,12 +271,7 @@ const upstreamFact = z.object({
   evaluated: z.string().optional(),
   lag: z.number().optional(),
   commits: z.array(upstreamCommit),
-  syncRange: z.object({
-    pr: z.number(),
-    fromSha: z.string(),
-    toSha: z.string(),
-    commits: z.array(upstreamCommit),
-  }).optional(),
+  syncRange: syncRange.optional(),
 });
 
 const templateChange = z.object({
@@ -449,6 +451,9 @@ const schema = z.strictObject({
   })),
   details: measured(z.record(z.string(), jobDetail)),
   upstream: measured(z.record(z.string(), upstreamFact)),
+  syncRanges: z.record(z.string(), z.array(syncRange.extend({
+    commits: z.array(upstreamCommit).optional(), read: readRecordSchema.optional(),
+  }))).optional(),
   radar: measured(radarFacts),
   template: measured(templateFacts),
   auth: measured(authFacts),

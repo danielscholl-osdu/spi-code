@@ -102,7 +102,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const flights = forkMembers(flown, fork, evidence, requests.finished).filter(({ id }) => !active.has(id));
     const changes = place.members.filter((member) => member.fork === fork);
     const fact = facts.upstream.data?.[fork];
-    const syncs = mergedSyncs(requests, line, fact?.syncRange, reads.upstream, facts.github.data?.repos[repo]?.upstreamSha?.sha);
+    const syncs = mergedSyncs(requests, line, fact?.syncRange, facts.syncRanges?.[fork], reads.upstream, facts.github.data?.repos[repo]?.upstreamSha?.sha);
     const waits = syncQueue(at, changes, upFork, fact, syncs, openSync(requests, line, upFork));
     const input: ViewInput = {
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,

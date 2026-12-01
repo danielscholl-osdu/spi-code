@@ -403,8 +403,13 @@ describe("Watch projection", () => {
         inferred: true,
       },
     ];
+    const object = "projects/osdu%2Fpartition/repository/compare?from=a&to=b";
+    const completeness = { kind: "complete" as const };
+    const read = { source: "sync-range", object, observedAt: at, completeness, failure: "offline" };
+    input.facts.syncRanges = { partition: [{ pr: 1, fromSha: "a", toSha: "b", read }] };
     const snapshot = projectWatch(input);
     expect(snapshot.reads).toContainEqual(input.reads.github[0]);
+    expect(snapshot.reads).toContainEqual(read);
     expect(snapshot.tree.find(({ id }) => id === "repositories")?.status).toBe("failed");
     expect(snapshot.tree.find(({ id }) => id === "threads")?.status).toBe("unread");
     expect(snapshot.tree.filter(({ id }) => id.startsWith("service:"))).toHaveLength(

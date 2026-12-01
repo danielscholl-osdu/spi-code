@@ -1,0 +1,644 @@
+{
+  "partition:d3c3b222...62df5bab": {
+    "commits": [
+      {
+        "id": "233fb55af5320c5952bdbd957d803c623f63c78a",
+        "title": "Update version of release branch to common: 0.30.2-SNAPSHOT",
+        "created_at": "2026-09-16T12:39:01Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/233fb55af5320c5952bdbd957d803c623f63c78a",
+        "parent_ids": ["675eba521503ac09e7b955f0d8d05aedde30c4ae"]
+      },
+      {
+        "id": "d771049a1c333a9111ec1e5a35b6cdb674c0c29d",
+        "title": "Migrate Partition to Spring Boot 4 / Spring 7 on Java 17",
+        "created_at": "2026-10-23T07:11:09Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/d771049a1c333a9111ec1e5a35b6cdb674c0c29d",
+        "parent_ids": ["233fb55af5320c5952bdbd957d803c623f63c78a"]
+      },
+      {
+        "id": "a670aeafc70bae04ab592b171ebf01d7d2a575c6",
+        "title": "Update NOTICE for Spring Boot 4 dependencies",
+        "created_at": "2026-10-26T13:01:40Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/a670aeafc70bae04ab592b171ebf01d7d2a575c6",
+        "parent_ids": ["d771049a1c333a9111ec1e5a35b6cdb674c0c29d"]
+      },
+      {
+        "id": "d2d2d0c065209308247fe8ce026e0b94c74befad",
+        "title": "Run trailing-slash filter after Spring Security",
+        "created_at": "2026-10-27T12:43:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/d2d2d0c065209308247fe8ce026e0b94c74befad",
+        "parent_ids": ["a670aeafc70bae04ab592b171ebf01d7d2a575c6"]
+      },
+      {
+        "id": "a9fed360a1df9b21c4c8fab749f65d6d5a931e17",
+        "title": "Merge branch 'analysis/release-0.30-vulnerability-remediation' into 'release/0.30'",
+        "created_at": "2026-10-28T08:36:58Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/a9fed360a1df9b21c4c8fab749f65d6d5a931e17",
+        "parent_ids": [
+          "233fb55af5320c5952bdbd957d803c623f63c78a",
+          "d2d2d0c065209308247fe8ce026e0b94c74befad"
+        ]
+      },
+      {
+        "id": "021b37ed6b1725567e5161d94e9504c9c4404b3e",
+        "title": "Release-only merge of 'analysis/release-0.30-vulnerability-remediation' (osdu/platform/system/partition!836), recording ancestry only [-s ours]",
+        "created_at": "2026-11-04T19:43:20Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/021b37ed6b1725567e5161d94e9504c9c4404b3e",
+        "parent_ids": [
+          "d3c3b2223c3f17ae981c5b1f1ba2f7cbada2c783",
+          "a9fed360a1df9b21c4c8fab749f65d6d5a931e17"
+        ]
+      },
+      {
+        "id": "69785fa552c905baf34b9c4f7251f7c1c51488df",
+        "title": "Schemathesis Fix",
+        "created_at": "2026-11-06T08:00:44Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/69785fa552c905baf34b9c4f7251f7c1c51488df",
+        "parent_ids": ["021b37ed6b1725567e5161d94e9504c9c4404b3e"]
+      },
+      {
+        "id": "62df5bab5b6dfecccf46700e02fa999720981ee7",
+        "title": "Merge branch 'fix_schemathesis' into 'master'",
+        "created_at": "2026-11-06T08:00:45Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/partition/-/commit/62df5bab5b6dfecccf46700e02fa999720981ee7",
+        "parent_ids": [
+          "021b37ed6b1725567e5161d94e9504c9c4404b3e",
+          "69785fa552c905baf34b9c4f7251f7c1c51488df"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  },
+  "legal:4038499f...574a93b7": {
+    "commits": [
+      {
+        "id": "6f11bbd7d51c8ddef5134f2ed3f94ccabca87f37",
+        "title": "Update version of release branch to common: 0.30.3-SNAPSHOT",
+        "created_at": "2026-08-28T16:55:18Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/6f11bbd7d51c8ddef5134f2ed3f94ccabca87f37",
+        "parent_ids": ["d89dbcaa711fb863f2614adb7df723fdea8f4a24"]
+      },
+      {
+        "id": "0cab109017b316cfd6a037c6c603ad4ee293f3c1",
+        "title": "Migrate Legal to Spring Boot 4 on Java 17",
+        "created_at": "2026-10-16T13:34:29Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/0cab109017b316cfd6a037c6c603ad4ee293f3c1",
+        "parent_ids": ["6f11bbd7d51c8ddef5134f2ed3f94ccabca87f37"]
+      },
+      {
+        "id": "2aff9d08ec08824fe7dbfb15709ecef9cd3e54ad",
+        "title": "Patch Tomcat and add dedicated CIMPL container scanning",
+        "created_at": "2026-10-17T06:21:15Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/2aff9d08ec08824fe7dbfb15709ecef9cd3e54ad",
+        "parent_ids": ["0cab109017b316cfd6a037c6c603ad4ee293f3c1"]
+      },
+      {
+        "id": "254934bd16db6369d38fc499fad81e1630b88811",
+        "title": "Remediate Java 17 stack and plugin vulnerabilities",
+        "created_at": "2026-10-17T07:16:32Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/254934bd16db6369d38fc499fad81e1630b88811",
+        "parent_ids": ["2aff9d08ec08824fe7dbfb15709ecef9cd3e54ad"]
+      },
+      {
+        "id": "e4c1216535b9e1b83560fee6520111a1a3c14533",
+        "title": "Use patched OQM from latest Java 17 release line",
+        "created_at": "2026-10-17T11:16:46Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/e4c1216535b9e1b83560fee6520111a1a3c14533",
+        "parent_ids": ["254934bd16db6369d38fc499fad81e1630b88811"]
+      },
+      {
+        "id": "85453c2ed2bbbb6b3d65384c112443fb5774f00b",
+        "title": "Address core security findings and consume standard common snapshot",
+        "created_at": "2026-10-20T07:07:08Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/85453c2ed2bbbb6b3d65384c112443fb5774f00b",
+        "parent_ids": ["e4c1216535b9e1b83560fee6520111a1a3c14533"]
+      },
+      {
+        "id": "33571ff159d7195cf4ce203ac022af9c44a020b2",
+        "title": "Measure migrated web configuration and error handling coverage",
+        "created_at": "2026-10-20T07:12:52Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/33571ff159d7195cf4ce203ac022af9c44a020b2",
+        "parent_ids": ["85453c2ed2bbbb6b3d65384c112443fb5774f00b"]
+      },
+      {
+        "id": "5301a8fd9257ca5da9df34557136e1815ce58b79",
+        "title": "Refresh generated NOTICE after removing unused Commons Lang 2",
+        "created_at": "2026-10-20T09:11:40Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/5301a8fd9257ca5da9df34557136e1815ce58b79",
+        "parent_ids": ["33571ff159d7195cf4ce203ac022af9c44a020b2"]
+      },
+      {
+        "id": "79cbd07824030a0b993939763a8e869721ba698a",
+        "title": "Consume released os-core-common 8.5.0 after MR 370 merge",
+        "created_at": "2026-10-21T13:01:14Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/79cbd07824030a0b993939763a8e869721ba698a",
+        "parent_ids": ["5301a8fd9257ca5da9df34557136e1815ce58b79"]
+      },
+      {
+        "id": "4019e81608bea443b307aa361156b6352927a252",
+        "title": "Refresh generated NOTICE after common 8.5.0 upgrade",
+        "created_at": "2026-10-21T13:53:24Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/4019e81608bea443b307aa361156b6352927a252",
+        "parent_ids": ["79cbd07824030a0b993939763a8e869721ba698a"]
+      },
+      {
+        "id": "8726da57d993fec084f56be5da287ca478aa61b4",
+        "title": "Align Legal with standard OQM branch snapshot publication",
+        "created_at": "2026-10-21T14:01:44Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/8726da57d993fec084f56be5da287ca478aa61b4",
+        "parent_ids": ["4019e81608bea443b307aa361156b6352927a252"]
+      },
+      {
+        "id": "36747605271f156194181b27dccfece352b71fff",
+        "title": "Use released OQM 0.28.3 instead of branch snapshot",
+        "created_at": "2026-10-23T07:38:05Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/36747605271f156194181b27dccfece352b71fff",
+        "parent_ids": ["8726da57d993fec084f56be5da287ca478aa61b4"]
+      },
+      {
+        "id": "138f1a12d20f02cb674daa581aa1f3227403a49b",
+        "title": "Use OQM 0.29.0 (Java 17 0.x line release)",
+        "created_at": "2026-10-23T08:17:03Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/138f1a12d20f02cb674daa581aa1f3227403a49b",
+        "parent_ids": ["36747605271f156194181b27dccfece352b71fff"]
+      },
+      {
+        "id": "730f913c926fe06ef4a8da89bb2e40745731da10",
+        "title": "Use shared CIMPL container scanning from ci-cd-pipelines",
+        "created_at": "2026-10-26T13:51:15Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/730f913c926fe06ef4a8da89bb2e40745731da10",
+        "parent_ids": ["138f1a12d20f02cb674daa581aa1f3227403a49b"]
+      },
+      {
+        "id": "32578c134f73be807ea2961cc032c20ab22296aa",
+        "title": "Include cimpl-global.yml from ci-cd-pipelines release/0.30",
+        "created_at": "2026-10-26T20:12:27Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/32578c134f73be807ea2961cc032c20ab22296aa",
+        "parent_ids": ["730f913c926fe06ef4a8da89bb2e40745731da10"]
+      },
+      {
+        "id": "3b146e634856c8b4c95861d8fd3481c4f2171ff2",
+        "title": "Merge branch 'analysis/release-0.30-spring-boot-4' into 'release/0.30'",
+        "created_at": "2026-10-27T09:53:52Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/3b146e634856c8b4c95861d8fd3481c4f2171ff2",
+        "parent_ids": [
+          "6f11bbd7d51c8ddef5134f2ed3f94ccabca87f37",
+          "32578c134f73be807ea2961cc032c20ab22296aa"
+        ]
+      },
+      {
+        "id": "8fa4a7ad56c95398d451a5224cf8bbb90a1750b6",
+        "title": "Release-only merge of 'analysis/release-0.30-spring-boot-4' (osdu/platform/security-and-compliance/legal!788), recording ancestry only [-s ours]",
+        "created_at": "2026-11-04T20:14:17Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/8fa4a7ad56c95398d451a5224cf8bbb90a1750b6",
+        "parent_ids": [
+          "4038499ff67c1f9768bccb829745ce314b80529b",
+          "3b146e634856c8b4c95861d8fd3481c4f2171ff2"
+        ]
+      },
+      {
+        "id": "5ebc8d27fae3c204ff130be81d1f162d7a32118c",
+        "title": "perf: read legal tags by ID in one OSM getByIds call",
+        "created_at": "2026-11-06T10:20:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/5ebc8d27fae3c204ff130be81d1f162d7a32118c",
+        "parent_ids": ["8fa4a7ad56c95398d451a5224cf8bbb90a1750b6"]
+      },
+      {
+        "id": "c76bf81e3c6b7bf1a674aaa66b6aa28d86c029a4",
+        "title": "build: test with OSM build from os-osm!25",
+        "created_at": "2026-11-06T10:20:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/c76bf81e3c6b7bf1a674aaa66b6aa28d86c029a4",
+        "parent_ids": ["5ebc8d27fae3c204ff130be81d1f162d7a32118c"]
+      },
+      {
+        "id": "ec4fb3b10def13e58135f182f30a29bd6b8ef289",
+        "title": "Revert \"build: test with OSM build from os-osm!25\"",
+        "created_at": "2026-11-06T13:10:50Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/ec4fb3b10def13e58135f182f30a29bd6b8ef289",
+        "parent_ids": ["c76bf81e3c6b7bf1a674aaa66b6aa28d86c029a4"]
+      },
+      {
+        "id": "574a93b73c2ae408241afc247e48c1c4667e2c7c",
+        "title": "Merge branch 'perf/osm-get-legal-tags-by-ids' into 'master'",
+        "created_at": "2026-11-06T14:21:06Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/security-and-compliance/legal/-/commit/574a93b73c2ae408241afc247e48c1c4667e2c7c",
+        "parent_ids": [
+          "8fa4a7ad56c95398d451a5224cf8bbb90a1750b6",
+          "ec4fb3b10def13e58135f182f30a29bd6b8ef289"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  },
+  "schema:a857439c...55efbf31": {
+    "commits": [
+      {
+        "id": "813c485129720f6bb7669f018da6e52cea8996ed",
+        "title": "Update version of release branch to common: 0.30.4-SNAPSHOT",
+        "created_at": "2026-09-16T16:33:50Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/813c485129720f6bb7669f018da6e52cea8996ed",
+        "parent_ids": ["6c93326efa62cb6b7f65768e41726eb61fe30c12"]
+      },
+      {
+        "id": "28d5a93096f69a90ee3df7727103d2394e09c789",
+        "title": "Migrate Schema to Spring Boot 4 / Spring 7 on Java 17",
+        "created_at": "2026-10-23T08:23:48Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/28d5a93096f69a90ee3df7727103d2394e09c789",
+        "parent_ids": ["813c485129720f6bb7669f018da6e52cea8996ed"]
+      },
+      {
+        "id": "26d7a548baf5cbecdb640cfcddb8678001534d8e",
+        "title": "Fix AWS provider compile for FOSSA (Boot 4 SecurityAutoConfiguration package)",
+        "created_at": "2026-10-23T09:12:48Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/26d7a548baf5cbecdb640cfcddb8678001534d8e",
+        "parent_ids": ["28d5a93096f69a90ee3df7727103d2394e09c789"]
+      },
+      {
+        "id": "c79c5625b607377b6bb07eabe09a69a00a7cd043",
+        "title": "Initialise Mockito mocks in IBM provider tests for Boot 4 (FOSSA build)",
+        "created_at": "2026-10-23T10:01:59Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/c79c5625b607377b6bb07eabe09a69a00a7cd043",
+        "parent_ids": ["26d7a548baf5cbecdb640cfcddb8678001534d8e"]
+      },
+      {
+        "id": "bf0fe8a6f3c776c4a91ac2f12929dbe822f43f12",
+        "title": "Update NOTICE for Spring Boot 4 dependencies",
+        "created_at": "2026-10-23T11:30:09Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/bf0fe8a6f3c776c4a91ac2f12929dbe822f43f12",
+        "parent_ids": ["c79c5625b607377b6bb07eabe09a69a00a7cd043"]
+      },
+      {
+        "id": "a79b0d350ad16fb5c4731a3ebf9ae3689ccdd3a6",
+        "title": "Refresh core-plus bootstrap base image",
+        "created_at": "2026-10-27T19:50:04Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/a79b0d350ad16fb5c4731a3ebf9ae3689ccdd3a6",
+        "parent_ids": ["bf0fe8a6f3c776c4a91ac2f12929dbe822f43f12"]
+      },
+      {
+        "id": "fc01031f159a41ddcda62ac97bb63126ac28aa8c",
+        "title": "Remove pip and ensurepip from core-plus bootstrap image",
+        "created_at": "2026-10-27T20:58:03Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/fc01031f159a41ddcda62ac97bb63126ac28aa8c",
+        "parent_ids": ["a79b0d350ad16fb5c4731a3ebf9ae3689ccdd3a6"]
+      },
+      {
+        "id": "8c58054749a5633d9e50e97b45533b271f1b91ec",
+        "title": "Merge branch 'analysis/release-0.30-vulnerability-remediation' into 'release/0.30'",
+        "created_at": "2026-10-28T08:41:46Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/8c58054749a5633d9e50e97b45533b271f1b91ec",
+        "parent_ids": [
+          "813c485129720f6bb7669f018da6e52cea8996ed",
+          "fc01031f159a41ddcda62ac97bb63126ac28aa8c"
+        ]
+      },
+      {
+        "id": "eef42772234928c3824d920e49cb0d674d70659a",
+        "title": "fix(cimpl): package Lettuce for Redis codec initialization",
+        "created_at": "2026-10-31T06:15:27Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/eef42772234928c3824d920e49cb0d674d70659a",
+        "parent_ids": ["8c58054749a5633d9e50e97b45533b271f1b91ec"]
+      },
+      {
+        "id": "c76a65e70a03d4d601dc788feabf3070d528bfd8",
+        "title": "Merge branch 'trusted-feature/cimpl-lettuce-release-0.30' into 'release/0.30'",
+        "created_at": "2026-10-31T06:15:27Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/c76a65e70a03d4d601dc788feabf3070d528bfd8",
+        "parent_ids": [
+          "8c58054749a5633d9e50e97b45533b271f1b91ec",
+          "eef42772234928c3824d920e49cb0d674d70659a"
+        ]
+      },
+      {
+        "id": "78825c1f5f4d1cfecc78a8a1b35f580f701e1579",
+        "title": "fix-for-security-release-0.30",
+        "created_at": "2026-11-03T10:11:38Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/78825c1f5f4d1cfecc78a8a1b35f580f701e1579",
+        "parent_ids": ["c76a65e70a03d4d601dc788feabf3070d528bfd8"]
+      },
+      {
+        "id": "b06c2540ea379c8db8c98d3e73b24504aba0f7a8",
+        "title": "Merge branch 'fix-for-security-release-0.30' into 'release/0.30'",
+        "created_at": "2026-11-03T10:11:38Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/b06c2540ea379c8db8c98d3e73b24504aba0f7a8",
+        "parent_ids": [
+          "c76a65e70a03d4d601dc788feabf3070d528bfd8",
+          "78825c1f5f4d1cfecc78a8a1b35f580f701e1579"
+        ]
+      },
+      {
+        "id": "16b3f3125782f24e436968d05728f8a8b1e54103",
+        "title": "fix(ci): added custom CIMPL_INFO_PATH",
+        "created_at": "2026-11-03T11:15:09Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/16b3f3125782f24e436968d05728f8a8b1e54103",
+        "parent_ids": ["a857439c69896288563f8d40d5ca2a38e2d0b4e0"]
+      },
+      {
+        "id": "2f54d167319970194267d7d30e6909df1433dc30",
+        "title": "Merge branch 'fix/schema-info-config' into 'master'",
+        "created_at": "2026-11-03T11:36:15Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/2f54d167319970194267d7d30e6909df1433dc30",
+        "parent_ids": [
+          "a857439c69896288563f8d40d5ca2a38e2d0b4e0",
+          "16b3f3125782f24e436968d05728f8a8b1e54103"
+        ]
+      },
+      {
+        "id": "1323df9587acd766d8ce4695220b1988c10933de",
+        "title": "Release-only merge of 'analysis/release-0.30-vulnerability-remediation' (osdu/platform/system/schema-service!874), recording ancestry only [-s ours]",
+        "created_at": "2026-11-04T20:05:35Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/1323df9587acd766d8ce4695220b1988c10933de",
+        "parent_ids": [
+          "2f54d167319970194267d7d30e6909df1433dc30",
+          "8c58054749a5633d9e50e97b45533b271f1b91ec"
+        ]
+      },
+      {
+        "id": "b16c885da2748b5faae29a45fd9096273bd0fb3f",
+        "title": "Merge forward 'trusted-feature/cimpl-lettuce-release-0.30' (osdu/platform/system/schema-service!879) from release/0.30",
+        "created_at": "2026-11-04T20:06:28Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/b16c885da2748b5faae29a45fd9096273bd0fb3f",
+        "parent_ids": [
+          "1323df9587acd766d8ce4695220b1988c10933de",
+          "c76a65e70a03d4d601dc788feabf3070d528bfd8"
+        ]
+      },
+      {
+        "id": "6d7179af52b1271cc21d9a3d2d36a32c4854b42f",
+        "title": "Normalize versions for merge forward of osdu/platform/system/schema-service!881",
+        "created_at": "2026-11-04T20:07:53Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/6d7179af52b1271cc21d9a3d2d36a32c4854b42f",
+        "parent_ids": ["b06c2540ea379c8db8c98d3e73b24504aba0f7a8"]
+      },
+      {
+        "id": "b5a88961c7d45a052261c01f3b6eaf06e6c88955",
+        "title": "Resolve Schema git diff --cached --stat forward-merge conflicts with master",
+        "created_at": "2026-11-05T15:07:16Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/b5a88961c7d45a052261c01f3b6eaf06e6c88955",
+        "parent_ids": [
+          "6d7179af52b1271cc21d9a3d2d36a32c4854b42f",
+          "b16c885da2748b5faae29a45fd9096273bd0fb3f"
+        ]
+      },
+      {
+        "id": "d708bac1910407e175278e721a86fe20249e18bf",
+        "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+        "created_at": "2026-11-06T09:36:05Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/d708bac1910407e175278e721a86fe20249e18bf",
+        "parent_ids": ["b16c885da2748b5faae29a45fd9096273bd0fb3f"]
+      },
+      {
+        "id": "859891a5ac81464e7a701cc15a4536204a9a86bf",
+        "title": "Merge branch 'fix/spring-boot-4' into 'master'",
+        "created_at": "2026-11-06T09:36:22Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/859891a5ac81464e7a701cc15a4536204a9a86bf",
+        "parent_ids": [
+          "b16c885da2748b5faae29a45fd9096273bd0fb3f",
+          "d708bac1910407e175278e721a86fe20249e18bf"
+        ]
+      },
+      {
+        "id": "83df0822cfaa8739e559e47f90270f169e0a6c29",
+        "title": "Record release-only ancestry for Schema MR 881; retain master content",
+        "created_at": "2026-11-06T19:22:02Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/83df0822cfaa8739e559e47f90270f169e0a6c29",
+        "parent_ids": [
+          "b5a88961c7d45a052261c01f3b6eaf06e6c88955",
+          "859891a5ac81464e7a701cc15a4536204a9a86bf"
+        ]
+      },
+      {
+        "id": "55efbf311b1eb7cb274aaa605864ad097be5c512",
+        "title": "Merge branch 'merge-forward/fix-for-security-release-0.30' into 'master'",
+        "created_at": "2026-11-06T19:45:01Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/schema-service/-/commit/55efbf311b1eb7cb274aaa605864ad097be5c512",
+        "parent_ids": [
+          "859891a5ac81464e7a701cc15a4536204a9a86bf",
+          "83df0822cfaa8739e559e47f90270f169e0a6c29"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  },
+  "file:0aa43080...1c31dcdb": {
+    "commits": [
+      {
+        "id": "be501def8979ffb5df15aecf9ab37c5dac780a5d",
+        "title": "Update version of release branch to common: 0.30.3-SNAPSHOT",
+        "created_at": "2026-09-10T18:42:42Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/be501def8979ffb5df15aecf9ab37c5dac780a5d",
+        "parent_ids": ["53ef4b0a94c287df6d4fe022b0daa66e0f2056e1"]
+      },
+      {
+        "id": "4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2",
+        "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
+        "created_at": "2026-10-26T13:16:22Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2",
+        "parent_ids": ["be501def8979ffb5df15aecf9ab37c5dac780a5d"]
+      },
+      {
+        "id": "48088f5a1d5b72a547876ef5303f7e4e8d334580",
+        "title": "Update NOTICE for Spring Boot 4 dependencies",
+        "created_at": "2026-10-26T13:45:37Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/48088f5a1d5b72a547876ef5303f7e4e8d334580",
+        "parent_ids": ["4d0ff1f4ff24edbeda28d2c161a144a4e3e02db2"]
+      },
+      {
+        "id": "40ceb086f9095c126b5a9543bef9e13c4c464689",
+        "title": "Merge branch 'analysis/release-0.30-vulnerability-remediation' into 'release/0.30'",
+        "created_at": "2026-10-28T08:32:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/40ceb086f9095c126b5a9543bef9e13c4c464689",
+        "parent_ids": [
+          "be501def8979ffb5df15aecf9ab37c5dac780a5d",
+          "48088f5a1d5b72a547876ef5303f7e4e8d334580"
+        ]
+      },
+      {
+        "id": "1c31dcdb612de78712c9255b2b9674d9f4446179",
+        "title": "Release-only merge of 'analysis/release-0.30-vulnerability-remediation' (osdu/platform/system/file!763), recording ancestry only [-s ours]",
+        "created_at": "2026-11-04T20:45:39Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/1c31dcdb612de78712c9255b2b9674d9f4446179",
+        "parent_ids": [
+          "0aa430807f7fae96e8013bb220d88096d8fd03cb",
+          "40ceb086f9095c126b5a9543bef9e13c4c464689"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  },
+  "file:3d039737...0aa43080": {
+    "commits": [
+      {
+        "id": "a02217b134269c2379b8430ca5f3fee80aed0ea9",
+        "title": "Return 400 instead of 500 when file DMS copy receives a record with null data",
+        "created_at": "2026-11-03T16:21:41Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/a02217b134269c2379b8430ca5f3fee80aed0ea9",
+        "parent_ids": ["1d5c4d13b9679f2e4b30ea3b26ab8c1db34084aa"]
+      },
+      {
+        "id": "0aa430807f7fae96e8013bb220d88096d8fd03cb",
+        "title": "Merge branch 'sasinhafile_10_29_2026' into 'master'",
+        "created_at": "2026-11-03T16:21:42Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/file/-/commit/0aa430807f7fae96e8013bb220d88096d8fd03cb",
+        "parent_ids": [
+          "3d03973704a6814e4da57cfcba10547027c93528",
+          "a02217b134269c2379b8430ca5f3fee80aed0ea9"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  },
+  "storage:26d37685...58dbfdec": {
+    "commits": [
+      {
+        "id": "72beee0942c9d769edd88c11789c9f08519e13b1",
+        "title": "Update version of release branch to common: 0.30.5-SNAPSHOT",
+        "created_at": "2026-09-25T18:11:02Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/72beee0942c9d769edd88c11789c9f08519e13b1",
+        "parent_ids": ["bb37f9faee50756822d2fefe246791a2e95459e0"]
+      },
+      {
+        "id": "9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
+        "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerability fixes",
+        "created_at": "2026-10-26T08:14:48Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
+        "parent_ids": ["72beee0942c9d769edd88c11789c9f08519e13b1"]
+      },
+      {
+        "id": "6e05129e892d3b5d1136643ef6f7b62aeaac5572",
+        "title": "Fix AWS and IBM provider compilation on Spring Boot 4 / Spring 7",
+        "created_at": "2026-10-26T08:49:44Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/6e05129e892d3b5d1136643ef6f7b62aeaac5572",
+        "parent_ids": ["9acda5e50312d03e4e8b891c6923d01ec90dfd7d"]
+      },
+      {
+        "id": "4da6fdbcc61a10921805777f54e57f44cc4550eb",
+        "title": "Update NOTICE from FOSSA analysis for Spring Boot 4 dependencies",
+        "created_at": "2026-10-26T09:28:48Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/4da6fdbcc61a10921805777f54e57f44cc4550eb",
+        "parent_ids": ["6e05129e892d3b5d1136643ef6f7b62aeaac5572"]
+      },
+      {
+        "id": "174cf89d10ab856ad6dbeece82dc199d8b886eba",
+        "title": "Use Spring 7 converter API and cover strict ReplayRequest converter",
+        "created_at": "2026-10-26T09:32:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/174cf89d10ab856ad6dbeece82dc199d8b886eba",
+        "parent_ids": ["4da6fdbcc61a10921805777f54e57f44cc4550eb"]
+      },
+      {
+        "id": "5284c32a55db9b6403ccf0fd9593234d2809f4d9",
+        "title": "Merge branch 'analysis/release-0.30-vulnerability-remediation' into 'release/0.30'",
+        "created_at": "2026-10-28T14:31:09Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/5284c32a55db9b6403ccf0fd9593234d2809f4d9",
+        "parent_ids": [
+          "72beee0942c9d769edd88c11789c9f08519e13b1",
+          "174cf89d10ab856ad6dbeece82dc199d8b886eba"
+        ]
+      },
+      {
+        "id": "98660406140fdcf663de0ccc3a6dc07186f93192",
+        "title": "chore: remove Azure provider and Azure CI/CD",
+        "created_at": "2026-11-04T13:35:17Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/98660406140fdcf663de0ccc3a6dc07186f93192",
+        "parent_ids": ["26d3768544aeb827aabfa4514d6146fd2bce8e8d"]
+      },
+      {
+        "id": "1023c15ca737cb98260d870233c3be2c3c7ac1b8",
+        "title": "Merge branch 'fix/remove-azure-provider' into 'master'",
+        "created_at": "2026-11-04T13:35:17Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/1023c15ca737cb98260d870233c3be2c3c7ac1b8",
+        "parent_ids": [
+          "26d3768544aeb827aabfa4514d6146fd2bce8e8d",
+          "98660406140fdcf663de0ccc3a6dc07186f93192"
+        ]
+      },
+      {
+        "id": "b2a8a8c4c89f8bbff0fbf1443d60010ab53547b6",
+        "title": "Release-only merge of 'analysis/release-0.30-vulnerability-remediation' (osdu/platform/system/storage!1235), recording ancestry only [-s ours]",
+        "created_at": "2026-11-04T20:31:53Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/b2a8a8c4c89f8bbff0fbf1443d60010ab53547b6",
+        "parent_ids": [
+          "1023c15ca737cb98260d870233c3be2c3c7ac1b8",
+          "5284c32a55db9b6403ccf0fd9593234d2809f4d9"
+        ]
+      },
+      {
+        "id": "9140d382f39b53d2d92cb2beba087e4d702ce9a0",
+        "title": "test(acceptance): derive ENTITLEMENTS_DOMAIN and add 100-char ID prefix test",
+        "created_at": "2026-11-05T16:40:24Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9140d382f39b53d2d92cb2beba087e4d702ce9a0",
+        "parent_ids": ["1023c15ca737cb98260d870233c3be2c3c7ac1b8"]
+      },
+      {
+        "id": "21ac469f21cf2a1f4df17f886a3244a55f047595",
+        "title": "Merge branch 'feature/config-simplification' into 'master'",
+        "created_at": "2026-11-05T16:40:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/21ac469f21cf2a1f4df17f886a3244a55f047595",
+        "parent_ids": [
+          "b2a8a8c4c89f8bbff0fbf1443d60010ab53547b6",
+          "9140d382f39b53d2d92cb2beba087e4d702ce9a0"
+        ]
+      },
+      {
+        "id": "3f6bf733418cbef96bf683291156d826d4523dff",
+        "title": "perf: read record metadata by ID through OSM getByIds",
+        "created_at": "2026-11-06T10:18:16Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/3f6bf733418cbef96bf683291156d826d4523dff",
+        "parent_ids": ["21ac469f21cf2a1f4df17f886a3244a55f047595"]
+      },
+      {
+        "id": "f1c6abd149b157c805695796960da48bd47ea370",
+        "title": "build: test with OSM build from os-osm!25",
+        "created_at": "2026-11-06T10:18:16Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/f1c6abd149b157c805695796960da48bd47ea370",
+        "parent_ids": ["3f6bf733418cbef96bf683291156d826d4523dff"]
+      },
+      {
+        "id": "e9685687756a12f6a8b216c756b0ff38d25345bf",
+        "title": "Revert \"build: test with OSM build from os-osm!25\"",
+        "created_at": "2026-11-06T13:10:50Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/e9685687756a12f6a8b216c756b0ff38d25345bf",
+        "parent_ids": ["f1c6abd149b157c805695796960da48bd47ea370"]
+      },
+      {
+        "id": "58dbfdec6a6b13e9facd822a48062130139b85b3",
+        "title": "Merge branch 'feature/osm-get-by-ids' into 'master'",
+        "created_at": "2026-11-06T14:20:29Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/58dbfdec6a6b13e9facd822a48062130139b85b3",
+        "parent_ids": [
+          "21ac469f21cf2a1f4df17f886a3244a55f047595",
+          "e9685687756a12f6a8b216c756b0ff38d25345bf"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  },
+  "search:1017707b...4f474136": {
+    "commits": [
+      {
+        "id": "cac093f568d5a273009e332ceb7f93263f92d3dc",
+        "title": "fix: [Venus] Remove IBM provider code and CI/CD from Search (#535)",
+        "created_at": "2026-10-29T12:21:41Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/cac093f568d5a273009e332ceb7f93263f92d3dc",
+        "parent_ids": ["1017707baaee970b7aa6b434261d9a8b1abe90f4"]
+      },
+      {
+        "id": "aac135dc64e4c766277ac7ff60cb4601c6db6e86",
+        "title": "chore: update NOTICE from fossa-check-notice",
+        "created_at": "2026-10-29T13:38:13Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/aac135dc64e4c766277ac7ff60cb4601c6db6e86",
+        "parent_ids": ["cac093f568d5a273009e332ceb7f93263f92d3dc"]
+      },
+      {
+        "id": "4f4741362cf153445d71b292097d2d263f739612",
+        "title": "Merge branch 'agent/issue-535' into 'master'",
+        "created_at": "2026-11-03T09:59:25Z",
+        "web_url": "https://community.opengroup.org/osdu/platform/system/search-service/-/commit/4f4741362cf153445d71b292097d2d263f739612",
+        "parent_ids": [
+          "1017707baaee970b7aa6b434261d9a8b1abe90f4",
+          "aac135dc64e4c766277ac7ff60cb4601c6db6e86"
+        ]
+      }
+    ],
+    "compare_timeout": false
+  }
+}
