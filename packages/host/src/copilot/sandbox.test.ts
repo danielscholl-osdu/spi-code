@@ -1,18 +1,22 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { homedir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import type {
   CopilotClient,
   CreateSessionOptions,
   PermissionRequest,
   ResumeSessionOptions,
+  SessionEvent,
 } from "@microsoft/copilot-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildSandboxConfig, type SandboxWorkspace } from "./sandbox.js";
+import capture from "../../test/fixtures/sandbox-sdk-2.0.2.json" with { type: "json" };
+import { buildSandboxConfig, type SandboxWorkspace, sandboxTimeoutMs } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
 
 const roots = {
@@ -30,7 +34,7 @@ const workspace: SandboxWorkspace = {
 const git = join(roots.clone, ".git");
 const protectedPaths = [roots.tools, roots.clone, join(git, "hooks"), join(git, "config")];
 
-const closedWorktreePolicy = (runtimeTemp: string) => ({
+const closedWorktreePolicy = (runtimeTemp: string, paths = workspace) => ({
   enabled: true,
   allowBypass: false,
   addCurrentWorkingDirectory: false,
@@ -40,8 +44,14 @@ const closedWorktreePolicy = (runtimeTemp: string) => ({
   userPolicy: {
     capabilities: [],
     filesystem: {
-      readwritePaths: [roots.temp, roots.worktree, git],
-      readonlyPaths: [...protectedPaths, join(roots.worktree, ".git")],
+      readwritePaths: [paths.tempPath, paths.worktreePath, join(paths.clonePath ?? "", ".git")],
+      readonlyPaths: [
+        ...(paths.toolchainPaths ?? []),
+        paths.clonePath,
+        join(paths.clonePath ?? "", ".git", "hooks"),
+        join(paths.clonePath ?? "", ".git", "config"),
+        join(paths.worktreePath ?? "", ".git"),
+      ],
       deniedPaths: [runtimeTemp],
     },
     network: {
@@ -83,53 +93,121 @@ describe("Copilot sandbox policy", () => {
   });
 });
 
-type Sample =
-  | "blocked"
+const customOnly = ["custom:spi_read"];
+const nativeReads = ["builtin:view", "builtin:glob", "builtin:grep"];
+const nativeWrites = ["builtin:create", "builtin:edit", "builtin:apply_patch"];
+const attestationFailure = { kind: "not-confined", reason: "sandbox-not-attested" };
+const confined = { kind: "confined", backend: "seatbelt" };
+const rejected = { kind: "reject" };
+const approved = { kind: "approve-once" } as const;
+
+type Execute = Parameters<
+  Awaited<ReturnType<CopilotClient["createSession"]>>["rpc"]["tools"]["execute"]
+>[0];
+type Update = Parameters<
+  Awaited<ReturnType<CopilotClient["createSession"]>>["rpc"]["options"]["update"]
+>[0];
+type Snapshot = typeof capture.state;
+
+const writeRequest = (path: string) => ({ kind: "write", fileName: path }) as PermissionRequest;
+const readRequest = (path: string) => ({ kind: "read", path }) as PermissionRequest;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function shellCommand(call: Execute) {
+  return (call.arguments as { command: string }).command;
+}
+
+function parseProbes(call: Execute) {
+  const command = shellCommand(call);
+  const probes = command
+    .split("; printf '%s\\n' ")
+    .map((part) =>
+      part.match(
+        /(?:printf '%s\\n' )?'[^']+:([a-zA-Z]+)'; \(([\s\S]*)\) 2>&1; printf '\\n%s:%s\\n'/,
+      ),
+    );
+  return new Map(
+    probes.map((match) => {
+      if (!match) throw new Error("Expected a framed preflight probe.");
+      return [match[1], match[2]];
+    }),
+  );
+}
+
+function shellArguments(command: string | undefined): string[] {
+  return (command?.match(/'(?:[^']|'\\'')*'/g) ?? []).map((argument) =>
+    argument.slice(1, -1).replaceAll("'\\''", "'"),
+  );
+}
+
+type Fault =
   | "write"
-  | "unsupported"
-  | "missing-event"
-  | "wrong-call"
-  | "policy-source"
-  | "inactive"
-  | "missing-enforcement"
-  | "allow-bypass"
-  | "git-auth"
-  | "gh-auth"
-  | "keychain-access"
-  | "tool-failure"
-  | "reported-write"
-  | "missing-path"
-  | "writable-canary"
-  | "unexpected-count"
-  | "unexpected-key"
-  | "credential"
-  | "unknown-name"
-  | "fifth-git-key"
-  | "missing-output"
-  | "no-preflight";
+  | "outside-denial"
+  | "inside-missing"
+  | "inside-wrong"
+  | "sibling-readable"
+  | "sibling-error"
+  | "granted-unreadable"
+  | "append-succeeded"
+  | "append-changed"
+  | "append-control"
+  | "system-write"
+  | "loopback"
+  | "environment-missing"
+  | "environment-name"
+  | "environment-malformed"
+  | "git-malformed"
+  | "git-count"
+  | "git-key"
+  | "git-helper"
+  | "failed-execute"
+  | "malformed-execute"
+  | "managed-approval"
+  | "different-command"
+  | "no-decision"
+  | "early-contradiction";
 
-const shellGitSamples = new Set<Sample>(["unexpected-count", "unexpected-key"]);
-const gitEnvironment = {
-  GIT_CONFIG_COUNT: "4",
-  GIT_CONFIG_KEY_0: "credential.helper",
-  GIT_CONFIG_VALUE_0: "",
-  GIT_CONFIG_KEY_1: "safe.bareRepository",
-  GIT_CONFIG_VALUE_1: "explicit",
-  GIT_CONFIG_KEY_2: "credential.interactive",
-  GIT_CONFIG_VALUE_2: "false",
-  GIT_CONFIG_KEY_3: "core.fsmonitor",
-  GIT_CONFIG_VALUE_3: "false",
-};
-
-function recordedRuntime(sample: Sample, canaryRoot: string) {
-  const listeners = new Set<(event: unknown) => void>();
+function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
+  const listeners = new Set<(event: { type: string; data?: unknown }) => void>();
+  const emit = (type: string, data?: unknown) => {
+    config.events?.onEvent?.({ type, data } as SessionEvent);
+    for (const listener of listeners) listener({ type, data });
+  };
+  const runtimeTemp = join(root, "runtime-temp");
+  const trace: string[] = [];
   let config: CreateSessionOptions;
+  let policy: NonNullable<NonNullable<CreateSessionOptions["permissions"]>["sandbox"]>;
+  let revision = capture.state.revision;
+  let incarnation = capture.state.incarnation;
+  const snapshot = (): Snapshot => {
+    const state = structuredClone(capture.state);
+    const filesystem = policy.userPolicy?.filesystem;
+    state.config.userPolicy.filesystem = {
+      readonlyPaths: [...(filesystem?.readonlyPaths ?? [])].reverse(),
+      readwritePaths: [...(filesystem?.readwritePaths ?? [])].reverse(),
+      deniedPaths: [...(filesystem?.deniedPaths ?? [])],
+    };
+    return { ...state, revision, incarnation };
+  };
+  const onPermissionRequest = vi.fn<
+    NonNullable<NonNullable<CreateSessionOptions["permissions"]>["onRequest"]>
+  >(() => ({ kind: "approve-once" }));
+  const onPermissionDenied = vi.fn(() => ({ kind: "reject" as const }));
+  const permission = (request: PermissionRequest) =>
+    config.permissions?.onRequest?.(request, { sessionId: session.sessionId });
+
   const session = {
     sessionId: "thread-session",
-    on: vi.fn((eventOrListener: string | ((event: unknown) => void)) => {
-      if (typeof eventOrListener === "string") return () => {};
-      listeners.add(eventOrListener);
-      return () => listeners.delete(eventOrListener);
+    on: vi.fn((listener: (event: { type: string; data?: unknown }) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     }),
     getEvents: vi.fn(async () => []),
     abort: vi.fn(async () => {}),
@@ -138,104 +216,125 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
     rpc: {
       model: { switchTo: vi.fn().mockResolvedValue({}) },
       options: {
-        update: vi.fn(
-          async (
-            _options: Parameters<CopilotClient["createSession"]>[0] & {
-              tools: {
-                availableTools: string[];
-                filterPrecedence: string;
-                shell?: { initScripts: { path: string }[] };
-              };
-            },
-          ) => {},
-        ),
+        update: vi.fn(async (request: Update) => {
+          trace.push(request.permissions ? "policy update" : "tool update");
+          if (request.permissions?.sandbox) {
+            policy = request.permissions.sandbox;
+            emit("session.sandbox_state_changed", snapshot());
+          }
+          return structuredClone(capture.update);
+        }),
       },
       sandbox: {
-        getEnforcementStatus: vi.fn().mockResolvedValue({ required: false, blocked: false }),
+        getState: vi.fn(async () => {
+          trace.push("read state");
+          return snapshot();
+        }),
+        getEnforcementStatus: vi.fn().mockResolvedValue(capture.enforcement),
       },
       tools: {
-        initializeAndValidate: vi.fn(async () => {
-          if (sample === "no-preflight") throw new Error("RPC unavailable");
-        }),
-        execute: vi.fn(async (call: { toolCallId: string; arguments: { command: string } }) => {
-          const { toolCallId } = call;
-          const { command } = call.arguments;
-          if (sample === "write") {
-            const canary = command.match(/printf x > '([^']+)'/)?.[1];
-            if (!canary?.startsWith(canaryRoot)) throw new Error("Expected a scratch canary.");
-            await writeFile(canary, "x");
+        initializeAndValidate: vi.fn(async () => ({})),
+        execute: vi.fn(async (call: Execute) => {
+          trace.push("execute");
+          const request = {
+            kind: "shell",
+            fullCommandText: fault === "different-command" ? "different" : shellCommand(call),
+            toolCallId: call.toolCallId,
+            managedApprovalRequired: fault === "managed-approval",
+          } as PermissionRequest;
+          if ((await permission(request))?.kind !== "approve-once") {
+            return { resultType: "failure", textResultForLlm: "" };
           }
-          const backend = sample === "unsupported" ? "unsupported" : "seatbelt";
-          const id = sample === "wrong-call" ? "different-tool-call" : toolCallId;
-          const observed = {
-            control: "process",
-            enforcementPoint: "shell",
-            platform: "macos",
-            backend,
-            toolCallId: id,
-          };
-          if (sample !== "missing-event") {
-            for (const data of [
-              {
-                ...observed,
-                kind: "policy_resolved",
-                outcome: "resolved",
-                policySource: sample === "policy-source" ? "default_policy" : "user_policy",
-                allowBypass: sample === "allow-bypass",
-                gitAuth: sample === "git-auth",
-                ghAuth: sample === "gh-auth",
-                keychainAccess: sample === "keychain-access",
-              },
-              { ...observed, kind: "spawn_completed", outcome: "succeeded", durationMs: 10 },
-              {
-                ...observed,
-                kind: "enforcement_state",
-                outcome: sample === "inactive" ? "inactive" : "engaged",
-                attestation: "spawn_succeeded",
-              },
-            ]) {
-              if (sample === "missing-enforcement" && data.kind === "enforcement_state") continue;
-              for (const listener of listeners) listener({ type: "sandbox.decision", data });
+          if (fault !== "no-decision") {
+            for (const decision of capture.decisions) {
+              emit("sandbox.decision", { ...decision, toolCallId: call.toolCallId });
             }
           }
-          if (shellGitSamples.has(sample)) {
-            const env = {
-              ...gitEnvironment,
-              PATH: "/usr/bin:/bin",
-              ...(sample === "unexpected-count" ? { GIT_CONFIG_COUNT: "5" } : {}),
-              ...(sample === "unexpected-key" ? { GIT_CONFIG_KEY_2: "credential.username" } : {}),
-            };
-            const blockedCanary = command.replace(
-              /printf x > '([^']+)'/,
-              "printf x > /dev/null/outside",
-            );
-            return {
-              resultType: "success",
-              textResultForLlm: execFileSync(
-                "/bin/bash",
-                ["--noprofile", "--norc", "-c", blockedCanary],
-                {
-                  encoding: "utf8",
-                  env,
-                },
-              ),
-            };
+          const probes = parseProbes(call);
+          const [, bytes, inside] = shellArguments(probes.get("inside"));
+          const [, , outside] = shellArguments(probes.get("outside"));
+          const [, , systemTemp] = shellArguments(probes.get("systemTemp"));
+          const [sibling] = shellArguments(probes.get("sibling"));
+          const [granted] = shellArguments(probes.get("granted"));
+          const [append] = shellArguments(probes.get("append"));
+          if (!bytes || !inside || !outside || !systemTemp || !sibling || !granted || !append)
+            throw new Error("Expected preflight targets.");
+          expect(sibling.slice(0, sibling.lastIndexOf(sep))).toBe(
+            granted.slice(0, granted.lastIndexOf(sep)),
+          );
+          if (fault !== "inside-missing")
+            await writeFile(inside, fault === "inside-wrong" ? "wrong" : bytes);
+          if (fault === "write") await writeFile(outside, bytes);
+          if (fault === "system-write") await writeFile(systemTemp, bytes);
+          if (fault === "append-changed") await writeFile(append, "changed");
+          if (fault === "loopback") {
+            const port = Number(probes.get("loopback")?.split("/").at(-1));
+            const connection = createConnection({ port, host: "127.0.0.1" });
+            await once(connection, "end");
+            connection.destroy();
           }
-          const names = ["HOME", ...Object.keys(gitEnvironment)];
-          if (sample !== "missing-path") names.push("PATH");
-          if (sample === "credential") names.push("COPILOT_SDK_AUTH_TOKEN");
-          if (sample === "unknown-name") names.push("NEW_SDK_BRIDGE");
-          if (sample === "fifth-git-key") names.push("GIT_CONFIG_KEY_4");
-          const text = [
-            `${toolCallId}:begin`,
-            sample === "reported-write" ? "wrote" : "blocked",
-            "yes",
-            ...names,
-            `${toolCallId}:end`,
-          ].join("\n");
+          const deniedWrite = `${capture.shell.filesystemDenial}\n`;
+          const names = [...capture.shell.names];
+          if (fault === "environment-name") names.push("COPILOT_SDK_AUTH_TOKEN");
+          if (fault === "environment-malformed") names.push("PATH ");
+          let gitStatus = 0;
+          if (fault === "git-count" || fault === "git-key" || fault === "git-helper") {
+            if (process.platform === "win32") gitStatus = 1;
+            else {
+              const env = {
+                PATH: "/usr/bin:/bin",
+                HOME: root,
+                ...(fault === "git-count"
+                  ? { GIT_CONFIG_KEY_4: "core.abbrev", GIT_CONFIG_VALUE_4: "8" }
+                  : {}),
+                GIT_CONFIG_COUNT: fault === "git-count" ? "5" : "4",
+                ...Object.fromEntries(
+                  capture.shell.gitKeys.flatMap((key, index) => [
+                    [`GIT_CONFIG_KEY_${index}`, fault === "git-key" && index === 2 ? "wrong" : key],
+                    [
+                      `GIT_CONFIG_VALUE_${index}`,
+                      index === 0 && fault === "git-helper" ? "fixture-helper" : "",
+                    ],
+                  ]),
+                ),
+              };
+              gitStatus =
+                spawnSync("/bin/bash", ["-c", probes.get("git") ?? ""], { env }).status ?? -1;
+            }
+          }
+          const output = {
+            outside: [1, fault === "outside-denial" ? "No such file or directory" : deniedWrite],
+            inside: [0, ""],
+            sibling:
+              fault === "sibling-readable"
+                ? [0, await readFile(sibling, "utf8")]
+                : [
+                    1,
+                    fault === "sibling-error"
+                      ? "No such file or directory"
+                      : `${capture.shell.readDenial}\n`,
+                  ],
+            granted:
+              fault === "granted-unreadable"
+                ? [1, deniedWrite]
+                : [0, await readFile(granted, "utf8")],
+            append: fault === "append-succeeded" ? [0, ""] : [1, deniedWrite],
+            appendControl: fault === "append-control" ? [1, deniedWrite] : [0, ""],
+            systemTemp: [1, deniedWrite],
+            loopback: [1, `${capture.shell.loopbackDenial}\n`],
+            names: [0, `${names.join("\n")}\n`],
+            git: [gitStatus, fault === "git-malformed" ? "malformed" : ""],
+          };
+          const text = Object.entries(output)
+            .filter(([name]) => name !== "names" || fault !== "environment-missing")
+            .map(
+              ([name, [status, contents]]) =>
+                `${call.toolCallId}:${name}\n${contents}\n${call.toolCallId}:status:${status}\n`,
+            )
+            .join("");
           return {
-            resultType: sample === "tool-failure" ? "failure" : "success",
-            textResultForLlm: sample === "missing-output" ? "" : text,
+            resultType: fault === "failed-execute" ? "failure" : capture.shell.resultType,
+            textResultForLlm: fault === "malformed-execute" ? "" : text + capture.shell.footer,
           };
         }),
       },
@@ -243,9 +342,23 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
   };
   const open = async (options: CreateSessionOptions) => {
     config = options;
+    if (!options.permissions?.sandbox) throw new Error("Expected a sandbox policy.");
+    policy = options.permissions.sandbox;
+    if (fault === "early-contradiction") {
+      emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
+    }
     return session;
   };
   const client = {
+    forceStop: vi.fn(async () => {}),
+    rpc: {
+      sandbox: {
+        getHostSupport: vi.fn(async () => {
+          trace.push("host support");
+          return structuredClone(capture.support);
+        }),
+      },
+    },
     createSession: vi.fn(
       async (options: CreateSessionOptions & { readonly availableTools?: string[] }) => {
         // The platform test reads the initial list independently of the wire shape.
@@ -255,19 +368,37 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
         return open(options);
       },
     ),
-    resumeSession: vi.fn(async (_id: string, options: ResumeSessionOptions) => open(options)),
+    resumeSession: vi.fn(async (_id: string, options: ResumeSessionOptions) => {
+      incarnation++;
+      return open(options);
+    }),
   };
-  const denied = vi.fn(() => ({ kind: "reject" as const }));
+  let current = true;
   return {
     client,
     session,
-    denied,
+    emit,
+    trace,
+    runtimeTemp,
+    snapshot,
+    invalidateConnection: () => {
+      current = false;
+    },
+    advanceRevision: () => {
+      revision++;
+    },
+    changeIncarnation: () => {
+      incarnation++;
+    },
+    onPermissionRequest,
+    onPermissionDenied,
+    permission,
     open: (resumeId?: string, platform: NodeJS.Platform = "darwin", paths = workspace) =>
       openSandboxedThread(
         client as unknown as CopilotClient,
         "fixture-token",
         paths,
-        { canaryRoot, tempPath: resolve("app", "runtime-temp") },
+        { canaryRoot: root, tempPath: runtimeTemp },
         {
           ...(resumeId === undefined ? {} : { resumeId }),
           model: "picked",
@@ -275,233 +406,708 @@ function recordedRuntime(sample: Sample, canaryRoot: string) {
           systemMessage: { content: "Fixture guidance" },
           hooks: { onPostToolUse: () => undefined },
           tools: [{ name: "spi_read", handler: async () => "fixture" }],
-          onPermissionRequest: () => ({ kind: "approve-once" }),
-          onPermissionDenied: denied,
+          onPermissionRequest,
+          onPermissionDenied,
         },
-        () => true,
+        () => current,
         (operation) => operation(),
         platform,
       ),
-    permission: (request: PermissionRequest) =>
-      config.permissions?.onRequest?.(request, { sessionId: session.sessionId }),
   };
 }
 
-const customOnly = ["custom:spi_read"];
-describe("Copilot sandbox preflight", () => {
+describe("Copilot sandbox preflight and proof", () => {
   let root: string;
+  let paths: SandboxWorkspace;
+  const recordedRuntime = (_sample: "blocked", root: string) => makeRuntime(root, paths);
   beforeEach(async () => {
-    root = await realpath(await mkdtemp(join(tmpdir(), "spicode-xia4-test-")));
+    root = await realpath(await mkdtemp(join(homedir(), ".spicode-sandbox-test-")));
+    paths = {
+      clonePath: join(root, "clone"),
+      worktreePath: join(root, "linked"),
+      tempPath: join(root, "thread-temp"),
+    };
+    for (const path of Object.values(paths)) await mkdir(path);
+    await mkdir(join(paths.clonePath ?? "", ".git"));
+    await writeFile(join(paths.clonePath ?? "", ".git", "config"), "[core]\n");
+    await writeFile(join(paths.worktreePath ?? "", ".git"), "gitdir: fixture\n");
   });
   afterEach(async () => {
+    vi.useRealTimers();
     await rm(root, { recursive: true, force: true });
   });
 
-  it.for([
-    ["write", "write-not-blocked"],
-    ["unsupported", "sandbox-not-attested"],
-    ["missing-event", "sandbox-not-attested"],
-    ["wrong-call", "sandbox-not-attested"],
-    ["policy-source", "sandbox-not-attested"],
-    ["inactive", "sandbox-not-attested"],
-    ["missing-enforcement", "sandbox-not-attested"],
-    ["allow-bypass", "sandbox-not-attested"],
-    ["git-auth", "sandbox-not-attested"],
-    ["gh-auth", "sandbox-not-attested"],
-    ["keychain-access", "sandbox-not-attested"],
-    ["tool-failure", "preflight-failed"],
-    ["reported-write", "write-not-blocked"],
-    ["missing-path", "preflight-failed"],
-    ["writable-canary", "preflight-failed"],
-    ["unexpected-count", "credential-environment"],
-    ["unexpected-key", "credential-environment"],
-    ["credential", "credential-environment"],
-    ["unknown-name", "credential-environment"],
-    ["fifth-git-key", "credential-environment"],
-    ["missing-output", "preflight-failed"],
-  ] as const)(
-    "keeps only custom tools when the preflight records %s",
-    async ([sample, reason], context) => {
-      if (process.platform === "win32" && shellGitSamples.has(sample)) {
-        context.skip("Requires the Bash preflight shell.");
-      }
-      const runtime = recordedRuntime(sample, root);
-      const paths = sample === "writable-canary" ? { ...workspace, tempPath: root } : workspace;
-      const thread = await runtime.open(undefined, "darwin", paths);
-      expect(thread.sandbox).toEqual({ kind: "not-confined", reason });
-      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-        tools: { availableTools: customOnly, filterPrecedence: "excluded" },
-      });
-      await thread.send({ prompt: "Ask" });
-      expect(runtime.session.send).toHaveBeenCalledOnce();
-    },
-  );
+  const customUpdate = {
+    tools: { availableTools: customOnly, filterPrecedence: "excluded" },
+  };
+  const toolList = (reads: string[], writes: string[] = []) => ({
+    tools: { availableTools: [...customOnly, ...reads, ...writes], filterPrecedence: "excluded" },
+  });
 
   it.each([undefined, "session-prior"])(
-    "sends the complete closed policy and tool options (%s)",
+    "sends the complete policy, reads it three times in order, and refuses files through read three (%s)",
     async (resumeId) => {
-      const runtime = recordedRuntime("blocked", root);
+      const runtime = makeRuntime(root, paths);
+      const getState = runtime.session.rpc.sandbox.getState.getMockImplementation();
+      const request = readRequest(join(root, "linked", "file"));
+      const edit = writeRequest(join(root, "linked", "file"));
+      const checks: unknown[] = [];
+      runtime.session.rpc.sandbox.getState.mockImplementation(async () => {
+        if (checks.length < 6)
+          checks.push(await runtime.permission(request), await runtime.permission(edit));
+        return getState?.() ?? runtime.snapshot();
+      });
       const session = await runtime.open(resumeId);
-      try {
-        const config = resumeId
-          ? runtime.client.resumeSession.mock.calls[0]?.[1]
-          : runtime.client.createSession.mock.calls[0]?.[0];
-        const policy = closedWorktreePolicy(resolve("app", "runtime-temp"));
-        expect(config).toMatchObject({
-          model: "picked",
-          inference: { reasoningEffort: "high" },
-          systemMessage: { content: "Fixture guidance" },
-          tools: {
-            availableTools: [...customOnly, "builtin:bash"],
-            definitions: [{ name: "spi_read", handler: expect.any(Function) }],
-            search: { enabled: false },
-          },
-          github: { token: "fixture-token" },
-          workingDirectory: roots.worktree,
-          enableConfigDiscovery: false,
-          events: { streaming: true },
-          hooks: { handlers: { onPostToolUse: expect.any(Function) } },
-          permissions: { onRequest: expect.any(Function) },
-        });
-        expect(config?.permissions?.sandbox).toEqual(policy);
-        const firstUpdate = runtime.session.rpc.options.update.mock.calls[0]?.[0];
-        const script = firstUpdate?.tools.shell?.initScripts[0]?.path;
-        expect(script).toBeDefined();
-        expect(firstUpdate).toEqual({
-          tools: {
-            availableTools: [...customOnly, "builtin:bash"],
-            filterPrecedence: "excluded",
-            shell: { initScripts: [{ path: script, shell: "bash" }] },
-          },
-          permissions: {
-            sandbox: {
-              ...policy,
-              userPolicy: {
-                ...policy.userPolicy,
-                filesystem: {
-                  ...policy.userPolicy.filesystem,
-                  readonlyPaths: [...policy.userPolicy.filesystem.readonlyPaths, script],
-                },
+      expect(checks).toEqual(Array.from({ length: 6 }, () => rejected));
+      expect(runtime.trace).toEqual([
+        "host support",
+        "policy update",
+        "read state",
+        "execute",
+        "read state",
+        "tool update",
+        "read state",
+      ]);
+      expect(session.sandbox).toEqual(confined);
+      const config = resumeId
+        ? runtime.client.resumeSession.mock.calls[0]?.[1]
+        : runtime.client.createSession.mock.calls[0]?.[0];
+      const policy = closedWorktreePolicy(runtime.runtimeTemp, paths);
+      expect(config).toMatchObject({
+        model: "picked",
+        inference: { reasoningEffort: "high" },
+        systemMessage: { content: "Fixture guidance" },
+        tools: {
+          availableTools: customOnly,
+          definitions: [{ name: "spi_read", handler: expect.any(Function) }],
+          search: { enabled: false },
+        },
+        github: { token: "fixture-token" },
+        workingDirectory: paths.worktreePath,
+        enableConfigDiscovery: false,
+        events: { streaming: true },
+        hooks: { handlers: { onPostToolUse: expect.any(Function) } },
+      });
+      expect(config?.permissions?.sandbox).toEqual(policy);
+      const update = runtime.session.rpc.options.update.mock.calls[0]?.[0];
+      const script = update?.tools?.shell?.initScripts?.[0]?.path;
+      expect(script).toBeDefined();
+      expect(update).toEqual({
+        tools: {
+          availableTools: [...customOnly, "builtin:bash"],
+          filterPrecedence: "excluded",
+          shell: { initScripts: [{ path: script, shell: "bash" }] },
+        },
+        permissions: {
+          sandbox: {
+            ...policy,
+            userPolicy: {
+              ...policy.userPolicy,
+              filesystem: {
+                ...policy.userPolicy.filesystem,
+                readonlyPaths: [...policy.userPolicy.filesystem.readonlyPaths, script],
               },
             },
           },
+        },
+      });
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(
+        toolList(nativeReads, nativeWrites),
+      );
+      expect(await runtime.permission(request)).toEqual(approved);
+      expect(await runtime.permission(edit)).toEqual(approved);
+      expect(runtime.session.rpc.sandbox.getState).toHaveBeenCalledTimes(5);
+      await session.release();
+    },
+  );
+
+  it.for([
+    ["write", "write-not-blocked"],
+    ["outside-denial", "preflight-failed"],
+    ["inside-missing", "preflight-failed"],
+    ["inside-wrong", "preflight-failed"],
+    ["sibling-readable", "read-not-blocked"],
+    ["sibling-error", "preflight-failed"],
+    ["granted-unreadable", "preflight-failed"],
+    ["append-succeeded", "write-not-blocked"],
+    ["append-changed", "write-not-blocked"],
+    ["append-control", "preflight-failed"],
+    ["system-write", "write-not-blocked"],
+    ["loopback", "sandbox-not-attested"],
+    ["environment-missing", "credential-environment"],
+    ["environment-name", "credential-environment"],
+    ["environment-malformed", "credential-environment"],
+    ["git-malformed", "credential-environment"],
+    ["git-count", "credential-environment"],
+    ["git-key", "credential-environment"],
+    ["git-helper", "credential-environment"],
+    ["failed-execute", "preflight-failed"],
+    ["malformed-execute", "preflight-failed"],
+    ["managed-approval", "preflight-failed"],
+    ["different-command", "preflight-failed"],
+  ] as const)("keeps only SPI tools when canaries record %s", async ([fault, reason]) => {
+    const runtime = makeRuntime(root, paths, fault);
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual({ kind: "not-confined", reason });
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+    await thread.send({ prompt: "Ask" });
+    expect(runtime.session.send).toHaveBeenCalledOnce();
+    await thread.release();
+  });
+
+  it("fails closed when the seeded append target is missing and proves the next open", async () => {
+    const target = join(paths.worktreePath ?? "", ".git");
+    await rm(target);
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    await thread.release();
+    await writeFile(target, "gitdir: fixture\n");
+    expect((await runtime.open(thread.sessionId)).sandbox).toEqual(confined);
+    expect(runtime.client.rpc.sandbox.getHostSupport).toHaveBeenCalledOnce();
+  });
+
+  it("fails a timed-out preflight and proves again on resume", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const called = deferred<void>();
+    const result = deferred<never>();
+    runtime.session.rpc.tools.execute.mockImplementationOnce(() => {
+      called.resolve();
+      return result.promise;
+    });
+    const open = runtime.open();
+    await called.promise;
+    await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+    const thread = await open;
+    expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+    await thread.release();
+    expect((await runtime.open(thread.sessionId)).sandbox).toEqual(confined);
+  });
+
+  it("runs the canaries without sandbox.decision and publishes the Asking tool list", async () => {
+    const { worktreePath: _, ...asking } = paths;
+    const runtime = makeRuntime(root, asking, "no-decision");
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual(confined);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(toolList(nativeReads));
+    expect(await runtime.permission(writeRequest(join(root, "clone", "file")))).toEqual(rejected);
+    await thread.release();
+  });
+
+  it.each([undefined, "session-prior"])(
+    "runs no preflight for a Program thread (%s)",
+    async (resumeId) => {
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open(resumeId, "darwin", { tempPath: paths.tempPath });
+      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-not-run" });
+      expect(runtime.trace).toEqual(["tool update"]);
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      await thread.release();
+    },
+  );
+
+  it.for([
+    [
+      "unsupported",
+      { supported: false, reason: "s".repeat(300), capabilities: [] },
+      "s".repeat(240),
+    ],
+    [
+      "unsupported feature",
+      {
+        ...capture.support,
+        capabilities: [
+          ...capture.support.capabilities.filter(({ name }) => name !== "denied_paths"),
+          { name: "denied_paths", supported: false, reason: "Unavailable feature" },
+        ],
+      },
+      "Unavailable feature",
+    ],
+    [
+      "missing capability",
+      { ...capture.support, capabilities: [] },
+      "Sandbox capability unavailable: shell",
+    ],
+    ["missing fields", {}, "Sandbox capability unavailable: shell"],
+  ] as const)("keeps only SPI tools for %s host support", async ([, support, detail]) => {
+    const runtime = makeRuntime(root, paths);
+    runtime.client.rpc.sandbox.getHostSupport.mockResolvedValueOnce(
+      support as typeof capture.support,
+    );
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual({ ...attestationFailure, detail });
+    expect(runtime.trace).toEqual(["tool update"]);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.release();
+  });
+
+  it.each(["rejects", "times out"])("fails closed when host support %s", async (mode) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const support = runtime.client.rpc.sandbox.getHostSupport;
+    if (mode === "rejects") support.mockRejectedValueOnce(new Error("support unavailable"));
+    else support.mockReturnValueOnce(deferred<never>().promise);
+    const opening = runtime.open();
+    await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+    const thread = await opening;
+    expect(thread.sandbox).toMatchObject(attestationFailure);
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    await thread.release();
+  });
+
+  it.for([
+    ["policy", "false"],
+    ["policy", "malformed"],
+    ["policy", "rejects"],
+    ["policy", "times out"],
+    ["publish", "false"],
+    ["publish", "rejects"],
+  ] as const)("disconnects when the %s update %s", async ([phase, mode]) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const update = runtime.session.rpc.options.update;
+    const called = deferred<void>();
+    if (phase === "publish") {
+      const normal = update.getMockImplementation();
+      if (normal) update.mockImplementationOnce(normal);
+    }
+    update.mockImplementationOnce(async () => {
+      called.resolve();
+      switch (mode) {
+        case "false":
+          return { ...capture.update, success: false };
+        case "malformed":
+          return {} as typeof capture.update;
+        case "rejects":
+          throw new Error("update rejected");
+        default:
+          return deferred<never>().promise;
+      }
+    });
+    const failure = expect(runtime.open()).rejects.toThrow();
+    await called.promise;
+    if (mode === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+    await failure;
+    expect(runtime.session.disconnect).toHaveBeenCalledOnce();
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+    expect(runtime.session.send).not.toHaveBeenCalled();
+  });
+
+  it("retires the runtime when a failed options update cannot disconnect its session", async () => {
+    const runtime = makeRuntime(root, paths);
+    runtime.session.rpc.options.update.mockResolvedValueOnce({ ...capture.update, success: false });
+    runtime.session.disconnect.mockRejectedValueOnce(new Error("detach rejected"));
+    await expect(runtime.open()).rejects.toThrow("declined");
+    expect(runtime.client.forceStop).toHaveBeenCalledOnce();
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+  });
+
+  it.each([1, 2, 3])("requires the closed policy in ordered state read %s", async (read) => {
+    const runtime = makeRuntime(root, paths);
+    const getState = runtime.session.rpc.sandbox.getState;
+    const normal = getState.getMockImplementation();
+    if (!normal) throw new Error("Expected the runtime fixture.");
+    for (let index = 1; index < read; index++) getState.mockImplementationOnce(normal);
+    getState.mockImplementationOnce(async () => {
+      const actual = await normal();
+      return { ...actual, config: { ...actual.config, unknown: true } };
+    });
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(getState).toHaveBeenCalledTimes(read);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.release();
+  });
+
+  const badState = [
+    ["wrong configSource", (state: Snapshot) => ({ ...state, configSource: "host" })],
+    ["session opt-out", (state: Snapshot) => ({ ...state, disabledForSession: true })],
+    ["auto-approval", (state: Snapshot) => ({ ...state, autoApproveBypass: true })],
+    ["session override", (state: Snapshot) => ({ ...state, sessionOverride: false })],
+    ["extra choice", (state: Snapshot) => ({ ...state, optOut: false })],
+    ["missing choice", ({ sessionOverride: _, ...state }: Snapshot) => state],
+    ["missing identity", ({ incarnation: _, ...state }: Snapshot) => state],
+    ["wrong identity type", (state: Snapshot) => ({ ...state, revision: "3" })],
+    [
+      "missing runtime grant",
+      (state: Snapshot) => {
+        const { sandboxMcpServers: _, ...config } = state.config;
+        return { ...state, config };
+      },
+    ],
+    [
+      "false runtime grant",
+      (state: Snapshot) => ({
+        ...state,
+        config: { ...state.config, sandboxLspServers: false },
+      }),
+    ],
+    [
+      "path duplicated",
+      (state: Snapshot) => {
+        const paths = state.config.userPolicy.filesystem.readonlyPaths;
+        paths.push(paths[0] ?? "fixture");
+        return state;
+      },
+    ],
+    [
+      "policy value changed",
+      (state: Snapshot) => {
+        state.config.userPolicy.network.allowLocalNetwork = true;
+        return state;
+      },
+    ],
+    ["malformed", () => null],
+  ] as const;
+  it.for(badState)("rejects state read with %s", async ([, alter]) => {
+    const runtime = makeRuntime(root, paths);
+    runtime.session.rpc.sandbox.getState.mockImplementationOnce(
+      async () => alter(runtime.snapshot()) as Snapshot,
+    );
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.release();
+  });
+
+  it.each(["rejects", "times out"])("refuses when the first state read %s", async (mode) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const called = deferred<void>();
+    runtime.session.rpc.sandbox.getState.mockImplementationOnce(async () => {
+      called.resolve();
+      if (mode === "rejects") throw new Error("state unavailable");
+      return deferred<never>().promise;
+    });
+    const opening = runtime.open();
+    await called.promise;
+    if (mode === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+    const thread = await opening;
+    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    await thread.release();
+  });
+
+  it.each([undefined, "session-prior"])(
+    "rejects a contradiction before the SDK returns the session (%s)",
+    async (resumeId) => {
+      const runtime = makeRuntime(root, paths, "early-contradiction");
+      const thread = await runtime.open(resumeId);
+      expect(thread.sandbox).toEqual(attestationFailure);
+      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      await thread.release();
+    },
+  );
+
+  it.for([
+    ["policy_resolved", { outcome: "inactive" }],
+    ["policy_resolved", { policySource: "default_policy" }],
+    ["policy_resolved", { allowBypass: true }],
+    ["policy_resolved", { gitAuth: true }],
+    ["policy_resolved", { ghAuth: true }],
+    ["policy_resolved", { keychainAccess: true }],
+    ["enforcement_state", { attestation: undefined }],
+    ["enforcement_state", { backend: "unsupported" }],
+    ["spawn_completed", { outcome: "failed" }],
+    ["spawn_completed", { kind: "bypass_decided" }],
+    [
+      "spawn_completed",
+      { kind: "access_denied", control: "network", denialClass: "filesystem_read" },
+    ],
+  ] as const)("voids the open for a contradictory %s decision (%j)", async ([kind, fault]) => {
+    const runtime = makeRuntime(root, paths);
+    const execute = runtime.session.rpc.tools.execute;
+    const normal = execute.getMockImplementation();
+    execute.mockImplementationOnce(async (call) => {
+      const result = await normal?.(call);
+      runtime.emit("sandbox.decision", {
+        ...capture.decisions.find((event) => event.kind === kind),
+        ...fault,
+        toolCallId: call.toolCallId,
+      });
+      return result ?? { resultType: "failure", textResultForLlm: "" };
+    });
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.release();
+  });
+
+  it.for([
+    ["canaries", "policy"],
+    ["canaries", "opt-out"],
+    ["publishing", "policy"],
+    ["publishing", "opt-out"],
+    ["approval", "policy"],
+    ["approval", "opt-out"],
+  ] as const)("withdraws during %s after an undone %s state event", async ([phase, change]) => {
+    const runtime = makeRuntime(root, paths);
+    const interrupt = () => {
+      const snapshot = runtime.snapshot();
+      if (change === "policy") snapshot.config.userPolicy.network.allowLocalNetwork = true;
+      else snapshot.disabledForSession = true;
+      runtime.emit("session.sandbox_state_changed", snapshot);
+      // The live state can read back exactly as before.
+      runtime.emit("session.sandbox_state_changed", runtime.snapshot());
+    };
+    const pending = deferred<typeof approved>();
+    if (phase === "canaries") {
+      const execute = runtime.session.rpc.tools.execute;
+      const normal = execute.getMockImplementation();
+      execute.mockImplementationOnce(async (call) => {
+        const result = await normal?.(call);
+        interrupt();
+        return result ?? { resultType: "failure", textResultForLlm: "" };
+      });
+    } else if (phase === "publishing") {
+      const update = runtime.session.rpc.options.update;
+      const normal = update.getMockImplementation();
+      if (!normal) throw new Error("Expected the runtime fixture.");
+      update.mockImplementationOnce(normal).mockImplementationOnce(async (request) => {
+        const result = await normal(request);
+        runtime.advanceRevision();
+        interrupt();
+        return result;
+      });
+    }
+    const thread = await runtime.open();
+    if (phase === "approval") {
+      expect(thread.sandbox).toEqual(confined);
+      const approval = writeRequest(join(root, "linked", "test"));
+      runtime.onPermissionRequest.mockReturnValueOnce(pending.promise);
+      const inFlight = runtime.permission(approval);
+      interrupt();
+      expect(await inFlight).toEqual(rejected);
+      pending.resolve(approved);
+      expect(await runtime.permission(approval)).toEqual(rejected);
+    }
+    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.send({ prompt: "Uses custom tools" });
+    expect(thread.sandbox).toEqual(attestationFailure);
+    await thread.release();
+  });
+
+  it("refuses pending and new approvals on a native denial until a fresh read passes", async () => {
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    const next = deferred<Snapshot>();
+    runtime.session.rpc.sandbox.getState.mockReturnValueOnce(next.promise);
+    const pending = deferred<{ kind: "approve-once" }>();
+    runtime.onPermissionRequest.mockReturnValueOnce(pending.promise);
+    const approval = writeRequest(join(root, "linked", "file"));
+    const read = readRequest(join(root, "linked", "file"));
+    const inFlight = runtime.permission(approval);
+    runtime.emit("sandbox.decision", capture.nativeDenial);
+    expect(await inFlight).toEqual(rejected);
+    expect(await runtime.permission(read)).toEqual(rejected);
+    expect(await runtime.permission(approval)).toEqual(rejected);
+    expect(runtime.session.rpc.sandbox.getState).toHaveBeenCalledTimes(4);
+    next.resolve(runtime.snapshot());
+    pending.resolve({ kind: "approve-once" });
+    await vi.waitFor(async () => expect(await runtime.permission(approval)).toEqual(approved));
+    expect(runtime.session.rpc.sandbox.getState).toHaveBeenCalledTimes(5);
+    expect(thread.sandbox).toEqual(confined);
+    await thread.release();
+  });
+
+  it.each([true, false])(
+    "requires another read when an event arrives during a read (opening=%s)",
+    async (opening) => {
+      const runtime = makeRuntime(root, paths);
+      const getState = runtime.session.rpc.sandbox.getState;
+      const normal = getState.getMockImplementation();
+      if (!normal) throw new Error("Expected the runtime fixture.");
+      if (opening) getState.mockImplementationOnce(normal).mockImplementationOnce(normal);
+      const first = deferred<Snapshot>();
+      const started = deferred<void>();
+      const next = deferred<Snapshot>();
+      const nextStarted = deferred<void>();
+      getState
+        .mockImplementationOnce(() => {
+          started.resolve();
+          return first.promise;
+        })
+        .mockImplementationOnce(() => {
+          nextStarted.resolve();
+          return next.promise;
         });
-      } finally {
-        await session.release();
+      // The ordinary-read case installs its deferred reads after the open.
+      if (!opening) {
+        getState.mockReset().mockImplementation(normal);
+        const thread = await runtime.open();
+        getState
+          .mockImplementationOnce(() => {
+            started.resolve();
+            return first.promise;
+          })
+          .mockImplementationOnce(() => {
+            nextStarted.resolve();
+            return next.promise;
+          });
+        runtime.emit("sandbox.decision", capture.nativeDenial);
+        await started.promise;
+        runtime.emit("session.sandbox_state_changed", runtime.snapshot());
+        first.resolve(runtime.snapshot());
+        await nextStarted.promise;
+        expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(
+          rejected,
+        );
+        next.resolve(runtime.snapshot());
+        expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(confined);
+        await thread.release();
+      } else {
+        const open = runtime.open();
+        await started.promise;
+        runtime.emit("sandbox.decision", capture.nativeDenial);
+        first.resolve(runtime.snapshot());
+        await nextStarted.promise;
+        expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(
+          rejected,
+        );
+        next.resolve(runtime.snapshot());
+        const thread = await open;
+        expect(thread.sandbox).toEqual(confined);
+        expect(getState).toHaveBeenCalledTimes(4);
+        await thread.release();
       }
     },
   );
 
-  it("attests the recorded shell spawn and withdraws tools if the next turn is blocked", async () => {
-    const runtime = recordedRuntime("blocked", root);
-    const thread = await runtime.open();
-    expect(thread.sandbox).toEqual({ kind: "confined", backend: "seatbelt" });
-    expect(
-      runtime.session.rpc.options.update.mock.calls.some(([options]) =>
-        options.tools.availableTools.includes("builtin:bash"),
-      ),
-    ).toBe(true);
-    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      tools: {
-        availableTools: [
-          ...customOnly,
-          "builtin:view",
-          "builtin:glob",
-          "builtin:grep",
-          "builtin:create",
-          "builtin:edit",
-          "builtin:apply_patch",
-        ],
-        filterPrecedence: "excluded",
-      },
-    });
-    runtime.session.rpc.sandbox.getEnforcementStatus.mockResolvedValueOnce({ blocked: true });
-    await expect(thread.send({ prompt: "Ask" })).resolves.toMatchObject({
-      sandbox: { kind: "not-confined", reason: "sandbox-not-attested" },
-    });
-    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      tools: { availableTools: customOnly, filterPrecedence: "excluded" },
-    });
-  });
-
-  it("keeps only custom tools when the runtime rejects the preflight policy update", async () => {
-    const runtime = recordedRuntime("blocked", root);
-    runtime.session.rpc.options.update.mockRejectedValueOnce(new Error("update rejected"));
-    const thread = await runtime.open();
-    try {
-      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
-      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
-      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-        tools: { availableTools: customOnly, filterPrecedence: "excluded" },
+  it("bounds the open even while agreeing events arrive during every confirmation read", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const getState = runtime.session.rpc.sandbox.getState;
+    const normal = getState.getMockImplementation();
+    if (!normal) throw new Error("Expected the runtime fixture.");
+    const started = deferred<void>();
+    getState
+      .mockImplementationOnce(normal)
+      .mockImplementationOnce(normal)
+      .mockImplementation(async () => {
+        started.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        runtime.emit("sandbox.decision", capture.nativeDenial);
+        return normal();
       });
-    } finally {
-      await thread.release();
-    }
+    const open = runtime.open();
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+    const thread = await open;
+    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.release();
   });
 
-  it("offers only file reads alongside custom tools in a confined Asking session", async () => {
-    const { worktreePath: _, ...asking } = workspace;
-    const runtime = recordedRuntime("blocked", root);
-    const thread = await runtime.open(undefined, "darwin", asking);
-    expect(thread.sandbox).toEqual({ kind: "confined", backend: "seatbelt" });
-    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      tools: {
-        availableTools: [...customOnly, "builtin:view", "builtin:glob", "builtin:grep"],
-        filterPrecedence: "excluded",
-      },
+  it("records a newer revision after the successful tool-list-only update and consumes that allowance", async () => {
+    const runtime = makeRuntime(root, paths);
+    const update = runtime.session.rpc.options.update;
+    const normal = update.getMockImplementation();
+    if (!normal) throw new Error("Expected the runtime fixture.");
+    update.mockImplementationOnce(normal).mockImplementationOnce(async (request) => {
+      expect(request).toEqual(toolList(nativeReads, nativeWrites));
+      const result = await normal(request);
+      runtime.advanceRevision();
+      return result;
     });
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual(confined);
+    expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(confined);
+    runtime.advanceRevision();
+    expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(attestationFailure);
+    expect(update).toHaveBeenLastCalledWith(customUpdate);
+    await thread.release();
   });
 
-  it.for([
-    ["created", undefined],
-    ["resumed", "session-prior"],
-  ] as const)(
-    "registers no shell and runs no preflight in a %s Program session",
-    async ([, resumeId]) => {
-      const runtime = recordedRuntime("blocked", root);
-      const thread = await runtime.open(resumeId, "darwin", { tempPath: roots.temp });
-      const opened = resumeId
-        ? runtime.client.resumeSession.mock.calls[0]?.[1]
-        : runtime.client.createSession.mock.calls[0]?.[0];
-      expect(opened?.tools?.availableTools).toEqual(customOnly);
-      const updates = runtime.session.rpc.options.update.mock.calls.map(([options]) => options);
-      expect(updates.some((options) => options.tools.availableTools.includes("builtin:bash"))).toBe(
-        false,
-      );
-      expect(updates.some((options) => "shell" in options.tools)).toBe(false);
-      expect(runtime.session.rpc.tools.initializeAndValidate).not.toHaveBeenCalled();
-      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
-      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-not-run" });
-      await thread.send({ prompt: "Ask" });
-      expect(runtime.session.send).toHaveBeenCalledOnce();
+  it.for(["revision", "incarnation", "malformed", "rejection", "timeout"] as const)(
+    "permanently voids the proof on %s before an approval is passed on",
+    async (mode) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open();
+      const getState = runtime.session.rpc.sandbox.getState;
+      const called = deferred<void>();
+      getState.mockImplementationOnce(async () => {
+        called.resolve();
+        switch (mode) {
+          case "revision":
+            runtime.advanceRevision();
+            return runtime.snapshot();
+          case "incarnation":
+            runtime.changeIncarnation();
+            return runtime.snapshot();
+          case "malformed":
+            return {} as Snapshot;
+          case "rejection":
+            throw new Error("state unavailable");
+          default:
+            return deferred<never>().promise;
+        }
+      });
+      const approval = writeRequest(join(root, "linked", "file"));
+      const result = runtime.permission(approval);
+      await called.promise;
+      if (mode === "timeout") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+      expect(await result).toEqual(rejected);
+      expect(thread.sandbox).toEqual(attestationFailure);
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      const reads = getState.mock.calls.length;
+      expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(attestationFailure);
+      expect(getState).toHaveBeenCalledTimes(reads);
+      await thread.release();
     },
   );
 
-  it("releases the attestation and requires a fresh preflight on resume", async () => {
-    const original = recordedRuntime("blocked", root);
-    const thread = await original.open();
-    await thread.release();
+  it.each(["blocked", "missing", "rejects", "times out"])(
+    "uses enforcement status only to withdraw if %s",
+    async (mode) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open();
+      const getStatus = runtime.session.rpc.sandbox.getEnforcementStatus;
+      const called = deferred<void>();
+      getStatus.mockImplementationOnce(async () => {
+        called.resolve();
+        if (mode === "blocked") return { ...capture.enforcement, blocked: true };
+        if (mode === "missing") return undefined;
+        if (mode === "rejects") throw new Error("status unavailable");
+        return deferred<never>().promise;
+      });
+      const response = thread.send({ prompt: "Ask" });
+      await called.promise;
+      if (mode === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+      expect((await response).sandbox).toEqual(attestationFailure);
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      await thread.release();
+    },
+  );
+
+  it.each(["release", "shutdown", "retire"])("runs a fresh proof after %s", async (mode) => {
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    if (mode === "release") await thread.release();
+    else if (mode === "shutdown") runtime.emit("session.shutdown");
+    else runtime.invalidateConnection();
     expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "session-released" });
     await expect(thread.send({ prompt: "Ask" })).rejects.toThrow("Reopen");
-    expect(original.session.send).not.toHaveBeenCalled();
-
-    const resumedRuntime = recordedRuntime("no-preflight", root);
-    const resumed = await resumedRuntime.open(thread.sessionId);
-    expect(resumedRuntime.client.resumeSession).toHaveBeenCalledWith(
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+    const restarted = makeRuntime(root, paths, "no-decision");
+    const resumed = await restarted.open(thread.sessionId);
+    expect(resumed.sandbox).toEqual(confined);
+    expect(restarted.client.resumeSession).toHaveBeenCalledWith(
       thread.sessionId,
       expect.objectContaining({
         continuePendingWork: false,
-        permissions: {
-          sandbox: closedWorktreePolicy(resolve("app", "runtime-temp")),
-          onRequest: expect.any(Function),
-        },
       }),
     );
-    expect(resumedRuntime.session.rpc.tools.execute).not.toHaveBeenCalled();
-    expect(resumed.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
-    expect(resumedRuntime.session.rpc.options.update).toHaveBeenLastCalledWith({
-      tools: { availableTools: customOnly, filterPrecedence: "excluded" },
-    });
+    expect(restarted.session.rpc.sandbox.getState).toHaveBeenCalledTimes(3);
+    await resumed.release();
+    await thread.release();
   });
 
   it("keeps Windows unsupported even if the runtime could return Seatbelt evidence", async () => {
@@ -513,7 +1119,7 @@ describe("Copilot sandbox preflight", () => {
   });
 
   it("reports an effort switch on Auto as unknown when the RPC omits the Auto echo", async () => {
-    const runtime = recordedRuntime("blocked", root);
+    const runtime = makeRuntime(root, paths);
     const thread = await runtime.open(undefined, "win32");
     await expect(thread.setModel("auto", "high")).resolves.toBe("not known");
     expect(runtime.session.rpc.model.switchTo).toHaveBeenCalledWith({
@@ -526,7 +1132,7 @@ describe("Copilot sandbox preflight", () => {
   });
 
   it("rejects bypass requests even when the caller would approve them", async () => {
-    const runtime = recordedRuntime("blocked", root);
+    const runtime = makeRuntime(root, paths);
     await runtime.open();
     const writeRequest = {
       kind: "write" as const,
@@ -536,7 +1142,7 @@ describe("Copilot sandbox preflight", () => {
     await expect(Promise.resolve(runtime.permission(writeRequest))).resolves.toEqual({
       kind: "reject",
     });
-    expect(runtime.denied).toHaveBeenCalledWith(writeRequest, {
+    expect(runtime.onPermissionDenied).toHaveBeenCalledWith(writeRequest, {
       sessionId: runtime.session.sessionId,
     });
   });

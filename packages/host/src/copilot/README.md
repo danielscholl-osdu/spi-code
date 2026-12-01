@@ -23,11 +23,20 @@ thread can use the state's `reason` to explain unavailable shell and file tools.
 Use `release` to disconnect and discard the proof. If a detach stalls past 700 ms,
 the host retires the shared runtime and ends its other open sessions.
 
-The first shell call on macOS is a host-only preflight. It checks a write
-outside the workspace, verifies the correlated Seatbelt policy and enforcement
-events, and checks exported variable names. The initial tool list is never sent
-to a model. A successful check enables file reads for Asking and adds file writes for
-worktree threads. Windows keeps custom tools only.
+On macOS the host checks runtime support, applies the policy and reads back the
+full policy and session choices. One host-only shell call checks denied reads,
+writes and loopback access against successful controls. It also checks exported
+names and Git credential helpers. The host reads back the policy after the
+preflight, publishes the file tool list, and reads it back again before any
+native file approval can pass. Asking gets reads, and worktree threads also get
+writes. Windows keeps custom tools only.
+
+The proof belongs to one session incarnation and sandbox revision. Each turn,
+native approval and sandbox event requires a fresh state check. An event suspends
+pending and new native approvals until a read started after that event passes.
+A contradictory event or a failed check withdraws the native tools until the next
+open. A successful tool-list update can account for a new revision when the
+policy and session choices still match.
 
 ## CP-03 credentials
 

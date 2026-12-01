@@ -141,7 +141,7 @@ Commands are not offered until they run as a host-run tool (spicode-7ay).
 | Leaving the sandbox | Not offered. A request to leave it is denied |
 
 - The engine supplies the policy on every create and every resume, because a session resumed without it runs unconfined and says nothing.
-- Before each turn the host confirms the sandbox is engaged. A thread whose sandbox is not confirmed offers no shell or file tools, and says why.
+- On macOS the host reads the live policy before and after one shell preflight with successful controls beside denied writes, reads and a loopback connection. It reads the policy again after publishing the file tools, before each turn and before granting a file approval. A sandbox event pauses approvals until a fresh read passes, and a contradictory event withdraws the file tools. A thread whose sandbox is unproven offers SPI tools and says why.
 - An approval is never granted by its kind alone, because a request to leave the sandbox arrives as an ordinary write request with a flag.
 
 | Action | Who does it | Control |

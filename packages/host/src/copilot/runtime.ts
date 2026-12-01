@@ -388,7 +388,7 @@ export class CopilotRuntime {
   ): Promise<ThreadCopilotSession> {
     return this.serialize(async () => {
       const canonical = await canonicalSandboxWorkspace(workspace);
-      const canaryRoot = join(this.options.appDataDir, "copilot", "sandbox-checks");
+      const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
       let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);

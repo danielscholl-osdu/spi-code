@@ -763,7 +763,7 @@ describe("Copilot runtime boundary", () => {
       disconnect: vi.fn(async () => {}),
       send: vi.fn(async () => "message"),
       rpc: {
-        options: { update: vi.fn(async () => {}) },
+        options: { update: vi.fn(async () => ({ success: true })) },
         tools: { initializeAndValidate: vi.fn().mockRejectedValue(new Error("no preflight")) },
       },
     };

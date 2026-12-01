@@ -1,0 +1,196 @@
+{
+  "support": {
+    "supported": true,
+    "capabilities": [
+      {
+        "name": "network",
+        "supported": true
+      },
+      {
+        "name": "network_filtering",
+        "supported": true
+      },
+      {
+        "name": "denied_paths",
+        "supported": true
+      },
+      {
+        "name": "shell",
+        "supported": true
+      },
+      {
+        "name": "filesystem_enumeration",
+        "supported": true
+      }
+    ]
+  },
+  "state": {
+    "revision": 3,
+    "config": {
+      "enabled": true,
+      "userPolicy": {
+        "filesystem": {
+          "readwritePaths": ["<readwritePaths-0>", "<readwritePaths-1>", "<readwritePaths-2>"],
+          "readonlyPaths": [
+            "<readonlyPaths-0>",
+            "<readonlyPaths-1>",
+            "<readonlyPaths-2>",
+            "<readonlyPaths-3>",
+            "<readonlyPaths-4>",
+            "<readonlyPaths-5>"
+          ],
+          "deniedPaths": ["<deniedPaths-0>"]
+        },
+        "network": {
+          "allowOutbound": true,
+          "allowLocalNetwork": false,
+          "allowedHosts": [
+            "github.com",
+            "api.github.com",
+            "community.opengroup.org",
+            "repo.maven.apache.org",
+            "repo1.maven.org"
+          ]
+        },
+        "seatbelt": {
+          "keychainAccess": false
+        },
+        "capabilities": []
+      },
+      "addCurrentWorkingDirectory": false,
+      "sandboxMcpServers": true,
+      "sandboxLspServers": true,
+      "sandboxExtensions": true,
+      "allowBypass": false,
+      "auth": {
+        "git": false,
+        "gh": false
+      },
+      "allowDevToolAccess": false,
+      "allowTempStorage": false
+    },
+    "configSource": "unattributed",
+    "disabledForSession": false,
+    "autoApproveBypass": false,
+    "sessionOverride": null,
+    "incarnation": 33
+  },
+  "decisions": [
+    {
+      "kind": "policy_resolved",
+      "control": "process",
+      "outcome": "resolved",
+      "platform": "macos",
+      "backend": "seatbelt",
+      "policySource": "user_policy",
+      "enforcementPoint": "shell",
+      "readwritePathsCount": 4,
+      "readonlyPathsCount": 12,
+      "deniedPathsCount": 1,
+      "addCurrentWorkingDirectory": false,
+      "allowTempStorage": false,
+      "allowOutbound": true,
+      "allowLocalNetwork": false,
+      "proxyMode": "none",
+      "allowBypass": false,
+      "gitAuth": false,
+      "ghAuth": false,
+      "keychainAccess": false
+    },
+    {
+      "kind": "spawn_completed",
+      "control": "process",
+      "outcome": "succeeded",
+      "platform": "macos",
+      "backend": "seatbelt",
+      "enforcementPoint": "shell",
+      "durationMs": 62
+    },
+    {
+      "kind": "enforcement_state",
+      "control": "process",
+      "outcome": "engaged",
+      "platform": "macos",
+      "backend": "seatbelt",
+      "enforcementPoint": "shell",
+      "attestation": "spawn_succeeded"
+    }
+  ],
+  "nativeDenial": {
+    "kind": "access_denied",
+    "control": "filesystem",
+    "outcome": "denied",
+    "toolCallId": "514fdb03-cf46-45f9-b3be-e73c15e19c8e",
+    "platform": "macos",
+    "enforcementPoint": "builtin_filesystem",
+    "denialClass": "filesystem_write",
+    "attestation": "builtin_policy_checked",
+    "confidence": "policy_corroborated"
+  },
+  "update": {
+    "success": true,
+    "pluginHookCount": 0
+  },
+  "enforcement": {
+    "required": false,
+    "blocked": false
+  },
+  "shell": {
+    "resultType": "success",
+    "filesystemDenial": "/bin/bash: <path>: Operation not permitted",
+    "readDenial": "cat: <path>: Operation not permitted",
+    "loopbackDenial": "/bin/bash: connect: Operation not permitted\n/bin/bash: /dev/tcp/127.0.0.1/<port>: Operation not permitted",
+    "names": [
+      "ALL_PROXY",
+      "APPDATA",
+      "COPILOT_AGENT_SESSION_ID",
+      "COPILOT_CLI",
+      "COPILOT_DISABLE_KEYTAR",
+      "COPILOT_HOME",
+      "GCM_INTERACTIVE",
+      "GH_PROMPT_DISABLED",
+      "GIT_ASKPASS",
+      "GIT_CONFIG_COUNT",
+      "GIT_CONFIG_KEY_0",
+      "GIT_CONFIG_KEY_1",
+      "GIT_CONFIG_KEY_2",
+      "GIT_CONFIG_KEY_3",
+      "GIT_CONFIG_NOSYSTEM",
+      "GIT_CONFIG_VALUE_0",
+      "GIT_CONFIG_VALUE_1",
+      "GIT_CONFIG_VALUE_2",
+      "GIT_CONFIG_VALUE_3",
+      "GIT_OPTIONAL_LOCKS",
+      "GIT_TERMINAL_PROMPT",
+      "HOME",
+      "HTTPS_PROXY",
+      "HTTP_PROXY",
+      "LANG",
+      "LC_ALL",
+      "LC_CTYPE",
+      "LOCALAPPDATA",
+      "NODE_USE_ENV_PROXY",
+      "PATH",
+      "PWD",
+      "SHLVL",
+      "SSH_ASKPASS",
+      "TMPDIR",
+      "USERPROFILE",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "__CF_USER_TEXT_ENCODING",
+      "all_proxy",
+      "http_proxy",
+      "https_proxy"
+    ],
+    "gitKeys": [
+      "credential.helper",
+      "safe.bareRepository",
+      "credential.interactive",
+      "core.fsmonitor"
+    ],
+    "footer": "<shellId: 5 completed with exit code 0>"
+  }
+}

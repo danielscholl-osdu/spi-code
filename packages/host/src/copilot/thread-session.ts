@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   CopilotClient,
@@ -9,8 +9,11 @@ import type {
   CreateSessionOptions,
   MessageOptions,
   PermissionHandler,
+  SandboxConfig,
+  SessionEvent,
 } from "@microsoft/copilot-sdk";
 import {
+  agreesWithSandboxDecision,
   buildSandboxConfig,
   type CopilotSandboxState,
   type PreflightInvocation,
@@ -18,6 +21,10 @@ import {
   runSandboxPreflight,
   type SandboxRuntimePaths,
   type SandboxWorkspace,
+  sandboxHostRefusal,
+  sandboxRpc,
+  sandboxStateIdentity,
+  sandboxTimeoutMs,
   sandboxToolList,
   sandboxUnavailable,
 } from "./sandbox.js";
@@ -58,19 +65,36 @@ export async function openSandboxedThread(
 ): Promise<ThreadCopilotSession> {
   const sandboxConfig = buildSandboxConfig(workspace, runtimePaths.tempPath);
   const customTools = options.tools?.map(({ name }) => name) ?? [];
+  const preflights = platform === "darwin" && workspace.clonePath !== undefined;
+  let policy = sandboxConfig;
   let state = sandboxUnavailable(
     platform === "darwin" ? "preflight-not-run" : "unsupported-platform",
   );
   let released = false;
+  let opening = true;
+  let invalidated = false;
   let preflight: PreflightInvocation | undefined;
+  let eventEpoch = 0;
+  let verifiedEpoch = 0;
+  let proof: ReturnType<typeof sandboxStateIdentity>;
+  let withdrawal: Promise<void> | undefined;
+  const pendingApprovals = new Set<() => void>();
 
-  const currentState = () =>
-    released || !isCurrent() ? sandboxUnavailable("session-released") : state;
+  const active = () => !released && isCurrent();
+  const currentState = () => (active() ? state : sandboxUnavailable("session-released"));
+  const canApprove = () =>
+    active() && !opening && state.kind === "confined" && verifiedEpoch === eventEpoch;
+  const refusePending = () => {
+    for (const refuse of pendingApprovals) refuse();
+    pendingApprovals.clear();
+  };
   const permission: PermissionHandler = async (request, invocation) => {
+    const reject = { kind: "reject" } as const;
     const deny = async () => {
       await options.onPermissionDenied?.(request, invocation);
-      return { kind: "reject" } as const;
+      return reject;
     };
+    if (!active()) return reject;
     if ("requestSandboxBypass" in request && request.requestSandboxBypass) return deny();
     if (
       preflight &&
@@ -81,20 +105,44 @@ export async function openSandboxedThread(
     ) {
       return { kind: "approve-once" };
     }
-    if (released || !isCurrent()) return { kind: "reject" };
-    if (
-      (request.kind === "read" && (!workspace.clonePath || state.kind !== "confined")) ||
-      ((request.kind === "shell" || request.kind === "write") &&
-        (!workspace.worktreePath || state.kind !== "confined"))
-    ) {
-      return deny();
+    if (request.kind === "shell" && (!workspace.worktreePath || !canApprove())) return deny();
+    if (request.kind !== "read" && request.kind !== "write") {
+      return options.onPermissionRequest(request, invocation);
     }
-    return options.onPermissionRequest(request, invocation);
+    if (
+      !canApprove() ||
+      (request.kind === "write" ? !workspace.worktreePath : !workspace.clonePath)
+    )
+      return deny();
+
+    let refuse = () => {};
+    const revoked = new Promise<typeof reject>((resolve) => {
+      refuse = () => resolve(reject);
+      pendingApprovals.add(refuse);
+    });
+    const started = eventEpoch;
+    try {
+      const decision = await Promise.race([
+        revoked,
+        (async () => {
+          const decision = await options.onPermissionRequest(request, invocation);
+          if (decision.kind === "reject") return decision;
+          if (started !== eventEpoch || !canApprove()) return reject;
+          return (await refreshProof()) && started === eventEpoch && canApprove()
+            ? decision
+            : reject;
+        })(),
+      ]);
+      return started === eventEpoch && canApprove() ? decision : reject;
+    } finally {
+      pendingApprovals.delete(refuse);
+    }
   };
 
-  const preflights = platform === "darwin" && workspace.clonePath !== undefined;
+  let setupDir: string | undefined;
+  const cleanSetup = () =>
+    setupDir ? rm(setupDir, { recursive: true, force: true }) : Promise.resolve();
   const initialTools = sandboxToolList(customTools, state, workspace);
-  if (preflights) initialTools.push("builtin:bash");
   const config: CreateSessionOptions = {
     model: options.model ?? "auto",
     ...(options.reasoningEffort === undefined
@@ -110,76 +158,184 @@ export async function openSandboxedThread(
     github: { token },
     workingDirectory: workspace.worktreePath ?? workspace.clonePath ?? workspace.tempPath,
     enableConfigDiscovery: false,
-    events: { streaming: true },
+    events: { streaming: true, onEvent: observe },
     permissions: { sandbox: sandboxConfig, onRequest: permission },
   };
-  let setupDir: string | undefined;
-  const cleanSetup = () =>
-    setupDir ? rm(setupDir, { recursive: true, force: true }) : Promise.resolve();
+  const hostRefusal = preflights ? await sandboxHostRefusal(client, token) : undefined;
   const session =
     options.resumeId === undefined
       ? await client.createSession(config)
       : await client.resumeSession(options.resumeId, { ...config, continuePendingWork: false });
-  const unsubscribe = session.on("session.shutdown", () => {
-    released = true;
-    void cleanSetup().catch(() => {});
-  });
+  let toolListUpdated = false;
+  const update = async (params: Parameters<typeof session.rpc.options.update>[0]) => {
+    const reply = await sandboxRpc(() => session.rpc.options.update(params));
+    if (reply?.success !== true) throw new Error("Copilot declined the session options update.");
+  };
   const updateTools = (availableTools: string[]) =>
-    session.rpc.options.update({ tools: { availableTools, filterPrecedence: "excluded" } });
+    update({ tools: { availableTools, filterPrecedence: "excluded" } });
+  function stop() {
+    released = true;
+    proof = undefined;
+    refusePending();
+  }
+  const disconnect = async () => {
+    stop();
+    try {
+      await sandboxRpc(() => session.disconnect(), 700);
+    } catch {
+      await sandboxRpc(() => client.forceStop()).catch(() => {});
+    }
+    await cleanSetup().catch(() => {});
+  };
+  function invalidate() {
+    const withdraw = !opening && state.kind === "confined";
+    invalidated = true;
+    proof = undefined;
+    preflight = undefined;
+    state = sandboxUnavailable("sandbox-not-attested");
+    refusePending();
+    if (withdraw) withdrawal = updateTools(initialTools).catch(disconnect);
+  }
+
+  function observe(event: SessionEvent) {
+    if (event.type === "session.shutdown") {
+      stop();
+      void cleanSetup().catch(() => {});
+      return;
+    }
+    if (!preflights || !active() || invalidated || (!opening && state.kind !== "confined")) return;
+    const type: string = event.type;
+    if (type !== "sandbox.decision" && type !== "session.sandbox_state_changed") return;
+    eventEpoch++;
+    refusePending();
+    const agrees =
+      type === "sandbox.decision"
+        ? agreesWithSandboxDecision(event.data)
+        : sandboxStateIdentity(event.data, policy) !== undefined;
+    if (!agrees) invalidate();
+    else if (!opening) void refreshProof();
+  }
+
+  async function readState(deadline: number) {
+    if (invalidated || !active()) return false;
+    const reply = await sandboxRpc(
+      () => session.rpc.sandbox.getState(),
+      deadline - performance.now(),
+    ).catch(() => undefined);
+    if (invalidated || !active()) return false;
+    const next = sandboxStateIdentity(reply, policy);
+    const mayRecordRevision = toolListUpdated;
+    toolListUpdated = false;
+    if (
+      !next ||
+      (proof &&
+        (proof.incarnation !== next.incarnation ||
+          (proof.revision !== next.revision &&
+            !(mayRecordRevision && next.revision > proof.revision))))
+    ) {
+      invalidate();
+      return false;
+    }
+    proof = next;
+    return true;
+  }
+
+  async function confirmLatest(deadline: number) {
+    do {
+      const started = eventEpoch;
+      if (!(await readState(deadline))) return false;
+      verifiedEpoch = started;
+    } while (verifiedEpoch !== eventEpoch);
+    return active() && !invalidated;
+  }
+
+  let refresh: Promise<boolean> | undefined;
+  function refreshProof(deadline = performance.now() + sandboxTimeoutMs): Promise<boolean> {
+    if (!active() || invalidated) return Promise.resolve(false);
+    refresh ??= Promise.resolve()
+      .then(() => confirmLatest(deadline))
+      .finally(() => {
+        refresh = undefined;
+        if (active() && !invalidated && verifiedEpoch !== eventEpoch) void refreshProof(deadline);
+      });
+    return refresh;
+  }
+
+  const confined = { kind: "confined", backend: "seatbelt" } as const;
+  async function prove(deadline: number) {
+    let grant: { path: string; contents: string };
+    try {
+      setupDir = await mkdtemp(join(runtimePaths.canaryRoot, "shell-"));
+      const path = join(await realpath(setupDir), "env.sh");
+      const threadTemp = quoteShell(workspace.tempPath);
+      const contents = `export TMPDIR=${threadTemp} TMP=${threadTemp} TEMP=${threadTemp}\n`;
+      await writeFile(path, contents, { flag: "wx", mode: 0o600 });
+      grant = { path, contents };
+    } catch {
+      if (!invalidated) state = sandboxUnavailable("preflight-failed");
+      return;
+    }
+    if (invalidated || !active()) return;
+
+    const filesystem = sandboxConfig.userPolicy?.filesystem;
+    policy = {
+      ...sandboxConfig,
+      userPolicy: {
+        ...sandboxConfig.userPolicy,
+        filesystem: {
+          ...filesystem,
+          readonlyPaths: [...(filesystem?.readonlyPaths ?? []), grant.path],
+        },
+      },
+    } satisfies SandboxConfig;
+    await update({
+      tools: {
+        availableTools: [...initialTools, "builtin:bash"],
+        filterPrecedence: "excluded",
+        shell: { initScripts: [{ path: grant.path, shell: "bash" }] },
+      },
+      permissions: { sandbox: policy },
+    });
+    if (!(await readState(deadline))) return;
+    const initialized = await sandboxRpc(
+      () => session.rpc.tools.initializeAndValidate(),
+      deadline - performance.now(),
+    ).catch(() => undefined);
+    if (invalidated || !active()) return;
+    const failure =
+      initialized && typeof initialized === "object" && !Array.isArray(initialized)
+        ? await runSandboxPreflight(session, workspace, policy, grant, (invocation) => {
+            preflight = invalidated ? undefined : invocation;
+          })
+        : "preflight-failed";
+    if (invalidated || !active()) return;
+    if (failure) {
+      state = sandboxUnavailable(failure);
+      return;
+    }
+    if (!(await readState(deadline))) return;
+
+    await updateTools(sandboxToolList(customTools, confined, workspace));
+    toolListUpdated = true;
+    return true;
+  }
+
   try {
-    if (preflights) {
-      try {
-        setupDir = await mkdtemp(join(runtimePaths.canaryRoot, "shell-"));
-        const script = join(setupDir, "env.sh");
-        const threadTemp = quoteShell(workspace.tempPath);
-        await writeFile(
-          script,
-          `export TMPDIR=${threadTemp} TMP=${threadTemp} TEMP=${threadTemp}\n`,
-          {
-            flag: "wx",
-            mode: 0o600,
-          },
-        );
-        const filesystem = sandboxConfig.userPolicy?.filesystem;
-        await session.rpc.options.update({
-          tools: {
-            availableTools: initialTools,
-            filterPrecedence: "excluded",
-            shell: { initScripts: [{ path: script, shell: "bash" }] },
-          },
-          permissions: {
-            sandbox: {
-              ...sandboxConfig,
-              userPolicy: {
-                ...sandboxConfig.userPolicy,
-                filesystem: {
-                  ...filesystem,
-                  readonlyPaths: [...(filesystem?.readonlyPaths ?? []), script],
-                },
-              },
-            },
-          },
-        });
-        await session.rpc.tools.initializeAndValidate();
-        state = await runSandboxPreflight(
-          session,
-          runtimePaths.canaryRoot,
-          sandboxConfig,
-          (invocation) => {
-            preflight = invocation;
-          },
-          platform,
-        );
-      } catch {
-        state = sandboxUnavailable("preflight-failed");
+    if (hostRefusal && !invalidated) state = hostRefusal;
+    if (preflights && !hostRefusal && !invalidated) {
+      const deadline = performance.now() + sandboxTimeoutMs;
+      if (await prove(deadline)) {
+        let verified: boolean;
+        do {
+          verified = await confirmLatest(deadline);
+        } while (verified && verifiedEpoch !== eventEpoch);
+        if (verified && active() && !invalidated) state = confined;
       }
     }
-    await updateTools(sandboxToolList(customTools, currentState(), workspace));
+    if (state.kind !== "confined") await updateTools(initialTools);
+    opening = false;
   } catch (error) {
-    released = true;
-    unsubscribe();
-    await session.disconnect().catch(() => {});
-    await cleanSetup().catch(() => {});
+    await disconnect();
     throw error;
   }
 
@@ -187,14 +343,14 @@ export async function openSandboxedThread(
   return {
     sessionId: session.sessionId,
     get connected() {
-      return !released && isCurrent();
+      return active();
     },
     get sandbox() {
       return currentState();
     },
     on: session.on.bind(session),
     getEvents: session.getEvents.bind(session),
-    abort: () => (released || !isCurrent() ? Promise.resolve() : session.abort()),
+    abort: () => (active() ? session.abort() : Promise.resolve()),
     async setModel(model, reasoningEffort) {
       const switched = await session.rpc.model.switchTo({
         modelId: model,
@@ -208,35 +364,29 @@ export async function openSandboxedThread(
       throw new Error("Copilot did not confirm the selected model and effort.");
     },
     async send(message) {
-      if (released || !isCurrent()) throw new Error("Reopen the Copilot session before sending.");
+      if (!active()) throw new Error("Reopen the Copilot session before sending.");
       return withCurrentCredential(async () => {
-        if (released || !isCurrent()) throw new Error("Reopen the Copilot session before sending.");
+        if (!active()) throw new Error("Reopen the Copilot session before sending.");
         if (state.kind === "confined") {
-          const status = await Promise.resolve()
-            .then(() => session.rpc.sandbox.getEnforcementStatus())
-            .catch(() => undefined);
-          if (status?.blocked !== false) {
-            state = sandboxUnavailable("sandbox-not-attested");
-            try {
-              await updateTools(sandboxToolList(customTools, state, workspace));
-            } catch (error) {
-              released = true;
-              unsubscribe();
-              await session.disconnect().catch(() => {});
-              await cleanSetup().catch(() => {});
-              throw error;
-            }
+          const status = await sandboxRpc(() => session.rpc.sandbox.getEnforcementStatus()).catch(
+            () => undefined,
+          );
+          if (status?.blocked !== false) invalidate();
+          else {
+            const deadline = performance.now() + sandboxTimeoutMs;
+            await refreshProof(deadline);
+            while (!canApprove() && active() && !invalidated) await refreshProof(deadline);
           }
         }
-        if (released || !isCurrent()) throw new Error("Reopen the Copilot session before sending.");
+        if (withdrawal) await withdrawal;
+        if (!active()) throw new Error("Reopen the Copilot session before sending.");
         const messageId = await session.send(message);
         return { messageId, sandbox: currentState() };
       });
     },
     release() {
       if (!release) {
-        released = true;
-        unsubscribe();
+        stop();
         release = session.disconnect().finally(cleanSetup);
       }
       return release;

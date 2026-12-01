@@ -83,3 +83,28 @@ on a second host and give the Windows probe
 for the TCP probe and the next port for the host's observation requests.
 The Windows probe records unavailable path spellings and unavailable
 profile controls explicitly.
+
+## Production proof on macOS
+
+spicode-v7yk.11 ran the built `openSandboxedThread` on macOS 27.2.1
+(26B131), arm64, with Node 22.22.0 and the signed-in 2.0.2 runtime.
+It used a disposable clone, linked worktree, app data directory and thread
+temp. The host's credential source kept the credential in memory. A signed-in
+turn completed before the runtime was stopped during the next turn.
+
+| Proof row | Observation |
+| --- | --- |
+| 4 | All three opening reads matched the full policy, including the init script grant and the three runtime grants. The source was `unattributed`, the choices showed no opt-out, and the incarnation and revision held across all three reads. |
+| 6 and 7 | Bash returned `Operation not permitted` for the outside write and the host found no file. The same shell call wrote the expected bytes into the thread temp, whose path contained spaces and quotes. |
+| 8 | The ungranted sibling read returned `Operation not permitted` and no canary bytes. The granted init script in the same directory read back exactly. |
+| 9 | The zero-byte append was denied on both the linked worktree's `.git` pointer and the Asking clone's `.git/config`. The host read the same bytes afterwards. Appending to the thread-temp control succeeded. |
+| 10 | The write to the host-resolved system temp target returned `Operation not permitted` and created no file. |
+| 11 | The host reached its loopback listener. Bash received `Operation not permitted` and the listener saw no shell connection. |
+| 12 and 13 | The exported names passed the allow-list and the four Git config keys matched. The Git credential helper values were empty. |
+| Cold resume | The host stopped the runtime after the next turn started and before it ended. A fresh runtime opened the same session ID and completed all three reads and the preflight. The harness withheld all four `sandbox.decision` events from the resumed gate, which reported Seatbelt confinement. |
+| 3, injected reply | On a live session the harness replaced the first acknowledged update's reply with `success: false`. The open failed and disconnected the session before a state read or shell call. An unmodified runtime returning false was not observed. |
+
+The native file tools rely on the SDK 2 pin probe in row 6 and the host path
+checks in `packages/host/src/threads/permissions.ts`. Run the pin probe again
+before landing a new pin. It checks create, edit, apply_patch, view, glob and
+grep both inside and outside the allowed paths.
