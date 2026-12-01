@@ -2337,6 +2337,8 @@ it("does not claim an open row's wrong fork, shared id, malformed MR, or nested 
     "upstream:queued:change:singles",
     "mr:project!0",
     "mr:project:794",
+    "mr:project\u0000!794",
+    "mr:project\u202E!794",
   ];
   const nestedId = "mr:project!794";
   const id = "upstream:queued:storage";
@@ -2355,9 +2357,16 @@ it("does not claim an open row's wrong fork, shared id, malformed MR, or nested 
   ];
   const sweep = saved(view);
   for (const id of [...invalid, nestedId]) {
+    expect(upstreamRowSubject(pane, view.briefing.lines, id), id).toBeUndefined();
     expect(readPlace(view, id), id).toBeUndefined();
-    expect(JSON.parse(await radar(sweep, "spi_inspect", { id })), id).toMatchObject({
+    expect(await chipFromSweep(() => sweep, id, journalOutputRedactor), id).toEqual({
+      ok: false,
+      reason: `Nothing in the latest sweep has the id ${id}.`,
+    });
+    expect(JSON.parse(await radar(sweep, "spi_inspect", { id })), id).toEqual({
+      sweptAt: view.sweptAt,
       found: false,
+      reason: `Nothing in the saved sweep has the id ${id}.`,
     });
   }
   const { tool } = await rowOutputs(sweep, id);
@@ -2367,24 +2376,3 @@ it("does not claim an open row's wrong fork, shared id, malformed MR, or nested 
     groups: [{ items: [{ title: "Only under the row" }] }],
   });
 });
-
-it.each(["mr:project\u0000!794", "mr:project\u202E!794"])(
-  "refuses a pane MR id containing a control character (%j)",
-  async (id) => {
-    const { view, pane } = blankPane();
-    pane.stages.open.change.sections = [
-      { id: "review", label: "Review", rows: [row({ id, rest: "Open" })] },
-    ];
-    const sweep = saved(view);
-    expect(upstreamRowSubject(pane, view.briefing.lines, id)).toBeUndefined();
-    expect(await chipFromSweep(() => sweep, id, journalOutputRedactor)).toEqual({
-      ok: false,
-      reason: `Nothing in the latest sweep has the id ${id}.`,
-    });
-    expect(JSON.parse(await radar(sweep, "spi_inspect", { id }))).toEqual({
-      sweptAt: "2026-11-06T14:02:00.133Z",
-      found: false,
-      reason: `Nothing in the saved sweep has the id ${id}.`,
-    });
-  },
-);

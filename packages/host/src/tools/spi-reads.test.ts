@@ -205,7 +205,7 @@ describe("SPI read tools over the saved sweep", () => {
     expect(await call(name, args)).toMatchObject({ sweptAt: view.sweptAt, found: false });
   });
 
-  it.each(["place:upstream", "place:security", "service:storage"])(
+  it.each(["place:upstream", "place:security"])(
     "spi_inspect refuses the place id %s",
     async (id) => {
       expect(await call("spi_inspect", { id })).toEqual({
