@@ -32,7 +32,7 @@ const expected = {
 };
 const repos = fixture.github.data.repos;
 
-function recording(timeout = false, failCompare = false) {
+function recording(timeout = false, failCompare = false, malformed = false) {
   let log = "";
   const calls: string[] = [];
   const exec = new RecordingExec(
@@ -46,7 +46,7 @@ function recording(timeout = false, failCompare = false) {
         ? {
             commits: expected.commits.map((c) => ({
               id: c.sha,
-              title: c.title,
+              ...(malformed ? {} : { title: c.title }),
               created_at: c.at,
               web_url: c.url,
               parent_ids: c.merge ? ["first", "second"] : ["first"],
@@ -117,13 +117,16 @@ test("a timed-out compare is incomplete, is not cached, and never reports a meas
   expect(compares).toEqual({});
 });
 
-test("a compare exception omits the partial fact as in the pinned rib", async () => {
-  const result = await readUpstream(new Glab(recording(false, true).exec), repos, {}, ctx);
+test.each([
+  ["exception", recording(false, true), "compare unavailable"],
+  ["without a commit's fields", recording(false, false, true), "commit without its fields"],
+])("a compare %s omits the partial fact as in the pinned rib", async (_what, source, failure) => {
+  const result = await readUpstream(new Glab(source.exec), repos, {}, ctx);
   expect(result.upstream.partition).toBeUndefined();
   expect(result.reads[0]?.failure).toBeUndefined();
   expect(result.reads[1]).toMatchObject({
     object: expect.stringContaining("repository/compare?"),
-    failure: expect.stringContaining("compare unavailable"),
+    failure: expect.stringContaining(failure),
   });
 });
 
@@ -405,6 +408,7 @@ test.each([
   },
   { row: "cut compare", range: false, compares: 2, timeout: true },
   { row: "failed compare", range: false, compares: 2, failCompare: true },
+  { row: "malformed compare", range: false, compares: 2, malformed: true },
   {
     row: "full page reaches before the earlier merge",
     range: true,
@@ -423,7 +427,7 @@ test.each([
     upstreamSha: row.marker ?? marker,
     pastPrs: row.past ?? [row.earlier ?? earlier, row.latest ?? latest],
   };
-  const source = recording(row.timeout, row.failCompare);
+  const source = recording(row.timeout, row.failCompare, row.malformed);
   const cache: UpstreamCompares = {};
   const history = verifiedLatestSync(repo, githubRead, false, FIXTURE_NOW);
   const comparePath = `projects/osdu%2Fpartition/repository/compare?from=${fromSha}&to=${toSha}`;
@@ -461,6 +465,7 @@ test.each([
         completeness: { kind: row.timeout ? "cut" : "complete" },
       });
       if (row.failCompare) expect(read?.failure).toContain("compare unavailable");
+      else if (row.malformed) expect(read?.failure).toContain("commit without its fields");
       else expect(read?.failure).toBeUndefined();
     }
   }

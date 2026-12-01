@@ -151,7 +151,12 @@ const commit = {
   url: raw.web_url,
   merge: false,
 };
-const key = { pr: 20, fromSha: "aaaaaaaa", toSha: "bbbbbbbb" };
+const key = {
+  pr: 20,
+  mergedAt: "2026-10-08T12:00:00Z",
+  fromSha: "aaaaaaaa",
+  toSha: "bbbbbbbb",
+};
 const read: ReadRecord = {
   source: "sync-range",
   object: path,
@@ -160,6 +165,9 @@ const read: ReadRecord = {
 };
 const good: SyncRangeRead = { ...key, commits: [commit], read };
 const failed: SyncRangeRead = { ...key, read: { ...read, failure: "HTTP 504" } };
+const elsewhere: ReadRecord = { ...read, object: path.replace("partition", "former") };
+const unnamed = { past: [NEWEST, { ...OLDER, title: "Sync" }, BASE] };
+const expired = { mergedAt: "2026-09-20T00:00:00Z" };
 const marker = { sha: "cccccccc".padEnd(40, "0"), at: "" };
 const filler = (updatedAt: string): PastPrFact[] =>
   Array.from({ length: PAST_PR_PAGE - 3 }, (_row, at) => {
@@ -177,6 +185,8 @@ interface Row {
   asks?: boolean;
   answer?: Compare;
   range?: SyncRangeRead | undefined;
+  /** What stays beside the range the row asks about. */
+  rest?: SyncRangeRead[];
   calls: 0 | 1;
 }
 const table: Row[] = [
@@ -223,12 +233,51 @@ const table: Row[] = [
   { what: "a failed one, not asked now", kept: [failed], asks: false, range: failed, calls: 0 },
   { what: "none kept, not asked now", asks: false, calls: 0 },
   { what: "a read range, not asked now", kept: [good], asks: false, range: good, calls: 0 },
-  ...(["pr", "fromSha", "toSha"] as const).map(
-    (part): Row => ({
+  ...(["pr", "fromSha", "toSha"] as const).map((part): Row => {
+    const other = { ...good, [part]: part === "pr" ? 21 : "eeeeeeee" };
+    return {
       what: `a kept range with another ${part}`,
-      kept: [{ ...good, [part]: part === "pr" ? 21 : "eeeeeeee" }],
-      asks: false,
-      calls: 0,
+      kept: [other],
+      answer: { commits: [raw] },
+      range: good,
+      rest: [other],
+      calls: 1,
+    };
+  }),
+  {
+    what: "a range read from the fork's former project",
+    kept: [{ ...good, read: elsewhere }],
+    answer: { commits: [{ ...raw, title: "Now" }] },
+    range: { ...good, commits: [{ ...commit, title: "Now" }] },
+    rest: [{ ...good, read: elsewhere }],
+    calls: 1,
+  },
+  {
+    what: "a failed read of the fork's former project",
+    kept: [{ ...key, read: { ...elsewhere, failure: "HTTP 504" } }],
+    asks: false,
+    calls: 0,
+  },
+  {
+    what: "a range without its read",
+    kept: [{ ...key, commits: [commit] }],
+    answer: { commits: [raw] },
+    range: good,
+    rest: [{ ...key, commits: [commit] }],
+    calls: 1,
+  },
+  ...(
+    [
+      ["without fields", { commits: [{ id: raw.id }] }, "commit without its fields"],
+      ["of the wrong type", { commits: [{ ...raw, title: 5 }] }, "commit without its fields"],
+      ["that is none", { commits: {}, compare_timeout: true }, "no commits"],
+    ] as const
+  ).map(
+    ([what, answer, failure]): Row => ({
+      what: `a compare with a commit ${what}`,
+      answer: answer as unknown as Compare,
+      range: { ...key, read: { ...read, failure: expect.stringContaining(failure) } },
+      calls: 1,
     }),
   ),
   {
@@ -248,7 +297,33 @@ const table: Row[] = [
   {
     what: "two syncs to one target",
     past: [NEWEST, OLDER, { ...BASE, title: OLDER.title }],
-    range: { pr: 20, fromSha: "bbbbbbbb", toSha: "bbbbbbbb", commits: [] },
+    range: { ...key, fromSha: "bbbbbbbb", commits: [] },
+    calls: 0,
+  },
+  {
+    what: "two syncs to one target, kept",
+    past: [NEWEST, OLDER, { ...BASE, title: OLDER.title }],
+    kept: [{ ...key, fromSha: "bbbbbbbb", commits: [] }],
+    range: { ...key, fromSha: "bbbbbbbb", commits: [] },
+    calls: 0,
+  },
+  {
+    what: "a read range while its title has no sha",
+    ...unnamed,
+    kept: [good],
+    range: good,
+    calls: 0,
+  },
+  { what: "a failed one while its title has no sha", ...unnamed, kept: [failed], calls: 0 },
+  {
+    what: "a cut one while its title has no sha",
+    ...unnamed,
+    kept: [
+      {
+        ...key,
+        read: { ...read, completeness: { kind: "cut", reason: "timed out", read: 1, total: 2 } },
+      },
+    ],
     calls: 0,
   },
   { what: "its title without a sha", past: [NEWEST, { ...OLDER, title: "Sync" }, BASE], calls: 0 },
@@ -281,7 +356,7 @@ const table: Row[] = [
   {
     what: "a merge before the window",
     past: [NEWEST, sync(20, "bbbbbbbb", "2026-09-25T12:00:00Z"), BASE],
-    kept: [good],
+    kept: [{ ...good, mergedAt: "2026-09-25T12:00:00Z" }],
     calls: 0,
   },
   { what: "the newest alone", past: [OLDER, BASE], calls: 0 },
@@ -301,6 +376,15 @@ const table: Row[] = [
     calls: 0,
   },
   { what: "past pull requests not read", past: null, kept: [failed], range: failed, calls: 0 },
+  {
+    what: "past pull requests not read, kept past the window",
+    past: null,
+    kept: [
+      { ...failed, ...expired },
+      { ...good, ...expired },
+    ],
+    calls: 0,
+  },
   ...(
     [
       ["no read of the repository", null],
@@ -340,10 +424,30 @@ test.each(table)("$what", async (row) => {
     },
     () => row.answer,
   );
-  expect(ranges).toEqual(row.range ? { partition: [row.range] } : {});
+  const left = [row.range ?? [], row.rest ?? []].flat();
+  expect(ranges).toEqual(left.length ? { partition: left } : {});
   expect(calls).toEqual(row.calls ? [path] : []);
   expect(compares).toEqual(row.compares ?? {});
   if (row.kept?.[0] === failed && row.calls) expect(asked).toEqual([["partition", failed.read]]);
+});
+
+test.each([
+  [45_000, 2],
+  [45_001, 1],
+])("after a compare of %i ms, %i of two are asked for", async (took, asked) => {
+  let time = FIXTURE_NOW.getTime();
+  const slow = { ...ctx, clock: { now: () => new Date(time) } };
+  const between = sync(25, "eeeeeeee", "2026-10-09T12:00:00Z");
+  const { ranges, calls } = await older(
+    slow,
+    { repos: { [repo]: { repo, pastPrs: [NEWEST, between, OLDER, BASE] } as RepoFact } },
+    () => {
+      time += took;
+      return { commits: [raw] };
+    },
+  );
+  expect(calls).toHaveLength(asked);
+  expect(ranges.partition?.map(({ pr }) => pr)).toEqual([25, 20].slice(0, asked));
 });
 
 test("an unknown repository keeps its ranges, and a fork that left does not", async () => {

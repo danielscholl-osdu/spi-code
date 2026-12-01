@@ -1454,7 +1454,7 @@ test("a failed sync range keeps the fork's freshly read head and queue", async (
 function syncHarness() {
   const h = harness();
   const project = "projects/osdu%2Fplatform%2Fsystem%2Fpartition";
-  const state = { remaining: 4000, compare: true, branch: true };
+  const state = { remaining: 4000, compare: true, branch: true, replies: [] as string[] };
   const calls: string[] = [];
   const shas = ["aaaaaaaa", "bbbbbbbb", "cccccccc"];
   const rangeOf = (from: string, to: string) =>
@@ -1488,6 +1488,9 @@ function syncHarness() {
         },
       });
     }
+    const reply = args.some((arg) => arg.includes("{ createdAt }")) && state.replies.shift();
+    if (reply === "") return { stdout: "", stderr: "", exit: 0 };
+    if (reply) return { stdout: reply, stderr: "gh: HTTP 429\n", exit: 1 };
     if (cmd !== "glab") return;
     const path = args.at(-1) ?? "";
     if (path.startsWith("projects/")) calls.push(path);
@@ -1579,6 +1582,31 @@ test("a sweep that defers any read asks for no older range and keeps the newest'
   const next = createSweeper({ ...h.options, budget: new GraphqlBudget(h.options.ctx.clock) });
   await next.sweep();
   expect(next.cache.budget.deferred).toEqual([]);
+  expect(compares()).toEqual([older]);
+});
+
+const retryAfter = (seconds: number) =>
+  JSON.stringify({ message: `Retry after ${seconds} seconds.` });
+test.each([
+  ["it cannot wait out", [retryAfter(600)]],
+  ["it waits out", [retryAfter(30)]],
+  ["that answers its last try", ["", retryAfter(600)]],
+])("a throttle in the Releases read %s defers older ranges", async (_what, replies) => {
+  const { h, state, compares, older, newest } = syncHarness();
+  state.compare = false;
+  const budget = new GraphqlBudget(h.options.ctx.clock, async (ms) => h.advance(ms));
+  const sweeper = createSweeper({ ...h.options, budget });
+  await sweeper.sweep();
+  expect(compares()).toEqual([newest, older]);
+  state.compare = true;
+  state.replies = [...replies];
+  h.advance(GITLAB_EVERY_MS);
+  await sweeper.sweep({ force: true });
+  expect(state.replies).toEqual([]);
+  expect(sweeper.cache.budget.deferred).toEqual([]);
+  expect(compares()).toEqual([]);
+  h.advance(600_000);
+  await sweeper.sweep({ force: true });
   expect(compares()).toEqual([older]);
 });
 

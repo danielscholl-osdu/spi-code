@@ -406,7 +406,9 @@ describe("Watch projection", () => {
     const object = "projects/osdu%2Fpartition/repository/compare?from=a&to=b";
     const completeness = { kind: "complete" as const };
     const read = { source: "sync-range", object, observedAt: at, completeness, failure: "offline" };
-    input.facts.syncRanges = { partition: [{ pr: 1, fromSha: "a", toSha: "b", read }] };
+    input.facts.syncRanges = {
+      partition: [{ pr: 1, mergedAt: at, fromSha: "a", toSha: "b", read }],
+    };
     const snapshot = projectWatch(input);
     expect(snapshot.reads).toContainEqual(input.reads.github[0]);
     expect(snapshot.reads).toContainEqual(read);

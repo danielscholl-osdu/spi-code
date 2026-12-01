@@ -328,12 +328,22 @@ const older =
     );
     facts.syncRanges = all;
   };
+const olderRead = (
+  change: Partial<ReadRecord>,
+  project = "osdu/platform/system/search-service",
+) => ({
+  ...{ source: "sync-range", observedAt: NOW, completeness: complete },
+  object: `projects/${encodeURIComponent(project)}/repository/compare?from=1017707b&to=4f474136`,
+  ...change,
+});
 const unreadRange = (change: Partial<ReadRecord>): Partial<SyncRangeRead> => ({
   commits: undefined,
-  read: {
-    ...{ source: "sync-range", object: "compare", observedAt: NOW, completeness: complete },
-    ...change,
-  },
+  read: olderRead(change),
+});
+/** Syncs #72 and #56 merged at one time. */
+const tied = past((rows) => {
+  const at = syncs(rows).find(({ number }) => number === 56)?.mergedAt;
+  return rows.map((row) => (row.number === 72 && at ? { ...row, mergedAt: at } : row));
 });
 
 const n = ({ n: count, atLeast }: { n: number; atLeast: boolean }) =>
@@ -1324,6 +1334,16 @@ describe("Synced", () => {
           "range not read | 1 synced | [range not asked for]",
         ],
         [
+          "an older range of the fork's former project",
+          [older({ 56: { read: olderRead({}, "osdu/former") } })],
+          "range not read | 1 synced | [range not asked for]",
+        ],
+        [
+          "an older range without its read",
+          [older({ 56: { read: undefined } })],
+          "range not read | 1 synced | [range not asked for]",
+        ],
+        [
           "an older range read since it failed as the newest",
           [older(), rangeRecord({ failure: "HTTP 504" }, "1017707b", "4f474136")],
           "3 commits | chore: update NOTICE from fossa-check-notice | 1 synced | [Commits between sync targets 2, Merge commits 1]",
@@ -1351,19 +1371,25 @@ describe("Synced", () => {
     [
       "a tie with the sync above an older range",
       "search",
-      [
-        older(),
-        past((rows) => {
-          const at = syncs(rows).find(({ number }) => number === 56)?.mergedAt;
-          return rows.map((row) => (row.number === 72 && at ? { ...row, mergedAt: at } : row));
-        }),
-      ],
+      [older(), tied],
       `
       1 blocked, 2 to do, 0 queued
       Synced 14d
         synced:72 | range not read | 1 synced | [range not asked for]
         synced:56 | range not read | 1 synced | [range not asked for]
         synced:52 | 0 commits | 1 synced
+    `,
+    ],
+    [
+      "a tie with the sync above the retained range",
+      "search",
+      [ranged({ pr: 56, fromSha: "1017707b", toSha: "4f474136" }), tied],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 14d
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | 2 commits | Fix cursor paging | 1 synced | [Commits between sync targets 1, Merge commits 1]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -1785,6 +1811,57 @@ test("16 Nov: each older sync prints its own commits, and nothing else on the pa
     const others = (one: typeof sync) => one?.sections.filter(({ id }) => id !== "synced");
     expect(others(sync)).toEqual(others(was));
   }
+});
+
+describe("an older range reaches the Synced rows alone", () => {
+  const queued = (entry: Entry) => entry.queue.commits.slice(0, 3);
+  const NEWEST = { pr: 72, fromSha: "4f474136", toSha: "0b0fde4f" };
+  const path = `projects/${encodeURIComponent("osdu/platform/system/search-service")}/repository/compare?from=4f474136&to=0b0fde4f`;
+  const keeps =
+    (edit: (entry: Entry) => Partial<SyncRangeRead>): Edit =>
+    (entry) => {
+      const read = olderRead({ object: path });
+      const own = { ...NEWEST, mergedAt: NOW, read, ...edit(entry) };
+      entry.facts.syncRanges = { [entry.fork]: [own, ...(ranges1116()[entry.fork] ?? [])] };
+    };
+  const based: Edit = (entry) => {
+    noSyncPr(entry);
+    const base = "4f474136".padEnd(40, "0");
+    markerAt(base)(entry);
+    entry.queue.synced = base;
+    const object = `repository/compare?from=${base}&to=${entry.queue.head?.sha}`;
+    read("upstream", COMPARE, { object })(entry);
+  };
+  test.each<[string, Edit[], Edit]>([
+    [
+      "a commit of the queue in an older range",
+      [],
+      (entry) => older({ 56: { commits: queued(entry) } })(entry),
+    ],
+    [
+      "the newest's key kept, over a queue read from its base",
+      [based],
+      keeps((entry) => ({ commits: queued(entry) })),
+    ],
+    [
+      "the newest's key kept as cut, beside its own range",
+      [based, (entry) => ranged({ commits: queued(entry) })(entry)],
+      keeps(() => ({ read: olderRead({ object: path, ...CUT }) })),
+    ],
+  ])("%s", (_what, edits, kept) => {
+    const main = pages("16 Nov", "search", edits);
+    const own = pages("16 Nov", "search", [...edits, kept]);
+    const rest = ({ views }: typeof main) => {
+      const { sync, ...others } = views.get("search") as ServiceView;
+      return {
+        ...others,
+        chip: sync?.chip,
+        acts: sync?.sections.filter(({ id }) => id !== "synced"),
+      };
+    };
+    expect(rest(own)).toEqual(rest(main));
+    expect(own.homes).toEqual(main.homes);
+  });
 });
 
 describe("what a saved route finds", () => {

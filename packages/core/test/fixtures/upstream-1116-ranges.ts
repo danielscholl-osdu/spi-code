@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { SyncRangeRead } from "../../src/facts.js";
-import { SWEEP_1116_NOW, sweep1116Context } from "../sweep-1116.js";
+import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "../sweep-1116.js";
 import recorded from "./upstream-1116-ranges.json";
 
 const PRS: Readonly<Record<keyof typeof recorded, number>> = Object.freeze({
@@ -23,6 +23,11 @@ const SAME = [
 /** The 16 Nov sweep's older ranges: the forks' public compares of the same shas, as GitLab's reads. */
 export function ranges1116(): Record<string, SyncRangeRead[]> {
   const out: Record<string, SyncRangeRead[]> = {};
+  const repos = sweep1116Facts().github.data?.repos;
+  const mergedAt = (fork: string, pr: number) => {
+    const repo = sweep1116Context.fleet.forks.find(({ id }) => id === fork)?.repo ?? "";
+    return repos?.[repo]?.pastPrs?.find(({ number }) => number === pr)?.mergedAt ?? "";
+  };
   for (const [id, compare] of Object.entries(recorded)) {
     const [, fork = "", fromSha = "", toSha = ""] = /^(.+):(.+)\.\.\.(.+)$/.exec(id) ?? [];
     const upstream = sweep1116Context.fleet.forks.find((one) => one.id === fork)?.upstream ?? "";
@@ -41,12 +46,16 @@ export function ranges1116(): Record<string, SyncRangeRead[]> {
       observedAt,
       completeness: { kind: "complete" as const },
     };
+    const pr = PRS[id as keyof typeof recorded];
     out[fork] = [
       ...(out[fork] ?? []),
-      { pr: PRS[id as keyof typeof recorded], fromSha, toSha, commits, read },
+      { pr, mergedAt: mergedAt(fork, pr), fromSha, toSha, commits, read },
     ];
   }
   for (const [fork, pr, sha] of SAME)
-    out[fork] = [...(out[fork] ?? []), { pr, fromSha: sha, toSha: sha, commits: [] }];
+    out[fork] = [
+      ...(out[fork] ?? []),
+      { pr, mergedAt: mergedAt(fork, pr), fromSha: sha, toSha: sha, commits: [] },
+    ];
   return out;
 }
