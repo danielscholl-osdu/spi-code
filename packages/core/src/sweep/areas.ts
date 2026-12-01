@@ -111,14 +111,16 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   let readingSource: SweepSource | undefined;
   let notify: SweepProgressHook | undefined;
   const account = (options.budget ?? new GraphqlBudget(options.ctx.clock)).scope(
-    options.progress ? (event) => {
+    (event) => {
+      throttleMet = true;
       if (readingSource !== undefined)
         notify?.({ kind: "throttle", source: readingSource, code: "throttled", ...event });
-    } : undefined,
+    },
   );
   const pacer = options.pacer ?? new BudgetPacer({ floor: 100, resetBudget: 5000 });
   let baseline = account.snapshot();
   let upstreamChanged = false;
+  let throttleMet = false;
   let readRunHistory = false;
   let securitySources: Facts["securitySources"];
   let glabNeedsReadiness = false;
@@ -402,6 +404,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       baseline = account.snapshot();
       account.allowThrottleWait(THROTTLE_WAIT_ALLOWANCE_MS);
       upstreamChanged = false;
+      throttleMet = false;
       readRunHistory = false;
       securitySources = undefined;
       glabNeedsReadiness = false;
@@ -480,12 +483,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           endedAt: clock.now().toISOString(), code: "cadence", reason: "not due",
         });
       }
-      // Nothing else reads these, so a sweep that put off any other read asks for none of them.
+      // Nothing else reads these, so a sweep that put off any other read, or met a throttle, asks for none of them.
+      const putOff = cache.budget.deferred.length > 0 || throttleMet || !!account.throttle();
       const held = new Set(reads.upstream?.flatMap(({ source, failure }) => (failure === undefined ? [] : [source])));
       facts.syncRanges = await readOlderRanges(new Glab(exec), {
         repos: facts.github.data?.repos ?? {}, githubReads: reads.github, githubFailed: facts.github.error !== undefined,
         compares: cache.upstream, kept: facts.syncRanges,
-        asks: (fork, last) => !cache.budget.deferred.length && !!facts.upstream.data?.[fork.id] && !held.has(fork.upstream) &&
+        asks: (fork, last) => !putOff && !!facts.upstream.data?.[fork.id] && !held.has(fork.upstream) &&
           due(last?.observedAt, GITLAB_EVERY_MS, clock.now(), force),
       }, ctx);
       const snapshot = account.snapshot();

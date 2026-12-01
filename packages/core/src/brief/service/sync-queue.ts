@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { rangeKeyAt, titleSha } from "../../collect/upstream.js";
+import { keptRange, rangeKeyAt, rangePath, titleSha } from "../../collect/upstream.js";
 import type { ReadRecord } from "../../evidence/index.js";
 import type { SyncRange, SyncRangeRead, UpstreamFact } from "../../facts.js";
 import { encodeProject } from "../../forge.js";
@@ -36,13 +36,14 @@ export function mergedSyncs(
     const key = rangeKeyAt(order, at, (earlier) => covers(past.since, earlier));
     if (!key) return { done, unread: "not asked for" };
     const { fromSha, toSha } = key;
-    const object = `projects/${encodeProject(line.fork.upstream)}/repository/compare?from=${fromSha}&to=${toSha}`;
-    const kept = older?.find((one) => one.pr === done.number && one.fromSha === fromSha && one.toSha === toSha);
-    const record = records?.find((read) => read.source === "sync-range" && read.object === object) ?? kept?.read;
-    const cut = record?.completeness.kind === "cut";
-    const own = range && !cut && range.pr === done.number && range.fromSha === fromSha && range.toSha === toSha;
+    const object = rangePath(encodeProject(line.fork.upstream), key);
+    const latest = records?.find((read) => read.source === "sync-range" && read.object === object);
+    const own = range && latest?.completeness.kind !== "cut" && range.pr === done.number && range.fromSha === fromSha && range.toSha === toSha;
     if (own) return { done, range, ...(rangeRead({ upstream: records }, line.fork.upstream, range) === "read" ? {} : { unread: "held" }) };
+    const kept = order[at]?.at === order[at - 1]?.at ? undefined : keptRange(older, line.fork.upstream, key);
     if (kept?.commits) return { done, range: { ...key, commits: kept.commits } };
+    const record = latest ?? kept?.read;
+    const cut = record?.completeness.kind === "cut";
     const failed = record ? record.failure !== undefined : barred && at === 0 && marker?.toLowerCase().startsWith(toSha);
     return { done, unread: cut ? "cut" : failed ? "failed" : "not asked for" };
   });
@@ -84,10 +85,12 @@ export function syncQueue(
   const newest = syncs[0];
   const merged = newest && titleSha(newest.done.fact);
   const aligned = !merged || !base || sameSha(base, merged);
-  const brought = new Set(syncs.flatMap(({ range }) => range?.commits ?? []).map(({ sha }) => `commit:${id}:${sha}`));
+  // The older syncs' own ranges are the Synced rows' alone.
+  const own = syncs.find(({ range }) => range && range === fact?.syncRange);
+  const brought = new Set(own?.range?.commits.map(({ sha }) => `commit:${id}:${sha}`));
   const held = all.filter((member) => member.fork === id && member.stage === "queued");
   const members = held.filter((member) => !brought.has(member.id));
-  const bounded = aligned || (!!newest.range && !!base && sameSha(base, newest.range.fromSha));
+  const bounded = aligned || (!!newest.range && newest === own && !!base && sameSha(base, newest.range.fromSha));
   const whole = read.queue === "read" && held.length === upFork.behind;
   const behind = read.queue === "not read" || !bounded || (!whole && !members.length)
     ? UNKNOWN : { n: members.length, atLeast: !whole };

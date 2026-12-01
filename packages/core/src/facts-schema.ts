@@ -249,7 +249,7 @@ const lifecycleRun = runFact.extend({
   target: z.string().optional(),
 });
 
-const upstreamCommit = z.object({
+export const upstreamCommit = z.object({
   sha: z.string(),
   title: z.string(),
   at: z.string(),
@@ -452,7 +452,7 @@ const schema = z.strictObject({
   details: measured(z.record(z.string(), jobDetail)),
   upstream: measured(z.record(z.string(), upstreamFact)),
   syncRanges: z.record(z.string(), z.array(syncRange.extend({
-    commits: z.array(upstreamCommit).optional(), read: readRecordSchema.optional(),
+    mergedAt: z.string(), commits: z.array(upstreamCommit).optional(), read: readRecordSchema.optional(),
   }))).optional(),
   radar: measured(radarFacts),
   template: measured(templateFacts),
