@@ -81,6 +81,8 @@ const summary = z.strictObject({
   sequence,
   updatedAt: sequence,
   settledAt: sequence.nullable(),
+  /** Settled by the operator; left out for a thread settled by inactivity or not settled. */
+  markedDone: z.literal(true).optional(),
   done: z.boolean(),
 });
 

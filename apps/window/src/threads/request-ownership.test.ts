@@ -1,7 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Link, ServiceRow, ViewSnapshot } from "@spi-code/contracts";
+import {
+  type Link,
+  PROTOCOL_VERSION,
+  type ServiceRow,
+  type ViewSnapshot,
+} from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import {
   onFork,
@@ -10,7 +15,7 @@ import {
   requestKey,
   threadOwningRequest,
 } from "./request-ownership.js";
-import type { ThreadSummary } from "./store.js";
+import { createThreadStore, type ThreadSummary } from "./store.js";
 
 const PR = "https://github.com/Azure/osdu-spi-search/pull/77";
 const UPSTREAM = "https://community.opengroup.org/osdu/platform/system/search-service";
@@ -270,6 +275,46 @@ it.each<[string, ThreadSummary[], string]>([
     expect(threadOwningRequest(order, undefined, [PR])?.id).toBe(owner);
   }
 });
+
+const said = (id: string, more: Partial<ThreadSummary> = {}, updatedAt = 1) => ({
+  ...thread(id, PR, {}, updatedAt),
+  ...more,
+});
+const done = { status: "Settled", settledAt: 1 } as const;
+const marked = { ...done, markedDone: true } as const;
+it.each<[string, ThreadSummary[], string | undefined, string]>([
+  ["Open", [said("a")], "a", "a"],
+  ["Working", [said("a", { status: "Working" })], "a", "a"],
+  ["Waiting on you", [said("a", { status: "Waiting on you" })], "a", "a"],
+  ["Done by inactivity, or from a host that does not say", [said("a", done)], "a", "a"],
+  ["marked done", [said("a", marked)], undefined, "a"],
+  ["marked done and sent a message", [said("sent", marked)], "sent", "sent"],
+  ["marked done, beside an older Open one", [said("a", marked, 2), said("b")], "b", "a"],
+  [
+    "marked done, beside an older one Done by inactivity",
+    [said("a", marked, 2), said("b", done)],
+    "b",
+    "a",
+  ],
+  ["marked done, beside a newer Open one", [said("a", marked), said("b", {}, 2)], "b", "b"],
+  ["marked done, both of two", [said("a", marked, 2), said("b", marked)], undefined, "a"],
+])(
+  "draws a request dashed, and marks the row that holds it, for a thread %s",
+  (_, listed, dashed, solid) => {
+    const store = createThreadStore(() => {});
+    const { receive, send } = store.getState();
+    receive({
+      ...{ version: PROTOCOL_VERSION, id: "list", kind: "response" },
+      ...{ type: "threads.result", payload: { threads: listed } },
+    });
+    send("sent", "Continue");
+    const { threads } = store.getState();
+    expect(pendingRequests(threads, sweep()).map((entry) => entry.thread.id)).toEqual(
+      dashed ? [dashed] : [],
+    );
+    expect(threadOwningRequest(threads, undefined, [PR])?.id).toBe(solid);
+  },
+);
 
 it("keeps a request once when two threads share its title, and two requests apart", () => {
   const twice = [thread("a", PR, { title: "One" }), thread("b", PR, { title: "One" })];

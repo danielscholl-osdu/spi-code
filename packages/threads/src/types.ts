@@ -280,6 +280,7 @@ export interface ThreadSummary {
   sequence: number;
   updatedAt: number;
   settledAt: number | null;
+  markedDone?: true;
   done: boolean;
 }
 

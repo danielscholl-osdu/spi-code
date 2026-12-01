@@ -242,9 +242,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       set({
         threads: [...own, ...(listed ?? [])].map((thread) => {
           const sent = pending[thread.id];
+          const { markedDone: _, ...reopened } = thread;
           return sent && (thread.status === "Open" || thread.status === "Settled")
             ? {
-                ...thread,
+                ...reopened,
                 status: "Working",
                 settledAt: null,
                 updatedAt: Math.max(thread.updatedAt, sent.at),

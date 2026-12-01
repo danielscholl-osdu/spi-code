@@ -70,12 +70,12 @@ export function requestState(
 
 export type PendingRequest = {
   key: string;
-  /** Its owner, which the row that holds it names once one does. */
+  /** The newest of its threads not marked done. */
   thread: ThreadSummary;
   request: NonNullable<ThreadSummary["thread"]["request"]>;
 };
 
-/** Each request threads opened not in this sweep, once; none until the threads are listed. */
+/** Each request threads not marked done opened not in this sweep, once; none until they are listed. */
 export function pendingRequests(
   threads: readonly ThreadSummary[] | null | undefined,
   sweep: ViewSnapshot | null | undefined,
@@ -83,7 +83,7 @@ export function pendingRequests(
   const pending = new Map<string, PendingRequest>();
   for (const thread of [...(threads ?? [])].sort(newestFirst)) {
     const { request } = thread.thread;
-    if (!request || requestInSweep(sweep, request.url)) continue;
+    if (!request || thread.markedDone || requestInSweep(sweep, request.url)) continue;
     const key = requestKey(request.url);
     if (!pending.has(key)) pending.set(key, { key, thread, request });
   }

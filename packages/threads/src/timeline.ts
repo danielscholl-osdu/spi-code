@@ -26,6 +26,7 @@ export class Timeline {
   private sequence: number;
   private updatedAt: number;
   private settledAt: number | null = null;
+  private settledBy: EventOf<"thread.settled">["reason"] | null = null;
   private handUnsettled = false;
   private settledFromHold = false;
   private seenSequence: number | null = null;
@@ -62,6 +63,7 @@ export class Timeline {
       sequence: this.sequence,
       updatedAt: this.updatedAt,
       settledAt: this.settledAt,
+      ...(this.settledBy === "operator" ? { markedDone: true } : {}),
       done:
         this.lastTurnEnd?.outcome === "completed" &&
         this.seenSequence !== null &&
@@ -111,11 +113,13 @@ export class Timeline {
         assert(!this.active, "A running thread cannot be settled");
         assert(event.settledAt === this.updatedAt, "Settled time must be the last activity");
         this.settledAt = event.settledAt;
+        this.settledBy = event.reason;
         this.settledFromHold = event.held ?? false;
         this.handUnsettled = false;
         return;
       case "thread.unsettled":
         this.settledAt = null;
+        this.settledBy = null;
         this.handUnsettled = event.restore === true ? this.settledFromHold : true;
         this.settledFromHold = false;
         return;
@@ -139,6 +143,7 @@ export class Timeline {
         return;
       case "message.sent": {
         this.settledAt = null;
+        this.settledBy = null;
         this.handUnsettled = false;
         this.settledFromHold = false;
         const message: TimelineMessage = {
