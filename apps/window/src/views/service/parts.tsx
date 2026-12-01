@@ -15,13 +15,15 @@ function timeText({ at, as }: ServicePart, now: number): string | undefined {
   return as === "age" ? ago.replace(/ ago$/, "") : ago;
 }
 
+/** Core's parts as they read: "PR #82" and "3h". */
+export const partTexts = (parts: readonly ServicePart[], now: number) =>
+  parts.map((part) =>
+    [part.text && plainTitle(part.text), timeText(part, now)].filter(Boolean).join(" "),
+  );
+
 /** Core's parts as one line: "PR #82 · 3h". */
 export const partsText = (parts: readonly ServicePart[], now: number) =>
-  parts
-    .map((part) =>
-      [part.text && plainTitle(part.text), timeText(part, now)].filter(Boolean).join(" "),
-    )
-    .join(" · ");
+  partTexts(parts, now).join(" · ");
 
 export function Parts({ parts }: { parts: readonly ServicePart[] }) {
   const now = useNow(60_000);

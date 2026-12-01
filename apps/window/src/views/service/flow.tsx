@@ -6,7 +6,7 @@ import { navigate, type Route, routeHash } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { FleetFlow } from "../today/FleetFlow.js";
 import { environmentGap, FIGURE_ICONS, type FlowCell, gapSelection } from "../today/fleet.js";
-import { partsText } from "./parts.js";
+import { partTexts } from "./parts.js";
 
 const LABELS: Readonly<Record<ServiceCell["id"], string>> = {
   upstream: "Upstream",
@@ -71,7 +71,8 @@ export function ServiceFlow({
   };
   const draw = (cell: ServiceCell): FlowCell => {
     const boxed = BOXED.has(cell.id);
-    const sub = boxed && cell.sub?.length ? partsText(cell.sub, now) : undefined;
+    const parts = boxed && cell.sub?.length ? partTexts(cell.sub, now) : undefined;
+    const sub = parts?.join(" · ");
     return {
       id: cell.id,
       label: LABELS[cell.id],
@@ -83,6 +84,7 @@ export function ServiceFlow({
       spoken: cell.spoken,
       more: cell.more,
       sub,
+      parts,
       ...(cell.gap
         ? {
             gap: {

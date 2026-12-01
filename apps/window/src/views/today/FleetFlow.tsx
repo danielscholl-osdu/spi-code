@@ -64,7 +64,8 @@ export function Cell({ cell, as }: { cell: BoxCell; as: "station" | "door" }) {
         </span>
         {cell.sub && (
           <span className="fleet-sub" {...hidden}>
-            {cell.sub}
+            {cell.parts?.map((part, at) => <span key={part}>{at ? ` · ${part}` : part}</span>) ??
+              cell.sub}
           </span>
         )}
       </span>

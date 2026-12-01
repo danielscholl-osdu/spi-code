@@ -125,6 +125,8 @@ export type FlowCell = {
   spoken?: string | undefined;
   more?: string | undefined;
   sub?: string | undefined;
+  /** The parts of `sub` between its dots, for a place that drops the last ones whole. */
+  parts?: readonly string[] | undefined;
   title?: string | undefined;
   gap?: { text: string; selection: EvidenceSelection | null } | undefined;
   filter?: TodayFilter | undefined;
