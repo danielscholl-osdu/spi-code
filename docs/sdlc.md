@@ -26,9 +26,11 @@ This file is the process and nothing else. What a builder learned about the prod
 
 ## 1. Epics, created up front
 
-There is one epic per milestone (M0 to M7), and one for each design pass the maintainer approves between them. Its description is the PRD's milestone row, or the approved design, and the requirement IDs it ships. Open maintainer questions are `decision` beads. Nothing finer is planned until an epic starts.
+There is one epic per milestone (M0 to M7), and one for each design pass the maintainer approves between them. Its description is the PRD's milestone row, or the approved design, and the requirement IDs it ships. Open maintainer questions are `decision` beads until the breakdown gathers them into one. Nothing finer is planned until an epic starts.
 
 A change to how the window looks or reads starts as a prototype bead: its own worktree, no review, no CI, never landed. The maintainer runs it against a live sweep and iterates there. What survives becomes a design-pass epic, and its builders start from the prototype's diff.
+
+A probe, a `spike` bead whose only output is an answer, never lands either. It pushes its branch, writes its findings on its bead and is closed with that reason. Its note lands with the first bead that builds on the answer.
 
 The maintainer changes the design pages and these process docs directly on `main`, or through a `review:exempt` bead. Agents do so only when the maintainer asks.
 
@@ -40,7 +42,8 @@ Skill: `epic-breakdown`. One agent breaks the epic into beads:
 - **Requirements:** each bead names the requirement IDs it satisfies. Its acceptance criteria are their "Verified by" checks, made concrete, including the case the code cannot prove.
 - **Dependencies:** set with `bd dep`, so `bd ready` shows what can run at once. `bd swarm validate` confirms the graph.
 - **Risk:** label `risk:high` for credentials, the sandbox, approvals and tiers, durability and intents, and the Copilot session boundary. Label everything else `risk:std`.
-- **Checkpoints:** a `decision` bead wherever the maintainer signs off, blocking the wave after it.
+- **Decisions:** every ruling that needs no new evidence, in one `decision` bead, each with a recommendation, answered with the approval.
+- **Checkpoints:** a `decision` bead, blocking the wave after it, for what needs evidence the epic produces or the maintainer's own eyes or machine.
 
 A bead that decides what may be claimed from what was read carries a state table, which another provider attacks before the build. A bead for a state nobody has met carries its history first ("Before dispatch" in `.agents/orchestration/README.md`).
 
@@ -48,7 +51,7 @@ A reviewer from another provider checks the breakdown. The maintainer then appro
 
 ## 3. Allocate
 
-`bd ready --parent <epic>` lists the current wave. The orchestrator gives each ready bead to one builder in its own worktree, at most 4 agents at a time, alternating providers so the other one is free to review.
+`bd ready --parent <epic>` lists the current wave. The orchestrator gives each ready bead to one builder in its own worktree, at most 4 agents at a time, by the seat table in `.agents/orchestration/README.md`.
 
 The builder claims the bead atomically with `bd update --claim`, under a worker name of its own (`--actor`), because bd treats a repeat claim by the same actor as success.
 
@@ -68,11 +71,11 @@ Only wrong behaviour against acceptance, a broken gate or red CI blocks a pass. 
 
 | Tier | Review |
 |---|---|
-| `risk:std` | One reviewer from another provider. One review round; no recheck after a fix round. |
-| `risk:high` | Two seats from different providers, in parallel on the same head, then one synthesis, one fix round and one seat's recheck. Or Keelson `adversarial-review`. |
+| `risk:std` | One reviewer from another provider. One review round; after a fix round only the fix is read. |
+| `risk:high` | Two seats, each a different vendor from the author, in parallel on the same head, then one synthesis, one fix round and one seat's recheck. Or Keelson `adversarial-review`. |
 | `review:exempt` | None. Only for Markdown and the pages in `design/`, which `scripts/land` enforces. The maintainer's approval of the design or the breakdown is the review. |
 
-After a `risk:std` fix round, the orchestrator reads the fix diff, confirms CI green and records the pass citing the review, with the reviewer's `review.provider` and `review.model`. It pins the fixed head with `scripts/review-head`. `risk:high` keeps a recheck.
+After a `risk:std` fix round, the orchestrator reads the fix diff, confirms CI green and records the pass citing the review, with the reviewer's `review.provider` and `review.model`. It pins the fixed head with `scripts/review-head`. When the builder is from the orchestrator's own vendor, or the fix changes more than about 150 product lines, the reviewer reads the fix diff instead and gives the verdict, and the orchestrator confirms CI, records it and pins the head. The bead says who read each fix. `risk:high` keeps a recheck.
 
 After round 1, only a blocker buys another cycle, and a fix round adds no behaviour outside acceptance. A recheck finding graded `should` or follow-up goes to the epic's hardening bead, which the first such finding files and which blocks the closing checkpoint; the passing head lands. A `risk:high` fix that changes only tests gets no recheck: the orchestrator confirms it when it removes or loosens no assertion or fixture row on a gate and CI is green on the platform that was red.
 
@@ -86,7 +89,7 @@ A pass is recorded as bead metadata, which `scripts/land` reads:
 | `review.head` | The passed commit, pinned and printed by `scripts/review-head` |
 | `land.sha` | The commit `scripts/land` put on `main`, so a rerun after a failed push can finish |
 
-`scripts/land` merges the passed commit onto the `main` it lands on and requires the bead to equal the result, apart from the generated watch fixtures, which `scripts/check` compares with a fresh projection. A rebase, a neighbour's landing and a fixture regeneration keep the review. Anything else written after the pass, whitespace included, voids it: the orchestrator checks a `risk:std` fix as above; `risk:high` needs a recheck pass, or the orchestrator's confirmation of a fix that changes only tests.
+`scripts/land` merges the passed commit onto the `main` it lands on and requires the bead to equal the result, apart from the generated watch fixtures, which `scripts/check` compares with a fresh projection. A rebase, a neighbour's landing and a fixture regeneration keep the review. Anything else written after the pass, whitespace included, voids it: a `risk:std` fix is read as above; `risk:high` needs a recheck pass, or the orchestrator's confirmation of a fix that changes only tests.
 
 The gate guards against ordinary work landing unreviewed: a late commit, an amend, a conflict resolution. It is not a boundary against someone who tampers with the repository or writes the review metadata by hand.
 
