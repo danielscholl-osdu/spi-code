@@ -20,9 +20,9 @@ import { NOT_READ, readState, readStateAt } from "./sweep.js";
 
 const AT = "/upstreamPlace";
 export const RADAR_TOOL = "spi_radar";
-export const UPSTREAM_ROW_TOOL = "spi_inspect";
-export const isUpstreamFit = (tool: string | undefined) =>
-  tool === RADAR_TOOL || tool === UPSTREAM_ROW_TOOL;
+export const UPSTREAM_ROW_KIND = "upstream row";
+export const isUpstreamFit = ({ kind, fit }: Pick<PlaceRead, "kind" | "fit">) =>
+  kind === UPSTREAM_ROW_KIND || fit?.tool === RADAR_TOOL;
 /** Highest priority first. Each list gives up its last row before the next list is touched. */
 const LISTS = [
   "blocked",
@@ -215,14 +215,14 @@ export function upstreamRowReading(view: ViewSnapshot, id: string): PlaceRead | 
   return {
     ...paneState(view, forks, gaps),
     place: typeof reading.what === "string" ? reading.what : `${fork} · ${stage.label}`,
-    kind: "upstream row",
+    kind: UPSTREAM_ROW_KIND,
     reading: {
       stage: stage.id,
       ...reading,
       rest: row.rest === undefined ? undefined : words(row.rest),
       groups,
     },
-    fit: { budget: 6_000, lists, tool: UPSTREAM_ROW_TOOL },
+    fit: { budget: 6_000, lists, tool: "spi_inspect" },
   };
 }
 
