@@ -28,6 +28,15 @@ const MONITOR = "2026-11-17T01:00:00.000Z";
 const READ_AT = "2026-11-17T00:59:00Z";
 const queues = reads1116.upstream as SweepReads["upstream"];
 
+/** This sweep's read of the template repository, whose head the forks are compared with. */
+const templateRepo = (edit: Partial<ReadRecord> = {}): ReadRecord => ({
+  source: "github",
+  object: "Azure/osdu-spi",
+  observedAt: SWEEP_1116_NOW.toISOString(),
+  completeness: complete,
+  ...edit,
+});
+
 interface Entry {
   facts: Facts;
   reads: SweepReads;
@@ -54,7 +63,7 @@ function page(fork: string, ...edits: Edit[]) {
   const url = `https://github.com/${repo}`;
   const entry: Entry = {
     facts,
-    reads: { upstream: queues },
+    reads: { upstream: queues, github: [templateRepo()] },
     fork,
     repo,
     url,
@@ -208,7 +217,8 @@ const unread =
   ({ reads, repo }) => {
     const observedAt = SWEEP_1116_NOW.toISOString();
     const record = { source: repo, object: object ?? repo, observedAt, completeness: complete };
-    reads[area] = [{ ...record, retainedFrom: "2026-11-17T00:52:00Z", failure: "HTTP 504" }];
+    const failed = { ...record, retainedFrom: "2026-11-17T00:52:00Z", failure: "HTTP 504" };
+    reads[area] = [failed, ...(area === "github" ? [templateRepo()] : [])];
   };
 const runsUnread: Edit = (entry) => unread("runs", "fork-runs")(entry);
 const crons =
@@ -563,7 +573,7 @@ describe("Automation holds what each state proves", () => {
         clear,
         open({ checks: check("IN_PROGRESS") }),
         listsApart("pullRequests"),
-        ({ reads }) => void delete reads.github,
+        ({ reads }) => void Object.assign(reads, { github: [templateRepo()] }),
       ],
       idle,
     ],
@@ -873,6 +883,13 @@ const templateRead =
     const read = { source: "Azure/osdu-spi", object: "compare", completeness: complete };
     reads.template = [{ ...read, observedAt: SWEEP_1116_NOW.toISOString(), ...edit }];
   };
+const headRead =
+  (...github: ReadRecord[]): Edit =>
+  ({ reads }) =>
+    void Object.assign(reads, { github });
+const headFailed = headRead(
+  templateRepo({ failure: "HTTP 504", retainedFrom: "2026-11-17T00:52:00Z" }),
+);
 /** The one change the fleet lacks touches no synced path. */
 const unsynced = template(({ files }) => void Object.assign(files ?? {}, { [HEAD]: ["doc/a.md"] }));
 const headless: Edit = ({ facts }) => void delete facts.github.data?.repos["Azure/osdu-spi"]?.head;
@@ -894,7 +911,8 @@ const dispatches = ({ overview }: ReturnType<typeof page>["views"][number]) =>
         .filter(({ word }) => word === "to dispatch")
         .map(({ count: { n, atLeast } }) => ({
           row: id.startsWith("automation:") ? "scheduled" : "to do",
-          n: atLeast ? "?" : String(n),
+          n,
+          atLeast,
           gaps: gaps.map(({ text }) => ` △ ${text}`).join(""),
         })),
     );
@@ -936,7 +954,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "are to dispatch, put away beside cut pull requests",
     "search",
     [putAway, pullsCut],
-    "scheduled ? △ what search has to dispatch",
+    "scheduled 0+ △ what search has to dispatch",
     "?",
     "7",
   ],
@@ -953,7 +971,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "are not read on the fork",
     "search",
     [({ github }) => void Object.assign(github, { marker: "abc" })],
-    "scheduled ? △ search's template",
+    "scheduled 0+ △ search's template",
     "?",
     "6",
   ],
@@ -961,7 +979,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "have no head to compare with",
     "search",
     [headless, template((data) => void Object.assign(data, { compares: {} }))],
-    "scheduled ? △ search's template",
+    "scheduled 0+ △ search's template",
     "?",
     "not read",
   ],
@@ -969,7 +987,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "have no head beside kept compares",
     "search",
     [headless],
-    "scheduled ? △ what search has to dispatch",
+    "scheduled 0+ △ what search has to dispatch",
     "0",
     "not read",
   ],
@@ -977,7 +995,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "were not read",
     "search",
     [unsynced, templateRead({ failure: "HTTP 504" })],
-    "scheduled ? △ search's template",
+    "scheduled 0+ △ search's template",
     "?",
     "not read",
   ],
@@ -985,30 +1003,104 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "were not read, merged before",
     "file",
     [templateRead({ failure: "HTTP 504" })],
-    "scheduled ? △ file's template",
+    "scheduled 0+ △ file's template",
     "?",
     "7",
   ],
   ["are in an open pull request", "search", [templatePr], "scheduled 0", "To review", "6"],
   [
+    "reach no fork up to a head kept from before",
+    "search",
+    [unsynced, headFailed],
+    "scheduled 0+ △ search's template",
+    "0",
+    "0",
+  ],
+  [
+    "reach no fork up to a head kept beside a deferred read",
+    "search",
+    [unsynced, headRead(templateRepo(), templateRepo({ object: "github", failure: "deferred" }))],
+    "scheduled 0+ △ search's template",
+    "0",
+    "0",
+  ],
+  [
+    "reach no fork up to a head with no read",
+    "search",
+    [unsynced, headRead()],
+    "scheduled 0+ △ search's template",
+    "0",
+    "0",
+  ],
+  [
+    "reach no fork up to a head its whole area read",
+    "search",
+    [unsynced, headRead(templateRepo({ object: "github" }))],
+    "scheduled 0",
+    "0",
+    "0",
+  ],
+  [
+    "are to dispatch, put away, up to a head kept from before",
+    "search",
+    [putAway, headFailed],
+    "scheduled 0+ △ search's template",
+    "0",
+    "7",
+  ],
+  [
+    "are merged up to a head kept from before",
+    "file",
+    [headFailed],
+    "scheduled 0+ △ file's template",
+    "0",
+    "7",
+  ],
+  [
+    "are not started up to a head kept from before",
+    "search",
+    [(entry) => void entry.runs.template.unshift(run(entry, 700, "Sync Template")), headFailed],
+    "scheduled 0+ △ search's template",
+    "0",
+    "6",
+  ],
+  [
+    "are in an open pull request beside a head kept from before",
+    "search",
+    [templatePr, headFailed],
+    "scheduled 0",
+    "To review",
+    "6",
+  ],
+  [
+    "are nothing new at a head read, its compare cached",
+    "file",
+    [unsynced, templateRead({ observedAt: "2026-11-16T22:57:55.212Z" })],
+    "scheduled 0",
+    "0",
+    "0",
+  ],
+  [
     "are in a pull request of a cut list",
     "search",
     [templatePr, pullsCut],
-    "scheduled ? △ what search has to dispatch",
+    "scheduled 0+ △ what search has to dispatch",
     "To review",
     "6",
   ],
 ])("a template whose changes %s", (_, fork, edits, row, cell, today) => {
   const found = page(fork, templateRead(), ...edits);
-  const said = dispatches(found.view).map(({ row, n, gaps }) => `${row} ${n}${gaps}`);
+  const said = dispatches(found.view).map(
+    ({ row, n, atLeast, gaps }) => `${row} ${n}${atLeast ? "+" : ""}${gaps}`,
+  );
   expect([said, found.cell("template")?.value, String(found.today ?? "not read")]).toEqual([
     [row],
     cell,
     today,
   ]);
   const all = found.views.flatMap(dispatches);
-  const proven = all.reduce((n, entry) => n + (Number(entry.n) || 0), 0);
-  const unproven = all.filter(({ n }) => n === "?").length;
+  const proven = all.reduce((sum, { n }) => sum + n, 0);
+  const unproven = all.filter(({ atLeast }) => atLeast).length;
   if (found.today === undefined) expect([proven, unproven > 0]).toEqual([0, true]);
   else {
     expect(proven).toBeLessThanOrEqual(found.today);
@@ -1036,7 +1128,7 @@ const ranged =
     const { upstream = "" } = sweep1116Context.fleet.forks.find(({ id }) => id === fork) ?? {};
     const observedAt = SWEEP_1116_NOW.toISOString();
     const record = { observedAt, completeness: complete };
-    reads.github = [{ ...record, source: "github", object: repo }];
+    reads.github = [{ ...record, source: "github", object: repo }, templateRepo()];
     const object = `projects/${encodeURIComponent(upstream)}/repository/compare?from=${range.fromSha}&to=${range.toSha}`;
     reads.upstream = [
       { ...record, source: upstream, object: "repository/branches/master" },
