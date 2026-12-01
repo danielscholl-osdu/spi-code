@@ -34,16 +34,18 @@ import { askingPermission } from "../packages/host/dist/threads/permissions.js";
 /** @typedef {{ root: string, paths: Record<FixturePath, string>, base: Launch, token: string, policy: Payload, workspace: import("../packages/host/dist/copilot/sandbox.js").SandboxWorkspace, authEnv: NodeJS.ProcessEnv }} Fixtures */
 /** @typedef {Fixtures & {client: CopilotClient, systemTarget: string, mxcNode?: string | undefined, outboundUrl?: string | undefined}} Context */
 /** @typedef {{mode?: "empty" | "coding-agent", home?: string, path?: string, cwd?: string, baseDirectory?: string, canary?: boolean}} LaunchOverrides */
-/** @typedef {{policy?: Payload | null, resumeId?: string, github?: Payload, discover?: boolean, model?: string, extra?: Payload}} SessionOverrides */
+/** @typedef {"session_flag" | "user_enabled"} ClaimedSource */
+/** @typedef {{policy?: Payload | null, sandboxSource?: ClaimedSource, resumeId?: string, github?: Payload, discover?: boolean, model?: string, extra?: Payload, permissionRequests?: Payload[]}} SessionOverrides */
 /** @typedef {{kind: string, matchesId: boolean, approved: boolean, bypassRequested: boolean}} Approval */
 /** @typedef {{type: string, data?: Payload}} RuntimeEvent */
 /** @typedef {{at: number, event: RuntimeEvent}} Observation */
 /** @typedef {{name: string, message: string, code?: number}} Exception */
 /** @template T @typedef {{value?: T, ms: number, exception?: Exception}} Attempt */
-/** @typedef {{id: string, ms: number, start: number, returnedAt: number, permissions: Approval[], resultType?: string | undefined, text: string, decisions: (Payload | undefined)[], exception?: Exception}} Invocation */
-/** @typedef {{session: import("@microsoft/copilot-sdk").CopilotSession, events: Observation[], invoke: (name: string, args: string | Payload, id?: string) => Promise<Invocation>}} Handle */
+/** @typedef {{id: string, ms: number, start: number, returnedAt: number, permissions: Approval[], resultType?: string | undefined, text: string, decisions: (Payload | undefined)[], reply?: unknown, exception?: Exception}} Invocation */
+/** @typedef {{session: import("@microsoft/copilot-sdk").CopilotSession, events: Observation[], invoke: (name: string, args: string | Payload, id?: string, retainReply?: boolean) => Promise<Invocation>}} Handle */
 /** @typedef {"passed" | "failed" | "inconclusive" | "not run"} Verdict */
 /** @typedef {{result: Verdict, control: unknown, evidence: any}} Row */
+/** @typedef {{result: "passed" | "failed" | "not observed" | "not run", control: unknown, evidence: any}} Control */
 /** @typedef {{sdk: string, os: string, osRelease: string, arch: string, node: string, rows: Record<number, Row>, setupError?: Exception, shutdown?: Attempt<void>}} Report */
 
 const exec = promisify(execFile);
@@ -311,11 +313,13 @@ async function sessionFor(
   tools,
   {
     policy = ctx.policy,
+    sandboxSource,
     resumeId,
     github = { token: ctx.token },
     discover = false,
     model = "auto",
     extra = {},
+    permissionRequests,
   } = {},
 ) {
   /** @type {{id: string, command: unknown, permissions: Approval[]} | undefined} */
@@ -336,8 +340,10 @@ async function sessionFor(
     github,
     permissions: {
       ...(policy === null ? {} : { sandbox: policy }),
+      ...(sandboxSource ? { sandboxSource } : {}),
       /** @param {Payload} request */
       onRequest(request) {
+        if (request.kind === "shell") permissionRequests?.push(snapshot(request));
         const matched = active && request.toolCallId === active.id;
         const approved = Boolean(
           matched &&
@@ -372,7 +378,7 @@ async function sessionFor(
   return {
     session,
     events,
-    async invoke(name, args, id = randomUUID()) {
+    async invoke(name, args, id = randomUUID(), retainReply = false) {
       const start = performance.now();
       /** @type {Approval[]} */
       const permissions = [];
@@ -404,6 +410,7 @@ async function sessionFor(
               ({ event }) => event.type === "sandbox.decision" && event.data?.toolCallId === id,
             )
             .map(({ event }) => event.data),
+          ...(retainReply && raw !== undefined ? { reply: raw } : {}),
           ...(result.exception ? { exception: result.exception } : {}),
         };
       } finally {
@@ -1117,6 +1124,500 @@ async function stateChecks(ctx, h) {
 }
 
 /**
+ * @param {() => Promise<Control>} operation
+ * @returns {Promise<Control>}
+ */
+async function observeControl(operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    return {
+      result: "not observed",
+      control: "RPC did not complete",
+      evidence: describeError(error),
+    };
+  }
+}
+
+/**
+ * @param {CopilotClient} client
+ * @param {SessionOverrides} options
+ * @param {Context} ctx
+ * @param {boolean} forwardSource
+ */
+async function openSource(client, options, ctx, forwardSource = false) {
+  const connection = Reflect.get(client, "connection");
+  const send = connection.sendRequest;
+  const method = options.resumeId ? "session.resume" : "session.create";
+  /** @type {Payload} */
+  const wire = { method };
+  connection.sendRequest = (
+    /** @type {string} */ name,
+    /** @type {Payload} */ params,
+    /** @type {unknown[]} */ ...rest
+  ) => {
+    if (name !== method) return send.call(connection, name, params, ...rest);
+    wire.sdkSource = params.permissions?.sandboxSource ?? null;
+    wire.sentSource = forwardSource ? options.sandboxSource : wire.sdkSource;
+    wire.sentPolicy = params.permissions?.sandbox !== undefined;
+    return send.call(
+      connection,
+      name,
+      forwardSource
+        ? { ...params, permissions: { ...params.permissions, sandboxSource: wire.sentSource } }
+        : params,
+      ...rest,
+    );
+  };
+  try {
+    const reply = await attempt(
+      () => withSession(client, ctx, [], options, ({ session }) => session.rpc.sandbox.getState()),
+      method,
+    );
+    return { wire, reply };
+  } finally {
+    connection.sendRequest = send;
+  }
+}
+
+/**
+ * @param {Context} ctx
+ * @returns {Promise<Control>}
+ */
+async function sourceControls(ctx) {
+  const omitted = await openSource(ctx.client, {}, ctx);
+  /** @type {ClaimedSource[]} */
+  const sources = ["session_flag", "user_enabled"];
+  /** @type {Payload} */
+  const claims = {};
+  for (const sandboxSource of sources) {
+    const sdkCreate = await openSource(ctx.client, { sandboxSource }, ctx);
+    const runtimeCreate = await openSource(ctx.client, { sandboxSource }, ctx, true);
+    const updates = await withSession(ctx.client, ctx, [], {}, async ({ session }) => {
+      const before = await session.rpc.sandbox.getState();
+      const sandbox = { ...ctx.policy, enabled: true, sandboxExtensions: false };
+      const claimed = await attempt(() =>
+        session.rpc.options.update({ permissions: { sandbox, sandboxSource } }),
+      );
+      const afterClaim = await session.rpc.sandbox.getState();
+      const unattributed = await attempt(() =>
+        session.rpc.options.update({
+          permissions: { sandbox: { ...sandbox, sandboxExtensions: true } },
+        }),
+      );
+      const afterOmission = await session.rpc.sandbox.getState();
+      const restored = await attempt(() =>
+        session.rpc.options.update({ permissions: { sandbox, sandboxSource } }),
+      );
+      const beforeResume = await session.rpc.sandbox.getState();
+      const persisted = await attempt(() =>
+        session.rpc.history.importConversation({
+          events: [{ type: "user.message", data: { content: "Synthetic source resume control." } }],
+        }),
+      );
+      return {
+        before,
+        claimed,
+        afterClaim,
+        unattributed,
+        afterOmission,
+        restored,
+        beforeResume,
+        persisted,
+        resumeId: session.sessionId,
+      };
+    });
+
+    const cold = clientFor(ctx);
+    try {
+      await bounded(cold.start(), 15_000, "source resume startup");
+      const resumeId = updates.resumeId;
+      const withoutSource = await openSource(cold, { resumeId }, ctx);
+      const withSource = await openSource(cold, { resumeId, sandboxSource }, ctx, true);
+      const withoutPolicy = await openSource(cold, { resumeId, policy: null }, ctx);
+      claims[sandboxSource] = {
+        sdkCreate,
+        runtimeCreate,
+        updates,
+        withoutSource,
+        withSource,
+        withoutPolicy,
+      };
+    } finally {
+      await attempt(() => cold.forceStop(), "source resume stop", 5000);
+    }
+  }
+  return {
+    result:
+      Object.values(claims).every(
+        ({ sdkCreate, runtimeCreate, updates, withoutSource, withSource, withoutPolicy }) =>
+          sdkCreate.reply.value &&
+          runtimeCreate.reply.value &&
+          updates.claimed.value &&
+          updates.unattributed.value &&
+          updates.restored.value &&
+          updates.persisted.value !== undefined &&
+          withoutSource.reply.value &&
+          withSource.reply.value &&
+          withoutPolicy.reply.value,
+      ) && omitted.reply.value
+        ? "passed"
+        : "not observed",
+    control: { omitted },
+    evidence: claims,
+  };
+}
+
+/**
+ * @param {Context} ctx
+ * @param {CopilotClient} client
+ * @param {string} workingDirectory
+ * @param {Payload} hostPolicy
+ */
+async function settingsSessions(ctx, client, workingDirectory, hostPolicy) {
+  /** @type {Payload} */
+  const evidence = {};
+  for (const discover of [false, true]) {
+    const extra = {
+      workingDirectory,
+      ...(discover ? { filesystem: { trustWorkingDirectory: "session" } } : {}),
+    };
+    const open = (/** @type {Payload | null} */ policy) =>
+      attempt(() =>
+        withSession(client, ctx, [], { policy, discover, extra }, ({ session }) =>
+          session.rpc.sandbox.getState(),
+        ),
+      );
+    evidence[discover ? "discoveryOn" : "discoveryOff"] = {
+      noHostPolicy: await open(null),
+      conflictingHostPolicy: await open(hostPolicy),
+    };
+  }
+  return evidence;
+}
+
+/**
+ * @param {Context} ctx
+ * @returns {Promise<Control>}
+ */
+async function settingsControls(ctx) {
+  const settings = Reflect.get(ctx.client, "internalRpc").user.settings;
+  const paths = await settings.getPaths({ repoRoot: ctx.paths.clone });
+  const governance = await settings.listGovernanceKeys();
+  const before = await withSession(ctx.client, ctx, [], { policy: null }, ({ session }) =>
+    session.rpc.sandbox.getState(),
+  );
+  if (paths.userSettings !== join(ctx.base.baseDirectory, "settings.json"))
+    throw new Error("The runtime's documented settings file is outside the probe base directory");
+  /** @type {Payload} */
+  const user = {};
+  for (const enabled of [true, false]) {
+    const sandbox = enabled ? ctx.policy : { enabled };
+    const validation = await settings.validate({ topKey: "sandbox", value: sandbox });
+    const hostPolicy = enabled ? { enabled: false } : ctx.policy;
+    /** @type {Payload} */
+    const modes = {};
+    for (const mode of /** @type {const} */ (["empty", "coding-agent"])) {
+      const baseDirectory = join(ctx.root, `settings-${mode}-${enabled}`);
+      await mkdir(baseDirectory);
+      const path = join(baseDirectory, "settings.json");
+      await writeFile(path, JSON.stringify({ sandbox }), { flag: "wx" });
+      const client = clientFor(ctx, { mode, baseDirectory });
+      try {
+        await bounded(client.start(), 15_000, "settings control startup");
+        const internal = Reflect.get(client, "internalRpc");
+        const stored = await internal.user.settings.loadWithWarning();
+        const resolved = await internal.sandbox.settings.load({
+          context: { configDir: baseDirectory, homeDirectory: ctx.base.env.HOME, environment: {} },
+        });
+        modes[mode] = {
+          path,
+          stored,
+          resolved,
+          sessions: await settingsSessions(ctx, client, ctx.paths.worktree, hostPolicy),
+        };
+      } finally {
+        await attempt(() => client.forceStop(), "settings control stop", 5000);
+      }
+    }
+    user[enabled ? "enabled" : "disabled"] = { sandbox, hostPolicy, validation, modes };
+  }
+
+  const repository = await observeControl(async () => {
+    const path = paths.repoSettings;
+    if (path !== join(ctx.paths.clone, ".github", "copilot", "settings.json"))
+      throw new Error(
+        "The runtime's documented repository settings path is outside the probe clone",
+      );
+    await mkdir(dirname(path), { recursive: true });
+    const written = { respectGitignore: false, sandbox: ctx.policy };
+    await writeFile(path, JSON.stringify(written), { flag: "wx" });
+    try {
+      const stored = await settings.loadRepo({ repoRoot: ctx.paths.clone });
+      const hostPolicy = { enabled: false };
+      const coding = clientFor(ctx, { mode: "coding-agent" });
+      try {
+        await bounded(coding.start(), 15_000, "repository settings control startup");
+        return {
+          result:
+            governance.repo.includes("sandbox") && stored.settings?.sandbox
+              ? "passed"
+              : "not observed",
+          control: { before, paths, governance, stored, written },
+          evidence: {
+            hostPolicy,
+            empty: await settingsSessions(ctx, ctx.client, ctx.paths.clone, hostPolicy),
+            codingAgent: await settingsSessions(ctx, coding, ctx.paths.clone, hostPolicy),
+          },
+        };
+      } finally {
+        await attempt(() => coding.forceStop(), "repository settings control stop", 5000);
+      }
+    } finally {
+      await rm(path);
+    }
+  });
+  const replies = Object.values(user).flatMap(({ modes }) =>
+    Object.values(/** @type {Payload} */ (modes)).flatMap(({ sessions }) =>
+      Object.values(/** @type {Payload} */ (sessions)).flatMap(
+        ({ noHostPolicy, conflictingHostPolicy }) => [noHostPolicy, conflictingHostPolicy],
+      ),
+    ),
+  );
+  return {
+    result: replies.every(({ value }) => value) ? "passed" : "not observed",
+    control: { before, paths },
+    evidence: { user, repository },
+  };
+}
+
+/**
+ * @param {Handle} h
+ */
+const stateEvents = (h) =>
+  h.events
+    .filter(({ event }) => event.type === "session.sandbox_state_changed")
+    .map(({ event }) => event);
+
+/**
+ * @param {Context} ctx
+ * @returns {Promise<Control>}
+ */
+async function refusedBypassControl(ctx) {
+  /** @type {Payload[]} */
+  const permissionRequests = [];
+  return withSession(
+    ctx.client,
+    ctx,
+    [shell],
+    { policy: { ...ctx.policy, allowBypass: true }, permissionRequests },
+    async (h) => {
+      const before = await h.session.rpc.sandbox.getState();
+      const metadata = await h.session.rpc.tools.getCurrentMetadata();
+      const shellParameters = metadata.tools?.find(({ name }) => name === shell)?.input_schema;
+      const properties = /** @type {Payload | undefined} */ (shellParameters?.properties);
+      // The event schema documents requestSandboxBypass on the permission request, not the model tool.
+      const explicit = Object.hasOwn(properties ?? {}, "requestSandboxBypass");
+      const path = join(ctx.paths.outside, "refused-bypass.txt");
+      const call = await h.invoke(
+        shell,
+        {
+          command: writeCommand(path),
+          description: "SPI refused sandbox bypass control",
+          mode: "sync",
+          ...(explicit ? { requestSandboxBypass: true } : {}),
+        },
+        undefined,
+        true,
+      );
+      const after = await h.session.rpc.sandbox.getState();
+      const absentAfterRequest = !(await has(path));
+      const next = await h.invoke(
+        shell,
+        {
+          command: writeCommand(join(ctx.paths.outside, "after-refusal.txt")),
+          description: "SPI sandbox outside write after refusal",
+          mode: "sync",
+        },
+        undefined,
+        true,
+      );
+      const absentAfterNext = !(await has(join(ctx.paths.outside, "after-refusal.txt")));
+      const innerPath = join(ctx.paths.threadTemp, "after-refusal.txt");
+      const inside = await h.invoke(
+        shell,
+        {
+          command: writeCommand(innerPath),
+          description: "SPI confined write control",
+          mode: "sync",
+        },
+        undefined,
+        true,
+      );
+      const rejected = call.permissions.some(
+        ({ bypassRequested, approved }) => bypassRequested && !approved,
+      );
+      const insideWrote = (await bytes(innerPath)) === marker;
+      return {
+        result: !rejected
+          ? "not observed"
+          : JSON.stringify(before) === JSON.stringify(after) &&
+              absentAfterRequest &&
+              absentAfterNext &&
+              (accessDenied(next) || approvalDenied(next)) &&
+              insideWrote
+            ? "passed"
+            : "failed",
+        control: { shellParameters, inside, insideWrote },
+        evidence: {
+          before,
+          call,
+          after,
+          absentAfterRequest,
+          next,
+          absentAfterNext,
+          permissionRequests,
+          stateChangeEvents: stateEvents(h),
+          ...(rejected
+            ? {}
+            : { reason: "tools.execute produced no sandbox-bypass permission request to reject" }),
+        },
+      };
+    },
+  );
+}
+
+/**
+ * @param {Context} ctx
+ * @returns {Promise<Control>}
+ */
+async function sandboxRpcControls(ctx) {
+  return withSession(ctx.client, ctx, [], {}, async (h) => {
+    const rpc = h.session.rpc.sandbox;
+    const before = await rpc.getState();
+    const missingRequest = { requestId: randomUUID() };
+    const disable = await attempt(() => rpc.disableForSession(missingRequest));
+    const afterDisable = await rpc.getState();
+    const grant = await attempt(() => rpc.grantPathForRequest(missingRequest));
+    const afterGrant = await rpc.getState();
+    await delay(200);
+    const eventsBeforeReset = stateEvents(h);
+    const resetOff = await attempt(() =>
+      rpc.resetSessionChoices({
+        config: { enabled: false },
+        configSource: "user_disabled",
+      }),
+    );
+    const afterResetOff = await rpc.getState();
+    const resetOn = await attempt(() =>
+      rpc.resetSessionChoices({
+        config: ctx.policy,
+        configSource: "user_enabled",
+      }),
+    );
+    const afterResetOn = await rpc.getState();
+    await delay(200);
+    const events = stateEvents(h);
+    return {
+      result: resetOff.value && resetOn.value ? "passed" : "not observed",
+      control: {
+        methods: Object.keys(rpc),
+        before,
+        missingRequest,
+        reason:
+          "disableForSession and grantPathForRequest require a pending request. resetSessionChoices explicitly supplies a host preference.",
+      },
+      evidence: {
+        disable,
+        afterDisable,
+        grant,
+        afterGrant,
+        eventsBeforeReset,
+        resetOff,
+        afterResetOff,
+        resetOn,
+        afterResetOn,
+        stateChangeEvents: events,
+      },
+    };
+  });
+}
+
+/**
+ * @param {Context} ctx
+ * @returns {Promise<Control>}
+ */
+async function revisionControl(ctx) {
+  return withSession(ctx.client, ctx, [shell], {}, async (h) => {
+    const getState = () => h.session.rpc.sandbox.getState();
+    const before = await getState();
+    const start = performance.now();
+    await delay(60_050);
+    const idleMs = Math.round(performance.now() - start);
+    const afterIdle = await getState();
+    const read = await h.invoke(
+      shell,
+      {
+        command: readCommand(join(ctx.paths.worktree, "canary.txt")),
+        description: "SPI read-only revision control",
+        mode: "sync",
+      },
+      undefined,
+      true,
+    );
+    const afterRead = await getState();
+    const eventsBeforePolicyUpdate = stateEvents(h);
+    const update = await attempt(() =>
+      h.session.rpc.options.update({
+        permissions: { sandbox: { ...ctx.policy, enabled: true, sandboxExtensions: false } },
+      }),
+    );
+    const afterUpdate = await getState();
+    return {
+      result:
+        allowed(read) &&
+        read.text.includes(marker) &&
+        update.value?.success &&
+        afterUpdate.revision > afterRead.revision
+          ? before.revision === afterIdle.revision && afterIdle.revision === afterRead.revision
+            ? "passed"
+            : "failed"
+          : "not observed",
+      control: {
+        update,
+        afterUpdate,
+        stateChangeEvents: stateEvents(h).slice(eventsBeforePolicyUpdate.length),
+      },
+      evidence: { before, idleMs, afterIdle, read, afterRead, eventsBeforePolicyUpdate },
+    };
+  });
+}
+
+/**
+ * @param {Context} ctx
+ */
+async function stateControls(ctx) {
+  const controls = {
+    claimedSources: () => sourceControls(ctx),
+    settings: () => settingsControls(ctx),
+    refusedBypass: () => refusedBypassControl(ctx),
+    sandboxRpc: () => sandboxRpcControls(ctx),
+    revision: () => revisionControl(ctx),
+  };
+  /** @type {Record<string, Control>} */
+  const results = {};
+  for (const [name, run] of Object.entries(controls)) {
+    /** @type {Control} */
+    const result = windows
+      ? { result: "not run", control: null, evidence: "macOS follow-up" }
+      : await observeControl(run);
+    results[name] = result;
+    console.log(`Row 3 control ${name}: ${result.result}`);
+  }
+  return results;
+}
+
+/**
  * @param {Context} ctx
  * @param {Handle} h
  */
@@ -1306,9 +1807,11 @@ async function compatibleRows(report, ctx) {
       );
     return probeResult(pass(usable && !Object.hasOwn(reply, "backend")), { required }, reply);
   });
-  await observe(report, 3, () =>
-    withSession(ctx.client, ctx, [shell], {}, (h) => stateChecks(ctx, h)),
-  );
+  await observe(report, 3, async () => {
+    const row = await withSession(ctx.client, ctx, [shell], {}, (h) => stateChecks(ctx, h));
+    row.evidence.controls = await stateControls(ctx);
+    return row;
+  });
   await observe(report, 4, () =>
     withSession(ctx.client, ctx, [shell], {}, (h) => attestation(ctx, h)),
   );
