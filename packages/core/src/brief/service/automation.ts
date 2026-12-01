@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { matchingSyncRange, verifiedLatestSync } from "../../collect/upstream.js";
-import { SYNC_UPSTREAM_CRON } from "../../config.js";
+import { SYNC_UPSTREAM_CRON, TEMPLATE_REPO } from "../../config.js";
 import type { IssueFact, RunFact } from "../../facts.js";
 import { cascadeMonitor } from "../../model/cascade-monitor.js";
 import { pendingChecks } from "../../model/checks.js";
@@ -11,6 +11,7 @@ import { nextFire, toCrons } from "../../model/schedule.js";
 import { readRunHistory } from "../../service-runs.js";
 import { rangeRead } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
+import { readOf } from "../read-of.js";
 import { classifyRolloutForks } from "../rollout.js";
 import type { ServiceCell, ServiceRow, ServiceSection } from "./contract.js";
 import { activeRun, coveredPr, environmentGap, gapOf } from "./flow.js";
@@ -145,10 +146,19 @@ function syncScheduled(input: ViewInput, sections: readonly ServiceSection[]): S
   };
 }
 
+/** The fork's template evidence, and the head it is compared with, are this sweep's. */
+function templateRead({ facts, reads, evidence }: ViewInput): boolean {
+  // An area's own record stands for all of it; a deferred area's is failed, beside the records it kept.
+  const of = ({ object }: { object: string }) => object === TEMPLATE_REPO || object === "github";
+  const head = readOf(facts.github, reads.github, of, reads.github?.some(of) ?? false);
+  return evidence.template && head.read;
+}
+
 /** The fork's part of Today's template figure: none when a pull request brings the change, unset when not proven. */
-function toDispatch({ model, line, evidence }: ViewInput): number | undefined {
+function toDispatch(input: ViewInput): number | undefined {
+  const { model, line, evidence } = input;
   if (evidence.pulls && line.templatePr) return 0;
-  if (!evidence.template || !model.template.head) return undefined;
+  if (!templateRead(input) || !model.template.head) return undefined;
   if (!model.rollout) return 0;
   const state = classifyRolloutForks(model.rollout).find(({ fork }) => fork.repo === line.fork.repo)?.state;
   if (state === "merged" || state === "not-started") return 0;
@@ -156,7 +166,7 @@ function toDispatch({ model, line, evidence }: ViewInput): number | undefined {
 }
 
 function templateScheduled(input: ViewInput, sections: readonly ServiceSection[]): ServiceRow | undefined {
-  const { fork, line, facts, reads, now, evidence } = input;
+  const { fork, line, facts, reads, now } = input;
   const { repo, mirror } = line.fork;
   const texts = facts.github.data?.repos[repo]?.syncCrons;
   const crons = toCrons(texts);
@@ -171,7 +181,7 @@ function templateScheduled(input: ViewInput, sections: readonly ServiceSection[]
   return {
     id: `automation:template:${due}`, ...TEMPLATE, what: "Sync Template", ...daily(texts),
     status: [{ count: { n: n ?? 0, atLeast: !read }, word: "to dispatch" }],
-    ...marked(input, read ? undefined : evidence.template ? `what ${fork} has to dispatch` : `${fork}'s template`),
+    ...marked(input, read ? undefined : templateRead(input) ? `what ${fork} has to dispatch` : `${fork}'s template`),
     place: "template", due,
   };
 }
