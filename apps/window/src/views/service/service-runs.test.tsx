@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import { type ServiceRow, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,6 +18,11 @@ function stateOf(name: string): ViewSnapshot {
   body.services = (body.services ?? []).map((entry) => (entry.service === fork ? service : entry));
   return ViewSnapshotSchema.parse(body);
 }
+
+const pairs = (count: { n: number; atLeast: boolean }, word = "running") => [
+  { count: { n: 1, atLeast: false }, word: "failing" },
+  { count, word },
+];
 
 const zone = process.env.TZ;
 let container: HTMLElement;
@@ -90,6 +95,23 @@ it("prints a red Main with its retry, then each workflow", async () => {
   expect($(".ask-about")).not.toBeNull();
   await act(async () => $(".upstream-opened .yours-place")?.click());
   expect(window.location.hash).toBe("#service/search/overview/main%3Asearch");
+});
+
+it.each<[string, Partial<ServiceRow>, string | undefined]>([
+  ["a re-run adds", {}, "running"],
+  ["no re-run adds", { retry: undefined }, undefined],
+  ["a held row keeps", { held: true }, undefined],
+  ["only a bound counts", { status: pairs({ n: 1, atLeast: true }) }, undefined],
+  ["stands first", { status: pairs({ n: 1, atLeast: false }).slice(1) }, undefined],
+  ["is not a run", { status: pairs({ n: 1, atLeast: false }, "failing") }, undefined],
+])("gives the work tone to the second pair alone: one %s", async (_, edit, word) => {
+  const body = stateOf("runsRetry");
+  const runs = body.services?.find(({ service }) => service === "search")?.view?.runs;
+  const row = runs?.sections[0]?.rows.find(({ id }) => id === "main:search");
+  if (!row) throw new Error("No Failed row");
+  Object.assign(row, edit);
+  await mount(body, "search");
+  expect(text('[data-row="main:search"] .yours-word-work')).toBe(word);
 });
 
 it.each([

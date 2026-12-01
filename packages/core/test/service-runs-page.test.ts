@@ -39,79 +39,73 @@ test.each<[ServiceSection["id"], object]>([
   expect(page.sections[0]?.rows[0]?.tone).toBe(id === "blocked" ? "bad" : undefined);
 });
 
+const CASCADE = ".github/workflows/cascade.yml";
+const at = "2026-11-17T00:52:00Z";
+const older = "2026-11-16T22:00:00Z";
 const cascade: ServiceRun = {
   id: 301,
   workflowId: 3,
   name: "Cascade Integration",
-  path: ".github/workflows/cascade.yml@main",
+  path: `${CASCADE}@main`,
   branch: "main",
   event: "workflow_dispatch",
   attempt: 1,
   status: "completed",
   conclusion: "failure",
   createdAt: "2026-11-17T00:10:28Z",
-  startedAt: "2026-11-17T00:10:28Z",
-  updatedAt: "2026-11-17T00:10:58Z",
   url: "https://github.com/Azure/osdu-spi-search/actions/runs/301",
 };
-const observedAt = "2026-11-17T00:52:00Z";
+const issueUrl = (number: number) => `https://github.com/Azure/osdu-spi-search/issues/${number}`;
 const CONFLICT = "conflict:search:86";
-const inside = "2026-11-17T00:10:41Z";
-const label = { labels: ["cascade-failed"], opened: "2026-11-16T00:00:00Z" };
-
-type Stop = {
-  id?: string;
-  issue?: string;
-  labels?: string[];
-  opened?: string;
-  updated?: string;
-  held?: true;
-  run?: Partial<ServiceRun>;
-  stale?: true;
-  section?: ServiceSection["id"];
-};
 const STOP = "cascade:search";
-test.each<[string, Stop, "bad" | undefined]>([
-  ["a conflict opened during the run", {}, "bad"],
-  ["a conflict opened before the run", { issue: "2026-11-17T00:10:27Z" }, undefined],
-  ["a conflict opened after the run", { issue: "2026-11-17T00:10:59Z" }, undefined],
-  ["a Blocked row kept from an older read", { held: true }, undefined],
-  ["a conflict Today has in To do", { section: "waiting" }, undefined],
-  ["another conflict's row", { id: "conflict:search:85" }, undefined],
-  ["another workflow", { run: { path: ".github/workflows/validate.yml" } }, undefined],
-  ["a run off main", { run: { branch: "fork_integration" } }, undefined],
-  ["a run with no end", { run: { updatedAt: undefined } }, undefined],
-  ["a later attempt with no start", { run: { attempt: 2, startedAt: undefined } }, undefined],
-  ["runs kept from an older read", { stale: true }, undefined],
-  ["a stop labelled since the run began", { id: STOP, ...label, updated: inside }, "bad"],
-  ["a stop last updated before it", { id: STOP, ...label, updated: label.opened }, undefined],
-  [
-    "a stop on a sync opened after it",
-    { id: STOP, ...label, opened: observedAt, updated: observedAt },
-    undefined,
-  ],
-  [
-    "a validation stop",
-    { id: STOP, ...label, labels: ["validation-failed"], updated: inside },
-    undefined,
-  ],
-])("tones a failed cascade for %s", (_, stop, tone) => {
-  const { id = CONFLICT, issue = inside, labels = [], opened, updated, held } = stop;
-  const run = { ...cascade, ...stop.run };
-  const read = { observedAt, completeness: { kind: "complete" } };
+const queue = [
+  { id: CONFLICT, kind: "conflict", url: issueUrl(86) },
+  { id: "conflict:search:85", kind: "conflict", url: issueUrl(85) },
+  { id: STOP, kind: "cascade", url: issueUrl(87) },
+  { id: "cascade-missed:search", kind: "cascade-missed", url: issueUrl(88) },
+  { id: "halt:search", kind: "halt", url: issueUrl(86) },
+];
+const LABELS: Record<number, string[]> = {
+  85: ["conflict"],
+  86: ["conflict", "cascade-blocked"],
+  87: ["upstream-sync", "cascade-failed"],
+  88: ["upstream-sync", "cascade-failed"],
+};
+
+type Cascade = {
+  blocked?: string[];
+  section?: ServiceSection["id"];
+  held?: string;
+  labels?: Record<number, string[]>;
+  issuesUnread?: true;
+  run?: Partial<ServiceRun>;
+  path?: string;
+  passed?: true;
+  stale?: true;
+  /** The workflow's own list was not read; the recent page may show the failure. */
+  unread?: "on page" | "off page";
+};
+
+function cascadePage(state: Cascade, withRows = true) {
+  const { blocked = [CONFLICT], section = "blocked", held, labels = LABELS } = state;
+  const run = { ...cascade, ...state.run };
+  const read = { observedAt: at, completeness: { kind: "complete" } };
   const fact = {
     history: {
       cut: false,
-      runs: [run],
-      failures: [{ run, job: "Cascade to Integration", step: "Merge upstream" }],
+      runs: state.unread === "off page" ? [] : [run],
+      failures: state.passed
+        ? []
+        : [{ run, job: "Cascade to Integration", step: "Merge upstream" }],
       workflows: [
         {
           id: 3,
           name: cascade.name,
-          path: ".github/workflows/cascade.yml",
+          path: state.path ?? CASCADE,
           state: "active",
           scope: "main",
-          lastReadAt: observedAt,
+          lastReadAt: state.unread ? older : at,
+          ...(state.unread ? { unread: true } : {}),
           wholeSince: "2026-11-01T00:00:00Z",
           result: run,
         },
@@ -123,37 +117,96 @@ test.each<[string, Stop, "bad" | undefined]>([
   } as unknown as ServiceRunsFact;
   const own = {
     ...input,
-    queue: [
-      { id, kind: id === STOP ? "cascade" : "conflict" },
-      { id: "conflict:search:85", kind: "conflict" },
-    ],
-    line: {
-      conflicts: [{ number: 86, createdAt: issue }],
-      cascadeLabels: labels,
-      tracking: { createdAt: opened, updatedAt: updated },
+    queue,
+    line: {},
+    requests: {
+      issues: {
+        read: !state.issuesUnread,
+        rows: Object.entries(labels).map(([number, names]) => ({
+          url: issueUrl(Number(number)),
+          issue: { labels: names },
+        })),
+      },
     },
   } as unknown as ViewInput;
-  const row: ServiceRow = {
+  const rows = blocked.map(
+    (id): ServiceRow => ({
+      id,
+      item: id,
+      icon: "merge",
+      part: "Integration",
+      tone: "bad",
+      what: `${id} on Overview`,
+      status: [{ count: { n: 1, atLeast: false }, word: "failed" }],
+      ...(held === id ? { held: true } : {}),
+    }),
+  );
+  return runsPage(own, fact, !!state.stale, withRows ? [{ id: section, label: "", rows }] : []);
+}
+const drawn = ({ sections }: ReturnType<typeof runsPage>) =>
+  sections.flatMap(({ rows, held = [] }) => [...rows, ...held.flatMap((group) => group.rows)]);
+
+test.each<[string, Cascade, string]>([
+  ["its conflict", {}, CONFLICT],
+  ["the cascade's stop", { blocked: [STOP] }, STOP],
+  [
+    "the first of two in Blocked's order",
+    { blocked: ["conflict:search:85", CONFLICT] },
+    "conflict:search:85",
+  ],
+  ["the second when the first is held", { blocked: [STOP, CONFLICT], held: STOP }, CONFLICT],
+  [
+    "a stop labelled before a later attempt, its start not read",
+    { blocked: [STOP], run: { attempt: 2 } },
+    STOP,
+  ],
+  ["a conflict opened before a later run", { run: { createdAt: at } }, CONFLICT],
+])("gives a failed cascade the row of %s", (_, state, id) => {
+  const page = cascadePage(state);
+  expect(page.chip).toEqual({ blocked: 1, other: 0, atLeast: false });
+  expect(page.sections[0]?.id).toBe("blocked");
+  const [failed, strip, ...more] = drawn(page);
+  expect(more).toEqual([]);
+  expect(failed).toMatchObject({
     id,
-    icon: "merge",
-    part: "Integration",
+    item: id,
     tone: "bad",
-    what: "Merge conflict",
-    status: [],
-    ...(held ? { held } : {}),
-  };
-  const page = (rows: ServiceRow[]) =>
-    runsPage(own, fact, !!stop.stale, [{ id: stop.section ?? "blocked", label: "", rows }]);
-  const rows = page([row]).sections.flatMap((section) => [
-    ...section.rows,
-    ...(section.held ?? []).flatMap((group) => group.rows),
-  ]);
-  expect(rows.map((shown) => [shown.id, shown.tone])).toEqual([
-    [`run:301#${run.attempt}`, tone],
-    ["workflow:3", tone],
-  ]);
-  expect(rows[0]?.groups?.[0]?.tone).toBe(tone);
-  const bare = (value: ReturnType<typeof page>) =>
-    JSON.parse(JSON.stringify(value, (key, own) => (key === "tone" ? undefined : own)));
-  expect(bare(page([row]))).toEqual(bare(page([])));
+    what: `${id} on Overview`,
+    notes: [{ text: "Cascade to Integration · Merge upstream" }],
+    tabs: ["overview"],
+    link: { kind: "run", url: `${cascade.url}/attempts/${state.run?.attempt ?? 1}` },
+    groups: [{ id: "jobs", tone: "bad" }],
+  });
+  expect(strip).toMatchObject({ id: "workflow:3", tone: "bad", result: "failed" });
+});
+
+test.each<[string, Cascade]>([
+  ["the Blocked row is held", { held: CONFLICT }],
+  ["Today has it in To do", { section: "waiting" }],
+  ["the conflict's issue is kept from an older list", { issuesUnread: true }],
+  ["the stop's issue is kept from an older list", { blocked: [STOP], issuesUnread: true }],
+  ["this sweep's list no longer has the issue", { labels: { 85: ["conflict"] } }],
+  ["this sweep's list has the conflict without its label", { labels: { 86: ["human-required"] } }],
+  [
+    "this sweep's list has the stop without its label",
+    { blocked: [STOP], labels: { 87: ["upstream-sync", "validated"] } },
+  ],
+  ["the cascade has not started", { blocked: ["cascade-missed:search"] }],
+  ["the row is a halt", { blocked: ["halt:search"] }],
+  ["the run was on another branch", { run: { branch: "fork_integration" } }],
+  ["the run was a pull request's", { run: { event: "pull_request" } }],
+  ["the workflow is another", { path: ".github/workflows/validate.yml" }],
+  ["no failure stands", { passed: true }],
+  ["all runs are kept", { stale: true }],
+  ["the failure is kept by its own list", { unread: "off page" }],
+])("changes nothing when %s", (_, state) => {
+  const page = cascadePage(state);
+  expect(page).toEqual(cascadePage(state, false));
+  expect(drawn(page).filter(({ tone }) => tone === "bad")).toEqual([]);
+});
+
+test("gives a held strip no tone beside a failure the recent page proves", () => {
+  const [failed, strip] = drawn(cascadePage({ unread: "on page" }));
+  expect([failed?.id, failed?.tone]).toEqual([CONFLICT, "bad"]);
+  expect([strip?.id, strip?.held, strip?.tone]).toEqual(["workflow:3", true, undefined]);
 });

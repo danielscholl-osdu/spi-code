@@ -11,8 +11,6 @@
 .service-result > :first-child { display: flex; align-items: center; gap: 6px; }
 .service-result-running { color: var(--text-muted); }
 .service-result-running[data-state="running"] { color: var(--work); }
-.service-runs [data-section="failed"]:has(> .yours-box > .yours-row > .today-tile[data-tone="bad"]) .yours-head i { background: var(--error); }
-.service-runs [data-section="failed"] > .yours-box:has(> .yours-row > .today-tile[data-tone="bad"]) { border-color: var(--error); }
 [data-tab="runs"] .service-tab-word { display: none; }
 @container today (width < 640px) {
   .service-page .service-runs .yours-row { grid-template-columns: 18px 160px minmax(0, 1fr) auto; }

@@ -3,6 +3,7 @@
 
 import { CASCADE_WORKFLOW } from "../../config.js";
 import type { RunFact } from "../../facts.js";
+import type { ItemKind } from "../../model/queue.js";
 import { failedJobs } from "../../model/rerun-rule.js";
 import { workflowRunFailed } from "../../model/workflow-failure.js";
 import {
@@ -35,8 +36,6 @@ type Failed = {
   /** Overview's row for the same run and attempt. */
   row?: ServiceRow | undefined;
   main?: true;
-  /** A current Blocked row is the cascade's stop in this attempt. */
-  stopped?: boolean;
 };
 
 const HOUR = 60 * 60 * 1000;
@@ -50,6 +49,10 @@ const ORDER: readonly string[] = Object.freeze([
 ]);
 const ONE = Object.freeze({ n: 1, atLeast: false });
 const HELD = "Runs not read";
+const CASCADE_PATH = `.github/workflows/${CASCADE_WORKFLOW}`;
+const STOP_LABELS: Partial<Record<ItemKind, readonly string[]>> = Object.freeze({
+  conflict: ["conflict", "cascade-blocked"], cascade: ["cascade-failed"],
+});
 const iconOf = (path: string | undefined, name: string): ServiceRow["icon"] => {
   const own = (path?.split("/").at(-1) ?? name.replace(" ", "-")).toLowerCase();
   return ICONS.find(([words]) => words.test(own))?.[1] ?? "refresh";
@@ -124,18 +127,12 @@ function blockedRun({ queue, runs }: ViewInput, row: ServiceRow): Pick<RunFact, 
   return list?.find(({ url }) => url === item?.url);
 }
 
-/** A current Blocked row's conflict opened during the attempt, or its failed label can be the attempt's. */
-function stopsCascade({ queue, line, fork }: ViewInput, blocked: readonly ServiceRow[], run: ServiceRun): boolean {
-  const start = Date.parse(startOf(run) ?? "");
-  const end = Date.parse(run.updatedAt ?? "");
-  if (!workflowPath(run.path)?.endsWith(`/${CASCADE_WORKFLOW}`) || !mainRun(run)) return false;
-  return blocked.some(({ id, held }) => {
-    const kind = held ? undefined : queue.find((item) => item.id === id)?.kind;
-    if (kind === "conflict") return line.conflicts.some(({ number, createdAt }) =>
-      id === `conflict:${fork}:${number}` && start <= Date.parse(createdAt) && Date.parse(createdAt) <= end);
-    return kind === "cascade" && line.cascadeLabels.includes("cascade-failed") && !!line.tracking &&
-      Date.parse(line.tracking.createdAt) <= end && start <= Date.parse(line.tracking.updatedAt);
-  });
+/** A current Blocked row whose issue this sweep's own list has open, with the label that stops the cascade. */
+function stopsIntegration({ queue, requests }: ViewInput, { id, held }: ServiceRow): boolean {
+  const item = held || !requests.issues.read ? undefined : queue.find((own) => own.id === id);
+  const labels = item && STOP_LABELS[item.kind];
+  if (!labels) return false;
+  return !!requests.issues.rows.find(({ url }) => url === item.url)?.issue?.labels.some((label) => labels.includes(label));
 }
 
 function failedRuns(
@@ -145,12 +142,11 @@ function failedRuns(
   const { line, fork, evidence } = input;
   const entries = new Map<string, Failed>();
   const blocked = sections.find(({ id }) => id === "blocked")?.rows ?? [];
-  for (const { run, job, step } of readRunHistory(fact)?.failures ?? []) {
+  const failures = readRunHistory(fact)?.failures ?? [];
+  for (const { run, job, step } of failures) {
     const workflow = workflows.find(({ id }) => id === run.workflowId);
     const kept = workflow?.state?.unread && onPageNow(run, workflow, onPage) ? undefined : workflow?.kept;
-    entries.set(attemptKey(run), {
-      run, workflow, job, step, kept, at: workflow?.state?.lastReadAt, stopped: !kept && stopsCascade(input, blocked, run),
-    });
+    entries.set(attemptKey(run), { run, workflow, job, step, kept, at: workflow?.state?.lastReadAt });
   }
   const main = sections.flatMap(({ id, rows }) => (id === "moving" ? [] : rows)).find(({ id }) => id === `main:${fork}`);
   const red = line.mainRed;
@@ -181,6 +177,10 @@ function failedRuns(
     const entry = run && entries.get(`${run.id}#${run.attempt}`);
     if (entry && !entry.kept) entry.row = row;
   }
+  const cascade = failures.filter(({ run }) => mainRun(run)).flatMap(({ run }) => entries.get(attemptKey(run)) ?? [])
+    .find(({ workflow, kept }) => !kept && workflow?.path === CASCADE_PATH);
+  const stop = cascade && blocked.find((row) => stopsIntegration(input, row));
+  if (stop) cascade.row = stop;
   return [...entries.values()].map((entry) => {
     const own = entry.workflow?.runs.find((run) =>
       run.id === entry.run.id && run.attempt === entry.run.attempt && decisiveRun(run));
@@ -189,7 +189,7 @@ function failedRuns(
 }
 
 function failedRow(input: ViewInput, entry: Failed, red: boolean): ServiceRow {
-  const { run, workflow, job, step, row, main, kept, stopped } = entry;
+  const { run, workflow, job, step, row, main, kept } = entry;
   const name = workflow?.name ?? run.name;
   const newest = workflow && !workflow.kept ? workflow.runs.filter(({ id }) => id === run.id).at(-1) : undefined;
   const later = kept ? undefined : newest && newest.attempt > run.attempt
@@ -208,13 +208,13 @@ function failedRow(input: ViewInput, entry: Failed, red: boolean): ServiceRow {
     items: [{ id: "job", ...(job ? { lead: job } : {}), title: job ? step ?? "Step not read" : "Not read" }],
   };
   const groups: NonNullable<ServiceRow["groups"]> = [
-    { ...jobs, ...(red || stopped ? { tone: "bad" as const } : {}), items: jobs.items.map((item) => ({ ...item, detail })) },
+    { ...jobs, ...(red ? { tone: "bad" as const } : {}), items: jobs.items.map((item) => ({ ...item, detail })) },
   ];
   const status = row ? row.status.filter(({ word }) => word !== "running") : [{ count: ONE, word: "failed" }];
   return {
     id: row?.id ?? `run:${run.id}#${run.attempt}`,
     icon: iconOf(workflow?.path ?? (main ? input.line.mainRed?.run.path : undefined), name), part: name,
-    ...(red || stopped ? { tone: "bad" as const } : {}),
+    ...(red ? { tone: "bad" as const } : {}),
     what, ...(notes.length ? { notes } : {}),
     status: later ? [...status.slice(0, 1), { count: ONE, word: "running" }] : status,
     link: {
@@ -263,7 +263,7 @@ function workflowRow(
   return {
     id: `workflow:${id}`,
     icon: iconOf(workflow.path, name), part: name,
-    ...(red ? { tone: "bad" as const } : running || elsewhere.length ? { tone: "work" as const } : {}),
+    ...(kept === "held" ? {} : red ? { tone: "bad" as const } : running || elsewhere.length ? { tone: "work" as const } : {}),
     what: "", bars, ...(notes.length ? { notes } : {}),
     status: [],
     ...(word ? { result: word } : {}),
@@ -337,7 +337,6 @@ export function runsPage(
   const idsOf = (entries: readonly Failed[]) => new Set(entries.flatMap(({ workflow }) => workflow?.id ?? []));
   const proved = idsOf(current);
   const reds = idsOf(current.filter(isRed));
-  const toned = new Set([...reds, ...idsOf(current.filter(({ stopped }) => stopped))]);
   const unresolved = current.filter(({ workflow }) => !workflow);
   const shownBlocked = Math.max(reds.size, unresolved.some(isRed) ? 1 : 0);
   const total = Math.max(proved.size, unresolved.length ? 1 : 0);
@@ -359,7 +358,7 @@ export function runsPage(
   const rank = ({ id }: Workflow) => ranks.get(id) ?? 0;
   const strips = [...shown].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id - b.id)
     .map((workflow): HeldRow => ({
-      row: workflowRow(workflow, onPage, failing(workflow.id).find((entry) => entry.main || isRed(entry)), toned.has(workflow.id)),
+      row: workflowRow(workflow, onPage, failing(workflow.id).find((entry) => entry.main || isRed(entry)), reds.has(workflow.id)),
       at: workflow.state?.lastReadAt,
     }));
   if (folded.length) strips.push({

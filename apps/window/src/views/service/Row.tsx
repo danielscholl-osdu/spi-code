@@ -306,7 +306,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
           "data-held": row.held ? "" : undefined,
         }}
         icon={row.icon}
-        tone={row.held && context.tab !== "runs" ? undefined : row.tone}
+        tone={row.held ? undefined : row.tone}
         strong={context.tab !== "security" || HEAVY.has(row.part)}
         where={row.part}
         what={
@@ -356,7 +356,10 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
               pairs={row.status.map(({ count, word, tone }, at) => ({
                 n: count.atLeast && count.n === 0 ? "?" : countText(count),
                 word,
-                tone: at > 0 && word === "running" && !row.held ? ("work" as const) : tone,
+                tone:
+                  at > 0 && word === "running" && row.retry && !row.held && !count.atLeast
+                    ? ("work" as const)
+                    : tone,
               }))}
               {...(!row.bars && row.gaps?.length
                 ? { gap: gapText(row.gaps), selection: gapSelection(row.gaps) }
