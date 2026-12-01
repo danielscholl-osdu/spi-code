@@ -65,6 +65,7 @@
 .upstream-item-title > .yours-head-button:hover { text-decoration: underline; }
 .service-page .upstream-opened h3[data-tone="bad"] i { background: var(--error); }
 .service-page .upstream-opened .opened-body { margin-top: 12px; }
+.service-page .upstream-opened h3 + .upstream-item--rest { margin-top: 12px; }
 .service-page .upstream-opened .ask-about { margin-left: 0; }
 .service-page .upstream-opened .yours-place { padding: 0 4px; border: 0; background: none; color: var(--accent-text); font: inherit; cursor: pointer; }
 .service-page .upstream-opened .yours-place:hover { text-decoration: underline; }

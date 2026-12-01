@@ -284,7 +284,7 @@ describe("the sync PR and the queue", () => {
         sync-run:search | Sync failed | Sync Upstream · retries | 1 failed | [Queued holds all 10 commits]
       To do
         gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
-        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [Needs action 2, Arrives 4, Merge commits 4, then Review the sync PR on GitHub and merge it.]
+        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [Needs action 2, then Review the sync PR on GitHub and merge it., Arrives 4, Merge commits 4]
     `,
     ],
     [
@@ -308,7 +308,7 @@ describe("the sync PR and the queue", () => {
       `
       0 blocked, 1 to do, 0 queued
       To do
-        gate1:workflow | 18 commits | os-core-common 8.5.0 | 1 to upgrade | [Not read 18, then Review the sync PR on GitHub and merge it.] | △ workflow's commit parents
+        gate1:workflow | 18 commits | os-core-common 8.5.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 18] | △ workflow's commit parents
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 18 behind | [Queued holds all 18 commits]
     `,
@@ -456,7 +456,7 @@ describe("the sync PR and the queue", () => {
       `
       0 blocked, 1 to do, 0 queued
       To do
-        gate1:workflow | 18 commits | os-core-common 8.5.0 | 1 to upgrade | [Not read 18, then Review the sync PR on GitHub and merge it.] | △ workflow's commit parents
+        gate1:workflow | 18 commits | os-core-common 8.5.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 18] | △ workflow's commit parents
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 18 behind | [Queued holds all 18 commits]
     `,
@@ -642,7 +642,7 @@ describe("the sync PR and the queue", () => {
         ~ sync-run:search | Sync failed | Sync Upstream · retries | 1 failed
       To do
         gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
-        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [Not read 10, then Review the sync PR on GitHub and merge it.] | △ search's commit parents
+        gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 10] | △ search's commit parents
     `,
     ],
     [
@@ -675,7 +675,7 @@ describe("the sync PR and the queue", () => {
       To do
         gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
         ~ Upstream radar not read 00:39
-        ~ gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [Not read 10, then Review the sync PR on GitHub and merge it.] | △ search's commit diffs △ search's commit parents
+        ~ gate1:search | 10 commits | os-core-common 10.0.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 10] | △ search's commit diffs △ search's commit parents
     `,
     ],
   ])("%s", checks(ACTS));
@@ -1018,7 +1018,7 @@ describe("one side not read leaves the other's sections", () => {
       `
       0 blocked, 1 to do, 0 queued
       To do
-        gate1:workflow | 18 commits | os-core-common 8.5.0 | 1 to upgrade | [Not read 18, then Review the sync PR on GitHub and merge it.] | △ workflow's commit parents
+        gate1:workflow | 18 commits | os-core-common 8.5.0 | 1 to upgrade | [then Review the sync PR on GitHub and merge it., Not read 18] | △ workflow's commit parents
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 18 behind | [Queued holds all 18 commits]
       Open upstream

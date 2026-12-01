@@ -52,11 +52,14 @@ function onTab({ opens, tabs, ...row }: ServiceRow): ServiceRow {
 function pullRow(input: ViewInput, { groups = [], gaps = [], notes = [], ...row }: ServiceRow, title: string): ServiceRow {
   const { fork, waits: { inPr } } = input;
   const unread = row.held ? [] : [{ ...gapOf(fork, "queue"), text: `${fork}'s sync PR commits` }];
+  const carried = inPr ? commitGroups(input, inPr) : [];
+  const acts = carried.findIndex(({ id }) => id === `${fork}:action`) + 1;
+  const then = groups.filter(({ id }) => id === "then");
   return {
     ...row, what: inPr ? plural(inPr.length, "commit") : title,
     ...some("notes", [...notes, ...note(inPr ? undefined : "commits not read")]),
     ...some("gaps", distinct([...gaps, ...(inPr ? unjudged(input, inPr) : unread)])),
-    ...some("groups", [...(inPr ? commitGroups(input, inPr) : []), ...groups.filter(({ id }) => id !== "needs")]),
+    ...some("groups", [...carried.slice(0, acts), ...then, ...carried.slice(acts), ...groups.filter(({ id }) => id !== "needs" && id !== "then")]),
   };
 }
 
