@@ -32,10 +32,11 @@ native file approval can pass. Asking gets reads, and worktree threads also get
 writes. Windows keeps custom tools only.
 
 The proof belongs to one session incarnation and sandbox revision. Each turn,
-native approval and sandbox event requires a fresh state check. An event suspends
-pending and new native approvals until a read started after that event passes.
-A contradictory event or a failed check withdraws the native tools until the next
-open. A successful tool-list update can account for a new revision when the
+native approval and sandbox event requires a fresh state check. An agreeing event
+leaves pending approvals open. An approval passes only after a successful read
+started after the decision and the latest event. A contradictory event or a failed
+check withdraws the native tools and refuses pending and new native approvals
+until the next open. A successful tool-list update can account for a new revision when the
 policy and session choices still match.
 
 ## CP-03 credentials

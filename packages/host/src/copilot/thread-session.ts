@@ -76,14 +76,16 @@ export async function openSandboxedThread(
   let preflight: PreflightInvocation | undefined;
   let eventEpoch = 0;
   let verifiedEpoch = 0;
+  let readsStarted = 0;
+  let verifiedRead = 0;
   let proof: ReturnType<typeof sandboxStateIdentity>;
   let withdrawal: Promise<void> | undefined;
   const pendingApprovals = new Set<() => void>();
 
   const active = () => !released && isCurrent();
   const currentState = () => (active() ? state : sandboxUnavailable("session-released"));
-  const canApprove = () =>
-    active() && !opening && state.kind === "confined" && verifiedEpoch === eventEpoch;
+  const hasProof = () => active() && !opening && state.kind === "confined";
+  const canApprove = () => hasProof() && verifiedEpoch === eventEpoch;
   const refusePending = () => {
     for (const refuse of pendingApprovals) refuse();
     pendingApprovals.clear();
@@ -105,35 +107,31 @@ export async function openSandboxedThread(
     ) {
       return { kind: "approve-once" };
     }
-    if (request.kind === "shell" && (!workspace.worktreePath || !canApprove())) return deny();
-    if (request.kind !== "read" && request.kind !== "write") {
+    if (request.kind !== "read" && request.kind !== "write" && request.kind !== "shell") {
       return options.onPermissionRequest(request, invocation);
     }
-    if (
-      !canApprove() ||
-      (request.kind === "write" ? !workspace.worktreePath : !workspace.clonePath)
-    )
+    if (!canApprove() || !(request.kind === "read" ? workspace.clonePath : workspace.worktreePath))
       return deny();
 
     let refuse = () => {};
-    const revoked = new Promise<typeof reject>((resolve) => {
-      refuse = () => resolve(reject);
+    const revoked = new Promise<false>((resolve) => {
+      refuse = () => resolve(false);
       pendingApprovals.add(refuse);
     });
-    const started = eventEpoch;
     try {
       const decision = await Promise.race([
         revoked,
-        (async () => {
-          const decision = await options.onPermissionRequest(request, invocation);
-          if (decision.kind === "reject") return decision;
-          if (started !== eventEpoch || !canApprove()) return reject;
-          return (await refreshProof()) && started === eventEpoch && canApprove()
-            ? decision
-            : reject;
-        })(),
+        options.onPermissionRequest(request, invocation),
       ]);
-      return started === eventEpoch && canApprove() ? decision : reject;
+      if (!decision || decision.kind === "reject") return reject;
+
+      const afterDecision = readsStarted;
+      const deadline = performance.now() + sandboxTimeoutMs;
+      while (hasProof()) {
+        if (!(await Promise.race([revoked, refreshProof(deadline)]))) return reject;
+        if (canApprove() && verifiedRead > afterDecision) return decision;
+      }
+      return reject;
     } finally {
       pendingApprovals.delete(refuse);
     }
@@ -207,7 +205,6 @@ export async function openSandboxedThread(
     const type: string = event.type;
     if (type !== "sandbox.decision" && type !== "session.sandbox_state_changed") return;
     eventEpoch++;
-    refusePending();
     const agrees =
       type === "sandbox.decision"
         ? agreesWithSandboxDecision(event.data)
@@ -218,10 +215,10 @@ export async function openSandboxedThread(
 
   async function readState(deadline: number) {
     if (invalidated || !active()) return false;
-    const reply = await sandboxRpc(
-      () => session.rpc.sandbox.getState(),
-      deadline - performance.now(),
-    ).catch(() => undefined);
+    const reply = await sandboxRpc(() => {
+      readsStarted++;
+      return session.rpc.sandbox.getState();
+    }, deadline - performance.now()).catch(() => undefined);
     if (invalidated || !active()) return false;
     const next = sandboxStateIdentity(reply, policy);
     const mayRecordRevision = toolListUpdated;
@@ -245,6 +242,7 @@ export async function openSandboxedThread(
       const started = eventEpoch;
       if (!(await readState(deadline))) return false;
       verifiedEpoch = started;
+      verifiedRead = readsStarted;
     } while (verifiedEpoch !== eventEpoch);
     return active() && !invalidated;
   }

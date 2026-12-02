@@ -245,10 +245,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function sandboxHostRefusal(client: CopilotClient, token: string) {
   let support = hostSupport.get(client);
   if (!support) {
-    support = sandboxRpc(() => client.rpc.sandbox.getHostSupport()).catch(() => undefined);
+    support = sandboxRpc(() => client.rpc.sandbox.getHostSupport()).catch((error: unknown) => {
+      hostSupport.delete(client);
+      throw error;
+    });
     hostSupport.set(client, support);
   }
-  const reply = await support;
+  let reply: unknown;
+  try {
+    reply = await support;
+  } catch {
+    return {
+      kind: "not-confined",
+      reason: "sandbox-not-attested",
+      detail: "Sandbox host support check failed.",
+    } as const;
+  }
   const capabilities =
     isRecord(reply) && Array.isArray(reply.capabilities) ? reply.capabilities : [];
   const missing = requiredCapabilities.find((name) => {
@@ -283,7 +295,6 @@ function normalizeFilesystem(config: unknown) {
   for (const key of ["readwritePaths", "readonlyPaths", "deniedPaths"]) {
     const paths = filesystem[key];
     if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) {
-      if (new Set(paths).size !== paths.length) return undefined;
       filesystem[key] = [...paths].sort();
     }
   }
@@ -459,6 +470,7 @@ export async function runSandboxPreflight(
 ): Promise<CopilotSandboxReason | undefined> {
   let hits = 0;
   const listener = createServer((socket) => {
+    socket.on("error", () => socket.destroy());
     hits++;
     socket.end();
   });
