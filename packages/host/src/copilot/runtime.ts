@@ -22,6 +22,7 @@ import {
   createManagedToolEnvironment,
 } from "../env/tool-environment.js";
 
+import { openWithin, RuntimeOpenTimeout } from "./runtime-open.js";
 import { canonicalSandboxWorkspace, type SandboxWorkspace } from "./sandbox.js";
 import {
   openSandboxedThread,
@@ -36,22 +37,29 @@ const threadClientIdleMs = 30_000;
 const threadDetachMs = 700;
 const runtimePingMs = 500;
 const runtimeStopMs = 3000;
+const quitRuntimeStopMs = 500;
 const runtimeForceStopMs = 11_000;
 
 async function withinRuntimeDeadline<T>(
   operation: Promise<T>,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<T | undefined> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abort = () => {};
   try {
     return await Promise.race([
       operation,
       new Promise<undefined>((resolve) => {
+        abort = () => resolve(undefined);
+        if (signal?.aborted) return abort();
+        signal?.addEventListener("abort", abort, { once: true });
         timeout = setTimeout(() => resolve(undefined), timeoutMs);
       }),
     ]);
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -279,7 +287,8 @@ function connected(client: CopilotClient): boolean {
 export class CopilotRuntime {
   private client: CopilotClient | undefined;
   private retiringClient: CopilotClient | undefined;
-  private stopped = false;
+  private disposing: Promise<void> | undefined;
+  private readonly shutdown = new AbortController();
   private token: string | undefined;
   private mode: CredentialMode | undefined;
   private readonly readToken: (env?: NodeJS.ProcessEnv) => Promise<string>;
@@ -330,9 +339,11 @@ export class CopilotRuntime {
   private async acquire(
     mode: CredentialMode = this.mode ?? "client",
   ): Promise<{ client: CopilotClient; token: string }> {
-    if (this.stopped) throw new Error("Copilot runtime is stopped.");
+    const { signal } = this.shutdown;
+    signal.throwIfAborted();
     const env = await buildAuthEnvironment(this.options);
     const token = await this.readToken(env);
+    signal.throwIfAborted();
     validateToken(token);
     if (this.client && this.mode === mode && token === this.token && connected(this.client)) {
       return { client: this.client, token };
@@ -340,25 +351,45 @@ export class CopilotRuntime {
     await this.disposeClient();
     const runtimeTemp = mode === "thread" ? this.threadRuntimeTemp : undefined;
     if (runtimeTemp) await mkdir(runtimeTemp, { recursive: true, mode: 0o700 });
+    signal.throwIfAborted();
     const config = buildClientOptions(this.options, env, runtimeTemp);
     if (mode === "client") config.github = { ...config.github, token };
     const client = new CopilotClient(config);
-    try {
-      await client.start();
-    } catch (error) {
-      this.client = client;
-      try {
-        await this.disposeClient();
-      } catch (shutdownError) {
-        throw new AggregateError([error, shutdownError], "Copilot startup failed.");
-      }
-      throw error;
-    }
     this.client = client;
+    try {
+      await openWithin("runtime startup", () => client.start(), signal);
+      signal.throwIfAborted();
+    } catch (error) {
+      return this.failedOpen(error, "Copilot startup failed.");
+    }
     this.mode = mode;
     this.token = token;
     this.generation++;
     return { client, token };
+  }
+
+  private async failedOpen(error: unknown, message: string): Promise<never> {
+    try {
+      if (!this.shutdown.signal.aborted)
+        await this.disposeClient(error instanceof RuntimeOpenTimeout);
+    } catch (shutdownError) {
+      throw new AggregateError(
+        [error, shutdownError],
+        error instanceof RuntimeOpenTimeout ? error.message : message,
+      );
+    }
+    throw error;
+  }
+
+  private async openSession<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      const session = await operation();
+      this.shutdown.signal.throwIfAborted();
+      return session;
+    } catch (error) {
+      if (error instanceof RuntimeOpenTimeout) return this.failedOpen(error, error.message);
+      throw error;
+    }
   }
 
   start(): Promise<void> {
@@ -393,7 +424,13 @@ export class CopilotRuntime {
   createSession(model = "auto"): Promise<CopilotSession> {
     return this.serialize(async () => {
       const { client } = await this.acquire("client");
-      const session = await client.createSession(buildSessionOptions(this.source, model));
+      const session = await this.openSession(() =>
+        openWithin(
+          "session creation",
+          () => client.createSession(buildSessionOptions(this.source, model)),
+          this.shutdown.signal,
+        ),
+      );
       sessionTokens.set(session, { initial: new Set(this.tokens), current: this.tokens });
       return session;
     });
@@ -448,20 +485,24 @@ export class CopilotRuntime {
         }
       }
       let released = false;
-      const thread = await openSandboxedThread(
-        client,
-        token,
-        canonical,
-        { canaryRoot, tempPath: this.threadRuntimeTemp },
-        options,
-        () => !released && this.client === client && connected(client),
-        (operation) =>
-          this.serialize(async () => {
-            await this.acquire("thread");
-            return operation();
-          }).catch((error: unknown) => {
-            throw redactError(error, new Set([token]));
-          }),
+      const thread = await this.openSession(() =>
+        openSandboxedThread(
+          client,
+          token,
+          canonical,
+          { canaryRoot, tempPath: this.threadRuntimeTemp },
+          options,
+          () => !released && this.client === client && connected(client),
+          (operation) =>
+            this.serialize(async () => {
+              await this.acquire("thread");
+              return operation();
+            }).catch((error: unknown) => {
+              throw redactError(error, new Set([token]));
+            }),
+          process.platform,
+          this.shutdown.signal,
+        ),
       );
       this.threadSessions.set(thread.sessionId, thread);
       return {
@@ -471,6 +512,9 @@ export class CopilotRuntime {
         },
         get sandbox() {
           return thread.sandbox;
+        },
+        get sandboxRecovery() {
+          return thread.sandboxRecovery;
         },
         on: thread.on,
         getEvents: thread.getEvents,
@@ -503,7 +547,14 @@ export class CopilotRuntime {
     });
   }
 
-  private async disposeClient(force = false): Promise<void> {
+  private disposeClient(force = false): Promise<void> {
+    this.disposing ??= this.retireClient(force).finally(() => {
+      this.disposing = undefined;
+    });
+    return this.disposing;
+  }
+
+  private async retireClient(force: boolean): Promise<void> {
     clearTimeout(this.threadIdleTimer);
     const activeClient = this.client;
     const client = activeClient ?? this.retiringClient;
@@ -517,9 +568,11 @@ export class CopilotRuntime {
     this.retiringClient = client;
     try {
       if (activeClient && !force) {
+        const { signal } = this.shutdown;
         const errors = await withinRuntimeDeadline(
           client.stop().catch(() => undefined),
-          runtimeStopMs,
+          signal.aborted ? quitRuntimeStopMs : runtimeStopMs,
+          signal.aborted ? undefined : signal,
         );
         if (errors?.length === 0) {
           this.retiringClient = undefined;
@@ -549,9 +602,9 @@ export class CopilotRuntime {
   }
 
   stop(): Promise<void> {
-    return this.serialize(() => {
-      this.stopped = true;
-      return this.disposeClient();
+    this.shutdown.abort(new Error("Copilot runtime is stopped."));
+    return this.disposeClient().catch((error: unknown) => {
+      throw redactError(error, this.tokens);
     });
   }
 

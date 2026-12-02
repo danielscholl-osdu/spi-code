@@ -88,6 +88,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
   private readonly sessions = new Map<string, Lease>();
   private readonly opening = new Map<string, Promise<Lease>>();
   private readonly sandboxReopen = new Map<string, "required" | "requested">();
+  private readonly sandboxRetries = new Map<string, { failures: number }>();
   private closed = false;
 
   constructor(
@@ -193,6 +194,9 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     signal.throwIfAborted();
     if (this.closed) throw new Error("Thread runtime is shutting down.");
     if (reopening) this.sandboxReopen.set(threadId, "required");
+    const sandboxRetry = this.sandboxRetries.get(threadId) ?? { failures: 0 };
+    if (workspace.clonePath) this.sandboxRetries.set(threadId, sandboxRetry);
+    if (reopening) sandboxRetry.failures = 0;
     const resumeId = this.ids.get(threadId);
     let lease: Lease | undefined;
     const current = () => (lease?.active?.signal.aborted ? undefined : lease?.active?.events);
@@ -246,6 +250,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         gateDenied: true,
         mode: settings.accessMode,
       }),
+      sandboxRetry,
       ...(!reopening && this.sandboxReopen.get(threadId) === "required"
         ? { skipSandboxProof: true }
         : {}),
@@ -302,11 +307,15 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       tools,
     };
     this.sessions.set(threadId, lease);
-    if (reopening) {
-      if (session.sandbox.kind === "confined") this.sandboxReopen.delete(threadId);
-      else {
-        reportRetryFailed(`${sandboxFailureMessage(session.sandbox)} ${REOPEN}`);
-      }
+    const { sandbox, sandboxRecovery } = session;
+    if ((reopening && sandbox.kind === "confined") || sandboxRecovery === "next-send") {
+      this.sandboxReopen.delete(threadId);
+    } else if (sandboxRecovery === "reopen") {
+      this.sandboxReopen.set(threadId, "required");
+    }
+    if (sandbox.kind === "not-confined" && (reopening || sandboxRecovery)) {
+      const next = sandboxRecovery === "next-send" ? NEXT_SEND : REOPEN;
+      reportRetryFailed(`${sandboxFailureMessage(sandbox)} ${next}`);
     }
     return lease;
   }

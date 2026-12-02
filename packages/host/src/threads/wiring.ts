@@ -5,7 +5,6 @@ import { realpathSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout } from "node:timers/promises";
 import type { Tool } from "@microsoft/copilot-sdk";
 import type { Exec } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
@@ -430,27 +429,16 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       stop: () => {
         stopping ??= Promise.resolve()
-          .then(() => {
+          .then(async () => {
             clearInterval(settlement);
-            return engine.shutdown();
+            const results = await Promise.allSettled([
+              engine.shutdown(),
+              adapter?.then((instance) => instance.stop()),
+            ]);
+            const failure = results.find((result) => result.status === "rejected");
+            if (failure) throw failure.reason;
           })
-          .finally(async () => {
-            try {
-              if (adapter) {
-                const controller = new AbortController();
-                try {
-                  await Promise.race([
-                    adapter.then((instance) => instance.stop()),
-                    setTimeout(1500, undefined, { signal: controller.signal }),
-                  ]);
-                } finally {
-                  controller.abort();
-                }
-              }
-            } finally {
-              lock.close();
-            }
-          });
+          .finally(() => lock.close());
         return stopping;
       },
     };

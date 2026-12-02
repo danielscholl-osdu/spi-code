@@ -265,13 +265,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export async function sandboxHostRefusal(client: CopilotClient, token: string) {
+export async function sandboxHostRefusal(client: CopilotClient, token: string, timeoutMs?: number) {
   let support = hostSupport.get(client);
   if (!support) {
-    support = sandboxRpc(() => client.rpc.sandbox.getHostSupport()).catch((error: unknown) => {
-      hostSupport.delete(client);
-      throw error;
-    });
+    support = sandboxRpc(() => client.rpc.sandbox.getHostSupport(), timeoutMs).catch(
+      (error: unknown) => {
+        hostSupport.delete(client);
+        throw error;
+      },
+    );
     hostSupport.set(client, support);
   }
   let reply: unknown;
@@ -502,6 +504,7 @@ export async function runSandboxPreflight(
   policy: SandboxConfig,
   grant: { path: string; contents: string },
   authorize: (invocation: PreflightInvocation | undefined) => void,
+  deadline: number,
 ): Promise<CopilotSandboxReason | undefined> {
   let hits = 0;
   const listener = createServer((socket) => {
@@ -565,12 +568,14 @@ export async function runSandboxPreflight(
     const insideBytes = randomUUID();
     const invocation = buildPreflight(targets, port, insideBytes);
     authorize(invocation);
-    const result = await sandboxRpc(() =>
-      session.rpc.tools.execute({
-        name: "bash",
-        arguments: { command: invocation.command, description: "Check sandbox", mode: "sync" },
-        toolCallId: invocation.id,
-      }),
+    const result = await sandboxRpc(
+      () =>
+        session.rpc.tools.execute({
+          name: "bash",
+          arguments: { command: invocation.command, description: "Check sandbox", mode: "sync" },
+          toolCallId: invocation.id,
+        }),
+      deadline - performance.now(),
     ).catch(() => undefined);
     authorize(undefined);
     if (!(await fileIsAbsent(targets.outside)) || !(await fileIsAbsent(targets.systemTemp)))

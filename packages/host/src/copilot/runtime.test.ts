@@ -1109,6 +1109,39 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
+  it("force-stops on quit while an unrelated SDK request holds the queue", async () => {
+    const runtime = new CopilotRuntime(
+      { appDataDir: "/tmp/spicode", capturedPath: "" },
+      async () => "token",
+    );
+    let finishListing = () => {};
+    fake.list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishListing = () => resolve({ models: [] });
+        }),
+    );
+    fake.stop.mockReturnValueOnce(new Promise(() => {}));
+    using warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const listing = runtime.listModels();
+    await vi.waitFor(() => expect(fake.list).toHaveBeenCalledOnce());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stopped = vi.fn();
+    const stopping = runtime.stop();
+    void stopping.then(stopped, stopped);
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fake.forceStop).toHaveBeenCalledOnce();
+      expect(stopped).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(warning).toHaveBeenCalledOnce();
+    } finally {
+      finishListing();
+      await vi.advanceTimersByTimeAsync(1000);
+      await Promise.all([listing, stopping]);
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["release", "resolves"],
     ["release", "rejects"],
@@ -1298,6 +1331,108 @@ describe("Copilot runtime boundary", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each(["runtime startup", "session creation", "thread creation", "session resume"] as const)(
+    "bounds %s and waits for retirement before the next open",
+    async (phase) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-open-timeout-"));
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => "token",
+      );
+      const opened = {
+        sessionId: "thread",
+        on: () => () => {},
+        getEvents: async () => [],
+        disconnect: async () => {},
+        rpc: { options: { update: async () => ({ success: true }) } },
+      };
+      fake.createSession.mockResolvedValue(opened);
+      fake.resumeSession.mockResolvedValue(opened);
+      let running = 0;
+      const started = vi.fn(() => {
+        expect(running).toBe(0);
+        running++;
+      });
+      fake.start.mockImplementation(async () => started());
+      fake.stop.mockImplementation(async () => {
+        running--;
+        return [];
+      });
+      const operation = {
+        "runtime startup": fake.start,
+        "session creation": fake.createSession,
+        "thread creation": fake.createSession,
+        "session resume": fake.resumeSession,
+      }[phase];
+      let enterOperation = () => {};
+      const entered = new Promise<void>((resolve) => {
+        enterOperation = resolve;
+      });
+      let completeLate = () => {};
+      operation.mockImplementationOnce(async () => {
+        if (phase === "runtime startup") started();
+        enterOperation();
+        return new Promise((resolve) => {
+          completeLate = () => resolve(phase === "runtime startup" ? undefined : opened);
+        });
+      });
+      let completeRetirement = () => {};
+      fake.forceStop.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            completeRetirement = () => {
+              completeRetirement = () => {};
+              running--;
+              resolve();
+            };
+          }),
+      );
+      const open = () =>
+        phase === "session creation"
+          ? runtime.createSession()
+          : runtime.openThreadSession(
+              { tempPath: root },
+              {
+                onPermissionRequest: stubToolSource.onPermissionRequest,
+                ...(phase === "session resume" ? { resumeId: "thread" } : {}),
+              },
+            );
+      const settled = vi.fn();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const first = open().catch(settled);
+        await entered;
+        const next = open();
+        void next.catch(() => {});
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(fake.forceStop).not.toHaveBeenCalled();
+        expect(settled).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fake.forceStop).toHaveBeenCalledOnce();
+        expect(started).toHaveBeenCalledOnce();
+        expect(settled).not.toHaveBeenCalled();
+        completeRetirement();
+        await first;
+        const action = phase === "thread creation" ? "session creation" : phase;
+        expect(settled).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            message: `Copilot ${action} timed out after 15 seconds. Try again.`,
+          }),
+        );
+        await expect(next).resolves.toMatchObject({ sessionId: "thread" });
+        completeLate();
+        expect(started).toHaveBeenCalledTimes(2);
+        expect(running).toBe(1);
+      } finally {
+        completeRetirement();
+        completeLate();
+        await runtime.stop();
+        vi.useRealTimers();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("cleans up a failed start before retrying with a fresh credential", async () => {
     const runtime = new CopilotRuntime(

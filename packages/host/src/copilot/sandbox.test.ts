@@ -598,7 +598,7 @@ describe("Copilot sandbox preflight and proof", () => {
     });
     const open = runtime.open();
     await called.promise;
-    await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+    await vi.advanceTimersByTimeAsync(7000);
     const thread = await open;
     expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
     await thread.release();
@@ -1492,61 +1492,224 @@ describe("Copilot sandbox preflight and proof", () => {
     },
   );
 
-  it.for([
+  const failingPreflights = [
     ["execute rejection", "execute", "rejects"],
     ["execute timeout", "execute", "times out"],
     ["validation rejection", "initializeAndValidate", "rejects"],
     ["validation timeout", "initializeAndValidate", "times out"],
-  ] as const)("tries again after a next-send proof ends in %s", async ([, phase, outcome]) => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    const runtime = makeRuntime(root, paths);
-    const thread = await runtime.open();
-    runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("state unavailable"));
-    await thread.send({ prompt: "Cannot read sandbox state" });
-    const started = deferred<void>();
-    runtime.session.rpc.tools[phase].mockImplementationOnce(async () => {
-      started.resolve();
-      if (outcome === "rejects") throw new Error("Sandbox preflight failed");
-      return deferred<never>().promise;
-    });
-    const retry = thread.send({ prompt: "Ask through SPI tools" });
-    await started.promise;
-    if (outcome === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
-    const failedProof = { kind: "not-confined", reason: "preflight-failed" };
-    expect((await retry).sandbox).toEqual(failedProof);
-    expect(runtime.onSandboxRetryFailed).toHaveBeenCalledExactlyOnceWith(failedProof, "next-send");
-    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+  ] as const;
+  it.for(failingPreflights)(
+    "tries again after a next-send proof ends in %s",
+    async ([, phase, outcome]) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open();
+      runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("state unavailable"));
+      await thread.send({ prompt: "Cannot read sandbox state" });
+      const started = deferred<void>();
+      runtime.session.rpc.tools[phase].mockImplementationOnce(async () => {
+        started.resolve();
+        if (outcome === "rejects") throw new Error("Sandbox preflight failed");
+        return deferred<never>().promise;
+      });
+      const retry = thread.send({ prompt: "Ask through SPI tools" });
+      await started.promise;
+      if (outcome === "times out") await vi.advanceTimersByTimeAsync(14_500);
+      const failedProof = { kind: "not-confined", reason: "preflight-failed" };
+      expect((await retry).sandbox).toEqual(failedProof);
+      expect(runtime.onSandboxRetryFailed).toHaveBeenCalledExactlyOnceWith(
+        failedProof,
+        "next-send",
+      );
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
 
-    expect((await thread.send({ prompt: "Try again" })).sandbox).toEqual(confined);
+      expect((await thread.send({ prompt: "Try again" })).sandbox).toEqual(confined);
+      await thread.release();
+    },
+  );
+
+  it.for(failingPreflights)(
+    "re-proves on the first send after an open with %s",
+    async ([, phase, outcome]) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const runtime = makeRuntime(root, paths);
+      const started = deferred<void>();
+      runtime.session.rpc.tools[phase].mockImplementationOnce(async () => {
+        started.resolve();
+        if (outcome === "rejects") throw new Error("Sandbox preflight failed");
+        return deferred<never>().promise;
+      });
+      const opening = runtime.open();
+      await started.promise;
+      if (outcome === "times out") await vi.advanceTimersByTimeAsync(7000);
+      const thread = await opening;
+      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+      expect(thread.sandboxRecovery).toBe("next-send");
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      const file = join(root, "linked", "file");
+      expect(await runtime.permission(writeRequest(file))).toEqual(rejected);
+      expect(runtime.onPermissionRequest).not.toHaveBeenCalled();
+      expect((await thread.send({ prompt: "Try again" })).sandbox).toEqual(confined);
+      expect(runtime.session.rpc.tools[phase]).toHaveBeenCalledTimes(2);
+      await thread.release();
+    },
+  );
+
+  it.each(["state read", "enforcement check"] as const)(
+    "shares the first-send proof budget with a stalled %s",
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const runtime = makeRuntime(root, paths);
+      const openingRead = deferred<void>();
+      const retryCheck = deferred<void>();
+      const { getState, getEnforcementStatus } = runtime.session.rpc.sandbox;
+      getState.mockImplementationOnce(() => {
+        openingRead.resolve();
+        return deferred<never>().promise;
+      });
+      (phase === "state read" ? getState : getEnforcementStatus).mockImplementationOnce(() => {
+        retryCheck.resolve();
+        return deferred<never>().promise;
+      });
+      const opened = vi.fn();
+      const sent = vi.fn();
+      const start = performance.now();
+      const opening = runtime.open();
+      void opening.then(opened, opened);
+      await openingRead.promise;
+      await vi.advanceTimersByTimeAsync(sandboxTimeoutMs / 2);
+      expect(opened).toHaveBeenCalledOnce();
+      const thread = await opening;
+      const sending = thread.send({ prompt: "Ask through SPI tools" });
+      void sending.then(sent, sent);
+      await retryCheck.promise;
+      await vi.advanceTimersByTimeAsync(sandboxTimeoutMs - (performance.now() - start));
+      expect(sent).toHaveBeenCalledOnce();
+      expect((await sending).sandbox).toMatchObject(attestationFailure);
+      expect(getState).toHaveBeenCalledTimes(phase === "state read" ? 2 : 3);
+      expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(
+        phase === "state read" ? 0 : 1,
+      );
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+      expect(runtime.onPermissionRequest).not.toHaveBeenCalled();
+      expect(runtime.session.send).toHaveBeenCalledOnce();
+      await thread.release();
+    },
+  );
+
+  it("requires a reopen after three failed re-proves in a row and resets on success", async () => {
+    const runtime = makeRuntime(root, paths);
+    const validation = runtime.session.rpc.tools.initializeAndValidate;
+    const fail = () => validation.mockRejectedValueOnce(new Error("Sandbox validation failed"));
+    fail();
+    const thread = await runtime.open();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fail();
+      expect((await thread.send({ prompt: "Check again" })).sandbox.kind).toBe("not-confined");
+      expect(thread.sandboxRecovery).toBe("next-send");
+    }
+    expect((await thread.send({ prompt: "Check again" })).sandbox).toEqual(confined);
+    runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("State unavailable"));
+    await thread.send({ prompt: "Cannot confirm the proof" });
+    const file = join(root, "linked", "file");
+    for (const recovery of ["next-send", "next-send", "reopen"]) {
+      fail();
+      expect((await thread.send({ prompt: "Check again" })).sandbox.kind).toBe("not-confined");
+      expect(thread.sandboxRecovery).toBe(recovery);
+      expect(await runtime.permission(writeRequest(file))).toEqual(rejected);
+      expect(runtime.onPermissionRequest).not.toHaveBeenCalled();
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    }
+    expect(runtime.onSandboxRetryFailed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ detail: expect.stringContaining("Three attempts") }),
+      "reopen",
+    );
+    const calls = validation.mock.calls.length;
+    await thread.send({ prompt: "Ask through SPI tools" });
+    expect(validation).toHaveBeenCalledTimes(calls);
+    expect(runtime.onSandboxRetryFailed).toHaveBeenCalledTimes(5);
     await thread.release();
   });
 
-  it.for([
+  const reopeningFaults = [
     ["write", "write-not-blocked"],
     ["sibling-readable", "read-not-blocked"],
     ["environment-name", "credential-environment"],
     ["loopback", "sandbox-not-attested"],
-  ] as const)("requires reopening when a next-send proof finds %s", async ([fault, reason]) => {
-    const runtime = makeRuntime(root, paths);
-    const thread = await runtime.open();
-    runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("state unavailable"));
-    await thread.send({ prompt: "Cannot read sandbox state" });
+  ] as const;
+  it.for(reopeningFaults)(
+    "requires reopening when a next-send proof finds %s",
+    async ([fault, reason]) => {
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open();
+      runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("state unavailable"));
+      await thread.send({ prompt: "Cannot read sandbox state" });
 
-    runtime.setFault(fault);
-    const failedProof = { kind: "not-confined", reason };
-    expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox).toEqual(failedProof);
-    expect(runtime.onSandboxRetryFailed).toHaveBeenCalledExactlyOnceWith(failedProof, "reopen");
+      runtime.setFault(fault);
+      const failedProof = { kind: "not-confined", reason };
+      expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox).toEqual(failedProof);
+      expect(runtime.onSandboxRetryFailed).toHaveBeenCalledExactlyOnceWith(failedProof, "reopen");
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+
+      runtime.setFault();
+      runtime.trace.length = 0;
+      expect((await thread.send({ prompt: "Try again" })).sandbox).toEqual(failedProof);
+      expect(runtime.trace).toEqual([]);
+      await thread.release();
+      expect((await runtime.open(thread.sessionId)).sandbox).toEqual(confined);
+    },
+  );
+
+  it("requires reopening if an outside write lands before the initial preflight times out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths, "write");
+    const execute = runtime.session.rpc.tools.execute;
+    const normal = execute.getMockImplementation();
+    const wrote = deferred<void>();
+    execute.mockImplementationOnce(async (call) => {
+      await normal?.(call);
+      wrote.resolve();
+      return deferred<never>().promise;
+    });
+    const opening = runtime.open();
+    await wrote.promise;
+    await vi.advanceTimersByTimeAsync(7000);
+    const thread = await opening;
+    const failure = { kind: "not-confined", reason: "write-not-blocked" };
+    expect(thread.sandbox).toEqual(failure);
+    expect(thread.sandboxRecovery).toBe("reopen");
+    expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox).toEqual(failure);
+    expect(execute).toHaveBeenCalledOnce();
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
-
-    runtime.setFault();
-    runtime.trace.length = 0;
-    expect((await thread.send({ prompt: "Try again" })).sandbox).toEqual(failedProof);
-    expect(runtime.trace).toEqual([]);
+    expect(await runtime.permission(writeRequest(join(root, "linked", "file")))).toEqual(rejected);
     await thread.release();
-    expect((await runtime.open(thread.sessionId)).sandbox).toEqual(confined);
   });
+
+  it.for(reopeningFaults)(
+    "requires reopening when the initial proof finds %s",
+    async ([fault, reason]) => {
+      const runtime = makeRuntime(root, paths, fault);
+      const thread = await runtime.open();
+      const failure = { kind: "not-confined", reason };
+      expect(thread.sandbox).toEqual(failure);
+      expect(thread.sandboxRecovery).toBe("reopen");
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+      expect(runtime.onPermissionRequest).not.toHaveBeenCalled();
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+
+      runtime.setFault();
+      runtime.trace.length = 0;
+      expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox).toEqual(failure);
+      expect(runtime.trace).toEqual([]);
+      await thread.release();
+      const reopened = await runtime.open(thread.sessionId);
+      expect(reopened.sandbox).toEqual(confined);
+      await reopened.release();
+    },
+  );
 
   it.each(["rejects", "times out"])(
     "keeps a reopen loss when an in-flight read %s",
@@ -1681,6 +1844,11 @@ describe("Copilot sandbox preflight and proof", () => {
       reason: "unsupported-platform",
     });
     expect(runtime.onSandboxLost).not.toHaveBeenCalled();
+    expect(runtime.onSandboxRetryFailed).not.toHaveBeenCalled();
+    expect(thread.sandboxRecovery).toBeUndefined();
+    expect(runtime.session.rpc.sandbox.getState).not.toHaveBeenCalled();
+    expect(runtime.session.rpc.tools.initializeAndValidate).not.toHaveBeenCalled();
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
     expect(runtime.client.rpc.sandbox.getHostSupport).not.toHaveBeenCalled();
     await thread.release();
   });

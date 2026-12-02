@@ -332,14 +332,19 @@ export function startHost(options: HostOptions) {
     stopped = true;
     for (const listener of stopListeners) listener();
     for (const stopPort of ports.values()) stopPort();
-    stopping = setup
+    const stoppedSetupAndBackend = setup
       .stop()
       .catch(console.error)
       .then(async () => {
         const backend = activeBackend;
-        await Promise.all([threads.stop(), backend?.stop()]);
+        await backend?.stop();
         await requestQueue.pending;
         if (activeBackend !== backend) await activeBackend?.stop();
+      });
+    stopping = Promise.allSettled([threads.stop(), stoppedSetupAndBackend])
+      .then((results) => {
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
       })
       .finally(closeStore);
     return stopping;
