@@ -2258,50 +2258,75 @@ it("packs a row's chip from the saved sweep, says why it refuses one, and keeps 
   );
 });
 
-it("publishes an idle sandbox loss and requires reopening before proving on a fresh lease", async () => {
-  const { runtime, sessions, open } = recordedRuntime(
-    "first-sdk",
-    "reconnected-sdk",
-    "reopened-sdk",
-  );
-  const [first, reconnected, reopened] = sessions;
-  if (!first || !reconnected || !reopened) throw new Error("Incomplete recording");
-  const port = await connect(runtime, undefined, undefined, undefined, true, true);
-  const run = async (session: RecordedSession, count = 1) => {
-    const request = port.send({ prompt: "Ask" });
-    await port.waitForSend(session, request, count);
-    const turn = `${session.id}-${count}`;
-    session.begin(turn);
-    session.finish(turn);
-    expect(await port.response(request)).toMatchObject({ payload: { outcome: "completed" } });
-  };
-  await run(first);
-  const cause = "The sandbox policy revision changed.";
-  open.mock.calls[0]?.[1].onSandboxLost?.({ cause, recovery: "reopen" });
-  const notice = await port.waitForEvent((event) => event.type === "thread.sandbox");
-  expect(notice).toMatchObject({ message: expect.stringContaining(cause) });
-  expect(first.send).toHaveBeenCalledOnce();
+it.each(["an idle loss", "a failed preflight", "a preflight contradiction"] as const)(
+  "publishes the next sandbox recovery step after %s",
+  async (failure) => {
+    const { runtime, sessions, open } = recordedRuntime(
+      "first-sdk",
+      "reconnected-sdk",
+      "reopened-sdk",
+    );
+    const [first, reconnected, reopened] = sessions;
+    if (!first || !reconnected || !reopened) throw new Error("Incomplete recording");
+    const port = await connect(runtime, undefined, undefined, undefined, true, true);
+    const run = async (session: RecordedSession, count = 1) => {
+      const request = port.send({ prompt: "Ask" });
+      await port.waitForSend(session, request, count);
+      const turn = `${session.id}-${count}`;
+      session.begin(turn);
+      session.finish(turn);
+      expect(await port.response(request)).toMatchObject({ payload: { outcome: "completed" } });
+    };
+    await run(first);
+    const options = open.mock.calls[0]?.[1];
+    const recovery = failure === "a failed preflight" ? "next-send" : "reopen";
+    let cause: string;
+    if (failure === "an idle loss") {
+      cause = "The sandbox policy revision changed.";
+      options?.onSandboxLost?.({ cause, recovery });
+    } else if (failure === "a failed preflight") {
+      cause = "The sandbox preflight failed.";
+      options?.onSandboxRetryFailed?.(
+        { kind: "not-confined", reason: "preflight-failed" },
+        recovery,
+      );
+    } else {
+      cause = "The sandbox preflight did not block an outside read.";
+      options?.onSandboxRetryFailed?.(
+        { kind: "not-confined", reason: "read-not-blocked" },
+        recovery,
+      );
+    }
+    const notice = await port.waitForEvent((event) => event.type === "thread.sandbox");
+    expect(notice).toMatchObject({ message: expect.stringContaining(cause) });
+    expect(notice).toMatchObject({
+      message: expect.stringMatching(recovery === "reopen" ? /reopen this thread/i : /next send/i),
+    });
+    expect(first.send).toHaveBeenCalledOnce();
 
-  await port.response(
-    port.dispatch("thread.seen", { threadId: port.threadId, sequence: notice.sequence }),
-  );
-  await run(first, 2);
-  expect(open).toHaveBeenCalledOnce();
-  first.connected = false;
-  await run(reconnected);
-  expect(open.mock.calls[1]?.[1]).toMatchObject({ skipSandboxProof: true, resumeId: first.id });
+    await port.response(
+      port.dispatch("thread.seen", { threadId: port.threadId, sequence: notice.sequence }),
+    );
+    await run(first, 2);
+    expect(open).toHaveBeenCalledOnce();
+    first.connected = false;
+    await run(reconnected);
+    expect(open.mock.calls[1]?.[1]).toMatchObject({ resumeId: first.id });
+    expect(open.mock.calls[1]?.[1].skipSandboxProof).toBe(recovery === "reopen" ? true : undefined);
 
-  await port.response(
-    port.dispatch("thread.seen", {
-      threadId: port.threadId,
-      sequence: notice.sequence,
-      opened: true,
-    }),
-  );
-  await run(reopened);
-  expect(open.mock.calls[2]?.[1].skipSandboxProof).toBeUndefined();
-  expect(open.mock.calls[2]?.[1].resumeId).toBe(reconnected.id);
-});
+    if (recovery === "next-send") return;
+    await port.response(
+      port.dispatch("thread.seen", {
+        threadId: port.threadId,
+        sequence: notice.sequence,
+        opened: true,
+      }),
+    );
+    await run(reopened);
+    expect(open.mock.calls[2]?.[1].skipSandboxProof).toBeUndefined();
+    expect(open.mock.calls[2]?.[1].resumeId).toBe(reconnected.id);
+  },
+);
 
 it("stores settle, un-settle and seen through the thread routes", async () => {
   const { runtime } = recordedRuntime();

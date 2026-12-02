@@ -145,6 +145,23 @@ export type CopilotSandboxState =
       readonly detail?: string;
     };
 
+const SANDBOX_FAILURE: Record<CopilotSandboxReason, string> = {
+  "unsupported-platform": "Confinement is unavailable on this platform.",
+  "preflight-not-run": "The sandbox preflight did not run.",
+  "preflight-failed": "The sandbox preflight failed.",
+  "write-not-blocked": "The sandbox preflight did not block an outside write.",
+  "read-not-blocked": "The sandbox preflight did not block an outside read.",
+  "credential-environment": "The sandbox environment check failed.",
+  "sandbox-not-attested": "Copilot could not verify the sandbox policy in force.",
+  "session-released": "The Copilot session closed.",
+};
+
+export function sandboxFailureMessage(
+  state: Extract<CopilotSandboxState, { kind: "not-confined" }>,
+) {
+  return state.detail ?? SANDBOX_FAILURE[state.reason] ?? SANDBOX_FAILURE["sandbox-not-attested"];
+}
+
 export const sandboxUnavailable = (reason: CopilotSandboxReason) =>
   ({ kind: "not-confined", reason }) as const;
 

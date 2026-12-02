@@ -24,6 +24,7 @@ import {
   type SandboxRuntimePaths,
   SandboxTimeout,
   type SandboxWorkspace,
+  sandboxFailureMessage,
   sandboxHostRefusal,
   sandboxRpc,
   sandboxTimeoutMs,
@@ -48,6 +49,7 @@ export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemM
   readonly onSandboxLost?: (loss: ProofLoss) => void;
   readonly onSandboxRetryFailed?: (
     state: Extract<CopilotSandboxState, { kind: "not-confined" }>,
+    recovery?: ProofLoss["recovery"],
   ) => void;
 };
 
@@ -158,6 +160,12 @@ export async function openSandboxedThread(
       }
       return reject;
     } finally {
+      if (!approval.signal.aborted)
+        approval.abort(
+          active()
+            ? "Copilot could not confirm the approval."
+            : "The Copilot session closed before the approval could run.",
+        );
       pendingApprovals.delete(approval);
     }
   };
@@ -438,8 +446,16 @@ export async function openSandboxedThread(
     }
     if (state.kind === "not-confined") {
       const retryLoss = getLoss();
-      if (retryLoss?.recovery === "reopen") options.onSandboxLost?.(retryLoss);
-      else options.onSandboxRetryFailed?.(state);
+      if (retryLoss?.recovery === "reopen") {
+        options.onSandboxLost?.(retryLoss);
+      } else if (!active()) {
+        options.onSandboxRetryFailed?.(sandboxUnavailable("session-released"));
+      } else {
+        const recovery =
+          retryLoss?.recovery ?? (state.reason === "preflight-failed" ? "next-send" : "reopen");
+        loss ??= { cause: sandboxFailureMessage(state), recovery };
+        options.onSandboxRetryFailed?.(state, recovery);
+      }
     }
   }
 

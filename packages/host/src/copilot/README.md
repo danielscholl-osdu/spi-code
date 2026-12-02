@@ -34,10 +34,14 @@ writes. Windows keeps custom tools only.
 The proof belongs to one session incarnation and sandbox revision. Each turn,
 native approval and sandbox event requires a fresh state check. An agreeing event
 leaves pending approvals open. An approval passes only after a successful read
-started after the decision and the latest event. A contradictory event or a failed
-check withdraws the native tools and refuses pending and new native approvals
-until the next open. A successful tool-list update can account for a new revision when the
-policy and session choices still match.
+started after the decision and the latest event. A contradiction or failed read
+withdraws the native tools and refuses pending and new native approvals. If a
+sandbox read fails or times out, the next send waits for a fresh proof. If that
+proof's preflight run or validation fails or times out, the following send tries
+again. A contradiction, including preflight evidence that the sandbox let
+something through, requires leaving and reopening the thread. The thread gives
+the cause and the next step. A successful tool-list update can account for a new
+revision when the policy and session choices still match.
 
 ## CP-03 credentials
 
