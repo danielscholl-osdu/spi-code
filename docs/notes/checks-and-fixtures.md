@@ -4,7 +4,7 @@ How the checks are put together, the window's text rules, time formatting, fixtu
 
 When Bun is on PATH, `scripts/check` requires Bun 1.3.13 or newer for the record-sweep proxy tests.
 
-The scaffold uses Node 22.16 or newer, matching `engines` in `package.json`, and pnpm 10 (the exact pnpm version is in `package.json`). `node:sqlite` is unflagged from 22.13, but the host store also needs `DatabaseSync.isTransaction`, which arrived in 22.16.
+Development requires Node 24 or newer, matching `engines` in `package.json`, and pnpm 10 (the exact pnpm version is in `package.json`).
 
 `pnpm run build` compiles all six workspaces; `pnpm run lint`, `pnpm run typecheck`,
 `pnpm run test` and `pnpm run check:headers` run individual checks. Vitest discovers

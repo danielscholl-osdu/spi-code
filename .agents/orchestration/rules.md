@@ -59,7 +59,7 @@ A test is code the next redesign has to rewrite. Write the ones that guard behav
 
 - The shell is zsh. A word starting with `=` is expanded as a command path, so quote it (`echo "====="`).
 - A fresh worktree has no `node_modules` and no built packages: `pnpm install --frozen-lockfile && pnpm build` before anything else.
-- Node 22.22.0 and Bun 1.3.13, ahead of Homebrew's:
-  `export PATH="$HOME/.local/share/fnm/node-versions/v22.22.0/installation/bin:$HOME/.bun/bin:$PATH"`
+- Node 26.13.1 and Bun 1.3.13, ahead of Homebrew's:
+  `export PATH="$HOME/.local/share/fnm/node-versions/v26.13.1/installation/bin:$HOME/.bun/bin:$PATH"`
 - After main moves under you, run `pnpm install --frozen-lockfile` before checking.
 - Fixture regeneration: `pnpm build && TZ=UTC node scripts/watch-snapshot.mjs && pnpm biome check --write && pnpm biome format --write --files-max-size=4000000 fixtures/watch/snapshot-1106.json`; `snapshot-1106.json` is over Biome's 1 MiB limit, so the check alone skips it. Commit only `fixtures/watch/snapshot-1106.json` and `inspect-1106.json`; the other snapshots are git-ignored in `fixtures/watch/generated`, which `scripts/check` and packaging regenerate with `node scripts/watch-generated.mjs`. Run that after `pnpm build` before a single test file that reads them.

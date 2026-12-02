@@ -356,7 +356,8 @@ describe("group-scoped reads", () => {
   // Node's fetch goes through undici's global dispatcher, which anything loaded in the process
   // can replace; the isolated transport never touches it.
   it("sends no header a global fetch dispatcher adds", async () => {
-    const key = Symbol.for("undici.globalDispatcher.1");
+    const undiciMajor = Number(process.versions.undici?.split(".")[0]);
+    const key = Symbol.for(`undici.globalDispatcher.${undiciMajor >= 8 ? 2 : 1}`);
     const slot = globalThis as unknown as Record<symbol, unknown>;
     const seen: IncomingHttpHeaders[] = [];
     const server = createServer((request, response) => {
