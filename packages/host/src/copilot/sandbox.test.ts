@@ -274,7 +274,11 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
             connection.destroy();
           }
           const deniedWrite = `${capture.shell.filesystemDenial}\n`;
-          const names = [...capture.shell.names];
+          const names = [
+            ...capture.shell.names,
+            "COPILOT_AUTO_UPDATE",
+            "COPILOT_TELEMETRY_DISABLED",
+          ];
           if (fault === "environment-name") names.push("COPILOT_SDK_AUTH_TOKEN");
           if (fault === "environment-malformed") names.push("PATH ");
           let gitStatus = 0;
@@ -458,6 +462,7 @@ describe("Copilot sandbox preflight and proof", () => {
         return getState?.() ?? runtime.snapshot();
       });
       const session = await runtime.open(resumeId);
+      expect(session.sandbox).toEqual(confined);
       expect(checks).toEqual(Array.from({ length: 6 }, () => rejected));
       expect(runtime.trace).toEqual([
         "host support",
@@ -468,7 +473,6 @@ describe("Copilot sandbox preflight and proof", () => {
         "tool update",
         "read state",
       ]);
-      expect(session.sandbox).toEqual(confined);
       const config = resumeId
         ? runtime.client.resumeSession.mock.calls[0]?.[1]
         : runtime.client.createSession.mock.calls[0]?.[0];
@@ -482,7 +486,7 @@ describe("Copilot sandbox preflight and proof", () => {
           definitions: [{ name: "spi_read", handler: expect.any(Function) }],
           search: { enabled: false },
         },
-        github: { token: "fixture-token" },
+        github: { token: "fixture-token", telemetryEnabled: false },
         workingDirectory: paths.worktreePath,
         enableConfigDiscovery: false,
         events: { streaming: true },

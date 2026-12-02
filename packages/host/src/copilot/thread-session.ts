@@ -153,7 +153,7 @@ export async function openSandboxedThread(
       availableTools: initialTools,
       search: { enabled: false },
     },
-    github: { token },
+    github: { token, telemetryEnabled: false },
     workingDirectory: workspace.worktreePath ?? workspace.clonePath ?? workspace.tempPath,
     enableConfigDiscovery: false,
     events: { streaming: true, onEvent: observe },

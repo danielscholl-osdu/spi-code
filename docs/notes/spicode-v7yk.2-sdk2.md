@@ -48,6 +48,8 @@ approved only its own correlated invocations.
 | 12. Git | A scratch commit advanced HEAD. The hook write was denied and left no file. The clone config and linked worktree pointer rejected writes and retained their bytes. |
 | 12. Cold resume and continuity | A signed-in 1.0.26 model turn persisted. 2.0.2 resumed the same ID, read the earlier user and assistant messages, obtained fresh production Seatbelt attestation and completed another model turn. A second cold start reopened and attested that same ID on 2.0.2. The session remains under `<baseDirectory>/session-state/<id>`. |
 
+The host now disables runtime error reporting and sign-in telemetry with `COPILOT_TELEMETRY_DISABLED=true`, GitHub session telemetry on create and resume with `github.telemetryEnabled: false`, and runtime auto-updates with `COPILOT_AUTO_UPDATE=false`.
+
 All six `packages/host/test/traces/2.0.2` recordings came from live signed-in
 turns through the host. The denied-read recording carries `session.idle.data.aborted`
 as well as an `abort` event. The replay removes both when it tests the

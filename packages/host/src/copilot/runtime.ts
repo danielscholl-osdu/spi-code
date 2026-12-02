@@ -222,6 +222,8 @@ export function buildClientOptions(
     env.TEMP = runtimeTemp;
   }
   Object.assign(env, {
+    COPILOT_TELEMETRY_DISABLED: "true",
+    COPILOT_AUTO_UPDATE: "false",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "credential.helper",
@@ -246,6 +248,7 @@ export function buildClientOptions(
 export function buildSessionOptions(source: SessionToolSource, model = "auto") {
   return {
     model,
+    github: { telemetryEnabled: false },
     events: { streaming: true },
     tools: {
       availableTools: [...source.availableTools],

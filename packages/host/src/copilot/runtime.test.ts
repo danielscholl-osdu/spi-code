@@ -559,6 +559,11 @@ describe("Copilot runtime boundary", () => {
         github_token: "stray",
         COPILOT_GITHUB_TOKEN: "stray",
         COPILOT_SDK_AUTH_TOKEN: "stray",
+        COPILOT_TELEMETRY_DISABLED: "false",
+        COPILOT_AUTO_UPDATE: "true",
+        copilot_telemetry_disabled: "false",
+        copilot_auto_update: "true",
+        OTEL_EXPORTER_OTLP_ENDPOINT: "https://example.invalid",
         GITHUB_PAT_TOKEN: "stray",
         AZURE_CONFIG_DIR: "/operator/azure",
         ARM_CLIENT_SECRET: "stray",
@@ -578,6 +583,7 @@ describe("Copilot runtime boundary", () => {
       github: { useLoggedInUser: false },
       observability: { logLevel: "none" },
     });
+    expect(options.observability).not.toHaveProperty("telemetry");
     expect(options.runtime.env).not.toHaveProperty("GH_TOKEN");
     expect(options.runtime.env).not.toHaveProperty("github_token");
     expect(options.runtime.env).not.toHaveProperty("COPILOT_GITHUB_TOKEN");
@@ -588,7 +594,12 @@ describe("Copilot runtime boundary", () => {
     expect(options.runtime.env).not.toHaveProperty("ARM_CLIENT_SECRET");
     expect(options.runtime.env).not.toHaveProperty("SSH_AUTH_SOCK");
     expect(options.runtime.env).not.toHaveProperty("SPI_CANARY");
+    expect(options.runtime.env).not.toHaveProperty("copilot_telemetry_disabled");
+    expect(options.runtime.env).not.toHaveProperty("copilot_auto_update");
+    expect(options.runtime.env).not.toHaveProperty("OTEL_EXPORTER_OTLP_ENDPOINT");
     expect(options.runtime.env).toMatchObject({
+      COPILOT_TELEMETRY_DISABLED: "true",
+      COPILOT_AUTO_UPDATE: "false",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
@@ -705,6 +716,7 @@ describe("Copilot runtime boundary", () => {
     const definitions = [{ name: "fixture" }];
     expect(buildSessionOptions({ ...stubToolSource, tools: definitions }, "chosen")).toEqual({
       model: "chosen",
+      github: { telemetryEnabled: false },
       events: { streaming: true },
       tools: { availableTools: [], definitions },
       permissions: { onRequest: stubToolSource.onPermissionRequest },
@@ -799,7 +811,7 @@ describe("Copilot runtime boundary", () => {
       expect(fake.configs.at(-1)).not.toHaveProperty("github.token");
       expect(fake.createSession).toHaveBeenCalledWith(
         expect.objectContaining({
-          github: { token: "first" },
+          github: { token: "first", telemetryEnabled: false },
           permissions: {
             sandbox: expect.objectContaining({ enabled: true, allowBypass: false }),
             onRequest: expect.any(Function),
@@ -821,7 +833,7 @@ describe("Copilot runtime boundary", () => {
       expect(fake.resumeSession).toHaveBeenCalledWith(
         "thread",
         expect.objectContaining({
-          github: { token: "second" },
+          github: { token: "second", telemetryEnabled: false },
           continuePendingWork: false,
           permissions: {
             sandbox: expect.objectContaining({ enabled: true, allowBypass: false }),
@@ -880,7 +892,7 @@ describe("Copilot runtime boundary", () => {
           expect(fake.resumeSession).toHaveBeenCalledWith(
             "thread",
             expect.objectContaining({
-              github: { token: "second" },
+              github: { token: "second", telemetryEnabled: false },
             }),
           );
           expect(fake.forceStop.mock.invocationCallOrder[0]).toBeLessThan(
