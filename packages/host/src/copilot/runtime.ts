@@ -34,6 +34,27 @@ export type { ThreadCopilotSession, ThreadSessionOptions } from "./thread-sessio
 
 const threadClientIdleMs = 30_000;
 const threadDetachMs = 700;
+const runtimePingMs = 500;
+const runtimeStopMs = 3000;
+const runtimeForceStopMs = 11_000;
+
+async function withinRuntimeDeadline<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+): Promise<T | undefined> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<undefined>((resolve) => {
+        timeout = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export type TokenSource = () => Promise<string>;
 export type ModelCatalog = Awaited<ReturnType<CopilotClient["rpc"]["models"]["list"]>>;
 type AccountQuota = Awaited<ReturnType<CopilotClient["rpc"]["account"]["getQuota"]>>;
@@ -254,6 +275,8 @@ function connected(client: CopilotClient): boolean {
 
 export class CopilotRuntime {
   private client: CopilotClient | undefined;
+  private retiringClient: CopilotClient | undefined;
+  private stopped = false;
   private token: string | undefined;
   private mode: CredentialMode | undefined;
   private readonly readToken: (env?: NodeJS.ProcessEnv) => Promise<string>;
@@ -304,6 +327,7 @@ export class CopilotRuntime {
   private async acquire(
     mode: CredentialMode = this.mode ?? "client",
   ): Promise<{ client: CopilotClient; token: string }> {
+    if (this.stopped) throw new Error("Copilot runtime is stopped.");
     const env = await buildAuthEnvironment(this.options);
     const token = await this.readToken(env);
     validateToken(token);
@@ -319,8 +343,12 @@ export class CopilotRuntime {
     try {
       await client.start();
     } catch (error) {
-      const errors = await client.stop();
-      if (errors.length) throw new AggregateError([error, ...errors], "Copilot startup failed.");
+      this.client = client;
+      try {
+        await this.disposeClient();
+      } catch (shutdownError) {
+        throw new AggregateError([error, shutdownError], "Copilot startup failed.");
+      }
       throw error;
     }
     this.client = client;
@@ -368,18 +396,34 @@ export class CopilotRuntime {
     });
   }
 
-  private async detachThread(thread: ThreadCopilotSession): Promise<void> {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const detached = await Promise.race([
-      thread
-        .release()
-        .catch(() => {})
-        .then(() => true),
-      new Promise<false>((resolve) => {
-        timeout = setTimeout(() => resolve(false), threadDetachMs);
-      }),
-    ]).finally(() => clearTimeout(timeout));
-    if (!detached) await this.disposeClient(true);
+  private async detachThread(
+    thread: ThreadCopilotSession,
+    reopenClient?: CopilotClient,
+  ): Promise<void> {
+    const detached = await withinRuntimeDeadline(
+      Promise.resolve()
+        .then(() => thread.release())
+        .then(
+          () => true,
+          () => false,
+        ),
+      threadDetachMs,
+    );
+    if (detached === undefined) {
+      await this.disposeClient(true);
+    } else if (!detached && reopenClient) {
+      // Ping the existing transport. CopilotClient.ping() can start a process.
+      const alive = await withinRuntimeDeadline(
+        Promise.resolve()
+          .then(() => reopenClient.rpc.ping({}))
+          .then(
+            () => true,
+            () => false,
+          ),
+        runtimePingMs,
+      );
+      if (!alive) await this.disposeClient(true);
+    }
   }
 
   openThreadSession(
@@ -396,7 +440,7 @@ export class CopilotRuntime {
         const previous = this.threadSessions.get(options.resumeId);
         this.threadSessions.delete(options.resumeId);
         if (previous) {
-          await this.detachThread(previous);
+          await this.detachThread(previous, client);
           ({ client, token } = await this.acquire("thread"));
         }
       }
@@ -458,27 +502,54 @@ export class CopilotRuntime {
 
   private async disposeClient(force = false): Promise<void> {
     clearTimeout(this.threadIdleTimer);
-    const client = this.client;
+    const activeClient = this.client;
+    const client = activeClient ?? this.retiringClient;
     this.client = undefined;
     this.mode = undefined;
     this.token = undefined;
     const threads = [...this.threadSessions.values()];
     this.threadSessions.clear();
     if (!client) return;
+    // Keep the client owned until the SDK confirms termination, including across retries.
+    this.retiringClient = client;
     try {
-      if (!force) {
-        const errors = await client.stop().catch(() => undefined);
-        if (errors?.length === 0) return;
+      if (activeClient && !force) {
+        const errors = await withinRuntimeDeadline(
+          client.stop().catch(() => undefined),
+          runtimeStopMs,
+        );
+        if (errors?.length === 0) {
+          this.retiringClient = undefined;
+          return;
+        }
         console.warn("Copilot runtime could not shut down cleanly. Forcing it to stop.");
       }
-      await client.forceStop();
+      const stopped = await withinRuntimeDeadline(
+        client.forceStop().then(() => true),
+        runtimeForceStopMs,
+      ).catch((cause: unknown) => {
+        throw new Error("Copilot runtime shutdown failed.", { cause });
+      });
+      if (!stopped) throw new Error("Copilot runtime shutdown timed out.");
+      this.retiringClient = undefined;
     } finally {
-      await Promise.allSettled(threads.map((thread) => thread.release()));
+      const released = await withinRuntimeDeadline(
+        Promise.allSettled(threads.map(async (thread) => thread.release())),
+        threadDetachMs,
+      );
+      if (!released) console.warn("Copilot sessions did not finish detaching.");
     }
   }
 
-  stop(): Promise<void> {
+  reset(): Promise<void> {
     return this.serialize(() => this.disposeClient());
+  }
+
+  stop(): Promise<void> {
+    return this.serialize(() => {
+      this.stopped = true;
+      return this.disposeClient();
+    });
   }
 
   restartThreadClient(generation: number): Promise<void> {

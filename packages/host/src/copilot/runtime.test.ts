@@ -35,6 +35,7 @@ const fake = vi.hoisted(() => ({
   stop: vi.fn().mockResolvedValue([]),
   forceStop: vi.fn().mockResolvedValue(undefined),
   rpcAvailable: vi.fn().mockReturnValue(true),
+  ping: vi.fn().mockResolvedValue({}),
   quota: vi.fn().mockResolvedValue({ quotaSnapshots: {} }),
   createSession: vi.fn().mockRejectedValue(new Error("session stub")),
   resumeSession: vi.fn().mockRejectedValue(new Error("resume stub")),
@@ -61,6 +62,7 @@ vi.mock("@microsoft/copilot-sdk", async (original) => ({
       return {
         models: { list: fake.list },
         account: { getQuota: fake.quota },
+        ping: fake.ping,
       };
     }
   },
@@ -93,6 +95,7 @@ describe("Copilot runtime boundary", () => {
     fake.stop.mockResolvedValue([]);
     fake.forceStop.mockResolvedValue(undefined);
     fake.rpcAvailable.mockReturnValue(true);
+    fake.ping.mockResolvedValue({});
     fake.quota.mockResolvedValue({ quotaSnapshots: {} });
     fake.createSession.mockRejectedValue(new Error("session stub"));
     fake.resumeSession.mockRejectedValue(new Error("resume stub"));
@@ -441,7 +444,7 @@ describe("Copilot runtime boundary", () => {
       );
       try {
         for (const [index, bin] of [firstBin, secondBin, firstBin].entries()) {
-          if (index === 2) await runtime.stop();
+          if (index === 2) await runtime.reset();
           await runtime[operation]();
           expect(installer.binDir).toHaveBeenCalledTimes((index + 1) * 2);
           expect(installer.binDir).toHaveBeenNthCalledWith(index * 2 + 1, "gh");
@@ -902,6 +905,198 @@ describe("Copilot runtime boundary", () => {
     },
   );
 
+  it.each(["idle", "credential change", "app stop"] as const)(
+    "bounds a stalled graceful shutdown on %s before retiring the process",
+    async (entry) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-stalled-shutdown-"));
+      let credential = "first";
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => credential,
+      );
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let finishStop: (errors: Error[]) => void = () => {};
+      let finishDetach: () => void = () => {};
+      fake.stop.mockImplementationOnce(
+        () =>
+          new Promise<Error[]>((resolve) => {
+            finishStop = resolve;
+          }),
+      );
+      const opened = {
+        sessionId: "thread",
+        on: () => () => {},
+        getEvents: async () => [],
+        disconnect:
+          entry === "app stop"
+            ? () =>
+                new Promise<void>((resolve) => {
+                  finishDetach = resolve;
+                })
+            : async () => {},
+        rpc: { options: { update: async () => ({ success: true }) } },
+      };
+      const workspace = { tempPath: root };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      const reopen = () => runtime.openThreadSession(workspace, { ...options, resumeId: "thread" });
+      fake.createSession.mockResolvedValueOnce(opened);
+      fake.resumeSession.mockResolvedValueOnce({ ...opened, disconnect: async () => {} });
+      try {
+        const thread = await runtime.openThreadSession(workspace, options);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        if (entry === "idle") {
+          await thread.release();
+          await vi.advanceTimersByTimeAsync(30_000);
+        }
+        if (entry === "credential change") credential = "second";
+        const operation = entry === "app stop" ? runtime.stop() : reopen();
+        const settled = vi.fn();
+        void operation.then(settled, settled);
+        await vi.waitFor(() => expect(fake.stop).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(fake.forceStop).toHaveBeenCalledOnce();
+        expect(thread.connected).toBe(false);
+        expect(warning).toHaveBeenCalledWith(
+          "Copilot runtime could not shut down cleanly. Forcing it to stop.",
+        );
+        await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+        if (entry === "app stop") {
+          await expect(operation).resolves.toBeUndefined();
+          expect(fake.start).toHaveBeenCalledOnce();
+        } else {
+          await expect(operation).resolves.toMatchObject({ sessionId: "thread", connected: true });
+          expect(fake.start).toHaveBeenCalledTimes(2);
+          expect(fake.forceStop.mock.invocationCallOrder[0]).toBeLessThan(
+            fake.start.mock.invocationCallOrder[1] ?? 0,
+          );
+        }
+      } finally {
+        finishStop([]);
+        finishDetach();
+        vi.useRealTimers();
+        warning.mockRestore();
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["rejects", "stalls"] as const)(
+    "keeps ownership after a force stop %s and retires it before reopening",
+    async (failure) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-force-shutdown-"));
+      let credential = "first";
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => credential,
+      );
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const opened = {
+        sessionId: "thread",
+        on: () => () => {},
+        getEvents: async () => [],
+        disconnect: async () => {},
+        rpc: { options: { update: async () => ({ success: true }) } },
+      };
+      let running = 0;
+      fake.start.mockImplementation(async () => {
+        expect(running).toBe(0);
+        running++;
+      });
+      fake.createSession.mockResolvedValueOnce(opened);
+      fake.resumeSession.mockResolvedValueOnce(opened);
+      fake.stop.mockResolvedValueOnce([new Error("Runtime did not exit")]);
+      let finishForce: () => void = () => {};
+      if (failure === "rejects") {
+        fake.forceStop.mockRejectedValueOnce(new Error("Force stop failed"));
+      } else {
+        fake.forceStop.mockImplementationOnce(
+          () =>
+            new Promise<void>((resolve) => {
+              finishForce = resolve;
+            }),
+        );
+      }
+      fake.forceStop.mockImplementation(async () => {
+        running--;
+      });
+      const workspace = { tempPath: root };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      const reopen = () => runtime.openThreadSession(workspace, { ...options, resumeId: "thread" });
+      try {
+        const thread = await runtime.openThreadSession(workspace, options);
+        credential = "second";
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const attempt = reopen();
+        const outcome = vi.fn();
+        void attempt.then(outcome, outcome);
+        await vi.waitFor(() => expect(fake.forceStop).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(outcome).toHaveBeenCalledOnce();
+        await expect(attempt).rejects.toThrow("Copilot runtime shutdown");
+        expect(thread.connected).toBe(false);
+        expect(running).toBe(1);
+        expect(fake.resumeSession).not.toHaveBeenCalled();
+        await expect(reopen()).resolves.toMatchObject({ sessionId: "thread", connected: true });
+        expect(fake.forceStop).toHaveBeenCalledTimes(2);
+        expect(running).toBe(1);
+      } finally {
+        finishForce();
+        vi.useRealTimers();
+        warning.mockRestore();
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rejects acquire and reopen queued behind app stop without starting another process", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-stop-queue-"));
+    const readToken = vi.fn().mockResolvedValue("token");
+    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, readToken);
+    const opened = {
+      sessionId: "thread",
+      on: () => () => {},
+      getEvents: async () => [],
+      disconnect: async () => {},
+      rpc: { options: { update: async () => ({ success: true }) } },
+    };
+    fake.createSession.mockResolvedValueOnce(opened);
+    fake.resumeSession.mockResolvedValueOnce(opened);
+    let finishStop: (errors: Error[]) => void = () => {};
+    fake.stop.mockImplementationOnce(
+      () =>
+        new Promise<Error[]>((resolve) => {
+          finishStop = resolve;
+        }),
+    );
+    try {
+      const workspace = { tempPath: root };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      const thread = await runtime.openThreadSession(workspace, options);
+      const stopping = runtime.stop();
+      await vi.waitFor(() => expect(fake.stop).toHaveBeenCalledOnce());
+      const afterStop = Promise.allSettled([
+        runtime.start(),
+        runtime.openThreadSession(workspace, { ...options, resumeId: "thread" }),
+      ]);
+      finishStop([]);
+      await stopping;
+      expect(await afterStop).toMatchObject([
+        { status: "rejected", reason: { message: "Copilot runtime is stopped." } },
+        { status: "rejected", reason: { message: "Copilot runtime is stopped." } },
+      ]);
+      expect(thread.connected).toBe(false);
+      expect(readToken).toHaveBeenCalledOnce();
+      expect(fake.start).toHaveBeenCalledOnce();
+      expect(fake.resumeSession).not.toHaveBeenCalled();
+    } finally {
+      finishStop([]);
+      await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ["release", "resolves"],
     ["release", "rejects"],
@@ -956,6 +1151,7 @@ describe("Copilot runtime boundary", () => {
       await expect(firstOpen).resolves.toMatchObject({ sessionId: "thread", connected: true });
       expect(fake.start).toHaveBeenCalledTimes(stalled ? 2 : 1);
       expect(fake.resumeSession).toHaveBeenCalledOnce();
+      expect(fake.ping).toHaveBeenCalledTimes(entry === "reopen" && result === "rejects" ? 1 : 0);
 
       if (stalled) {
         await expect(other.send({ prompt: "Continue" })).rejects.toThrow("Reopen");
@@ -971,44 +1167,63 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
-  it("reacquires the runtime when the connection closes during reopen detach", async () => {
-    const root = await mkdtemp(join(tmpdir(), "spicode-reopen-disconnected-"));
-    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => "token");
-    let closed = false;
-    fake.rpcAvailable.mockImplementation(() => !closed);
-    fake.start.mockImplementation(async () => {
-      closed = false;
-    });
-    const opened = {
-      sessionId: "thread",
-      on: () => () => {},
-      getEvents: async () => [],
-      disconnect: vi.fn(async () => {
-        closed = true;
-        throw new Error("Connection is closed.");
-      }),
-      rpc: { options: { update: async () => ({ success: true }) } },
-    };
-    fake.createSession.mockResolvedValueOnce(opened);
-    fake.resumeSession.mockImplementationOnce(async () => {
-      if (closed) throw new Error("Connection is closed.");
-      return { ...opened, disconnect: async () => {} };
-    });
-    const workspace = { tempPath: root };
-    const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
-    try {
-      const thread = await runtime.openThreadSession(workspace, options);
-      await expect(
-        runtime.openThreadSession(workspace, { ...options, resumeId: "thread" }),
-      ).resolves.toMatchObject({ connected: true, sessionId: "thread" });
-      expect(thread.connected).toBe(false);
-      expect(fake.start).toHaveBeenCalledTimes(2);
-      expect(fake.resumeSession).toHaveBeenCalledOnce();
-    } finally {
-      await runtime.stop();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  it.each(["missing RPC", "rejected ping", "stalled ping"] as const)(
+    "reacquires on the first reopen when detach closes the connection with %s",
+    async (failure) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-reopen-disconnected-"));
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => "token",
+      );
+      let closed = false;
+      fake.rpcAvailable.mockImplementation(() => !(closed && failure === "missing RPC"));
+      fake.start.mockImplementation(async () => {
+        closed = false;
+      });
+      const connectionClosed = new Error("Connection is closed.");
+      if (failure === "rejected ping") fake.ping.mockRejectedValueOnce(connectionClosed);
+      if (failure === "stalled ping") fake.ping.mockImplementationOnce(() => new Promise(() => {}));
+      const opened = {
+        sessionId: "thread",
+        on: () => () => {},
+        getEvents: async () => [],
+        disconnect: vi.fn(async () => {
+          closed = true;
+          throw connectionClosed;
+        }),
+        rpc: { options: { update: async () => ({ success: true }) } },
+      };
+      fake.createSession.mockResolvedValueOnce(opened);
+      fake.resumeSession.mockImplementationOnce(async () => {
+        if (closed) throw connectionClosed;
+        return { ...opened, disconnect: async () => {} };
+      });
+      const workspace = { tempPath: root };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      try {
+        const thread = await runtime.openThreadSession(workspace, options);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reopening = runtime.openThreadSession(workspace, { ...options, resumeId: "thread" });
+        void reopening.catch(() => {});
+        if (failure === "stalled ping") {
+          await vi.waitFor(() => expect(fake.ping).toHaveBeenCalledOnce());
+          await vi.advanceTimersByTimeAsync(600);
+        }
+        await expect(reopening).resolves.toMatchObject({ connected: true, sessionId: "thread" });
+        expect(thread.connected).toBe(false);
+        expect(fake.start).toHaveBeenCalledTimes(2);
+        expect(fake.resumeSession).toHaveBeenCalledOnce();
+        expect(fake.forceStop).toHaveBeenCalledOnce();
+        expect(fake.forceStop.mock.invocationCallOrder[0]).toBeLessThan(
+          fake.start.mock.invocationCallOrder[1] ?? 0,
+        );
+      } finally {
+        vi.useRealTimers();
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("completes the next adapter turn after the first SDK detach rejects", async () => {
     const [reply] = turns(readTrace("2.0.2", "spi-tool"));

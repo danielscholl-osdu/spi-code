@@ -242,7 +242,7 @@ export function startHost(options: HostOptions) {
             if (stopped) throw new Error("Host is stopped");
             backend.endSession();
           },
-          stop: () => whileRunning(() => backend.stop()),
+          reset: () => whileRunning(() => backend.reset()),
         },
         sendToWindow,
       );

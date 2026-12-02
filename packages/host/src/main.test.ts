@@ -105,6 +105,7 @@ it("serializes backend startup and in-flight turns across reloads with correct e
     generation: 1,
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     endSession() {},
+    reset: async () => {},
     stop: async () => {},
     async turn(_model, prompt, delta) {
       active++;
@@ -680,6 +681,7 @@ it("the composed turn registration holds models.list on the shared queue", async
     models,
     turn,
     endSession() {},
+    reset: async () => {},
     stop: async () => {},
   });
   host.attach();
@@ -785,6 +787,7 @@ it("SIGTERM stops setup before the backend and closes the store once", async () 
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     turn: async () => {},
     endSession() {},
+    reset: async () => {},
     stop: backendStop,
   });
   host.attach();
@@ -856,6 +859,7 @@ it("tags detached tool callbacks with their active turn and logs callbacks with 
       models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
       turn,
       endSession() {},
+      reset: async () => {},
       stop: async () => {},
     };
   });
@@ -897,6 +901,7 @@ it("answers a backend startup failure with host_failed and retries the next seri
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     turn: async () => {},
     endSession() {},
+    reset: async () => {},
     stop: async () => {},
   });
   try {
@@ -936,6 +941,7 @@ it("stop waits for an already-started backend and never starts a queued turn", a
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     turn,
     endSession() {},
+    reset: async () => {},
     stop: backendStop,
   };
   mocks.createBackend.mockReturnValue(startup);
@@ -979,6 +985,7 @@ it("SIGTERM aborts a live turn before waiting for the request queue", async () =
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     turn,
     endSession() {},
+    reset: async () => {},
     stop: backendStop,
   });
   try {
@@ -1019,6 +1026,7 @@ it("stop prevents an in-flight turn startup from calling models or turn", async 
     models,
     turn,
     endSession() {},
+    reset: async () => {},
     stop: backendStop,
   };
   mocks.createBackend.mockReturnValue(startup);
@@ -1074,6 +1082,7 @@ it("SIGTERM during models exits without starting a turn on the stopped backend",
     models,
     turn,
     endSession() {},
+    reset: async () => {},
     stop: backendStop,
   } satisfies ConversationBackend);
   try {
@@ -1121,6 +1130,7 @@ it("SIGTERM exits within 2000 ms while a backend turn is blocked on an internal 
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     turn,
     endSession() {},
+    reset: async () => {},
     stop: backendStop,
   } satisfies ConversationBackend);
   try {
@@ -1162,6 +1172,7 @@ it("the guarded turn settles and drains queued work before the backend turn retu
     models,
     turn,
     endSession() {},
+    reset: async () => {},
     stop: async () => {},
   } satisfies ConversationBackend);
   try {
@@ -1207,6 +1218,7 @@ it("a models call that never settles cannot keep SIGTERM alive", async () => {
     models,
     turn: async () => {},
     endSession() {},
+    reset: async () => {},
     stop: async () => {},
   } satisfies ConversationBackend);
   host.attach();
@@ -1236,6 +1248,7 @@ it("drops a backend delta after stop answered its turn", async () => {
     models: async () => ({ models: [{ id: "stub", name: "Stub" }] }),
     turn,
     endSession() {},
+    reset: async () => {},
     stop: async () => {},
   } satisfies ConversationBackend);
   host.attach();

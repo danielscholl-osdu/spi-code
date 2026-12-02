@@ -8,6 +8,36 @@ import type { TraceOp } from "./trace.js";
 const copilotHost = /(?<![\w.-])(?:[a-z\d-]+\.)+githubcopilot\.com(?![\w-]|\.[\w-])/iu;
 const allCopilotHosts = new RegExp(copilotHost, "giu");
 
+const quotaFields = [
+  "quotaSnapshots",
+  "quota_snapshots",
+  "providerQuotas",
+  "entitledQuantity",
+  "availableQuantity",
+  "monthlyUsage",
+  "consumedQuantity",
+  "budgetMetadata",
+  "consumed",
+  "entitlement",
+  "entitlementRequests",
+  "usedRequests",
+  "remainingPercentage",
+  "isUnlimitedEntitlement",
+  "unlimited",
+  "overage",
+  "overageEntitlement",
+  "overageLimit",
+  "overage_count",
+  "percent_remaining",
+  "quota_remaining",
+  "remaining",
+  "resetDate",
+  "resetDateEpochMs",
+  "resetAtEpochMs",
+  "quota_reset_at",
+];
+const accountFields = new Set([...quotaFields, "assignmentContext"]);
+
 const LEAKS: readonly [string, RegExp][] = [
   ["an email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/u],
   ["a GitHub token", /\bgh[opsuor]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}/u],
@@ -15,7 +45,8 @@ const LEAKS: readonly [string, RegExp][] = [
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
   ["a bearer credential", /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/u],
   ["a Copilot API host", copilotHost],
-  ["an account quota snapshot", /"quotaSnapshots"\s*:/u],
+  ["an account quota figure", new RegExp(`"(?:${quotaFields.join("|")})"\\s*:`, "u")],
+  ["an account experiment assignment", /"assignmentContext"\s*:/u],
 ];
 
 export function findLeaks(text: string): string[] {
@@ -29,7 +60,7 @@ export function maskTraceAccount(value: JsonValue): JsonValue {
   if (value && typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => key !== "quotaSnapshots")
+        .filter(([key]) => !accountFields.has(key))
         .map(([key, entry]) => [
           key.replaceAll(allCopilotHosts, "copilot.example.invalid"),
           maskTraceAccount(entry),

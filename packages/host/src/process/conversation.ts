@@ -17,6 +17,7 @@ export interface ConversationBackend {
   models(): Promise<ModelCatalogResult>;
   turn(model: string, prompt: string, delta: (text: string) => void): Promise<void>;
   endSession(): void;
+  reset(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -34,6 +35,7 @@ export async function createConversationBackend(
       generation: 1,
       models: async () => ({ models: [{ id: "stub", name: "Stub model (no Copilot seat)" }] }),
       endSession() {},
+      reset: async () => {},
       stop: async () => {},
       async turn(_model, _prompt, delta) {
         for (const { name } of APPENDIX_A_TOOLS) {
@@ -91,6 +93,7 @@ export async function createConversationBackend(
       session = undefined;
       sessionModel = undefined;
     },
+    reset: () => runtime.reset(),
     stop: () => runtime.stop(),
     async turn(model, prompt, delta) {
       if (session && sessionModel !== model) {
@@ -107,7 +110,7 @@ export async function createConversationBackend(
 }
 
 export function conversationHandler(
-  backend: ConversationBackend,
+  backend: Omit<ConversationBackend, "stop">,
   send: (message: Message) => void,
 ) {
   let generation = 0;
@@ -164,7 +167,7 @@ export function conversationHandler(
     } catch {
       // Only fixed public errors cross this boundary, never SDK errors or credentials.
       if (!authenticated) {
-        await backend.stop();
+        await backend.reset();
         backend.endSession();
         hasSession = false;
         send({

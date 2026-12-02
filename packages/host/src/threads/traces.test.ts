@@ -457,7 +457,7 @@ it("masks Copilot hosts and account quotas in recorder data", () => {
   };
   expect(findLeaks(JSON.stringify(input))).toEqual([
     "a Copilot API host",
-    "an account quota snapshot",
+    "an account quota figure",
   ]);
   const masked = maskTraceAccount(input);
   expect(masked).toEqual({
@@ -468,7 +468,65 @@ it("masks Copilot hosts and account quotas in recorder data", () => {
   expect(findLeaks(JSON.stringify(masked))).toEqual([]);
 });
 
-it("holds no credentials, email addresses, Copilot hosts or account quotas and is a fixed point of the journal profile", () => {
+it("removes account quantities from a recorded quota observation", () => {
+  const observation = {
+    accessState: "allowed",
+    capacityState: "available",
+    entitledQuantity: 300,
+    availableQuantity: 212,
+    monthlyUsage: { consumedQuantity: 88 },
+    budgetMetadata: { entitlement: 300, consumed: 88, overage: 0, remainingPercentage: 71 },
+  };
+  const input = {
+    op: "event",
+    event: { type: "session.quota_observation", data: { observation } },
+  };
+  expect(findLeaks(JSON.stringify(input))).toEqual(["an account quota figure"]);
+  const masked = maskTraceAccount(input);
+  expect(masked).toEqual({
+    op: input.op,
+    event: {
+      type: input.event.type,
+      data: { observation: { accessState: "allowed", capacityState: "available" } },
+    },
+  });
+  expect(findLeaks(JSON.stringify(masked))).toEqual([]);
+});
+
+it.each([
+  "quotaSnapshots",
+  "entitledQuantity",
+  "availableQuantity",
+  "monthlyUsage",
+  "entitlementRequests",
+  "remainingPercentage",
+  "isUnlimitedEntitlement",
+  "usedRequests",
+  "overage",
+  "overageEntitlement",
+  "overageLimit",
+  "consumedQuantity",
+  "resetDateEpochMs",
+  "percent_remaining",
+])("fails closed on the account quota field %s", (field) => {
+  const input = [{ [field]: 42, keep: "value" }];
+  expect(findLeaks(JSON.stringify(input))).toEqual(["an account quota figure"]);
+  const masked = maskTraceAccount(input);
+  expect(masked).toEqual([{ keep: "value" }]);
+  expect(findLeaks(JSON.stringify(masked))).toEqual([]);
+});
+
+it("removes assignment context from model events", () => {
+  const kind = "captured_assignment_context";
+  const data = { kind, assignmentContext: "synthetic-test-assignment" };
+  const event = { type: "model.captured_assignment_context", data };
+  expect(findLeaks(JSON.stringify(event))).toEqual(["an account experiment assignment"]);
+  const masked = maskTraceAccount(event);
+  expect(masked).toEqual({ type: event.type, data: { kind } });
+  expect(findLeaks(JSON.stringify(masked))).toEqual([]);
+});
+
+it("holds no credentials, email addresses, Copilot hosts, quota figures or account assignments and is a fixed point of the journal profile", () => {
   const files = readdirSync(tracesRoot, { recursive: true })
     .map(String)
     .filter((file) => file.endsWith(".jsonl"));

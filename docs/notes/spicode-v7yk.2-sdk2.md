@@ -53,13 +53,9 @@ turns through the host. The denied-read recording carries `session.idle.data.abo
 as well as an `abort` event. The replay removes both when it tests the
 absence of abort evidence.
 
-The trace recorder omits account quota snapshots and masks Copilot API hosts.
-In the six checked-in traces, the following search found zero matches after
-removing 34 quota snapshots across five recordings.
-
-```sh
-rg -i -l 'quota|entitlement|usedRequests|remainingPercentage|resetDate|overage' packages/host/test/traces -g '*.jsonl'
-```
+The trace recorder masks Copilot API hosts and omits account quota figures and
+experiment assignments. Five recordings were scrubbed. The corpus privacy
+test checks all six checked-in traces.
 
 Installer sizes before the upgrade come from the package artifacts for the
 [landed baseline run 46726993486](https://github.com/danielscholl-osdu/spi-code/actions/runs/46726993486).
@@ -68,12 +64,14 @@ The after values come from the package jobs at head
 [run 46741003769](https://github.com/danielscholl-osdu/spi-code/actions/runs/46741003769).
 Both package jobs passed. The overall run was cancelled. The upgraded smoke
 reports `runtime.handshakeMs` from client start through ping and status.
-Each handshake time in the table is one sample from that run.
+The ranges use two samples rounded to the nearest millisecond, one from
+each packaged smoke run. The second sample comes from the
+[run at f059a7f9](https://github.com/danielscholl-osdu/spi-code/actions/runs/46735937298).
 
 | Package job | Installer size before | Installer size after | Handshake time after |
 | --- | ---: | ---: | ---: |
-| macOS arm64, DMG | 203,301,752 bytes | 244,590,762 bytes | 529.072167 ms |
-| Windows x64, NSIS | 179,521,446 bytes | 224,635,264 bytes | 48.816 ms |
+| macOS arm64, DMG | 203,301,752 bytes | 244,590,762 bytes | 529 to 711 ms |
+| Windows x64, NSIS | 179,521,446 bytes | 224,635,264 bytes | 49 to 50 ms |
 
 The baseline run did not measure handshake time on main.
 

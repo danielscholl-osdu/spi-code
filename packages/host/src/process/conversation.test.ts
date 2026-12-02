@@ -58,6 +58,7 @@ function fakeBackend(): ConversationBackend {
       delta("OK");
     }),
     endSession: vi.fn(),
+    reset: vi.fn(async () => {}),
     stop: vi.fn(async () => {}),
   };
 }
@@ -94,6 +95,8 @@ it("never forwards credential-bearing errors and terminates a failed turn explic
     { type: "turn.end", payload: { reason: "error" } },
   ]);
   expect(backend.turn).not.toHaveBeenCalled();
+  expect(backend.reset).toHaveBeenCalledOnce();
+  expect(backend.stop).not.toHaveBeenCalled();
 });
 
 it("does not dispatch a model absent from the current catalog", async () => {
@@ -102,7 +105,7 @@ it("does not dispatch a model absent from the current catalog", async () => {
   const send = vi.fn();
   await conversationHandler(backend, send)(turn);
   expect(backend.turn).not.toHaveBeenCalled();
-  expect(backend.stop).not.toHaveBeenCalled();
+  expect(backend.reset).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledWith(
     expect.objectContaining({
       type: "error",
@@ -133,7 +136,7 @@ it("does not claim a turn failure means gh is signed out", async () => {
       payload: { signedIn: true, mode: "gh" },
     },
   ]);
-  expect(backend.stop).not.toHaveBeenCalled();
+  expect(backend.reset).not.toHaveBeenCalled();
   expect(messages.find((message) => message.type === "error")).toMatchObject({
     payload: { message: "Copilot turn failed. Retry the turn." },
   });
