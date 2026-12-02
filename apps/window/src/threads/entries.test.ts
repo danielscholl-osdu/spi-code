@@ -226,6 +226,32 @@ it("omits host-passed approvals and labels host refusals", () => {
   ]);
 });
 
+it("projects a sandbox refusal on the existing approval row and an idle notice outside a turn", () => {
+  const reason = "The sandbox policy revision changed.";
+  const { entries } = threadEntries(
+    [
+      created,
+      { ...turn("u1"), type: "turn.started", messageId: "m1" },
+      {
+        ...turn("u1"),
+        type: "approval.requested",
+        approvalId: "edit",
+        kind: "write",
+        detail: "file",
+        asked: true,
+      },
+      { ...turn("u1"), type: "approval.resolved", approvalId: "edit", approved: false, reason },
+      { ...turn("u1"), type: "turn.finished", outcome: "completed" },
+      { threadId, at, type: "thread.sandbox", sequence: ++sequence, message: reason },
+    ],
+    models,
+  );
+  expect(entries).toContainEqual(
+    expect.objectContaining({ kind: "approval", id: "edit", status: "refused", reason }),
+  );
+  expect(entries.at(-1)).toMatchObject({ kind: "sandbox", message: reason });
+});
+
 const event = (turnId: string, body: Record<string, unknown>) =>
   ({ ...turn(turnId), ...body }) as ThreadWireEvent;
 const tool = (callId: string, name: string, kind: "command" | "tool", args: unknown) =>

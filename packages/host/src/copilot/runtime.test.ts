@@ -1244,7 +1244,7 @@ describe("Copilot runtime boundary", () => {
     const root = await mkdtemp(join(tmpdir(), "spicode-adapter-detach-"));
     const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => "token");
     const ids = new Map<string, string>();
-    const adapter = new CopilotThreadAdapter(runtime, ids, modelOutputRedactor);
+    const adapter = new CopilotThreadAdapter(runtime, ids, modelOutputRedactor, () => {});
     const disconnect = vi.fn().mockRejectedValueOnce(new Error("detach failed"));
     const opened = {
       sessionId: "sdk-thread",

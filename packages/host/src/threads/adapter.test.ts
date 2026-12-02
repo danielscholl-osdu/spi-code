@@ -2258,6 +2258,51 @@ it("packs a row's chip from the saved sweep, says why it refuses one, and keeps 
   );
 });
 
+it("publishes an idle sandbox loss and requires reopening before proving on a fresh lease", async () => {
+  const { runtime, sessions, open } = recordedRuntime(
+    "first-sdk",
+    "reconnected-sdk",
+    "reopened-sdk",
+  );
+  const [first, reconnected, reopened] = sessions;
+  if (!first || !reconnected || !reopened) throw new Error("Incomplete recording");
+  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  const run = async (session: RecordedSession, count = 1) => {
+    const request = port.send({ prompt: "Ask" });
+    await port.waitForSend(session, request, count);
+    const turn = `${session.id}-${count}`;
+    session.begin(turn);
+    session.finish(turn);
+    expect(await port.response(request)).toMatchObject({ payload: { outcome: "completed" } });
+  };
+  await run(first);
+  const cause = "The sandbox policy revision changed.";
+  open.mock.calls[0]?.[1].onSandboxLost?.({ cause, recovery: "reopen" });
+  const notice = await port.waitForEvent((event) => event.type === "thread.sandbox");
+  expect(notice).toMatchObject({ message: expect.stringContaining(cause) });
+  expect(first.send).toHaveBeenCalledOnce();
+
+  await port.response(
+    port.dispatch("thread.seen", { threadId: port.threadId, sequence: notice.sequence }),
+  );
+  await run(first, 2);
+  expect(open).toHaveBeenCalledOnce();
+  first.connected = false;
+  await run(reconnected);
+  expect(open.mock.calls[1]?.[1]).toMatchObject({ skipSandboxProof: true, resumeId: first.id });
+
+  await port.response(
+    port.dispatch("thread.seen", {
+      threadId: port.threadId,
+      sequence: notice.sequence,
+      opened: true,
+    }),
+  );
+  await run(reopened);
+  expect(open.mock.calls[2]?.[1].skipSandboxProof).toBeUndefined();
+  expect(open.mock.calls[2]?.[1].resumeId).toBe(reconnected.id);
+});
+
 it("stores settle, un-settle and seen through the thread routes", async () => {
   const { runtime } = recordedRuntime();
   const port = await connect(runtime);

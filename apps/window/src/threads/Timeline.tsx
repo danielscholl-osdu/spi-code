@@ -183,6 +183,12 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision }: RowProps) {
       );
     case "model-switch":
       return <p className="thread-turn-end">Switched to {row.to}</p>;
+    case "sandbox":
+      return (
+        <p className="thread-turn-end" role="status">
+          {row.message}
+        </p>
+      );
     case "approval":
       return (
         <section className="thread-approval" data-status={row.status}>
@@ -236,6 +242,7 @@ const ESTIMATES: Record<Item["kind"], number> = {
   setup: 40,
   "turn-end": 40,
   "model-switch": 40,
+  sandbox: 56,
   approval: 144,
   working: 32,
 };

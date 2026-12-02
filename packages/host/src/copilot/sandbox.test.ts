@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type {
   CopilotClient,
   CreateSessionOptions,
@@ -14,10 +15,16 @@ import type {
   ResumeSessionOptions,
   SessionEvent,
 } from "@microsoft/copilot-sdk";
+import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import capture from "../../test/fixtures/sandbox-sdk-2.0.2.json" with { type: "json" };
+import { askingPermission } from "../threads/permissions.js";
 import { buildSandboxConfig, type SandboxWorkspace, sandboxTimeoutMs } from "./sandbox.js";
-import { openSandboxedThread } from "./thread-session.js";
+import {
+  type CheckedPermissionHandler,
+  openSandboxedThread,
+  type ThreadSessionOptions,
+} from "./thread-session.js";
 
 const roots = {
   clone: resolve("managed", "clone"),
@@ -196,10 +203,10 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
     };
     return { ...state, revision, incarnation };
   };
-  const onPermissionRequest = vi.fn<
-    NonNullable<NonNullable<CreateSessionOptions["permissions"]>["onRequest"]>
-  >(() => ({ kind: "approve-once" }));
+  const onPermissionRequest = vi.fn<CheckedPermissionHandler>(() => ({ kind: "approve-once" }));
   const onPermissionDenied = vi.fn(() => ({ kind: "reject" as const }));
+  const onSandboxLost = vi.fn<NonNullable<ThreadSessionOptions["onSandboxLost"]>>();
+  const onSandboxRetryFailed = vi.fn<NonNullable<ThreadSessionOptions["onSandboxRetryFailed"]>>();
   const permission = (request: PermissionRequest) =>
     config.permissions?.onRequest?.(request, { sessionId: session.sessionId });
 
@@ -396,6 +403,8 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
     },
     onPermissionRequest,
     onPermissionDenied,
+    onSandboxLost,
+    onSandboxRetryFailed,
     permission,
     open: (resumeId?: string, platform: NodeJS.Platform = "darwin", paths = workspace) =>
       openSandboxedThread(
@@ -412,6 +421,8 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
           tools: [{ name: "spi_read", handler: async () => "fixture" }],
           onPermissionRequest,
           onPermissionDenied,
+          onSandboxLost,
+          onSandboxRetryFailed,
         },
         () => current,
         (operation) => operation(),
@@ -735,7 +746,7 @@ describe("Copilot sandbox preflight and proof", () => {
       return { ...actual, config: { ...actual.config, unknown: true } };
     });
     const thread = await runtime.open();
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(getState).toHaveBeenCalledTimes(read);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
@@ -787,7 +798,7 @@ describe("Copilot sandbox preflight and proof", () => {
       async () => alter(runtime.snapshot()) as Snapshot,
     );
     const thread = await runtime.open();
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
@@ -806,7 +817,7 @@ describe("Copilot sandbox preflight and proof", () => {
     await called.promise;
     if (mode === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
     const thread = await opening;
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
     await thread.release();
   });
@@ -816,7 +827,7 @@ describe("Copilot sandbox preflight and proof", () => {
     async (resumeId) => {
       const runtime = makeRuntime(root, paths, "early-contradiction");
       const thread = await runtime.open(resumeId);
-      expect(thread.sandbox).toEqual(attestationFailure);
+      expect(thread.sandbox).toMatchObject(attestationFailure);
       expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
       expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
       await thread.release();
@@ -852,7 +863,7 @@ describe("Copilot sandbox preflight and proof", () => {
       return result ?? { resultType: "failure", textResultForLlm: "" };
     });
     const thread = await runtime.open();
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
   });
@@ -905,10 +916,10 @@ describe("Copilot sandbox preflight and proof", () => {
       pending.resolve(approved);
       expect(await runtime.permission(approval)).toEqual(rejected);
     }
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     await thread.send({ prompt: "Uses custom tools" });
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     await thread.release();
   });
 
@@ -956,6 +967,91 @@ describe("Copilot sandbox preflight and proof", () => {
     },
   );
 
+  it.each(["while asked", "while checking a decision", "after confirming a decision"])(
+    "journals the runtime's actual approval outcome %s",
+    async (when) => {
+      const runtime = makeRuntime(root, paths);
+      const session = await runtime.open();
+      const database = new DatabaseSync(":memory:");
+      const finishTurn = deferred<void>();
+      const verdicts = deferred<unknown[]>();
+      const read = deferred<Snapshot>();
+      const began = deferred<void>();
+      const engine = new ThreadEngine(database, {
+        workspace: { resolve: () => ({ cwd: root }) },
+        context: { prepare: () => ({ instructions: "", attachments: [] }) },
+        tools: { offer: () => [] },
+        runtime: {
+          async run(_input, events) {
+            runtime.onPermissionRequest.mockImplementation(askingPermission(paths, () => events));
+            const requests = ["first.txt", "second.txt"].map((name) =>
+              runtime.permission({
+                ...writeRequest(join(paths.worktreePath ?? root, name)),
+                newFileContents: "fixture text\n",
+              } as PermissionRequest),
+            );
+            verdicts.resolve(await Promise.all(requests));
+            await finishTurn.promise;
+          },
+        },
+      });
+      const id = engine.create({ scope: "partition" });
+      const sending = engine.send(id, { prompt: "Edit two files" });
+      try {
+        const asked = () =>
+          engine
+            .eventsSince(id, 0)
+            .filter((event) => event.type === "approval.requested")
+            .filter(({ asked }) => asked);
+        await vi.waitFor(() => expect(asked()).toHaveLength(2));
+        const decide = () =>
+          asked().map(({ turnId, approvalId }) =>
+            engine.decideApproval(id, turnId, approvalId, true),
+          );
+        const resolutions = () =>
+          engine.eventsSince(id, 0).filter((event) => event.type === "approval.resolved");
+        if (when !== "while asked") {
+          runtime.session.rpc.sandbox.getState.mockImplementationOnce(() => {
+            began.resolve();
+            return read.promise;
+          });
+          expect(decide()).toEqual([true, true]);
+          await began.promise;
+          expect(resolutions()).toEqual([]);
+        }
+        if (when === "after confirming a decision") {
+          read.resolve(runtime.snapshot());
+          expect(await verdicts.promise).toEqual([approved, approved]);
+          expect(resolutions().map(({ approved }) => approved)).toEqual([true, true]);
+        } else {
+          runtime.emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
+          expect(resolutions()).toHaveLength(2);
+          expect(resolutions()).toEqual(
+            expect.arrayContaining(
+              asked().map(({ approvalId }) =>
+                expect.objectContaining({
+                  approvalId,
+                  approved: false,
+                  reason: "Copilot reported a conflicting sandbox decision.",
+                }),
+              ),
+            ),
+          );
+          expect(decide()).toEqual([false, false]);
+          expect(await verdicts.promise).toEqual([rejected, rejected]);
+          expect(resolutions()).toHaveLength(2);
+        }
+      } finally {
+        read.resolve(runtime.snapshot());
+        finishTurn.resolve();
+        await engine.shutdown();
+        await sending;
+        await session.release();
+        database.close();
+      }
+    },
+  );
+
   it.each(["confirms", "fails"])(
     "holds a new native approval during an agreeing event read that %s",
     async (outcome) => {
@@ -978,7 +1074,11 @@ describe("Copilot sandbox preflight and proof", () => {
       const request = writeRequest(join(root, "linked", "file"));
       const approval = Promise.resolve(runtime.permission(request)).then(settled);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(runtime.onPermissionRequest).toHaveBeenCalledWith(request, expect.anything());
+      expect(runtime.onPermissionRequest).toHaveBeenCalledWith(
+        request,
+        expect.anything(),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
       expect(runtime.onPermissionDenied).not.toHaveBeenCalled();
       expect(settled).not.toHaveBeenCalled();
 
@@ -993,7 +1093,7 @@ describe("Copilot sandbox preflight and proof", () => {
       } else {
         await approval;
         expect(settled).toHaveBeenCalledExactlyOnceWith(rejected);
-        expect(thread.sandbox).toEqual(attestationFailure);
+        expect(thread.sandbox).toMatchObject(attestationFailure);
         expect(getState).toHaveBeenCalledTimes(4);
       }
       await thread.release();
@@ -1048,7 +1148,7 @@ describe("Copilot sandbox preflight and proof", () => {
 
     runtime.advanceRevision();
     expect(await runtime.permission(shell)).toEqual(rejected);
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
   });
@@ -1148,7 +1248,7 @@ describe("Copilot sandbox preflight and proof", () => {
     await started.promise;
     await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
     const thread = await open;
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
   });
@@ -1174,7 +1274,7 @@ describe("Copilot sandbox preflight and proof", () => {
     runtime.emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
     expect(await Promise.all(approvals)).toEqual([rejected, rejected]);
     expect(await runtime.permission(readRequest(file))).toEqual(rejected);
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
 
     pending.resolve(approved);
     beforeEvent.resolve(runtime.snapshot());
@@ -1182,7 +1282,7 @@ describe("Copilot sandbox preflight and proof", () => {
     expect(runtime.session.send).not.toHaveBeenCalled();
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     withdrawal.resolve(capture.update);
-    expect((await sending).sandbox).toEqual(attestationFailure);
+    expect((await sending).sandbox).toMatchObject(attestationFailure);
     expect(getState).toHaveBeenCalledTimes(4);
     expect(runtime.session.send).toHaveBeenCalledTimes(1);
     await thread.release();
@@ -1214,7 +1314,7 @@ describe("Copilot sandbox preflight and proof", () => {
     expect(await Promise.all([pending, decided])).toEqual([rejected, rejected]);
     await late;
     expect(settled).toHaveBeenCalledExactlyOnceWith(rejected);
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
     const reads = getState.mock.calls.length;
     waiting.resolve(approved);
@@ -1248,7 +1348,7 @@ describe("Copilot sandbox preflight and proof", () => {
     }
 
     runtime.emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
-    expect(thread.sandbox).toEqual(attestationFailure);
+    expect(thread.sandbox).toMatchObject(attestationFailure);
     const sending = expect(thread.send({ prompt: "Ask" })).rejects.toThrow("Reopen");
     expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
 
@@ -1278,46 +1378,149 @@ describe("Copilot sandbox preflight and proof", () => {
     expect(thread.sandbox).toEqual(confined);
     expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(confined);
     runtime.advanceRevision();
-    expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(attestationFailure);
+    expect((await thread.send({ prompt: "Ask" })).sandbox).toMatchObject(attestationFailure);
     expect(update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
   });
 
-  it.for(["revision", "incarnation", "malformed", "rejection", "timeout"] as const)(
-    "permanently voids the proof on %s before an approval is passed on",
-    async (mode) => {
+  it.for([
+    ["policy", "The effective sandbox policy changed."],
+    ["choices", "The sandbox session choices changed."],
+    ["opt-out", "The session opted out of the sandbox."],
+    ["revision", "The sandbox policy revision changed."],
+    ["incarnation", "The sandbox session incarnation changed."],
+    ["malformed", "Copilot returned an invalid sandbox state."],
+  ] as const)("requires reopening after %s invalidates a proof", async ([mode, cause]) => {
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    const getState = runtime.session.rpc.sandbox.getState;
+    getState.mockImplementationOnce(async () => {
+      if (mode === "revision") runtime.advanceRevision();
+      if (mode === "incarnation") runtime.changeIncarnation();
+      const snapshot = runtime.snapshot();
+      if (mode === "policy") snapshot.config.userPolicy.network.allowLocalNetwork = true;
+      if (mode === "choices") snapshot.autoApproveBypass = true;
+      if (mode === "opt-out") snapshot.disabledForSession = true;
+      return mode === "malformed" ? ({} as Snapshot) : snapshot;
+    });
+    const approval = writeRequest(join(root, "linked", "file"));
+    expect(await runtime.permission(approval)).toEqual(rejected);
+    expect(thread.sandbox).toEqual({ ...attestationFailure, detail: cause });
+    expect(runtime.onSandboxLost).toHaveBeenCalledExactlyOnceWith({ cause, recovery: "reopen" });
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    const reads = getState.mock.calls.length;
+    expect((await thread.send({ prompt: "Ask" })).sandbox).toMatchObject(attestationFailure);
+    expect(getState).toHaveBeenCalledTimes(reads);
+    await thread.release();
+  });
+
+  it.each(["failed", "timed out"])(
+    "reruns the whole proof at the next send after a sandbox read %s",
+    async (failure) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       const runtime = makeRuntime(root, paths);
       const thread = await runtime.open();
       const getState = runtime.session.rpc.sandbox.getState;
-      const called = deferred<void>();
+      const normal = getState.getMockImplementation();
+      const started = deferred<void>();
       getState.mockImplementationOnce(async () => {
-        called.resolve();
-        switch (mode) {
-          case "revision":
-            runtime.advanceRevision();
-            return runtime.snapshot();
-          case "incarnation":
-            runtime.changeIncarnation();
-            return runtime.snapshot();
-          case "malformed":
-            return {} as Snapshot;
-          case "rejection":
-            throw new Error("state unavailable");
-          default:
-            return deferred<never>().promise;
-        }
+        started.resolve();
+        if (failure === "failed") throw new Error("state unavailable");
+        return deferred<never>().promise;
       });
-      const approval = writeRequest(join(root, "linked", "file"));
-      const result = runtime.permission(approval);
-      await called.promise;
-      if (mode === "timeout") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
-      expect(await result).toEqual(rejected);
-      expect(thread.sandbox).toEqual(attestationFailure);
+      runtime.emit("sandbox.decision", capture.nativeDenial);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(failure === "timed out" ? sandboxTimeoutMs : 0);
+      const cause = `The sandbox state check ${failure}.`;
+      expect(runtime.onSandboxLost).toHaveBeenCalledExactlyOnceWith({
+        cause,
+        recovery: "next-send",
+      });
+      expect(thread.sandbox).toEqual({ ...attestationFailure, detail: cause });
       expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-      const reads = getState.mock.calls.length;
-      expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual(attestationFailure);
-      expect(getState).toHaveBeenCalledTimes(reads);
+      expect(runtime.session.send).not.toHaveBeenCalled();
+
+      const finalRead = deferred<Snapshot>();
+      const checking = deferred<void>();
+      if (!normal) throw new Error("Expected the runtime fixture.");
+      getState
+        .mockImplementationOnce(normal)
+        .mockImplementationOnce(normal)
+        .mockImplementationOnce(() => {
+          runtime.trace.push("read state");
+          checking.resolve();
+          return finalRead.promise;
+        });
+      runtime.trace.length = 0;
+      const sending = thread.send({ prompt: "Ask" });
+      await checking.promise;
+      expect(runtime.trace).toEqual([
+        "policy update",
+        "read state",
+        "execute",
+        "read state",
+        "tool update",
+        "read state",
+      ]);
+      expect(runtime.client.rpc.sandbox.getHostSupport).toHaveBeenCalledOnce();
+      expect(runtime.session.send).not.toHaveBeenCalled();
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+      finalRead.resolve(runtime.snapshot());
+      expect((await sending).sandbox).toEqual(confined);
+      expect(runtime.session.send).toHaveBeenCalledOnce();
+      await thread.release();
+    },
+  );
+
+  it("keeps SPI tools only when the next-send proof fails a canary", async () => {
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("state unavailable"));
+    await thread.send({ prompt: "Cannot read sandbox state" });
+    const failedProof = { kind: "not-confined", reason: "preflight-failed" };
+    runtime.session.rpc.tools.execute.mockResolvedValueOnce({
+      resultType: "failure",
+      textResultForLlm: "",
+    });
+    expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox).toEqual(failedProof);
+    expect(runtime.onSandboxRetryFailed).toHaveBeenCalledExactlyOnceWith(failedProof);
+    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+    await thread.release();
+  });
+
+  it("requires reopening when a contradiction arrives after a failed read", async () => {
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    runtime.session.rpc.sandbox.getState.mockRejectedValueOnce(new Error("state unavailable"));
+    await thread.send({ prompt: "Cannot read sandbox state" });
+    runtime.emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
+    expect(runtime.onSandboxLost).toHaveBeenLastCalledWith({
+      recovery: "reopen",
+      cause: "Copilot reported a conflicting sandbox decision.",
+    });
+    expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox).toMatchObject(
+      attestationFailure,
+    );
+    expect(runtime.session.rpc.tools.execute).toHaveBeenCalledOnce();
+    await thread.release();
+  });
+
+  it.each(["revision", "incarnation"] as const)(
+    "voids on a state event with a changed %s before a reread",
+    async (identity) => {
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open();
+      const changed = runtime.snapshot();
+      changed[identity]++;
+      runtime.emit("session.sandbox_state_changed", changed);
+      expect(thread.sandbox).toMatchObject(attestationFailure);
+      expect(runtime.onSandboxLost).toHaveBeenCalledExactlyOnceWith({
+        recovery: "reopen",
+        cause: expect.stringContaining(identity),
+      });
+      expect(runtime.session.rpc.sandbox.getState).toHaveBeenCalledTimes(3);
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
       await thread.release();
     },
   );
@@ -1340,7 +1543,11 @@ describe("Copilot sandbox preflight and proof", () => {
       const response = thread.send({ prompt: "Ask" });
       await called.promise;
       if (mode === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
-      expect((await response).sandbox).toEqual(attestationFailure);
+      expect((await response).sandbox).toMatchObject(attestationFailure);
+      expect(runtime.onSandboxLost).toHaveBeenCalledExactlyOnceWith({
+        cause: expect.any(String),
+        recovery: mode === "blocked" || mode === "missing" ? "reopen" : "next-send",
+      });
       expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
       await thread.release();
     },
@@ -1375,6 +1582,14 @@ describe("Copilot sandbox preflight and proof", () => {
     expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
     expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "unsupported-platform" });
     expect(runtime.client.createSession.mock.calls[0]?.[0].availableTools).toEqual(customOnly);
+    runtime.emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
+    expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual({
+      kind: "not-confined",
+      reason: "unsupported-platform",
+    });
+    expect(runtime.onSandboxLost).not.toHaveBeenCalled();
+    expect(runtime.client.rpc.sandbox.getHostSupport).not.toHaveBeenCalled();
+    await thread.release();
   });
 
   it("reports an effort switch on Auto as unknown when the RPC omits the Auto echo", async () => {

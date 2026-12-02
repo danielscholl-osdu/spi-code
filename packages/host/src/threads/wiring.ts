@@ -143,6 +143,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                 },
               },
               modelRedactor,
+              (id, message) => engine.reportSandbox(id, message),
             ),
         )
         .catch((error: unknown) => {
@@ -262,6 +263,9 @@ export function openThreadHost(options: ThreadHostOptions) {
     const identity = options.identity ?? (() => operatorIdentity(options.env));
     let stopping: Promise<void> | undefined;
     return {
+      reopen: async (id: string) => {
+        (await adapter)?.reopen(id);
+      },
       changes: async (id: string): Promise<ThreadChanges> => {
         try {
           const at = await worktreeOf(id);

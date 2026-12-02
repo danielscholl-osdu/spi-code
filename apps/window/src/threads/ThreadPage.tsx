@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ModelCatalogResult } from "@spi-code/contracts";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { navigate, replaceRoute, routeHash, routeLabel } from "../app/navigation.js";
 import { useRegistry } from "../app/routes.js";
@@ -93,10 +93,12 @@ export function ThreadPage({ id }: { id: string }) {
     });
   }, [state, summary]);
 
+  const opened = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (isDraft && !draft && window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
       replaceRoute(registry.fallback);
-    if (!isDraft && summary?.status !== "Can't be read") open(id);
+    if (!isDraft && summary?.status !== "Can't be read") open(id, opened.current !== id);
+    opened.current = isDraft ? undefined : id;
   }, [isDraft, draft, id, open, registry.fallback, summary?.status]);
   useEffect(() => {
     if (!summary || (status !== "Open" && !settled)) return;

@@ -5,9 +5,10 @@ import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import type { PermissionHandler, PermissionRequest } from "@microsoft/copilot-sdk";
+import type { PermissionRequest } from "@microsoft/copilot-sdk";
 import { type AccessMode, REDACTION_MARKER, type RuntimeEvents } from "@spi-code/threads";
 import type { SandboxWorkspace } from "../copilot/sandbox.js";
+import type { CheckedPermissionHandler } from "../copilot/thread-session.js";
 
 const nativeRealpath = promisify(realpath.native);
 const nativeLstat = promisify(lstat);
@@ -267,8 +268,8 @@ export function askingPermission(
     spiReads?: ReadonlySet<string>;
     mode?: AccessMode;
   } = {},
-): PermissionHandler {
-  return async (request) => {
+): CheckedPermissionHandler {
+  return async (request, _invocation, check) => {
     const events = current();
     if (!events) return { kind: "reject" };
     const table = permissionDecision(request.kind, mode);
@@ -294,7 +295,7 @@ export function askingPermission(
       spiReads?.has(request.toolName)
     )
       decision = "pass";
-    if (events !== current()) return { kind: "reject" };
+    if (events !== current() || check?.signal.aborted) return { kind: "reject" };
     const shown = presentation(request);
     const approved = await events.requestApproval(
       {
@@ -304,6 +305,7 @@ export function askingPermission(
         ...(decision === "deny" ? { reason: deniedReason(request, gateDenied, writeCheck) } : {}),
       },
       decision === "ask" ? undefined : decision === "pass",
+      ...(check ? [check] : []),
     );
     return approved ? { kind: "approve-once" } : { kind: "reject" };
   };

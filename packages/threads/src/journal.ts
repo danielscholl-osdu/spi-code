@@ -111,6 +111,10 @@ function journalEntry(payload: string): JournalEntry {
       strictKeys(entry, ["type", "seenSequence"]);
       if (!nonnegativeInteger(entry.seenSequence)) throw new Error("Invalid thread seen event");
       break;
+    case "thread.sandbox":
+      strictKeys(entry, ["type", "message"]);
+      if (!nonemptyString(entry.message)) throw new Error("Invalid sandbox notice");
+      break;
     case "thread.landed":
       strictKeys(entry, ["type", "landsIn"], ["request"]);
       if (

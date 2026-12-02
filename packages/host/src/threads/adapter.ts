@@ -20,7 +20,7 @@ import type {
   ThreadCopilotSession,
   ThreadSessionOptions,
 } from "../copilot/runtime.js";
-import type { SandboxWorkspace } from "../copilot/sandbox.js";
+import type { CopilotSandboxReason, SandboxWorkspace } from "../copilot/sandbox.js";
 import { isSpiReadTool } from "../tools/spi-reads.js";
 import { trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
@@ -48,6 +48,17 @@ type Lease = {
 
 const NO_FOLDER =
   "This thread has no folder, so Copilot has no file, write or shell tools. It reads through SPI tools.";
+const REOPEN = "Leave and reopen this thread to check confinement before the next send.";
+const SANDBOX_FAILURE: Record<CopilotSandboxReason, string> = {
+  "unsupported-platform": "Confinement is unavailable on this platform.",
+  "preflight-not-run": "The sandbox preflight did not run.",
+  "preflight-failed": "The sandbox preflight failed.",
+  "write-not-blocked": "The sandbox preflight did not block an outside write.",
+  "read-not-blocked": "The sandbox preflight did not block an outside read.",
+  "credential-environment": "The sandbox environment check failed.",
+  "sandbox-not-attested": "Copilot could not verify the sandbox policy in force.",
+  "session-released": "The Copilot session closed.",
+};
 
 function record(events: RuntimeEvents, name: string, result: JsonValue) {
   const callId = randomUUID();
@@ -85,13 +96,20 @@ async function releaseWithin<T>(operation: Promise<T>, ms: number): Promise<T> {
 export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
   private readonly sessions = new Map<string, Lease>();
   private readonly opening = new Map<string, Promise<Lease>>();
+  private readonly sandboxReopen = new Map<string, "required" | "requested">();
   private closed = false;
 
   constructor(
     private readonly runtime: Runtime,
     private readonly ids: SessionIds,
     private readonly modelRedactor: ToolOutputRedactor,
+    private readonly reportSandbox: (threadId: string, message: string) => void,
   ) {}
+
+  reopen(threadId: string): void {
+    if (this.sandboxReopen.get(threadId) === "required")
+      this.sandboxReopen.set(threadId, "requested");
+  }
 
   async run(input: RuntimeTurn<Tool>, events: RuntimeEvents): Promise<RuntimeStop | undefined> {
     const { threadId, message, signal } = input;
@@ -150,7 +168,9 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     signal.throwIfAborted();
     if (this.closed) throw new Error("Thread runtime is shutting down.");
     const existing = this.sessions.get(threadId);
+    const reopening = this.sandboxReopen.get(threadId) === "requested";
     if (
+      !reopening &&
       existing?.session.connected &&
       !existing.releasing &&
       existing.instructions === instructions &&
@@ -181,10 +201,18 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     if (existing) await this.release(threadId, existing);
     signal.throwIfAborted();
     if (this.closed) throw new Error("Thread runtime is shutting down.");
+    if (reopening) this.sandboxReopen.set(threadId, "required");
     const resumeId = this.ids.get(threadId);
     let lease: Lease | undefined;
     const current = () => (lease?.active?.signal.aborted ? undefined : lease?.active?.events);
     const spiReads = new Set(tools.map(({ name }) => name).filter(isSpiReadTool));
+    const reportRetryFailed = (message: string) => {
+      this.reportSandbox(threadId, `Copilot is still unconfined. ${message}`);
+    };
+    const openFailed = (error: unknown): never => {
+      if (reopening) reportRetryFailed(`The Copilot session could not reopen. ${REOPEN}`);
+      throw error;
+    };
     const options: ThreadSessionOptions = {
       model: settings.model,
       ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
@@ -227,6 +255,17 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         gateDenied: true,
         mode: settings.accessMode,
       }),
+      ...(!reopening && this.sandboxReopen.get(threadId) === "required"
+        ? { skipSandboxProof: true }
+        : {}),
+      onSandboxLost: ({ cause, recovery }) => {
+        if (!lease || this.sessions.get(threadId) !== lease || lease.releasing) return;
+        if (recovery === "reopen") this.sandboxReopen.set(threadId, "required");
+        const next = recovery === "reopen" ? REOPEN : "The next send will check confinement again.";
+        this.reportSandbox(threadId, `Copilot lost confinement. ${cause} ${next}`);
+      },
+      onSandboxRetryFailed: (state) =>
+        reportRetryFailed(state.detail ?? SANDBOX_FAILURE[state.reason]),
     };
     let session: ThreadCopilotSession;
     try {
@@ -241,8 +280,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         !(error instanceof Error) ||
         !/session.*(?:not found|does not exist)|(?:not found|no such) session/iu.test(error.message)
       )
-        throw error;
-      session = await this.runtime.openThreadSession(workspace, options);
+        openFailed(error);
+      session = await this.runtime.openThreadSession(workspace, options).catch(openFailed);
       record(
         events,
         "session.replaced",
@@ -264,6 +303,14 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       tools,
     };
     this.sessions.set(threadId, lease);
+    if (reopening) {
+      if (session.sandbox.kind === "confined") this.sandboxReopen.delete(threadId);
+      else {
+        reportRetryFailed(
+          `${session.sandbox.detail ?? SANDBOX_FAILURE[session.sandbox.reason]} ${REOPEN}`,
+        );
+      }
+    }
     return lease;
   }
 

@@ -145,10 +145,8 @@ export type CopilotSandboxState =
       readonly detail?: string;
     };
 
-export const sandboxUnavailable = (reason: CopilotSandboxReason): CopilotSandboxState => ({
-  kind: "not-confined",
-  reason,
-});
+export const sandboxUnavailable = (reason: CopilotSandboxReason) =>
+  ({ kind: "not-confined", reason }) as const;
 
 const fileReadTools = ["view", "glob", "grep"];
 const worktreeTools = ["create", "edit", "apply_patch"];
@@ -227,12 +225,18 @@ const requiredCapabilities = ["shell", "network", "network_filtering", "denied_p
 const hostSupport = new WeakMap<CopilotClient, Promise<unknown>>();
 export const sandboxTimeoutMs = 15_000;
 
+export class SandboxTimeout extends Error {
+  constructor() {
+    super("Copilot sandbox check timed out.");
+  }
+}
+
 export async function sandboxRpc<T>(operation: () => Promise<T>, timeoutMs = sandboxTimeoutMs) {
-  if (timeoutMs <= 0) throw new Error("Copilot sandbox check timed out.");
+  if (timeoutMs <= 0) throw new SandboxTimeout();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const deadline = new Promise<never>((_, reject) => {
-      timeout = setTimeout(() => reject(new Error("Copilot sandbox check timed out.")), timeoutMs);
+      timeout = setTimeout(() => reject(new SandboxTimeout()), timeoutMs);
     });
     return await Promise.race([operation(), deadline]);
   } finally {
@@ -303,22 +307,34 @@ function normalizeFilesystem(config: unknown) {
   return { ...config, userPolicy: { ...config.userPolicy, filesystem } };
 }
 
-export function sandboxStateIdentity(reply: unknown, policy: SandboxConfig) {
-  if (!isRecord(reply)) return;
+export function checkSandboxState(
+  reply: unknown,
+  policy: SandboxConfig,
+): { cause: string } | { identity: { incarnation: number; revision: number } } {
+  const invalid = { cause: "Copilot returned an invalid sandbox state." } as const;
+  if (!isRecord(reply)) return invalid;
   const { incarnation, revision, config, ...choices } = reply;
+  if (choices.disabledForSession === true)
+    return { cause: "The session opted out of the sandbox." };
   if (
     typeof incarnation !== "number" ||
     !Number.isSafeInteger(incarnation) ||
     incarnation < 0 ||
     typeof revision !== "number" ||
     !Number.isSafeInteger(revision) ||
-    revision < 0 ||
+    revision < 0
+  )
+    return invalid;
+  if (
     !isDeepStrictEqual(choices, {
       configSource: "unattributed",
       disabledForSession: false,
       autoApproveBypass: false,
       sessionOverride: null,
-    }) ||
+    })
+  )
+    return { cause: "The sandbox session choices changed." };
+  if (
     !isDeepStrictEqual(
       normalizeFilesystem(config),
       normalizeFilesystem({
@@ -329,8 +345,8 @@ export function sandboxStateIdentity(reply: unknown, policy: SandboxConfig) {
       }),
     )
   )
-    return;
-  return { incarnation, revision };
+    return { cause: "The effective sandbox policy changed." };
+  return { identity: { incarnation, revision } };
 }
 
 export function agreesWithSandboxDecision(data: unknown): boolean {

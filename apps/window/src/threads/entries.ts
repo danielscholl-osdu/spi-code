@@ -142,6 +142,9 @@ export function threadEntries(
       case "thread.created":
         scope = event.thread.scope;
         break;
+      case "thread.sandbox":
+        entries.push({ kind: "sandbox", id: `sandbox:${event.sequence}`, message: event.message });
+        break;
       case "message.sent": {
         const { model, reasoningEffort: effort } = event.message;
         if (previous && (previous.model !== model || previous.effort !== effort))
@@ -240,7 +243,8 @@ export function threadEntries(
         break;
       }
       case "approval.requested": {
-        if (turn?.id === event.turnId) turn.approvals.add(event.approvalId);
+        if (turn?.id === event.turnId && event.asked !== false)
+          turn.approvals.add(event.approvalId);
         if (event.asked === false && !event.reason) break;
         const approval: Approval = {
           kind: "approval",
@@ -261,10 +265,13 @@ export function threadEntries(
       case "approval.resolved": {
         turn?.approvals.delete(event.approvalId);
         const approval = approvals.get(event.approvalId);
-        if (approval)
+        if (approval) {
+          const reason = event.reason ?? approval.reason;
           replaceApproval(approval, {
-            status: event.approved ? "approved" : approval.reason ? "refused" : "declined",
+            status: event.approved ? "approved" : reason ? "refused" : "declined",
+            ...(reason ? { reason } : {}),
           });
+        }
         break;
       }
       case "approval.cancelled": {

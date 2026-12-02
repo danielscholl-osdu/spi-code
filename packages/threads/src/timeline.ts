@@ -53,7 +53,7 @@ export class Timeline {
         ...(this.request === undefined ? {} : { request: this.request }),
         ...(this.pushedHead === undefined ? {} : { pushedHead: this.pushedHead }),
       },
-      status: this.active?.approvals.some((approval) => !approval.end)
+      status: this.active?.approvals.some(({ request, end }) => request.asked !== false && !end)
         ? "Waiting on you"
         : this.active
           ? "Working"
@@ -105,7 +105,8 @@ export class Timeline {
     if (
       event.type !== "thread.settled" &&
       event.type !== "thread.unsettled" &&
-      event.type !== "thread.seen"
+      event.type !== "thread.seen" &&
+      event.type !== "thread.sandbox"
     )
       this.updatedAt = event.at;
     switch (event.type) {
@@ -140,6 +141,7 @@ export class Timeline {
         if (event.request) this.request = event.request;
         return;
       case "thread.deleted":
+      case "thread.sandbox":
         return;
       case "message.sent": {
         this.settledAt = null;

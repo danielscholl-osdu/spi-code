@@ -343,12 +343,13 @@ export class ThreadRoutes {
         payload: request.payload,
       });
     },
-    "thread.unsettle": (request, send) => {
+    "thread.unsettle": async (request, send) => {
       if (request.type !== "thread.unsettle") return;
       this.engine().unsettle(
         request.payload.threadId,
         request.payload.restore ? { restore: true } : {},
       );
+      if (!request.payload.restore) await this.open().reopen(request.payload.threadId);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -357,9 +358,10 @@ export class ThreadRoutes {
         payload: { threadId: request.payload.threadId },
       });
     },
-    "thread.seen": (request, send) => {
+    "thread.seen": async (request, send) => {
       if (request.type !== "thread.seen") return;
       this.engine().seen(request.payload.threadId, request.payload.sequence);
+      if (request.payload.opened) await this.open().reopen(request.payload.threadId);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,

@@ -156,13 +156,23 @@ export interface ApprovalRequest {
 
 export type AccessMode = "supervised" | "auto-accept-edits";
 
+export interface ApprovalCheck {
+  readonly signal: AbortSignal;
+  /** Registers the journal decision for when the runtime can pass the approval on. */
+  onConfirmed(accept: () => boolean): void;
+}
+
 export interface RuntimeEvents {
   delta(text: string): void;
   /** Copilot is reasoning. Carries no text: nothing it reasons is journaled. */
   thinking(): void;
   toolStarted(call: ToolStart): void;
   toolFinished(result: ToolCompletion): void;
-  requestApproval(request: ApprovalRequest, decision?: boolean): Promise<boolean>;
+  requestApproval(
+    request: ApprovalRequest,
+    decision?: boolean,
+    check?: ApprovalCheck,
+  ): Promise<boolean>;
 }
 
 export type RuntimeStop = { outcome: "stopped"; reason: "refused-tool" };
@@ -211,7 +221,7 @@ type TurnEvent = { turnId: string } & (
       effectState?: "not known";
     }
   | ({ type: "approval.requested" } & ApprovalRequest)
-  | { type: "approval.resolved"; approvalId: string; approved: boolean }
+  | { type: "approval.resolved"; approvalId: string; approved: boolean; reason?: string }
   | { type: "approval.cancelled"; approvalId: string; reason: CancelReason }
   | ({ type: "turn.finished"; partialTextSeen?: "not known" } & TurnEnd)
 );
@@ -233,6 +243,7 @@ export type JournalEntry =
     }
   | { type: "thread.unsettled"; reason: "operator"; restore?: true }
   | { type: "thread.seen"; seenSequence: number }
+  | { type: "thread.sandbox"; message: string }
   | { type: "thread.landed"; landsIn: ThreadLanding; request?: ThreadRequest }
   | { type: "thread.pushed"; head: string; request?: ThreadRequest }
   | { type: "thread.deleted" }

@@ -110,6 +110,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     restore: z.literal(true).optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.seen"), seenSequence: sequence }),
+  z.strictObject({ ...event, type: z.literal("thread.sandbox"), message: z.string() }),
   z.strictObject({
     ...event,
     type: z.literal("thread.landed"),
@@ -175,6 +176,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     type: z.literal("approval.resolved"),
     approvalId: id,
     approved: z.boolean(),
+    reason: z.string().optional(),
   }),
   z.strictObject({
     ...turn,
@@ -365,7 +367,11 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     threadId.extend({ restore: z.literal(true).optional() }).strict(),
   ),
   envelope("thread.unsettled", "response", threadId.strict()),
-  envelope("thread.seen", "request", threadId.extend({ sequence }).strict()),
+  envelope(
+    "thread.seen",
+    "request",
+    threadId.extend({ sequence, opened: z.literal(true).optional() }).strict(),
+  ),
   envelope("thread.seen.result", "response", threadId.strict()),
   envelope("thread.chip", "request", z.strictObject({ id })),
   envelope(

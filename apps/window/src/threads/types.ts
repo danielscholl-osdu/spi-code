@@ -88,7 +88,8 @@ export type TimelineEntry =
   | SetupStep
   | TurnEnd
   | Approval
-  | ModelSwitch;
+  | ModelSwitch
+  | { kind: "sandbox"; id: string; message: string };
 
 export interface ContextChip {
   id: string;

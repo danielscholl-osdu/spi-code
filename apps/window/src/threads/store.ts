@@ -112,7 +112,7 @@ type ThreadsState = {
   stop(threadId: string): void;
   /** Stop pressed while the host starts the draft's thread: its turn is stopped once it begins. */
   stopDraft(): void;
-  open(threadId: string): void;
+  open(threadId: string, entered?: boolean): void;
   settle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
   unsettle(threadId: string, options?: { restore?: boolean }): void;
   toggle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
@@ -538,7 +538,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           list();
         });
       },
-      open(threadId) {
+      open(threadId, entered) {
         if (get().deleted[threadId]) return;
         if (!get().catalog) get().listModels();
         const summary = get().threads?.find((thread) => thread.id === threadId);
@@ -547,7 +547,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           summary?.sequence ?? 0,
           get().events[threadId]?.at(-1)?.sequence ?? 0,
         );
-        request("thread.seen", { threadId, sequence });
+        request("thread.seen", {
+          threadId,
+          sequence,
+          ...(entered ? { opened: true as const } : {}),
+        });
         if (get().events[threadId]) return;
         set(({ events }) => ({ events: { ...events, [threadId]: [] } }));
         subscribe(threadId);

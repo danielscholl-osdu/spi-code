@@ -36,9 +36,14 @@ interface PendingMessage {
 interface RunningTurn {
   turn: TimelineTurn;
   controller: AbortController;
-  approvals: Map<string, (approved: boolean) => void>;
+  approvals: Map<string, PendingApproval>;
   assistant: ReturnType<JournalOutputRedactor["assistantText"]>;
   done: Promise<TurnOutcome>;
+}
+
+interface PendingApproval {
+  decide(approved: boolean): boolean;
+  close(): void;
 }
 
 interface Subscription {
@@ -392,12 +397,12 @@ export class ThreadEngine<Tool> {
     if (this.closing) return false;
     const running = this.running.get(id);
     if (running?.turn.id !== turnId || running.controller.signal.aborted) return false;
-    const resolve = running.approvals.get(approvalId);
-    if (!resolve) return false;
-    this.record(id, [{ type: "approval.resolved", turnId, approvalId, approved }]);
-    running.approvals.delete(approvalId);
-    resolve(approved);
-    return true;
+    return running.approvals.get(approvalId)?.decide(approved) ?? false;
+  }
+
+  reportSandbox(id: string, message: string): void {
+    if (!this.closing && this.threads.has(id))
+      this.record(id, [{ type: "thread.sandbox", message: this.redactor.text(message) }]);
   }
 
   /** Cancel accepted work, then let the runtime finish aborting before the caller closes SQLite. */
@@ -601,7 +606,7 @@ export class ThreadEngine<Tool> {
   }
 
   private releaseApprovals(running: RunningTurn): void {
-    for (const resolve of running.approvals.values()) resolve(false);
+    for (const approval of running.approvals.values()) approval.close();
     running.approvals.clear();
   }
 
@@ -682,8 +687,9 @@ export class ThreadEngine<Tool> {
       requestApproval: async (
         { approvalId: runtimeId, kind, detail, path, diff, reason },
         decision,
+        check,
       ) => {
-        if (!live() || requestedApprovals.has(runtimeId)) return false;
+        if (!live() || check?.signal.aborted || requestedApprovals.has(runtimeId)) return false;
         const candidate = safeId(runtimeId);
         const approvalId = turn.approvals.some(({ request }) => request.approvalId === candidate)
           ? randomUUID()
@@ -716,11 +722,53 @@ export class ThreadEngine<Tool> {
           this.record(id, [{ type: "approval.resolved", turnId, approvalId, approved: false }]);
           return false;
         }
-        if (decision !== undefined) {
+        if (decision !== undefined && (!check || !decision)) {
           this.record(id, [{ type: "approval.resolved", turnId, approvalId, approved: decision }]);
           return decision;
         }
-        return new Promise((resolve) => approvals.set(approvalId, resolve));
+        return new Promise<boolean>((resolve) => {
+          let decided = false;
+          const finish = (approved: boolean, reason?: string) => {
+            if (!live() || approvals.get(approvalId) !== pending) return false;
+            approvals.delete(approvalId);
+            this.record(id, [
+              {
+                type: "approval.resolved",
+                turnId,
+                approvalId,
+                approved,
+                ...(reason ? { reason: this.redactor.text(reason) } : {}),
+              },
+            ]);
+            close(approved);
+            return true;
+          };
+          const revoke = () =>
+            finish(
+              false,
+              typeof check?.signal.reason === "string"
+                ? check.signal.reason
+                : "The sandbox proof is unavailable.",
+            );
+          const close = (approved: boolean) => {
+            check?.signal.removeEventListener("abort", revoke);
+            resolve(approved);
+          };
+          const pending: PendingApproval = {
+            decide(approved) {
+              if (decided) return false;
+              decided = true;
+              if (!approved || !check) return finish(approved);
+              check.onConfirmed(() => finish(true));
+              resolve(true);
+              return true;
+            },
+            close: () => close(false),
+          };
+          approvals.set(approvalId, pending);
+          check?.signal.addEventListener("abort", revoke, { once: true });
+          if (decision === true) pending.decide(true);
+        });
       },
     };
   }
