@@ -17,6 +17,7 @@ import { emptyCache } from "../packages/core/dist/index.js";
 import {
   compareTraces,
   findLeaks,
+  maskTraceAccount,
   protectedChanges,
   usageAround,
 } from "../packages/host/build/traces/relations.js";
@@ -457,14 +458,12 @@ const scenarios: Record<Scenario, (live: Live) => Promise<string[]>> = {
 function finalize(ops: TraceOp[], tokens: ReadonlySet<string>, directory: string): TraceOp[] {
   const home = homedir();
   const original = JSON.parse(
-    JSON.stringify(ops)
-      .replaceAll(directory, "$APP_DATA")
-      .replaceAll(home, "~")
-      .replaceAll("api.enterprise.githubcopilot.com", "copilot.example.invalid"),
+    JSON.stringify(ops).replaceAll(directory, "$APP_DATA").replaceAll(home, "~"),
   ) as JsonValue[];
   const { journal } = createToolOutputRedactor(tokens);
-  const redacted = original.map((op) => journal.value(op));
-  const changed = protectedChanges(original, redacted);
+  const masked = original.map(maskTraceAccount);
+  const redacted = masked.map((op) => journal.value(op));
+  const changed = protectedChanges(masked, redacted);
   if (changed.length) throw new Error(`Redaction changed protected fields: ${changed.join(", ")}`);
   const text = JSON.stringify(redacted);
   if ([...tokens].some((token) => text.includes(token)))

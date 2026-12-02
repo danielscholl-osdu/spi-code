@@ -397,7 +397,7 @@ export class CopilotRuntime {
         this.threadSessions.delete(options.resumeId);
         if (previous) {
           await this.detachThread(previous);
-          if (this.client !== client) ({ client, token } = await this.acquire("thread"));
+          ({ client, token } = await this.acquire("thread"));
         }
       }
       let released = false;
@@ -445,7 +445,7 @@ export class CopilotRuntime {
                   void this.serialize(async () => {
                     if (this.client === client && this.threadSessions.size === 0)
                       await this.disposeClient();
-                  }).catch(() => {});
+                  }).catch(() => console.error("Copilot runtime shutdown failed."));
                 }, threadClientIdleMs);
                 this.threadIdleTimer.unref();
               }
@@ -466,12 +466,12 @@ export class CopilotRuntime {
     this.threadSessions.clear();
     if (!client) return;
     try {
-      if (force) {
-        await client.forceStop();
-        return;
+      if (!force) {
+        const errors = await client.stop().catch(() => undefined);
+        if (errors?.length === 0) return;
+        console.warn("Copilot runtime could not shut down cleanly. Forcing it to stop.");
       }
-      const errors = await client.stop();
-      if (errors.length) throw new AggregateError(errors, "Copilot runtime shutdown failed.");
+      await client.forceStop();
     } finally {
       await Promise.allSettled(threads.map((thread) => thread.release()));
     }

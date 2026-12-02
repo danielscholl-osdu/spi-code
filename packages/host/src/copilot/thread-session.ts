@@ -110,7 +110,7 @@ export async function openSandboxedThread(
     if (request.kind !== "read" && request.kind !== "write" && request.kind !== "shell") {
       return options.onPermissionRequest(request, invocation);
     }
-    if (!canApprove() || !(request.kind === "read" ? workspace.clonePath : workspace.worktreePath))
+    if (!hasProof() || !(request.kind === "read" ? workspace.clonePath : workspace.worktreePath))
       return deny();
 
     let refuse = () => {};

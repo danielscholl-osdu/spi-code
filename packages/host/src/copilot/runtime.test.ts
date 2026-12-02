@@ -34,6 +34,7 @@ const fake = vi.hoisted(() => ({
   start: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue([]),
   forceStop: vi.fn().mockResolvedValue(undefined),
+  rpcAvailable: vi.fn().mockReturnValue(true),
   quota: vi.fn().mockResolvedValue({ quotaSnapshots: {} }),
   createSession: vi.fn().mockRejectedValue(new Error("session stub")),
   resumeSession: vi.fn().mockRejectedValue(new Error("resume stub")),
@@ -55,10 +56,13 @@ vi.mock("@microsoft/copilot-sdk", async (original) => ({
     createSession = fake.createSession;
     resumeSession = fake.resumeSession;
     getAuthStatus = async () => ({ isAuthenticated: true });
-    rpc = {
-      models: { list: fake.list },
-      account: { getQuota: fake.quota },
-    };
+    get rpc() {
+      if (!fake.rpcAvailable()) throw new Error("Client is not connected.");
+      return {
+        models: { list: fake.list },
+        account: { getQuota: fake.quota },
+      };
+    }
   },
 }));
 
@@ -88,6 +92,7 @@ describe("Copilot runtime boundary", () => {
     fake.start.mockResolvedValue(undefined);
     fake.stop.mockResolvedValue([]);
     fake.forceStop.mockResolvedValue(undefined);
+    fake.rpcAvailable.mockReturnValue(true);
     fake.quota.mockResolvedValue({ quotaSnapshots: {} });
     fake.createSession.mockRejectedValue(new Error("session stub"));
     fake.resumeSession.mockRejectedValue(new Error("resume stub"));
@@ -827,6 +832,76 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
+  it.each(["idle", "credential change", "app stop", "idle with failed force stop"] as const)(
+    "reports repeated SDK detach errors and force-stops on %s",
+    async (entry) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-shutdown-"));
+      let credential = "first";
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => credential,
+      );
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
+      const disconnect = vi.fn().mockRejectedValue(new Error("detach failed"));
+      const opened = {
+        sessionId: "thread",
+        on: () => () => {},
+        getEvents: async () => [],
+        disconnect,
+        rpc: { options: { update: async () => ({ success: true }) } },
+      };
+      const workspace = { tempPath: root };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      const forceFails = entry === "idle with failed force stop";
+      fake.createSession.mockResolvedValueOnce(opened);
+      fake.stop.mockResolvedValueOnce([new Error("Failed to disconnect session after 3 attempts")]);
+      if (forceFails) fake.forceStop.mockRejectedValueOnce(new Error("Could not stop the runtime"));
+      try {
+        const thread = await runtime.openThreadSession(workspace, options);
+        if (entry === "idle" || forceFails) {
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          await thread.release();
+          await vi.advanceTimersByTimeAsync(30_000);
+          if (forceFails) {
+            expect(reportError).toHaveBeenCalledExactlyOnceWith("Copilot runtime shutdown failed.");
+          } else {
+            expect(reportError).not.toHaveBeenCalled();
+          }
+        } else if (entry === "credential change") {
+          credential = "second";
+          fake.resumeSession.mockResolvedValueOnce({ ...opened, disconnect: async () => {} });
+          await expect(
+            runtime.openThreadSession(workspace, { ...options, resumeId: "thread" }),
+          ).resolves.toMatchObject({ sessionId: "thread", connected: true });
+          expect(fake.resumeSession).toHaveBeenCalledWith(
+            "thread",
+            expect.objectContaining({
+              github: { token: "second" },
+            }),
+          );
+          expect(fake.forceStop.mock.invocationCallOrder[0]).toBeLessThan(
+            fake.start.mock.invocationCallOrder[1] ?? 0,
+          );
+        } else {
+          await expect(runtime.stop()).resolves.toBeUndefined();
+        }
+        expect(thread.connected).toBe(false);
+        expect(fake.stop).toHaveBeenCalledOnce();
+        expect(fake.forceStop).toHaveBeenCalledOnce();
+        expect(warning).toHaveBeenCalledExactlyOnceWith(
+          "Copilot runtime could not shut down cleanly. Forcing it to stop.",
+        );
+      } finally {
+        vi.useRealTimers();
+        warning.mockRestore();
+        reportError.mockRestore();
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each([
     ["release", "resolves"],
     ["release", "rejects"],
@@ -890,6 +965,45 @@ describe("Copilot runtime boundary", () => {
           messageId: "other-message",
         });
       }
+    } finally {
+      await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reacquires the runtime when the connection closes during reopen detach", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-reopen-disconnected-"));
+    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => "token");
+    let closed = false;
+    fake.rpcAvailable.mockImplementation(() => !closed);
+    fake.start.mockImplementation(async () => {
+      closed = false;
+    });
+    const opened = {
+      sessionId: "thread",
+      on: () => () => {},
+      getEvents: async () => [],
+      disconnect: vi.fn(async () => {
+        closed = true;
+        throw new Error("Connection is closed.");
+      }),
+      rpc: { options: { update: async () => ({ success: true }) } },
+    };
+    fake.createSession.mockResolvedValueOnce(opened);
+    fake.resumeSession.mockImplementationOnce(async () => {
+      if (closed) throw new Error("Connection is closed.");
+      return { ...opened, disconnect: async () => {} };
+    });
+    const workspace = { tempPath: root };
+    const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+    try {
+      const thread = await runtime.openThreadSession(workspace, options);
+      await expect(
+        runtime.openThreadSession(workspace, { ...options, resumeId: "thread" }),
+      ).resolves.toMatchObject({ connected: true, sessionId: "thread" });
+      expect(thread.connected).toBe(false);
+      expect(fake.start).toHaveBeenCalledTimes(2);
+      expect(fake.resumeSession).toHaveBeenCalledOnce();
     } finally {
       await runtime.stop();
       await rm(root, { recursive: true, force: true });

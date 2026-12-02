@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import type { SessionEvent } from "@microsoft/copilot-sdk";
+import type { JsonValue } from "@spi-code/threads";
 import type { TraceOp } from "./trace.js";
+
+const copilotHost = /(?<![\w.-])(?:[a-z\d-]+\.)+githubcopilot\.com(?![\w-]|\.[\w-])/iu;
+const allCopilotHosts = new RegExp(copilotHost, "giu");
 
 const LEAKS: readonly [string, RegExp][] = [
   ["an email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/u],
@@ -10,10 +14,29 @@ const LEAKS: readonly [string, RegExp][] = [
   ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/u],
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
   ["a bearer credential", /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/u],
+  ["a Copilot API host", copilotHost],
+  ["an account quota snapshot", /"quotaSnapshots"\s*:/u],
 ];
 
 export function findLeaks(text: string): string[] {
   return LEAKS.flatMap(([name, pattern]) => (pattern.test(text) ? [name] : []));
+}
+
+export function maskTraceAccount(value: JsonValue): JsonValue {
+  if (typeof value === "string")
+    return value.replaceAll(allCopilotHosts, "copilot.example.invalid");
+  if (Array.isArray(value)) return value.map(maskTraceAccount);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => key !== "quotaSnapshots")
+        .map(([key, entry]) => [
+          key.replaceAll(allCopilotHosts, "copilot.example.invalid"),
+          maskTraceAccount(entry),
+        ]),
+    );
+  }
+  return value;
 }
 
 const PROTECTED = /^(?:id|parentId|type|op|toolName|success|aborted|code)$|Id$/u;

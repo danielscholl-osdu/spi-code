@@ -53,13 +53,22 @@ turns through the host. The denied-read recording carries `session.idle.data.abo
 as well as an `abort` event. The replay removes both when it tests the
 absence of abort evidence.
 
+The trace recorder omits account quota snapshots and masks Copilot API hosts.
+In the six checked-in traces, the following search found zero matches after
+removing 34 quota snapshots across five recordings.
+
+```sh
+rg -i -l 'quota|entitlement|usedRequests|remainingPercentage|resetDate|overage' packages/host/test/traces -g '*.jsonl'
+```
+
 Installer sizes before the upgrade come from the package artifacts for the
 [landed baseline run 46726993486](https://github.com/danielscholl-osdu/spi-code/actions/runs/46726993486).
 The after values come from the package jobs at head
 `8f21080eec407516120cdc84bf77be2e1f86162d` in
 [run 46741003769](https://github.com/danielscholl-osdu/spi-code/actions/runs/46741003769).
-The upgraded smoke reports `runtime.handshakeMs` from client start through
-ping and status.
+Both package jobs passed. The overall run was cancelled. The upgraded smoke
+reports `runtime.handshakeMs` from client start through ping and status.
+Each handshake time in the table is one sample from that run.
 
 | Package job | Installer size before | Installer size after | Handshake time after |
 | --- | ---: | ---: | ---: |

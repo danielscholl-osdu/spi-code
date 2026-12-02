@@ -10,7 +10,12 @@ import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { type Message, PROTOCOL_VERSION, type ThreadWireEvent } from "@spi-code/contracts";
 import { type JsonValue, journalOutputRedactor } from "@spi-code/threads";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { findLeaks, ownedToolStarts, turns } from "../../test/traces/relations.js";
+import {
+  findLeaks,
+  maskTraceAccount,
+  ownedToolStarts,
+  turns,
+} from "../../test/traces/relations.js";
 import { carries, TracePlayer } from "../../test/traces/replay.js";
 import {
   installedSdkVersion,
@@ -444,7 +449,26 @@ it("has every field trackTurn reads in at least one recorded event of that type"
   expect(lacking).toEqual([]);
 });
 
-it("holds no credential or email address and is a fixed point of the journal profile", () => {
+it("masks Copilot hosts and account quotas in recorder data", () => {
+  const input = {
+    url: "https://api.enterprise.githubcopilot.com/responses",
+    history: [{ host: "API.Individual.GitHubCopilot.com:443", quotaSnapshots: { chat: 100 } }],
+    other: "https://api.githubcopilot.com.example/path",
+  };
+  expect(findLeaks(JSON.stringify(input))).toEqual([
+    "a Copilot API host",
+    "an account quota snapshot",
+  ]);
+  const masked = maskTraceAccount(input);
+  expect(masked).toEqual({
+    url: "https://copilot.example.invalid/responses",
+    history: [{ host: "copilot.example.invalid:443" }],
+    other: input.other,
+  });
+  expect(findLeaks(JSON.stringify(masked))).toEqual([]);
+});
+
+it("holds no credentials, email addresses, Copilot hosts or account quotas and is a fixed point of the journal profile", () => {
   const files = readdirSync(tracesRoot, { recursive: true })
     .map(String)
     .filter((file) => file.endsWith(".jsonl"));
