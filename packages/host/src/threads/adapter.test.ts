@@ -54,6 +54,7 @@ class RecordedSession {
   connected = true;
   sandboxState: ThreadCopilotSession["sandbox"] = sandbox;
   sandboxRecovery: ThreadCopilotSession["sandboxRecovery"];
+  sandboxFailure: ThreadCopilotSession["sandboxFailure"];
   history: SessionEvent[] = [];
   private listener?: (event: SessionEvent) => void;
   private readonly sendWaiters: Array<() => void> = [];
@@ -64,8 +65,8 @@ class RecordedSession {
     readonly order: string[],
   ) {}
 
-  readonly send = vi.fn(async (_input: Parameters<ThreadCopilotSession["send"]>[0]) => ({
-    messageId: `${this.id}-${this.send.mock.calls.length}`,
+  readonly send = vi.fn<ThreadCopilotSession["send"]>(async () => ({
+    messageId: this.messageId,
     sandbox,
   }));
   readonly abort = vi.fn(async () => {});
@@ -82,6 +83,9 @@ class RecordedSession {
       sessionId: this.id,
       sandbox: this.sandboxState,
       sandboxRecovery: this.sandboxRecovery,
+      get sandboxFailure() {
+        return recording.sandboxFailure;
+      },
       get connected() {
         return recording.connected;
       },
@@ -134,7 +138,7 @@ class RecordedSession {
     }
   }
 
-  get messageId() {
+  get messageId(): string {
     return `${this.id}-${this.send.mock.calls.length}`;
   }
 
@@ -2338,6 +2342,8 @@ it.each([
     cause = "The sandbox preflight failed.";
     options?.onSandboxRetryFailed?.({ kind: "not-confined", reason: "preflight-failed" }, recovery);
   } else {
+    if (failure === "three failed re-proves" && options?.sandboxRetry)
+      options.sandboxRetry.failures = 3;
     cause =
       failure === "three failed re-proves"
         ? "Three attempts to check confinement failed."
@@ -2376,10 +2382,91 @@ it.each([
   await run(reopened);
   expect(open.mock.calls[2]?.[1].skipSandboxProof).toBeUndefined();
   expect(open.mock.calls[2]?.[1].resumeId).toBe(reconnected.id);
+  expect(open.mock.calls[2]?.[1].sandboxRetry).toBe(options?.sandboxRetry);
+  expect(open.mock.calls[2]?.[1].sandboxRetry?.failures).toBe(0);
 });
 
+it("keeps the sandbox recovery step when a failed re-prove is still disconnecting", async () => {
+  const { runtime, sessions, open } = recordedRuntime("first-sdk", "reconnected-sdk");
+  const [first, reconnected] = sessions;
+  if (!first || !reconnected) throw new Error("Incomplete recording");
+  first.sandboxRecovery = "next-send";
+  first.sandboxState = { kind: "not-confined", reason: "preflight-failed" };
+  const action = "Leave and reopen this thread to check confinement before the next send.";
+  const failure = new Error(`The sandbox options update timed out. ${action}`, { cause: "reopen" });
+  failure.name = "SandboxProofBlocked";
+  first.send.mockImplementationOnce(async () => {
+    first.sandboxFailure = failure;
+    first.connected = false;
+    return new Promise(() => {});
+  });
+  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  expect(await port.response(port.send({ prompt: "Ask" }))).toMatchObject({
+    payload: { outcome: "failed" },
+  });
+  expect(port.events()).toContainEqual(
+    expect.objectContaining({ type: "turn.finished", failure: failure.message }),
+  );
+  expect(port.events().filter((event) => event.type === "thread.sandbox")).toHaveLength(0);
+
+  const next = port.send({ prompt: "Ask again" });
+  await port.waitForSend(reconnected, next);
+  expect(open.mock.calls[1]?.[1].skipSandboxProof).toBe(true);
+  reconnected.begin(reconnected.id);
+  reconnected.finish(reconnected.id);
+  expect(await port.response(next)).toMatchObject({ payload: { outcome: "completed" } });
+});
+
+it.each(["next-send", "reopen", "unsupported"] as const)(
+  "reports the first open's %s result at most once and applies it at reconnect",
+  async (failure) => {
+    const { runtime, sessions, open } = recordedRuntime("first-sdk", "reconnected-sdk");
+    const [first, reconnected] = sessions;
+    if (!first || !reconnected) throw new Error("Incomplete recording");
+    first.sandboxRecovery = failure === "unsupported" ? undefined : failure;
+    const reasons = {
+      "next-send": "preflight-failed",
+      reopen: "write-not-blocked",
+      unsupported: "unsupported-host",
+    } as const;
+    first.sandboxState = { kind: "not-confined", reason: reasons[failure] };
+    if (failure === "next-send") {
+      first.send.mockImplementationOnce(async () => {
+        open.mock.calls[0]?.[1].onSandboxRetryFailed?.(
+          { kind: "not-confined", reason: reasons[failure], detail: "The second proof failed." },
+          "next-send",
+        );
+        return { messageId: first.messageId, sandbox: first.sandboxState };
+      });
+    }
+    const port = await connect(runtime, undefined, undefined, undefined, true, true);
+    const run = async (session: RecordedSession) => {
+      const request = port.send({ prompt: "Ask" });
+      await port.waitForSend(session, request);
+      session.begin(session.id);
+      session.finish(session.id);
+      expect(await port.response(request)).toMatchObject({ payload: { outcome: "completed" } });
+    };
+    await run(first);
+    const notices = port.events().filter((event) => event.type === "thread.sandbox");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.message).not.toMatch(/still/i);
+    if (failure === "next-send") {
+      expect(notices[0]?.message).toMatch(/second proof failed.*next send/i);
+    } else if (failure === "unsupported") {
+      expect(notices[0]?.message).toMatch(/host does not support the Copilot sandbox/i);
+      expect(notices[0]?.message).not.toMatch(/reopen/i);
+    } else {
+      expect(notices[0]?.message).toMatch(/leave and reopen/i);
+    }
+    first.connected = false;
+    await run(reconnected);
+    expect(open.mock.calls[1]?.[1].skipSandboxProof).toBe(failure === "reopen" ? true : undefined);
+  },
+);
+
 it.each(["next-send", "reopen"] as const)(
-  "reports %s when a reopened session is still unconfined and applies it at reconnect",
+  "reports the %s result of a reopened session and applies it at reconnect",
   async (recovery) => {
     const { runtime, sessions, open } = recordedRuntime("first-sdk", "reopened-sdk", "next-sdk");
     const [first, reopened, next] = sessions;
@@ -2408,7 +2495,17 @@ it.each(["next-send", "reopen"] as const)(
         opened: true,
       }),
     );
+    if (recovery === "next-send") {
+      reopened.send.mockImplementationOnce(async () => {
+        open.mock.calls[1]?.[1].onSandboxRetryFailed?.(
+          { kind: "not-confined", reason: "preflight-failed", detail: "The second proof failed." },
+          recovery,
+        );
+        return { messageId: reopened.messageId, sandbox: reopened.sandboxState };
+      });
+    }
     await run(reopened);
+    expect(port.events().filter((event) => event.type === "thread.sandbox")).toHaveLength(2);
     expect(open.mock.calls[1]?.[1].skipSandboxProof).toBeUndefined();
     const notice = await port.waitForEvent(
       (event) => event.type === "thread.sandbox" && event.sequence > firstNotice.sequence,
@@ -2418,6 +2515,10 @@ it.each(["next-send", "reopen"] as const)(
         recovery === "next-send" ? /next send will check/i : /leave and reopen/i,
       ),
     });
+    if (recovery === "next-send")
+      expect(notice).toMatchObject({
+        message: expect.stringContaining("The second proof failed."),
+      });
     reopened.connected = false;
     await run(next);
     expect(open.mock.calls[2]?.[1].skipSandboxProof).toBe(recovery === "reopen" ? true : undefined);

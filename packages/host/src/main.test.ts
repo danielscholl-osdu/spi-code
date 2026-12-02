@@ -767,8 +767,10 @@ it("cannot route before attachment or after stop, including queued requests and 
   }
 });
 
-it("SIGTERM stops setup before the backend and closes the store once", async () => {
+it("SIGTERM stops threads while setup is pending and closes the store once", async () => {
   const host = await composedHost();
+  const { ThreadRoutes } = await import("./threads/routes.js");
+  using threadsStop = vi.spyOn(ThreadRoutes.prototype, "stop");
   const order: string[] = [];
   let release = () => {};
   const blocked = new Promise<void>((resolve) => {
@@ -804,6 +806,7 @@ it("SIGTERM stops setup before the backend and closes the store once", async () 
   try {
     signal();
     expect(order).toEqual(["setup"]);
+    expect(threadsStop).toHaveBeenCalledOnce();
     expect(backendStop).not.toHaveBeenCalled();
     release();
     await host.stop();

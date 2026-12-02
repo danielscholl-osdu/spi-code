@@ -37,10 +37,36 @@ export type CheckedPermissionHandler = (
   ...args: [...Parameters<PermissionHandler>, check?: ApprovalCheck]
 ) => ReturnType<PermissionHandler>;
 
-type ProofLoss = { cause: string; recovery: "next-send" | "reopen" };
+type SandboxRecovery = "next-send" | "reopen";
+type ProofLoss = { cause: string; recovery: SandboxRecovery };
 const openingProofMs = sandboxTimeoutMs / 2;
 const withdrawToolsMs = 500;
 const maxFailedReproofs = 3;
+
+export function sandboxRecoveryMessage(cause: string, recovery?: SandboxRecovery): string {
+  if (recovery === "reopen")
+    return `${cause} Leave and reopen this thread to check confinement before the next send.`;
+  if (recovery === "next-send") return `${cause} The next send will check confinement again.`;
+  return cause;
+}
+
+class SandboxProofBlocked extends Error {
+  override name = "SandboxProofBlocked";
+
+  constructor(cause: string, recovery?: SandboxRecovery) {
+    super(sandboxRecoveryMessage(cause, recovery), { cause: recovery });
+  }
+}
+
+export function isSandboxProofBlocked(
+  error: unknown,
+): error is Error & { cause?: SandboxRecovery } {
+  return (
+    error instanceof Error &&
+    error.name === "SandboxProofBlocked" &&
+    (error.cause === undefined || error.cause === "next-send" || error.cause === "reopen")
+  );
+}
 
 export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemMessage"> & {
   readonly reasoningEffort?: NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"];
@@ -50,7 +76,7 @@ export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemM
   readonly onPermissionRequest: CheckedPermissionHandler;
   readonly onPermissionDenied?: PermissionHandler;
   readonly skipSandboxProof?: boolean;
-  readonly sandboxRetry?: { failures: number };
+  readonly sandboxRetry?: { failures: number; interrupted?: boolean };
   readonly onSandboxLost?: (loss: ProofLoss) => void;
   readonly onSandboxRetryFailed?: (
     state: Extract<CopilotSandboxState, { kind: "not-confined" }>,
@@ -62,6 +88,7 @@ export interface ThreadCopilotSession {
   readonly sessionId: string;
   readonly sandbox: CopilotSandboxState;
   readonly sandboxRecovery?: ProofLoss["recovery"] | undefined;
+  readonly sandboxFailure?: Error | undefined;
   readonly connected: boolean;
   readonly on: CopilotSession["on"];
   readonly getEvents: CopilotSession["getEvents"];
@@ -96,7 +123,9 @@ export async function openSandboxedThread(
   let released = false;
   let opening = true;
   let loss: ProofLoss | undefined;
-  const retry = options.sandboxRetry ?? { failures: 0 };
+  const retry: NonNullable<ThreadSessionOptions["sandboxRetry"]> = options.sandboxRetry ?? {
+    failures: 0,
+  };
   const getLoss = () => loss;
   let preflight: PreflightInvocation | undefined;
   let eventEpoch = 0;
@@ -226,14 +255,13 @@ export async function openSandboxedThread(
     proof = undefined;
     refusePending("The Copilot session closed before the approval could run.");
   }
-  const disconnect = async () => {
+  let release: Promise<void> | undefined;
+  const disconnect = () => {
     stop();
-    try {
-      await sandboxRpc(() => session.disconnect(), 700);
-    } catch {
-      await sandboxRpc(() => client.forceStop()).catch(() => {});
-    }
-    await cleanSetup().catch(() => {});
+    release ??= sandboxRpc(() => session.disconnect(), 700)
+      .catch(() => sandboxRpc(() => client.forceStop()).catch(() => {}))
+      .then(() => cleanSetup().catch(() => {}));
+    return release;
   };
   function invalidate(cause: string, recovery: ProofLoss["recovery"] = "reopen") {
     const previous = loss;
@@ -250,15 +278,19 @@ export async function openSandboxedThread(
     }
   }
 
+  function failedRead(check: string, error: unknown) {
+    if (active())
+      invalidate(
+        `The ${check} ${error instanceof SandboxTimeout ? "timed out" : "failed"}.`,
+        "next-send",
+      );
+  }
+
   async function readSandbox<T>(read: () => Promise<T>, check: string, timeout?: number) {
     try {
       return { value: await sandboxRpc(read, timeout) };
     } catch (error) {
-      if (active())
-        invalidate(
-          `The ${check} ${error instanceof SandboxTimeout ? "timed out" : "failed"}.`,
-          "next-send",
-        );
+      failedRead(check, error);
     }
   }
 
@@ -351,6 +383,17 @@ export async function openSandboxedThread(
   }
 
   const confined = { kind: "confined", backend: "seatbelt" } as const;
+  async function proofUpdate(operation: () => Promise<void>) {
+    try {
+      await operation();
+      return true;
+    } catch (error) {
+      if (error instanceof SandboxTimeout) throw error;
+      if (active()) invalidate("Copilot could not update the sandbox options.", "next-send");
+      return false;
+    }
+  }
+
   async function prove(deadline: number) {
     let grant: { path: string; contents: string };
     try {
@@ -379,17 +422,22 @@ export async function openSandboxedThread(
       },
     } satisfies SandboxConfig;
     proof = undefined;
-    await update(
-      {
-        tools: {
-          availableTools: [...initialTools, "builtin:bash"],
-          filterPrecedence: "excluded",
-          shell: { initScripts: [{ path: grant.path, shell: "bash" }] },
-        },
-        permissions: { sandbox: policy },
-      },
-      deadline,
-    );
+    if (
+      !(await proofUpdate(() =>
+        update(
+          {
+            tools: {
+              availableTools: [...initialTools, "builtin:bash"],
+              filterPrecedence: "excluded",
+              shell: { initScripts: [{ path: grant.path, shell: "bash" }] },
+            },
+            permissions: { sandbox: policy },
+          },
+          deadline,
+        ),
+      ))
+    )
+      return;
     if (!(await readState(deadline))) return;
     const initialized = await sandboxRpc(
       () => session.rpc.tools.initializeAndValidate(),
@@ -418,7 +466,12 @@ export async function openSandboxedThread(
 
     publishing = true;
     try {
-      await updateTools(sandboxToolList(customTools, confined, workspace), deadline);
+      if (
+        !(await proofUpdate(() =>
+          updateTools(sandboxToolList(customTools, confined, workspace), deadline),
+        ))
+      )
+        return;
       toolListUpdated = true;
     } finally {
       publishing = false;
@@ -441,40 +494,84 @@ export async function openSandboxedThread(
     return !loss && status?.value?.blocked === false;
   }
 
-  async function openProof(deadline: number, beforeSend = false) {
-    if (preflights && !loss) {
-      const proofDeadline = deadline - withdrawToolsMs;
-      const refusal = await sandboxHostRefusal(client, token, proofDeadline - performance.now());
-      if (refusal && !getLoss()) state = refusal;
-      if (!refusal && !getLoss() && (await prove(proofDeadline))) {
-        if (beforeSend && !getLoss()) await checkEnforcement(proofDeadline);
-        let verified: boolean;
-        do {
-          verified = await confirmLatest(proofDeadline);
-        } while (verified && verifiedEpoch !== eventEpoch);
-        if (verified && active() && !getLoss()) {
-          state = confined;
-          retry.failures = 0;
-        }
-      }
+  function recordFailure(
+    failure: Extract<CopilotSandboxState, { kind: "not-confined" }>,
+    count: boolean,
+  ) {
+    const recovery =
+      loss?.recovery ??
+      (failure.reason === "unsupported-host"
+        ? undefined
+        : failure.reason === "preflight-failed"
+          ? "next-send"
+          : "reopen");
+    if (recovery === "next-send" && count && ++retry.failures >= maxFailedReproofs) {
+      const detail = `${sandboxFailureMessage(failure)} Three attempts to check confinement failed.`;
+      state = { ...failure, detail };
+      loss = { cause: detail, recovery: "reopen" };
+    } else if (recovery) {
+      loss ??= { cause: sandboxFailureMessage(failure), recovery };
     }
-    if (state.kind !== "confined")
-      await updateTools(initialTools, preflights ? deadline : undefined);
-    opening = false;
   }
 
-  const recoveryFor = (failure: Extract<CopilotSandboxState, { kind: "not-confined" }>) =>
-    failure.reason === "preflight-failed" ? "next-send" : "reopen";
+  async function openProof(deadline: number, beforeSend = false) {
+    try {
+      if (preflights && !loss) {
+        const proofDeadline = deadline - withdrawToolsMs;
+        const refusal = await sandboxHostRefusal(
+          client,
+          token,
+          proofDeadline - performance.now(),
+        ).catch((error: unknown) => failedRead("sandbox host support check", error));
+        if (refusal && !getLoss()) state = refusal;
+        if (!refusal && !getLoss() && (await prove(proofDeadline))) {
+          if (beforeSend && !getLoss()) await checkEnforcement(proofDeadline);
+          let verified: boolean;
+          do {
+            verified = await confirmLatest(proofDeadline);
+          } while (verified && verifiedEpoch !== eventEpoch);
+          if (verified && active() && !getLoss()) {
+            state = confined;
+            retry.failures = 0;
+          }
+        }
+      }
+      if (state.kind !== "confined")
+        await updateTools(initialTools, preflights ? deadline : undefined);
+    } catch (error) {
+      if (!preflights) throw error;
+      // A pending update may still change the tool list. Send nothing on this session.
+      if (state.kind === "not-confined" && state.reason === "unsupported-host" && !getLoss())
+        throw new SandboxProofBlocked(sandboxFailureMessage(state));
+
+      const cause =
+        error instanceof SandboxTimeout
+          ? "The sandbox options update timed out."
+          : "Copilot could not confirm the sandbox options update.";
+      if (!getLoss() && state.kind === "not-confined" && state.reason !== "preflight-not-run")
+        recordFailure(state, false);
+      if (getLoss()?.recovery !== "reopen") {
+        loss = undefined;
+        invalidate(cause, "next-send");
+      }
+      if (state.kind === "not-confined") recordFailure(state, beforeSend || !!retry.interrupted);
+      retry.interrupted = getLoss()?.recovery === "next-send";
+      throw new SandboxProofBlocked(getLoss()?.cause ?? cause, getLoss()?.recovery);
+    }
+    opening = false;
+    retry.interrupted = false;
+  }
+
   try {
     await openProof(performance.now() + openingProofMs);
-    if (preflights && state.kind === "not-confined")
-      loss ??= { cause: sandboxFailureMessage(state), recovery: recoveryFor(state) };
+    if (preflights && state.kind === "not-confined") recordFailure(state, false);
   } catch (error) {
     await disconnect();
     throw error;
   }
 
   let retryAfterOpen = getLoss()?.recovery === "next-send";
+  let sandboxFailure: Error | undefined;
   async function retryProof() {
     const deadline = performance.now() + (retryAfterOpen ? openingProofMs : sandboxTimeoutMs);
     retryAfterOpen = false;
@@ -488,22 +585,13 @@ export async function openSandboxedThread(
     if (loss?.recovery !== "next-send") return;
     opening = true;
     loss = undefined;
+    state = sandboxUnavailable("preflight-not-run");
     toolListUpdated = false;
     try {
       await openProof(deadline, true);
     } catch (error) {
-      try {
-        options.onSandboxRetryFailed?.(
-          {
-            kind: "not-confined",
-            reason: "preflight-failed",
-            detail: "Copilot could not finish setting up the sandbox.",
-          },
-          "reopen",
-        );
-      } finally {
-        await disconnect();
-      }
+      if (isSandboxProofBlocked(error)) sandboxFailure = error;
+      await disconnect();
       throw error;
     }
     if (state.kind === "not-confined") {
@@ -513,20 +601,12 @@ export async function openSandboxedThread(
       } else if (!active()) {
         options.onSandboxRetryFailed?.(sandboxUnavailable("session-released"));
       } else {
-        const recovery = retryLoss?.recovery ?? recoveryFor(state);
-        if (recovery === "next-send" && ++retry.failures >= maxFailedReproofs) {
-          const detail = `${sandboxFailureMessage(state)} Three attempts to check confinement failed.`;
-          state = { ...state, detail };
-          loss = { cause: detail, recovery: "reopen" };
-        } else {
-          loss ??= { cause: sandboxFailureMessage(state), recovery };
-        }
-        options.onSandboxRetryFailed?.(state, loss.recovery);
+        recordFailure(state, true);
+        options.onSandboxRetryFailed?.(state, getLoss()?.recovery);
       }
     }
   }
 
-  let release: Promise<void> | undefined;
   return {
     sessionId: session.sessionId,
     get connected() {
@@ -537,6 +617,9 @@ export async function openSandboxedThread(
     },
     get sandboxRecovery() {
       return active() ? loss?.recovery : undefined;
+    },
+    get sandboxFailure() {
+      return sandboxFailure;
     },
     on: session.on.bind(session),
     getEvents: session.getEvents.bind(session),

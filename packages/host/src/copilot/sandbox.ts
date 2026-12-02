@@ -129,6 +129,7 @@ export function buildSandboxConfig(
 
 export type CopilotSandboxReason =
   | "unsupported-platform"
+  | "unsupported-host"
   | "preflight-not-run"
   | "preflight-failed"
   | "write-not-blocked"
@@ -147,6 +148,7 @@ export type CopilotSandboxState =
 
 const SANDBOX_FAILURE: Record<CopilotSandboxReason, string> = {
   "unsupported-platform": "Confinement is unavailable on this platform.",
+  "unsupported-host": "This host does not support the Copilot sandbox.",
   "preflight-not-run": "The sandbox preflight did not run.",
   "preflight-failed": "The sandbox preflight failed.",
   "write-not-blocked": "The sandbox preflight did not block an outside write.",
@@ -159,6 +161,7 @@ const SANDBOX_FAILURE: Record<CopilotSandboxReason, string> = {
 export function sandboxFailureMessage(
   state: Extract<CopilotSandboxState, { kind: "not-confined" }>,
 ) {
+  if (state.reason === "unsupported-host") return SANDBOX_FAILURE[state.reason];
   return state.detail ?? SANDBOX_FAILURE[state.reason] ?? SANDBOX_FAILURE["sandbox-not-attested"];
 }
 
@@ -276,16 +279,7 @@ export async function sandboxHostRefusal(client: CopilotClient, token: string, t
     );
     hostSupport.set(client, support);
   }
-  let reply: unknown;
-  try {
-    reply = await support;
-  } catch {
-    return {
-      kind: "not-confined",
-      reason: "sandbox-not-attested",
-      detail: "Sandbox host support check failed.",
-    } as const;
-  }
+  const reply = await support;
   const capabilities =
     isRecord(reply) && Array.isArray(reply.capabilities) ? reply.capabilities : [];
   const missing = requiredCapabilities.find((name) => {
@@ -293,9 +287,8 @@ export async function sandboxHostRefusal(client: CopilotClient, token: string, t
     return entries.length !== 1 || entries[0].supported !== true;
   });
   if (isRecord(reply) && reply.supported === true && !missing) return;
-  const feature = capabilities.find(
-    (entry) => isRecord(entry) && entry.name === missing && entry.supported === false,
-  );
+  const entries = capabilities.filter((entry) => isRecord(entry) && entry.name === missing);
+  const feature = entries.length === 1 && entries[0].supported === false ? entries[0] : undefined;
   const reason = (isRecord(reply) && reply.reason) || (isRecord(feature) && feature.reason);
   const detail =
     typeof reason === "string"
@@ -307,7 +300,10 @@ export async function sandboxHostRefusal(client: CopilotClient, token: string, t
       : "";
   return {
     kind: "not-confined",
-    reason: "sandbox-not-attested",
+    reason:
+      isRecord(reply) && (reply.supported === false || (reply.supported === true && feature))
+        ? "unsupported-host"
+        : "sandbox-not-attested",
     detail:
       detail || (missing ? `Sandbox capability unavailable: ${missing}` : "Sandbox unavailable."),
   } as const;

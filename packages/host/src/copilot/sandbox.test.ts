@@ -409,7 +409,12 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
     onSandboxLost,
     onSandboxRetryFailed,
     permission,
-    open: (resumeId?: string, platform: NodeJS.Platform = "darwin", paths = workspace) =>
+    open: (
+      resumeId?: string,
+      platform: NodeJS.Platform = "darwin",
+      paths = workspace,
+      sandboxRetry?: NonNullable<ThreadSessionOptions["sandboxRetry"]>,
+    ) =>
       openSandboxedThread(
         client as unknown as CopilotClient,
         "fixture-token",
@@ -426,6 +431,7 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
           onPermissionDenied,
           onSandboxLost,
           onSandboxRetryFailed,
+          ...(sandboxRetry ? { sandboxRetry } : {}),
         },
         () => current,
         (operation) => operation(),
@@ -650,44 +656,64 @@ describe("Copilot sandbox preflight and proof", () => {
       "Sandbox capability unavailable: shell",
     ],
     ["missing fields", {}, "Sandbox capability unavailable: shell"],
-  ] as const)("keeps only SPI tools for %s host support", async ([, support, detail]) => {
+  ] as const)("keeps only SPI tools for %s host support", async ([kind, support, detail]) => {
     const runtime = makeRuntime(root, paths);
     runtime.client.rpc.sandbox.getHostSupport.mockResolvedValueOnce(
       support as typeof capture.support,
     );
     const thread = await runtime.open();
-    expect(thread.sandbox).toEqual({ ...attestationFailure, detail });
+    const unsupported = kind === "unsupported" || kind === "unsupported feature";
+    expect(thread.sandbox).toEqual({
+      ...attestationFailure,
+      reason: unsupported ? "unsupported-host" : attestationFailure.reason,
+      detail,
+    });
+    expect(thread.sandboxRecovery).toBe(unsupported ? undefined : "reopen");
     expect(runtime.trace).toEqual(["tool update"]);
     expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+    expect((await thread.send({ prompt: "Ask through SPI tools" })).sandbox.kind).toBe(
+      "not-confined",
+    );
+    expect(runtime.onSandboxRetryFailed).not.toHaveBeenCalled();
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
     await thread.release();
   });
 
-  it.each(["rejects", "times out"])(
+  it.each(["rejects", "times out"] as const)(
     "fails closed and retries when host support %s",
     async (mode) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       const runtime = makeRuntime(root, paths);
       const support = runtime.client.rpc.sandbox.getHostSupport;
-      if (mode === "rejects") support.mockRejectedValueOnce(new Error("support unavailable"));
-      else support.mockReturnValueOnce(deferred<never>().promise);
+      const called = deferred<void>();
+      support.mockImplementation(async () => {
+        called.resolve();
+        if (mode === "rejects") throw new Error("support unavailable");
+        return deferred<never>().promise;
+      });
       const opening = runtime.open();
-      await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
+      await called.promise;
+      if (mode === "times out") await vi.advanceTimersByTimeAsync(7000);
       const thread = await opening;
       expect(thread.sandbox).toEqual({
         ...attestationFailure,
-        detail: "Sandbox host support check failed.",
+        detail: `The sandbox host support check ${mode === "times out" ? "timed out" : "failed"}.`,
       });
+      expect(thread.sandboxRecovery).toBe("next-send");
       expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
       expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-      await thread.release();
+      expect(await runtime.permission(writeRequest(join(root, "linked", "file")))).toEqual(
+        rejected,
+      );
 
-      vi.useRealTimers();
-      for (let index = 0; index < 2; index++) {
-        const resumed = await runtime.open(thread.sessionId);
-        expect(resumed.sandbox).toEqual(confined);
-        await resumed.release();
-      }
-      expect(support).toHaveBeenCalledTimes(2);
+      if (mode === "times out") support.mockResolvedValue(capture.support);
+      for (let index = 0; index < (mode === "rejects" ? 4 : 1); index++)
+        await thread.send({ prompt: "Ask" });
+      expect(support).toHaveBeenCalledTimes(mode === "rejects" ? 4 : 2);
+      expect(thread.sandboxRecovery).toBe(mode === "rejects" ? "reopen" : undefined);
+      if (mode === "times out") expect(thread.sandbox).toEqual(confined);
+      else expect(thread.sandbox).toMatchObject(attestationFailure);
+      await thread.release();
     },
   );
 
@@ -695,20 +721,17 @@ describe("Copilot sandbox preflight and proof", () => {
     ["policy", "false"],
     ["policy", "malformed"],
     ["policy", "rejects"],
-    ["policy", "times out"],
     ["publish", "false"],
     ["publish", "rejects"],
-  ] as const)("disconnects when the %s update %s", async ([phase, mode]) => {
+  ] as const)("withdraws tools and retries when the %s update %s", async ([phase, mode]) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const runtime = makeRuntime(root, paths);
     const update = runtime.session.rpc.options.update;
-    const called = deferred<void>();
     if (phase === "publish") {
       const normal = update.getMockImplementation();
       if (normal) update.mockImplementationOnce(normal);
     }
     update.mockImplementationOnce(async () => {
-      called.resolve();
       switch (mode) {
         case "false":
           return { ...capture.update, success: false };
@@ -716,26 +739,112 @@ describe("Copilot sandbox preflight and proof", () => {
           return {} as typeof capture.update;
         case "rejects":
           throw new Error("update rejected");
-        default:
-          return deferred<never>().promise;
       }
     });
-    const failure = expect(runtime.open()).rejects.toThrow();
-    await called.promise;
-    if (mode === "times out") await vi.advanceTimersByTimeAsync(sandboxTimeoutMs);
-    await failure;
-    expect(runtime.session.disconnect).toHaveBeenCalledOnce();
+    const thread = await runtime.open();
+    expect(thread.sandboxRecovery).toBe("next-send");
+    expect(update).toHaveBeenLastCalledWith(customUpdate);
     expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
     expect(runtime.session.send).not.toHaveBeenCalled();
+    expect((await thread.send({ prompt: "Try again" })).sandbox).toEqual(confined);
+    await thread.release();
   });
 
-  it("retires the runtime when a failed options update cannot disconnect its session", async () => {
+  it("retires the runtime when an unconfirmed withdrawal cannot disconnect its session", async () => {
     const runtime = makeRuntime(root, paths);
-    runtime.session.rpc.options.update.mockResolvedValueOnce({ ...capture.update, success: false });
+    runtime.session.rpc.options.update.mockResolvedValue({ ...capture.update, success: false });
     runtime.session.disconnect.mockRejectedValueOnce(new Error("detach rejected"));
-    await expect(runtime.open()).rejects.toThrow("declined");
+    await expect(runtime.open()).rejects.toThrow("The next send will check confinement again.");
     expect(runtime.client.forceStop).toHaveBeenCalledOnce();
     expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+  });
+
+  it("ends a stalled open with a next step when SPI-only withdrawal takes too long", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const read = deferred<void>();
+    runtime.session.rpc.sandbox.getState.mockImplementationOnce(() => {
+      read.resolve();
+      return deferred<never>().promise;
+    });
+    const update = runtime.session.rpc.options.update;
+    const normal = update.getMockImplementation();
+    if (!normal) throw new Error("Expected the runtime fixture.");
+    update.mockImplementationOnce(normal).mockImplementationOnce(async (request) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return normal(request);
+    });
+    const failure = expect(runtime.open()).rejects.toThrow(
+      "The next send will check confinement again.",
+    );
+    await read.promise;
+    await vi.advanceTimersByTimeAsync(7500);
+    await failure;
+    expect(update).toHaveBeenLastCalledWith(customUpdate);
+    expect(runtime.session.disconnect).toHaveBeenCalledOnce();
+    expect(runtime.session.send).not.toHaveBeenCalled();
+    expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+    await vi.advanceTimersByTimeAsync(100);
+    const healthy = await runtime.open();
+    expect((await healthy.send({ prompt: "Try again" })).sandbox).toEqual(confined);
+    await healthy.release();
+  });
+
+  it.each(["open", "re-prove"] as const)(
+    "ends the %s when a policy update times out and checks again on the next send",
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const runtime = makeRuntime(root, paths);
+      const retry = { failures: 0 };
+      runtime.session.rpc.tools.initializeAndValidate.mockRejectedValueOnce(
+        new Error("validation failed"),
+      );
+      const thread =
+        phase === "re-prove" ? await runtime.open(undefined, "darwin", paths, retry) : undefined;
+      const update = deferred<void>();
+      runtime.session.rpc.options.update.mockImplementationOnce(() => {
+        update.resolve();
+        return deferred<never>().promise;
+      });
+      const failure = expect(
+        thread?.send({ prompt: "Re-prove" }) ?? runtime.open(undefined, "darwin", paths, retry),
+      ).rejects.toThrow(/options update timed out.*next send/i);
+      await update.promise;
+      await vi.advanceTimersByTimeAsync(7000);
+      await failure;
+      expect(runtime.session.send).not.toHaveBeenCalled();
+      expect(runtime.session.disconnect).toHaveBeenCalledOnce();
+      expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
+      expect(retry.failures).toBe(phase === "re-prove" ? 1 : 0);
+      const next = await runtime.open(thread?.sessionId, "darwin", paths, retry);
+      expect((await next.send({ prompt: "Try again" })).sandbox).toEqual(confined);
+      expect(retry.failures).toBe(0);
+      await next.release();
+    },
+  );
+
+  it("caps timed-out options updates even when the next send needs a fresh session", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const runtime = makeRuntime(root, paths);
+    const retry = { failures: 0 };
+    for (const step of [
+      /next send/i,
+      /next send/i,
+      /next send/i,
+      /three attempts.*leave and reopen/i,
+    ]) {
+      const started = deferred<void>();
+      runtime.session.rpc.options.update.mockImplementationOnce(() => {
+        started.resolve();
+        return deferred<never>().promise;
+      });
+      const failure = expect(runtime.open(undefined, "darwin", paths, retry)).rejects.toThrow(step);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(7000);
+      await failure;
+    }
+    expect(retry.failures).toBe(3);
+    expect(runtime.session.send).not.toHaveBeenCalled();
   });
 
   it.each([1, 2, 3])("requires the closed policy in ordered state read %s", async (read) => {

@@ -505,6 +505,7 @@ export class CopilotRuntime {
         ),
       );
       this.threadSessions.set(thread.sessionId, thread);
+      const tokens = this.tokens;
       return {
         sessionId: thread.sessionId,
         get connected() {
@@ -515,6 +516,10 @@ export class CopilotRuntime {
         },
         get sandboxRecovery() {
           return thread.sandboxRecovery;
+        },
+        get sandboxFailure() {
+          const failure = redactError(thread.sandboxFailure, tokens);
+          return failure instanceof Error ? failure : undefined;
         },
         on: thread.on,
         getEvents: thread.getEvents,

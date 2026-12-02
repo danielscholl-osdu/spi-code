@@ -1142,6 +1142,66 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
+  it("quit during an in-flight graceful retirement reaches force-stop within the quit bound", async () => {
+    const runtime = new CopilotRuntime(
+      { appDataDir: "/tmp/spicode", capturedPath: "" },
+      async () => "token",
+    );
+    await runtime.start();
+    fake.stop.mockReturnValueOnce(new Promise(() => {}));
+    using warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const resetting = runtime.reset();
+      void resetting.catch(() => {});
+      await vi.waitFor(() => expect(fake.stop).toHaveBeenCalledOnce());
+      const stopped = vi.fn();
+      void runtime.stop().then(stopped, stopped);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(fake.forceStop).toHaveBeenCalledOnce();
+      expect(stopped).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(warning).toHaveBeenCalledOnce();
+    } finally {
+      await vi.advanceTimersByTimeAsync(5000);
+      vi.useRealTimers();
+    }
+  });
+
+  it("quit during a hung startup ends the open before the startup deadline", async () => {
+    const runtime = new CopilotRuntime(
+      { appDataDir: "/tmp/spicode", capturedPath: "" },
+      async () => "token",
+    );
+    let finishStart = () => {};
+    fake.start.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishStart = resolve;
+        }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const settled = vi.fn();
+      const starting = runtime.start();
+      void starting.catch(settled);
+      await vi.waitFor(() => expect(fake.start).toHaveBeenCalledOnce());
+      await runtime.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: "Copilot runtime is stopped." }),
+      );
+      expect(fake.stop.mock.calls.length + fake.forceStop.mock.calls.length).toBeGreaterThan(0);
+      finishStart();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(runtime.start()).rejects.toThrow("Copilot runtime is stopped.");
+      expect(fake.start).toHaveBeenCalledOnce();
+    } finally {
+      finishStart();
+      await vi.advanceTimersByTimeAsync(15_000);
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["release", "resolves"],
     ["release", "rejects"],
@@ -1422,6 +1482,7 @@ describe("Copilot runtime boundary", () => {
         );
         await expect(next).resolves.toMatchObject({ sessionId: "thread" });
         completeLate();
+        await vi.advanceTimersByTimeAsync(0);
         expect(started).toHaveBeenCalledTimes(2);
         expect(running).toBe(1);
       } finally {
