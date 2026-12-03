@@ -56,5 +56,12 @@ Under CPU load on every core and an fsync loop, the same kills kept the leases 1
 with the carry, and 27 times in 30 without it. Those stores cleared 10 to 17 s after the pid had
 gone, when Windows finished tearing the process down, and no window inside the budget reaches
 them. A host that wasn't writing released all 30 under the same load, within 356 ms of the kill.
-SQLite's busy wait counts its sleeps, not the clock, so a release that waits out its timeout ends
-about 170 ms past it when idle, and more under load.
+That is the ruled outlier: a host killed mid-write under heavy load holds the store's lock for 10
+to 17 s, so quit keeps its leases and exits 1.
+
+SQLite's busy wait counts its sleeps, not the clock, and Windows rounds each short sleep up to its
+15.6 ms tick: a 100 ms busy timeout took 167 to 190 ms, and a release given the whole wait as its
+timeout ended 176 to 262 ms past it, idle. So on Windows each attempt's busy timeout is at most
+100 ms and stops 100 ms before the deadline, and the 25 ms retry polls the rest. Such a release
+ended 2 to 52 ms past the deadline, idle, and up to 409 ms past it with every core busy, where the
+event loop's own timers ran late.

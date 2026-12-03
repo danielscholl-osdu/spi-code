@@ -162,12 +162,26 @@ export const SQLITE_BUSY = 5;
  */
 export const LEASE_RELEASE_WAIT_MS = 1000;
 export const LEASE_RELEASE_RETRY_MS = 25;
+/**
+ * The most SQLite's busy timeout may be for one attempt of the release on Windows. Windows
+ * rounds each of SQLite's short busy sleeps up to its 15.6 ms tick, so a 100 ms timeout took
+ * 167 to 190 ms; an attempt keeps this much of the wait in hand and does not wait inside it.
+ */
+export const LEASE_RELEASE_BUSY_STEP_MS = 100;
 /** SQLite's busy timeout for the release outside Windows, as it was before the `-shm` wait. */
 export const LEASE_RELEASE_BUSY_TIMEOUT_MS = 5000;
 
 /** macOS has no `-shm` wait; its busy timeout stays outside quit's budget, as it was. */
 export function leaseReleaseWaitMs(platform: NodeJS.Platform = process.platform): number {
   return platform === "win32" ? LEASE_RELEASE_WAIT_MS : 0;
+}
+
+/** One Windows attempt's busy timeout, with `leftMs` of the release's wait to go. */
+export function leaseReleaseBusyMs(leftMs: number): number {
+  return Math.max(
+    0,
+    Math.min(LEASE_RELEASE_BUSY_STEP_MS, Math.floor(leftMs) - LEASE_RELEASE_BUSY_STEP_MS),
+  );
 }
 
 /** One per app on Windows: the first release claims it, and a later stop keeps the leases. */
@@ -337,7 +351,7 @@ export async function stopHostAndReleaseLeases(
   const windowMs = Math.max(0, Math.round(deadline - started));
   for (;;) {
     try {
-      releaseLeases(storePath, log, Math.max(0, Math.floor(deadline - now())), () => {
+      releaseLeases(storePath, log, leaseReleaseBusyMs(deadline - now()), () => {
         if (now() > deadline)
           throw new Error(
             `Leases kept: the release took the store's lock after its ${windowMs} ms wait`,
