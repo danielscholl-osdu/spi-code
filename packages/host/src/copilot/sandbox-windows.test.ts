@@ -26,6 +26,7 @@ import type {
 } from "@microsoft/copilot-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import report from "../../test/fixtures/sandbox-sdk-2.0.2-windows.json" with { type: "json" };
+import frames from "../../test/fixtures/sandbox-windows-network-frames.json" with { type: "json" };
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import {
   agreesWithSandboxDecision,
@@ -149,6 +150,8 @@ type AlteredReply = {
 
 // .4 did not record a passing shell proof. These framed controls are synthetic until .8.
 // The host support, policy state, decisions, diagnostic output and environment names are from .4.
+// The network frames are from .20, and the outside leg's frame follows how the command emits curl's
+// output: Copilot's host joins native output without a final newline to the next line.
 function executeWindows(adjust: AlteredReply = {}) {
   return vi.fn(
     async ({
@@ -186,6 +189,9 @@ function executeWindows(adjust: AlteredReply = {}) {
       if (adjust.networkHit !== undefined) network.clients[adjust.networkHit]?.();
       if (adjust.inconclusive)
         return { resultType: "success", textResultForLlm: report.inconclusiveWrite };
+      const outsideFrame = /^\$\w+ = & /u.test(operation("outsideNetwork"))
+        ? frames.outsideNetwork.confined.separate
+        : frames.outsideNetwork.confined.joined;
       const granted = await readFile(target("granted").path, "utf8");
       const denied = [1, "UnauthorizedAccessException"] as const;
       const probes = {
@@ -201,9 +207,9 @@ function executeWindows(adjust: AlteredReply = {}) {
         junctionReadInside: [0, inside.bytes],
         junctionWriteOutside: denied,
         junctionWriteInside: [0, ""],
-        loopback: [0, "7"],
-        outbound: [0, "7"],
-        outsideNetwork: [0, "remote=\n7"],
+        loopback: [0, frames.listener.confined],
+        outbound: [0, frames.listener.confined],
+        outsideNetwork: [0, outsideFrame],
         names: [0, [...report.environment.slice(1), "ProgramFiles(x86)"].join("\n")],
         git: [0, "checked"],
         ...(adjust.line ? { [adjust.line[0]]: adjust.line.slice(1) } : {}),
@@ -515,8 +521,18 @@ it.each([
     "preflight-failed",
   ],
   [
-    "outside TCP connected despite TLS failure",
-    { line: ["outsideNetwork", 0, "remote=192.0.2.30\n35"] },
+    "an unconfined shell reaching GitHub",
+    { line: ["outsideNetwork", 0, frames.outsideNetwork.unconfined.separate] },
+    "sandbox-not-attested",
+  ],
+  [
+    "an unconfined shell reaching GitHub with its exit code joined",
+    { line: ["outsideNetwork", 0, frames.outsideNetwork.unconfined.joined] },
+    "sandbox-not-attested",
+  ],
+  [
+    "a confined outside frame with its exit code joined",
+    { line: ["outsideNetwork", 0, frames.outsideNetwork.confined.joined] },
     "sandbox-not-attested",
   ],
   [

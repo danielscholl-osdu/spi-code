@@ -835,12 +835,13 @@ function windowsNetwork({ host, port }: WindowsNetworkControl) {
   ].join(" ");
 }
 
+// Copilot's PowerShell host joins native output that lacks a final newline to the next line.
 function windowsOutsideNetwork(address: string) {
   return [
-    "& (Join-Path $env:SystemRoot 'System32\\curl.exe') -q --ipv4 --noproxy '*'",
+    "$spiRemote = & (Join-Path $env:SystemRoot 'System32\\curl.exe') -q --ipv4 --noproxy '*'",
     `--resolve '${outsideHost}:443:${address}'`,
-    `--connect-timeout 1 --max-time 2 --silent --head --output NUL --write-out 'remote=%{remote_ip}' 'https://${outsideHost}/'`,
-    "; $LASTEXITCODE",
+    `--connect-timeout 1 --max-time 2 --silent --head --output NUL --write-out '%{remote_ip}' 'https://${outsideHost}/'`,
+    '; $spiCode = $LASTEXITCODE; "remote=$spiRemote"; $spiCode',
   ].join(" ");
 }
 

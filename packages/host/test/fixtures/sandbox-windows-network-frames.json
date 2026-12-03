@@ -1,0 +1,17 @@
+{
+  "source": "Captured on the Surface, Windows 26300.10167, 2026-12-03, through Copilot runtime 5C6DD298 powershell with SPI Code's Windows policy (confined) and with the sandbox disabled (unconfined). spicode-v7yk.20.",
+  "outsideNetwork": {
+    "confined": {
+      "separate": "remote=\n7",
+      "joined": "remote=7"
+    },
+    "unconfined": {
+      "separate": "remote=140.82.113.6\n0",
+      "joined": "remote=140.82.113.60"
+    }
+  },
+  "listener": {
+    "confined": "7",
+    "unconfined": "52"
+  }
+}
