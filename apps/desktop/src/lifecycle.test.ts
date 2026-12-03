@@ -1,11 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { cacheSchema, createContext, emptyCache, factsSchema, Sweeper } from "@spi-code/core";
 import { openRunStore, SweepService } from "@spi-code/host";
@@ -27,6 +28,7 @@ import {
   createLifecycle,
   HOST_KILL_WAIT_MS,
   HOST_STOP_GRACE_MS,
+  LEASE_RELEASE_BUSY_TIMEOUT_MS,
   LEASE_RELEASE_RETRY_MS,
   LEASE_RELEASE_WAIT_MS,
   LEAVE_WAIT_MS,
@@ -594,7 +596,7 @@ it("spends one wait when a failed quit's cleanup stops the host again", async ()
   const attempts = LEASE_RELEASE_WAIT_MS / LEASE_RELEASE_RETRY_MS + 1;
   // The mapping clears 50 ms after the wait ends.
   const mapped = shmMappedOn(LEASES_TABLE, attempts + 2);
-  const wait = { ...syntheticDelay(), window: { spent: false } };
+  const wait = { ...syntheticDelay(), window: { claimed: false } };
   const log = vi.fn();
   try {
     await expect(
@@ -606,9 +608,32 @@ it("spends one wait when a failed quit's cleanup stops the host again", async ()
     expect(mapped.mock.calls.filter(([sql]) => sql === LEASES_TABLE)).toHaveLength(attempts);
     expect(wait.now()).toBe(LEASE_RELEASE_WAIT_MS);
     expect(store.owner()).toBe("late-mapping-host");
-    expect(log).toHaveBeenCalledWith(
-      "Leases kept: their release already spent its wait for the -shm mapping",
-    );
+    expect(log).toHaveBeenCalledWith("Leases kept: quit's release already had its one wait");
+  } finally {
+    mapped.mockRestore();
+    store.close();
+  }
+});
+
+it("rethrows the last 1546 when the retry's timer wakes after the wait has ended", async () => {
+  const store = leaseStore("late-timer-host");
+  // The mapping has cleared by the time the late timer fires.
+  const mapped = shmMappedOn(LEASES_TABLE, LEASE_RELEASE_WAIT_MS / LEASE_RELEASE_RETRY_MS);
+  let clock = 0;
+  const delay = vi.fn(async (ms: number) => {
+    clock += ms;
+    if (clock >= LEASE_RELEASE_WAIT_MS) clock += 50;
+  });
+  try {
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), {
+        platform: "win32",
+        now: () => clock,
+        delay,
+      }),
+    ).rejects.toMatchObject({ errcode: SQLITE_IOERR_TRUNCATE });
+    expect(clock).toBe(LEASE_RELEASE_WAIT_MS + 50);
+    expect(store.owner()).toBe("late-timer-host");
   } finally {
     mapped.mockRestore();
     store.close();
@@ -633,9 +658,9 @@ it("propagates 1546 at once on macOS, where SQLite returns it for any failed tru
 
 it.each([
   ["win32", 2, LEASE_RELEASE_WAIT_MS - 2 * LEASE_RELEASE_RETRY_MS],
-  ["darwin", 0, 0],
+  ["darwin", 0, LEASE_RELEASE_BUSY_TIMEOUT_MS],
 ] as const)(
-  "gives the release on %s only what is left of its wait to spend on a competing lock",
+  "sets the release's busy timeout on %s: what is left of the wait on Windows, 5000 ms on macOS",
   async (platform, mappedFor, busyMs) => {
     const store = leaseStore("busy-host");
     const mapped = shmMappedOn(LEASES_TABLE, mappedFor);
@@ -654,31 +679,65 @@ it.each([
   },
 );
 
-it.each([
-  ["win32", LEASE_RELEASE_WAIT_MS],
-  ["darwin", 0],
-] as const)(
-  "keeps leases once a competing lock outlasts the release's wait on %s",
-  async (platform, waitMs) => {
-    const store = leaseStore("locked-host");
-    const competitor = new DatabaseSync(store.path);
-    competitor.exec("BEGIN IMMEDIATE");
-    const started = performance.now();
+function lockFor(path: string, ms: number) {
+  const worker = new Worker(
+    `const { DatabaseSync } = require("node:sqlite");
+    const { parentPort, workerData } = require("node:worker_threads");
+    const db = new DatabaseSync(workerData.path);
+    db.exec("BEGIN IMMEDIATE");
+    parentPort.postMessage("locked");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.ms);
+    db.exec("ROLLBACK");
+    db.close();`,
+    { eval: true, workerData: { path, ms } },
+  );
+  return {
+    locked: once(worker, "message"),
+    done: once(worker, "exit"),
+  };
+}
+
+it.each(["win32", "darwin"] as const)(
+  "waits out a 250 ms competing lock on %s and releases the leases",
+  async (platform) => {
+    const store = leaseStore("briefly-locked-host");
+    const lock = lockFor(store.path, 250);
     try {
-      await expect(
-        stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform }),
-      ).rejects.toMatchObject({ errcode: 5 });
-      const elapsed = performance.now() - started;
-      expect(elapsed).toBeGreaterThanOrEqual(waitMs - 100);
-      expect(elapsed).toBeLessThan(waitMs + 2000);
-      expect(store.owner()).toBe("locked-host");
+      await lock.locked;
+      await stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform });
+      expect(store.owner()).toBeNull();
     } finally {
-      competitor.exec("ROLLBACK");
-      competitor.close();
+      await lock.done;
       store.close();
     }
   },
 );
+
+it("keeps leases once a competing lock outlasts the release's wait on Windows, and its cleanup keeps them too", async () => {
+  const store = leaseStore("locked-host");
+  const competitor = new DatabaseSync(store.path);
+  competitor.exec("BEGIN IMMEDIATE");
+  const window = { claimed: false };
+  const log = vi.fn();
+  try {
+    const started = performance.now();
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, log, { platform: "win32", window }),
+    ).rejects.toMatchObject({ errcode: 5 });
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(LEASE_RELEASE_WAIT_MS - 100);
+    expect(elapsed).toBeLessThan(LEASE_RELEASE_WAIT_MS + 2000);
+    competitor.exec("ROLLBACK");
+    const cleanup = performance.now();
+    await stopHostAndReleaseLeases(async () => {}, store.path, log, { platform: "win32", window });
+    expect(performance.now() - cleanup).toBeLessThan(100);
+    expect(log).toHaveBeenCalledWith("Leases kept: quit's release already had its one wait");
+    expect(store.owner()).toBe("locked-host");
+  } finally {
+    competitor.close();
+    store.close();
+  }
+});
 
 it("quits cleanly when the run store has no leases table", async () => {
   const directory = mkdtempSync(join(tmpdir(), "spi-quit-no-leases-"));

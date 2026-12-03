@@ -156,15 +156,17 @@ export const SQLITE_IOERR_TRUNCATE = 1546;
  */
 export const LEASE_RELEASE_WAIT_MS = 1000;
 export const LEASE_RELEASE_RETRY_MS = 25;
+/** SQLite's busy timeout for the release outside Windows, as it was before the `-shm` wait. */
+export const LEASE_RELEASE_BUSY_TIMEOUT_MS = 5000;
 
-/** macOS has no `-shm` wait, so its release waits on no competing lock either. */
+/** macOS has no `-shm` wait; its busy timeout stays outside quit's budget, as it was. */
 export function leaseReleaseWaitMs(platform: NodeJS.Platform = process.platform): number {
   return platform === "win32" ? LEASE_RELEASE_WAIT_MS : 0;
 }
 
-/** One per app: once a release has spent its wait, a later stop keeps the leases. */
+/** One per app on Windows: the first release claims it, and a later stop keeps the leases. */
 export interface LeaseReleaseWindow {
-  spent: boolean;
+  claimed: boolean;
 }
 
 export interface LeaseReleaseWait {
@@ -227,7 +229,7 @@ export async function stopHostAndReleaseLeases(
   log: (message: string) => void = console.warn,
   {
     platform = process.platform,
-    window = { spent: false },
+    window = { claimed: false },
     waitMs = leaseReleaseWaitMs(platform),
     now = () => performance.now(),
     delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -235,10 +237,15 @@ export async function stopHostAndReleaseLeases(
 ): Promise<void> {
   await stop();
   if (!storePath || !existsSync(storePath)) return;
-  if (window.spent) {
-    log("Leases kept: their release already spent its wait for the -shm mapping");
+  if (platform !== "win32") {
+    releaseLeases(storePath, log, LEASE_RELEASE_BUSY_TIMEOUT_MS);
     return;
   }
+  if (window.claimed) {
+    log("Leases kept: quit's release already had its one wait");
+    return;
+  }
+  window.claimed = true;
   // The single-instance lock still owns this store. Windows can terminate the
   // utility process without running its SIGTERM lease cleanup.
   const deadline = now() + waitMs;
@@ -247,17 +254,11 @@ export async function stopHostAndReleaseLeases(
       releaseLeases(storePath, log, Math.max(0, Math.floor(deadline - now())));
       return;
     } catch (error) {
-      if (
-        platform !== "win32" ||
-        (error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE
-      )
-        throw error;
+      if ((error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE) throw error;
       const left = deadline - now();
-      if (left <= 0) {
-        window.spent = true;
-        throw error;
-      }
+      if (left <= 0) throw error;
       await delay(Math.min(LEASE_RELEASE_RETRY_MS, left));
+      if (now() > deadline) throw error;
     }
   }
 }
