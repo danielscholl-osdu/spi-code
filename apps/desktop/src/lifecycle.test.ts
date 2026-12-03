@@ -33,6 +33,7 @@ import {
   LEASE_RELEASE_RETRY_MS,
   LEASE_RELEASE_WAIT_MS,
   LEAVE_WAIT_MS,
+  SQLITE_BUSY,
   SQLITE_IOERR_TRUNCATE,
   stopHostAndReleaseLeases,
   stopWithin,
@@ -916,6 +917,226 @@ it("keeps leases once a competing lock outlasts the release's wait on Windows, a
     store.close();
   }
 });
+
+// The shape node:sqlite threw on the Surface when a killed host's lock outlasted the release's busy timeout.
+function busyUntil(now: () => number, freeAt: number) {
+  const prepare = DatabaseSync.prototype.prepare;
+  return vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+    this: DatabaseSync,
+    statement,
+  ) {
+    if (statement === LEASES_TABLE && now() < freeAt)
+      throw Object.assign(new Error("database is locked"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode: SQLITE_BUSY,
+        errstr: "database is locked",
+      });
+    return prepare.call(this, statement);
+  });
+}
+
+function virtualDelay(clock: ReturnType<typeof virtualClock>) {
+  return (ms: number) => new Promise<void>((resolve) => clock.schedule(ms, resolve));
+}
+
+function goneAfterKill(clock: ReturnType<typeof virtualClock>, afterMs: number) {
+  const host = stubbornHost();
+  let goneAt = Number.POSITIVE_INFINITY;
+  host.kill.mockImplementation(() => {
+    goneAt = clock.now() + afterMs;
+  });
+  return { host, gone: () => clock.now() >= goneAt };
+}
+
+it.each([
+  [1500, 3800, null],
+  [Number.POSITIVE_INFINITY, 4000, "carried-host"],
+] as const)(
+  "on Windows, adds the 700 ms of kill wait a host gone 300 ms after its kill left to the release: a store free %s ms in ends at %s",
+  async (freeAfterMs, endsAt, keptOwner) => {
+    const clock = virtualClock();
+    const { host, gone } = goneAfterKill(clock, 300);
+    const carry = { ms: 0 };
+    const goneAt = HOST_STOP_GRACE_MS + 300;
+    const store = leaseStore("carried-host");
+    const busy = busyUntil(clock.now, goneAt + freeAfterMs);
+    try {
+      const result = timed(
+        clock,
+        stopHostAndReleaseLeases(
+          () =>
+            stopWithin(host.stop, host.kill, {
+              gone,
+              carry,
+              schedule: clock.schedule,
+              now: clock.now,
+              log: vi.fn(),
+            }),
+          store.path,
+          vi.fn(),
+          { platform: "win32", carry, now: clock.now, delay: virtualDelay(clock) },
+        ),
+      );
+      await clock.advanceTo(10_000);
+      expect(carry.ms).toBe(700);
+      expect(result.at).toBe(endsAt);
+      if (keptOwner) expect(result.error).toMatchObject({ errcode: SQLITE_BUSY });
+      else expect(result.error).toBeUndefined();
+      expect(store.owner()).toBe(keptOwner);
+    } finally {
+      busy.mockRestore();
+      store.close();
+    }
+  },
+);
+
+it.each([
+  ["whose pid goes inside its grace", 500, { at: 500 }],
+  [
+    "that outlives its kill wait",
+    Number.POSITIVE_INFINITY,
+    {
+      at: HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS,
+      error: new Error("Host did not exit within 1000 ms of a hard kill"),
+    },
+  ],
+] as const)("carries nothing from a host %s", async (_case, goneAt, settled) => {
+  const clock = virtualClock();
+  const host = stubbornHost();
+  host.kill.mockImplementation(() => {});
+  const carry = { ms: 999 };
+  const result = timed(
+    clock,
+    stopWithin(host.stop, host.kill, {
+      gone: () => clock.now() >= goneAt,
+      carry,
+      schedule: clock.schedule,
+      now: clock.now,
+      log: vi.fn(),
+    }),
+  );
+  await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
+  expect(result).toEqual(settled);
+  expect(carry.ms).toBe(0);
+});
+
+it("retries SQLite's busy on Windows until the wait ends, then rethrows the last one", async () => {
+  const freed = leaseStore("briefly-busy-host");
+  const wait = syntheticDelay();
+  let busy = busyUntil(wait.now, 2 * LEASE_RELEASE_RETRY_MS);
+  try {
+    await stopHostAndReleaseLeases(async () => {}, freed.path, vi.fn(), wait);
+    expect(wait.delay.mock.calls).toEqual([[LEASE_RELEASE_RETRY_MS], [LEASE_RELEASE_RETRY_MS]]);
+    expect(freed.owner()).toBeNull();
+  } finally {
+    busy.mockRestore();
+    freed.close();
+  }
+  const kept = leaseStore("busy-host");
+  const held = syntheticDelay();
+  busy = busyUntil(held.now, Number.POSITIVE_INFINITY);
+  try {
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, kept.path, vi.fn(), held),
+    ).rejects.toMatchObject({ errcode: SQLITE_BUSY });
+    expect(held.now()).toBe(LEASE_RELEASE_WAIT_MS);
+    expect(kept.owner()).toBe("busy-host");
+  } finally {
+    busy.mockRestore();
+    kept.close();
+  }
+});
+
+it("on macOS, neither retries busy nor carries the kill wait, and keeps its 5000 ms busy timeout", async () => {
+  const store = leaseStore("mac-busy-host");
+  const wait = syntheticDelay("darwin");
+  const busy = busyUntil(wait.now, Number.POSITIVE_INFINITY);
+  const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+  try {
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), {
+        ...wait,
+        carry: { ms: 700 },
+        budgetMs: QUIT_BUDGET_MS,
+      }),
+    ).rejects.toMatchObject({ errcode: SQLITE_BUSY });
+    expect(wait.delay).not.toHaveBeenCalled();
+    const pragmas = exec.mock.calls.flatMap(([sql]) => sql.match(/busy_timeout = \d+/u) ?? []);
+    expect(pragmas).toEqual([`busy_timeout = ${LEASE_RELEASE_BUSY_TIMEOUT_MS}`]);
+    expect(store.owner()).toBe("mac-busy-host");
+  } finally {
+    exec.mockRestore();
+    busy.mockRestore();
+    store.close();
+  }
+});
+
+it.each([
+  ["takes nothing", 0, 4000],
+  ["takes 5000 ms", 5000, QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS],
+  ["spends the leftover", Number.POSITIVE_INFINITY, QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS],
+] as const)(
+  "ends the Windows release by the tree's start plus its budget and wait when the reap %s",
+  async (_case, reapMs, endsAt) => {
+    const clock = virtualClock();
+    const { host, gone } = goneAfterKill(clock, 300);
+    const carry = { ms: 0 };
+    const reap = vi.fn(
+      (_targets: readonly ProcessIdentity[], waitMs: number) =>
+        new Promise<ProcessIdentity[]>((resolve) =>
+          clock.schedule(Math.min(reapMs, waitMs), () => resolve([])),
+        ),
+    );
+    const store = leaseStore("capped-host");
+    const busy = busyUntil(clock.now, Number.POSITIVE_INFINITY);
+    try {
+      const result = timed(
+        clock,
+        stopHostAndReleaseLeases(
+          () =>
+            stopHostTree(
+              48,
+              () =>
+                stopWithin(host.stop, host.kill, {
+                  gone,
+                  carry,
+                  schedule: clock.schedule,
+                  now: clock.now,
+                  log: vi.fn(),
+                }),
+              {
+                capture: async () => [{ pid: 508, started: "started-508" }],
+                reap,
+                log: vi.fn(),
+                now: clock.now,
+              },
+            ),
+          store.path,
+          vi.fn(),
+          {
+            platform: "win32",
+            carry,
+            budgetMs: QUIT_BUDGET_MS,
+            now: clock.now,
+            delay: virtualDelay(clock),
+          },
+        ),
+      );
+      await clock.advanceTo(20_000);
+      expect(carry.ms).toBe(700);
+      expect(reap).toHaveBeenCalledWith(
+        expect.anything(),
+        QUIT_BUDGET_MS - HOST_STOP_GRACE_MS - 300,
+      );
+      expect(result.at).toBe(endsAt);
+      expect(result.error).toMatchObject({ errcode: SQLITE_BUSY });
+      expect(store.owner()).toBe("capped-host");
+    } finally {
+      busy.mockRestore();
+      store.close();
+    }
+  },
+);
 
 it("quits cleanly when the run store has no leases table", async () => {
   const directory = mkdtempSync(join(tmpdir(), "spi-quit-no-leases-"));

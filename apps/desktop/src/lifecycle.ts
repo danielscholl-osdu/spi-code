@@ -151,8 +151,14 @@ export const HOST_KILL_WAIT_MS = 1000;
  */
 export const SQLITE_IOERR_TRUNCATE = 1546;
 /**
+ * SQLite's 5. On Windows a killed host's lock can outlast the release's busy timeout, so quit
+ * retries it there too.
+ */
+export const SQLITE_BUSY = 5;
+/**
  * How long quit's lease release may take on Windows, its wait for that mapping (23 to 360 ms
- * measured) and SQLite's busy timeout together, before it keeps the leases.
+ * measured) and SQLite's busy timeout together, before it keeps the leases. The part of the kill
+ * wait the host did not use is added to it, up to quit's absolute deadline.
  */
 export const LEASE_RELEASE_WAIT_MS = 1000;
 export const LEASE_RELEASE_RETRY_MS = 25;
@@ -169,10 +175,18 @@ export interface LeaseReleaseWindow {
   claimed: boolean;
 }
 
+/** The part of the kill wait a Windows host did not use, in ms: 0 when no kill ran or it ran out. */
+export interface KillWaitCarry {
+  ms: number;
+}
+
 export interface LeaseReleaseWait {
   platform?: NodeJS.Platform;
   window?: LeaseReleaseWindow;
   waitMs?: number;
+  carry?: KillWaitCarry;
+  /** The host tree's budget: the release ends by the stop's start plus this and `waitMs`. */
+  budgetMs?: number;
   now?(): number;
   delay?(ms: number): Promise<void>;
 }
@@ -185,7 +199,9 @@ interface StopBound {
   killWaitMs?: number;
   /** Reads whether the host's process has gone, for a platform where its exit can be reported late. */
   gone?(): boolean;
+  carry?: KillWaitCarry;
   pollMs?: number;
+  now?(): number;
   schedule?(ms: number, callback: () => void): () => void;
   log?(message: string): void;
 }
@@ -242,7 +258,9 @@ export async function stopWithin(
     graceMs = HOST_STOP_GRACE_MS,
     killWaitMs = HOST_KILL_WAIT_MS,
     gone,
+    carry,
     pollMs = HOST_EXIT_POLL_MS,
+    now = () => performance.now(),
     schedule = (ms, callback) => {
       const timer = setTimeout(callback, ms);
       return () => clearTimeout(timer);
@@ -250,6 +268,7 @@ export async function stopWithin(
     log = console.warn,
   }: StopBound = {},
 ): Promise<void> {
+  if (carry) carry.ms = 0;
   const exited = stop().then(() => "exited" as const);
   const grace = wait(graceMs, schedule);
   const graceGone = poll(gone, pollMs, schedule);
@@ -260,16 +279,21 @@ export async function stopWithin(
     graceGone.cancel();
   }
   log(`Host did not stop within ${graceMs} ms; killing it`);
+  const killedAt = now();
+  const keep = () => {
+    if (carry) carry.ms = Math.min(killWaitMs, Math.max(0, killWaitMs - (now() - killedAt)));
+  };
   try {
     hardKill();
   } catch (error) {
-    if (gone?.()) return;
+    if (gone?.()) return keep();
     throw error;
   }
   const killed = wait(killWaitMs, schedule);
   const killedGone = poll(gone, pollMs, schedule);
   try {
-    if ((await Promise.race([exited, killedGone.exited, killed.elapsed])) === "exited") return;
+    if ((await Promise.race([exited, killedGone.exited, killed.elapsed])) === "exited")
+      return keep();
   } finally {
     killed.cancel();
     killedGone.cancel();
@@ -285,10 +309,13 @@ export async function stopHostAndReleaseLeases(
     platform = process.platform,
     window = { claimed: false },
     waitMs = leaseReleaseWaitMs(platform),
+    carry,
+    budgetMs,
     now = () => performance.now(),
     delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }: LeaseReleaseWait = {},
 ): Promise<void> {
+  const stopped = now();
   await stop();
   if (!storePath || !existsSync(storePath)) return;
   if (platform !== "win32") {
@@ -302,18 +329,24 @@ export async function stopHostAndReleaseLeases(
   window.claimed = true;
   // The single-instance lock still owns this store. Windows can terminate the
   // utility process without running its SIGTERM lease cleanup.
-  const deadline = now() + waitMs;
+  const started = now();
+  const deadline = Math.min(
+    started + waitMs + (carry?.ms ?? 0),
+    budgetMs === undefined ? Number.POSITIVE_INFINITY : stopped + budgetMs + waitMs,
+  );
+  const windowMs = Math.max(0, Math.round(deadline - started));
   for (;;) {
     try {
       releaseLeases(storePath, log, Math.max(0, Math.floor(deadline - now())), () => {
         if (now() > deadline)
           throw new Error(
-            `Leases kept: the release took the store's lock after its ${waitMs} ms wait`,
+            `Leases kept: the release took the store's lock after its ${windowMs} ms wait`,
           );
       });
       return;
     } catch (error) {
-      if ((error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE) throw error;
+      const code = (error as { errcode?: unknown })?.errcode;
+      if (code !== SQLITE_IOERR_TRUNCATE && code !== SQLITE_BUSY) throw error;
       const left = deadline - now();
       if (left <= 0) throw error;
       await delay(Math.min(LEASE_RELEASE_RETRY_MS, left));

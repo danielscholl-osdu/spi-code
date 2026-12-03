@@ -81,7 +81,8 @@ beforeEach(() => {
   const current = harness();
   electron.current = current;
   vi.doMock("electron", () => current);
-  vi.doMock("./host-tree.js", () => ({
+  vi.doMock("./host-tree.js", async (original) => ({
+    ...(await original<typeof import("./host-tree.js")>()),
     stopHostTree: (_pid: number, stop: () => Promise<void>) => stop(),
   }));
   process.argv = ["electron", "."];
