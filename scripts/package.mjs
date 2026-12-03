@@ -467,6 +467,44 @@ export function installProductionDependencies(stage, env) {
  */
 
 /** @param {NodeJS.Platform} [platform] */
+const lockedCodes = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+
+/**
+ * Removes the staging folders, waiting out a file Windows still holds after the smoke's processes
+ * exit. A failed packaging run keeps its own error: a folder left behind then only warns.
+ * @param {string[]} paths
+ * @param {boolean} failed
+ * @param {{ remove?: (path: string) => Promise<void>, wait?: (ms: number) => Promise<void>, attempts?: number }} [options]
+ */
+export async function removeStaging(paths, failed, options = {}) {
+  const {
+    remove = (path) => rm(path, { recursive: true, force: true }),
+    wait = (ms) => new Promise((done) => setTimeout(done, ms)),
+    attempts = 10,
+  } = options;
+  /** @type {unknown[]} */
+  const errors = [];
+  for (const path of paths) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await remove(path);
+        break;
+      } catch (error) {
+        const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+        if (attempt < attempts && code && lockedCodes.has(code)) {
+          await wait(200 * attempt);
+          continue;
+        }
+        errors.push(error);
+        break;
+      }
+    }
+  }
+  if (!errors.length) return;
+  if (!failed) throw errors[0];
+  for (const error of errors) console.warn(`Staging left behind after the failure: ${error}`);
+}
+
 export async function packageDesktop(platform = process.platform) {
   assert(
     platform === process.platform &&
@@ -488,6 +526,7 @@ export async function packageDesktop(platform = process.platform) {
   const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
   /** @param {string} path @param {unknown} value */
   const json = (path, value) => writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+  let failed = false;
   try {
     run(["--filter", "@spi-code/desktop", "build"]);
     // The smoke shows the morning and acknowledged snapshots, which are generated, not committed.
@@ -662,9 +701,11 @@ export async function packageDesktop(platform = process.platform) {
     assertRuntimeEvidence(written, record(written).runtime, resources);
     console.log(`ZIP-extracted packaged smoke passed (${zip}): ${reportPath}`);
     console.log(JSON.stringify(combined, null, 2));
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await rm(stage, { recursive: true, force: true });
-    await rm(extracted, { recursive: true, force: true });
+    await removeStaging([stage, extracted], failed);
   }
 }
 

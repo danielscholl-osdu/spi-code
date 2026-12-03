@@ -8,13 +8,14 @@ import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Data, Resource } from "resedit";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { listenerScanBudget } from "../apps/desktop/src/smoke-listeners.js";
 import {
   assertPackagedIcons,
   assertWindowsIconResources,
   icnsFrameSizes,
   icoFrameSizes,
+  removeStaging,
   stageIconAssets,
   stageMxcBinaries,
   stageRuntimeFiles,
@@ -43,6 +44,86 @@ it.skipIf(process.platform !== "win32").each(["'", "‘", "’", "‚", "‛"])(
     expect(Buffer.from(result.stdout, "base64").toString("utf16le")).toBe(value);
   },
 );
+
+describe("staging cleanup", () => {
+  const locked = (code: string) => Object.assign(new Error(`${code}: locked`), { code });
+  const noWait = async () => {};
+
+  it("waits out a briefly locked folder and removes every path", async () => {
+    const calls: string[] = [];
+    const waits: number[] = [];
+    let held = 2;
+    await removeStaging(["stage", "zip-smoke"], false, {
+      remove: async (path) => {
+        calls.push(path);
+        if (path === "zip-smoke" && held-- > 0) throw locked("EPERM");
+      },
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    expect(calls).toEqual(["stage", "zip-smoke", "zip-smoke", "zip-smoke"]);
+    expect(waits).toEqual([200, 400]);
+  });
+
+  it("throws a cleanup error after a run that passed", async () => {
+    const remove = vi.fn(async () => {
+      throw locked("EBUSY");
+    });
+    await expect(
+      removeStaging(["stage"], false, { remove, wait: noWait, attempts: 3 }),
+    ).rejects.toThrow("EBUSY: locked");
+    expect(remove).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry an error a lock does not explain", async () => {
+    const remove = vi.fn(async () => {
+      throw locked("EACCES");
+    });
+    await expect(removeStaging(["stage"], false, { remove, wait: noWait })).rejects.toThrow(
+      "EACCES",
+    );
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("never replaces a failed run's error with a cleanup error", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const remove = vi.fn(async (_path: string) => {
+      throw locked("EPERM");
+    });
+    const packaging = async () => {
+      let failed = false;
+      try {
+        throw new Error("smoke failed");
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        await removeStaging(["stage", "zip-smoke"], failed, { remove, wait: noWait, attempts: 2 });
+      }
+    };
+    try {
+      await expect(packaging()).rejects.toThrow("smoke failed");
+      expect(remove.mock.calls.map(([path]) => path)).toEqual([
+        "stage",
+        "stage",
+        "zip-smoke",
+        "zip-smoke",
+      ]);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("removes a real staging folder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spi-package-clean-"));
+    await mkdir(join(root, "nested"), { recursive: true });
+    await writeFile(join(root, "nested", "file.txt"), "x");
+    await removeStaging([root], false);
+    await expect(readdir(root)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
 
 describe("production staging", () => {
   const fixtures: string[] = [];
