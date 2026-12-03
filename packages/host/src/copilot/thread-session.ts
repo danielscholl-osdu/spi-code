@@ -39,6 +39,7 @@ import {
   sandboxTimeoutMs,
   sandboxToolList,
   sandboxUnavailable,
+  type WindowsConfinedReport,
   windowsSandboxHostRefusal,
   windowsShell,
 } from "./sandbox.js";
@@ -430,6 +431,7 @@ export async function openSandboxedThread(
   }
 
   const confined = { kind: "confined", backend: backend ?? "seatbelt" } as const;
+  let windowsReport: WindowsConfinedReport | undefined;
   async function proofUpdate(operation: () => Promise<void>) {
     try {
       await operation();
@@ -444,6 +446,7 @@ export async function openSandboxedThread(
   async function prove(deadline: number) {
     if (!sandboxConfig) return;
     let grant: { path: string; contents: string };
+    windowsReport = undefined;
     try {
       await cleanSetup();
       setupDir = await mkdtemp(join(runtimePaths.canaryRoot, "shell-"));
@@ -656,6 +659,14 @@ export async function openSandboxedThread(
         }
       },
       runtimePaths.packages,
+      runtimePaths.sessionState === undefined
+        ? undefined
+        : {
+            sessionDir: join(runtimePaths.sessionState, session.sessionId),
+            report: (report) => {
+              windowsReport = report;
+            },
+          },
     );
   }
 
@@ -726,7 +737,7 @@ export async function openSandboxedThread(
             verified = await confirmLatest(proofDeadline);
           } while (verified && verifiedEpoch !== eventEpoch);
           if (verified && active() && !getLoss()) {
-            state = confined;
+            state = windowsReport ? { ...confined, ...windowsReport } : confined;
             retry.failures = 0;
           }
         }

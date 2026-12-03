@@ -73,7 +73,12 @@ async function probeWindowsThread(client, runtimePath, appData) {
     assert.deepEqual(tools, ["custom:spi_brief"]);
     return {
       switch: windowsConfinementSwitch,
-      switchedOn: { supported: support.supported, state: switchedOn, tools },
+      switchedOn: {
+        supported: support.supported,
+        state: switchedOn,
+        tools,
+        listing: "listing" in switchedOn ? switchedOn.listing : "not-read",
+      },
       switchedOff: { state: switchedOff, tools: sandboxToolList(custom, switchedOff, workspace) },
     };
   } finally {

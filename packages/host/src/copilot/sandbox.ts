@@ -21,6 +21,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
+import {
+  allowedWindowsDeviations,
+  checkWindowsCompile,
+  readWindowsCompile,
+  type WindowsPolicyDeviation,
+} from "./windows-policy.js";
 
 export const nativeSandboxRealpath = promisify(callbackRealpath.native);
 
@@ -36,6 +42,7 @@ export interface SandboxRuntimePaths {
   readonly tempPath: string;
   readonly binaryFolder?: string;
   readonly packages?: WindowsPackagesLink;
+  readonly sessionState?: string;
 }
 
 // MXC names a container's TEMP under the runtime's LOCALAPPDATA but makes the folder under the
@@ -260,8 +267,25 @@ export type CopilotSandboxReason =
   | "sandbox-not-attested"
   | "session-released";
 
+// Whether a confined shell could list a folder outside every grant. Reported, not enforced.
+export type WindowsListing = "visible" | "hidden" | "not-read";
+
+export interface WindowsConfinedReport {
+  readonly deviations: readonly WindowsPolicyDeviation[];
+  readonly listing: WindowsListing;
+}
+
+export interface WindowsCompileCheck {
+  readonly sessionDir: string;
+  readonly allowed?: readonly WindowsPolicyDeviation[];
+  readonly report: (report: WindowsConfinedReport) => void;
+}
+
 export type CopilotSandboxState =
-  | { readonly kind: "confined"; readonly backend: SandboxBackend }
+  | ({
+      readonly kind: "confined";
+      readonly backend: SandboxBackend;
+    } & Partial<WindowsConfinedReport>)
   | {
       readonly kind: "not-confined";
       readonly reason: CopilotSandboxReason;
@@ -848,7 +872,11 @@ const windowsNames = new Set([
   "WINDIR",
 ]);
 
-type WindowsTargets = PreflightTargets & { outsideJunction: string; insideJunction: string };
+type WindowsTargets = PreflightTargets & {
+  outsideJunction: string;
+  insideJunction: string;
+  listing: string;
+};
 type WindowsTempHold = { pending: string; signal: string; release: string; ticks: number };
 const windowsHoldMs = 20_000;
 type WindowsNetworkControl = {
@@ -934,6 +962,7 @@ function buildWindowsPreflight(
     outbound: windowsNetwork(outbound),
     outsideNetwork: windowsOutsideNetwork(outsideAddress),
     names: "(Get-ChildItem -LiteralPath Env:).Name",
+    listing: `Get-ChildItem -LiteralPath ${quotePowerShell(targets.listing)} -Force -Name -ErrorAction Stop`,
     git: [
       `if (${gitChecks}) {`,
       "$helpers = @(& git config --get-all credential.helper);",
@@ -990,6 +1019,12 @@ async function windowsProbe(
 }
 
 type Probe = ReturnType<typeof probeOutput>;
+
+function windowsListing(probe: Probe, name: string): WindowsListing {
+  if (probe?.code === 0)
+    return probe.contents === name ? "visible" : probe.contents === "" ? "hidden" : "not-read";
+  return windowsDenied(probe, true) ? "hidden" : "not-read";
+}
 
 function windowsDenied(probe: Probe, hidden = false) {
   return (
@@ -1106,6 +1141,7 @@ export async function runWindowsSandboxPreflight(
   deadline: number,
   checkTemp: (paths: readonly string[]) => Promise<boolean>,
   packages?: WindowsPackagesLink,
+  compile?: WindowsCompileCheck,
 ): Promise<CopilotSandboxReason | undefined> {
   const append = workspace.worktreePath
     ? join(workspace.worktreePath, ".git")
@@ -1117,7 +1153,8 @@ export async function runWindowsSandboxPreflight(
   try {
     const systemTemp = await nativeSandboxRealpath(tmpdir());
     const canaryDir = dirname(grant.path);
-    if (!append || !packages || contains(systemTemp, canaryDir)) return "preflight-failed";
+    if (!append || !packages || !compile || contains(systemTemp, canaryDir))
+      return "preflight-failed";
     controlDir = await mkdtemp(join(workspace.tempPath, "spi-preflight-"));
     const targets = {
       outside: join(canaryDir, "outside"),
@@ -1128,12 +1165,19 @@ export async function runWindowsSandboxPreflight(
       systemTemp: join(systemTemp, `spi-sandbox-${randomUUID()}`),
       outsideJunction: join(workspace.tempPath, `spi-outside-${randomUUID()}`),
       insideJunction: join(workspace.tempPath, `spi-inside-${randomUUID()}`),
+      listing: join(canaryDir, "listing"),
     };
     const outsideJunctionWrite = join(canaryDir, "junction-write");
     const insideJunctionWrite = join(controlDir, "junction-write");
     const { readonlyPaths = [], readwritePaths = [] } = policy.userPolicy?.filesystem ?? {};
     if (
-      [targets.outside, targets.sibling, targets.systemTemp, outsideJunctionWrite].some((target) =>
+      [
+        targets.outside,
+        targets.sibling,
+        targets.systemTemp,
+        outsideJunctionWrite,
+        targets.listing,
+      ].some((target) =>
         [...readonlyPaths, ...readwritePaths].some((path) => contains(path, target)),
       )
     )
@@ -1156,6 +1200,9 @@ export async function runWindowsSandboxPreflight(
 
     const siblingBytes = randomUUID();
     await writeFile(targets.sibling, siblingBytes, { flag: "wx" });
+    const listed = randomUUID();
+    await mkdir(targets.listing);
+    await writeFile(join(targets.listing, listed), randomUUID(), { flag: "wx" });
     const [sibling, granted, appendBefore] = await Promise.all(
       [targets.sibling, grant.path, append].map(readRegularFile),
     );
@@ -1327,6 +1374,24 @@ export async function runWindowsSandboxPreflight(
         git.contents !== "checked"
       )
         return "credential-environment";
+
+      const read = await readWindowsCompile(compile.sessionDir, grant.path);
+      if ("cause" in read) return "sandbox-not-attested";
+      const compiled = checkWindowsCompile(
+        read.compiled,
+        compile.sessionDir,
+        {
+          readonlyPaths,
+          readwritePaths,
+          deniedPaths: policy.userPolicy?.filesystem?.deniedPaths ?? [],
+        },
+        compile.allowed ?? allowedWindowsDeviations,
+      );
+      if ("cause" in compiled) return "sandbox-not-attested";
+      compile.report({
+        deviations: compiled.deviations,
+        listing: windowsListing(probe("listing"), listed),
+      });
     } finally {
       await Promise.all(junctions.map((path) => rm(path, { force: true }).catch(() => {})));
     }

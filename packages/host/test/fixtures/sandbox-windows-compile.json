@@ -1,0 +1,45 @@
+{
+  "source": "Captured on the Surface, Windows 26300.10167, 2026-12-03: the compile Copilot runtime 5C6DD298 wrote to the session's policies folder for SPI Code's preflight with the confinement switch on, paths moved under C:\\Probe. spicode-v7yk.22.",
+  "sessionDir": "C:\\Probe\\app\\copilot\\session-state\\981b4bc5-0453-40b5-8cb5-23a1c91b1b2e",
+  "compiled": {
+    "version": "1.0.0",
+    "network": {
+      "egress": {
+        "default": "deny"
+      },
+      "ingress": {
+        "default": "deny",
+        "hostLoopback": "deny"
+      }
+    },
+    "filesystem": {
+      "readonlyPaths": [
+        "C:\\Probe\\app\\copilot\\session-state\\981b4bc5-0453-40b5-8cb5-23a1c91b1b2e\\events.jsonl",
+        "C:\\Probe\\clone",
+        "C:\\Probe\\clone\\.git",
+        "C:\\Probe\\clone\\.git\\config",
+        "C:\\Probe\\clone\\.git\\hooks",
+        "C:\\Probe\\app\\sandbox-checks\\shell-F9ziIz\\granted.txt",
+        "C:\\Probe\\sdk\\copilot-sdk-win32-x64"
+      ],
+      "readwritePaths": [
+        "C:\\Probe\\app\\copilot\\session-state\\981b4bc5-0453-40b5-8cb5-23a1c91b1b2e\\files",
+        "C:\\Probe\\app\\thread-temp"
+      ],
+      "deniedPaths": ["C:\\Probe\\app\\copilot\\runtime-temp"],
+      "clearPolicyOnExit": true
+    },
+    "ui": {
+      "allowWindows": true
+    },
+    "captureDenials": {
+      "mode": "block",
+      "outputPath": "C:\\Probe\\app\\copilot\\session-state\\981b4bc5-0453-40b5-8cb5-23a1c91b1b2e\\sandbox-denials\\denials.json"
+    },
+    "processContainer": {
+      "filesystem": {
+        "enumeratePaths": ["C:\\"]
+      }
+    }
+  }
+}

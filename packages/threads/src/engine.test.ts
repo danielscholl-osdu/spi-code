@@ -1124,6 +1124,10 @@ it.each([
       JSON.stringify({ type: "thread.settled", reason: "operator", settledAt: at, extra: true }),
   },
   {
+    name: "unknown sandbox report",
+    payload: () => JSON.stringify({ type: "thread.sandbox", message: "Notice", report: "refused" }),
+  },
+  {
     name: "malformed landed target",
     payload: () =>
       JSON.stringify({
@@ -1154,6 +1158,25 @@ it.each([
     status: "Can't be read",
     done: false,
   });
+  database.close();
+});
+
+it("journals a confined sandbox report beside a refusal and reads both back", () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine } = harness(database);
+  const id = engine.create({ scope: "partition" });
+  engine.reportSandbox(id, "Copilot is unconfined.");
+  engine.reportSandbox(id, "File names are visible to Copilot.", "confined");
+  const payloads = database
+    .prepare("SELECT payload FROM thread_engine_journal WHERE thread_id = ? ORDER BY sequence")
+    .all(id)
+    .map(({ payload }) => JSON.parse(String(payload)));
+  expect(payloads.slice(-2)).toEqual([
+    { type: "thread.sandbox", message: "Copilot is unconfined." },
+    { type: "thread.sandbox", message: "File names are visible to Copilot.", report: "confined" },
+  ]);
+  const reopened = harness(database).engine;
+  expect(reopened.list().find((thread) => thread.id === id)?.status).not.toBe("Can't be read");
   database.close();
 });
 

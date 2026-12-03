@@ -89,7 +89,7 @@ export type TimelineEntry =
   | TurnEnd
   | Approval
   | ModelSwitch
-  | { kind: "sandbox"; id: string; message: string };
+  | { kind: "sandbox"; id: string; message: string; report?: "confined" };
 
 export interface ContextChip {
   id: string;

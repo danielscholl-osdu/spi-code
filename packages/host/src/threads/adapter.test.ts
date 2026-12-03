@@ -39,7 +39,7 @@ import { openStore } from "../store/open.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { isSpiReadTool } from "../tools/spi-reads.js";
 import { projectWatch } from "../watch/project.js";
-import { CopilotThreadAdapter } from "./adapter.js";
+import { CopilotThreadAdapter, DRIVE_VISIBLE } from "./adapter.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { askingPermission } from "./permissions.js";
 import { ThreadRoutes } from "./routes.js";
@@ -2384,6 +2384,45 @@ it.each([
   expect(open.mock.calls[2]?.[1].resumeId).toBe(reconnected.id);
   expect(open.mock.calls[2]?.[1].sandboxRetry).toBe(options?.sandboxRetry);
   expect(open.mock.calls[2]?.[1].sandboxRetry?.failures).toBe(0);
+});
+
+it.each([
+  [
+    "a confined Windows session whose container lists the drive",
+    {
+      kind: "confined",
+      backend: "process_container",
+      deviations: ["drive-enumeration", "windows-ui"],
+      listing: "visible",
+    },
+    true,
+  ],
+  [
+    "a confined Windows session without the drive grant",
+    { kind: "confined", backend: "process_container", deviations: [], listing: "hidden" },
+    false,
+  ],
+  ["a confined macOS session", sandbox, false],
+] as const)("reports what Copilot can see on each turn of %s", async (_name, state, shown) => {
+  const { runtime, sessions } = recordedRuntime("first-sdk");
+  const [first] = sessions;
+  if (!first) throw new Error("Incomplete recording");
+  first.sandboxState = state;
+  first.send.mockImplementation(async () => ({ messageId: first.messageId, sandbox: state }));
+  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  for (const count of [1, 2]) {
+    const request = port.send({ prompt: "Ask" });
+    await port.waitForSend(first, request, count);
+    first.begin(`turn-${count}`);
+    first.finish(`turn-${count}`);
+    expect(await port.response(request)).toMatchObject({ payload: { outcome: "completed" } });
+  }
+  const notices = port.events().filter((event) => event.type === "thread.sandbox");
+  expect(notices).toEqual(
+    shown
+      ? [1, 2].map(() => expect.objectContaining({ message: DRIVE_VISIBLE, report: "confined" }))
+      : [],
+  );
 });
 
 it("keeps the sandbox recovery step when a failed re-prove is still disconnecting", async () => {

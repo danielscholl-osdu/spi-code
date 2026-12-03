@@ -501,7 +501,12 @@ export class CopilotRuntime {
           client,
           token,
           canonical,
-          { canaryRoot, tempPath: this.threadRuntimeTemp, ...(packages ? { packages } : {}) },
+          {
+            canaryRoot,
+            tempPath: this.threadRuntimeTemp,
+            sessionState: join(this.options.appDataDir, "copilot", "session-state"),
+            ...(packages ? { packages } : {}),
+          },
           options,
           () => !released && this.client === client && connected(client),
           (operation) =>
