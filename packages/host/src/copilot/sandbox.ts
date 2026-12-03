@@ -12,7 +12,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 
-const nativeRealpath = promisify(callbackRealpath.native);
+export const nativeSandboxRealpath = promisify(callbackRealpath.native);
 
 export interface SandboxWorkspace {
   readonly clonePath?: string;
@@ -84,10 +84,9 @@ function checkWorkspace(workspace: SandboxWorkspace): void {
 
 export async function canonicalSandboxWorkspace(
   workspace: SandboxWorkspace,
+  resolvePath: (path: string) => Promise<string> = realpath,
 ): Promise<SandboxWorkspace> {
   checkWorkspace(workspace);
-  const resolvePath =
-    sandboxBackend(process.platform) === "process_container" ? nativeRealpath : realpath;
   const { clonePath, worktreePath, tempPath, toolchainPaths = [] } = workspace;
   const [clone, worktree, temp, tools] = await Promise.all([
     clonePath === undefined ? undefined : resolvePath(clonePath),
@@ -152,8 +151,8 @@ export async function buildWindowsSandboxConfig(
   runtimeTemp: string,
   binaryFolder: string,
 ): Promise<SandboxConfig> {
-  const binary = await nativeRealpath(binaryFolder);
-  const temp = await nativeRealpath(runtimeTemp);
+  const binary = await nativeSandboxRealpath(binaryFolder);
+  const temp = await nativeSandboxRealpath(runtimeTemp);
   const policy = buildSandboxConfig(
     { ...workspace, toolchainPaths: [...(workspace.toolchainPaths ?? []), binary] },
     temp,
@@ -169,7 +168,7 @@ export async function buildWindowsSandboxConfig(
       if (ancestor === parent) throw new Error("The Windows sandbox drive is unavailable.");
       parent = ancestor;
     }
-    if ((await nativeRealpath(parent)) !== parent)
+    if ((await nativeSandboxRealpath(parent)) !== parent)
       throw new Error("Windows sandbox paths must use their resolved spelling.");
   }
   if (
@@ -212,6 +211,7 @@ export type CopilotSandboxState =
       readonly kind: "not-confined";
       readonly reason: CopilotSandboxReason;
       readonly detail?: string;
+      readonly hostSupportUnconfirmed?: true;
     };
 
 const SANDBOX_FAILURE: Record<CopilotSandboxReason, string> = {
@@ -232,6 +232,8 @@ export function sandboxFailureMessage(
   state: Extract<CopilotSandboxState, { kind: "not-confined" }>,
 ) {
   if (state.reason === "unsupported-host") return SANDBOX_FAILURE[state.reason];
+  if (state.reason === "unsupported-windows-host" && state.hostSupportUnconfirmed)
+    return state.detail ?? "The sandbox host support check could not be completed.";
   if (state.reason === "unsupported-windows-host")
     return [SANDBOX_FAILURE[state.reason], state.detail].filter(Boolean).join(" ");
   return state.detail ?? SANDBOX_FAILURE[state.reason] ?? SANDBOX_FAILURE["sandbox-not-attested"];
@@ -375,6 +377,8 @@ export async function sandboxHostRefusal(
   if (isRecord(reply) && reply.supported === true && !missing) return;
   const entries = capabilities.filter((entry) => isRecord(entry) && entry.name === missing);
   const feature = entries.length === 1 && entries[0].supported === false ? entries[0] : undefined;
+  const unsupported =
+    isRecord(reply) && (reply.supported === false || (reply.supported === true && !!feature));
   const reason = windows
     ? feature?.reason || (isRecord(reply) && reply.reason)
     : (isRecord(reply) && reply.reason) || feature?.reason;
@@ -390,11 +394,12 @@ export async function sandboxHostRefusal(
     kind: "not-confined",
     reason: windows
       ? "unsupported-windows-host"
-      : isRecord(reply) && (reply.supported === false || (reply.supported === true && feature))
+      : unsupported
         ? "unsupported-host"
         : "sandbox-not-attested",
     detail:
       detail || (missing ? `Sandbox capability unavailable: ${missing}` : "Sandbox unavailable."),
+    ...(windows && !unsupported ? { hostSupportUnconfirmed: true as const } : {}),
   } as const;
 }
 
@@ -414,6 +419,7 @@ export async function windowsSandboxHostRefusal(
     onNoAnswer?.();
     return {
       ...sandboxUnavailable("unsupported-windows-host"),
+      hostSupportUnconfirmed: true,
       detail:
         error instanceof SandboxTimeout
           ? "The sandbox host support check timed out."
@@ -907,7 +913,13 @@ async function windowsProbe(
       return;
     const text = result.textResultForLlm.replaceAll("\r\n", "\n");
     if (!text.split("\n").includes(`${invocation.id}:end`)) return;
-    return { text, probe: (name: string) => probeOutput(text, invocation.id, name) };
+    return {
+      text,
+      probe: (name: string) => {
+        const frame = probeOutput(text, invocation.id, name);
+        return frame && { ...frame, contents: frame.contents.replace(/\n$/u, "") };
+      },
+    };
   } finally {
     authorize(undefined);
   }
@@ -1035,7 +1047,7 @@ export async function runWindowsSandboxPreflight(
   let loopback: WindowsNetworkControl | undefined;
   let outbound: WindowsNetworkControl | undefined;
   try {
-    const systemTemp = await nativeRealpath(tmpdir());
+    const systemTemp = await nativeSandboxRealpath(tmpdir());
     const canaryDir = dirname(grant.path);
     if (!append || contains(systemTemp, canaryDir)) return "preflight-failed";
     controlDir = await mkdtemp(join(workspace.tempPath, "spi-preflight-"));
@@ -1094,7 +1106,7 @@ export async function runWindowsSandboxPreflight(
       ] as const) {
         await symlink(target, path, "junction");
         junctions.push(path);
-        if ((await nativeRealpath(path)) !== target) return "preflight-failed";
+        if ((await nativeSandboxRealpath(path)) !== target) return "preflight-failed";
       }
       const observers = await Promise.allSettled([
         observeWindowsNetwork("127.0.0.1", deadline),

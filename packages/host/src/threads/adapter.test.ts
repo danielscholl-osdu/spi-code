@@ -2417,19 +2417,33 @@ it("keeps the sandbox recovery step when a failed re-prove is still disconnectin
   expect(await port.response(next)).toMatchObject({ payload: { outcome: "completed" } });
 });
 
-it.each(["next-send", "reopen", "unsupported"] as const)(
+it.each(["next-send", "reopen", "unsupported", "unsupported-windows"] as const)(
   "reports the first open's %s result at most once and applies it at reconnect",
   async (failure) => {
     const { runtime, sessions, open } = recordedRuntime("first-sdk", "reconnected-sdk");
     const [first, reconnected] = sessions;
     if (!first || !reconnected) throw new Error("Incomplete recording");
-    first.sandboxRecovery = failure === "unsupported" ? undefined : failure;
+    first.sandboxRecovery =
+      failure === "unsupported" || failure === "unsupported-windows" ? undefined : failure;
     const reasons = {
       "next-send": "preflight-failed",
       reopen: "write-not-blocked",
       unsupported: "unsupported-host",
+      "unsupported-windows": "unsupported-windows-host",
     } as const;
-    first.sandboxState = { kind: "not-confined", reason: reasons[failure] };
+    first.sandboxState =
+      failure === "unsupported-windows"
+        ? {
+            kind: "not-confined",
+            reason: reasons[failure],
+            detail: "ProcessContainer is unavailable",
+          }
+        : { kind: "not-confined", reason: reasons[failure] };
+    if (failure === "unsupported-windows")
+      first.send.mockImplementationOnce(async () => ({
+        messageId: first.messageId,
+        sandbox: first.sandboxState,
+      }));
     if (failure === "next-send") {
       first.send.mockImplementationOnce(async () => {
         open.mock.calls[0]?.[1].onSandboxRetryFailed?.(
@@ -2453,6 +2467,22 @@ it.each(["next-send", "reopen", "unsupported"] as const)(
     expect(notices[0]?.message).not.toMatch(/still/i);
     if (failure === "next-send") {
       expect(notices[0]?.message).toMatch(/second proof failed.*next send/i);
+    } else if (failure === "unsupported-windows") {
+      const message = expect.stringMatching(
+        /Windows 11 24H2 build 26100\.9278.*ProcessContainer is unavailable/u,
+      );
+      expect(notices[0]?.message).toEqual(message);
+      const record = port
+        .events()
+        .find((event) => event.type === "tool.started" && event.name === "sandbox.unavailable");
+      expect(record).toBeDefined();
+      expect(port.events()).toContainEqual(
+        expect.objectContaining({
+          type: "tool.finished",
+          callId: record && "callId" in record ? record.callId : undefined,
+          result: expect.objectContaining({ message, detail: "ProcessContainer is unavailable" }),
+        }),
+      );
     } else if (failure === "unsupported") {
       expect(notices[0]?.message).toMatch(/host does not support the Copilot sandbox/i);
       expect(notices[0]?.message).not.toMatch(/reopen/i);
@@ -2524,6 +2554,36 @@ it.each(["next-send", "reopen"] as const)(
     expect(open.mock.calls[2]?.[1].skipSandboxProof).toBe(recovery === "reopen" ? true : undefined);
   },
 );
+
+it("clears an old reopen requirement after a Windows host refusal is reported", async () => {
+  const { runtime, sessions, open } = recordedRuntime("first-sdk", "next-sdk");
+  const [first, next] = sessions;
+  if (!first || !next) throw new Error("Incomplete recording");
+  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  const initial = port.send({ prompt: "Ask" });
+  await port.waitForSend(first, initial);
+  first.begin(first.id);
+  first.finish(first.id);
+  await port.response(initial);
+  const options = open.mock.calls[0]?.[1];
+  options?.onSandboxLost?.({ cause: "The earlier sandbox policy changed.", recovery: "reopen" });
+  options?.onSandboxRetryFailed?.({
+    kind: "not-confined",
+    reason: "unsupported-windows-host",
+    detail: "ProcessContainer is unavailable",
+  });
+  await port.waitForEvent(
+    (event) =>
+      event.type === "thread.sandbox" && event.message.includes("ProcessContainer is unavailable"),
+  );
+  first.connected = false;
+  const again = port.send({ prompt: "Ask again" });
+  await port.waitForSend(next, again);
+  expect(open.mock.calls[1]?.[1].skipSandboxProof).toBeUndefined();
+  next.begin(next.id);
+  next.finish(next.id);
+  await port.response(again);
+});
 
 it("stores settle, un-settle and seen through the thread routes", async () => {
   const { runtime } = recordedRuntime();
