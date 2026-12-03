@@ -35,8 +35,8 @@ function saveReport(report: unknown): void {
 function fail(error: unknown): void {
   if (failing) return;
   failing = true;
-  // A failed quit's cleanup ends by the quit's own deadline, not 2 s after the failure.
-  const deadline = desktop.stopDeadline();
+  // On Windows a failed quit's cleanup ends by the quit's own deadline; elsewhere 2 s after the failure.
+  const deadline = process.platform === "win32" ? desktop.stopDeadline() : undefined;
   setTimeout(
     () => process.exit(1),
     deadline === undefined ? 2000 : Math.max(0, deadline - performance.now()),

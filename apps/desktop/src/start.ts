@@ -71,8 +71,11 @@ export function createDesktop({
   /** The first stop's end: its tree's budget and the lease release's wait. */
   let stopDeadline: number | undefined;
   let exitConfirmed: UtilityProcess | undefined;
+  /** Set by the first stop: a host started after it would outlive quit unstopped. */
+  let stopBegun = false;
 
   async function stopHost(): Promise<void> {
+    stopBegun = true;
     // No restart may replace the host between its pid's capture and its stop.
     supervisor?.hold();
     const host = child;
@@ -95,11 +98,16 @@ export function createDesktop({
     };
     const gone = hostGone(pid);
     const carry = { ms: 0 };
+    // Listened for from the capture on, so a stop that fails still ends at this host's exit.
+    const reported =
+      gone && host ? new Promise<void>((resolve) => host.once("exit", () => resolve())) : undefined;
     await stopHostAndReleaseLeases(
       async () => {
         // A failed quit's cleanup stops again; a host whose exit was confirmed needs no new capture.
         if (host && host === exitConfirmed) return;
-        await stopHostTree(pid, () => stopWithin(stop, kill, gone ? { gone, carry } : {}));
+        await stopHostTree(pid, () =>
+          stopWithin(stop, kill, gone && reported ? { gone, reported, carry } : {}),
+        );
         exitConfirmed = host;
       },
       storePath,
@@ -243,6 +251,7 @@ export function createDesktop({
         args = () => [hostStorePath],
         clock?: ConstructorParameters<typeof HostSupervisor<UtilityProcess>>[0]["clock"],
       ) {
+        if (stopBegun) return;
         supervisor = new HostSupervisor<UtilityProcess>({
           spawn: () => forkHost(args()),
           onSpawn: ports.onSpawn,
