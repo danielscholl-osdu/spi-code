@@ -2290,15 +2290,21 @@ async function ownershipWithSupportedNode(ctx) {
 
 /**
  * @param {string} directory
+ * @param {string} script
+ */
+function ownershipWorkloadCommand(directory, script) {
+  return windows
+    ? `"${process.execPath}" -e "${script.replaceAll('"', '\\"')}" -- "${directory}"`
+    : `${quote(process.execPath)} -e ${quote(script)} -- ${quote(directory)}`;
+}
+
+/**
+ * @param {string} directory
  * @param {number} timeoutMs
- * @param {string} [command]
+ * @param {string} command
  * @param {boolean} [worker]
  */
 function launchOwned(directory, timeoutMs, command, worker = false) {
-  const fixture = join(directory, "workload.cjs");
-  command ??= windows
-    ? `"${process.execPath}" "${fixture}"`
-    : `${quote(process.execPath)} ${quote(fixture)}`;
   /** @type {import("@microsoft/mxc-sdk/v1").ContainerRequest} */
   const request = {
     command,
@@ -2459,7 +2465,6 @@ async function ownership(ctx) {
         ? ownershipStartMs + 400
         : ownershipStartMs + 4500;
     const fixtureLifetime = windows && scenario === "timeout" ? timeoutMs + 6000 : 9000;
-    const launch = launchOwned(dir, timeoutMs);
     const workerStderrPath = join(dir, "worker.stderr");
     const workerResultPath = join(dir, "worker-mxc.json");
     const script = `
@@ -2470,13 +2475,14 @@ ${windows ? 'console.error("Row 12 fixture entered Node");' : ""}
 const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${fixtureLifetime - 500})"], {stdio: "ignore", windowsHide: true});
 child.once("spawn", () => {
   ${windows ? 'console.error("Row 12 fixture spawned its child");' : ""}
-  const target = join(__dirname, "pids.json");
+  const target = join(process.argv[1], "pids.json");
   writeFileSync(target + ".tmp", JSON.stringify([process.pid, child.pid]));
   renameSync(target + ".tmp", target);
 });
 setTimeout(() => {}, ${fixtureLifetime});
 `;
     await writeFile(join(dir, "workload.cjs"), script);
+    const launch = launchOwned(dir, timeoutMs, ownershipWorkloadCommand(dir, script));
     /** @type {Awaited<ReturnType<typeof launch.start>> | undefined} */
     let workload;
     /** @type {import("node:child_process").ChildProcess | undefined} */
@@ -3102,9 +3108,17 @@ if (process.argv[2] === "--outbound-listener") {
   }
 } else if (process.argv[2] === workerArg) {
   const root = process.argv[3];
-  const launch = root ? launchOwned(root, ownershipWorkerTimeoutMs, undefined, true) : undefined;
+  /** @type {ReturnType<typeof launchOwned> | undefined} */
+  let launch;
   try {
-    if (!launch) throw new Error("Ownership worker needs a fixture path");
+    if (!root) throw new Error("Ownership worker needs a fixture path");
+    const script = await readFile(join(root, "workload.cjs"), "utf8");
+    launch = launchOwned(
+      root,
+      ownershipWorkerTimeoutMs,
+      ownershipWorkloadCommand(root, script),
+      true,
+    );
     if (windows) console.error("Starting MXC ownership worker request");
     const workload = await launch.start();
     await workload.wait();
