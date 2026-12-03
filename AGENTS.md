@@ -23,11 +23,12 @@ Each page owns its own topic. For Today and its Forks tab, `spi-code-today.md` w
 Work is tracked in beads (`bd`, prefix `spicode`), built in parallel worktrees, reviewed by a different provider, and landed by `scripts/land`. No GitHub issues or pull requests. `docs/sdlc.md` has the whole flow.
 
 1. Work only on a claimed bead, in its own worktree, on branch `bead/<id>`. Never edit in the main checkout.
-2. One bead, one author, one review, one landing. Anything outside the bead's acceptance becomes a new bead.
-3. A different provider reviews what you wrote, and the pass is recorded on the bead.
-4. Land only with `scripts/land <id>`. Never commit, merge or push to `main` by hand, unless the maintainer asks for a design or process change made there directly.
-5. If a bead labelled `main-broken` is open, fixing it comes first.
-6. Never close a bead without a landed commit or a stated reason.
+2. Before you claim a bead and after each handoff, run `bd sync`. "Beads" in `.agents/orchestration/rules.md` has the rest.
+3. One bead, one author, one review, one landing. Anything outside the bead's acceptance becomes a new bead.
+4. A different provider reviews what you wrote, and the pass is recorded on the bead.
+5. Land only with `scripts/land <id>`. Never commit, merge or push to `main` by hand, unless the maintainer asks for a design or process change made there directly.
+6. If a bead labelled `main-broken` is open, fixing it comes first.
+7. Never close a bead without a landed commit or a stated reason.
 
 | Skill | Use it to |
 |---|---|
