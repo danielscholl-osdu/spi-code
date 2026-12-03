@@ -824,21 +824,29 @@ it.each([
   },
 );
 
-function lockFor(path: string, ms: number) {
+/** With `gated`, the lock's `ms` count from `start()` rather than from taking the lock. */
+function lockFor(path: string, ms: number, gated = false) {
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  if (!gated) gate[0] = 1;
   const worker = new Worker(
     `const { DatabaseSync } = require("node:sqlite");
     const { parentPort, workerData } = require("node:worker_threads");
     const db = new DatabaseSync(workerData.path);
     db.exec("BEGIN IMMEDIATE");
     parentPort.postMessage("locked");
+    Atomics.wait(workerData.gate, 0, 0);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.ms);
     db.exec("ROLLBACK");
     db.close();`,
-    { eval: true, workerData: { path, ms } },
+    { eval: true, workerData: { path, ms, gate } },
   );
   return {
     locked: once(worker, "message"),
     done: once(worker, "exit"),
+    start() {
+      Atomics.store(gate, 0, 1);
+      Atomics.notify(gate, 0);
+    },
   };
 }
 
@@ -860,11 +868,25 @@ it.each(["win32", "darwin"] as const)(
 
 it("keeps leases when a competing writer unlocks just after the release's wait on Windows", async () => {
   const store = leaseStore("just-late-host");
-  const lock = lockFor(store.path, LEASE_RELEASE_WAIT_MS + 40);
+  const lock = lockFor(store.path, LEASE_RELEASE_WAIT_MS + 40, true);
+  // The writer's 1040 ms start when the release reads its start, the clock's first read after the stop.
+  let stopped = false;
+  const now = () => {
+    const at = performance.now();
+    if (stopped) lock.start();
+    return at;
+  };
   try {
     await lock.locked;
     await expect(
-      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform: "win32" }),
+      stopHostAndReleaseLeases(
+        async () => {
+          stopped = true;
+        },
+        store.path,
+        vi.fn(),
+        { platform: "win32", now },
+      ),
     ).rejects.toThrow();
     expect(store.owner()).toBe("just-late-host");
   } finally {
