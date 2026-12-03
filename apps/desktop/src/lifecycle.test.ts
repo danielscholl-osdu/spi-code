@@ -18,7 +18,7 @@ import {
   identifyProcesses,
   type ProcessIdentity,
   QUIT_BUDGET_MS,
-  QUIT_WORST_CASE_MS,
+  quitWorstCaseMs,
   reapProcesses,
   stopHostTree,
 } from "./host-tree.js";
@@ -27,7 +27,6 @@ import {
   createLifecycle,
   HOST_KILL_WAIT_MS,
   HOST_STOP_GRACE_MS,
-  LEASE_BUSY_TIMEOUT_MS,
   LEASE_RELEASE_RETRY_MS,
   LEASE_RELEASE_WAIT_MS,
   LEAVE_WAIT_MS,
@@ -632,6 +631,55 @@ it("propagates 1546 at once on macOS, where SQLite returns it for any failed tru
   }
 });
 
+it.each([
+  ["win32", 2, LEASE_RELEASE_WAIT_MS - 2 * LEASE_RELEASE_RETRY_MS],
+  ["darwin", 0, 0],
+] as const)(
+  "gives the release on %s only what is left of its wait to spend on a competing lock",
+  async (platform, mappedFor, busyMs) => {
+    const store = leaseStore("busy-host");
+    const mapped = shmMappedOn(LEASES_TABLE, mappedFor);
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    const wait = syntheticDelay(platform);
+    try {
+      await stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), wait);
+      const pragmas = exec.mock.calls.flatMap(([sql]) => sql.match(/busy_timeout = \d+/u) ?? []);
+      expect(pragmas.at(-1)).toBe(`busy_timeout = ${busyMs}`);
+      expect(store.owner()).toBeNull();
+    } finally {
+      exec.mockRestore();
+      mapped.mockRestore();
+      store.close();
+    }
+  },
+);
+
+it.each([
+  ["win32", LEASE_RELEASE_WAIT_MS],
+  ["darwin", 0],
+] as const)(
+  "keeps leases once a competing lock outlasts the release's wait on %s",
+  async (platform, waitMs) => {
+    const store = leaseStore("locked-host");
+    const competitor = new DatabaseSync(store.path);
+    competitor.exec("BEGIN IMMEDIATE");
+    const started = performance.now();
+    try {
+      await expect(
+        stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform }),
+      ).rejects.toMatchObject({ errcode: 5 });
+      const elapsed = performance.now() - started;
+      expect(elapsed).toBeGreaterThanOrEqual(waitMs - 100);
+      expect(elapsed).toBeLessThan(waitMs + 500);
+      expect(store.owner()).toBe("locked-host");
+    } finally {
+      competitor.exec("ROLLBACK");
+      competitor.close();
+      store.close();
+    }
+  },
+);
+
 it("quits cleanly when the run store has no leases table", async () => {
   const directory = mkdtempSync(join(tmpdir(), "spi-quit-no-leases-"));
   const path = join(directory, "runs.sqlite");
@@ -850,11 +898,11 @@ it("bounds quit by the capture, the host's grace and kill wait, and the reap's o
   expect(DESCENDANT_REAP_MS).toBe(DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS);
 });
 
-it("states quit's Windows worst case as its window, tree, -shm and busy waits", () => {
-  expect(QUIT_WORST_CASE_MS).toBe(15000);
-  expect(QUIT_WORST_CASE_MS).toBe(
-    LEAVE_WAIT_MS + QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS + LEASE_BUSY_TIMEOUT_MS,
-  );
+it("states quit's worst case as its window, tree and lease release: 9 s on Windows, 8 s on macOS", () => {
+  expect(quitWorstCaseMs("win32")).toBe(9000);
+  expect(quitWorstCaseMs("win32")).toBe(LEAVE_WAIT_MS + QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS);
+  expect(quitWorstCaseMs("darwin")).toBe(8000);
+  expect(quitWorstCaseMs("darwin")).toBe(LEAVE_WAIT_MS + QUIT_BUDGET_MS);
 });
 
 it.each([1200, 7350])("keeps quit within 7.5 s when %i ms are already spent", async (elapsedMs) => {

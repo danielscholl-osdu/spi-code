@@ -36,23 +36,21 @@ opened the store as soon as Electron reported the exit:
   80 runs, because starting the process took longer than the mapping lasted. The smoke run
   below is the only time host start hit it.
 
-**Fix.** On Windows only, both callers retry only 1546, every 25 ms, for up to 2000 ms (about
-5.5 times the slowest measured window). Then they rethrow it. On macOS, SQLite's unix VFS can
-also return 1546 when a truncate fails, and there it means something else, so both callers
-propagate it at once.
-- **Quit:** the lease release waits asynchronously, for `LEASE_RELEASE_WAIT_MS` in
-  `apps/desktop/src/lifecycle.ts`. Quit still keeps a host's leases rather than clearing
-  them while the host's mapping is present. One window per app: when a failed quit's
-  cleanup stops the host again, it skips the release once its wait is spent, and the kept
-  leases expire on their own. The wait lives in the desktop so that quit doesn't load the
-  host package into Electron's main process.
-- **Quit's worst case on Windows** is `QUIT_WORST_CASE_MS` in `apps/desktop/src/host-tree.ts`:
-  the window's acknowledgement `LEAVE_WAIT_MS` (500), the host tree's `QUIT_BUDGET_MS` (7500),
-  the `-shm` wait `LEASE_RELEASE_WAIT_MS` (2000) and SQLite's `LEASE_BUSY_TIMEOUT_MS` (5000),
-  so 15000 ms. The busy timeout stacks because a 1546 followed by a real competing lock
-  spends the whole wait and then the whole timeout (5.37 s measured). It applies once, since
-  a busy error is not retried. macOS has no `-shm` wait, so 13000 ms.
-- **Host start:** `openStore` waits synchronously, for `SHM_RELEASE_WAIT_MS` in
+**Fix.** On Windows only, both callers retry only 1546, every 25 ms, then rethrow it. On
+macOS, SQLite's unix VFS can also return 1546 when a truncate fails, and there it means
+something else, so both callers propagate it at once.
+- **Quit:** the lease release waits asynchronously, for up to `LEASE_RELEASE_WAIT_MS` (1000,
+  about 2.8 times the slowest measured window) in `apps/desktop/src/lifecycle.ts`. Each try
+  sets SQLite's busy timeout to what is left of that wait, so a competing lock cannot extend
+  it. macOS waits for neither, so its busy timeout is 0. Quit still keeps a host's leases
+  rather than clearing them while the host's mapping is present. One window per app: when a
+  failed quit's cleanup stops the host again, it skips the release once its wait is spent,
+  and the kept leases expire on their own. The wait lives in the desktop so that quit doesn't
+  load the host package into Electron's main process.
+- **Quit's worst case** is `quitWorstCaseMs` in `apps/desktop/src/host-tree.ts`: the window's
+  acknowledgement `LEAVE_WAIT_MS` (500), the host tree's `QUIT_BUDGET_MS` (7500) and the lease
+  release, so 9000 ms on Windows and 8000 ms on macOS.
+- **Host start:** `openStore` waits synchronously, for up to `SHM_RELEASE_WAIT_MS` (2000) in
   `packages/host/src/store/shm.ts`, before the host serves anything. Only opening the
   connection and entering WAL are retried. The migrations run once after that, and a 1546
   from them, such as at the shrink's `wal_checkpoint(TRUNCATE)` after the schema committed,

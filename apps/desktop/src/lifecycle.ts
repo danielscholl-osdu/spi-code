@@ -150,11 +150,17 @@ export const HOST_KILL_WAIT_MS = 1000;
  * SQLite's unix VFS returns it for any failed truncate, so quit retries it only on Windows.
  */
 export const SQLITE_IOERR_TRUNCATE = 1546;
-/** How long quit waits for that mapping to go before it keeps the leases: 23 to 360 ms measured. */
-export const LEASE_RELEASE_WAIT_MS = 2000;
+/**
+ * How long quit's lease release may take on Windows, its wait for that mapping (23 to 360 ms
+ * measured) and SQLite's busy timeout together, before it keeps the leases.
+ */
+export const LEASE_RELEASE_WAIT_MS = 1000;
 export const LEASE_RELEASE_RETRY_MS = 25;
-/** How long the release's statements wait on a competing lock; it can start just before the wait ends. */
-export const LEASE_BUSY_TIMEOUT_MS = 5000;
+
+/** macOS has no `-shm` wait, so its release waits on no competing lock either. */
+export function leaseReleaseWaitMs(platform: NodeJS.Platform = process.platform): number {
+  return platform === "win32" ? LEASE_RELEASE_WAIT_MS : 0;
+}
 
 /** One per app: once a release has spent its wait, a later stop keeps the leases. */
 export interface LeaseReleaseWindow {
@@ -222,7 +228,7 @@ export async function stopHostAndReleaseLeases(
   {
     platform = process.platform,
     window = { spent: false },
-    waitMs = LEASE_RELEASE_WAIT_MS,
+    waitMs = leaseReleaseWaitMs(platform),
     now = () => performance.now(),
     delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }: LeaseReleaseWait = {},
@@ -238,7 +244,7 @@ export async function stopHostAndReleaseLeases(
   const deadline = now() + waitMs;
   for (;;) {
     try {
-      releaseLeases(storePath, log);
+      releaseLeases(storePath, log, Math.max(0, Math.floor(deadline - now())));
       return;
     } catch (error) {
       if (
@@ -256,10 +262,10 @@ export async function stopHostAndReleaseLeases(
   }
 }
 
-function releaseLeases(storePath: string, log: (message: string) => void): void {
+function releaseLeases(storePath: string, log: (message: string) => void, busyMs: number): void {
   const db = new DatabaseSync(storePath);
   try {
-    db.exec(`PRAGMA busy_timeout = ${LEASE_BUSY_TIMEOUT_MS}; PRAGMA synchronous = FULL`);
+    db.exec(`PRAGMA busy_timeout = ${busyMs}; PRAGMA synchronous = FULL`);
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'leases'").get()) {
       log("Run store has no leases table; nothing to release");
       return;
