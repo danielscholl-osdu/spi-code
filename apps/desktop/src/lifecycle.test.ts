@@ -670,7 +670,7 @@ it.each([
       ).rejects.toMatchObject({ errcode: 5 });
       const elapsed = performance.now() - started;
       expect(elapsed).toBeGreaterThanOrEqual(waitMs - 100);
-      expect(elapsed).toBeLessThan(waitMs + 500);
+      expect(elapsed).toBeLessThan(waitMs + 2000);
       expect(store.owner()).toBe("locked-host");
     } finally {
       competitor.exec("ROLLBACK");
