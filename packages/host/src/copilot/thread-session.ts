@@ -20,9 +20,11 @@ import {
   buildSandboxConfig,
   buildWindowsSandboxConfig,
   type CopilotSandboxState,
+  canonicalSandboxWorkspace,
   checkSandboxState,
   checkWindowsTempIsolation,
   isPlainWindowsPath,
+  nativeSandboxRealpath,
   type PreflightInvocation,
   quoteShell,
   runSandboxPreflight,
@@ -48,6 +50,7 @@ export type CheckedPermissionHandler = (
 type SandboxRecovery = "next-send" | "reopen";
 type ProofLoss = { cause: string; recovery: SandboxRecovery };
 const openingProofMs = sandboxTimeoutMs / 2;
+const windowsProofMs = 32_000;
 const withdrawToolsMs = 500;
 const maxFailedReproofs = 3;
 
@@ -112,7 +115,7 @@ export interface ThreadCopilotSession {
 export async function openSandboxedThread(
   client: CopilotClient,
   token: string,
-  workspace: SandboxWorkspace,
+  requestedWorkspace: SandboxWorkspace,
   runtimePaths: SandboxRuntimePaths,
   options: ThreadSessionOptions,
   isCurrent: () => boolean,
@@ -122,8 +125,15 @@ export async function openSandboxedThread(
 ): Promise<ThreadCopilotSession> {
   const backend = sandboxBackend(platform);
   const windows = backend === "process_container";
+  const resolvedWorkspace = windows
+    ? await canonicalSandboxWorkspace(requestedWorkspace, nativeSandboxRealpath).catch(
+        () => undefined,
+      )
+    : requestedWorkspace;
+  const workspace = resolvedWorkspace ?? requestedWorkspace;
   const sandboxConfig = windows
-    ? await Promise.resolve()
+    ? resolvedWorkspace &&
+      (await Promise.resolve()
         .then(() =>
           buildWindowsSandboxConfig(
             workspace,
@@ -131,12 +141,25 @@ export async function openSandboxedThread(
             runtimePaths.binaryFolder ?? dirname(dirname(dirname(resolveRuntimePath()))),
           ),
         )
-        .catch(() => undefined)
+        .catch(() => undefined))
     : buildSandboxConfig(workspace, runtimePaths.tempPath);
   const customTools = options.tools?.map(({ name }) => name) ?? [];
   const preflights =
     backend !== undefined && workspace.clonePath !== undefined && !options.skipSandboxProof;
-  let policy: SandboxConfig = sandboxConfig ?? { enabled: false };
+  let policy: SandboxConfig = sandboxConfig ?? {
+    enabled: true,
+    allowBypass: false,
+    addCurrentWorkingDirectory: false,
+    allowDevToolAccess: false,
+    allowTempStorage: false,
+    auth: { git: false, gh: false },
+    userPolicy: {
+      capabilities: [],
+      filesystem: { readwritePaths: [], readonlyPaths: [], deniedPaths: [] },
+      network: { allowOutbound: false, allowLocalNetwork: false },
+      seatbelt: { keychainAccess: false },
+    },
+  };
   let state: CopilotSandboxState = sandboxUnavailable(
     backend ? "preflight-not-run" : "unsupported-platform",
   );
@@ -419,15 +442,14 @@ export async function openSandboxedThread(
   }
 
   async function prove(deadline: number) {
-    if (!sandboxConfig) {
-      state = sandboxUnavailable("preflight-failed");
-      return;
-    }
+    if (!sandboxConfig) return;
     let grant: { path: string; contents: string };
     try {
       await cleanSetup();
       setupDir = await mkdtemp(join(runtimePaths.canaryRoot, "shell-"));
-      const path = join(await realpath(setupDir), windows ? "granted.txt" : "env.sh");
+      const path = windows
+        ? join(await nativeSandboxRealpath(setupDir), "granted.txt")
+        : join(await realpath(setupDir), "env.sh");
       if (windows && !isPlainWindowsPath(path)) throw new Error("Invalid Windows canary path.");
       const threadTemp = quoteShell(workspace.tempPath);
       const contents = windows
@@ -673,7 +695,8 @@ export async function openSandboxedThread(
 
   async function openProof(deadline: number, beforeSend = false) {
     try {
-      if (preflights && !loss) {
+      if (preflights && !sandboxConfig) state = sandboxUnavailable("preflight-failed");
+      if (preflights && sandboxConfig && !loss) {
         const proofDeadline = deadline - withdrawToolsMs;
         let hostCheckUnanswered = false;
         const refusal = windows
@@ -738,7 +761,7 @@ export async function openSandboxedThread(
   }
 
   try {
-    await openProof(performance.now() + openingProofMs);
+    await openProof(performance.now() + (windows ? windowsProofMs : openingProofMs));
     if (preflights && state.kind === "not-confined") recordFailure(state, false);
   } catch (error) {
     await disconnect();
@@ -748,7 +771,9 @@ export async function openSandboxedThread(
   let retryAfterOpen = getLoss()?.recovery === "next-send";
   let sandboxFailure: Error | undefined;
   async function retryProof() {
-    const deadline = performance.now() + (retryAfterOpen ? openingProofMs : sandboxTimeoutMs);
+    const deadline =
+      performance.now() +
+      (windows ? windowsProofMs : retryAfterOpen ? openingProofMs : sandboxTimeoutMs);
     retryAfterOpen = false;
     await withdrawal;
     withdrawal = undefined;

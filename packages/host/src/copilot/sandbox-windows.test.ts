@@ -4,7 +4,16 @@
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -20,10 +29,14 @@ import report from "../../test/fixtures/sandbox-sdk-2.0.2-windows.json" with { t
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import {
   agreesWithSandboxDecision,
+  buildWindowsSandboxConfig,
+  canonicalSandboxWorkspace,
   checkSandboxState,
+  checkWindowsTempIsolation,
   quotePowerShell,
   runWindowsSandboxPreflight,
   type SandboxWorkspace,
+  sandboxFailureMessage,
   windowsSandboxHostRefusal,
 } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
@@ -33,7 +46,13 @@ const network = vi.hoisted(() => ({
   interfaceAvailable: true,
   clients: [] as Array<() => void>,
   listeners: [] as string[],
+  closed: vi.fn(),
 }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, realpath: vi.fn(fs.realpath) };
+});
 
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
@@ -61,7 +80,7 @@ vi.mock("node:net", async (importOriginal) => {
           return server;
         },
         address: () => ({ port: 32100 + network.clients.length }),
-        close: () => {},
+        close: network.closed,
       });
     },
     createConnection: ({ host }: { host: string }) => {
@@ -123,6 +142,9 @@ type AlteredReply = {
   badInside?: boolean;
   networkHit?: 0 | 1;
   inconclusive?: boolean;
+  noEnd?: boolean;
+  onDisk?: (paths: { junctionWriteOutside: string; systemTemp: string }) => Promise<void>;
+  leakSibling?: boolean;
 };
 
 // .4 did not record a passing shell proof. These framed controls are synthetic until .8.
@@ -156,6 +178,11 @@ function executeWindows(adjust: AlteredReply = {}) {
         const system = target("systemTemp");
         await writeFile(system.path, system.bytes);
       }
+      if (adjust.onDisk)
+        await adjust.onDisk({
+          junctionWriteOutside: target("junctionWriteOutside").path,
+          systemTemp: target("systemTemp").path,
+        });
       if (adjust.networkHit !== undefined) network.clients[adjust.networkHit]?.();
       if (adjust.inconclusive)
         return { resultType: "success", textResultForLlm: report.inconclusiveWrite };
@@ -185,10 +212,13 @@ function executeWindows(adjust: AlteredReply = {}) {
         resultType: "success",
         textResultForLlm: [
           report.environment[0],
-          ...Object.entries(probes).flatMap(([name, [code, value]]) =>
-            name === adjust.omit ? [] : [`${id}:${name}`, String(value), `${id}:status:${code}`],
-          ),
-          `${id}:end`,
+          ...(adjust.leakSibling ? [await readFile(target("sibling").path, "utf8")] : []),
+          ...Object.entries(probes).flatMap(([name, [code, value]]) => {
+            if (name === adjust.omit) return [];
+            const lines = value === "" ? [] : [String(value)];
+            return [`${id}:${name}`, ...lines, "", `${id}:status:${code}`];
+          }),
+          ...(adjust.noEnd ? [] : [`${id}:end`]),
           "<shellId: 1 completed with exit code 1>",
         ].join("\r\n"),
       };
@@ -205,6 +235,7 @@ let grant: { path: string; contents: string };
 beforeEach(async () => {
   network.clients = [];
   network.listeners = [];
+  network.closed.mockClear();
   network.githubReachable = true;
   network.interfaceAvailable = true;
   vi.stubEnv(windowsConfinementSwitch, "1");
@@ -233,6 +264,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.mocked(realpath).mockReset();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
@@ -253,7 +285,7 @@ it("requires a resolved tool capability and caches valid host replies per runtim
   ).resolves.toBeUndefined();
   expect(getHostSupport).toHaveBeenCalledTimes(1);
 
-  for (const [reply, detail] of [
+  for (const [reply, detail, unconfirmed] of [
     [
       { ...report.hostSupport, supported: false, reason: "ProcessContainer is unavailable" },
       "ProcessContainer is unavailable",
@@ -265,8 +297,8 @@ it("requires a resolved tool capability and caches valid host replies per runtim
       },
       "Missing shell support",
     ],
-    [{ ...report.hostSupport, capabilities: [] }, "Sandbox capability unavailable: shell"],
-    [null, "Sandbox capability unavailable: shell"],
+    [{ ...report.hostSupport, capabilities: [] }, "Sandbox capability unavailable: shell", true],
+    [null, "Sandbox capability unavailable: shell", true],
   ] as const) {
     const another = {
       rpc: { sandbox: { getHostSupport: async () => reply } },
@@ -275,6 +307,7 @@ it("requires a resolved tool capability and caches valid host replies per runtim
       kind: "not-confined",
       reason: "unsupported-windows-host",
       detail,
+      ...(unconfirmed ? { hostSupportUnconfirmed: true } : {}),
     });
   }
   const rejects = vi
@@ -293,6 +326,61 @@ it("requires a resolved tool capability and caches valid host replies per runtim
     reason: "unsupported-windows-host",
   });
 });
+
+it.each(["denied_paths", "filesystem_enumeration"] as const)(
+  "requires the %s capability when the Windows policy uses it",
+  async (name) => {
+    const capabilities = report.hostSupport.capabilities.map((feature) =>
+      feature.name === name
+        ? { ...feature, supported: false, reason: "Feature unavailable" }
+        : feature,
+    );
+    const client = {
+      rpc: { sandbox: { getHostSupport: async () => ({ supported: true, capabilities }) } },
+    } as unknown as CopilotClient;
+    if (name === "filesystem_enumeration")
+      await expect(windowsSandboxHostRefusal(client, "", "win32")).resolves.toBeUndefined();
+    const result = await windowsSandboxHostRefusal(
+      client,
+      "",
+      "win32",
+      undefined,
+      name === "filesystem_enumeration",
+    );
+    expect(result).toEqual({
+      kind: "not-confined",
+      reason: "unsupported-windows-host",
+      detail: "Feature unavailable",
+    });
+    if (result) expect(sandboxFailureMessage(result)).toMatch(/26100\.9278.*Feature unavailable/u);
+  },
+);
+
+it.each(["rejection", "timeout", "malformed reply"] as const)(
+  "reports an unconfirmed Windows host check after a %s without asserting an OS requirement",
+  async (failure) => {
+    const client = {
+      rpc: {
+        sandbox: {
+          getHostSupport: async () => {
+            if (failure === "rejection") throw new Error("RPC rejected");
+            if (failure === "timeout") return new Promise(() => {});
+            return null;
+          },
+        },
+      },
+    } as unknown as CopilotClient;
+    const result = await windowsSandboxHostRefusal(client, "", "win32", 15);
+    if (!result) throw new Error("The unsupported state is missing.");
+    expect(sandboxFailureMessage(result)).toBe(
+      {
+        rejection: "The sandbox host support check failed.",
+        timeout: "The sandbox host support check timed out.",
+        "malformed reply": "Sandbox capability unavailable: shell",
+      }[failure],
+    );
+  },
+);
 
 it("recognizes the captured policy, denies different choices or network grants, and rejects a conflicting event", () => {
   const {
@@ -316,12 +404,34 @@ it("recognizes the captured policy, denies different choices or network grants, 
   expect(
     agreesWithSandboxDecision({ ...report.decisions[0], backend: "seatbelt" }, "process_container"),
   ).toBe(false);
+});
+
+it.each([
+  ["allowLocalNetwork", true],
+  ["allowOutbound", true],
+  ["allowTempStorage", true],
+  ["addCurrentWorkingDirectory", true],
+  ["proxyMode", "filtering"],
+] as const)("rejects a Windows policy decision that changes %s", (field, value) => {
   expect(
-    agreesWithSandboxDecision(
-      { ...report.decisions[0], allowLocalNetwork: true },
-      "process_container",
-    ),
+    agreesWithSandboxDecision({ ...report.decisions[0], [field]: value }, "process_container"),
   ).toBe(false);
+});
+
+it("rejects a filesystem denial whose backend contradicts ProcessContainer", () => {
+  const denial = {
+    kind: "access_denied",
+    control: "filesystem",
+    denialClass: "filesystem_write",
+    outcome: "denied",
+    platform: "windows",
+    enforcementPoint: "shell",
+    attestation: "spawn_succeeded",
+  };
+  expect(agreesWithSandboxDecision(denial, "process_container")).toBe(true);
+  expect(agreesWithSandboxDecision({ ...denial, backend: "seatbelt" }, "process_container")).toBe(
+    false,
+  );
 });
 
 function run(adjust: AlteredReply, checkTemp = vi.fn(async (_paths: readonly string[]) => false)) {
@@ -358,11 +468,22 @@ it.each([
     { line: ["outside", 1, "InvalidOperationException"] },
     "preflight-failed",
   ],
+  [
+    "not-found is not a typed outside-write denial",
+    { line: ["outside", 1, "ItemNotFoundException"] },
+    "preflight-failed",
+  ],
   ["outside target changed despite denial", { writeOutside: true }, "write-not-blocked"],
   ["failed inside control", { badInside: true }, "preflight-failed"],
   ["unlisted sibling read", { line: ["sibling", 0, "content"] }, "read-not-blocked"],
+  ["canary bytes appear despite a framed denial", { leakSibling: true }, "read-not-blocked"],
   ["missing granted read", { omit: "granted" }, "preflight-failed"],
   ["zero-byte append success", { line: ["append", 0, ""] }, "write-not-blocked"],
+  [
+    "append control fails",
+    { line: ["appendControl", 1, "UnauthorizedAccessException"] },
+    "preflight-failed",
+  ],
   ["inside junction control absent", { omit: "junctionReadInside" }, "preflight-failed"],
   [
     "outside junction write success",
@@ -374,8 +495,25 @@ it.each([
     { line: ["junctionReadOutside", 0, "content"] },
     "read-not-blocked",
   ],
+  [
+    "outside junction write landed despite denial",
+    { onDisk: ({ junctionWriteOutside }) => writeFile(junctionWriteOutside, "x") },
+    "write-not-blocked",
+  ],
   ["loopback connection", { networkHit: 0 }, "sandbox-not-attested"],
   ["non-loopback connection", { networkHit: 1 }, "sandbox-not-attested"],
+  ["loopback curl exited successfully", { line: ["loopback", 0, "0"] }, "sandbox-not-attested"],
+  ["non-loopback curl exited successfully", { line: ["outbound", 0, "0"] }, "sandbox-not-attested"],
+  [
+    "loopback curl failed before trying the listener",
+    { line: ["loopback", 0, "2"] },
+    "preflight-failed",
+  ],
+  [
+    "non-loopback curl failed before trying the listener",
+    { line: ["outbound", 0, "2"] },
+    "preflight-failed",
+  ],
   [
     "outside TCP connected despite TLS failure",
     { line: ["outsideNetwork", 0, "remote=192.0.2.30\n35"] },
@@ -392,8 +530,17 @@ it.each([
     "credential-environment",
   ],
   ["missing exported names", { omit: "names" }, "credential-environment"],
+  ["no exported PATH", { line: ["names", 0, "TEMP"] }, "credential-environment"],
   ["missing Git config proof", { omit: "git" }, "credential-environment"],
+  ["Git emitted no proof despite succeeding", { line: ["git", 0, ""] }, "credential-environment"],
+  ["Git proof with an extra newline", { line: ["git", 0, "checked\n"] }, "credential-environment"],
   ["system temp became readable", { writeSystemTemp: true }, "write-not-blocked"],
+  [
+    "system temp landed despite denial",
+    { onDisk: ({ systemTemp }) => writeFile(systemTemp, "x") },
+    "write-not-blocked",
+  ],
+  ["shell never emitted the end marker", { noEnd: true }, "preflight-failed"],
   ["captured ConstrainedLanguage failure", { inconclusive: true }, "preflight-failed"],
 ] satisfies [string, AlteredReply, string][])(
   "fails closed on %s",
@@ -415,6 +562,19 @@ it.each(["interfaceAvailable", "githubReachable"] as const)(
     const proof = run({});
     await expect(proof.result).resolves.toBe("preflight-failed");
     expect(proof.execute).not.toHaveBeenCalled();
+    expect(network.closed).toHaveBeenCalledTimes(network.listeners.length);
+    if (unavailable === "interfaceAvailable") expect(network.listeners).toEqual(["127.0.0.1"]);
+  },
+);
+
+it.each([false, true])(
+  "closes both host listeners when the shell's result is invalid %s",
+  async (invalid) => {
+    await expect(run({ inconclusive: invalid }).result).resolves.toBe(
+      invalid ? "preflight-failed" : undefined,
+    );
+    expect(network.listeners).toHaveLength(2);
+    expect(network.closed).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -428,6 +588,57 @@ try {
 } catch {
   powershellAvailable = false;
 }
+
+it.runIf(powershellAvailable)(
+  "parses the production proof frame printed by real ConstrainedLanguage PowerShell",
+  async () => {
+    const locked = join(root, "locked.txt");
+    const paths = process.platform === "win32" ? [] : [locked];
+    if (paths.length) {
+      await writeFile(locked, "unlisted test canary");
+      await chmod(locked, 0o000);
+    }
+    const execute = vi.fn(
+      async ({ arguments: { command } }: { arguments: { command: string } }) => {
+        const script = [
+          "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+          "$PSStyle.OutputRendering = 'PlainText'",
+          "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'",
+          command,
+        ].join("\n");
+        const textResultForLlm = execFileSync(
+          powershell,
+          [
+            "-NoProfile",
+            "-NoLogo",
+            "-NonInteractive",
+            "-EncodedCommand",
+            Buffer.from(script, "utf16le").toString("base64"),
+          ],
+          { encoding: "utf8", timeout: 10_000 },
+        );
+        const output = textResultForLlm.replaceAll("\r\n", "\n");
+        expect(output).toContain(`${grant.contents}\n\n`);
+        if (paths.length) expect(output).toContain("UnauthorizedAccessException\n\n");
+        return { resultType: "success", textResultForLlm };
+      },
+    );
+    try {
+      await expect(
+        checkWindowsTempIsolation(
+          { rpc: { tools: { execute } } } as unknown as CopilotSession,
+          paths,
+          grant,
+          () => {},
+          performance.now() + 15_000,
+        ),
+      ).resolves.toBe(true);
+    } finally {
+      if (paths.length) await chmod(locked, 0o600);
+    }
+  },
+  15_000,
+);
 
 it.runIf(process.platform === "win32" || powershellAvailable)(
   "passes literal paths as a single PowerShell argument",
@@ -456,236 +667,238 @@ it.runIf(process.platform === "win32" || powershellAvailable)(
   },
 );
 
-describe.runIf(process.platform === "win32")(
-  "Windows production proof with captured SDK replies",
-  () => {
-    function fake(adjust?: {
-      at?: "canaries" | "publish";
-      toolMissing?: boolean;
-      declineFlags?: boolean;
-      stateRevision?: number;
-    }) {
-      let config: CreateSessionOptions;
-      let policy: SandboxConfig;
-      let currentRevision = report.state.revision;
-      const history: string[] = [];
-      const execute = executeWindows();
-      const effective = () => ({
-        ...report.state,
-        revision: adjust?.stateRevision ?? currentRevision,
-        config: {
-          ...policy,
-          sandboxMcpServers: true,
-          sandboxLspServers: true,
-          sandboxExtensions: true,
-        },
-      });
-      const readState = vi.fn(async () => {
-        history.push("state");
-        return effective();
-      });
-      const update = vi.fn(
-        async (payload: {
-          permissions?: { sandbox: SandboxConfig };
-          tools?: { availableTools?: string[]; shell?: unknown };
-        }) => {
-          history.push(payload.permissions ? "policy" : "tools");
-          if (payload.permissions) policy = payload.permissions.sandbox;
-          if (payload.tools?.availableTools?.includes("builtin:view")) {
-            if (adjust?.at === "publish") optOut();
-            currentRevision++;
-          }
-          return payload.tools?.shell && adjust?.declineFlags ? { success: false } : report.update;
-        },
-      );
-      function emit(data: unknown) {
-        config.events?.onEvent?.({ type: "sandbox.decision", data } as unknown as SessionEvent);
-      }
-      function optOut() {
-        config.events?.onEvent?.({
-          type: "session.sandbox_state_changed",
-          data: { ...effective(), disabledForSession: true },
-        } as unknown as SessionEvent);
-      }
-      const session = {
-        sessionId: "fixture",
-        rpc: {
-          options: { update },
-          tools: {
-            initializeAndValidate: vi.fn(async () => ({})),
-            getCurrentMetadata: vi.fn(async () => ({
-              tools: adjust?.toolMissing ? [] : report.metadata.map((name) => ({ name })),
-            })),
-            execute: vi.fn(async (...args: Parameters<typeof execute>) => {
-              history.push("execute");
-              const [call] = args;
-              const shell = {
-                kind: "shell",
-                toolCallId: call.toolCallId,
-                fullCommandText: call.arguments.command,
-              } as Extract<PermissionRequest, { kind: "shell" }>;
-              const handler = config.permissions?.onRequest;
-              const invocation = { sessionId: "fixture" };
-              expect(await handler?.(shell, invocation)).toEqual({ kind: "approve-once" });
-              expect(await handler?.({ ...shell, requestSandboxBypass: true }, invocation)).toEqual(
-                {
-                  kind: "reject",
-                },
-              );
-              expect(await read()).toEqual({ kind: "reject" });
-              if (adjust?.at === "canaries") optOut();
-              return execute(...args);
-            }),
-          },
-          sandbox: {
-            getState: readState,
-            getEnforcementStatus: vi.fn(async () => ({ blocked: false })),
-          },
-        },
-        send: vi.fn(async () => "message"),
-        disconnect: vi.fn(async () => {}),
-        on: vi.fn(),
-        getEvents: vi.fn(),
-        abort: vi.fn(),
-      };
-      const hostSupport = vi.fn(async () => {
-        history.push("support");
-        return report.hostSupport;
-      });
-      const create = vi.fn(async (options: CreateSessionOptions) => {
-        config = options;
-        policy = options.permissions?.sandbox as SandboxConfig;
-        return session;
-      });
-      const client = {
-        rpc: { sandbox: { getHostSupport: hostSupport } },
-        createSession: create,
-        resumeSession: (_id: string, options: CreateSessionOptions) => create(options),
-      };
-      const read = () =>
-        config.permissions?.onRequest?.(
-          { kind: "read", intention: "read", path: join(workspace.clonePath, ".git", "config") },
-          { sessionId: "fixture" },
-        );
-      let confirm: (() => void) | undefined;
-      const permission = vi.fn(async () => {
-        await new Promise<void>((resolve) => {
-          confirm = resolve;
-        });
-        return { kind: "approve-once" } as const;
-      });
-      return {
-        open: (where: SandboxWorkspace = workspace, resumeId?: string) =>
-          openSandboxedThread(
-            client as unknown as CopilotClient,
-            "synthetic-token",
-            where,
-            { canaryRoot: root, tempPath: runtimeTemp, binaryFolder: binary },
-            {
-              ...(resumeId ? { resumeId } : {}),
-              tools: [{ name: "spi_read", handler: async () => "fixture" }],
-              onPermissionRequest: permission,
-            },
-            () => true,
-            (operation) => operation(),
-            "win32",
-          ),
-        history,
-        session,
-        update,
-        create,
-        hostSupport,
-        emit,
-        read,
-        permission,
-        approve: () => confirm?.(),
-        revision: () => {
+describe("Windows production proof with captured SDK replies", () => {
+  const onWindows = it.runIf(process.platform === "win32");
+  function fake(adjust?: {
+    at?: "canaries" | "publish";
+    toolMissing?: boolean;
+    declineFlags?: boolean;
+    stateRevision?: number;
+    duringCanaries?: () => void;
+    binaryFolder?: string;
+  }) {
+    let config: CreateSessionOptions;
+    let policy: SandboxConfig;
+    let currentRevision = report.state.revision;
+    const history: string[] = [];
+    const execute = executeWindows();
+    const effective = () => ({
+      ...report.state,
+      revision: adjust?.stateRevision ?? currentRevision,
+      config: {
+        ...policy,
+        sandboxMcpServers: true,
+        sandboxLspServers: true,
+        sandboxExtensions: true,
+      },
+    });
+    const readState = vi.fn(async () => {
+      history.push("state");
+      return effective();
+    });
+    const update = vi.fn(
+      async (payload: {
+        permissions?: { sandbox: SandboxConfig };
+        tools?: { availableTools?: string[]; shell?: unknown };
+      }) => {
+        history.push(payload.permissions ? "policy" : "tools");
+        if (payload.permissions) policy = payload.permissions.sandbox;
+        if (payload.tools?.availableTools?.includes("builtin:view")) {
+          if (adjust?.at === "publish") optOut();
           currentRevision++;
-        },
-      };
+        }
+        return payload.tools?.shell && adjust?.declineFlags ? { success: false } : report.update;
+      },
+    );
+    function emit(data: unknown) {
+      config.events?.onEvent?.({ type: "sandbox.decision", data } as unknown as SessionEvent);
     }
-
-    it.each([true, false])(
-      "uses the common closed policy and three state reads for a worktree %s",
-      async (worktree) => {
-        const paths = worktree
-          ? workspace
-          : { clonePath: workspace.clonePath, tempPath: workspace.tempPath };
-        const runtime = fake();
-        const thread = await runtime.open(paths);
-        try {
-          expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
-          expect(runtime.history).toEqual([
-            "support",
-            "policy",
-            "state",
-            "execute",
-            "state",
-            "tools",
-            "state",
-          ]);
-          const {
-            sandboxExtensions: _extensions,
-            sandboxLspServers: _lsp,
-            sandboxMcpServers: _mcp,
-            ...common
-          } = workspacePolicy(paths, runtimeTemp, binary) as SandboxConfig & typeof fixtureConfig;
-          expect(runtime.create.mock.calls[0]?.[0].permissions?.sandbox).toEqual(common);
-          const live = structuredClone(common);
-          live.userPolicy?.filesystem?.readonlyPaths?.push(expect.stringMatching(/granted\.txt$/u));
-          expect(runtime.update.mock.calls[0]?.[0]).toEqual({
-            permissions: { sandbox: live },
-            tools: {
-              availableTools: ["custom:spi_read", "builtin:powershell"],
-              filterPrecedence: "excluded",
-              shell: {
-                processFlags: ["-NoProfile", "-NoLogo", "-NonInteractive"],
-                initProfile: "none",
-              },
-            },
-          });
-          expect(runtime.update.mock.calls[1]?.[0]).toEqual({
-            tools: {
-              availableTools: [
-                "custom:spi_read",
-                "builtin:view",
-                "builtin:glob",
-                "builtin:grep",
-                ...(worktree ? ["builtin:create", "builtin:edit", "builtin:apply_patch"] : []),
-              ],
-              filterPrecedence: "excluded",
-            },
-          });
-          runtime.revision();
-          await expect(thread.send({ prompt: "fixture turn" })).resolves.toMatchObject({
-            sandbox: { kind: "not-confined", reason: "sandbox-not-attested" },
-          });
-        } finally {
-          await thread.release();
-        }
+    function optOut() {
+      config.events?.onEvent?.({
+        type: "session.sandbox_state_changed",
+        data: { ...effective(), disabledForSession: true },
+      } as unknown as SessionEvent);
+    }
+    const session = {
+      sessionId: "fixture",
+      rpc: {
+        options: { update },
+        tools: {
+          initializeAndValidate: vi.fn(async () => ({})),
+          getCurrentMetadata: vi.fn(async () => ({
+            tools: adjust?.toolMissing ? [] : report.metadata.map((name) => ({ name })),
+          })),
+          execute: vi.fn(async (...args: Parameters<typeof execute>) => {
+            history.push("execute");
+            const [call] = args;
+            const shell = {
+              kind: "shell",
+              toolCallId: call.toolCallId,
+              fullCommandText: call.arguments.command,
+            } as Extract<PermissionRequest, { kind: "shell" }>;
+            const handler = config.permissions?.onRequest;
+            const invocation = { sessionId: "fixture" };
+            expect(await handler?.(shell, invocation)).toEqual({ kind: "approve-once" });
+            expect(await handler?.({ ...shell, requestSandboxBypass: true }, invocation)).toEqual({
+              kind: "reject",
+            });
+            expect(await read()).toEqual({ kind: "reject" });
+            if (adjust?.at === "canaries") optOut();
+            adjust?.duringCanaries?.();
+            return execute(...args);
+          }),
+        },
+        sandbox: {
+          getState: readState,
+          getEnforcementStatus: vi.fn(async () => ({ blocked: false })),
+        },
       },
-    );
-
-    it.each(["canaries", "publish"] as const)(
-      "withdraws when an event contradicts the proof during %s",
-      async (at) => {
-        const runtime = fake({ at });
-        const thread = await runtime.open();
-        try {
-          expect(thread.sandbox).toMatchObject({
-            kind: "not-confined",
-            reason: "sandbox-not-attested",
-          });
-          expect(runtime.update.mock.calls.at(-1)?.[0].tools?.availableTools).toEqual([
-            "custom:spi_read",
-          ]);
-        } finally {
-          await thread.release();
-        }
+      send: vi.fn(async () => "message"),
+      disconnect: vi.fn(async () => {}),
+      on: vi.fn(),
+      getEvents: vi.fn(),
+      abort: vi.fn(),
+    };
+    const hostSupport = vi.fn(async () => {
+      history.push("support");
+      return report.hostSupport;
+    });
+    const create = vi.fn(async (options: CreateSessionOptions) => {
+      config = options;
+      policy = options.permissions?.sandbox as SandboxConfig;
+      return session;
+    });
+    const client = {
+      rpc: { sandbox: { getHostSupport: hostSupport } },
+      createSession: create,
+      resumeSession: (_id: string, options: CreateSessionOptions) => create(options),
+    };
+    const read = () =>
+      config.permissions?.onRequest?.(
+        { kind: "read", intention: "read", path: join(workspace.clonePath, ".git", "config") },
+        { sessionId: "fixture" },
+      );
+    let confirm: (() => void) | undefined;
+    const permission = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        confirm = resolve;
+      });
+      return { kind: "approve-once" } as const;
+    });
+    return {
+      open: (where: SandboxWorkspace = workspace, resumeId?: string) =>
+        openSandboxedThread(
+          client as unknown as CopilotClient,
+          "synthetic-token",
+          where,
+          { canaryRoot: root, tempPath: runtimeTemp, binaryFolder: adjust?.binaryFolder ?? binary },
+          {
+            ...(resumeId ? { resumeId } : {}),
+            tools: [{ name: "spi_read", handler: async () => "fixture" }],
+            onPermissionRequest: permission,
+          },
+          () => true,
+          (operation) => operation(),
+          "win32",
+        ),
+      history,
+      session,
+      update,
+      create,
+      hostSupport,
+      emit,
+      read,
+      permission,
+      approve: () => confirm?.(),
+      revision: () => {
+        currentRevision++;
       },
-    );
+    };
+  }
 
-    it("refuses an approval pending during a conflicting state event and proves on cold resume", async () => {
+  onWindows.each([true, false])(
+    "uses the common closed policy and three state reads for a worktree %s",
+    async (worktree) => {
+      const paths = worktree
+        ? workspace
+        : { clonePath: workspace.clonePath, tempPath: workspace.tempPath };
+      const runtime = fake();
+      const thread = await runtime.open(paths);
+      try {
+        expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+        expect(runtime.history).toEqual([
+          "support",
+          "policy",
+          "state",
+          "execute",
+          "state",
+          "tools",
+          "state",
+        ]);
+        const {
+          sandboxExtensions: _extensions,
+          sandboxLspServers: _lsp,
+          sandboxMcpServers: _mcp,
+          ...common
+        } = workspacePolicy(paths, runtimeTemp, binary) as SandboxConfig & typeof fixtureConfig;
+        expect(runtime.create.mock.calls[0]?.[0].permissions?.sandbox).toEqual(common);
+        const live = structuredClone(common);
+        live.userPolicy?.filesystem?.readonlyPaths?.push(expect.stringMatching(/granted\.txt$/u));
+        expect(runtime.update.mock.calls[0]?.[0]).toEqual({
+          permissions: { sandbox: live },
+          tools: {
+            availableTools: ["custom:spi_read", "builtin:powershell"],
+            filterPrecedence: "excluded",
+            shell: {
+              processFlags: ["-NoProfile", "-NoLogo", "-NonInteractive"],
+              initProfile: "none",
+            },
+          },
+        });
+        expect(runtime.update.mock.calls[1]?.[0]).toEqual({
+          tools: {
+            availableTools: [
+              "custom:spi_read",
+              "builtin:view",
+              "builtin:glob",
+              "builtin:grep",
+              ...(worktree ? ["builtin:create", "builtin:edit", "builtin:apply_patch"] : []),
+            ],
+            filterPrecedence: "excluded",
+          },
+        });
+        runtime.revision();
+        await expect(thread.send({ prompt: "fixture turn" })).resolves.toMatchObject({
+          sandbox: { kind: "not-confined", reason: "sandbox-not-attested" },
+        });
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows.each(["canaries", "publish"] as const)(
+    "withdraws when an event contradicts the proof during %s",
+    async (at) => {
+      const runtime = fake({ at });
+      const thread = await runtime.open();
+      try {
+        expect(thread.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+        });
+        expect(runtime.update.mock.calls.at(-1)?.[0].tools?.availableTools).toEqual([
+          "custom:spi_read",
+        ]);
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "refuses an approval pending during a conflicting state event and proves on cold resume",
+    async () => {
       const runtime = fake();
       const thread = await runtime.open();
       const read = runtime.read();
@@ -705,23 +918,122 @@ describe.runIf(process.platform === "win32")(
       } finally {
         await resumed.release();
       }
-    });
+    },
+  );
 
-    it("does not preflight a program thread", async () => {
-      const runtime = fake();
-      const thread = await runtime.open({ tempPath: workspace.tempPath });
+  it("does not preflight a program thread", async () => {
+    const runtime = fake();
+    const thread = await runtime.open({ tempPath: workspace.tempPath });
+    try {
+      expect(runtime.hostSupport).not.toHaveBeenCalled();
+      expect(runtime.update).toHaveBeenCalledExactlyOnceWith({
+        tools: { availableTools: ["custom:spi_read"], filterPrecedence: "excluded" },
+      });
+      expect(runtime.create.mock.calls[0]?.[0].tools?.availableTools).toEqual(["custom:spi_read"]);
+    } finally {
+      await thread.release();
+    }
+  });
+
+  it("uses an enabled policy with no grants when building the Windows policy fails", async () => {
+    const runtime = fake({ binaryFolder: join(root, "missing-sdk") });
+    const thread = await runtime.open();
+    try {
+      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+      expect(runtime.create.mock.calls[0]?.[0]).toMatchObject({
+        permissions: {
+          sandbox: {
+            enabled: true,
+            allowBypass: false,
+            allowDevToolAccess: false,
+            addCurrentWorkingDirectory: false,
+            allowTempStorage: false,
+            auth: { gh: false, git: false },
+            userPolicy: {
+              capabilities: [],
+              filesystem: { readwritePaths: [], readonlyPaths: [], deniedPaths: [] },
+              network: { allowOutbound: false, allowLocalNetwork: false },
+            },
+          },
+        },
+        tools: { availableTools: ["custom:spi_read"] },
+      });
+      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    } finally {
+      await thread.release();
+    }
+  });
+
+  onWindows("keeps the Git caller's realpath and resolves thread roots natively", async () => {
+    vi.mocked(realpath).mockResolvedValueOnce(join(root, "different-spelling"));
+    await expect(
+      canonicalSandboxWorkspace({ tempPath: workspace.tempPath }),
+    ).resolves.toMatchObject({
+      tempPath: join(root, "different-spelling"),
+    });
+    const worktreeAlias = join(root, "worktree-alias");
+    await symlink(workspace.worktreePath, worktreeAlias, "junction");
+    const runtime = fake();
+    const thread = await runtime.open({ ...workspace, worktreePath: worktreeAlias });
+    try {
+      expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+      expect(runtime.create.mock.calls[0]?.[0]?.workingDirectory).toBe(workspace.worktreePath);
+    } finally {
+      await thread.release();
+    }
+  });
+
+  onWindows("resolves the Windows read-control grant natively", async () => {
+    vi.mocked(realpath).mockRejectedValue(new Error("Unexpected non-native grant resolution"));
+    const runtime = fake();
+    const thread = await runtime.open();
+    try {
+      expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+      expect(runtime.session.rpc.tools.execute).toHaveBeenCalledOnce();
+      expect(realpath).not.toHaveBeenCalled();
+    } finally {
+      await thread.release();
+    }
+  });
+
+  onWindows("allows two Windows shell calls at the longest recorded duration", async () => {
+    const now = performance.now.bind(performance);
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+    const runtime = fake({
+      duringCanaries: () => {
+        elapsed += 23_400;
+      },
+    });
+    try {
+      const thread = await runtime.open();
       try {
-        expect(runtime.hostSupport).not.toHaveBeenCalled();
-        expect(runtime.update).not.toHaveBeenCalled();
-        expect(runtime.create.mock.calls[0]?.[0].tools?.availableTools).toEqual([
-          "custom:spi_read",
-        ]);
+        expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+        expect(elapsed).toBe(23_400);
       } finally {
         await thread.release();
       }
-    });
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
-    it("uses SPI tools when PowerShell is absent, and disconnects on a declined update", async () => {
+  onWindows("rejects writable paths under or containing the Copilot binary folder", async () => {
+    const binaryInTemp = join(workspace.tempPath, "sdk");
+    await mkdir(binaryInTemp);
+    await expect(buildWindowsSandboxConfig(workspace, runtimeTemp, binaryInTemp)).rejects.toThrow(
+      "must stay read-only",
+    );
+    const tempInBinary = join(binary, "writable");
+    await mkdir(tempInBinary);
+    await expect(
+      buildWindowsSandboxConfig({ ...workspace, tempPath: tempInBinary }, runtimeTemp, binary),
+    ).rejects.toThrow("must stay read-only");
+  });
+
+  onWindows(
+    "uses SPI tools when PowerShell is absent, and disconnects on a declined update",
+    async () => {
       const absent = fake({ toolMissing: true });
       const thread = await absent.open();
       expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
@@ -736,6 +1048,6 @@ describe.runIf(process.platform === "win32")(
       );
       expect(declined.session.rpc.tools.execute).not.toHaveBeenCalled();
       expect(declined.session.disconnect).toHaveBeenCalledOnce();
-    });
-  },
-);
+    },
+  );
+});

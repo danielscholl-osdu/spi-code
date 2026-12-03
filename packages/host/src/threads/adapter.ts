@@ -20,7 +20,11 @@ import type {
   ThreadCopilotSession,
   ThreadSessionOptions,
 } from "../copilot/runtime.js";
-import { type SandboxWorkspace, sandboxFailureMessage } from "../copilot/sandbox.js";
+import {
+  type CopilotSandboxState,
+  type SandboxWorkspace,
+  sandboxFailureMessage,
+} from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
 import { isSpiReadTool } from "../tools/spi-reads.js";
 import { trackTurn } from "./events.js";
@@ -55,6 +59,13 @@ function record(events: RuntimeEvents, name: string, result: JsonValue) {
   const callId = randomUUID();
   events.toolStarted({ callId, name, kind: "tool", arguments: null });
   events.toolFinished({ callId, outcome: "completed", result });
+}
+
+function unsupportedSandboxHost(state: CopilotSandboxState): boolean {
+  return (
+    state.kind === "not-confined" &&
+    (state.reason === "unsupported-host" || state.reason === "unsupported-windows-host")
+  );
 }
 
 function redactResult(redactor: ToolOutputRedactor, result: ToolResultObject): ToolResultObject {
@@ -294,7 +305,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       },
       onSandboxRetryFailed: (state, recovery) => {
         if (!lease || this.sessions.get(threadId) !== lease || lease.releasing) return;
-        if (recovery || state.reason === "unsupported-host")
+        if (recovery || unsupportedSandboxHost(state))
           this.applySandboxRecovery(threadId, recovery);
         report(`Copilot is unconfined. ${sandboxFailureMessage(state)}`, recovery);
       },
@@ -336,7 +347,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     };
     this.sessions.set(threadId, lease);
     const { sandbox, sandboxRecovery } = session;
-    const unsupported = sandbox.kind === "not-confined" && sandbox.reason === "unsupported-host";
+    const unsupported = unsupportedSandboxHost(sandbox);
     if (sandboxRecovery || unsupported || (reopening && sandbox.kind === "confined"))
       this.applySandboxRecovery(threadId, sandboxRecovery);
     if (sandbox.kind === "not-confined" && (sandboxRecovery === "reopen" || unsupported))
@@ -383,7 +394,14 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
           if (signal.aborted) return;
           if (sandbox.kind === "not-confined") {
             if (folderless) record(events, "sandbox.none", NO_FOLDER);
-            else record(events, "sandbox.unavailable", sandbox);
+            else
+              record(
+                events,
+                "sandbox.unavailable",
+                sandbox.reason === "unsupported-windows-host"
+                  ? { ...sandbox, message: sandboxFailureMessage(sandbox) }
+                  : sandbox,
+              );
           }
           tracker.sent(messageId);
         })(),
