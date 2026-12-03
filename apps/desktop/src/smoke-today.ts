@@ -13,7 +13,7 @@ import {
 } from "@spi-code/contracts";
 import { type BrowserWindow, nativeImage } from "electron";
 import { type RailProbe, railFaults, railProbeScript } from "./smoke-flow-rail.js";
-import { type SmokeGeometry, viewportNear } from "./smoke-geometry.js";
+import { type SmokeGeometry, viewportNear, widthNotUnder } from "./smoke-geometry.js";
 import {
   assertMorningEvidence,
   DRAWN_MEMBERS,
@@ -290,9 +290,13 @@ async function sizeCentre(
     context.window.webContents.executeJavaScript(
       'document.querySelector(".centre-body").getBoundingClientRect().width',
     );
+  const scale: number = await context.window.webContents.executeJavaScript("devicePixelRatio");
   let centre = await measure();
-  for (let attempt = 0; attempt < 2 && (centre < expected || centre >= expected + 1); attempt++) {
-    viewport = Math.ceil(viewport + expected - centre);
+  for (let attempt = 0; attempt < 3 && !widthNotUnder(centre, expected, scale); attempt++) {
+    viewport =
+      centre < expected
+        ? viewport + Math.ceil(expected - centre)
+        : viewport - Math.max(1, Math.floor(centre - expected));
     context.window.setContentSize(viewport, 800);
     await show(viewport);
     centre = await measure();
@@ -351,12 +355,12 @@ export async function captureMornings(
         }
         await assertLabelsInside(window, `Today ${surface.id} at ${viewportWidth}`);
         if (viewportWidth === 752) {
-          const centre: number = await window.webContents.executeJavaScript(
-            'Math.round(document.querySelector(".centre-body").getBoundingClientRect().width)',
+          const [centre, scale]: [number, number] = await window.webContents.executeJavaScript(
+            '[document.querySelector(".centre-body").getBoundingClientRect().width, devicePixelRatio]',
           );
           assert.ok(
-            Math.abs(centre - 520) <= 1,
-            `Today busy at ${viewportWidth}: centre ${centre}, not 520`,
+            widthNotUnder(centre, 520, scale),
+            `Today busy at ${viewportWidth}: centre ${centre} at ${scale}x, not 520`,
           );
           const probe: RailProbe = await window.webContents.executeJavaScript(railProbeScript);
           assert.deepEqual(

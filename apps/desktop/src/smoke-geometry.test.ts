@@ -8,6 +8,7 @@ import {
   type SmokeGeometry,
   type SmokeRect,
   viewportNear,
+  widthNotUnder,
 } from "./smoke-geometry.js";
 
 const rect = (x: number, y: number, width: number, height: number) => ({
@@ -118,14 +119,40 @@ it("requires the Sweep picker and every last-read cell below its source at 740 p
 });
 
 it("takes a shot read a CSS pixel or two wide at a fractional scale but not another shot's width", () => {
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 741 }, 740)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 902 }, 900)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 743 }, 740)).toThrow(
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 741, scale: 1.5 }, 740)).not.toThrow();
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 902, scale: 1.25 }, 900)).not.toThrow();
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 743, scale: 1.5 }, 740)).toThrow(
     "Sweep measured width differs from shot",
   );
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 900 }, 740)).toThrow(
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 900, scale: 1.5 }, 740)).toThrow(
     "Sweep measured width differs from shot",
   );
+});
+
+it.each([undefined, 1, 2])("keeps a Sweep width within a pixel at a whole scale (%s)", (scale) => {
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 741, scale }, 740)).not.toThrow();
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 742, scale }, 740)).toThrow(
+    "Sweep measured width differs from shot",
+  );
+});
+
+it.each([0, Number.NaN, "1.5"])("refuses a Sweep probe at scale %s", (scale) => {
+  expect(() => assertSmokeGeometry({ ...sweepReads, scale }, 740)).toThrow("Sweep scale invalid");
+});
+
+it.each([
+  [520, 1, true],
+  [520.99, 1, true],
+  [521, 1, false],
+  [519.99, 1, false],
+  [521.5, 1.25, true],
+  [521.6, 1.25, false],
+  [519.2, 1.25, false],
+  [521.33, 1.5, true],
+  [519.6, 1.5, false],
+  [521.5, 2, false],
+])("takes %s px as not under 520 within one window step at %sx: %s", (width, scale, ok) => {
+  expect(widthNotUnder(width, 520, scale)).toBe(ok);
 });
 
 const titleBar = { appRegion: "drag" as const, rect: rect(0, 0, 740, 44) };

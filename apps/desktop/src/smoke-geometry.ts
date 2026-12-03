@@ -33,6 +33,8 @@ export type SmokeGeometry =
       width: number;
       picker: string | null;
       rows: { name: SmokeRect; cadence: SmokeRect; lastRead: SmokeRect; label: string }[];
+      /** Device pixels per CSS pixel; 1 when the probe did not say. */
+      scale?: number;
     }
   | {
       rule: "failed-reads";
@@ -230,10 +232,15 @@ export function assertSmokeGeometry(
         }
       }
       // innerWidth is whole CSS pixels of a window sized in whole device pixels: 741 for 740 at 150%, 902 for 900 at 125%.
+      const scale = value.scale ?? 1;
+      assert(
+        typeof scale === "number" && Number.isFinite(scale) && scale > 0,
+        "Sweep scale invalid",
+      );
       if (viewportWidth !== undefined)
         assert(
-          Math.abs(value.width - viewportWidth) <= 2,
-          `Sweep measured width differs from shot: ${value.width} for ${viewportWidth}`,
+          Math.abs(value.width - viewportWidth) <= (scale % 1 ? 2 : 1),
+          `Sweep measured width differs from shot: ${value.width} for ${viewportWidth} at ${scale}x`,
         );
       break;
     }
@@ -479,4 +486,12 @@ export function flowViewport(viewport: number, expected: number, flowWidth: numb
 /** A wait for the viewport to reach a size; at a fractional ratio a 900 px window reads up to 902. */
 export function viewportNear(axis: "innerWidth" | "innerHeight", size: number): string {
   return `Math.abs(${axis} - ${size}) <= (devicePixelRatio % 1 ? 2 : 1)`;
+}
+
+/**
+ * Whether a box sized by the window is at its target, or past it by less than one window step: a
+ * whole-pixel window moves it ceil(scale) device pixels at a time, 1.6 CSS px at 125%.
+ */
+export function widthNotUnder(width: number, target: number, scale: number): boolean {
+  return width >= target && width < target + Math.ceil(scale) / scale;
 }

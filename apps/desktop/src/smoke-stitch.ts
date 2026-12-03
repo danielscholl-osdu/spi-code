@@ -40,6 +40,7 @@ export async function stitchPane(
   const [left, right] = [px(page.left), px(page.left + page.clientWidth)];
   const paneEnd = out.length / row - (first.height - paneBottom);
   let covered = page.clientHeight;
+  let next = paneBottom;
   while (covered < page.scrollHeight) {
     const target = Math.min(covered, extra);
     const { scrolled, strip } = await scrollTo(target);
@@ -48,14 +49,15 @@ export async function stitchPane(
     const end = atEnd
       ? page.scrollHeight
       : Math.min(page.scrollHeight, scrolled + page.clientHeight);
-    const stop = atEnd ? paneEnd : px(page.top + end);
-    for (let y = px(page.top + covered); y < stop; y++) {
+    const stop = atEnd ? paneEnd : Math.min(px(page.top + end), px(scrolled) + paneBottom);
+    for (let y = next; y < stop; y++) {
       const from = Math.min(y - px(scrolled), strip.height - 1);
       if (from < 0) continue;
       strip.bitmap.copy(out, y * row + left * 4, from * row + left * 4, from * row + right * 4);
     }
     assert(end > covered, "Today's pane did not scroll");
     covered = end;
+    next = stop;
   }
   return { width: first.width, height: out.length / row, bitmap: out };
 }

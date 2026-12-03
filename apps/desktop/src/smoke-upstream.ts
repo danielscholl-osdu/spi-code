@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { UpstreamPlace, ViewSnapshot } from "@spi-code/contracts";
+import { widthNotUnder } from "./smoke-geometry.js";
 import { assertSmokeImage } from "./smoke-report.js";
 import { pageOverflow, type SmokePageContext } from "./smoke-security.js";
 
@@ -143,18 +144,25 @@ export async function captureUpstream(
         );
         const where = `${name} ${at}`;
         const fleet = `document.querySelector("${PANE} .fleet").getBoundingClientRect().width`;
+        const scale = await js<number>("devicePixelRatio");
         let drawn = await js<number>(fleet);
         // At a fractional ratio the flow moves in device pixels and may never measure the flow
         // exactly, so it takes the first width not under it.
-        for (let attempt = 0; attempt < 2 && !(drawn > flow - 0.5 && drawn < flow + 1); attempt++) {
+        for (let attempt = 0; attempt < 3 && !widthNotUnder(drawn, flow, scale); attempt++) {
+          const width = window.getContentSize()[0] ?? viewport;
           window.setContentSize(
-            (window.getContentSize()[0] ?? viewport) + flow - Math.floor(drawn),
+            drawn < flow
+              ? width + Math.ceil(flow - drawn)
+              : width - Math.max(1, Math.floor(drawn - flow)),
             800,
           );
           await rendered(`${fleet} !== ${drawn}`);
           drawn = await js<number>(fleet);
         }
-        assert(drawn > flow - 0.5 && drawn < flow + 1, `Upstream flow ${where} is ${drawn}`);
+        assert(
+          widthNotUnder(drawn, flow, scale),
+          `Upstream flow ${where} is ${drawn} at ${scale}x`,
+        );
         assert.deepEqual(await js(UPSTREAM_FLOW), [], `Upstream flow ${where}`);
         await capture(`${name}-${at}`, where);
         for (const stage of ["open", "queued", "synced"] as const)

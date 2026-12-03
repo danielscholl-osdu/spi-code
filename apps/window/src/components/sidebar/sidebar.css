@@ -22,11 +22,13 @@
 .find-or-ask:hover { color: var(--text); }
 .find-or-ask-row { display: flex; align-items: center; gap: 6px; }
 .find-or-ask-row > .find-or-ask { flex: 1; min-width: 0; }
+/* 7 px on the right keeps Find or ask whole beside Windows' wider Ctrl+K chip at the 232 px default. */
+.find-or-ask-row > .find-or-ask { padding-right: 7px; }
 .sidebar-compose { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 34px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-muted); cursor: default; }
 .sidebar-compose:hover { color: var(--text); }
 .find-or-ask > svg { flex: none; }
-.find-or-ask-label { flex: 1; white-space: nowrap; }
-.find-or-ask kbd { font: var(--text-xs) var(--font-sans); color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; background: var(--kbd); }
+.find-or-ask-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-or-ask kbd { flex: none; font: var(--text-xs) var(--font-sans); color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; background: var(--kbd); }
 .section-header { display: flex; align-items: center; gap: 6px; width: 100%; padding: 16px 8px 4px; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-sm); font-weight: 500; text-align: left; cursor: default; }
 .section-header-label { flex: 1; }
 .section-header:hover { color: var(--text); }

@@ -696,7 +696,7 @@ async function measure(
       }
       case "sweep-reads": {
         const picker = document.querySelector(".settings-picker select");
-        return { rule: "sweep-reads", width: innerWidth,
+        return { rule: "sweep-reads", width: innerWidth, scale: devicePixelRatio,
           picker: picker && picker.getBoundingClientRect().width > 0 ? picker.selectedOptions[0].textContent : null,
           rows: [...document.querySelectorAll(".sweep-reads tbody tr")].map(row => {
             const cells = row.querySelectorAll("td");
