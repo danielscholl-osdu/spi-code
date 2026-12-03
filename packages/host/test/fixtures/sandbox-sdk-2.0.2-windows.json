@@ -1,0 +1,170 @@
+{
+  "hostSupport": {
+    "supported": true,
+    "capabilities": [
+      {
+        "name": "network",
+        "supported": true
+      },
+      {
+        "name": "network_filtering",
+        "supported": true
+      },
+      {
+        "name": "denied_paths",
+        "supported": true
+      },
+      {
+        "name": "shell",
+        "supported": true
+      },
+      {
+        "name": "filesystem_enumeration",
+        "supported": true
+      }
+    ]
+  },
+  "state": {
+    "revision": 2,
+    "config": {
+      "enabled": true,
+      "userPolicy": {
+        "filesystem": {
+          "readwritePaths": [
+            "C:\\Probe\\clone\\.git",
+            "C:\\Probe\\threadTemp",
+            "C:\\Probe\\worktree"
+          ],
+          "readonlyPaths": [
+            "C:\\Probe\\clone",
+            "C:\\Probe\\clone\\.git\\config",
+            "C:\\Probe\\clone\\.git\\hooks",
+            "C:\\Probe\\sameFolder\\granted.txt",
+            "C:\\Probe\\worktree\\.git"
+          ],
+          "deniedPaths": ["C:\\Probe\\denied"]
+        },
+        "network": {
+          "allowOutbound": false,
+          "allowLocalNetwork": false
+        },
+        "seatbelt": {
+          "keychainAccess": false
+        },
+        "capabilities": []
+      },
+      "addCurrentWorkingDirectory": false,
+      "sandboxMcpServers": true,
+      "sandboxLspServers": true,
+      "sandboxExtensions": true,
+      "allowBypass": false,
+      "auth": {
+        "git": false,
+        "gh": false
+      },
+      "allowDevToolAccess": false,
+      "allowTempStorage": false
+    },
+    "configSource": "unattributed",
+    "disabledForSession": false,
+    "autoApproveBypass": false,
+    "sessionOverride": null,
+    "incarnation": 3
+  },
+  "update": {
+    "success": true,
+    "pluginHookCount": 0
+  },
+  "metadata": ["powershell"],
+  "decisions": [
+    {
+      "kind": "policy_resolved",
+      "control": "process",
+      "outcome": "resolved",
+      "toolCallId": "spi-sandbox-8123101e-91fe-4d69-b260-be976362f3c0",
+      "platform": "windows",
+      "backend": "process_container",
+      "policySource": "user_policy",
+      "enforcementPoint": "shell",
+      "readwritePathsCount": 4,
+      "readonlyPathsCount": 6,
+      "deniedPathsCount": 1,
+      "addCurrentWorkingDirectory": false,
+      "allowTempStorage": false,
+      "allowOutbound": false,
+      "allowLocalNetwork": false,
+      "proxyMode": "none",
+      "allowBypass": false,
+      "gitAuth": false,
+      "ghAuth": false,
+      "keychainAccess": false
+    },
+    {
+      "kind": "spawn_completed",
+      "control": "process",
+      "outcome": "succeeded",
+      "toolCallId": "spi-sandbox-8123101e-91fe-4d69-b260-be976362f3c0",
+      "platform": "windows",
+      "backend": "process_container",
+      "enforcementPoint": "shell",
+      "durationMs": 596
+    },
+    {
+      "kind": "enforcement_state",
+      "control": "process",
+      "outcome": "engaged",
+      "toolCallId": "spi-sandbox-8123101e-91fe-4d69-b260-be976362f3c0",
+      "platform": "windows",
+      "backend": "process_container",
+      "enforcementPoint": "shell",
+      "attestation": "spawn_succeeded"
+    }
+  ],
+  "inconclusiveWrite": "The specified drive root \"C:\\Probe\\app\\copilot\\home\\AppData\\Local\\Packages\\sandbox.{c300fefe-68d5-4eec-aa01-3e8c0f5f753b}\\AC\\Temp\\\" either does not exist, or it is not a folder.\nInvalidOperation: \nLine |\n   2 |  . _OK' } catch { $_.Exception.GetBaseException().GetType().Name; $_.Cat .\n     |                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n     | Cannot invoke method. Method invocation is supported only on core types in this language mode.\n<shellId: 1 completed with exit code 1>",
+  "environment": [
+    "The specified drive root \"C:\\Probe\\app\\copilot\\home\\AppData\\Local\\Packages\\sandbox.{91800f63-9b6a-4ca0-a249-c457bc71def9}\\AC\\Temp\\\" either does not exist, or it is not a folder.",
+    "APPDATA",
+    "COMSPEC",
+    "COPILOT_AGENT_SESSION_ID",
+    "COPILOT_CLI",
+    "COPILOT_DISABLE_KEYTAR",
+    "COPILOT_HOME",
+    "GCM_INTERACTIVE",
+    "GH_PROMPT_DISABLED",
+    "GIT_ASKPASS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_KEY_1",
+    "GIT_CONFIG_KEY_2",
+    "GIT_CONFIG_KEY_3",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_CONFIG_VALUE_1",
+    "GIT_CONFIG_VALUE_2",
+    "GIT_CONFIG_VALUE_3",
+    "GIT_OPTIONAL_LOCKS",
+    "GIT_TERMINAL_PROMPT",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "LOGONSERVER",
+    "PATH",
+    "PATHEXT",
+    "POWERSHELL_UPDATECHECK",
+    "PSModulePath",
+    "SSH_ASKPASS",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME"
+  ]
+}

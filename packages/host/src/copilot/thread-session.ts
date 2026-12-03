@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   CopilotClient,
   CopilotSession,
@@ -13,24 +13,32 @@ import type {
   SessionEvent,
 } from "@microsoft/copilot-sdk";
 import type { ApprovalCheck } from "@spi-code/threads";
+import { resolveRuntimePath } from "./runtime.js";
 import { openWithin } from "./runtime-open.js";
 import {
   agreesWithSandboxDecision,
   buildSandboxConfig,
+  buildWindowsSandboxConfig,
   type CopilotSandboxState,
   checkSandboxState,
+  checkWindowsTempIsolation,
+  isPlainWindowsPath,
   type PreflightInvocation,
   quoteShell,
   runSandboxPreflight,
+  runWindowsSandboxPreflight,
   type SandboxRuntimePaths,
   SandboxTimeout,
   type SandboxWorkspace,
+  sandboxBackend,
   sandboxFailureMessage,
   sandboxHostRefusal,
   sandboxRpc,
   sandboxTimeoutMs,
   sandboxToolList,
   sandboxUnavailable,
+  windowsSandboxHostRefusal,
+  windowsShell,
 } from "./sandbox.js";
 
 export type CheckedPermissionHandler = (
@@ -112,13 +120,25 @@ export async function openSandboxedThread(
   platform: NodeJS.Platform = process.platform,
   runtimeSignal?: AbortSignal,
 ): Promise<ThreadCopilotSession> {
-  const sandboxConfig = buildSandboxConfig(workspace, runtimePaths.tempPath);
+  const backend = sandboxBackend(platform);
+  const windows = backend === "process_container";
+  const sandboxConfig = windows
+    ? await Promise.resolve()
+        .then(() =>
+          buildWindowsSandboxConfig(
+            workspace,
+            runtimePaths.tempPath,
+            runtimePaths.binaryFolder ?? dirname(dirname(dirname(resolveRuntimePath()))),
+          ),
+        )
+        .catch(() => undefined)
+    : buildSandboxConfig(workspace, runtimePaths.tempPath);
   const customTools = options.tools?.map(({ name }) => name) ?? [];
   const preflights =
-    platform === "darwin" && workspace.clonePath !== undefined && !options.skipSandboxProof;
-  let policy = sandboxConfig;
+    backend !== undefined && workspace.clonePath !== undefined && !options.skipSandboxProof;
+  let policy: SandboxConfig = sandboxConfig ?? { enabled: false };
   let state: CopilotSandboxState = sandboxUnavailable(
-    platform === "darwin" ? "preflight-not-run" : "unsupported-platform",
+    backend ? "preflight-not-run" : "unsupported-platform",
   );
   let released = false;
   let opening = true;
@@ -158,6 +178,9 @@ export async function openSandboxedThread(
       preflight &&
       request.kind === "shell" &&
       !request.managedApprovalRequired &&
+      (!windows ||
+        (!("requestSandboxPermissive" in request && request.requestSandboxPermissive) &&
+          !("sandboxPathGrant" in request && request.sandboxPathGrant !== undefined))) &&
       request.toolCallId === preflight.id &&
       request.fullCommandText === preflight.command
     ) {
@@ -227,7 +250,7 @@ export async function openSandboxedThread(
     workingDirectory: workspace.worktreePath ?? workspace.clonePath ?? workspace.tempPath,
     enableConfigDiscovery: false,
     events: { streaming: true, onEvent: observe },
-    permissions: { sandbox: sandboxConfig, onRequest: permission },
+    permissions: { sandbox: policy, onRequest: permission },
   };
   const { resumeId } = options;
   const session =
@@ -316,10 +339,11 @@ export async function openSandboxedThread(
       return;
     const type: string = event.type;
     if (type !== "sandbox.decision" && type !== "session.sandbox_state_changed") return;
+    if (windows && readsStarted === 0) return;
     eventEpoch++;
     let cause: string | undefined;
     if (type === "sandbox.decision") {
-      if (!agreesWithSandboxDecision(event.data))
+      if (!agreesWithSandboxDecision(event.data, backend))
         cause = "Copilot reported a conflicting sandbox decision.";
     } else {
       const check = checkSandboxState(event.data, policy);
@@ -382,26 +406,33 @@ export async function openSandboxedThread(
     return refresh;
   }
 
-  const confined = { kind: "confined", backend: "seatbelt" } as const;
+  const confined = { kind: "confined", backend: backend ?? "seatbelt" } as const;
   async function proofUpdate(operation: () => Promise<void>) {
     try {
       await operation();
       return true;
     } catch (error) {
-      if (error instanceof SandboxTimeout) throw error;
+      if (windows || error instanceof SandboxTimeout) throw error;
       if (active()) invalidate("Copilot could not update the sandbox options.", "next-send");
       return false;
     }
   }
 
   async function prove(deadline: number) {
+    if (!sandboxConfig) {
+      state = sandboxUnavailable("preflight-failed");
+      return;
+    }
     let grant: { path: string; contents: string };
     try {
       await cleanSetup();
       setupDir = await mkdtemp(join(runtimePaths.canaryRoot, "shell-"));
-      const path = join(await realpath(setupDir), "env.sh");
+      const path = join(await realpath(setupDir), windows ? "granted.txt" : "env.sh");
+      if (windows && !isPlainWindowsPath(path)) throw new Error("Invalid Windows canary path.");
       const threadTemp = quoteShell(workspace.tempPath);
-      const contents = `export TMPDIR=${threadTemp} TMP=${threadTemp} TEMP=${threadTemp}\n`;
+      const contents = windows
+        ? "SPI sandbox read control"
+        : `export TMPDIR=${threadTemp} TMP=${threadTemp} TEMP=${threadTemp}\n`;
       await writeFile(path, contents, { flag: "wx", mode: 0o600 });
       grant = { path, contents };
     } catch {
@@ -427,9 +458,11 @@ export async function openSandboxedThread(
         update(
           {
             tools: {
-              availableTools: [...initialTools, "builtin:bash"],
+              availableTools: [...initialTools, windows ? "builtin:powershell" : "builtin:bash"],
               filterPrecedence: "excluded",
-              shell: { initScripts: [{ path: grant.path, shell: "bash" }] },
+              shell: windows
+                ? windowsShell
+                : { initScripts: [{ path: grant.path, shell: "bash" }] },
             },
             permissions: { sandbox: policy },
           },
@@ -444,18 +477,14 @@ export async function openSandboxedThread(
       deadline - performance.now(),
     ).catch(() => undefined);
     if (loss || !active()) return;
+    const authorize = (invocation: PreflightInvocation | undefined) => {
+      preflight = loss ? undefined : invocation;
+    };
     const failure =
       initialized && typeof initialized === "object" && !Array.isArray(initialized)
-        ? await runSandboxPreflight(
-            session,
-            workspace,
-            policy,
-            grant,
-            (invocation) => {
-              preflight = loss ? undefined : invocation;
-            },
-            deadline,
-          )
+        ? windows
+          ? await proveWindows(grant, authorize, deadline)
+          : await runSandboxPreflight(session, workspace, policy, grant, authorize, deadline)
         : "preflight-failed";
     if (loss || !active()) return;
     if (failure) {
@@ -479,6 +508,134 @@ export async function openSandboxedThread(
     return true;
   }
 
+  async function proveWindows(
+    grant: { path: string; contents: string },
+    authorize: (invocation: PreflightInvocation | undefined) => void,
+    deadline: number,
+  ) {
+    const listed = await sandboxRpc(
+      () => session.rpc.tools.getCurrentMetadata(),
+      deadline - performance.now(),
+    ).catch(() => undefined);
+    if (
+      loss ||
+      !active() ||
+      !Array.isArray(listed?.tools) ||
+      listed.tools.filter((tool) => tool?.name === "powershell").length !== 1
+    )
+      return "preflight-failed";
+    return runWindowsSandboxPreflight(
+      session,
+      workspace,
+      policy,
+      grant,
+      authorize,
+      deadline,
+      async (paths) => {
+        let probe: PreflightInvocation | undefined;
+        let closing = false;
+        let readingState = false;
+        let contradiction = false;
+        let identity: { incarnation: number; revision: number } | undefined;
+        const pending = client.createSession({
+          model: config.model ?? "auto",
+          workingDirectory: workspace.worktreePath ?? workspace.clonePath ?? workspace.tempPath,
+          enableConfigDiscovery: false,
+          github: { token, telemetryEnabled: false },
+          tools: { availableTools: [] },
+          events: {
+            onEvent: (event) => {
+              if (!readingState) return;
+              const type: string = event.type;
+              if (type === "sandbox.decision" && !agreesWithSandboxDecision(event.data, backend))
+                contradiction = true;
+              if (type === "session.sandbox_state_changed") {
+                const state = checkSandboxState(event.data, policy);
+                if (
+                  "cause" in state ||
+                  (identity &&
+                    (state.identity.incarnation !== identity.incarnation ||
+                      state.identity.revision !== identity.revision))
+                )
+                  contradiction = true;
+              }
+            },
+          },
+          permissions: {
+            sandbox: policy,
+            onRequest: (request) => ({
+              kind:
+                !closing &&
+                !contradiction &&
+                active() &&
+                !loss &&
+                probe &&
+                request.kind === "shell" &&
+                request.toolCallId === probe.id &&
+                request.fullCommandText === probe.command &&
+                !request.managedApprovalRequired &&
+                !request.requestSandboxBypass &&
+                !("requestSandboxPermissive" in request && request.requestSandboxPermissive) &&
+                !("sandboxPathGrant" in request && request.sandboxPathGrant !== undefined)
+                  ? "approve-once"
+                  : "reject",
+            }),
+          },
+        });
+        try {
+          const other = await sandboxRpc(() => pending, deadline - performance.now());
+          const updated = await sandboxRpc(
+            () =>
+              other.rpc.options.update({
+                tools: {
+                  availableTools: ["builtin:powershell"],
+                  filterPrecedence: "excluded",
+                  shell: windowsShell,
+                },
+              }),
+            deadline - performance.now(),
+          );
+          if (updated?.success !== true) return false;
+          await sandboxRpc(
+            () => other.rpc.tools.initializeAndValidate(),
+            deadline - performance.now(),
+          );
+          const live = await sandboxRpc(() => {
+            readingState = true;
+            return other.rpc.sandbox.getState();
+          }, deadline - performance.now());
+          const before = checkSandboxState(live, policy);
+          if (contradiction || !("identity" in before)) return false;
+          identity = before.identity;
+          const isolated = await checkWindowsTempIsolation(
+            other,
+            paths,
+            grant,
+            (next) => {
+              probe = next;
+            },
+            deadline,
+          );
+          if (!isolated) return false;
+          const after = checkSandboxState(
+            await sandboxRpc(() => other.rpc.sandbox.getState(), deadline - performance.now()),
+            policy,
+          );
+          return (
+            !contradiction &&
+            "identity" in after &&
+            before.identity.incarnation === after.identity.incarnation &&
+            before.identity.revision === after.identity.revision
+          );
+        } finally {
+          closing = true;
+          const closed = pending.then((other) => other.disconnect()).catch(() => {});
+          await sandboxRpc(() => closed, deadline - performance.now()).catch(() => {});
+        }
+      },
+    );
+  }
+
   async function checkEnforcement(deadline?: number) {
     const status = await readSandbox(
       () => session.rpc.sandbox.getEnforcementStatus(),
@@ -500,7 +657,7 @@ export async function openSandboxedThread(
   ) {
     const recovery =
       loss?.recovery ??
-      (failure.reason === "unsupported-host"
+      (failure.reason === "unsupported-host" || failure.reason === "unsupported-windows-host"
         ? undefined
         : failure.reason === "preflight-failed"
           ? "next-send"
@@ -518,12 +675,26 @@ export async function openSandboxedThread(
     try {
       if (preflights && !loss) {
         const proofDeadline = deadline - withdrawToolsMs;
-        const refusal = await sandboxHostRefusal(
-          client,
-          token,
-          proofDeadline - performance.now(),
-        ).catch((error: unknown) => failedRead("sandbox host support check", error));
-        if (refusal && !getLoss()) state = refusal;
+        let hostCheckUnanswered = false;
+        const refusal = windows
+          ? await windowsSandboxHostRefusal(
+              client,
+              token,
+              platform,
+              proofDeadline - performance.now(),
+              !!sandboxConfig?.userPolicy?.filesystem?.enumeratePaths?.length,
+              () => {
+                hostCheckUnanswered = true;
+              },
+            )
+          : await sandboxHostRefusal(client, token, proofDeadline - performance.now()).catch(
+              (error: unknown) => failedRead("sandbox host support check", error),
+            );
+        if (refusal && !getLoss()) {
+          state = refusal;
+          if (hostCheckUnanswered)
+            loss = { cause: sandboxFailureMessage(refusal), recovery: "next-send" };
+        }
         if (!refusal && !getLoss() && (await prove(proofDeadline))) {
           if (beforeSend && !getLoss()) await checkEnforcement(proofDeadline);
           let verified: boolean;
@@ -541,7 +712,11 @@ export async function openSandboxedThread(
     } catch (error) {
       if (!preflights) throw error;
       // A pending update may still change the tool list. Send nothing on this session.
-      if (state.kind === "not-confined" && state.reason === "unsupported-host" && !getLoss())
+      if (
+        state.kind === "not-confined" &&
+        (state.reason === "unsupported-host" || state.reason === "unsupported-windows-host") &&
+        !getLoss()
+      )
         throw new SandboxProofBlocked(sandboxFailureMessage(state));
 
       const cause =

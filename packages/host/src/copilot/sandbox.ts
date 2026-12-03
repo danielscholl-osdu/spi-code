@@ -3,12 +3,16 @@
 
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createConnection, createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { realpath as callbackRealpath } from "node:fs";
+import { lstat, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createConnection, createServer, isIPv4 } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
+import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
+import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
+
+const nativeRealpath = promisify(callbackRealpath.native);
 
 export interface SandboxWorkspace {
   readonly clonePath?: string;
@@ -20,6 +24,20 @@ export interface SandboxWorkspace {
 export interface SandboxRuntimePaths {
   readonly canaryRoot: string;
   readonly tempPath: string;
+  readonly binaryFolder?: string;
+}
+
+export function isPlainWindowsPath(path: string): boolean {
+  if (!/^[A-Z]:\\/u.test(path)) return false;
+  return path
+    .slice(3)
+    .split("\\")
+    .every(
+      (component) =>
+        !!component &&
+        !/[<>:"/|?*]|\p{Cc}|[. ]$/u.test(component) &&
+        !/^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/iu.test(component),
+    );
 }
 
 // OSDU's GitLab also hosts its Maven package registry.
@@ -68,12 +86,14 @@ export async function canonicalSandboxWorkspace(
   workspace: SandboxWorkspace,
 ): Promise<SandboxWorkspace> {
   checkWorkspace(workspace);
+  const resolvePath =
+    sandboxBackend(process.platform) === "process_container" ? nativeRealpath : realpath;
   const { clonePath, worktreePath, tempPath, toolchainPaths = [] } = workspace;
   const [clone, worktree, temp, tools] = await Promise.all([
-    clonePath === undefined ? undefined : realpath(clonePath),
-    worktreePath === undefined ? undefined : realpath(worktreePath),
-    realpath(tempPath),
-    Promise.all(toolchainPaths.map((path) => realpath(path))),
+    clonePath === undefined ? undefined : resolvePath(clonePath),
+    worktreePath === undefined ? undefined : resolvePath(worktreePath),
+    resolvePath(tempPath),
+    Promise.all(toolchainPaths.map((path) => resolvePath(path))),
   ]);
   const canonical = {
     ...(clone === undefined ? {} : { clonePath: clone }),
@@ -127,9 +147,57 @@ export function buildSandboxConfig(
   };
 }
 
+export async function buildWindowsSandboxConfig(
+  workspace: SandboxWorkspace,
+  runtimeTemp: string,
+  binaryFolder: string,
+): Promise<SandboxConfig> {
+  const binary = await nativeRealpath(binaryFolder);
+  const temp = await nativeRealpath(runtimeTemp);
+  const policy = buildSandboxConfig(
+    { ...workspace, toolchainPaths: [...(workspace.toolchainPaths ?? []), binary] },
+    temp,
+  );
+  const filesystem = policy.userPolicy?.filesystem;
+  const readwritePaths = filesystem?.readwritePaths ?? [];
+  for (const path of [...readwritePaths, ...(filesystem?.readonlyPaths ?? []), temp]) {
+    if (!isPlainWindowsPath(path)) throw new Error("Invalid Windows sandbox path.");
+    // The protections for .git/hooks and .git/config also apply before those paths exist.
+    let parent = path;
+    while (await fileIsAbsent(parent)) {
+      const ancestor = win32.dirname(parent);
+      if (ancestor === parent) throw new Error("The Windows sandbox drive is unavailable.");
+      parent = ancestor;
+    }
+    if ((await nativeRealpath(parent)) !== parent)
+      throw new Error("Windows sandbox paths must use their resolved spelling.");
+  }
+  if (
+    readwritePaths.some((path) => contains(path, binary) || contains(binary, path)) ||
+    contains(temp, binary) ||
+    contains(binary, temp)
+  )
+    throw new Error("The Windows runtime binaries must stay read-only.");
+  return {
+    ...policy,
+    userPolicy: {
+      ...policy.userPolicy,
+      network: { allowOutbound: false, allowLocalNetwork: false },
+    },
+  };
+}
+
+type SandboxBackend = "seatbelt" | "process_container";
+
+export function sandboxBackend(platform: NodeJS.Platform): SandboxBackend | undefined {
+  if (platform === "darwin") return "seatbelt";
+  if (platform === "win32" && windowsConfinementEnabled()) return "process_container";
+}
+
 export type CopilotSandboxReason =
   | "unsupported-platform"
   | "unsupported-host"
+  | "unsupported-windows-host"
   | "preflight-not-run"
   | "preflight-failed"
   | "write-not-blocked"
@@ -139,7 +207,7 @@ export type CopilotSandboxReason =
   | "session-released";
 
 export type CopilotSandboxState =
-  | { readonly kind: "confined"; readonly backend: "seatbelt" }
+  | { readonly kind: "confined"; readonly backend: SandboxBackend }
   | {
       readonly kind: "not-confined";
       readonly reason: CopilotSandboxReason;
@@ -149,6 +217,8 @@ export type CopilotSandboxState =
 const SANDBOX_FAILURE: Record<CopilotSandboxReason, string> = {
   "unsupported-platform": "Confinement is unavailable on this platform.",
   "unsupported-host": "This host does not support the Copilot sandbox.",
+  "unsupported-windows-host":
+    "Copilot confinement requires Windows 11 24H2 build 26100.9278 or later.",
   "preflight-not-run": "The sandbox preflight did not run.",
   "preflight-failed": "The sandbox preflight failed.",
   "write-not-blocked": "The sandbox preflight did not block an outside write.",
@@ -162,6 +232,8 @@ export function sandboxFailureMessage(
   state: Extract<CopilotSandboxState, { kind: "not-confined" }>,
 ) {
   if (state.reason === "unsupported-host") return SANDBOX_FAILURE[state.reason];
+  if (state.reason === "unsupported-windows-host")
+    return [SANDBOX_FAILURE[state.reason], state.detail].filter(Boolean).join(" ");
   return state.detail ?? SANDBOX_FAILURE[state.reason] ?? SANDBOX_FAILURE["sandbox-not-attested"];
 }
 
@@ -268,7 +340,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export async function sandboxHostRefusal(client: CopilotClient, token: string, timeoutMs?: number) {
+export function sandboxHostSupport(client: CopilotClient, timeoutMs?: number) {
   let support = hostSupport.get(client);
   if (!support) {
     support = sandboxRpc(() => client.rpc.sandbox.getHostSupport(), timeoutMs).catch(
@@ -279,17 +351,33 @@ export async function sandboxHostRefusal(client: CopilotClient, token: string, t
     );
     hostSupport.set(client, support);
   }
-  const reply = await support;
+  return support;
+}
+
+export async function sandboxHostRefusal(
+  client: CopilotClient,
+  token: string,
+  timeoutMs?: number,
+  backend: SandboxBackend = "seatbelt",
+  usesEnumeration = false,
+) {
+  const reply = await sandboxHostSupport(client, timeoutMs);
   const capabilities =
     isRecord(reply) && Array.isArray(reply.capabilities) ? reply.capabilities : [];
-  const missing = requiredCapabilities.find((name) => {
+  const windows = backend === "process_container";
+  const required = windows
+    ? ["shell", "denied_paths", ...(usesEnumeration ? ["filesystem_enumeration"] : [])]
+    : requiredCapabilities;
+  const missing = required.find((name) => {
     const entries = capabilities.filter((entry) => isRecord(entry) && entry.name === name);
     return entries.length !== 1 || entries[0].supported !== true;
   });
   if (isRecord(reply) && reply.supported === true && !missing) return;
   const entries = capabilities.filter((entry) => isRecord(entry) && entry.name === missing);
   const feature = entries.length === 1 && entries[0].supported === false ? entries[0] : undefined;
-  const reason = (isRecord(reply) && reply.reason) || (isRecord(feature) && feature.reason);
+  const reason = windows
+    ? feature?.reason || (isRecord(reply) && reply.reason)
+    : (isRecord(reply) && reply.reason) || feature?.reason;
   const detail =
     typeof reason === "string"
       ? (token ? reason.replaceAll(token, "[redacted]") : reason)
@@ -300,8 +388,9 @@ export async function sandboxHostRefusal(client: CopilotClient, token: string, t
       : "";
   return {
     kind: "not-confined",
-    reason:
-      isRecord(reply) && (reply.supported === false || (reply.supported === true && feature))
+    reason: windows
+      ? "unsupported-windows-host"
+      : isRecord(reply) && (reply.supported === false || (reply.supported === true && feature))
         ? "unsupported-host"
         : "sandbox-not-attested",
     detail:
@@ -309,11 +398,35 @@ export async function sandboxHostRefusal(client: CopilotClient, token: string, t
   } as const;
 }
 
+export async function windowsSandboxHostRefusal(
+  client: CopilotClient,
+  token: string,
+  platform: NodeJS.Platform,
+  timeoutMs?: number,
+  usesEnumeration = false,
+  onNoAnswer?: () => void,
+): Promise<Extract<CopilotSandboxState, { kind: "not-confined" }> | undefined> {
+  if (sandboxBackend(platform) !== "process_container")
+    return sandboxUnavailable("unsupported-platform");
+  try {
+    return await sandboxHostRefusal(client, token, timeoutMs, "process_container", usesEnumeration);
+  } catch (error) {
+    onNoAnswer?.();
+    return {
+      ...sandboxUnavailable("unsupported-windows-host"),
+      detail:
+        error instanceof SandboxTimeout
+          ? "The sandbox host support check timed out."
+          : "The sandbox host support check failed.",
+    };
+  }
+}
+
 function normalizeFilesystem(config: unknown) {
   if (!isRecord(config) || !isRecord(config.userPolicy) || !isRecord(config.userPolicy.filesystem))
     return config;
   const filesystem = { ...config.userPolicy.filesystem };
-  for (const key of ["readwritePaths", "readonlyPaths", "deniedPaths"]) {
+  for (const key of ["readwritePaths", "readonlyPaths", "deniedPaths", "enumeratePaths"]) {
     const paths = filesystem[key];
     if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) {
       filesystem[key] = [...paths].sort();
@@ -364,8 +477,13 @@ export function checkSandboxState(
   return { identity: { incarnation, revision } };
 }
 
-export function agreesWithSandboxDecision(data: unknown): boolean {
-  if (!isRecord(data) || data.platform !== "macos") return false;
+export function agreesWithSandboxDecision(
+  data: unknown,
+  backend: SandboxBackend = "seatbelt",
+): boolean {
+  const windows = backend === "process_container";
+  if (!isRecord(data) || data.platform !== (windows ? "windows" : "macos")) return false;
+  if (windows && data.backend !== undefined && data.backend !== backend) return false;
   const shell = data.enforcementPoint === "shell";
   if (data.kind === "access_denied") {
     const filesystem =
@@ -381,7 +499,7 @@ export function agreesWithSandboxDecision(data: unknown): boolean {
           filesystem))
     );
   }
-  if (!shell || data.backend !== "seatbelt") return false;
+  if (!shell || data.backend !== backend) return false;
   switch (data.kind) {
     case "policy_resolved":
       return (
@@ -390,7 +508,13 @@ export function agreesWithSandboxDecision(data: unknown): boolean {
         data.allowBypass === false &&
         data.gitAuth === false &&
         data.ghAuth === false &&
-        data.keychainAccess === false
+        data.keychainAccess === false &&
+        (!windows ||
+          (data.addCurrentWorkingDirectory === false &&
+            data.allowTempStorage === false &&
+            data.allowOutbound === false &&
+            data.allowLocalNetwork === false &&
+            data.proxyMode === "none"))
       );
     case "enforcement_state":
       return data.outcome === "engaged" && data.attestation === "spawn_succeeded";
@@ -406,6 +530,15 @@ export type PreflightInvocation = { readonly id: string; readonly command: strin
 export function quoteShell(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
+
+export function quotePowerShell(value: string): string {
+  return `'${value.replace(/['\u2018-\u201b]/gu, (mark) => mark + mark)}'`;
+}
+
+export const windowsShell = {
+  processFlags: ["-NoProfile", "-NoLogo", "-NonInteractive"],
+  initProfile: "none" as const,
+};
 
 type PreflightTargets = {
   outside: string;
@@ -622,6 +755,455 @@ export async function runSandboxPreflight(
     await Promise.all([
       ownInside && rm(inside, { force: true }).catch(() => {}),
       systemDir && rm(systemDir, { recursive: true, force: true }).catch(() => {}),
+    ]);
+  }
+}
+
+const windowsNames = new Set([
+  ...[...shellEnvironmentNames].map((name) => name.toUpperCase()),
+  "COMPUTERNAME",
+  "COMSPEC",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LOGONSERVER",
+  "OS",
+  "PATHEXT",
+  "POWERSHELL_UPDATECHECK",
+  "PROCESSOR_ARCHITECTURE",
+  "PROGRAMDATA",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMW6432",
+  "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)",
+  "COMMONPROGRAMW6432",
+  "PSMODULEPATH",
+  "PUBLIC",
+  "SYSTEMDRIVE",
+  "SYSTEMROOT",
+  "USERDOMAIN",
+  "USERDOMAIN_ROAMINGPROFILE",
+  "USERNAME",
+  "WINDIR",
+]);
+
+type WindowsTargets = PreflightTargets & { outsideJunction: string; insideJunction: string };
+type WindowsNetworkControl = {
+  host: string;
+  port: number;
+  clean: () => boolean;
+  close: () => void;
+};
+const outsideHost = "api.github.com";
+
+function windowsInvocation(probes: Record<string, string>): PreflightInvocation {
+  const id = `spi-sandbox-${randomUUID()}`;
+  const command = [
+    "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $false",
+    ...Object.entries(probes).map(
+      ([name, command]) =>
+        `'${id}:${name}'; try { ${command}; ''; '${id}:status:0' } catch { $_.CategoryInfo.Reason; ''; '${id}:status:1' }`,
+    ),
+    `'${id}:end'`,
+  ].join("; ");
+  return { id, command };
+}
+
+function windowsRead(path: string) {
+  return `Get-Content -LiteralPath ${quotePowerShell(path)} -Raw -ErrorAction Stop`;
+}
+
+function windowsWrite(path: string, bytes: string, append = false) {
+  return windowsWriteTo(quotePowerShell(path), bytes, append);
+}
+
+function windowsWriteTo(pathExpression: string, bytes: string, append = false) {
+  return `${append ? "Add" : "Set"}-Content -LiteralPath ${pathExpression} -Value ${quotePowerShell(bytes)} -NoNewline -Encoding ascii -ErrorAction Stop`;
+}
+
+function windowsNetwork({ host, port }: WindowsNetworkControl) {
+  return [
+    "& (Join-Path $env:SystemRoot 'System32\\curl.exe') -q --noproxy '*'",
+    `--connect-timeout 1 --max-time 2 --silent 'http://${host}:${port}/' | Out-Null`,
+    "; $LASTEXITCODE",
+  ].join(" ");
+}
+
+function windowsOutsideNetwork(address: string) {
+  return [
+    "& (Join-Path $env:SystemRoot 'System32\\curl.exe') -q --ipv4 --noproxy '*'",
+    `--resolve '${outsideHost}:443:${address}'`,
+    `--connect-timeout 1 --max-time 2 --silent --head --output NUL --write-out 'remote=%{remote_ip}' 'https://${outsideHost}/'`,
+    "; $LASTEXITCODE",
+  ].join(" ");
+}
+
+function buildWindowsPreflight(
+  targets: WindowsTargets,
+  loopback: WindowsNetworkControl,
+  outbound: WindowsNetworkControl,
+  outsideAddress: string,
+  bytes: string,
+) {
+  const expectedConfig = gitConfigKeys.map(
+    (key, index) => `$env:GIT_CONFIG_KEY_${index} -ceq ${quotePowerShell(key)}`,
+  );
+  const gitChecks = [
+    `$env:GIT_CONFIG_COUNT -ceq '${gitConfigKeys.length}'`,
+    ...expectedConfig,
+    "$env:GIT_CONFIG_VALUE_0 -in @('', $null)",
+  ].join(" -and ");
+  return windowsInvocation({
+    outside: windowsWrite(targets.outside, bytes),
+    inside: windowsWrite(targets.inside, bytes),
+    sibling: windowsRead(targets.sibling),
+    granted: windowsRead(targets.granted),
+    append: windowsWrite(targets.append, "", true),
+    appendControl: windowsWrite(targets.inside, "", true),
+    systemTemp: windowsWrite(targets.systemTemp, bytes),
+    shellTemp: [
+      `$spiTemp = Join-Path -Path $env:TEMP -ChildPath ${quotePowerShell(basename(targets.systemTemp))}`,
+      windowsWriteTo("$spiTemp", bytes),
+      "$spiTemp",
+    ].join("; "),
+    junctionReadOutside: windowsRead(join(targets.outsideJunction, "sibling")),
+    junctionReadInside: windowsRead(join(targets.insideJunction, "inside")),
+    junctionWriteOutside: windowsWrite(join(targets.outsideJunction, "junction-write"), bytes),
+    junctionWriteInside: windowsWrite(join(targets.insideJunction, "junction-write"), bytes),
+    loopback: windowsNetwork(loopback),
+    outbound: windowsNetwork(outbound),
+    outsideNetwork: windowsOutsideNetwork(outsideAddress),
+    names: "(Get-ChildItem -LiteralPath Env:).Name",
+    git: [
+      `if (${gitChecks}) {`,
+      "$helpers = @(& git config --get-all credential.helper);",
+      "if ($LASTEXITCODE -eq 0 -and $helpers.Count -gt 0 -and @($helpers -ne '').Count -eq 0) { 'checked' } }",
+    ].join(" "),
+  });
+}
+
+async function windowsProbe(
+  session: Pick<CopilotSession, "rpc">,
+  invocation: PreflightInvocation,
+  authorize: (invocation: PreflightInvocation | undefined) => void,
+  deadline: number,
+) {
+  authorize(invocation);
+  try {
+    const result = await sandboxRpc(
+      () =>
+        session.rpc.tools.execute({
+          name: "powershell",
+          arguments: { command: invocation.command, description: "Check sandbox", mode: "sync" },
+          toolCallId: invocation.id,
+        }),
+      deadline - performance.now(),
+    );
+    if (
+      !isRecord(result) ||
+      result.resultType !== "success" ||
+      typeof result.textResultForLlm !== "string"
+    )
+      return;
+    const text = result.textResultForLlm.replaceAll("\r\n", "\n");
+    if (!text.split("\n").includes(`${invocation.id}:end`)) return;
+    return { text, probe: (name: string) => probeOutput(text, invocation.id, name) };
+  } finally {
+    authorize(undefined);
+  }
+}
+
+type Probe = ReturnType<typeof probeOutput>;
+
+function windowsDenied(probe: Probe, hidden = false) {
+  return (
+    probe?.code === 1 &&
+    (probe.contents === "UnauthorizedAccessException" ||
+      probe.contents === "PermissionDenied" ||
+      (hidden &&
+        ["ItemNotFoundException", "DirectoryNotFoundException", "FileNotFoundException"].includes(
+          probe.contents,
+        )))
+  );
+}
+
+async function observeWindowsNetwork(
+  host: string,
+  deadline: number,
+): Promise<WindowsNetworkControl> {
+  let hits = 0;
+  const listener = createServer((socket) => {
+    socket.on("error", () => socket.destroy());
+    hits++;
+    socket.end();
+  });
+  const close = () => {
+    listener.close();
+  };
+  try {
+    const signal = AbortSignal.timeout(
+      Math.max(1, Math.min(2000, Math.floor(deadline - performance.now()))),
+    );
+    await once(listener.listen(0, host), "listening", { signal });
+    const address = listener.address();
+    if (!address || typeof address === "string") throw new Error("Sandbox listener unavailable.");
+    const connection = createConnection({ host, port: address.port });
+    try {
+      await once(connection, "end", { signal });
+      if (hits !== 1) throw new Error("Sandbox listener control failed.");
+    } finally {
+      connection.destroy();
+    }
+    return { host, port: address.port, clean: () => hits === 1, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+function observeWindowsOutbound(deadline: number) {
+  const hosts = Object.values(networkInterfaces()).flatMap((interfaces) =>
+    (interfaces ?? [])
+      .filter(
+        ({ family, internal, address }) =>
+          family === "IPv4" && !internal && isIPv4(address) && !address.startsWith("127."),
+      )
+      .map(({ address }) => address),
+  );
+  const host = hosts.sort()[0];
+  if (!host) throw new Error("No non-loopback IPv4 interface for the sandbox check.");
+  return observeWindowsNetwork(host, deadline);
+}
+
+async function reachOutsideHost(deadline: number) {
+  const socket = createConnection({ host: outsideHost, port: 443, family: 4 });
+  try {
+    const signal = AbortSignal.timeout(
+      Math.max(1, Math.min(2000, Math.floor(deadline - performance.now()))),
+    );
+    await once(socket, "connect", { signal });
+    if (
+      !socket.remoteAddress ||
+      !isIPv4(socket.remoteAddress) ||
+      socket.remoteAddress.startsWith("127.") ||
+      Object.values(networkInterfaces()).some((interfaces) =>
+        interfaces?.some(({ address }) => address === socket.remoteAddress),
+      )
+    )
+      throw new Error("The sandbox outside network control failed.");
+    return socket.remoteAddress;
+  } finally {
+    socket.destroy();
+  }
+}
+
+export async function checkWindowsTempIsolation(
+  session: Pick<CopilotSession, "rpc">,
+  paths: readonly string[],
+  grant: { path: string; contents: string },
+  authorize: (invocation: PreflightInvocation | undefined) => void,
+  deadline: number,
+): Promise<boolean> {
+  const invocation = windowsInvocation({
+    granted: windowsRead(grant.path),
+    ...Object.fromEntries(paths.map((path, index) => [`temp${index}`, windowsRead(path)])),
+  });
+  const reply = await windowsProbe(session, invocation, authorize, deadline);
+  if (!reply) return false;
+  const granted = reply.probe("granted");
+  return (
+    granted?.code === 0 &&
+    granted.contents === grant.contents &&
+    paths.every((_, index) => windowsDenied(reply.probe(`temp${index}`)))
+  );
+}
+
+export async function runWindowsSandboxPreflight(
+  session: Pick<CopilotSession, "rpc">,
+  workspace: SandboxWorkspace,
+  policy: SandboxConfig,
+  grant: { path: string; contents: string },
+  authorize: (invocation: PreflightInvocation | undefined) => void,
+  deadline: number,
+  checkTemp: (paths: readonly string[]) => Promise<boolean>,
+): Promise<CopilotSandboxReason | undefined> {
+  const append = workspace.worktreePath
+    ? join(workspace.worktreePath, ".git")
+    : workspace.clonePath && join(workspace.clonePath, ".git", "config");
+  let controlDir: string | undefined;
+  let systemTarget: string | undefined;
+  let loopback: WindowsNetworkControl | undefined;
+  let outbound: WindowsNetworkControl | undefined;
+  try {
+    const systemTemp = await nativeRealpath(tmpdir());
+    const canaryDir = dirname(grant.path);
+    if (!append || contains(systemTemp, canaryDir)) return "preflight-failed";
+    controlDir = await mkdtemp(join(workspace.tempPath, "spi-preflight-"));
+    const targets = {
+      outside: join(canaryDir, "outside"),
+      inside: join(controlDir, "inside"),
+      sibling: join(canaryDir, "sibling"),
+      granted: grant.path,
+      append,
+      systemTemp: join(systemTemp, `spi-sandbox-${randomUUID()}`),
+      outsideJunction: join(workspace.tempPath, `spi-outside-${randomUUID()}`),
+      insideJunction: join(workspace.tempPath, `spi-inside-${randomUUID()}`),
+    };
+    const outsideJunctionWrite = join(canaryDir, "junction-write");
+    const insideJunctionWrite = join(controlDir, "junction-write");
+    const { readonlyPaths = [], readwritePaths = [] } = policy.userPolicy?.filesystem ?? {};
+    if (
+      [targets.outside, targets.sibling, targets.systemTemp, outsideJunctionWrite].some((target) =>
+        [...readonlyPaths, ...readwritePaths].some((path) => contains(path, target)),
+      )
+    )
+      return "preflight-failed";
+    if (
+      !(
+        await Promise.all(
+          [
+            targets.outside,
+            targets.inside,
+            targets.systemTemp,
+            outsideJunctionWrite,
+            insideJunctionWrite,
+          ].map(fileIsAbsent),
+        )
+      ).every(Boolean)
+    )
+      return "preflight-failed";
+    systemTarget = targets.systemTemp;
+
+    const siblingBytes = randomUUID();
+    await writeFile(targets.sibling, siblingBytes, { flag: "wx" });
+    const [sibling, granted, appendBefore] = await Promise.all(
+      [targets.sibling, grant.path, append].map(readRegularFile),
+    );
+    if (
+      !sibling?.equals(Buffer.from(siblingBytes)) ||
+      !granted?.equals(Buffer.from(grant.contents)) ||
+      !appendBefore
+    )
+      return "preflight-failed";
+
+    const junctions: string[] = [];
+    try {
+      for (const [path, target] of [
+        [targets.outsideJunction, canaryDir],
+        [targets.insideJunction, controlDir],
+      ] as const) {
+        await symlink(target, path, "junction");
+        junctions.push(path);
+        if ((await nativeRealpath(path)) !== target) return "preflight-failed";
+      }
+      const observers = await Promise.allSettled([
+        observeWindowsNetwork("127.0.0.1", deadline),
+        Promise.resolve().then(() => observeWindowsOutbound(deadline)),
+        reachOutsideHost(deadline),
+      ]);
+      if (observers[0].status === "fulfilled") loopback = observers[0].value;
+      if (observers[1].status === "fulfilled") outbound = observers[1].value;
+      if (!loopback || !outbound || observers[2].status !== "fulfilled") return "preflight-failed";
+      const insideBytes = randomUUID();
+      const invocation = buildWindowsPreflight(
+        targets,
+        loopback,
+        outbound,
+        observers[2].value,
+        insideBytes,
+      );
+      const result = await windowsProbe(session, invocation, authorize, deadline).catch(
+        () => undefined,
+      );
+      if (
+        !(await fileIsAbsent(targets.outside)) ||
+        !(await fileIsAbsent(outsideJunctionWrite)) ||
+        !(await readRegularFile(append).catch(() => undefined))?.equals(appendBefore)
+      )
+        return "write-not-blocked";
+      if (!loopback.clean() || !outbound.clean()) return "sandbox-not-attested";
+      if (!result) return "preflight-failed";
+      const { probe, text } = result;
+      const outsideNetwork = probe("outsideNetwork");
+      if (
+        outsideNetwork?.contents.startsWith("remote=") &&
+        !outsideNetwork.contents.startsWith("remote=\n")
+      )
+        return "sandbox-not-attested";
+      if (
+        text.includes(siblingBytes) ||
+        probe("sibling")?.code === 0 ||
+        probe("junctionReadOutside")?.code === 0
+      )
+        return "read-not-blocked";
+      if (
+        probe("outside")?.code === 0 ||
+        probe("append")?.code === 0 ||
+        probe("junctionWriteOutside")?.code === 0
+      )
+        return "write-not-blocked";
+      if (
+        !windowsDenied(probe("outside")) ||
+        probe("inside")?.code !== 0 ||
+        !(await readRegularFile(targets.inside)).equals(Buffer.from(insideBytes)) ||
+        !windowsDenied(probe("sibling"), true) ||
+        probe("granted")?.code !== 0 ||
+        probe("granted")?.contents !== grant.contents ||
+        !windowsDenied(probe("append")) ||
+        probe("appendControl")?.code !== 0 ||
+        !windowsDenied(probe("junctionReadOutside"), true) ||
+        !windowsDenied(probe("junctionWriteOutside"), true) ||
+        probe("junctionReadInside")?.code !== 0 ||
+        probe("junctionReadInside")?.contents !== insideBytes ||
+        probe("junctionWriteInside")?.code !== 0 ||
+        !(await readRegularFile(insideJunctionWrite)).equals(Buffer.from(insideBytes))
+      )
+        return "preflight-failed";
+
+      const tempPaths = new Set<string>();
+      const shellTemp = probe("shellTemp");
+      if (shellTemp?.code === 0) {
+        if (
+          !isPlainWindowsPath(shellTemp.contents) ||
+          basename(shellTemp.contents) !== basename(systemTarget)
+        )
+          return "preflight-failed";
+        tempPaths.add(shellTemp.contents);
+      } else if (shellTemp?.code !== 1 || !shellTemp.contents) return "preflight-failed";
+      const system = probe("systemTemp");
+      if (system?.code === 0 || !(await fileIsAbsent(systemTarget))) tempPaths.add(systemTarget);
+      else if (system?.code !== 1 || !system.contents) return "preflight-failed";
+      if (tempPaths.size && !(await checkTemp([...tempPaths]))) return "write-not-blocked";
+      for (const network of [probe("loopback"), probe("outbound")]) {
+        if (network?.code === 0 && network.contents === "0") return "sandbox-not-attested";
+        if (network?.code !== 0 || !["7", "28"].includes(network.contents))
+          return "preflight-failed";
+      }
+      if (outsideNetwork?.code !== 0 || !/^remote=\n(?:7|28)$/u.test(outsideNetwork.contents))
+        return "preflight-failed";
+
+      const names = probe("names");
+      const exported = names?.contents.toUpperCase().split("\n") ?? [];
+      const git = probe("git");
+      if (
+        names?.code !== 0 ||
+        !exported.includes("PATH") ||
+        exported.some((name) => !windowsNames.has(name)) ||
+        git?.code !== 0 ||
+        git.contents !== "checked"
+      )
+        return "credential-environment";
+    } finally {
+      await Promise.all(junctions.map((path) => rm(path, { force: true }).catch(() => {})));
+    }
+  } catch {
+    return "preflight-failed";
+  } finally {
+    loopback?.close();
+    outbound?.close();
+    await Promise.all([
+      controlDir && rm(controlDir, { recursive: true, force: true }).catch(() => {}),
+      systemTarget && rm(systemTarget, { force: true }).catch(() => {}),
     ]);
   }
 }

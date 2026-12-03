@@ -2,12 +2,20 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
+import { access } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assertNoProcessListeners } from "../apps/desktop/dist/smoke-listeners.js";
 import { publishRuntimeProbe } from "../apps/desktop/dist/smoke-runtime-report.js";
 import { buildClientOptions, resolveRuntimePath } from "../packages/host/dist/copilot/runtime.js";
+import {
+  sandboxHostSupport,
+  sandboxToolList,
+  sandboxUnavailable,
+  windowsSandboxHostRefusal,
+} from "../packages/host/dist/copilot/sandbox.js";
+import { windowsConfinementSwitch } from "../packages/host/dist/scopes/windows-confinement.js";
 import { configurePackagedMxc, probePackagedMxc } from "./packaged-mxc.mjs";
 
 await configurePackagedMxc(fileURLToPath(new URL("../../", import.meta.url)));
@@ -23,6 +31,55 @@ async function stopProbe(client, failure) {
       failure ? [failure, ...errors] : errors,
       "Packaged runtime probe failed",
     );
+}
+
+/**
+ * @param {CopilotClient} client
+ * @param {string} runtimePath
+ * @param {string} appData
+ */
+async function probeWindowsThread(client, runtimePath, appData) {
+  const binaryFolder = dirname(dirname(dirname(runtimePath)));
+  await access(join(binaryFolder, "ripgrep", "bin", "win32-x64", "rg.exe"));
+  const original = process.env[windowsConfinementSwitch];
+  const custom = ["spi_brief"];
+  const workspace = { clonePath: join(appData, "clone"), tempPath: join(appData, "thread-temp") };
+  try {
+    delete process.env[windowsConfinementSwitch];
+    const switchedOff = await windowsSandboxHostRefusal(client, "", process.platform);
+    assert.equal(switchedOff?.reason, "unsupported-platform");
+    process.env[windowsConfinementSwitch] = "1";
+    const support = await sandboxHostSupport(client, 3000);
+    assert(
+      support &&
+        typeof support === "object" &&
+        "supported" in support &&
+        typeof support.supported === "boolean",
+    );
+    const switchedOn =
+      (await windowsSandboxHostRefusal(client, "", process.platform)) ??
+      sandboxUnavailable("preflight-not-run");
+    if (process.env.CI || support.supported === false) {
+      assert.equal(support.supported, false);
+      assert.equal(switchedOn.reason, "unsupported-windows-host");
+      assert(
+        "detail" in switchedOn &&
+          typeof switchedOn.detail === "string" &&
+          switchedOn.detail.trim() &&
+          !switchedOn.detail.startsWith("Sandbox capability unavailable:"),
+      );
+    }
+    const tools = sandboxToolList(custom, switchedOn, workspace);
+    assert.deepEqual(tools, ["custom:spi_brief"]);
+    return {
+      switch: windowsConfinementSwitch,
+      switchedOn: { supported: support.supported, state: switchedOn, tools },
+      switchedOff: { state: switchedOff, tools: sandboxToolList(custom, switchedOff, workspace) },
+    };
+  } finally {
+    if (original === undefined) delete process.env[windowsConfinementSwitch];
+    else process.env[windowsConfinementSwitch] = original;
+  }
 }
 
 if (process.argv.includes("--stub-model") && process.argv[3] === "write") {
@@ -72,13 +129,20 @@ if (process.argv.includes("--stub-model") && process.argv[3] === "write") {
   publishRuntimeProbe(reportPath, handshake, async () => {
     let listenerCheck;
     let failure;
+    let windowsThreadSandbox;
     try {
       listenerCheck = await assertNoProcessListeners(process.ppid, process.pid, { runtimePath });
+      if (process.platform === "win32")
+        windowsThreadSandbox = await probeWindowsThread(client, runtimePath, dirname(storePath));
     } catch (error) {
       failure = error;
     }
     await stopProbe(client, failure);
-    return { listenerCheck, mxc: await probePackagedMxc(dirname(storePath)) };
+    return {
+      listenerCheck,
+      mxc: await probePackagedMxc(dirname(storePath)),
+      ...(windowsThreadSandbox ? { windowsThreadSandbox } : {}),
+    };
   }).catch((error) => {
     console.error(error);
     process.exit(1);
