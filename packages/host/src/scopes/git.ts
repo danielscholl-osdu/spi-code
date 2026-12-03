@@ -6,8 +6,9 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
+import { windowsSystemRoot } from "@spi-code/tools";
 import { HostExec } from "../exec/host-exec.js";
 import {
   type ConfinedResult,
@@ -297,10 +298,23 @@ interface Runtime {
   readonly exec: HostExec;
 }
 
-function systemRoot(env: NodeJS.ProcessEnv): string {
-  return (
-    Object.entries(env).find(([name]) => name.toUpperCase() === "SYSTEMROOT")?.[1] ?? "C:\\Windows"
-  );
+export function privilegedGitEnvironment(
+  binary: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): {
+  readonly capturedPath: string;
+  readonly env: Readonly<Record<string, string>>;
+} {
+  const windows = platform === "win32";
+  const root = windowsSystemRoot(env);
+  const paths = windows ? [win32.join(root, "System32"), root] : ["/usr/bin", "/bin"];
+  return {
+    capturedPath: [windows ? win32.dirname(binary) : dirname(binary), ...paths].join(
+      windows ? win32.delimiter : delimiter,
+    ),
+    env: windows ? { SystemRoot: root, WINDIR: root } : {},
+  };
 }
 
 async function createRuntime(options: PrivilegedGitOptions): Promise<Runtime> {
@@ -318,12 +332,9 @@ async function createRuntime(options: PrivilegedGitOptions): Promise<Runtime> {
     await directDirectory(directory);
   }
   await writeFile(grafts, "", { mode: 0o600 });
-  const windows = process.platform === "win32";
-  const root = systemRoot(options.env ?? process.env);
-  const paths = windows ? [join(root, "System32"), root] : ["/usr/bin", "/bin"];
-  const capturedPath = [dirname(binary), ...paths].join(delimiter);
+  const windowsEnvironment = privilegedGitEnvironment(binary, options.env ?? process.env);
   const env = {
-    ...(windows ? { SystemRoot: root, WINDIR: root } : {}),
+    ...windowsEnvironment.env,
     HOME: cwd,
     USERPROFILE: cwd,
     XDG_CONFIG_HOME: cwd,
@@ -344,7 +355,7 @@ async function createRuntime(options: PrivilegedGitOptions): Promise<Runtime> {
   };
   const exec = new HostExec({
     appData: cwd,
-    capturedPath,
+    capturedPath: windowsEnvironment.capturedPath,
     installer: { binDir: async () => undefined },
     managedTools: [],
     env,
@@ -364,7 +375,13 @@ async function createRuntime(options: PrivilegedGitOptions): Promise<Runtime> {
       ),
     ),
     // The sandbox cannot read the runner's own directory, only its empty one.
-    env: { ...env, PATH: capturedPath, HOME: empty, USERPROFILE: empty, XDG_CONFIG_HOME: empty },
+    env: {
+      ...env,
+      PATH: windowsEnvironment.capturedPath,
+      HOME: empty,
+      USERPROFILE: empty,
+      XDG_CONFIG_HOME: empty,
+    },
     exec,
   };
 }

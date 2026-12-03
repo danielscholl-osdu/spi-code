@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -31,6 +31,7 @@ import {
   gitCommitId,
   PrivilegedGit,
   type PrivilegedGitOptions,
+  privilegedGitEnvironment,
   verifyGitAncestry,
   type WorktreeTarget,
 } from "./git.js";
@@ -564,6 +565,28 @@ const reads: Record<string, Read> = {
   "diff of one path": (git, target) => git.diff(target, "HEAD", {}, "answer.txt"),
   numstat: (git, target) => git.numstat(target, "HEAD"),
 };
+
+it.each([
+  ["", String.raw`C:\Windows`],
+  [String.raw`\WinNT`, String.raw`C:\Windows`],
+  ["C:", String.raw`C:\Windows`],
+  [String.raw`\\server\share`, String.raw`C:\Windows`],
+  [String.raw`C:\Windows`, String.raw`C:\Windows`],
+  ["d:/WinNT", "d:/WinNT"],
+] as const)("normalizes privileged Git Windows environment for %j", (SystemRoot, root) => {
+  const environment = privilegedGitEnvironment(
+    String.raw`C:\tools\git.exe`,
+    { SystemRoot },
+    "win32",
+  );
+
+  expect(environment.env).toEqual({ SystemRoot: root, WINDIR: root });
+  expect(environment.capturedPath.split(";")).toEqual([
+    String.raw`C:\tools`,
+    win32.join(root, "System32"),
+    root,
+  ]);
+});
 
 describe("privileged Git", () => {
   it("runs no hook planted in the clone on a read or a commit", async ({ skip }) => {
