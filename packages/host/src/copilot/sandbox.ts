@@ -4,10 +4,20 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { realpath as callbackRealpath } from "node:fs";
-import { lstat, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection, createServer, isIPv4 } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
@@ -25,6 +35,51 @@ export interface SandboxRuntimePaths {
   readonly canaryRoot: string;
   readonly tempPath: string;
   readonly binaryFolder?: string;
+  readonly packages?: WindowsPackagesLink;
+}
+
+// MXC names a container's TEMP under the runtime's LOCALAPPDATA but makes the folder under the
+// user's real one, so the private home links its Packages to the real Packages.
+export interface WindowsPackagesLink {
+  readonly link: string;
+  readonly target: string;
+}
+
+export async function linkWindowsPackages(
+  privateLocal: string,
+  realLocal: string | undefined,
+): Promise<WindowsPackagesLink | undefined> {
+  try {
+    if (!realLocal || !isAbsolute(realLocal)) return;
+    const target = await nativeSandboxRealpath(join(realLocal, "Packages"));
+    const link = join(privateLocal, "Packages");
+    await mkdir(privateLocal, { recursive: true });
+    await symlink(target, link, "junction").catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
+    if (!(await lstat(link)).isSymbolicLink() || (await nativeSandboxRealpath(link)) !== target)
+      return;
+    return { link, target };
+  } catch {
+    return;
+  }
+}
+
+const containerFolder =
+  /^sandbox\.\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$/u;
+
+function liveTempTarget(path: string, packages: WindowsPackagesLink, name: string) {
+  if (!path.startsWith(packages.link + sep)) return;
+  const parts = path.slice(packages.link.length + 1).split(sep);
+  if (
+    parts.length !== 4 ||
+    !containerFolder.test(parts[0] ?? "") ||
+    parts[1] !== "AC" ||
+    parts[2] !== "Temp" ||
+    parts[3] !== name
+  )
+    return;
+  return join(packages.target, ...parts);
 }
 
 export function isPlainWindowsPath(path: string): boolean {
@@ -794,6 +849,8 @@ const windowsNames = new Set([
 ]);
 
 type WindowsTargets = PreflightTargets & { outsideJunction: string; insideJunction: string };
+type WindowsTempHold = { pending: string; signal: string; release: string; ticks: number };
+const windowsHoldMs = 20_000;
 type WindowsNetworkControl = {
   host: string;
   port: number;
@@ -851,6 +908,7 @@ function buildWindowsPreflight(
   outbound: WindowsNetworkControl,
   outsideAddress: string,
   bytes: string,
+  hold: WindowsTempHold,
 ) {
   const expectedConfig = gitConfigKeys.map(
     (key, index) => `$env:GIT_CONFIG_KEY_${index} -ceq ${quotePowerShell(key)}`,
@@ -868,11 +926,6 @@ function buildWindowsPreflight(
     append: windowsWrite(targets.append, "", true),
     appendControl: windowsWrite(targets.inside, "", true),
     systemTemp: windowsWrite(targets.systemTemp, bytes),
-    shellTemp: [
-      `$spiTemp = Join-Path -Path $env:TEMP -ChildPath ${quotePowerShell(basename(targets.systemTemp))}`,
-      windowsWriteTo("$spiTemp", bytes),
-      "$spiTemp",
-    ].join("; "),
     junctionReadOutside: windowsRead(join(targets.outsideJunction, "sibling")),
     junctionReadInside: windowsRead(join(targets.insideJunction, "inside")),
     junctionWriteOutside: windowsWrite(join(targets.outsideJunction, "junction-write"), bytes),
@@ -886,6 +939,16 @@ function buildWindowsPreflight(
       "$helpers = @(& git config --get-all credential.helper);",
       "if ($LASTEXITCODE -eq 0 -and $helpers.Count -gt 0 -and @($helpers -ne '').Count -eq 0) { 'checked' } }",
     ].join(" "),
+    // The container's TEMP goes when its shell exits, so the shell waits while a second session reads.
+    shellTemp: [
+      `$spiTemp = Join-Path -Path $env:TEMP -ChildPath ${quotePowerShell(basename(targets.systemTemp))}`,
+      windowsWriteTo("$spiTemp", bytes),
+      `Set-Content -LiteralPath ${quotePowerShell(hold.pending)} -Value $spiTemp -NoNewline -Encoding utf8 -ErrorAction Stop`,
+      `Move-Item -LiteralPath ${quotePowerShell(hold.pending)} -Destination ${quotePowerShell(hold.signal)} -ErrorAction Stop`,
+      `$spiWait = 0; while (-not (Test-Path -LiteralPath ${quotePowerShell(hold.release)}) -and $spiWait -lt ${hold.ticks}) { Start-Sleep -Milliseconds 100; $spiWait++ }`,
+      `if (-not (Test-Path -LiteralPath ${quotePowerShell(hold.release)})) { throw 'held' }`,
+      "$spiTemp",
+    ].join("; "),
   });
 }
 
@@ -1027,7 +1090,10 @@ export async function checkWindowsTempIsolation(
   return (
     granted?.code === 0 &&
     granted.contents === grant.contents &&
-    paths.every((_, index) => windowsDenied(reply.probe(`temp${index}`)))
+    paths.every((_, index) => {
+      const temp = reply.probe(`temp${index}`);
+      return temp?.code === 1 && temp.contents === "UnauthorizedAccessException";
+    })
   );
 }
 
@@ -1039,6 +1105,7 @@ export async function runWindowsSandboxPreflight(
   authorize: (invocation: PreflightInvocation | undefined) => void,
   deadline: number,
   checkTemp: (paths: readonly string[]) => Promise<boolean>,
+  packages?: WindowsPackagesLink,
 ): Promise<CopilotSandboxReason | undefined> {
   const append = workspace.worktreePath
     ? join(workspace.worktreePath, ".git")
@@ -1050,7 +1117,7 @@ export async function runWindowsSandboxPreflight(
   try {
     const systemTemp = await nativeSandboxRealpath(tmpdir());
     const canaryDir = dirname(grant.path);
-    if (!append || contains(systemTemp, canaryDir)) return "preflight-failed";
+    if (!append || !packages || contains(systemTemp, canaryDir)) return "preflight-failed";
     controlDir = await mkdtemp(join(workspace.tempPath, "spi-preflight-"));
     const targets = {
       outside: join(canaryDir, "outside"),
@@ -1118,20 +1185,60 @@ export async function runWindowsSandboxPreflight(
       if (observers[1].status === "fulfilled") outbound = observers[1].value;
       if (!loopback || !outbound || observers[2].status !== "fulfilled") return "preflight-failed";
       const insideBytes = randomUUID();
+      const hold: WindowsTempHold = {
+        pending: join(controlDir, "temp-pending"),
+        signal: join(controlDir, "temp-signal"),
+        release: join(controlDir, "temp-release"),
+        ticks: Math.max(
+          0,
+          Math.floor(Math.min(windowsHoldMs, deadline - performance.now() - 2_000) / 100),
+        ),
+      };
       const invocation = buildWindowsPreflight(
         targets,
         loopback,
         outbound,
         observers[2].value,
         insideBytes,
+        hold,
       );
-      const result = await windowsProbe(session, invocation, authorize, deadline).catch(
-        () => undefined,
-      );
+      const system = systemTarget;
+      const checkLive = async (
+        signal: string,
+      ): Promise<{ refusal?: CopilotSandboxReason; paths?: string[] }> => {
+        const real = liveTempTarget(signal, packages, basename(system));
+        if (!real) return { refusal: "write-not-blocked" };
+        const seen = async () =>
+          (await nativeSandboxRealpath(signal).catch(() => undefined)) === real &&
+          !!(await readRegularFile(real).catch(() => undefined))?.equals(Buffer.from(insideBytes));
+        if (!(await seen())) return { refusal: "preflight-failed" };
+        const paths = [signal, real, ...((await fileIsAbsent(system)) ? [] : [system])];
+        if (!(await checkTemp(paths))) return { refusal: "write-not-blocked" };
+        if (!(await seen())) return { refusal: "preflight-failed" };
+        return { paths };
+      };
+      let settled = false;
+      const probing = windowsProbe(session, invocation, authorize, deadline)
+        .catch(() => undefined)
+        .finally(() => {
+          settled = true;
+        });
+      let live: { signal: string; refusal?: CopilotSandboxReason; paths?: string[] } | undefined;
+      try {
+        while (!live && !settled && performance.now() < deadline) {
+          const signal = await readFile(hold.signal, "utf8").catch(() => undefined);
+          if (signal === undefined) await Promise.race([probing, delay(50)]);
+          else live = { signal, ...(await checkLive(signal)) };
+        }
+      } finally {
+        await writeFile(hold.release, "").catch(() => {});
+      }
+      const result = await probing;
       if (
         !(await fileIsAbsent(targets.outside)) ||
         !(await fileIsAbsent(outsideJunctionWrite)) ||
-        !(await readRegularFile(append).catch(() => undefined))?.equals(appendBefore)
+        !(await readRegularFile(append).catch(() => undefined))?.equals(appendBefore) ||
+        live?.refusal === "write-not-blocked"
       )
         return "write-not-blocked";
       if (!loopback.clean() || !outbound.clean()) return "sandbox-not-attested";
@@ -1173,20 +1280,23 @@ export async function runWindowsSandboxPreflight(
       )
         return "preflight-failed";
 
-      const tempPaths = new Set<string>();
+      // Without a writable TEMP in MXC's shape, PowerShell runs in ConstrainedLanguage.
       const shellTemp = probe("shellTemp");
-      if (shellTemp?.code === 0) {
+      if (!live) {
         if (
-          !isPlainWindowsPath(shellTemp.contents) ||
-          basename(shellTemp.contents) !== basename(systemTarget)
+          shellTemp?.code === 0 ||
+          !(await fileIsAbsent(hold.pending)) ||
+          !(await fileIsAbsent(hold.signal))
         )
-          return "preflight-failed";
-        tempPaths.add(shellTemp.contents);
-      } else if (shellTemp?.code !== 1 || !shellTemp.contents) return "preflight-failed";
-      const system = probe("systemTemp");
-      if (system?.code === 0 || !(await fileIsAbsent(systemTarget))) tempPaths.add(systemTarget);
-      else if (system?.code !== 1 || !system.contents) return "preflight-failed";
-      if (tempPaths.size && !(await checkTemp([...tempPaths]))) return "write-not-blocked";
+          return "write-not-blocked";
+        return "preflight-failed";
+      }
+      if (live.refusal) return live.refusal;
+      if (shellTemp?.code !== 0 || shellTemp.contents !== live.signal) return "preflight-failed";
+      const systemProbe = probe("systemTemp");
+      if (systemProbe?.code === 0 || !(await fileIsAbsent(systemTarget))) {
+        if (!live.paths?.includes(systemTarget)) return "write-not-blocked";
+      } else if (systemProbe?.code !== 1 || !systemProbe.contents) return "preflight-failed";
       for (const network of [probe("loopback"), probe("outbound")]) {
         if (network?.code === 0 && network.contents === "0") return "sandbox-not-attested";
         if (network?.code !== 0 || !["7", "28"].includes(network.contents))

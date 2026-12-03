@@ -21,9 +21,13 @@ import {
   buildManagedToolEnvironment,
   createManagedToolEnvironment,
 } from "../env/tool-environment.js";
-
+import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 import { openWithin, RuntimeOpenTimeout } from "./runtime-open.js";
-import { canonicalSandboxWorkspace, type SandboxWorkspace } from "./sandbox.js";
+import {
+  canonicalSandboxWorkspace,
+  linkWindowsPackages,
+  type SandboxWorkspace,
+} from "./sandbox.js";
 import {
   openSandboxedThread,
   type ThreadCopilotSession,
@@ -474,6 +478,13 @@ export class CopilotRuntime {
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
+      const packages =
+        process.platform === "win32" && windowsConfinementEnabled()
+          ? await linkWindowsPackages(
+              join(this.options.appDataDir, "copilot", "home", "AppData", "Local"),
+              process.env.LOCALAPPDATA,
+            )
+          : undefined;
       let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);
       if (options.resumeId !== undefined) {
@@ -490,7 +501,7 @@ export class CopilotRuntime {
           client,
           token,
           canonical,
-          { canaryRoot, tempPath: this.threadRuntimeTemp },
+          { canaryRoot, tempPath: this.threadRuntimeTemp, ...(packages ? { packages } : {}) },
           options,
           () => !released && this.client === client && connected(client),
           (operation) =>

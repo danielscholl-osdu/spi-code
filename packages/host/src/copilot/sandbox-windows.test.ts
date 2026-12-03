@@ -2,20 +2,24 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   CopilotClient,
   CopilotSession,
@@ -34,10 +38,12 @@ import {
   canonicalSandboxWorkspace,
   checkSandboxState,
   checkWindowsTempIsolation,
+  linkWindowsPackages,
   quotePowerShell,
   runWindowsSandboxPreflight,
   type SandboxWorkspace,
   sandboxFailureMessage,
+  type WindowsPackagesLink,
   windowsSandboxHostRefusal,
 } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
@@ -146,7 +152,53 @@ type AlteredReply = {
   noEnd?: boolean;
   onDisk?: (paths: { junctionWriteOutside: string; systemTemp: string }) => Promise<void>;
   leakSibling?: boolean;
+  liveTemp?:
+    | false
+    | {
+        folder?: (link: string) => string;
+        unsignalled?: "written" | "pending";
+        mirror?: string;
+      };
 };
+
+const liveHold = { waiting: false, release: "" };
+const containerFolder = () => `sandbox.{${randomUUID()}}`;
+
+// MXC writes the shell's TEMP under the private home's Packages link and removes the container's
+// folder when its shell exits.
+async function writeLiveTemp(
+  operation: string,
+  live: Exclude<AlteredReply["liveTemp"], false | undefined>,
+) {
+  const name = /-ChildPath '([^']+)'/u.exec(operation)?.[1];
+  const bytes = /-LiteralPath \$spiTemp -Value '([^']*)'/u.exec(operation)?.[1];
+  const signal = /-Destination '([^']+)'/u.exec(operation)?.[1];
+  const literals = [...operation.matchAll(/-LiteralPath '([^']+)'/gu)].map((match) => match[1]);
+  const pending = literals[0];
+  const release = literals.at(-1);
+  if (!name || bytes === undefined || !signal || !pending || !release)
+    throw new Error("No live temp hold in the shell command.");
+  const folder =
+    live.folder?.(packages.link) ?? join(packages.link, containerFolder(), "AC", "Temp");
+  await mkdir(folder, { recursive: true });
+  const path = join(folder, name);
+  await writeFile(path, bytes);
+  if (live.mirror) {
+    const mirrored = path.replace(packages.link, live.mirror);
+    await mkdir(join(mirrored, ".."), { recursive: true });
+    await writeFile(mirrored, bytes);
+  }
+  if (live.unsignalled === "written") return [0, path] as const;
+  await writeFile(pending, path);
+  if (live.unsignalled === "pending") return [1, "RuntimeException"] as const;
+  await rename(pending, signal);
+  liveHold.waiting = true;
+  liveHold.release = release;
+  const until = performance.now() + 3_000;
+  while (!existsSync(release) && performance.now() < until) await delay(10);
+  liveHold.waiting = false;
+  return existsSync(release) ? ([0, path] as const) : ([1, "RuntimeException"] as const);
+}
 
 // .4 did not record a passing shell proof. These framed controls are synthetic until .8.
 // The host support, policy state, decisions, diagnostic output and environment names are from .4.
@@ -187,6 +239,10 @@ function executeWindows(adjust: AlteredReply = {}) {
           systemTemp: target("systemTemp").path,
         });
       if (adjust.networkHit !== undefined) network.clients[adjust.networkHit]?.();
+      const shellTemp =
+        adjust.liveTemp === false
+          ? ([1, "DirectoryNotFoundException"] as const)
+          : await writeLiveTemp(operation("shellTemp"), adjust.liveTemp ?? {});
       if (adjust.inconclusive)
         return { resultType: "success", textResultForLlm: report.inconclusiveWrite };
       const outsideFrame = /^\$\w+ = & /u.test(operation("outsideNetwork"))
@@ -202,7 +258,7 @@ function executeWindows(adjust: AlteredReply = {}) {
         append: denied,
         appendControl: [0, ""],
         systemTemp: adjust.writeSystemTemp ? [0, ""] : denied,
-        shellTemp: [1, "DriveNotFoundException"],
+        shellTemp,
         junctionReadOutside: denied,
         junctionReadInside: [0, inside.bytes],
         junctionWriteOutside: denied,
@@ -237,6 +293,7 @@ let workspace: TestWorkspace & { readonly worktreePath: string };
 let binary: string;
 let runtimeTemp: string;
 let grant: { path: string; contents: string };
+let packages: WindowsPackagesLink;
 
 beforeEach(async () => {
   network.clients = [];
@@ -267,6 +324,12 @@ beforeEach(async () => {
   await mkdir(grantedDir);
   grant = { path: join(grantedDir, "granted.txt"), contents: "test control" };
   await writeFile(grant.path, grant.contents);
+  const target = join(root, "real-local", "Packages");
+  await mkdir(target, { recursive: true });
+  const link = join(root, "home", "AppData", "Local", "Packages");
+  await mkdir(join(root, "home", "AppData", "Local"), { recursive: true });
+  await symlink(target, link, "junction");
+  packages = { link, target };
 });
 
 afterEach(async () => {
@@ -440,7 +503,15 @@ it("rejects a filesystem denial whose backend contradicts ProcessContainer", () 
   );
 });
 
-function run(adjust: AlteredReply, checkTemp = vi.fn(async (_paths: readonly string[]) => false)) {
+// The second session is denied the shell's live TEMP and reads the host's system temp.
+const containerTempOnly = async (paths: readonly string[]) =>
+  paths.every((path) => path.includes(join("AC", "Temp")));
+
+function run(
+  adjust: AlteredReply,
+  checkTemp = vi.fn(containerTempOnly),
+  link: WindowsPackagesLink | null = packages,
+) {
   const execute = executeWindows(adjust);
   const policy = workspacePolicy(workspace, runtimeTemp, binary);
   return {
@@ -453,6 +524,7 @@ function run(adjust: AlteredReply, checkTemp = vi.fn(async (_paths: readonly str
       () => {},
       performance.now() + 5_000,
       checkTemp,
+      link ?? undefined,
     ),
   };
 }
@@ -565,10 +637,165 @@ it.each([
   },
 );
 
-it("allows a temp write only after a second-session denial", async () => {
+it("allows a system temp write only after the same second session's denial", async () => {
   const isolate = vi.fn(async (_paths: readonly string[]) => true);
   await expect(run({ writeSystemTemp: true }, isolate).result).resolves.toBeUndefined();
-  expect(isolate).toHaveBeenCalledExactlyOnceWith([expect.stringMatching(/spi-sandbox-/u)]);
+  expect(isolate).toHaveBeenCalledExactlyOnceWith([
+    expect.stringContaining(packages.link),
+    expect.stringContaining(packages.target),
+    expect.stringMatching(/spi-sandbox-/u),
+  ]);
+});
+
+describe("a writable shell temp", () => {
+  const isolate = () =>
+    vi.fn(async (paths: readonly string[]) => {
+      expect(liveHold.waiting).toBe(true);
+      expect(existsSync(liveHold.release)).toBe(false);
+      expect(await readFile(paths[1] ?? "", "utf8")).toMatch(/^[0-9a-f-]{36}$/u);
+      return true;
+    });
+
+  it("counts only when a second session is denied while the shell holds its file", async () => {
+    const check = isolate();
+    await expect(run({ liveTemp: {} }, check).result).resolves.toBeUndefined();
+    const [signal, real] = check.mock.calls[0]?.[0] ?? [];
+    expect(check).toHaveBeenCalledExactlyOnceWith([signal, real]);
+    expect(signal?.startsWith(join(packages.link, "sandbox.{"))).toBe(true);
+    expect(real).toBe(signal?.replace(packages.link, packages.target));
+  });
+
+  it.each([
+    [
+      "outside the private Packages",
+      () => join(root, "elsewhere", containerFolder(), "AC", "Temp"),
+    ],
+    ["not a container folder", (link: string) => join(link, "sandbox.x", "AC", "Temp")],
+    [
+      "an upper-case container folder",
+      (link: string) => join(link, containerFolder().toUpperCase(), "AC", "Temp"),
+    ],
+    [
+      "below the container's temp",
+      (link: string) => join(link, containerFolder(), "AC", "Temp", "x"),
+    ],
+    ["beside the container's temp", (link: string) => join(link, containerFolder(), "AC", "Tmp")],
+  ])("refuses a writable temp %s", async (_name, folder) => {
+    const check = isolate();
+    await expect(run({ liveTemp: { folder } }, check).result).resolves.toBe("write-not-blocked");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("refuses without the Packages link before running the shell", async () => {
+    const proof = run({}, isolate(), null);
+    await expect(proof.result).resolves.toBe("preflight-failed");
+    expect(proof.execute).not.toHaveBeenCalled();
+  });
+
+  it("refuses a shell whose TEMP is missing", async () => {
+    const check = isolate();
+    await expect(run({ liveTemp: false }, check).result).resolves.toBe("preflight-failed");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("refuses a link whose realpath is not the real Packages", async () => {
+    const other = join(root, "other-local", "Packages");
+    await mkdir(other, { recursive: true });
+    const check = isolate();
+    await expect(
+      run({ liveTemp: { mirror: other } }, check, { link: packages.link, target: other }).result,
+    ).resolves.toBe("preflight-failed");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the host stops seeing the file during the second session's read", async () => {
+    const check = vi.fn(async (paths: readonly string[]) => {
+      await rm(paths[1] ?? "");
+      return true;
+    });
+    await expect(run({ liveTemp: {} }, check).result).resolves.toBe("preflight-failed");
+  });
+
+  it("refuses when the second session is not denied", async () => {
+    const readable = vi.fn(async (_paths: readonly string[]) => false);
+    await expect(run({}, readable).result).resolves.toBe("write-not-blocked");
+    expect(readable).toHaveBeenCalledOnce();
+  });
+
+  it.each(["written", "pending"] as const)(
+    "refuses a temp write the host never saw held: %s",
+    async (unsignalled) => {
+      const check = isolate();
+      await expect(run({ liveTemp: { unsignalled } }, check).result).resolves.toBe(
+        "write-not-blocked",
+      );
+      expect(check).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it.each([
+  ["UnauthorizedAccessException", true],
+  ["PermissionDenied", false],
+  ["ItemNotFoundException", false],
+  ["FileNotFoundException", false],
+  ["DirectoryNotFoundException", false],
+] as const)("counts a temp read of %s as denied: %s", async (reason, denied) => {
+  const execute = vi.fn(
+    async ({ toolCallId: id }: { toolCallId: string; arguments: { command: string } }) => ({
+      resultType: "success",
+      textResultForLlm: [
+        `${id}:granted`,
+        grant.contents,
+        "",
+        `${id}:status:0`,
+        `${id}:temp0`,
+        reason,
+        "",
+        `${id}:status:1`,
+        `${id}:end`,
+      ].join("\r\n"),
+    }),
+  );
+  await expect(
+    checkWindowsTempIsolation(
+      { rpc: { tools: { execute } } } as unknown as CopilotSession,
+      [join(root, "temp")],
+      grant,
+      () => {},
+      performance.now() + 5_000,
+    ),
+  ).resolves.toBe(denied);
+});
+
+describe("the private Packages link", () => {
+  it("links the private home to the real Packages and checks it again on each open", async () => {
+    const local = join(root, "fresh", "AppData", "Local");
+    const real = join(root, "real-local");
+    const link = { link: join(local, "Packages"), target: packages.target };
+    await expect(linkWindowsPackages(local, real)).resolves.toEqual(link);
+    expect((await lstat(link.link)).isSymbolicLink()).toBe(true);
+    await expect(linkWindowsPackages(local, real)).resolves.toEqual(link);
+    await rm(link.link);
+    await symlink(join(root, "canaries"), link.link, "junction");
+    await expect(linkWindowsPackages(local, real)).resolves.toBeUndefined();
+    await expect(linkWindowsPackages(real, real)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ["a folder in place of the link", async (path: string) => mkdir(path, { recursive: true })],
+    ["no real LOCALAPPDATA", undefined],
+    ["a relative LOCALAPPDATA", undefined],
+  ] as const)("refuses %s", async (name, prepare) => {
+    const local = join(root, "fresh", "AppData", "Local");
+    await prepare?.(join(local, "Packages"));
+    const real = {
+      "a folder in place of the link": join(root, "real-local"),
+      "no real LOCALAPPDATA": undefined,
+      "a relative LOCALAPPDATA": "real-local",
+    }[name];
+    await expect(linkWindowsPackages(local, real)).resolves.toBeUndefined();
+  });
 });
 
 it.each(["interfaceAvailable", "githubReachable"] as const)(
@@ -779,7 +1006,59 @@ describe("Windows production proof with captured SDK replies", () => {
       history.push("support");
       return report.hostSupport;
     });
+    const isolation = (options: CreateSessionOptions) => ({
+      sessionId: "isolation",
+      rpc: {
+        options: { update: vi.fn(async () => report.update) },
+        tools: {
+          initializeAndValidate: vi.fn(async () => ({})),
+          execute: vi.fn(
+            async ({
+              toolCallId: id,
+              arguments: { command },
+            }: {
+              toolCallId: string;
+              arguments: { command: string };
+            }) => {
+              expect(
+                await options.permissions?.onRequest?.(
+                  { kind: "shell", toolCallId: id, fullCommandText: command } as Extract<
+                    PermissionRequest,
+                    { kind: "shell" }
+                  >,
+                  { sessionId: "isolation" },
+                ),
+              ).toEqual({ kind: "approve-once" });
+              const granted = /-LiteralPath '([^']+)'/u.exec(
+                command.split(`'${id}:granted'; try { `)[1] ?? "",
+              )?.[1];
+              const temps = command.split(`'${id}:temp`).length - 1;
+              return {
+                resultType: "success",
+                textResultForLlm: [
+                  `${id}:granted`,
+                  await readFile(granted ?? "", "utf8"),
+                  "",
+                  `${id}:status:0`,
+                  ...Array.from({ length: temps }, (_, index) => [
+                    `${id}:temp${index}`,
+                    "UnauthorizedAccessException",
+                    "",
+                    `${id}:status:1`,
+                  ]).flat(),
+                  `${id}:end`,
+                ].join("\r\n"),
+              };
+            },
+          ),
+        },
+        sandbox: { getState: vi.fn(async () => effective()) },
+      },
+      disconnect: vi.fn(async () => {}),
+    });
     const create = vi.fn(async (options: CreateSessionOptions) => {
+      const listed = options.tools?.availableTools;
+      if (Array.isArray(listed) && listed.length === 0) return isolation(options);
       config = options;
       policy = options.permissions?.sandbox as SandboxConfig;
       return session;
@@ -807,7 +1086,12 @@ describe("Windows production proof with captured SDK replies", () => {
           client as unknown as CopilotClient,
           "synthetic-token",
           where,
-          { canaryRoot: root, tempPath: runtimeTemp, binaryFolder: adjust?.binaryFolder ?? binary },
+          {
+            canaryRoot: root,
+            tempPath: runtimeTemp,
+            binaryFolder: adjust?.binaryFolder ?? binary,
+            packages,
+          },
           {
             ...(resumeId ? { resumeId } : {}),
             tools: [{ name: "spi_read", handler: async () => "fixture" }],

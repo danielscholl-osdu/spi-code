@@ -655,6 +655,7 @@ export async function openSandboxedThread(
           await sandboxRpc(() => closed, deadline - performance.now()).catch(() => {});
         }
       },
+      runtimePaths.packages,
     );
   }
 
