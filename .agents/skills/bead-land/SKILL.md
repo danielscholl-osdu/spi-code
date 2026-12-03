@@ -8,8 +8,12 @@ description: Land a reviewed spi-code bead on main with scripts/land. Use when a
 `scripts/land` is the only way onto `main`. Never commit, merge or push to `main` by hand.
 
 ```bash
+bd sync                    # the review may have been recorded on the other machine
 scripts/land --wait <id>
+bd sync                    # the close and land.sha reach the other machine
 ```
+
+Land from the Mac only. The merge slot and the `main-broken` check read this machine's copy of the beads, so two machines landing at once would not see each other.
 
 Run it from the bead's worktree or from the main checkout, and stay with it: it waits for CI, usually 10 to 15 minutes. It:
 

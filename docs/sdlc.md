@@ -15,7 +15,7 @@ This file is the process and nothing else. What a builder learned about the prod
 
 | Piece | Role |
 |---|---|
-| **bd** (beads) | Source of truth for work: epics, beads, dependencies, claims, stage labels, review results, the merge slot. Prefix `spicode`. Lives in `.beads/`, git-ignored and local to this machine. Every worktree finds it through git's common directory. |
+| **bd** (beads) | Source of truth for work: epics, beads, dependencies, claims, stage labels, review results, the merge slot. Prefix `spicode`. Lives in `.beads/`, git-ignored, one copy per machine; every worktree finds it through git's common directory. `bd sync` shares the copies through a private Dolt remote. |
 | **Orchestrator** | One agent that dispatches builders and reviewers, rules on disputes and lands. `.agents/orchestration/README.md` is its guide. |
 | **`.agents/orchestration/rules.md`** | What every agent follows: where to work, secrets, commits, checks and load. |
 | **`scripts/check --quick`** | The builder's and reviewer's pass: lint, typecheck, license headers and, once, the tests the diff reaches. |

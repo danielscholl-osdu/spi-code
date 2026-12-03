@@ -16,6 +16,16 @@ Builders, reviewers and orchestrators all follow these. A brief can add to them;
 - Push only your own `bead/<id>` branch. Never push `main`, never add or change a remote. Only `scripts/land` moves `main`.
 - The repository is public. Private repository names may appear; credentials, email addresses and the contents of private repositories may not.
 
+## Beads
+
+- Each machine has its own copy of the beads database, in the main checkout's `.beads/`. The copies meet at a private Dolt remote, `origin` in `bd dolt remote list`. A write stays on the machine that made it until `bd sync` runs there, and reaches the other machine when `bd sync` runs on that one. A sync pulls, merges and pushes; it takes from 5 seconds to about a minute.
+- Before you claim: `bd sync`, then `bd show <id>` to see the bead is still free, then claim, then `bd sync` again so the other machine sees the claim.
+- Before you read a bead someone on the other machine may have written to (a brief, a ruling, a verdict, an evidence note): `bd sync`.
+- After the writes of a handoff (the evidence note, a verdict, a ruling, a stage label, a new bead): `bd sync`. Once per handoff, not once per write.
+- While a sync runs, every other `bd` command on that machine waits for it, silently, for up to a minute. Give `bd` commands a two-minute timeout and never kill one that is waiting.
+- Exit 0 means published. Exit 3 is a lost race: run it again. Exit 2 is a conflict and exit 4 a stuck working set: stop and tell the orchestrator. Never resolve either yourself.
+- Never run `bd dolt push --force`, and never add, change or remove the Dolt remote. It is never the git origin: that repository is public, and bd offers to adopt it when no remote is set.
+
 ## Commits
 
 - `git commit -m "$(aipr commit -s)" --trailer "Bead: <id>"`. If `aipr` fails, write a conventional-commit message yourself and keep the trailer.

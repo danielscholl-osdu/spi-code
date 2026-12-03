@@ -9,7 +9,7 @@ The reviewer is always from a different provider than the author (`build.provide
 
 ## Scope of a review
 
-- **Intent:** the bead's description and acceptance (`bd show <id>`) and the requirements they name.
+- **Intent:** the bead's description and acceptance (`bd sync`, then `bd show <id>`) and the requirements they name.
 - **Diff:** `git diff main...bead/<id>`, run in the bead's worktree.
 - **Look for:** bugs, acceptance criteria not actually met, a test that cannot fail, the case the code cannot prove reported as a claim, broken callers, security and durability holes, and anything the PRD forbids.
 - **The builder's evidence:** the bead note lists, for each acceptance line, the test and its result. Break-and-restore evidence is required only for stores, state machines, parsing and gates. For those, repeat at least one mutation yourself, and every one that looks weak. Evidence gaps go as comments to the epic's sweep bead; they don't block a pass.
@@ -76,6 +76,6 @@ bd update <id> --set-metadata review.verdict=pass \
 bd comment <id> "Review pass, <model>, round <n>: <one-line summary; follow-ups filed>"
 ```
 
-Without a pass, record the findings as a comment and leave the metadata alone.
+Without a pass, record the findings as a comment and leave the metadata alone. Either way, finish with `bd sync`.
 
 `scripts/review-head` pins the commit being passed (the worktree must be clean) and prints it. `scripts/land` merges that commit onto the `main` it lands on and requires the bead to match the result, file for file. A rebase and a neighbour's landing keep the review valid. So does regenerating the watch fixtures that `scripts/watch-snapshot.mjs` writes, because the full check, which CI runs on the commit being landed, compares those with fresh output. Anything else written after the pass voids it: a `risk:std` fix is read as in "Later rounds"; `risk:high` needs a recheck pass, or the orchestrator's confirmation of a fix that changes only tests.

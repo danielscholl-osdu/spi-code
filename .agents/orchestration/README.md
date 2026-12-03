@@ -6,6 +6,8 @@ One orchestrator dispatches builders and reviewers, rules on disputes, and lands
 
 A fresh orchestrator recovers everything from `bd`. Keep no private log of what is in flight.
 
+The Mac and the maintainer's Windows machine each hold a copy of the beads, shared by `bd sync` ("Beads" in `rules.md`). `bd sync` before you read what is in flight, before you dispatch to the other machine, and after you record a ruling, a verdict or a stage. An agent on the other machine reads its bead and writes its own claim, notes and metadata there, so a brief names the bead and carries only what the bead does not hold. If a message to an agent is cancelled, what you recorded on the bead still reaches it.
+
 Every bead in flight carries exactly one stage label. You swap it in a single write at the moment you act, so there is never a gap and never two:
 
 | Label | Means | You set it when |
@@ -118,6 +120,25 @@ If a landing refuses because CI failed on a watch fixture test, a neighbour's la
 A probe, a `spike` bead whose only output is an answer, does not land. When its branch is pushed and its findings are on its bead, close it with that reason.
 
 A harness worktree outlives its task. When a bead has landed, remove its worktree and branch yourself, after the ignored-files check in `rules.md`.
+
+`bd sync` before `scripts/land` and after it, and land from the Mac only: the merge slot is this machine's until a sync.
+
+## A new machine
+
+A machine gets its copy of the beads once, from the main checkout, after `gh repo view danielscholl/spi-code-beads` shows it can read the private repository:
+
+```bash
+mkdir .beads
+printf 'sync:\n    remote: "git+https://github.com/danielscholl/spi-code-beads.git"\n' > .beads/config.yaml
+printf '{"backend":"dolt","dolt_database":"spicode"}\n' > .beads/metadata.json
+bd bootstrap --dry-run     # must say it clones from that remote into database spicode
+bd bootstrap --yes
+bd config set no-git-ops true
+git config beads.role maintainer
+bd count                   # the same number as the other machine after its bd sync
+```
+
+Use the bd version the other machine runs (`bd version`). Without `metadata.json` the database is named `beads` and will not match.
 
 ## Checkpoints
 

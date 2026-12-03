@@ -17,14 +17,16 @@ Check before you claim. Stop if:
 Pick a worker name once, your model plus four random hex characters (for example `sol-7f3a`), and pass it as `--actor` on every `bd` write. bd treats a repeat claim by the same actor as success, so two agents sharing a name could both claim one bead.
 
 ```bash
+bd sync                           # the other machine's claims and rulings
 bd show <id>                      # read the description and acceptance
 bd update <id> --claim --actor <worker>
 bd update <id> --actor <worker> \
   --set-metadata build.provider=<anthropic|openai> \
   --set-metadata build.model=<model id>
+bd sync                           # the other machine sees the claim
 ```
 
-Stop if the claim fails: someone else holds it.
+Stop if the claim fails: someone else holds it. "Beads" in `.agents/orchestration/rules.md` says what each `bd sync` exit code means.
 
 ## 2. Get a worktree
 
@@ -105,7 +107,7 @@ Only wrong behaviour against acceptance, a broken gate or red CI blocks a pass. 
 
 ## 5. Hand off
 
-Stop here when an orchestrator dispatched you: reply with the worktree path, the branch, the head, the CI run id and the evidence note, and keep the claim. The orchestrator sends a reviewer from another provider.
+Run `bd sync` so the evidence note reaches the other machine. Stop here when an orchestrator dispatched you: reply with the worktree path, the branch, the head, the CI run id and the evidence note, and keep the claim. The orchestrator sends a reviewer from another provider.
 
 When you work alone, follow `.agents/skills/bead-review/SKILL.md` to get that review yourself, fix the findings that hold up, push back on the ones that don't, and land with `.agents/skills/bead-land/SKILL.md` once the pass is recorded.
 
