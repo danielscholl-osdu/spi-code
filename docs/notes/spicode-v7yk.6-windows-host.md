@@ -1,6 +1,6 @@
 # Confined host Git on Windows
 
-`SPI_CODE_WINDOWS_CONFINEMENT=1` enables the Windows ProcessContainer path for one process and its children. The default is off. With the switch off, host Git returns `unsupported-platform` for add, commit, and an untracked file’s hash. The Windows thread sandbox will use the same switch.
+`SPI_CODE_WINDOWS_CONFINEMENT=1` enables the Windows ProcessContainer path for one process and its children. The default is off. With the switch off, host Git returns `unsupported-platform` for add, commit, and an untracked file’s hash. The Windows thread sandbox will use the same switch. In a confined thread, file names, sizes and timestamps across the drive are visible to Copilot; their contents are not (spicode-v7yk.22).
 
 MXC 1.1.0 runs the request through `mxc_ffi.dll` in-process. The packaged host points the library resolver to `app.asar.unpacked` and the CLI resolver to `resources/mxc-sdk/bin`, because the CLI resolver rejects any path containing `.asar`. ProcessContainer uses the laptop’s working UI configuration with clipboard and input injection disabled. Git for Windows’ `sh.exe` failed to start in the laptop matrix, so the CT-11 probe uses a compiled Windows executable for its markers.
 
