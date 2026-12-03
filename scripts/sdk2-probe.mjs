@@ -7,6 +7,7 @@ import {
   access,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -19,6 +20,7 @@ import { createRequire } from "node:module";
 import { createConnection, createServer, isIP } from "node:net";
 import { platform, release, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from "node:path";
+import { finished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -2255,6 +2257,9 @@ async function traceTurn(ctx) {
 
 const workerArg = "--mxc-ownership-worker";
 const summaryArg = "--mxc-ownership-summary";
+const ownershipStartMs = windows ? 20_000 : 2000;
+const ownershipWorkerTimeoutMs = windows ? 29_000 : 9000;
+const ownershipOutputLimit = 2048;
 
 /**
  * @param {{root: string, mxcNode?: string | undefined}} ctx
@@ -2262,6 +2267,7 @@ const summaryArg = "--mxc-ownership-summary";
 async function ownershipWithSupportedNode(ctx) {
   const node = ctx.mxcNode;
   if (!node) return ownership(ctx);
+  const timeout = windows ? 330_000 : 45_000;
   const result = await attempt(
     () =>
       exec(node, [fileURLToPath(import.meta.url), summaryArg, ctx.root], {
@@ -2271,11 +2277,11 @@ async function ownershipWithSupportedNode(ctx) {
           HOME: ctx.root,
           USERPROFILE: ctx.root,
         },
-        timeout: 45_000,
+        timeout,
         windowsHide: true,
       }).then(({ stdout }) => JSON.parse(stdout)),
     "MXC ownership with alternate Node",
-    46_000,
+    timeout + 1000,
   );
   if (result.exception)
     return probeResult("inconclusive", "Alternate Node could not run MXC", result.exception);
@@ -2285,14 +2291,16 @@ async function ownershipWithSupportedNode(ctx) {
 /**
  * @param {string} directory
  * @param {number} timeoutMs
+ * @param {string} [command]
+ * @param {boolean} [worker]
  */
-async function launchOwned(directory, timeoutMs) {
-  const sdk = await import("@microsoft/mxc-sdk/v1");
+function launchOwned(directory, timeoutMs, command, worker = false) {
   const fixture = join(directory, "workload.cjs");
-  const command = windows
+  command ??= windows
     ? `"${process.execPath}" "${fixture}"`
     : `${quote(process.execPath)} ${quote(fixture)}`;
-  return sdk.spawn({
+  /** @type {import("@microsoft/mxc-sdk/v1").ContainerRequest} */
+  const request = {
     command,
     containment: { type: windows ? "processcontainer" : "seatbelt" },
     filesystem: { readwritePaths: [directory], readonlyPaths: [dirname(process.execPath)] },
@@ -2306,7 +2314,85 @@ async function launchOwned(directory, timeoutMs) {
     ...(windows ? { ui: { disable: false, clipboard: "none", allowInputInjection: false } } : {}),
     inheritDefaultEnvironment: false,
     timeoutMs,
-  });
+  };
+  /** @type {Payload} */
+  const evidence = { command, filesystem: request.filesystem, timeoutMs };
+  /** @type {import("@microsoft/mxc-sdk/v1").MxcProcess | undefined} */
+  let handle;
+  /** @type {Promise<unknown> | undefined} */
+  let drained;
+  let stopped = false;
+  async function stop() {
+    stopped = true;
+    if (handle) {
+      handle.kill();
+      await handle.wait();
+      await drained;
+    }
+  }
+  /** @param {"stdout" | "stderr"} name @param {import("node:stream").Readable | null} stream */
+  function capture(name, stream) {
+    evidence[name] = stream ? "" : null;
+    if (!stream) return;
+    const prefix = Buffer.alloc(ownershipOutputLimit);
+    let length = 0;
+    stream.on("data", (chunk) => {
+      const part = Buffer.from(chunk).subarray(0, prefix.length - length);
+      if (!part.length) return;
+      length += part.copy(prefix, length);
+      evidence[name] = prefix.toString("utf8", 0, length);
+      if (worker) process.stderr.write(part);
+    });
+    return finished(stream, { cleanup: true }).catch((error) => {
+      evidence[`${name}Error`] = describeError(error);
+    });
+  }
+  return {
+    evidence,
+    stop,
+    async start() {
+      const sdk = await import("@microsoft/mxc-sdk/v1");
+      try {
+        handle = await sdk.spawn(request);
+      } catch (error) {
+        evidence.spawnError =
+          error instanceof sdk.MxcError
+            ? {
+                ...describeError(error),
+                code: error.code,
+                operation: error.operation,
+                nativeCode: error.nativeCode,
+              }
+            : describeError(error);
+        throw error;
+      }
+      if (stopped) {
+        await stop();
+        throw new Error("MXC returned a process after probe cleanup started");
+      }
+      const spawned = handle;
+      if (!windows) return { handle: spawned, wait: () => spawned.wait() };
+      evidence.pid = spawned.id;
+      if (worker) console.error(`MXC returned a process handle (PID ${spawned.id})`);
+      drained = Promise.all([
+        capture("stdout", spawned.standardOutput),
+        capture("stderr", spawned.standardError),
+      ]);
+      const wait = spawned.wait().then(
+        (result) => {
+          evidence.exitCode = result.exitCode;
+          evidence.wait = result;
+          return result;
+        },
+        (error) => {
+          evidence.waitError = describeError(error);
+          throw error;
+        },
+      );
+      void wait.catch(() => {});
+      return { handle: spawned, wait: () => wait, drained };
+    },
+  };
 }
 
 /**
@@ -2329,69 +2415,145 @@ async function ownership(ctx) {
   const sdk = await import("@microsoft/mxc-sdk/v1");
   const support = sdk.getPlatformSupport();
   /** @type {Payload} */
+  const controls = {};
+  if (windows) {
+    const dir = join(ctx.root, "mxc-controls");
+    await mkdir(dir);
+    const cmd = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
+    for (const [name, command] of Object.entries({
+      cmd: `"${cmd}" /d /c echo spi-row12-ok`,
+      node: `"${process.execPath}" -e "console.log('spi-row12-node')"`,
+    })) {
+      const launch = launchOwned(dir, ownershipStartMs + 2400, command);
+      const observation = await attempt(
+        async () => {
+          const workload = await launch.start();
+          await workload.wait();
+          await workload.drained;
+        },
+        `MXC ${name} control`,
+        45_000,
+      );
+      if (observation.exception) await attempt(launch.stop, "MXC control cleanup", 4000);
+      const expected = name === "cmd" ? "spi-row12-ok" : "spi-row12-node";
+      controls[name] = {
+        passed:
+          !observation.exception &&
+          launch.evidence.exitCode === 0 &&
+          launch.evidence.stdout?.trim() === expected,
+        launch: launch.evidence,
+        ...observation,
+      };
+    }
+  }
+  /** @type {Payload} */
   const cases = {};
   for (const scenario of ["kill", "timeout", "host terminated"]) {
     const dir = join(ctx.root, `mxc-${Object.keys(cases).length}`);
     await mkdir(dir);
     const pids = join(dir, "pids.json");
+    const hostTermination = scenario === "host terminated";
+    const timeoutMs = hostTermination
+      ? ownershipWorkerTimeoutMs
+      : scenario === "timeout"
+        ? ownershipStartMs + 400
+        : ownershipStartMs + 4500;
+    const fixtureLifetime = windows && scenario === "timeout" ? timeoutMs + 6000 : 9000;
+    const launch = launchOwned(dir, timeoutMs);
+    const workerStderrPath = join(dir, "worker.stderr");
+    const workerResultPath = join(dir, "worker-mxc.json");
     const script = `
 const { spawn } = require("node:child_process");
 const { writeFileSync, renameSync } = require("node:fs");
 const { join } = require("node:path");
-const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 8500)"], {stdio: "ignore", windowsHide: true});
+${windows ? 'console.error("Row 12 fixture entered Node");' : ""}
+const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${fixtureLifetime - 500})"], {stdio: "ignore", windowsHide: true});
 child.once("spawn", () => {
+  ${windows ? 'console.error("Row 12 fixture spawned its child");' : ""}
   const target = join(__dirname, "pids.json");
   writeFileSync(target + ".tmp", JSON.stringify([process.pid, child.pid]));
   renameSync(target + ".tmp", target);
 });
-setTimeout(() => {}, 9000);
+setTimeout(() => {}, ${fixtureLifetime});
 `;
     await writeFile(join(dir, "workload.cjs"), script);
-    /** @type {Awaited<ReturnType<typeof launchOwned>> | undefined} */
-    let handle;
+    /** @type {Awaited<ReturnType<typeof launch.start>> | undefined} */
+    let workload;
     /** @type {import("node:child_process").ChildProcess | undefined} */
     let owner;
     /** @type {Promise<void> | undefined} */
     let ownerExited;
+    /** @type {Exception | undefined} */
+    let ownerError;
     /** @type {number[] | undefined} */
     let ids;
     const observation = await attempt(
       async () => {
-        if (scenario === "host terminated") {
-          const host = spawn(process.execPath, [fileURLToPath(import.meta.url), workerArg, dir], {
-            stdio: "ignore",
-            windowsHide: true,
-            env: {
-              PATH: process.env.PATH,
-              SystemRoot: process.env.SystemRoot,
-              HOME: dir,
-              USERPROFILE: dir,
-            },
-          });
-          owner = host;
-          ownerExited = new Promise((resolve) => {
-            host.once("error", () => resolve());
-            host.once("exit", () => resolve());
-          });
+        if (hostTermination) {
+          const stderr = windows ? await open(workerStderrPath, "w") : undefined;
+          try {
+            const host = spawn(process.execPath, [fileURLToPath(import.meta.url), workerArg, dir], {
+              stdio: stderr ? ["ignore", "ignore", stderr.fd] : "ignore",
+              windowsHide: true,
+              env: {
+                PATH: process.env.PATH,
+                SystemRoot: process.env.SystemRoot,
+                HOME: dir,
+                USERPROFILE: dir,
+              },
+            });
+            owner = host;
+            ownerExited = new Promise((resolve) => {
+              host.once("error", (error) => {
+                ownerError = describeError(error);
+                resolve();
+              });
+              host.once("exit", () => resolve());
+            });
+          } finally {
+            await stderr?.close();
+          }
         } else {
-          handle = await launchOwned(dir, scenario === "timeout" ? 2400 : 6500);
+          workload = await launch.start();
         }
-        const deadline = performance.now() + 2000;
+        const deadline = performance.now() + ownershipStartMs;
         while (!ids && performance.now() < deadline) {
           const value = await bytes(pids);
           if (value) ids = JSON.parse(value);
+          else if (
+            windows &&
+            (launch.evidence.wait ||
+              launch.evidence.waitError ||
+              ownerError ||
+              (owner && (owner.exitCode !== null || owner.signalCode !== null)))
+          )
+            break;
           else await delay(30);
         }
         if (ids?.length !== 2 || !ids.every(alive)) {
+          if (windows) {
+            return {
+              control: ids
+                ? "Both fixture PIDs could not be observed alive"
+                : "No fixture PIDs were reported",
+              pids: ids,
+              alive: ids?.map(alive),
+            };
+          }
           return { control: "Both probe processes did not start within the bound" };
         }
         let wait;
         if (owner && ownerExited) {
-          owner.kill("SIGKILL");
+          if (!owner.kill("SIGKILL") && windows)
+            throw new Error("Ownership worker exited before it could be terminated");
           await bounded(ownerExited, 2000, "ownership host termination");
-        } else if (handle) {
-          if (scenario === "kill") handle.kill();
-          wait = await bounded(handle.wait(), 3500, "MXC wait");
+        } else if (workload) {
+          if (scenario === "kill") workload.handle.kill();
+          wait = await bounded(
+            workload.wait(),
+            windows && scenario === "timeout" ? timeoutMs + 2000 : 3500,
+            "MXC wait",
+          );
         } else {
           throw new Error("Probe workload has no lifecycle handle");
         }
@@ -2406,32 +2568,68 @@ setTimeout(() => {}, 9000);
         };
       },
       "MXC ownership",
-      10_000,
+      windows ? 65_000 : 10_000,
     );
+    const endedBeforeCleanup = Boolean(launch.evidence.wait || launch.evidence.waitError);
+    const workerBeforeCleanup = owner
+      ? { exitCode: owner.exitCode, signal: owner.signalCode }
+      : null;
+    let cleanup;
     try {
       if (owner && owner.exitCode === null && owner.signalCode === null) owner.kill("SIGKILL");
       if (ownerExited) await bounded(ownerExited, 2000, "ownership worker cleanup").catch(() => {});
-      const workload = handle;
-      if (workload) {
-        workload.kill();
-        await attempt(() => workload.wait(), "MXC cleanup", 4000);
-      }
+      if (!hostTermination) cleanup = await attempt(launch.stop, "MXC cleanup", 4000);
       // Surviving fixtures expire on their own. Never signal a recycled process ID.
       if (ids?.some(alive)) {
-        const deadline = performance.now() + 10_000;
+        const deadline = performance.now() + fixtureLifetime + 1000;
         while (ids.some(alive) && performance.now() < deadline) await delay(100);
       }
     } finally {
-      cases[scenario] = { ...observation, cleaned: !ids?.some(alive) };
+      const evidence = { ...observation, cleaned: !ids?.some(alive) };
+      if (windows) {
+        const files = await readdir(dir, { withFileTypes: true })
+          .then((entries) => entries.filter((file) => file.isFile()).map((file) => file.name))
+          .catch((error) => ({ exception: describeError(error) }));
+        cases[scenario] = {
+          ...evidence,
+          cleaned: ids ? evidence.cleaned : null,
+          launch: launch.evidence,
+          files,
+          ...(hostTermination
+            ? {
+                worker: {
+                  beforeCleanup: workerBeforeCleanup,
+                  exitCode: owner?.exitCode ?? null,
+                  signal: owner?.signalCode ?? null,
+                  exception: ownerError,
+                  stderr:
+                    (await readFile(workerStderrPath).catch(() => null))
+                      ?.subarray(0, ownershipOutputLimit)
+                      .toString("utf8") ?? null,
+                  launch: await bytes(workerResultPath)
+                    .then((value) => value && JSON.parse(value))
+                    .catch((error) => ({ exception: describeError(error) })),
+                },
+              }
+            : { endedBeforeCleanup, cleanupError: cleanup?.exception }),
+        };
+      } else {
+        cases[scenario] = evidence;
+      }
     }
   }
-  const complete = Object.values(cases).every(
-    ({ value }) => typeof value?.parentRemains === "boolean",
-  );
+  const complete =
+    Object.values(cases).every(({ value }) => typeof value?.parentRemains === "boolean") &&
+    (!windows || cases.timeout.value?.wait?.timedOut === true);
   return probeResult(
     complete ? "passed" : "inconclusive",
     "Both fixture PIDs must be alive before each action",
-    { node: process.version, support, cases },
+    {
+      node: process.version,
+      support,
+      ...(windows ? { startBoundMs: ownershipStartMs, controls } : {}),
+      cases,
+    },
   );
 }
 
@@ -2903,13 +3101,24 @@ if (process.argv[2] === "--outbound-listener") {
     process.exitCode = 1;
   }
 } else if (process.argv[2] === workerArg) {
+  const root = process.argv[3];
+  const launch = root ? launchOwned(root, ownershipWorkerTimeoutMs, undefined, true) : undefined;
   try {
-    const root = process.argv[3];
-    if (!root) throw new Error("Ownership worker needs a fixture path");
-    const handle = await launchOwned(root, 9000);
-    await handle.wait();
-  } catch {
+    if (!launch) throw new Error("Ownership worker needs a fixture path");
+    if (windows) console.error("Starting MXC ownership worker request");
+    const workload = await launch.start();
+    await workload.wait();
+    await workload.drained;
+  } catch (error) {
     process.exitCode = 1;
+    if (windows) {
+      if (launch) launch.evidence.exception = describeError(error);
+      console.error(error);
+    }
+  } finally {
+    if (windows && root && launch) {
+      await writeFile(join(root, "worker-mxc.json"), JSON.stringify(launch.evidence));
+    }
   }
 } else {
   await main().catch(() => {
