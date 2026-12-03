@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { cacheSchema, createContext, emptyCache, factsSchema, Sweeper } from "@spi-code/core";
 import { openRunStore, SweepService } from "@spi-code/host";
+import { SHM_MAPPED_ERRCODE, SHM_RELEASE_WAIT_MS, SHM_RETRY_MS } from "@spi-code/host/shm";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   DESCENDANT_CAPTURE_MS,
@@ -515,6 +516,74 @@ it("lets macOS logout close the hidden window once before-quit has started quitt
   expect(close.preventDefault).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(app.exited).toBe(true));
   expect(stop).toHaveBeenCalledOnce();
+});
+
+// The shape node:sqlite threw on the Surface when the killed host still mapped the store's -shm.
+function shmMappedOn(sql: string, failures: number) {
+  const prepare = DatabaseSync.prototype.prepare;
+  let left = failures;
+  return vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+    this: DatabaseSync,
+    statement,
+  ) {
+    if (statement === sql && left-- > 0)
+      throw Object.assign(new Error("disk I/O error"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode: SHM_MAPPED_ERRCODE,
+        errstr: "disk I/O error",
+      });
+    return prepare.call(this, statement);
+  });
+}
+
+function syntheticDelay() {
+  let clock = 0;
+  const delay = vi.fn(async (ms: number) => {
+    clock += ms;
+  });
+  return { now: () => clock, delay };
+}
+
+const LEASES_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'leases'";
+
+it("releases leases after the host's exit, once its -shm mapping has gone", async () => {
+  const store = leaseStore("killed-host");
+  const mapped = shmMappedOn(LEASES_TABLE, 2);
+  const wait = syntheticDelay();
+  try {
+    let exit!: () => void;
+    const quitting = stopHostAndReleaseLeases(
+      () => new Promise<void>((resolve) => (exit = resolve)),
+      store.path,
+      vi.fn(),
+      wait,
+    );
+    await Promise.resolve();
+    expect(mapped).not.toHaveBeenCalledWith(LEASES_TABLE);
+    exit();
+    await quitting;
+    expect(wait.delay.mock.calls).toEqual([[SHM_RETRY_MS], [SHM_RETRY_MS]]);
+    expect(store.owner()).toBeNull();
+  } finally {
+    mapped.mockRestore();
+    store.close();
+  }
+});
+
+it("keeps leases and fails quit once the -shm mapping outlives the wait", async () => {
+  const store = leaseStore("lingering-host");
+  const mapped = shmMappedOn(LEASES_TABLE, Number.POSITIVE_INFINITY);
+  const wait = syntheticDelay();
+  try {
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), wait),
+    ).rejects.toMatchObject({ errcode: SHM_MAPPED_ERRCODE });
+    expect(wait.now()).toBe(SHM_RELEASE_WAIT_MS);
+    expect(store.owner()).toBe("lingering-host");
+  } finally {
+    mapped.mockRestore();
+    store.close();
+  }
 });
 
 it("quits cleanly when the run store has no leases table", async () => {

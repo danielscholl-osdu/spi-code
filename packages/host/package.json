@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./shm": {
+      "types": "./dist/store/shm.d.ts",
+      "import": "./dist/store/shm.js"
     }
   },
   "scripts": {

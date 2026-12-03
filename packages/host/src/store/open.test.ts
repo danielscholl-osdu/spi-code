@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openStore } from "./open.js";
+import { SHM_MAPPED_ERRCODE, SHM_RELEASE_WAIT_MS, SHM_RETRY_MS } from "./shm.js";
 import { createRunStore } from "./store.js";
 
 let directory: string;
@@ -86,4 +87,55 @@ it("propagates a failed run read rather than claiming an absent record", () => {
   const store = createRunStore(db);
   db.close();
   expect(() => store.get("unknown")).toThrow();
+});
+
+// The shape node:sqlite threw on the Surface when a killed host still mapped the store's -shm.
+function shmMapped() {
+  return Object.assign(new Error("disk I/O error"), {
+    code: "ERR_SQLITE_ERROR",
+    errcode: SHM_MAPPED_ERRCODE,
+    errstr: "disk I/O error",
+  });
+}
+
+function mappedFor(failures: number) {
+  const prepare = DatabaseSync.prototype.prepare;
+  let left = failures;
+  return vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+    this: DatabaseSync,
+    sql,
+  ) {
+    if (sql === "PRAGMA journal_mode = WAL" && left-- > 0) throw shmMapped();
+    return prepare.call(this, sql);
+  });
+}
+
+function syntheticClock() {
+  let clock = 0;
+  const sleep = vi.fn((ms: number) => {
+    clock += ms;
+  });
+  return { now: () => clock, sleep };
+}
+
+it("waits for a predecessor's -shm mapping to go before entering WAL", () => {
+  mappedFor(3);
+  const close = vi.spyOn(DatabaseSync.prototype, "close");
+  const clock = syntheticClock();
+  const db = openStore(path, clock);
+  databases.push(db);
+  expect(clock.sleep.mock.calls).toEqual([[SHM_RETRY_MS], [SHM_RETRY_MS], [SHM_RETRY_MS]]);
+  expect(close).toHaveBeenCalledTimes(3);
+  expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+});
+
+it("gives up with the SQLite error once the mapping outlives the wait", () => {
+  mappedFor(Number.POSITIVE_INFINITY);
+  const close = vi.spyOn(DatabaseSync.prototype, "close");
+  const clock = syntheticClock();
+  expect(() => openStore(path, clock)).toThrow(
+    expect.objectContaining({ errcode: SHM_MAPPED_ERRCODE }),
+  );
+  expect(clock.now()).toBe(SHM_RELEASE_WAIT_MS);
+  expect(close).toHaveBeenCalledTimes(SHM_RELEASE_WAIT_MS / SHM_RETRY_MS + 1);
 });

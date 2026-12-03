@@ -3,9 +3,20 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { migrate } from "./migrations.js";
+import { retryWhileShmMapped, type ShmWait } from "./shm.js";
 
-/** Opens and migrates the shared host connection. The caller closes it after all stores stop. */
-export function openStore(path: string): DatabaseSync {
+/**
+ * Opens and migrates the shared host connection. The caller closes it after all stores stop. A
+ * replacement host waits out its predecessor's `-shm` mapping rather than crash-looping on it.
+ */
+export function openStore(
+  path: string,
+  wait?: ShmWait & { sleep?(ms: number): void },
+): DatabaseSync {
+  return retryWhileShmMapped(() => openOnce(path), wait);
+}
+
+function openOnce(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");

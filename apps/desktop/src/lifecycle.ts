@@ -23,6 +23,7 @@
 
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { retryWhileShmMappedAsync } from "@spi-code/host/shm";
 
 interface QuitEvent {
   preventDefault(): void;
@@ -195,11 +196,16 @@ export async function stopHostAndReleaseLeases(
   stop: () => Promise<void>,
   storePath: string | undefined,
   log: (message: string) => void = console.warn,
+  wait?: Parameters<typeof retryWhileShmMappedAsync>[1],
 ): Promise<void> {
   await stop();
   if (!storePath || !existsSync(storePath)) return;
   // The single-instance lock still owns this store. Windows can terminate the
   // utility process without running its SIGTERM lease cleanup.
+  await retryWhileShmMappedAsync(() => releaseLeases(storePath, log), wait);
+}
+
+function releaseLeases(storePath: string, log: (message: string) => void): void {
   const db = new DatabaseSync(storePath);
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL");

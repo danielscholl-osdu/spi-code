@@ -9,6 +9,10 @@ The connection uses WAL and `synchronous=FULL`, and opening fails if WAL cannot 
 enabled. That is what keeps committed rows across a `SIGKILL`. It does not protect
 against a second host process or manual database changes.
 
+On Windows, a killed host's `-shm` mapping can outlast its reported exit, and then an open
+fails with SQLite error 1546. `openStore` retries that error for up to
+`SHM_RELEASE_WAIT_MS` (`shm.ts`, and `docs/notes/spicode-rj5b-windows-shm.md`).
+
 A store read error propagates. It never proves an empty record, a successful read
 or lease ownership.
 
