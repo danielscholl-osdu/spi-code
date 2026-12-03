@@ -29,9 +29,10 @@ export async function stitchPane(
   const extra = Math.max(0, page.scrollHeight - page.clientHeight);
   const px = (css: number) => Math.round(css * scale);
   const row = first.width * 4;
-  const out = Buffer.alloc(row * px(page.height + extra));
-  const paneBottom = px(page.top + page.clientHeight);
-  const extraRows = px(page.height + extra) - first.height;
+  // At a fractional ratio the pane's CSS bottom can round one device row past the capture.
+  const paneBottom = Math.min(px(page.top + page.clientHeight), first.height);
+  const extraRows = px(extra);
+  const out = Buffer.alloc(row * (first.height + extraRows));
   first.bitmap.copy(out, 0, 0, paneBottom * row);
   first.bitmap.copy(out, (paneBottom + extraRows) * row, paneBottom * row);
   const last = first.bitmap.subarray((paneBottom - 1) * row, paneBottom * row);

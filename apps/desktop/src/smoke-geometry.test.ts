@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, it, vi } from "vitest";
-import { assertSmokeGeometry, type SmokeGeometry, type SmokeRect } from "./smoke-geometry.js";
+import {
+  assertSmokeGeometry,
+  flowViewport,
+  type SmokeGeometry,
+  type SmokeRect,
+  viewportNear,
+} from "./smoke-geometry.js";
 
 const rect = (x: number, y: number, width: number, height: number) => ({
   x,
@@ -109,6 +115,17 @@ it("requires the Sweep picker and every last-read cell below its source at 740 p
     ).toThrow(/Sweep/);
   }
   expect(() => assertSmokeGeometry({ ...sweepReads, rows: sweepReads.rows.slice(1) })).toThrow();
+});
+
+it("takes a shot read a CSS pixel or two wide at a fractional scale but not another shot's width", () => {
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 741 }, 740)).not.toThrow();
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 902 }, 900)).not.toThrow();
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 743 }, 740)).toThrow(
+    "Sweep measured width differs from shot",
+  );
+  expect(() => assertSmokeGeometry({ ...sweepReads, width: 900 }, 740)).toThrow(
+    "Sweep measured width differs from shot",
+  );
 });
 
 const titleBar = { appRegion: "drag" as const, rect: rect(0, 0, 740, 44) };
@@ -483,4 +500,24 @@ it("rejects absent, unknown and non-finite geometry rather than passing an empty
   ]) {
     expect(() => assertSmokeGeometry(value)).toThrow();
   }
+});
+
+it("asks Electron for a whole-pixel width when the flow measures fractionally", () => {
+  expect(flowViewport(1120, 840, 840.6666870117188)).toBe(1119);
+  expect(flowViewport(800, 520, 519.3333129882812)).toBe(801);
+  expect(flowViewport(1120, 840, 840)).toBe(1120);
+});
+
+it("waits for a viewport two pixels wide only at a fractional scale", () => {
+  const near = (inner: number, devicePixelRatio: number) =>
+    new Function("innerWidth", "devicePixelRatio", `return ${viewportNear("innerWidth", 900)}`)(
+      inner,
+      devicePixelRatio,
+    );
+  expect(near(902, 1.25)).toBe(true);
+  expect(near(898, 1.5)).toBe(true);
+  expect(near(903, 1.25)).toBe(false);
+  expect(near(901, 1)).toBe(true);
+  expect(near(902, 1)).toBe(false);
+  expect(near(902, 2)).toBe(false);
 });

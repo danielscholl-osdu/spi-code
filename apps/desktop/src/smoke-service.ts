@@ -12,6 +12,7 @@ import {
   flowContentProbeScript,
   flowWidthProbeScript,
 } from "./smoke-flow-rail.js";
+import { flowViewport, viewportNear } from "./smoke-geometry.js";
 import type { TodayCaptureContext } from "./smoke-today.js";
 
 /** A service page with its fork partly unread and one held row, at each narrow centre. */
@@ -52,13 +53,13 @@ export async function captureService(
           fixture("view.snapshot", snapshot);
           fixture("setup.state", setupState);
           await rendered(
-            `document.querySelector('.service-page[aria-label=${fork}] .service-flow') && document.documentElement.dataset.theme === ${JSON.stringify(appearance)} && document.documentElement.dataset.palette === ${JSON.stringify(palette)} && Math.abs(innerWidth - ${inner}) <= 1`,
+            `document.querySelector('.service-page[aria-label=${fork}] .service-flow') && document.documentElement.dataset.theme === ${JSON.stringify(appearance)} && document.documentElement.dataset.palette === ${JSON.stringify(palette)} && ${viewportNear("innerWidth", inner)}`,
           );
           return (await window.webContents.executeJavaScript(flowWidthProbeScript)) as number;
         };
         const drawn = await show();
         if (Math.round(drawn) !== width) {
-          inner += width - drawn;
+          inner = flowViewport(inner, width, drawn);
           assert.equal(Math.round(await show()), width, `The service flow is ${width} px`);
         }
         const at = `${name}/${appearance}/${palette}`;

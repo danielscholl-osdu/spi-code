@@ -13,7 +13,7 @@ import {
 } from "@spi-code/contracts";
 import { type BrowserWindow, nativeImage } from "electron";
 import { type RailProbe, railFaults, railProbeScript } from "./smoke-flow-rail.js";
-import type { SmokeGeometry } from "./smoke-geometry.js";
+import { type SmokeGeometry, viewportNear } from "./smoke-geometry.js";
 import {
   assertMorningEvidence,
   DRAWN_MEMBERS,
@@ -271,8 +271,33 @@ export async function showToday(
   fixture("sweep.status", context.sweepStatus);
   fixture("setup.state", context.setupState);
   await rendered(
-    `document.querySelector(".today .today-frame") && !document.querySelector(".today-leaving") && document.documentElement.dataset.theme === ${JSON.stringify(appearance)} && document.documentElement.dataset.palette === ${JSON.stringify(palette)} && Math.abs(innerWidth - ${viewportWidth}) <= 1`,
+    `document.querySelector(".today .today-frame") && !document.querySelector(".today-leaving") && document.documentElement.dataset.theme === ${JSON.stringify(appearance)} && document.documentElement.dataset.palette === ${JSON.stringify(palette)} && ${viewportNear("innerWidth", viewportWidth)}`,
   );
+}
+
+/**
+ * At a fractional ratio a 752 px window can draw a 521.6 px centre, and no whole window size
+ * draws 520 exactly, so the window takes the narrowest size whose centre is not under it: under
+ * it the sidebar folds away.
+ */
+async function sizeCentre(
+  context: TodayCaptureContext,
+  viewport: number,
+  expected: number,
+  show: (width: number) => Promise<void>,
+) {
+  const measure = (): Promise<number> =>
+    context.window.webContents.executeJavaScript(
+      'document.querySelector(".centre-body").getBoundingClientRect().width',
+    );
+  let centre = await measure();
+  for (let attempt = 0; attempt < 2 && (centre < expected || centre >= expected + 1); attempt++) {
+    viewport = Math.ceil(viewport + expected - centre);
+    context.window.setContentSize(viewport, 800);
+    await show(viewport);
+    centre = await measure();
+  }
+  return viewport;
 }
 
 /**
@@ -293,13 +318,17 @@ export async function captureMornings(
   }
   const widths = [...new Set(MORNING_SURFACES.flatMap(({ widths }) => widths))];
   for (const viewportWidth of widths) {
-    window.setContentSize(viewportWidth, 800);
+    let viewport = viewportWidth;
+    window.setContentSize(viewport, 800);
     for (const appearance of ["light", "dark"] as const) {
       for (const surface of MORNING_SURFACES) {
         if (!(surface.widths as readonly number[]).includes(viewportWidth)) continue;
         const { snapshot, fixture: fixtureName } = mornings[surface.morning];
-        await showToday(context, snapshot, TODAY_HASHES[surface.view], appearance, viewportWidth);
+        const show = (width: number) =>
+          showToday(context, snapshot, TODAY_HASHES[surface.view], appearance, width);
+        await show(viewport);
         if (viewportWidth === 752) {
+          viewport = await sizeCentre(context, viewport, 520, show);
           context.fixture("threads.result", { threads: pendingThread(snapshot) });
           await rendered(
             surface.view === "yours"

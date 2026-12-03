@@ -229,8 +229,12 @@ export function assertSmokeGeometry(
           );
         }
       }
+      // innerWidth is whole CSS pixels of a window sized in whole device pixels: 741 for 740 at 150%, 902 for 900 at 125%.
       if (viewportWidth !== undefined)
-        assert.equal(value.width, viewportWidth, "Sweep measured width differs from shot");
+        assert(
+          Math.abs(value.width - viewportWidth) <= 2,
+          `Sweep measured width differs from shot: ${value.width} for ${viewportWidth}`,
+        );
       break;
     }
     case "failed-reads": {
@@ -465,4 +469,14 @@ export function assertSmokeGeometry(
     default:
       assert.fail(`Unknown geometry rule: ${value.rule}`);
   }
+}
+
+/** Electron sizes windows in whole pixels, and at a fractional ratio a box can measure fractionally. */
+export function flowViewport(viewport: number, expected: number, flowWidth: number) {
+  return Math.round(viewport + expected - flowWidth);
+}
+
+/** A wait for the viewport to reach a size; at a fractional ratio a 900 px window reads up to 902. */
+export function viewportNear(axis: "innerWidth" | "innerHeight", size: number): string {
+  return `Math.abs(${axis} - ${size}) <= (devicePixelRatio % 1 ? 2 : 1)`;
 }

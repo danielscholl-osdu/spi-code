@@ -18,6 +18,7 @@ import {
   railFaults,
   railProbeScript,
 } from "./smoke-flow-rail.js";
+import { flowViewport } from "./smoke-geometry.js";
 import {
   captureTodayFrame,
   PENDING_URL,
@@ -1191,8 +1192,8 @@ async function showTodayAtFlowWidth(
   context.window.setContentSize(viewport, 800);
   await showToday(context, snapshot, "#today", appearance, viewport, palette);
   let flowWidth: number = await context.window.webContents.executeJavaScript(flowWidthProbeScript);
-  if (Math.round(flowWidth) !== expected) {
-    viewport += expected - flowWidth;
+  for (let attempt = 0; attempt < 2 && Math.round(flowWidth) !== expected; attempt++) {
+    viewport = flowViewport(viewport, expected, flowWidth);
     context.window.setContentSize(viewport, 800);
     await showToday(context, snapshot, "#today", appearance, viewport, palette);
     flowWidth = await context.window.webContents.executeJavaScript(flowWidthProbeScript);

@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { nativeImage } from "electron";
+import { viewportNear } from "./smoke-geometry.js";
 import { assertSmokeImage } from "./smoke-report.js";
 import { captureTodayFrame, type TodayCaptureContext } from "./smoke-today.js";
 
@@ -87,7 +88,7 @@ async function captureStickyForks(
     ? 'document.querySelector(\'tbody[data-fork-group="unread"] tr[data-fork="file"]\')'
     : FIRST_FORK;
   window.setContentSize(900, 800);
-  await rendered("Math.abs(innerWidth - 900) <= 1");
+  await rendered(viewportNear("innerWidth", 900));
   await window.webContents.executeJavaScript(`location.hash = "#today/forks/sync"`);
   await rendered(
     `${target}?.querySelector("[data-dim]") && !document.querySelector(".today-leaving")`,
@@ -204,7 +205,7 @@ export async function captureForks(
     fixture("view.snapshot", snapshot);
     fixture("setup.state", setupState);
     await rendered(`${fold} && !document.querySelector(".today-leaving") &&
-      document.documentElement.dataset.theme === "${theme}" && Math.abs(innerWidth - 1440) <= 1`);
+      document.documentElement.dataset.theme === "${theme}" && ${viewportNear("innerWidth", 1440)}`);
     assert.match(
       await window.webContents.executeJavaScript(`${fold}.textContent`),
       /^\d+ release-only forks? · oldest \S+ on \S+$/,

@@ -142,17 +142,19 @@ export async function captureUpstream(
           `location.hash === "#upstream" && document.querySelector('${PANE} [data-station="${place.opens}"] .fleet-hit[aria-pressed=true]')`,
         );
         const where = `${name} ${at}`;
-        const drawn = Math.round(
-          await js<number>(
-            `document.querySelector("${PANE} .fleet").getBoundingClientRect().width`,
-          ),
-        );
-        if (drawn !== flow) {
-          window.setContentSize((window.getContentSize()[0] ?? viewport) + flow - drawn, 800);
-          await rendered(
-            `Math.round(document.querySelector("${PANE} .fleet").getBoundingClientRect().width) === ${flow}`,
+        const fleet = `document.querySelector("${PANE} .fleet").getBoundingClientRect().width`;
+        let drawn = await js<number>(fleet);
+        // At a fractional ratio the flow moves in device pixels and may never measure the flow
+        // exactly, so it takes the first width not under it.
+        for (let attempt = 0; attempt < 2 && !(drawn > flow - 0.5 && drawn < flow + 1); attempt++) {
+          window.setContentSize(
+            (window.getContentSize()[0] ?? viewport) + flow - Math.floor(drawn),
+            800,
           );
+          await rendered(`${fleet} !== ${drawn}`);
+          drawn = await js<number>(fleet);
         }
+        assert(drawn > flow - 0.5 && drawn < flow + 1, `Upstream flow ${where} is ${drawn}`);
         assert.deepEqual(await js(UPSTREAM_FLOW), [], `Upstream flow ${where}`);
         await capture(`${name}-${at}`, where);
         for (const stage of ["open", "queued", "synced"] as const)

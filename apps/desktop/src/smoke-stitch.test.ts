@@ -72,6 +72,48 @@ describe("stitchPane", () => {
     },
   );
 
+  it.each([9, 13, 19])(
+    "stays inside a 1.5x capture whose pane bottom rounds a device row past it, scrollHeight %i",
+    async (scrollHeight) => {
+      const scale = 1.5;
+      // The pane bottom at 10 1/3 CSS px is device row 15.5, which rounds to 16 of 15.
+      const page: PaneGeometry = {
+        width: 4,
+        height: 10,
+        left: 1,
+        top: 7 / 3,
+        clientWidth: 2,
+        clientHeight: 8,
+        scrollHeight,
+      };
+      const grab = (scrollTop: number): Pixels => {
+        const [width, height] = [page.width * scale, page.height * scale];
+        const bitmap = Buffer.alloc(width * height * 4);
+        for (let y = 0; y < height; y++) {
+          const css = (y + 0.5) / scale;
+          const inPane = css >= page.top && css < page.top + page.clientHeight;
+          const code = inPane ? Math.floor(css - page.top + scrollTop) : Math.floor(css);
+          for (let x = 0; x < width; x++)
+            bitmap.set([code, inPane ? CONTENT : CHROME, 0, 255], (y * width + x) * 4);
+        }
+        return { width, height, bitmap };
+      };
+      const first = grab(0);
+      const image = await stitchPane(page, first, async (target) => ({
+        scrolled: target,
+        strip: grab(target),
+      }));
+      const extra = scrollHeight - page.clientHeight;
+      expect(image.height).toBe(first.height + Math.round(extra * scale));
+      const rows: number[] = [];
+      for (let y = 0; y < image.height; y++) {
+        const offset = (y * image.width + Math.round(page.left * scale)) * 4;
+        if (image.bitmap[offset + 1] === CONTENT) rows.push(image.bitmap[offset] ?? -1);
+      }
+      expect(new Set(rows)).toEqual(new Set(Array.from({ length: scrollHeight }, (_, i) => i)));
+      expect(rows).toEqual([...rows].sort((a, b) => a - b));
+    },
+  );
   it("fails when the pane does not scroll", async () => {
     const page: PaneGeometry = {
       width: 4,

@@ -35,7 +35,7 @@ import {
   smokeEnvironment,
 } from "./smoke-environment.js";
 import { captureForks } from "./smoke-forks.js";
-import { assertSmokeGeometry, type SmokeGeometry } from "./smoke-geometry.js";
+import { assertSmokeGeometry, type SmokeGeometry, viewportNear } from "./smoke-geometry.js";
 import {
   DRAWN_MEMBERS,
   EXPECTED_TODAY_COUNTS,
@@ -874,7 +874,7 @@ async function overlayDragProbe(
       window.setContentSize(width, height);
       await rendered(
         window,
-        `Math.abs(innerWidth - ${width}) <= 1 && Math.abs(innerHeight - ${height}) <= 1`,
+        `${viewportNear("innerWidth", width)} && ${viewportNear("innerHeight", height)}`,
       );
       const titleBar: number = await window.webContents.executeJavaScript(
         'document.querySelector(".centre-bar").getBoundingClientRect().height',

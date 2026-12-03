@@ -13,6 +13,7 @@ import {
   type ViewSnapshot,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
+import { viewportNear } from "./smoke-geometry.js";
 import { assertSmokeImage, VIEW_WIDTHS } from "./smoke-report.js";
 import type { TodayCaptureContext } from "./smoke-today.js";
 
@@ -322,7 +323,7 @@ export async function captureSecurity(
     for (const width of VIEW_WIDTHS) {
       window.setContentSize(width, 800);
       await context.rendered(
-        `Math.abs(innerWidth - ${width}) <= 1 && document.documentElement.dataset.theme === "${theme}"`,
+        `${viewportNear("innerWidth", width)} && document.documentElement.dataset.theme === "${theme}"`,
       );
       for (const name of SECURITY_SCENARIOS) {
         const { snapshot, pane } = scenes[name];
@@ -341,7 +342,7 @@ export async function captureSecurity(
     }
     if (theme !== "light") continue;
     window.setContentSize(740, 800);
-    await context.rendered("Math.abs(innerWidth - 740) <= 1");
+    await context.rendered(viewportNear("innerWidth", 740));
     const { snapshot, pane } = scenes["1116"];
     await show(context, snapshot, pane, cursor++);
     assert(await click(context, FIRST_RULE), "No rule to open at 740");
