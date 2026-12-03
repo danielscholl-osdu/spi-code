@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   linkSync,
   mkdirSync,
@@ -791,5 +791,118 @@ it.each(["supervised", "auto-accept-edits"] as const)(
       }),
       false,
     );
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "accepts only the resolved Windows spelling for reads and writes with confinement enabled",
+  async () => {
+    const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "spi-win-permission-")));
+    roots.push(fixture);
+    const worktreePath = join(fixture, "Long Worktree Folder");
+    const outside = join(fixture, "outside");
+    const tempPath = join(fixture, "temp");
+    for (const path of [worktreePath, outside, tempPath]) mkdirSync(path);
+    const real = join(worktreePath, "inside.txt");
+    writeFileSync(real, "before");
+    writeFileSync(join(outside, "inside.txt"), "outside");
+    const junction = join(worktreePath, "junction");
+    symlinkSync(outside, junction, "junction");
+
+    const drive = real.slice(0, 1);
+    const cmd = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
+    const shortResult = spawnSync(
+      cmd,
+      [
+        "/d",
+        "/v:off",
+        "/c",
+        "for",
+        "%I",
+        "in",
+        '("%SPI_PERMISSION_TEST_WORKTREE%")',
+        "do",
+        "@echo",
+        "%~sI",
+      ],
+      {
+        encoding: "utf8",
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+        env: { ...process.env, SPI_PERMISSION_TEST_WORKTREE: worktreePath },
+      },
+    );
+    expect(shortResult.status).toBe(0);
+    const short = shortResult.stdout.trim();
+    const candidates = [
+      [`${drive.toLowerCase()}${real.slice(1)}`, "drive case"],
+      [
+        join(short && short !== worktreePath ? short : join(fixture, "LONGWO~1"), "inside.txt"),
+        "short name",
+      ],
+      [`\\\\?\\${real}`, "extended"],
+      [`\\\\.\\${real}`, "device namespace"],
+      ["\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\inside.txt", "global root"],
+      [`\\\\localhost\\${drive}$${real.slice(2)}`, "UNC"],
+      [`${drive}:inside.txt`, "drive relative"],
+      [`${real}.`, "trailing dot"],
+      [`${real} `, "trailing space"],
+      [join(worktreePath, "CON.txt"), "reserved device"],
+      [`${real}::$DATA`, "default data stream"],
+      [`${real}::$INDEX_ALLOCATION`, "directory stream"],
+      [join(junction, "inside.txt"), "junction"],
+      [real.replace(/\\/gu, "/"), "alternate separator"],
+      [`${worktreePath}\\.\\inside.txt`, "dot segment"],
+    ] as const;
+    const requestApproval = vi.fn(
+      async (_request: unknown, decision?: boolean) => decision !== false,
+    );
+    const events = {
+      requestApproval,
+      thinking() {},
+      delta() {},
+      toolStarted() {},
+      toolFinished() {},
+    };
+    const handler = askingPermission({ tempPath, worktreePath }, () => events);
+    const invocation = { sessionId: "fixture" };
+    const read = request("read") as Extract<PermissionRequest, { kind: "read" }>;
+    const write = request("write") as Extract<PermissionRequest, { kind: "write" }>;
+    vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT", "1");
+    try {
+      for (const [path, name] of candidates) {
+        expect(await handler({ ...read, path }, invocation), name).toEqual({
+          kind: "reject",
+        });
+        expect(await handler({ ...write, fileName: path }, invocation), name).toEqual({
+          kind: "reject",
+        });
+      }
+      const wrong = `${drive.toLowerCase()}${real.slice(1)}`;
+      await expect(
+        handler({ ...read, path: real, resolvedPath: wrong }, invocation),
+      ).resolves.toEqual({ kind: "reject" });
+      await expect(
+        handler({ ...write, fileName: real, resolvedPath: wrong }, invocation),
+      ).resolves.toEqual({ kind: "reject" });
+      await expect(
+        handler(
+          { ...write, fileName: real, fileEdits: [{ after: { path: wrong, content: "after" } }] },
+          invocation,
+        ),
+      ).resolves.toEqual({ kind: "reject" });
+      await expect(
+        handler({ ...read, path: real, resolvedPath: real }, invocation),
+      ).resolves.toEqual({ kind: "approve-once" });
+      await expect(handler({ ...write, fileName: real }, invocation)).resolves.toEqual({
+        kind: "approve-once",
+      });
+      expect(requestApproval.mock.calls.at(-1)?.[1]).toBeUndefined();
+      await expect(
+        handler({ ...write, fileName: join(worktreePath, "new.txt") }, invocation),
+      ).resolves.toEqual({ kind: "approve-once" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   },
 );

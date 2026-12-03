@@ -7,8 +7,9 @@ import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:p
 import { promisify } from "node:util";
 import type { PermissionRequest } from "@microsoft/copilot-sdk";
 import { type AccessMode, REDACTION_MARKER, type RuntimeEvents } from "@spi-code/threads";
-import type { SandboxWorkspace } from "../copilot/sandbox.js";
+import { isPlainWindowsPath, type SandboxWorkspace } from "../copilot/sandbox.js";
 import type { CheckedPermissionHandler } from "../copilot/thread-session.js";
+import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 
 const nativeRealpath = promisify(realpath.native);
 const nativeLstat = promisify(lstat);
@@ -46,15 +47,21 @@ function rawPath(base: string, path: string): string | undefined {
   return absolute ? path : `${base}${sep}${path}`;
 }
 
-async function canonicalReadPath(base: string, path: string): Promise<string | undefined> {
+function checkedRawPath(base: string, path: string, strict: boolean) {
   const raw = rawPath(base, path);
+  return raw && (!strict || isPlainWindowsPath(raw)) ? raw : undefined;
+}
+
+async function canonicalReadPath(base: string, path: string): Promise<string | undefined> {
+  const strict = process.platform === "win32" && windowsConfinementEnabled();
+  const raw = checkedRawPath(base, path, strict);
   if (!raw) return undefined;
   try {
     const [physical, lexical] = await Promise.all([
       nativeRealpath(raw),
       nativeRealpath(resolve(raw)),
     ]);
-    return physical === lexical ? physical : undefined;
+    return physical === lexical && (!strict || raw === physical) ? physical : undefined;
   } catch {
     return undefined;
   }
@@ -70,7 +77,8 @@ async function missing(path: string): Promise<boolean> {
 }
 
 async function canonicalWritePath(base: string, path: string): Promise<string | undefined> {
-  const raw = rawPath(base, path);
+  const strict = process.platform === "win32" && windowsConfinementEnabled();
+  const raw = checkedRawPath(base, path, strict);
   if (!raw) return undefined;
   let physicalSpelling = raw;
   let lexicalSpelling = resolve(raw);
@@ -84,6 +92,7 @@ async function canonicalWritePath(base: string, path: string): Promise<string | 
       ]);
       const candidate = resolve(physical, ...physicalSuffix);
       if (candidate !== resolve(lexical, ...lexicalSuffix)) return undefined;
+      if (strict && candidate !== raw) return undefined;
       if (physicalSuffix.length === 0) {
         const [physicalInfo, lexicalInfo] = await Promise.all([
           nativeLstat(physicalSpelling),
@@ -104,7 +113,9 @@ async function canonicalWritePath(base: string, path: string): Promise<string | 
       const lexicalParent = dirname(lexicalSpelling);
       if (physicalParent === physicalSpelling || lexicalParent === lexicalSpelling)
         return undefined;
-      physicalSuffix.unshift(basename(physicalSpelling));
+      const physicalName = basename(physicalSpelling);
+      if (strict && /~[0-9]+(?:\.[^.]+)?$/u.test(physicalName)) return undefined;
+      physicalSuffix.unshift(physicalName);
       lexicalSuffix.unshift(basename(lexicalSpelling));
       physicalSpelling = physicalParent;
       lexicalSpelling = lexicalParent;
