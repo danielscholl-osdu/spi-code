@@ -177,11 +177,37 @@ export interface LeaseReleaseWait {
   delay?(ms: number): Promise<void>;
 }
 
+/** How often Windows reads the host's pid while quit waits for it (docs/notes/spicode-agas-windows-capture.md). */
+export const HOST_EXIT_POLL_MS = 25;
+
 interface StopBound {
   graceMs?: number;
   killWaitMs?: number;
+  /** Reads whether the host's process has gone, for a platform where its exit can be reported late. */
+  gone?(): boolean;
+  pollMs?: number;
   schedule?(ms: number, callback: () => void): () => void;
   log?(message: string): void;
+}
+
+/**
+ * Windows only: Electron can report a killed host's exit seconds after its pid has gone, so quit
+ * also reads the pid. EPERM means it still runs under another owner.
+ */
+export function hostGone(
+  pid: number | undefined,
+  platform: NodeJS.Platform = process.platform,
+  kill: (pid: number, signal: 0) => unknown = process.kill,
+): (() => boolean) | undefined {
+  if (platform !== "win32" || !pid) return undefined;
+  return () => {
+    try {
+      kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException)?.code === "ESRCH";
+    }
+  };
 }
 
 function wait(ms: number, schedule: NonNullable<StopBound["schedule"]>) {
@@ -192,12 +218,31 @@ function wait(ms: number, schedule: NonNullable<StopBound["schedule"]>) {
   return { elapsed, cancel };
 }
 
+function poll(
+  gone: (() => boolean) | undefined,
+  ms: number,
+  schedule: NonNullable<StopBound["schedule"]>,
+) {
+  let cancel = () => {};
+  const exited = new Promise<"exited">((resolve) => {
+    if (!gone) return;
+    const tick = () => {
+      if (gone()) resolve("exited");
+      else cancel = schedule(ms, tick);
+    };
+    cancel = schedule(ms, tick);
+  });
+  return { exited, cancel: () => cancel() };
+}
+
 export async function stopWithin(
   stop: () => Promise<void>,
   hardKill: () => void,
   {
     graceMs = HOST_STOP_GRACE_MS,
     killWaitMs = HOST_KILL_WAIT_MS,
+    gone,
+    pollMs = HOST_EXIT_POLL_MS,
     schedule = (ms, callback) => {
       const timer = setTimeout(callback, ms);
       return () => clearTimeout(timer);
@@ -207,18 +252,27 @@ export async function stopWithin(
 ): Promise<void> {
   const exited = stop().then(() => "exited" as const);
   const grace = wait(graceMs, schedule);
+  const graceGone = poll(gone, pollMs, schedule);
   try {
-    if ((await Promise.race([exited, grace.elapsed])) === "exited") return;
+    if ((await Promise.race([exited, graceGone.exited, grace.elapsed])) === "exited") return;
   } finally {
     grace.cancel();
+    graceGone.cancel();
   }
   log(`Host did not stop within ${graceMs} ms; killing it`);
-  hardKill();
-  const killed = wait(killWaitMs, schedule);
   try {
-    if ((await Promise.race([exited, killed.elapsed])) === "exited") return;
+    hardKill();
+  } catch (error) {
+    if (gone?.()) return;
+    throw error;
+  }
+  const killed = wait(killWaitMs, schedule);
+  const killedGone = poll(gone, pollMs, schedule);
+  try {
+    if ((await Promise.race([exited, killedGone.exited, killed.elapsed])) === "exited") return;
   } finally {
     killed.cancel();
+    killedGone.cancel();
   }
   throw new Error(`Host did not exit within ${killWaitMs} ms of a hard kill`);
 }

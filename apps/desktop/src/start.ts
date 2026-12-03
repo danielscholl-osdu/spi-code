@@ -24,7 +24,7 @@ import { hostLaunch } from "./host-launch.js";
 import { stopHostTree } from "./host-tree.js";
 import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave, windowLeaveSignal } from "./leave.js";
-import { createLifecycle, stopHostAndReleaseLeases, stopWithin } from "./lifecycle.js";
+import { createLifecycle, hostGone, stopHostAndReleaseLeases, stopWithin } from "./lifecycle.js";
 import { createOutageNotifications } from "./outage.js";
 import { HostSupervisor, hostPortCallbacks } from "./supervisor.js";
 import { createSweepTray, trayChannel } from "./tray.js";
@@ -79,8 +79,10 @@ export function createDesktop({
       await exited;
       child = undefined;
     };
+    const pid = child?.pid;
+    const gone = hostGone(pid);
     await stopHostAndReleaseLeases(
-      () => stopHostTree(child?.pid, () => stopWithin(stop, killHost)),
+      () => stopHostTree(pid, () => stopWithin(stop, killHost, gone ? { gone } : {})),
       storePath,
       undefined,
       { window: leaseWindow },

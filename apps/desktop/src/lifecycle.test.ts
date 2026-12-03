@@ -28,6 +28,7 @@ import {
   createLifecycle,
   HOST_KILL_WAIT_MS,
   HOST_STOP_GRACE_MS,
+  hostGone,
   LEASE_RELEASE_BUSY_TIMEOUT_MS,
   LEASE_RELEASE_RETRY_MS,
   LEASE_RELEASE_WAIT_MS,
@@ -490,6 +491,149 @@ it("keeps leases when the host has not exited by the end of the kill wait", asyn
   } finally {
     store.close();
   }
+});
+
+function virtualClock() {
+  let now = 0;
+  let order = 0;
+  const timers: { at: number; order: number; callback: () => void; cancelled: boolean }[] = [];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    now: () => now,
+    schedule: (ms: number, callback: () => void) => {
+      const timer = { at: now + ms, order: order++, callback, cancelled: false };
+      timers.push(timer);
+      return () => {
+        timer.cancelled = true;
+      };
+    },
+    async advanceTo(target: number) {
+      for (;;) {
+        await settle();
+        const next = timers
+          .filter((timer) => !timer.cancelled && timer.at <= target)
+          .sort((a, b) => a.at - b.at || a.order - b.order)[0];
+        if (!next) break;
+        next.cancelled = true;
+        now = next.at;
+        next.callback();
+      }
+      now = target;
+      await settle();
+    },
+    live: () => timers.filter((timer) => !timer.cancelled).length,
+  };
+}
+
+function timed(clock: ReturnType<typeof virtualClock>, stopping: Promise<void>) {
+  const result: { at?: number; error?: unknown } = {};
+  stopping.then(
+    () => {
+      result.at = clock.now();
+    },
+    (error) => {
+      result.at = clock.now();
+      result.error = error;
+    },
+  );
+  return result;
+}
+
+it.each([
+  ["win32", 2025, null],
+  ["darwin", 3000, "zombie-host"],
+] as const)(
+  "on %s, ends quit's wait when Electron reports a hard-killed host 25 s after its pid has gone",
+  async (platform, endsAt, keptOwner) => {
+    const clock = virtualClock();
+    const host = stubbornHost();
+    let goneAt = Number.POSITIVE_INFINITY;
+    host.kill.mockImplementation(() => {
+      goneAt = clock.now() + 20;
+      clock.schedule(25_000, host.exit);
+    });
+    const gone = hostGone(42, platform, () => {
+      if (clock.now() >= goneAt) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    });
+    const store = leaseStore("zombie-host");
+    try {
+      const stopping = stopHostAndReleaseLeases(
+        () =>
+          stopWithin(host.stop, host.kill, {
+            ...(gone ? { gone } : {}),
+            schedule: clock.schedule,
+            log: vi.fn(),
+          }),
+        store.path,
+      );
+      const result = timed(clock, stopping);
+      await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
+      expect(host.kill).toHaveBeenCalledOnce();
+      expect(result.at).toBe(endsAt);
+      if (keptOwner)
+        expect(result.error).toEqual(new Error("Host did not exit within 1000 ms of a hard kill"));
+      else expect(result.error).toBeUndefined();
+      expect(store.owner()).toBe(keptOwner);
+      expect(clock.live()).toBe(1);
+    } finally {
+      store.close();
+    }
+  },
+);
+
+it("on Windows, does not hard-kill a host whose pid goes within the grace but whose exit is reported after it", async () => {
+  const clock = virtualClock();
+  const host = stubbornHost();
+  clock.schedule(2600, host.exit);
+  const gone = () => clock.now() >= 500;
+  const result = timed(
+    clock,
+    stopWithin(host.stop, host.kill, { gone, schedule: clock.schedule, log: vi.fn() }),
+  );
+  await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
+  expect(host.kill).not.toHaveBeenCalled();
+  expect(result).toEqual({ at: 500 });
+});
+
+it.each([
+  ["win32", undefined],
+  ["darwin", "kill ESRCH"],
+] as const)(
+  "on %s, a hard kill's ESRCH counts as the host's exit only where the pid is read",
+  async (platform, rejection) => {
+    const clock = virtualClock();
+    const host = stubbornHost();
+    const esrch = () => {
+      if (clock.now() >= HOST_STOP_GRACE_MS)
+        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    };
+    host.kill.mockImplementation(() => esrch());
+    const gone = hostGone(43, platform, esrch);
+    const result = timed(
+      clock,
+      stopWithin(host.stop, host.kill, {
+        ...(gone ? { gone } : {}),
+        schedule: clock.schedule,
+        log: vi.fn(),
+      }),
+    );
+    await clock.advanceTo(HOST_STOP_GRACE_MS);
+    expect(host.kill).toHaveBeenCalledOnce();
+    expect(result.at).toBe(HOST_STOP_GRACE_MS);
+    expect((result.error as Error | undefined)?.message).toBe(rejection);
+  },
+);
+
+it("reads a Windows host's pid as gone only on ESRCH", () => {
+  const read = (error?: string) =>
+    hostGone(7, "win32", () => {
+      if (error) throw Object.assign(new Error(error), { code: error });
+    })?.();
+  expect(read("ESRCH")).toBe(true);
+  expect(read("EPERM")).toBe(false);
+  expect(read()).toBe(false);
+  expect(hostGone(7, "darwin", vi.fn())).toBeUndefined();
+  expect(hostGone(undefined, "win32", vi.fn())).toBeUndefined();
 });
 
 it.each(["query-session-end", "session-end"])(
