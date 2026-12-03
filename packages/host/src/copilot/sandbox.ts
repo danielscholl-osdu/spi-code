@@ -22,7 +22,6 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 import {
-  allowedWindowsDeviations,
   checkWindowsCompile,
   readWindowsCompile,
   type WindowsPolicyDeviation,
@@ -277,7 +276,6 @@ export interface WindowsConfinedReport {
 
 export interface WindowsCompileCheck {
   readonly sessionDir: string;
-  readonly allowed?: readonly WindowsPolicyDeviation[];
   readonly report: (report: WindowsConfinedReport) => void;
 }
 
@@ -1377,16 +1375,11 @@ export async function runWindowsSandboxPreflight(
 
       const read = await readWindowsCompile(compile.sessionDir, grant.path);
       if ("cause" in read) return "sandbox-not-attested";
-      const compiled = checkWindowsCompile(
-        read.compiled,
-        compile.sessionDir,
-        {
-          readonlyPaths,
-          readwritePaths,
-          deniedPaths: policy.userPolicy?.filesystem?.deniedPaths ?? [],
-        },
-        compile.allowed ?? allowedWindowsDeviations,
-      );
+      const compiled = checkWindowsCompile(read.compiled, compile.sessionDir, {
+        readonlyPaths,
+        readwritePaths,
+        deniedPaths: policy.userPolicy?.filesystem?.deniedPaths ?? [],
+      });
       if ("cause" in compiled) return "sandbox-not-attested";
       compile.report({
         deviations: compiled.deviations,

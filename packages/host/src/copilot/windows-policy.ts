@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // What the Copilot runtime adds to the policy SPI asks for, and SPI cannot turn off. The runtime
-// lets the container enumerate the whole drive, and MXC 1.1.0 lets it open windows.
-export const windowsPolicyDeviations = {
+// lets the container enumerate the whole drive, and MXC 1.1.0 gives it Win32k, which PowerShell
+// needs to start; clipboard and input injection stay denied. Each is allowed only with this value.
+const windowsPolicyDeviations = {
   "drive-enumeration": {
     key: "processContainer",
     value: { filesystem: { enumeratePaths: ["C:\\"] } },
@@ -17,11 +18,6 @@ export const windowsPolicyDeviations = {
 
 export type WindowsPolicyDeviation = keyof typeof windowsPolicyDeviations;
 
-export const allowedWindowsDeviations: readonly WindowsPolicyDeviation[] = [
-  "drive-enumeration",
-  "windows-ui",
-];
-
 export interface WindowsPolicyRequest {
   readonly readonlyPaths: readonly string[];
   readonly readwritePaths: readonly string[];
@@ -30,20 +26,23 @@ export interface WindowsPolicyRequest {
 
 const sorted = (paths: readonly string[]) => [...paths].sort();
 
+// The runtime names its own files in the session folder with Windows separators on any host.
+const sessionPath = (sessionDir: string, ...names: string[]) => [sessionDir, ...names].join("\\");
+
 // The runtime compiles the session's request with its own transcript and files folder.
-export function expectedWindowsCompile(sessionDir: string, request: WindowsPolicyRequest) {
+function expectedWindowsCompile(sessionDir: string, request: WindowsPolicyRequest) {
   return {
     version: "1.0.0",
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
     filesystem: {
-      readonlyPaths: sorted([join(sessionDir, "events.jsonl"), ...request.readonlyPaths]),
-      readwritePaths: sorted([join(sessionDir, "files"), ...request.readwritePaths]),
+      readonlyPaths: sorted([sessionPath(sessionDir, "events.jsonl"), ...request.readonlyPaths]),
+      readwritePaths: sorted([sessionPath(sessionDir, "files"), ...request.readwritePaths]),
       deniedPaths: sorted(request.deniedPaths),
       clearPolicyOnExit: true,
     },
     captureDenials: {
       mode: "block",
-      outputPath: join(sessionDir, "sandbox-denials", "denials.json"),
+      outputPath: sessionPath(sessionDir, "sandbox-denials", "denials.json"),
     },
   };
 }
@@ -54,7 +53,6 @@ export function checkWindowsCompile(
   compiled: unknown,
   sessionDir: string,
   request: WindowsPolicyRequest,
-  allowed: readonly WindowsPolicyDeviation[] = allowedWindowsDeviations,
 ): { deviations: WindowsPolicyDeviation[] } | { cause: string } {
   const refuse = (detail: string) => ({
     cause: `The compiled sandbox policy is not the one SPI asked for: ${detail}.`,
@@ -70,7 +68,6 @@ export function checkWindowsCompile(
   ][]) {
     if (!(key in rest)) continue;
     if (!isDeepStrictEqual(rest[key], value)) return refuse(`${key} differs`);
-    if (!allowed.includes(name)) return refuse(`${name} is not an allowed deviation`);
     deviations.push(name);
     delete rest[key];
   }

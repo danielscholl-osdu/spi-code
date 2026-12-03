@@ -50,11 +50,7 @@ import {
   windowsSandboxHostRefusal,
 } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
-import {
-  checkWindowsCompile,
-  readWindowsCompile,
-  type WindowsPolicyDeviation,
-} from "./windows-policy.js";
+import { checkWindowsCompile, readWindowsCompile } from "./windows-policy.js";
 
 const network = vi.hoisted(() => ({
   githubReachable: true,
@@ -572,7 +568,7 @@ function run(
   adjust: AlteredReply,
   checkTemp = vi.fn(containerTempOnly),
   link: WindowsPackagesLink | null = packages,
-  compile?: { change?: CompileChange; allowed?: WindowsPolicyDeviation[] },
+  compile?: { change?: CompileChange },
 ) {
   const policy = workspacePolicy(workspace, runtimeTemp, binary);
   policy.userPolicy?.filesystem?.readonlyPaths?.push(grant.path);
@@ -592,11 +588,7 @@ function run(
       performance.now() + 5_000,
       checkTemp,
       link ?? undefined,
-      {
-        sessionDir,
-        ...(compile?.allowed ? { allowed: compile.allowed } : {}),
-        report: (report) => reports.push(report),
-      },
+      { sessionDir, report: (report) => reports.push(report) },
     ),
   };
 }
@@ -727,6 +719,11 @@ it("matches the compile captured on Windows against the request it was compiled 
   expect(checkWindowsCompile(compiled, sessionDir, request)).toEqual({
     deviations: ["drive-enumeration", "windows-ui"],
   });
+  // A session folder in a macOS test host's spelling: the runtime still names its files with "\".
+  const hostFolder = "/var/state/session";
+  expect(checkWindowsCompile(compiledFor(hostFolder, request), hostFolder, request)).toEqual({
+    deviations: ["drive-enumeration", "windows-ui"],
+  });
   expect(checkWindowsCompile(compiled, `${sessionDir}x`, request)).toHaveProperty("cause");
   expect(
     checkWindowsCompile(compiled, sessionDir, {
@@ -735,18 +732,6 @@ it("matches the compile captured on Windows against the request it was compiled 
     }),
   ).toHaveProperty("cause");
 });
-
-it.each([
-  [["drive-enumeration", "windows-ui"], undefined],
-  [["drive-enumeration"], "sandbox-not-attested"],
-] satisfies [WindowsPolicyDeviation[], string | undefined][])(
-  "allows windows-ui only while it is named: %j",
-  async (allowed, failure) => {
-    const proof = run({}, undefined, undefined, { allowed });
-    await expect(proof.result).resolves.toBe(failure);
-    expect(proof.reports).toHaveLength(failure ? 0 : 1);
-  },
-);
 
 it("passes a compile without either deviation and reports none", async () => {
   const proof = run({}, undefined, undefined, {
@@ -791,6 +776,12 @@ it.each([
     }),
   ],
   ["a wider UI grant", (c: Compile) => ({ ...c, ui: { allowWindows: true, clipboard: true } })],
+  [
+    "a drive grant missing its paths",
+    (c: Compile) => ({ ...c, processContainer: { filesystem: {} } }),
+  ],
+  ["a container grant missing its shape", (c: Compile) => ({ ...c, processContainer: {} })],
+  ["a UI grant missing allowWindows", (c: Compile) => ({ ...c, ui: {} })],
   ["an unknown key", (c: Compile) => ({ ...c, registry: {} })],
   ["another version", (c: Compile) => ({ ...c, version: "1.0.1" })],
   [
