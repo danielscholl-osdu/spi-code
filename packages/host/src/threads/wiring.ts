@@ -142,7 +142,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                 },
               },
               modelRedactor,
-              (id, message) => engine.reportSandbox(id, message),
+              (id, message, report) => engine.reportSandbox(id, message, report),
             ),
         )
         .catch((error: unknown) => {

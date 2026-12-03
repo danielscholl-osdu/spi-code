@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, realpathSync } from "node:fs";
 import {
@@ -10,6 +10,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -30,6 +31,7 @@ import type {
 } from "@microsoft/copilot-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import report from "../../test/fixtures/sandbox-sdk-2.0.2-windows.json" with { type: "json" };
+import capture from "../../test/fixtures/sandbox-windows-compile.json" with { type: "json" };
 import frames from "../../test/fixtures/sandbox-windows-network-frames.json" with { type: "json" };
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import {
@@ -43,10 +45,16 @@ import {
   runWindowsSandboxPreflight,
   type SandboxWorkspace,
   sandboxFailureMessage,
+  type WindowsConfinedReport,
   type WindowsPackagesLink,
   windowsSandboxHostRefusal,
 } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
+import {
+  checkWindowsCompile,
+  readWindowsCompile,
+  type WindowsPolicyDeviation,
+} from "./windows-policy.js";
 
 const network = vi.hoisted(() => ({
   githubReachable: true,
@@ -141,6 +149,49 @@ const workspacePolicy = (
   },
 });
 
+type Grants = { readonlyPaths?: string[]; readwritePaths?: string[]; deniedPaths?: string[] };
+type Compile = typeof capture.compiled;
+
+// The captured compile with this test's session folder and the policy it asked for.
+function compiledFor(sessionDir: string, grants: Grants): Compile {
+  const rooted = (path: string) => path.replace(capture.sessionDir, sessionDir);
+  const { compiled } = capture;
+  return {
+    ...compiled,
+    filesystem: {
+      ...compiled.filesystem,
+      readonlyPaths: [
+        rooted(compiled.filesystem.readonlyPaths[0] ?? ""),
+        ...(grants.readonlyPaths ?? []),
+      ],
+      readwritePaths: [
+        rooted(compiled.filesystem.readwritePaths[0] ?? ""),
+        ...(grants.readwritePaths ?? []),
+      ],
+      deniedPaths: [...(grants.deniedPaths ?? [])],
+    },
+    captureDenials: {
+      ...compiled.captureDenials,
+      outputPath: rooted(compiled.captureDenials.outputPath),
+    },
+  };
+}
+
+type CompileChange = "none" | ((compiled: Compile, sessionDir: string) => unknown);
+
+async function writeCompile(sessionDir: string, policy: SandboxConfig, change?: CompileChange) {
+  if (change === "none") return;
+  const folder = join(sessionDir, "policies");
+  await mkdir(folder, { recursive: true });
+  const base = compiledFor(sessionDir, policy.userPolicy?.filesystem ?? {});
+  const changed = change ? change(structuredClone(base), sessionDir) : base;
+  for (const compiled of Array.isArray(changed) ? changed : [changed]) {
+    const text = typeof compiled === "string" ? compiled : JSON.stringify(compiled, null, 2);
+    const name = createHash("sha256").update(text).digest("hex").slice(0, 16);
+    await writeFile(join(folder, `${name}.json`), text);
+  }
+}
+
 type AlteredReply = {
   line?: [string, number, string];
   omit?: string;
@@ -212,7 +263,7 @@ async function writeLiveTemp(
 // The host support, policy state, decisions, diagnostic output and environment names are from .4.
 // The network frames are from .20, and the outside leg's frame follows how the command emits curl's
 // output: Copilot's host joins native output without a final newline to the next line.
-function executeWindows(adjust: AlteredReply = {}) {
+function executeWindows(adjust: AlteredReply = {}, compile?: () => Promise<void>) {
   return vi.fn(
     async ({
       toolCallId: id,
@@ -221,6 +272,7 @@ function executeWindows(adjust: AlteredReply = {}) {
       toolCallId: string;
       arguments: { command: string };
     }) => {
+      await compile?.();
       const command = args.command;
       const operation = (name: string) =>
         command.split(`'${id}:${name}'; try { `)[1]?.split(`; ''; '${id}:status:0'`)[0] ?? "";
@@ -276,6 +328,7 @@ function executeWindows(adjust: AlteredReply = {}) {
         outsideNetwork: [0, outsideFrame],
         names: [0, [...report.environment.slice(1), "ProgramFiles(x86)"].join("\n")],
         git: [0, "checked"],
+        listing: [0, (await readdir(target("listing").path)).join("\n")],
         ...(adjust.line ? { [adjust.line[0]]: adjust.line.slice(1) } : {}),
       } satisfies Record<string, readonly (number | string)[]>;
       return {
@@ -519,11 +572,17 @@ function run(
   adjust: AlteredReply,
   checkTemp = vi.fn(containerTempOnly),
   link: WindowsPackagesLink | null = packages,
+  compile?: { change?: CompileChange; allowed?: WindowsPolicyDeviation[] },
 ) {
-  const execute = executeWindows(adjust);
   const policy = workspacePolicy(workspace, runtimeTemp, binary);
+  policy.userPolicy?.filesystem?.readonlyPaths?.push(grant.path);
+  const sessionDir = join(root, "session-state", "fixture");
+  const execute = executeWindows(adjust, () => writeCompile(sessionDir, policy, compile?.change));
+  const reports: WindowsConfinedReport[] = [];
   return {
     execute,
+    reports,
+    sessionDir,
     result: runWindowsSandboxPreflight(
       { rpc: { tools: { execute } } } as unknown as CopilotSession,
       workspace,
@@ -533,6 +592,11 @@ function run(
       performance.now() + 5_000,
       checkTemp,
       link ?? undefined,
+      {
+        sessionDir,
+        ...(compile?.allowed ? { allowed: compile.allowed } : {}),
+        report: (report) => reports.push(report),
+      },
     ),
   };
 }
@@ -644,6 +708,184 @@ it.each([
     await expect(run(adjustment).result).resolves.toBe(failure);
   },
 );
+
+it("reports the runtime's named deviations and the listing from the probe's own compile", async () => {
+  const proof = run({});
+  await expect(proof.result).resolves.toBeUndefined();
+  expect(proof.reports).toEqual([
+    { deviations: ["drive-enumeration", "windows-ui"], listing: "visible" },
+  ]);
+});
+
+it("matches the compile captured on Windows against the request it was compiled from", () => {
+  const { compiled, sessionDir } = capture;
+  const request = {
+    readonlyPaths: compiled.filesystem.readonlyPaths.slice(1),
+    readwritePaths: compiled.filesystem.readwritePaths.slice(1),
+    deniedPaths: compiled.filesystem.deniedPaths,
+  };
+  expect(checkWindowsCompile(compiled, sessionDir, request)).toEqual({
+    deviations: ["drive-enumeration", "windows-ui"],
+  });
+  expect(checkWindowsCompile(compiled, `${sessionDir}x`, request)).toHaveProperty("cause");
+  expect(
+    checkWindowsCompile(compiled, sessionDir, {
+      ...request,
+      readonlyPaths: request.readonlyPaths.slice(1),
+    }),
+  ).toHaveProperty("cause");
+});
+
+it.each([
+  [["drive-enumeration", "windows-ui"], undefined],
+  [["drive-enumeration"], "sandbox-not-attested"],
+] satisfies [WindowsPolicyDeviation[], string | undefined][])(
+  "allows windows-ui only while it is named: %j",
+  async (allowed, failure) => {
+    const proof = run({}, undefined, undefined, { allowed });
+    await expect(proof.result).resolves.toBe(failure);
+    expect(proof.reports).toHaveLength(failure ? 0 : 1);
+  },
+);
+
+it("passes a compile without either deviation and reports none", async () => {
+  const proof = run({}, undefined, undefined, {
+    change: ({ processContainer: _drive, ui: _ui, ...rest }) => rest,
+  });
+  await expect(proof.result).resolves.toBeUndefined();
+  expect(proof.reports).toEqual([{ deviations: [], listing: "visible" }]);
+});
+
+it.each([
+  [
+    "an injected read-only grant",
+    (c: Compile) => ({
+      ...c,
+      filesystem: { ...c.filesystem, readonlyPaths: [...c.filesystem.readonlyPaths, "C:\\Users"] },
+    }),
+  ],
+  [
+    "an injected read-write grant",
+    (c: Compile) => ({
+      ...c,
+      filesystem: { ...c.filesystem, readwritePaths: [...c.filesystem.readwritePaths, "C:\\"] },
+    }),
+  ],
+  [
+    "a replaced denial",
+    (c: Compile) => ({ ...c, filesystem: { ...c.filesystem, deniedPaths: ["C:\\Windows"] } }),
+  ],
+  [
+    "a policy kept after exit",
+    (c: Compile) => ({ ...c, filesystem: { ...c.filesystem, clearPolicyOnExit: false } }),
+  ],
+  [
+    "an unknown filesystem key",
+    (c: Compile) => ({ ...c, filesystem: { ...c.filesystem, enumeratePaths: ["C:\\"] } }),
+  ],
+  [
+    "a second enumerated drive",
+    (c: Compile) => ({
+      ...c,
+      processContainer: { filesystem: { enumeratePaths: ["C:\\", "D:\\"] } },
+    }),
+  ],
+  ["a wider UI grant", (c: Compile) => ({ ...c, ui: { allowWindows: true, clipboard: true } })],
+  ["an unknown key", (c: Compile) => ({ ...c, registry: {} })],
+  ["another version", (c: Compile) => ({ ...c, version: "1.0.1" })],
+  [
+    "denials only audited",
+    (c: Compile) => ({ ...c, captureDenials: { ...c.captureDenials, mode: "audit" } }),
+  ],
+  [
+    "egress allowed",
+    (c: Compile) => ({ ...c, network: { ...c.network, egress: { default: "allow" } } }),
+  ],
+  [
+    "host loopback allowed",
+    (c: Compile) => ({
+      ...c,
+      network: { ...c.network, ingress: { default: "deny", hostLoopback: "allow" } },
+    }),
+  ],
+  [
+    "another session's files folder",
+    (c: Compile, sessionDir: string) => ({
+      ...c,
+      filesystem: {
+        ...c.filesystem,
+        readwritePaths: c.filesystem.readwritePaths.map((path) =>
+          path.replace(sessionDir, `${sessionDir}-other`),
+        ),
+      },
+    }),
+  ],
+  ["no compile", "none" as const],
+  ["an unreadable compile", (c: Compile) => `${JSON.stringify(c)}{`],
+  ["a top-level list", (c: Compile) => [[c]]],
+  ["two compiles that name the probe's grant", (c: Compile) => [c, { ...c, version: "1.0.0 " }]],
+] satisfies [string, CompileChange][])("refuses a probe compile with %s", async (_name, change) => {
+  const proof = run({}, undefined, undefined, { change });
+  await expect(proof.result).resolves.toBe("sandbox-not-attested");
+  expect(proof.reports).toEqual([]);
+});
+
+it("ignores a compile that does not name the probe's grant", async () => {
+  const proof = run({}, undefined, undefined, {
+    change: (c) => [
+      c,
+      {
+        ...c,
+        filesystem: {
+          ...c.filesystem,
+          readonlyPaths: c.filesystem.readonlyPaths.filter((path) => path !== grant.path),
+          readwritePaths: [...c.filesystem.readwritePaths, "C:\\"],
+        },
+      },
+    ],
+  });
+  await expect(proof.result).resolves.toBeUndefined();
+  expect(proof.reports).toHaveLength(1);
+});
+
+it("reads a compile folder the probe cannot list as missing", async () => {
+  await expect(readWindowsCompile(join(root, "absent"), grant.path)).resolves.toEqual({
+    cause: "Copilot wrote no compiled sandbox policy for the check.",
+  });
+});
+
+it.each([
+  ["lists the host's file", {}, "visible"],
+  ["lists nothing", { line: ["listing", 0, ""] }, "hidden"],
+  ["is denied", { line: ["listing", 1, "UnauthorizedAccessException"] }, "hidden"],
+  ["cannot find the folder", { line: ["listing", 1, "ItemNotFoundException"] }, "hidden"],
+  ["fails another way", { line: ["listing", 1, "IOException"] }, "not-read"],
+  ["lists another name", { line: ["listing", 0, "other.txt"] }, "not-read"],
+  ["emits no frame", { omit: "listing" }, "not-read"],
+] satisfies [string, AlteredReply, string][])(
+  "reports, without enforcing, a listing that %s",
+  async (_name, adjustment, listing) => {
+    const proof = run(adjustment);
+    await expect(proof.result).resolves.toBeUndefined();
+    expect(proof.reports).toEqual([{ deviations: expect.any(Array), listing }]);
+  },
+);
+
+it("fails a Windows preflight that was given no compile to check", async () => {
+  const policy = workspacePolicy(workspace, runtimeTemp, binary);
+  await expect(
+    runWindowsSandboxPreflight(
+      { rpc: { tools: { execute: executeWindows() } } } as unknown as CopilotSession,
+      workspace,
+      policy,
+      grant,
+      () => {},
+      performance.now() + 5_000,
+      containerTempOnly,
+      packages,
+    ),
+  ).resolves.toBe("preflight-failed");
+});
 
 it("allows a system temp write only after the same second session's denial", async () => {
   const isolate = vi.fn(async (_paths: readonly string[]) => true);
@@ -947,6 +1189,13 @@ it.runIf(process.platform === "win32" || powershellAvailable)(
   },
 );
 
+const windowsConfined = {
+  kind: "confined",
+  backend: "process_container",
+  deviations: ["drive-enumeration", "windows-ui"],
+  listing: "visible",
+};
+
 describe("Windows production proof with captured SDK replies", () => {
   const onWindows = it.runIf(process.platform === "win32");
   function fake(adjust?: {
@@ -961,7 +1210,9 @@ describe("Windows production proof with captured SDK replies", () => {
     let policy: SandboxConfig;
     let currentRevision = report.state.revision;
     const history: string[] = [];
-    const execute = executeWindows();
+    const execute = executeWindows(undefined, () =>
+      writeCompile(join(root, "session-state", "fixture"), policy),
+    );
     const effective = () => ({
       ...report.state,
       revision: adjust?.stateRevision ?? currentRevision,
@@ -1125,6 +1376,7 @@ describe("Windows production proof with captured SDK replies", () => {
           where,
           {
             canaryRoot: root,
+            sessionState: join(root, "session-state"),
             tempPath: runtimeTemp,
             binaryFolder: adjust?.binaryFolder ?? binary,
             packages,
@@ -1162,7 +1414,7 @@ describe("Windows production proof with captured SDK replies", () => {
       const runtime = fake();
       const thread = await runtime.open(paths);
       try {
-        expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+        expect(thread.sandbox).toEqual(windowsConfined);
         expect(runtime.history).toEqual([
           "support",
           "policy",
@@ -1250,7 +1502,7 @@ describe("Windows production proof with captured SDK replies", () => {
       await thread.release();
       const resumed = await runtime.open(workspace, thread.sessionId);
       try {
-        expect(resumed.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+        expect(resumed.sandbox).toEqual(windowsConfined);
         expect(runtime.hostSupport).toHaveBeenCalledTimes(1);
       } finally {
         await resumed.release();
@@ -1313,7 +1565,7 @@ describe("Windows production proof with captured SDK replies", () => {
     const runtime = fake();
     const thread = await runtime.open({ ...workspace, worktreePath: worktreeAlias });
     try {
-      expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+      expect(thread.sandbox).toEqual(windowsConfined);
       expect(runtime.create.mock.calls[0]?.[0]?.workingDirectory).toBe(workspace.worktreePath);
     } finally {
       await thread.release();
@@ -1325,7 +1577,7 @@ describe("Windows production proof with captured SDK replies", () => {
     const runtime = fake();
     const thread = await runtime.open();
     try {
-      expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+      expect(thread.sandbox).toEqual(windowsConfined);
       expect(runtime.session.rpc.tools.execute).toHaveBeenCalledOnce();
       expect(realpath).not.toHaveBeenCalled();
     } finally {
@@ -1345,7 +1597,7 @@ describe("Windows production proof with captured SDK replies", () => {
     try {
       const thread = await runtime.open();
       try {
-        expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+        expect(thread.sandbox).toEqual(windowsConfined);
         expect(elapsed).toBe(23_400);
       } finally {
         await thread.release();

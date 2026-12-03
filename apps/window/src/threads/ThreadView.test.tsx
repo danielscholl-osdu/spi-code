@@ -153,6 +153,26 @@ it("labels a host refusal separately from an operator decline", () => {
   expect(() => button("Approve once")).toThrow();
 });
 
+it("words a confined report as information on the same status line as a refusal", () => {
+  const visible =
+    "Copilot is confined. File names, sizes and timestamps across the drive are visible to Copilot; their contents are not.";
+  const refusal = "Copilot is unconfined. The sandbox preflight failed.";
+  render(
+    fixtureThread({
+      running: false,
+      entries: [
+        { kind: "sandbox", id: "s1", message: visible, report: "confined" },
+        { kind: "sandbox", id: "s2", message: refusal },
+      ],
+    }),
+  );
+  const lines = all(".thread-turn-end[role='status']");
+  expect(lines.map((line) => [line.textContent, line.dataset.report])).toEqual([
+    [visible, "confined"],
+    [refusal, undefined],
+  ]);
+});
+
 it("mounts a 2,000-row thread and an open 2,000-call group under the row budget, at its end", () => {
   render(fixtureThread({ entries: longThread(2000), running: false }));
   const rows = all(".thread-row");

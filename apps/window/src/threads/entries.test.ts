@@ -250,6 +250,24 @@ it("projects a sandbox refusal on the existing approval row and an idle notice o
     expect.objectContaining({ kind: "approval", id: "edit", status: "refused", reason }),
   );
   expect(entries.at(-1)).toMatchObject({ kind: "sandbox", message: reason });
+  expect(entries.at(-1)).not.toHaveProperty("report");
+});
+
+it("keeps a confined report distinct from a refusal", () => {
+  const message = "File names across the drive are visible to Copilot.";
+  const { entries } = threadEntries(
+    [
+      created,
+      { threadId, at, type: "thread.sandbox", sequence: ++sequence, message, report: "confined" },
+    ],
+    models,
+  );
+  expect(entries.at(-1)).toEqual({
+    kind: "sandbox",
+    id: `sandbox:${sequence}`,
+    message,
+    report: "confined",
+  });
 });
 
 const event = (turnId: string, body: Record<string, unknown>) =>

@@ -185,7 +185,7 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision }: RowProps) {
       return <p className="thread-turn-end">Switched to {row.to}</p>;
     case "sandbox":
       return (
-        <p className="thread-turn-end" role="status">
+        <p className="thread-turn-end" role="status" data-report={row.report}>
           {row.message}
         </p>
       );

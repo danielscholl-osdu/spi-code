@@ -143,7 +143,12 @@ export function threadEntries(
         scope = event.thread.scope;
         break;
       case "thread.sandbox":
-        entries.push({ kind: "sandbox", id: `sandbox:${event.sequence}`, message: event.message });
+        entries.push({
+          kind: "sandbox",
+          id: `sandbox:${event.sequence}`,
+          message: event.message,
+          ...(event.report ? { report: event.report } : {}),
+        });
         break;
       case "message.sent": {
         const { model, reasoningEffort: effort } = event.message;

@@ -243,7 +243,7 @@ export type JournalEntry =
     }
   | { type: "thread.unsettled"; reason: "operator"; restore?: true }
   | { type: "thread.seen"; seenSequence: number }
-  | { type: "thread.sandbox"; message: string }
+  | { type: "thread.sandbox"; message: string; report?: "confined" }
   | { type: "thread.landed"; landsIn: ThreadLanding; request?: ThreadRequest }
   | { type: "thread.pushed"; head: string; request?: ThreadRequest }
   | { type: "thread.deleted" }

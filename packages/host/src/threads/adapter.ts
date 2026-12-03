@@ -95,6 +95,9 @@ async function releaseWithin<T>(operation: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+export const DRIVE_VISIBLE =
+  "Copilot is confined. File names, sizes and timestamps across the drive are visible to Copilot; their contents are not.";
+
 export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
   private readonly sessions = new Map<string, Lease>();
   private readonly opening = new Map<string, Promise<Lease>>();
@@ -109,7 +112,11 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     private readonly runtime: Runtime,
     private readonly ids: SessionIds,
     private readonly modelRedactor: ToolOutputRedactor,
-    private readonly reportSandbox: (threadId: string, message: string) => void,
+    private readonly reportSandbox: (
+      threadId: string,
+      message: string,
+      report?: "confined",
+    ) => void,
   ) {}
 
   reopen(threadId: string): void {
@@ -128,6 +135,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       accessMode: input.thread.accessMode ?? "supervised",
     };
     let pendingNotice: string | undefined;
+    let confinedNotice = false;
     const notice: Notice = (message, recovery) => {
       if (recovery === "reopen" || pendingNotice === undefined)
         pendingNotice = sandboxRecoveryMessage(message, recovery);
@@ -138,7 +146,15 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       const { session } = lease;
       lease.active = { events, signal, notice };
       try {
-        return await this.send(input, session, events, lease.workspace.clonePath === undefined);
+        return await this.send(
+          input,
+          session,
+          events,
+          lease.workspace.clonePath === undefined,
+          () => {
+            confinedNotice = true;
+          },
+        );
       } catch (error) {
         const disconnected = !session.connected;
         await this.release(threadId, lease, disconnected && !this.closed).catch(() => {});
@@ -156,6 +172,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       throw error;
     } finally {
       if (pendingNotice) this.reportSandbox(threadId, pendingNotice);
+      else if (confinedNotice) this.reportSandbox(threadId, DRIVE_VISIBLE, "confined");
     }
   }
 
@@ -360,6 +377,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     session: ThreadCopilotSession,
     events: RuntimeEvents,
     folderless: boolean,
+    confined: () => void,
   ): Promise<RuntimeStop | undefined> {
     let finish: (result?: Error | RuntimeStop) => void = () => {};
     let interrupt: (reason: unknown) => void = () => {};
@@ -392,6 +410,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
             .join("\n\n");
           const { messageId, sandbox } = await session.send({ prompt });
           if (signal.aborted) return;
+          if (sandbox.kind === "confined" && sandbox.deviations?.includes("drive-enumeration"))
+            confined();
           if (sandbox.kind === "not-confined") {
             if (folderless) record(events, "sandbox.none", NO_FOLDER);
             else

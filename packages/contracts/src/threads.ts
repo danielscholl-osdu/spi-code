@@ -110,7 +110,12 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     restore: z.literal(true).optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.seen"), seenSequence: sequence }),
-  z.strictObject({ ...event, type: z.literal("thread.sandbox"), message: z.string() }),
+  z.strictObject({
+    ...event,
+    type: z.literal("thread.sandbox"),
+    message: z.string(),
+    report: z.literal("confined").optional(),
+  }),
   z.strictObject({
     ...event,
     type: z.literal("thread.landed"),

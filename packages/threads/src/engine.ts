@@ -400,9 +400,15 @@ export class ThreadEngine<Tool> {
     return running.approvals.get(approvalId)?.decide(approved) ?? false;
   }
 
-  reportSandbox(id: string, message: string): void {
+  reportSandbox(id: string, message: string, report?: "confined"): void {
     if (!this.closing && this.threads.has(id))
-      this.record(id, [{ type: "thread.sandbox", message: this.redactor.text(message) }]);
+      this.record(id, [
+        {
+          type: "thread.sandbox",
+          message: this.redactor.text(message),
+          ...(report ? { report } : {}),
+        },
+      ]);
   }
 
   /** Cancel accepted work, then let the runtime finish aborting before the caller closes SQLite. */
