@@ -2,15 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  captureDescendants,
-  identifyProcesses,
-  reapProcesses,
-  windowsPowerShell,
-} from "./host-tree.js";
+import { captureDescendants, identifyProcesses, reapProcesses, system32 } from "./host-tree.js";
 import type { ExecResult } from "./smoke-listeners.js";
 
+const powershell = String.raw`WindowsPowerShell\v1.0\powershell.exe`;
 const system32PowerShell = String.raw`D:\WinNT\System32\WindowsPowerShell\v1.0\powershell.exe`;
+const system32Taskkill = String.raw`D:\WinNT\System32\taskkill.exe`;
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -86,12 +83,13 @@ it("refuses a failed or overdue capture", async () => {
 });
 
 it.each([
-  [{ SystemRoot: String.raw`D:\WinNT` }, system32PowerShell],
-  [{}, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
-  [{ SystemRoot: "" }, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
-  [{ SystemRoot: "WinNT" }, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
-])("finds Windows PowerShell under System32 for %j, never by bare name", (env, path) => {
-  expect(windowsPowerShell(env)).toBe(path);
+  [{ SystemRoot: String.raw`D:\WinNT` }, powershell, system32PowerShell],
+  [{ SystemRoot: String.raw`D:\WinNT` }, "taskkill.exe", system32Taskkill],
+  [{}, powershell, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
+  [{ SystemRoot: "" }, "taskkill.exe", String.raw`C:\Windows\System32\taskkill.exe`],
+  [{ SystemRoot: "WinNT" }, "taskkill.exe", String.raw`C:\Windows\System32\taskkill.exe`],
+])("with %j, finds %s under System32, never by bare name", (env, program, path) => {
+  expect(system32(program, env)).toBe(path);
 });
 
 it("captures Windows descendants with their creation times from the host down", async () => {
@@ -223,8 +221,9 @@ it("never runs taskkill on a Windows pid that an unrelated process took over, an
     [20, "134000000000000009"],
     [21, "134000000000000002"],
   ]);
+  vi.stubEnv("SystemRoot", String.raw`D:\WinNT`);
   const exec = vi.fn(async (file: string, args: readonly string[]) => {
-    if (file === "taskkill.exe") {
+    if (file === system32Taskkill) {
       live.delete(Number(args[1]));
       return ok("");
     }
@@ -244,8 +243,8 @@ it("never runs taskkill on a Windows pid that an unrelated process took over, an
       { platform: "win32", exec, alive: (pid) => live.has(pid) },
     ),
   ).resolves.toEqual([]);
-  expect(calls(exec).filter(([file]) => file === "taskkill.exe")).toEqual([
-    ["taskkill.exe", "/pid", "21", "/F"],
+  expect(calls(exec).filter(([file]) => file !== system32PowerShell)).toEqual([
+    [system32Taskkill, "/pid", "21", "/F"],
   ]);
   expect(live.has(20)).toBe(true);
 });

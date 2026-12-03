@@ -30,6 +30,7 @@ const output = [
   "  UDP    [::]:5353              *:*                                    42",
 ].join("\r\n");
 const lsofHeader = "COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME";
+const powershell = String.raw`D:\WinNT\System32\WindowsPowerShell\v1.0\powershell.exe`;
 
 function ok(stdout: string) {
   return Promise.resolve({ status: 0, stdout, stderr: "" });
@@ -44,6 +45,7 @@ describe("TCP listener evidence", () => {
 
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -125,7 +127,7 @@ describe("TCP listener evidence", () => {
               })
               .join("\n"),
           });
-        if (file === "powershell.exe")
+        if (file === powershell)
           return Promise.resolve({
             status: 0,
             stderr: "",
@@ -151,6 +153,7 @@ describe("TCP listener evidence", () => {
 
     beforeEach(() => {
       Object.defineProperty(process, "platform", { value: platform });
+      vi.stubEnv("SystemRoot", String.raw`D:\WinNT`);
     });
 
     it("scans every descendant in one process and one socket snapshot", async () => {
@@ -168,11 +171,11 @@ describe("TCP listener evidence", () => {
       expect(process.kill).not.toHaveBeenCalled();
       expect(exec).toHaveBeenCalledTimes(2);
       expect(exec.mock.calls.map(([file]) => file)).toEqual(
-        platform === "win32" ? ["netstat.exe", "powershell.exe"] : ["lsof", "ps"],
+        platform === "win32" ? ["netstat.exe", powershell] : ["lsof", "ps"],
       );
       if (platform === "win32")
         expect(exec).toHaveBeenCalledWith(
-          "powershell.exe",
+          powershell,
           expect.arrayContaining(["-NoProfile", "-NonInteractive"]),
           expect.any(Number),
         );
@@ -341,7 +344,7 @@ describe("TCP listener evidence", () => {
           const base = fixture();
           let queries = 0;
           const exec: Exec = (file, args, timeout) => {
-            if (file === "powershell.exe" && ++queries === 1) {
+            if (file === powershell && ++queries === 1) {
               if (failure === "timeout") now += timeout;
               return failure === "exit"
                 ? Promise.resolve({ status: 1, stdout: "", stderr: "CIM unavailable" })
@@ -369,7 +372,7 @@ describe("TCP listener evidence", () => {
           const base = fixture();
           let queries = 0;
           const exec: Exec = (file, args, timeout) => {
-            if (file !== "powershell.exe") return base(file, args, timeout);
+            if (file !== powershell) return base(file, args, timeout);
             queries++;
             return failure === "exit"
               ? Promise.resolve({ status: 1, stdout: "", stderr: "CIM unavailable" })
@@ -391,7 +394,7 @@ describe("TCP listener evidence", () => {
         vi.spyOn(performance, "now").mockImplementation(() => now);
         const base = fixture();
         const exec: Exec = async (...args) => {
-          if (args[0] === "powershell.exe") now += 10000;
+          if (args[0] === powershell) now += 10000;
           return base(...args);
         };
         await expect(
@@ -408,7 +411,7 @@ describe("TCP listener evidence", () => {
         const base = fixture();
         let queries = 0;
         const exec: Exec = async (file, args, timeout) => {
-          if (file !== "powershell.exe") return base(file, args, timeout);
+          if (file !== powershell) return base(file, args, timeout);
           queries++;
           now += timeout;
           throw timeoutError();
@@ -436,7 +439,7 @@ describe("TCP listener evidence", () => {
                 : tree,
           );
           const exec = vi.fn<Exec>((file, args, timeout) =>
-            file === "powershell.exe" && failure === "malformed JSON"
+            file === powershell && failure === "malformed JSON"
               ? ok("invalid JSON")
               : base(file, args, timeout),
           );

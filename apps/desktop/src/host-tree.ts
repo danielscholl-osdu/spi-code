@@ -19,15 +19,13 @@ export interface ExecResult {
 
 export type Exec = (file: string, args: readonly string[], timeout: number) => Promise<ExecResult>;
 
-/** The System32 copy, so a powershell.exe earlier on PATH never runs; C:\Windows when SystemRoot is unusable. */
-export function windowsPowerShell(env: NodeJS.ProcessEnv = process.env): string {
+/** A program under System32, so a same-named file earlier on PATH never runs; C:\Windows when SystemRoot is unusable. */
+export function system32(program: string, env: NodeJS.ProcessEnv = process.env): string {
   const root = env.SystemRoot;
   return win32.join(
     root && win32.isAbsolute(root) ? root : String.raw`C:\Windows`,
     "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
+    program,
   );
 }
 
@@ -36,7 +34,6 @@ export async function queryWindowsProcesses(
   script: string,
   remaining: () => number,
   sleep: (ms: number) => Promise<unknown> = (ms) => delay(ms),
-  shell = "powershell.exe",
 ): Promise<ExecResult & { processQueryAttempts: number }> {
   const errors: unknown[] = [];
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -49,7 +46,7 @@ export async function queryWindowsProcesses(
     }
     try {
       const result = await exec(
-        shell,
+        system32(String.raw`WindowsPowerShell\v1.0\powershell.exe`),
         ["-NoProfile", "-NonInteractive", "-Command", script],
         timeout,
       );
@@ -171,13 +168,7 @@ export function identifyProcesses({
         if (left <= 0) throw new Error(`Process query exceeded ${timeoutMs} ms`);
         return left;
       };
-      const result = await queryWindowsProcesses(
-        exec,
-        script,
-        remaining,
-        sleep,
-        windowsPowerShell(),
-      );
+      const result = await queryWindowsProcesses(exec, script, remaining, sleep);
       return new Map(windowsIdentities(result.stdout).map(({ pid, started }) => [pid, started]));
     }
     const result = await exec("ps", ["-o", "pid=,lstart=", "-p", targets.join(",")], timeoutMs);
@@ -221,7 +212,7 @@ export async function captureDescendants(
       "}",
       `($found | ForEach-Object { ${windowsIdentity} }) -join ","`,
     ].join("\n");
-    const result = await queryWindowsProcesses(exec, script, remaining, sleep, windowsPowerShell());
+    const result = await queryWindowsProcesses(exec, script, remaining, sleep);
     return windowsIdentities(result.stdout);
   }
   const found: number[] = [];
@@ -284,7 +275,7 @@ export async function reapProcesses(
     identify = identifyProcesses({ platform, exec }),
     kill = platform === "win32"
       ? async (pid: number, timeoutMs: number) => {
-          await exec("taskkill.exe", ["/pid", String(pid), "/F"], timeoutMs);
+          await exec(system32("taskkill.exe"), ["/pid", String(pid), "/F"], timeoutMs);
         }
       : (pid: number) => {
           process.kill(pid, "SIGKILL");
