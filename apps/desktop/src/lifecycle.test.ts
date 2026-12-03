@@ -12,7 +12,10 @@ import { openRunStore, SweepService } from "@spi-code/host";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   DESCENDANT_CAPTURE_MS,
+  DESCENDANT_IDENTIFY_MS,
+  DESCENDANT_KILL_MS,
   DESCENDANT_REAP_MS,
+  identifyProcesses,
   type ProcessIdentity,
   QUIT_BUDGET_MS,
   reapProcesses,
@@ -725,20 +728,21 @@ function budgetedTree(elapsedMs: number) {
 }
 
 it("bounds quit by the capture, the host's grace and kill wait, and the reap's own wait", () => {
-  expect(QUIT_BUDGET_MS).toBe(6500);
+  expect(QUIT_BUDGET_MS).toBe(7500);
   expect(QUIT_BUDGET_MS).toBe(
     DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS,
   );
+  expect(DESCENDANT_REAP_MS).toBe(DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS);
 });
 
-it.each([1200, 6350])("keeps quit within 6.5 s when %i ms are already spent", async (elapsedMs) => {
+it.each([1200, 7350])("keeps quit within 7.5 s when %i ms are already spent", async (elapsedMs) => {
   const tree = budgetedTree(elapsedMs);
   await tree.stopping;
   expect(tree.reap).toHaveBeenCalledWith(expect.anything(), QUIT_BUDGET_MS - elapsedMs);
   expect(tree.clock()).toBeLessThanOrEqual(QUIT_BUDGET_MS);
 });
 
-it.each([QUIT_BUDGET_MS, 6600])(
+it.each([QUIT_BUDGET_MS, QUIT_BUDGET_MS + 100])(
   "skips the reap and logs once %i ms have spent the quit budget, and Quit still completes",
   async (elapsedMs) => {
     const tree = budgetedTree(elapsedMs);
@@ -746,7 +750,71 @@ it.each([QUIT_BUDGET_MS, 6600])(
     expect(tree.reap).not.toHaveBeenCalled();
     expect(tree.clock()).toBe(elapsedMs);
     expect(tree.log).toHaveBeenCalledWith(
-      "Host descendants not reaped: the 6500 ms quit budget is spent (508)",
+      "Host descendants not reaped: the 7500 ms quit budget is spent (508)",
     );
   },
 );
+
+it("verifies and taskkills both descendants when the host exits late after its hard kill", async () => {
+  let clock = 0;
+  const live = new Map([
+    [601, "134000000000000001"],
+    [602, "134000000000000002"],
+  ]);
+  const taskkills: number[] = [];
+  const exec = vi.fn(async (file: string, args: readonly string[], timeout: number) => {
+    if (file.endsWith("taskkill.exe")) {
+      clock += 220;
+      taskkills.push(Number(args[1]));
+      live.delete(Number(args[1]));
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    // One identity query costs 620 ms; a shorter timeout kills it first.
+    if (timeout < 620) {
+      clock += timeout;
+      throw Object.assign(new Error("Command failed"), { signal: "SIGTERM" });
+    }
+    clock += 620;
+    const stdout = [...live]
+      .filter(([pid]) => (args.at(-1) ?? "").includes(`ProcessId=${pid}`))
+      .map(([pid, started]) => `${pid}:${started}`)
+      .join(",");
+    return { status: 0, stdout, stderr: "" };
+  });
+  const sleep = async (ms: number) => {
+    clock += ms;
+  };
+  const hardKill = vi.fn();
+  const log = vi.fn();
+  await stopHostTree(
+    49,
+    async () => {
+      clock += HOST_STOP_GRACE_MS;
+      hardKill();
+      clock += 950;
+    },
+    {
+      capture: async () => {
+        clock = 2950;
+        return [...live].map(([pid, started]) => ({ pid, started }));
+      },
+      reap: (targets, waitMs) =>
+        reapProcesses(targets, {
+          platform: "win32",
+          exec,
+          now: () => clock,
+          sleep,
+          alive: (pid) => live.has(pid),
+          identify: identifyProcesses({ platform: "win32", exec, now: () => clock, sleep }),
+          waitMs,
+        }),
+      log,
+      now: () => clock,
+    },
+  );
+  expect(hardKill).toHaveBeenCalledOnce();
+  expect(taskkills).toEqual([601, 602]);
+  expect(live.size).toBe(0);
+  expect(log).not.toHaveBeenCalled();
+  expect(clock).toBeLessThanOrEqual(QUIT_BUDGET_MS);
+});

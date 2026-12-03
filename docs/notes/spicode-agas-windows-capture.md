@@ -24,8 +24,14 @@ its identities don't match the CIM ones that `identifyProcesses` reads. Also rul
 - Loading `Microsoft.Management.Infrastructure` directly would save only the module import.
 
 The capture now runs one enumeration with a 3000 ms budget. That is about 1.5 times the slowest
-cold run, and it stays bounded. `QUIT_BUDGET_MS` grows by the same 2000 ms, to 6500. The built
-`captureDescendants` took 667 to 1058 ms on a live tree.
+cold run, and it stays bounded. The built `captureDescendants` took 667 to 1058 ms on a live
+tree.
+
+A hard kill can leave the host exiting up to the end of its 1000 ms kill wait, so the reap after
+it needs its own time. The identity query that verifies each descendant before `taskkill /F` took
+600 to 1160 ms here, and one `taskkill /F` 170 to 280 ms. The reap gets 1200 ms for that query
+and 300 ms for the kill, and the query's timeout leaves the kill its 300 ms. `QUIT_BUDGET_MS` is
+the sum: capture 3000, grace 2000, kill wait 1000 and reap 1500, so 7500 ms.
 
 The packaged proof gave the host a child and a grandchild whose recorded parent was the host
 (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), then called `app.quit()` over the inspector:

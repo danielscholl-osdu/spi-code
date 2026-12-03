@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   captureDescendants,
   DESCENDANT_CAPTURE_MS,
+  DESCENDANT_KILL_MS,
+  DESCENDANT_REAP_MS,
+  execText,
   identifyProcesses,
   reapProcesses,
   system32,
@@ -110,6 +113,7 @@ it("captures Windows descendants with their creation times from the host down", 
     { pid: 20, started: "134000000000000001" },
     { pid: 21, started: "134000000000000002" },
   ]);
+  expect(exec).toHaveBeenCalledOnce();
   const [[file, args]] = exec.mock.calls as unknown as [[string, string[]]];
   expect(file).toBe(system32PowerShell);
   const script = args.at(-1) ?? "";
@@ -122,6 +126,49 @@ it("captures Windows descendants with their creation times from the host down", 
   expect(script).toContain("CreationDate -ge $p.CreationDate");
   expect(script).toContain("$($_.CreationDate.ToFileTimeUtc())");
 });
+
+it.runIf(process.platform === "win32")(
+  "walks a child and its grandchild when the capture script runs over a synthetic tree",
+  async () => {
+    const at = (time: string) => `[datetime]::Parse("${time}").ToUniversalTime()`;
+    const fileTime = (time: string) =>
+      String((BigInt(Date.parse(time)) + 11644473600000n) * 10000n);
+    const tree = [
+      [0, 0, "2026-11-06T00:00:00Z"],
+      [10, 1, "2026-11-06T01:00:00Z"],
+      [20, 10, "2026-11-06T01:00:01Z"],
+      [30, 20, "2026-11-06T01:00:02Z"],
+      [40, 1, "2026-11-06T01:00:03Z"],
+      [50, 10, "2026-11-06T00:59:00Z"],
+    ] as const;
+    const synthetic = `@(${tree
+      .map(
+        ([pid, ppid, time]) =>
+          `[pscustomobject]@{ ProcessId = ${pid}; ParentProcessId = ${ppid}; CreationDate = ${at(time)} }`,
+      )
+      .join(", ")})`;
+    const exec = vi.fn((file: string, args: readonly string[], timeout: number) =>
+      execText(
+        file,
+        [
+          ...args.slice(0, -1),
+          (args.at(-1) ?? "").replace(
+            "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
+            synthetic,
+          ),
+        ],
+        timeout,
+      ),
+    );
+    await expect(
+      captureDescendants(10, { platform: "win32", exec, timeoutMs: 15_000 }),
+    ).resolves.toEqual([
+      { pid: 20, started: fileTime("2026-11-06T01:00:01Z") },
+      { pid: 30, started: fileTime("2026-11-06T01:00:02Z") },
+    ]);
+    expect(exec).toHaveBeenCalledOnce();
+  },
+);
 
 it("gives a Windows capture the measured 3 s and refuses one that overruns it", async () => {
   expect(DESCENDANT_CAPTURE_MS).toBe(3000);
@@ -215,6 +262,29 @@ it("reports a descendant still running as itself when the reap wait ends", async
   ]);
   expect(kill).toHaveBeenCalledTimes(2);
   expect(sleep).toHaveBeenCalledTimes(4);
+});
+
+it("leaves taskkill its own time when the identity query before it runs to its timeout", async () => {
+  let clock = 0;
+  const live = new Set([20]);
+  const identify = vi.fn(async (pids: readonly number[], timeoutMs: number) => {
+    clock += timeoutMs;
+    return new Map(pids.filter((pid) => live.has(pid)).map((pid) => [pid, "a"]));
+  });
+  const kill = vi.fn(async (pid: number) => {
+    live.delete(pid);
+  });
+  await expect(
+    reapProcesses([{ pid: 20, started: "a" }], {
+      platform: "win32",
+      identify,
+      kill,
+      alive: (pid) => live.has(pid),
+      now: () => clock,
+    }),
+  ).resolves.toEqual([]);
+  expect(identify.mock.calls[0]?.[1]).toBe(DESCENDANT_REAP_MS - DESCENDANT_KILL_MS);
+  expect(kill).toHaveBeenCalledWith(20, DESCENDANT_KILL_MS);
 });
 
 it("never signals a POSIX pid that an unrelated process took over after capture", async () => {

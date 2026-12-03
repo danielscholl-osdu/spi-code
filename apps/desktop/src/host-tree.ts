@@ -4,12 +4,18 @@
 import { execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { HOST_KILL_WAIT_MS, HOST_STOP_GRACE_MS } from "./lifecycle.js";
 
 /** Windows PowerShell's one process enumeration takes up to about 2 s cold (docs/notes/spicode-agas-windows-capture.md). */
 export const DESCENDANT_CAPTURE_MS = 3000;
-export const DESCENDANT_REAP_MS = 500;
-/** Capture, the host's 2 s grace and 1 s kill wait, then the reap's own wait; the reap never extends it. */
-export const QUIT_BUDGET_MS = 6500;
+/** The identity query just before a kill: 600 to 1160 ms on Windows, so a hard kill never leaves it short. */
+export const DESCENDANT_IDENTIFY_MS = 1200;
+/** One `taskkill /F`: 170 to 280 ms on Windows. */
+export const DESCENDANT_KILL_MS = 300;
+export const DESCENDANT_REAP_MS = DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS;
+/** Capture, the host's grace and kill wait, then the reap's own wait; the reap never extends it. */
+export const QUIT_BUDGET_MS =
+  DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS;
 
 export interface ExecResult {
   status: number;
@@ -301,17 +307,17 @@ export async function reapProcesses(
   } = {},
 ): Promise<ProcessIdentity[]> {
   const deadline = now() + waitMs;
-  const remaining = () => Math.max(1, Math.floor(deadline - now()));
-  const unchanged = async (list: readonly ProcessIdentity[]) => {
+  const remaining = (reserve = 0) => Math.max(1, Math.floor(deadline - now() - reserve));
+  const unchanged = async (list: readonly ProcessIdentity[], reserve = 0) => {
     const running = list.filter(({ pid }) => alive(pid));
     if (!running.length) return [];
     const current = await identify(
       running.map(({ pid }) => pid),
-      remaining(),
+      remaining(reserve),
     );
     return running.filter(({ pid, started }) => current.get(pid) === started);
   };
-  const confirmed = await unchanged(targets);
+  const confirmed = await unchanged(targets, DESCENDANT_KILL_MS);
   await Promise.all(
     confirmed.map(async ({ pid }) => {
       try {
