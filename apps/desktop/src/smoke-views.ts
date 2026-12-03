@@ -680,7 +680,7 @@ async function measure(
       const { x, y, width, height } = item.getBoundingClientRect();
       return { x, y, width, height };
     };
-    const viewport = { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const viewport = { x: 0, y: 0, width: visualViewport.width, height: visualViewport.height };
     const page = document.scrollingElement;
     if (!page) throw new Error("Missing page scroll geometry");
     const scroll = { width: page.scrollWidth, height: page.scrollHeight };
@@ -733,7 +733,7 @@ async function measure(
           const item = document.querySelector(pane);
           return item && item.getBoundingClientRect().width > 0 ? [[item, item.querySelector(header)]] : [];
         });
-        return { rule: "headers", panes: parts.map(([pane]) => inner(pane)),
+        return { rule: "headers", scale: devicePixelRatio, panes: parts.map(([pane]) => inner(pane)),
           headers: parts.map(([, header]) => ({ rect: rect(header), rule: parseFloat(getComputedStyle(header).borderBottomWidth) })) };
       }
       case "settings":

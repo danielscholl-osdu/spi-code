@@ -214,8 +214,46 @@ it("checks failed-read bounds and wording in UTC with a clock shifted 400 days",
 it.each([
   { width: 1455, height: 800 },
   { width: 1440, height: 1057 },
+  { width: 1441, height: 800 },
 ])("rejects page overflow in either axis even when all panes fit: %j", (scroll) => {
   expect(() => assertSmokeGeometry({ ...window, scroll })).toThrow(/Page scroll/);
+});
+
+it("takes a 125% window's whole-pixel scroll size as its 1441.6 px viewport, not a pixel more", () => {
+  const scaled = {
+    ...window,
+    viewport: rect(0, 0, 1441.6, 800),
+    scroll: { width: 1442, height: 800 },
+    panes: [rect(0, 0, 232, 800), rect(232, 0, 1209.6, 800)],
+  };
+  expect(() => assertSmokeGeometry(scaled)).not.toThrow();
+  expect(() => assertSmokeGeometry({ ...scaled, scroll: { width: 1443, height: 800 } })).toThrow(
+    /Page scroll width/,
+  );
+});
+
+it("accepts float32 noise in fractional-scale edges, and still rejects a quarter pixel", () => {
+  expect(() =>
+    assertSmokeGeometry({
+      ...sweepVisible,
+      viewport: rect(0, 0, 901.5999755859375, 800),
+      panel: rect(232, 44, 669.6000366210938, 756),
+      elements: [rect(256, 161.7, 606.4, 52), rect(256, 189.7, 507.625, 24)],
+    }),
+  ).not.toThrow();
+  expect(() =>
+    assertSmokeGeometry({ ...settings, dialog: rect(23.99993896484375, 120, 692, 560) }),
+  ).not.toThrow();
+  for (const panel of [
+    rect(380.25, 88, 360, 712),
+    rect(380, 88.25, 360, 712),
+    rect(-0.25, 88, 740, 712),
+    rect(380, -0.25, 360, 800),
+  ]) {
+    expect(() => assertSmokeGeometry({ ...sweepVisible, panel })).toThrow(
+      "Sweep panel outside viewport",
+    );
+  }
 });
 
 it("fails a header out of line with the top row, its pane or the shared rule", () => {
@@ -242,6 +280,38 @@ it("fails a header out of line with the top row, its pane or the shared rule", (
       headers: headers.headers.map((header) => ({ ...header, rect: { ...header.rect, y: 75 } })),
     }),
   ).toThrow("Pane top");
+});
+
+it.each([
+  [1, 1, true],
+  [1.25, 0.8, true],
+  [1.5, 0.666667, true],
+  [1.75, 0.571429, true],
+  [2, 1, true],
+  [1, 0.666667, false],
+  [1, 2, false],
+  [1.5, 1, false],
+  [1.5, 1.333333, false],
+  [2, 0.5, false],
+])("at %sx takes a %s px header rule as one drawn rule: %s", (scale, rule, drawn) => {
+  const probe = {
+    ...headers,
+    scale,
+    headers: headers.headers.map((header) => ({ ...header, rule: header.rule && rule })),
+  };
+  const check = expect(() => assertSmokeGeometry(probe));
+  if (drawn) check.not.toThrow();
+  else check.toThrow(`Header rule in device pixels at ${scale}x`);
+  expect(() =>
+    assertSmokeGeometry({
+      ...probe,
+      headers: probe.headers.map((header) => ({ ...header, rule: 0 })),
+    }),
+  ).toThrow("Header probe found no bottom rule");
+});
+
+it.each([0, -1, Number.NaN, "1.5"])("refuses a header probe at scale %s", (scale) => {
+  expect(() => assertSmokeGeometry({ ...headers, scale })).toThrow("Header scale invalid");
 });
 
 it("checks the same header rules with fewer panes shown", () => {

@@ -19,7 +19,13 @@ export type SmokeGeometry =
       rightPanels: number;
       panelToggles: number;
     }
-  | { rule: "headers"; panes: SmokeRect[]; headers: { rect: SmokeRect; rule: number }[] }
+  | {
+      rule: "headers";
+      panes: SmokeRect[];
+      headers: { rect: SmokeRect; rule: number }[];
+      /** Device pixels per CSS pixel; 1 when the probe did not say. */
+      scale?: number;
+    }
   | { rule: "settings"; viewport: SmokeRect; dialog: SmokeRect }
   | { rule: "sweep-visible"; viewport: SmokeRect; panel: SmokeRect; elements: SmokeRect[] }
   | {
@@ -89,10 +95,10 @@ function aligned(actual: number, expected: number, message: string): void {
 
 function contains(panel: SmokeRect, item: SmokeRect): boolean {
   return (
-    item.x >= panel.x &&
-    item.y >= panel.y &&
-    item.x + item.width <= panel.x + panel.width &&
-    item.y + item.height <= panel.y + panel.height
+    item.x >= panel.x - 0.02 &&
+    item.y >= panel.y - 0.02 &&
+    item.x + item.width <= panel.x + panel.width + 0.02 &&
+    item.y + item.height <= panel.y + panel.height + 0.02
   );
 }
 
@@ -104,7 +110,11 @@ function windowEdges(viewport: unknown, scroll: unknown, panes: SmokeRect[]): vo
       typeof scroll[key] === "number" && Number.isFinite(scroll[key]),
       `Invalid page scroll ${key}`,
     );
-    aligned(scroll[key], viewport[key], `Page scroll ${key}`);
+    // scrollWidth and scrollHeight are whole pixels; the viewport is 1441.6 px at 125%.
+    assert(
+      Math.abs(scroll[key] - viewport[key]) < 1,
+      `Page scroll ${key}: ${scroll[key]} != ${viewport[key]}`,
+    );
   }
   aligned(viewport.x, 0, "Viewport left");
   aligned(viewport.y, 0, "Viewport top");
@@ -213,8 +223,8 @@ export function assertSmokeGeometry(
         if (narrow) {
           assert.equal(row.label, "last read", "Sweep last-read label missing");
           assert(
-            row.cadence.y >= row.name.y + row.name.height &&
-              row.lastRead.y >= row.name.y + row.name.height,
+            row.cadence.y >= row.name.y + row.name.height - 0.02 &&
+              row.lastRead.y >= row.name.y + row.name.height - 0.02,
             "Sweep columns must fold below source",
           );
         }
@@ -228,8 +238,8 @@ export function assertSmokeGeometry(
       rect(value.panel);
       const evidence = JSON.stringify(value);
       assert(
-        value.section.y >= value.panel.y &&
-          value.section.y + value.section.height <= value.panel.y + value.panel.height,
+        value.section.y >= value.panel.y - 0.02 &&
+          value.section.y + value.section.height <= value.panel.y + value.panel.height + 0.02,
         `Failed reads outside panel: ${evidence}`,
       );
       assert.deepEqual(
@@ -256,6 +266,11 @@ export function assertSmokeGeometry(
         Array.isArray(value.panes) && value.panes.length === value.headers.length,
         "Header panes missing",
       );
+      const scale = value.scale ?? 1;
+      assert(
+        typeof scale === "number" && Number.isFinite(scale) && scale > 0,
+        "Header scale invalid",
+      );
       let rules = 0;
       for (const [index, header] of value.headers.entries()) {
         record(header);
@@ -269,7 +284,12 @@ export function assertSmokeGeometry(
         aligned(header.rect.x, pane.x, "Header left");
         aligned(header.rect.width, pane.width, "Header width");
         if (header.rule > 0) {
-          aligned(header.rule, 1, "Header rule");
+          // A border is drawn in whole device pixels, at least one: 1 px is 0.667 px at 150%.
+          aligned(
+            header.rule * scale,
+            Math.max(1, Math.floor(scale)),
+            `Header rule in device pixels at ${scale}x`,
+          );
           rules++;
         }
       }
@@ -280,14 +300,14 @@ export function assertSmokeGeometry(
       rect(value.viewport);
       rect(value.dialog);
       const { viewport, dialog } = value;
-      assert(dialog.width <= 820 && dialog.height <= 560, "Settings exceeds 820 x 560");
+      assert(dialog.width <= 820.02 && dialog.height <= 560.02, "Settings exceeds 820 x 560");
       for (const margin of [
         dialog.x - viewport.x,
         dialog.y - viewport.y,
         viewport.x + viewport.width - dialog.x - dialog.width,
         viewport.y + viewport.height - dialog.y - dialog.height,
       ])
-        assert(margin >= 24, `Settings edge margin is ${margin} px, below 24`);
+        assert(margin >= 23.98, `Settings edge margin is ${margin} px, below 24`);
       break;
     }
     case "drag": {
@@ -365,7 +385,10 @@ export function assertSmokeGeometry(
       const { x, y, width, height } = value.pin;
       assert(y >= -0.02 && y + height <= 44.02, `Top-row pin control off the row at y ${y}`);
       assert(x + width <= value.clear + 0.02, "Top-row pin control under the window controls");
-      assert(x >= value.title.x + value.title.width, "Top-row pin control overlaps the title");
+      assert(
+        x >= value.title.x + value.title.width - 0.02,
+        "Top-row pin control overlaps the title",
+      );
       const after: [string, SmokeRect][] = [];
       for (const [name, item] of [
         ["Ask", value.ask],
