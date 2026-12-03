@@ -69,6 +69,7 @@ export interface MxcApi {
     readonly isSupported: boolean;
     readonly availableMethods: string[];
     readonly isolationTier?: string;
+    readonly isolationWarnings?: readonly string[];
     readonly reason?: string;
     readonly unavailableReasons?: { readonly processcontainer?: string };
   };
@@ -76,6 +77,7 @@ export interface MxcApi {
     readonly tier?: string;
     readonly needsDaclAugmentation?: boolean;
     readonly error?: string;
+    readonly warnings?: readonly string[];
   };
   readonly windowsBinaries?: Awaited<ReturnType<typeof resolvePackagedWindowsMxc>>;
   run(request: ContainerRequest): Promise<ExecutionResult>;
@@ -108,10 +110,10 @@ const messages: Record<ConfinementReason, string> = {
   "confinement-not-proven": "The sandbox for Git could not be proven.",
 };
 
-export const refuse = (reason: ConfinementReason): ConfinedResult => ({
+export const refuse = (reason: ConfinementReason, error = messages[reason]): ConfinedResult => ({
   ok: false,
   refused: reason,
-  error: messages[reason],
+  error,
   code: null,
 });
 
@@ -134,6 +136,9 @@ const uncertain: ConfinedResult = {
 /** The wrapper's own exits, before Git starts. */
 const canaryWritten = 97;
 const canaryNotDenied = 98;
+const windowsHostMarginMs = 500;
+const windowsCommandLineLimit = 32_767;
+const configSnapshotLimit = 64 * 1024;
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -244,10 +249,16 @@ async function outsideExists(check: string, path: string): Promise<boolean> {
   return exists(path);
 }
 
-async function configSnapshot(path: string): Promise<Buffer | undefined> {
-  if (!(await atRecordedPath(path, false)) || (await lstat(path)).size > 64 * 1024)
-    return undefined;
-  return readFile(path);
+async function configSnapshot(path: string): Promise<Buffer | "too-large" | undefined> {
+  try {
+    if (!(await atRecordedPath(path, false))) return undefined;
+    if ((await lstat(path)).size > configSnapshotLimit) return "too-large";
+    const bytes = await readFile(path);
+    return bytes.length > configSnapshotLimit ? "too-large" : bytes;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 async function runWindows(
@@ -277,6 +288,9 @@ async function runWindows(
     ]);
     if (!recorded.every(Boolean)) return refuse("workspace-not-trusted");
     const snapshot = await configSnapshot(config);
+    if (snapshot === "too-large") {
+      return refuse("setup-failed", "The clone's Git config exceeds 64 KiB.");
+    }
     if (!snapshot) return refuse("workspace-not-trusted");
     configBefore = snapshot;
   } catch {
@@ -304,6 +318,23 @@ async function runWindows(
   const id = `spi-confined-${randomUUID()}`;
   const proof = `${id}:ACCESS_DENIED`;
   const script = join(workspace.tempPath, "git.ps1");
+  const wrapperCommand = windowsCommandLine([
+    windowsPowerShell(command.env.SystemRoot),
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    script,
+  ]);
+  const gitCommand = windowsCommandLine([command.binary, ...command.args]);
+  if (Math.max(wrapperCommand.length, gitCommand.length) >= windowsCommandLineLimit) {
+    return refuse(
+      "setup-failed",
+      "The Windows command line exceeds 32,767 characters including its terminator.",
+    );
+  }
   await writeFile(script, windowsWrapper(command, outside, inside, config, proof), { flag: "wx" });
   const request: ContainerRequest = {
     containment: { type: "processcontainer" },
@@ -321,36 +352,40 @@ async function runWindows(
     inheritDefaultEnvironment: false,
     workingDirectory: workspace.worktreePath,
     timeoutMs: command.timeoutMs,
-    command: windowsCommandLine([
-      windowsPowerShell(command.env.SystemRoot),
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      script,
-    ]),
+    command: wrapperCommand,
   };
   try {
     const support = mxc.getPlatformSupport();
     const probe = mxc.probe(request);
+    const warnings = [...(support.isolationWarnings ?? []), ...(probe.warnings ?? [])];
     if (
-      !support.isSupported ||
+      support.isSupported !== true ||
+      !Array.isArray(support.availableMethods) ||
       !support.availableMethods.includes("processcontainer") ||
       support.isolationTier !== "base-container" ||
       probe.tier !== "base-container" ||
       probe.needsDaclAugmentation !== false ||
-      probe.error !== undefined
-    )
-      return windowsUnavailable(
-        probe.error || support.unavailableReasons?.processcontainer || support.reason,
-      );
+      probe.error !== undefined ||
+      warnings.length > 0
+    ) {
+      const reason = probe.error || support.unavailableReasons?.processcontainer || support.reason;
+      return windowsUnavailable([reason, ...warnings].filter(Boolean).join("\n"));
+    }
   } catch (error) {
     return windowsUnavailable(error);
   }
 
-  const result = await run(request);
+  let deadline: number | NodeJS.Timeout | undefined;
+  let result: unknown;
+  try {
+    // MXC v1 run returns a result promise without a process handle or cancellation option.
+    const expired = new Promise<undefined>((resolve) => {
+      deadline = setTimeout(resolve, command.timeoutMs + windowsHostMarginMs);
+    });
+    result = await Promise.race([run(request), expired]);
+  } finally {
+    clearTimeout(deadline);
+  }
   if (!isExecutionResult(result)) return uncertain;
   const [outsideWritten, insideWritten, configAfter] = await Promise.all([
     outsideExists(checkPath, outside),
@@ -362,7 +397,14 @@ async function runWindows(
     : result.stdout.startsWith(`${proof}\n`)
       ? proof.length + 1
       : 0;
-  if (outsideWritten || !insideWritten || !configAfter?.equals(configBefore) || offset === 0)
+  if (
+    outsideWritten ||
+    !insideWritten ||
+    !Buffer.isBuffer(configAfter) ||
+    !configAfter.equals(configBefore) ||
+    offset === 0 ||
+    result.warnings.length > 0
+  )
     return notProven;
   return gitResult(result, offset);
 }

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { spawnSync } from "node:child_process";
+import * as fs from "node:fs/promises";
 import {
   mkdir,
   mkdtemp,
@@ -13,12 +13,32 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { ContainerRequest } from "@microsoft/mxc-sdk/v1";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ConfinedCommand, installRoot, type MxcApi, runConfined } from "./confined.js";
 import { windowsCommandLine } from "./confined-windows.js";
 import { windowsConfinementSwitch } from "./windows-confinement.js";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof fs>();
+  return {
+    ...original,
+    realpath: vi.fn(original.realpath),
+    readFile: vi.fn(original.readFile),
+    rm: vi.fn(original.rm),
+  };
+});
+
+const nativeFs = await vi.importActual<typeof fs>("node:fs/promises");
+
+function signal() {
+  let notify!: (value: string) => void;
+  const promise = new Promise<string>((resolve) => {
+    notify = resolve;
+  });
+  return { promise, notify };
+}
 
 const native = (path: string) => path.split("/").join(sep);
 
@@ -93,6 +113,8 @@ describe("Windows ProcessContainer Git", () => {
   });
 
   afterEach(async () => {
+    vi.resetAllMocks();
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   });
@@ -105,6 +127,7 @@ describe("Windows ProcessContainer Git", () => {
     if (!encoded) throw new Error("No outside canary");
     return {
       script,
+      temp,
       inside: join(temp, "inside"),
       outside: Buffer.from(encoded, "base64").toString("utf16le"),
       marker: `${request.containerName}:ACCESS_DENIED\r\n`,
@@ -141,9 +164,27 @@ describe("Windows ProcessContainer Git", () => {
   const runWindows = (mxc: MxcApi = fake(), input: ConfinedCommand = command) =>
     runConfined(input, async () => mxc, "win32");
 
-  it("refuses by default before loading MXC", async () => {
-    vi.stubEnv(windowsConfinementSwitch, undefined);
+  it.each([undefined, "0", "true", "TRUE", "yes", "on", "", " 1", "1 ", "01", "1\n"])(
+    "keeps Windows off for switch value %j",
+    async (value) => {
+      vi.stubEnv(windowsConfinementSwitch, value);
+      const load = vi.fn(async () => fake());
+      expect(await runConfined(command, load, "win32")).toMatchObject({
+        refused: "unsupported-platform",
+      });
+      expect(load).not.toHaveBeenCalled();
+    },
+  );
+
+  it("only accepts the exact switch name and only on a supported platform", async () => {
     const load = vi.fn(async () => fake());
+    expect(await runConfined(command, load, "linux")).toMatchObject({
+      refused: "unsupported-platform",
+    });
+    vi.stubEnv(windowsConfinementSwitch, undefined);
+    vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT_", "1");
+    vi.stubEnv("SPI_CODE_WINDOWS_CONFINED", "1");
+    if (process.platform !== "win32") vi.stubEnv("spi_code_windows_confinement", "1");
     expect(await runConfined(command, load, "win32")).toMatchObject({
       refused: "unsupported-platform",
     });
@@ -151,9 +192,51 @@ describe("Windows ProcessContainer Git", () => {
   });
 
   it("probes the same closed request it runs", async () => {
-    const run = vi.fn(passingRun);
+    const run = vi.fn(async (request: ContainerRequest) => {
+      const { outside } = await proofFiles(request);
+      expect(outside.startsWith(join(command.scratch, "check-"))).toBe(true);
+      return passingRun(request);
+    });
     const probe = vi.fn(() => available);
-    expect(await runWindows(fake({ run, probe }))).toEqual({
+    const SystemRoot = String.raw`C:\Windows`;
+    const env = {
+      ...command.env,
+      SystemRoot,
+      Path: "second",
+      Gh_Token: "fixture",
+      GITHUB_TOKEN: "fixture",
+      COPILOT_GITHUB_TOKEN: "fixture",
+      GIT_CONFIG_KEY_0: "core.fsmonitor",
+      GIT_CONFIG_VALUE_0: "fixture",
+      GIT_CONFIG_PARAMETERS: "fixture",
+      ...Object.fromEntries(
+        [
+          "GIT_EXEC_PATH",
+          "GIT_SSH_COMMAND",
+          "GIT_EXTERNAL_DIFF",
+          "GIT_DIR",
+          "GIT_WORK_TREE",
+          "GIT_INDEX_FILE",
+          "GIT_OBJECT_DIRECTORY",
+          "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+          "GIT_TEMPLATE_DIR",
+          "LOCALAPPDATA",
+          "localappdata",
+          "APPDATA",
+          "TEMP",
+          "tmp",
+          "TMPDIR",
+          "MXC_BIN_DIR",
+          "PSModulePath",
+          "COMSPEC",
+          "PATHEXT",
+          "NODE_OPTIONS",
+          "HTTPS_PROXY",
+          "SSH_AUTH_SOCK",
+        ].map((name) => [name, "fixture"]),
+      ),
+    };
+    expect(await runWindows(fake({ run, probe }), { ...command, env })).toEqual({
       ok: true,
       data: "git output\n",
       afterExit: "not-known",
@@ -176,7 +259,15 @@ describe("Windows ProcessContainer Git", () => {
       },
       network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
       ui: { disable: false, clipboard: "none", allowInputInjection: false },
-      environment: { PATH: "trusted", LOCALAPPDATA: temp, TMPDIR: temp, TMP: temp, TEMP: temp },
+      environment: {
+        PATH: "trusted",
+        Path: "second",
+        SystemRoot,
+        LOCALAPPDATA: temp,
+        TMPDIR: temp,
+        TMP: temp,
+        TEMP: temp,
+      },
       inheritDefaultEnvironment: false,
       workingDirectory: command.worktree,
       timeoutMs: command.timeoutMs,
@@ -186,6 +277,21 @@ describe("Windows ProcessContainer Git", () => {
   });
 
   it.each([
+    ["null platform support", { getPlatformSupport: () => null as never }],
+    [
+      "missing supported flag",
+      { getPlatformSupport: () => ({ ...support, isSupported: undefined }) as never },
+    ],
+    [
+      "missing methods",
+      { getPlatformSupport: () => ({ ...support, availableMethods: undefined }) as never },
+    ],
+    [
+      "unsupported platform with a clean probe",
+      {
+        getPlatformSupport: () => ({ ...support, isSupported: false }),
+      },
+    ],
     [
       "PSEC missing",
       {
@@ -212,8 +318,33 @@ describe("Windows ProcessContainer Git", () => {
     ["another tier", { probe: () => ({ ...available, tier: "appcontainer-bfs" }) }],
     ["unknown tier", { probe: () => ({ ...available, tier: "future" }) }],
     ["missing tier", { probe: () => ({ needsDaclAugmentation: false }) }],
+    ["tier in another case", { probe: () => ({ ...available, tier: "Base-Container" }) }],
+    [
+      "different platform tier",
+      {
+        getPlatformSupport: () => ({ ...support, isolationTier: "appcontainer" }),
+      },
+    ],
     ["missing DACL fact", { probe: () => ({ tier: "base-container" }) }],
     ["DACL augmentation", { probe: () => ({ ...available, needsDaclAugmentation: true }) }],
+    [
+      "string DACL fact",
+      { probe: () => ({ ...available, needsDaclAugmentation: "false" }) as never },
+    ],
+    ["null probe", { probe: () => null as never }],
+    ["undefined probe", { probe: () => undefined as never }],
+    ["asynchronous probe", { probe: () => Promise.resolve(available) as never }],
+    ["empty probe error", { probe: () => ({ ...available, error: "" }) }],
+    ["null probe error", { probe: () => ({ ...available, error: null }) as never }],
+    ["missing probe function", { probe: undefined as never }],
+    [
+      "platform support threw",
+      {
+        getPlatformSupport: () => {
+          throw new Error("native load failed");
+        },
+      },
+    ],
     [
       "probe returned an error",
       { probe: () => ({ ...available, error: "native probe rejected" }) },
@@ -237,6 +368,41 @@ describe("Windows ProcessContainer Git", () => {
     [
       "wrong executor",
       { windowsBinaries: { ffi, executor, resolvedFfi: ffi, resolvedExecutor: "other" } },
+    ],
+    ["missing native paths", { windowsBinaries: undefined as never }],
+    [
+      "checkout FFI",
+      {
+        windowsBinaries: {
+          ffi,
+          executor,
+          resolvedFfi: String.raw`C:\src\node_modules\mxc_ffi.dll`,
+          resolvedExecutor: executor,
+        },
+      },
+    ],
+    [
+      "different FFI case",
+      {
+        windowsBinaries: {
+          ffi,
+          executor,
+          resolvedFfi: ffi.toLowerCase(),
+          resolvedExecutor: executor,
+        },
+      },
+    ],
+    [
+      "empty FFI paths",
+      {
+        windowsBinaries: { ffi: "", executor, resolvedFfi: "", resolvedExecutor: executor },
+      },
+    ],
+    [
+      "missing executor",
+      {
+        windowsBinaries: { ffi, executor, resolvedFfi: ffi, resolvedExecutor: null },
+      },
     ],
   ] satisfies [string, Partial<MxcApi>][])(
     "refuses before launch with %s",
@@ -265,15 +431,142 @@ describe("Windows ProcessContainer Git", () => {
     });
   });
 
-  it("refuses missing workspaces and aliases before launch", async () => {
-    const alias = join(root, "alias");
-    await symlink(command.worktree, alias, "junction");
+  it.each([
+    [
+      "platform support",
+      {
+        getPlatformSupport: () => ({ ...support, isolationWarnings: ["UI isolation is degraded"] }),
+      },
+      "UI isolation is degraded",
+    ],
+    [
+      "request probe",
+      { probe: () => ({ ...available, warnings: [`Rules degraded: ${"x".repeat(500)}`] }) },
+      `Rules degraded: ${"x".repeat(484)}`,
+    ],
+  ] satisfies [string, Partial<MxcApi>, string][])(
+    "refuses before launch with bounded warnings from %s",
+    async (_source, overrides, error) => {
+      const run = vi.fn(passingRun);
+      expect(await runWindows(fake({ ...overrides, run }))).toEqual({
+        ok: false,
+        refused: "mxc-unavailable",
+        code: null,
+        error,
+      });
+      expect(run).not.toHaveBeenCalled();
+      expect(await readdir(command.scratch)).toEqual([]);
+    },
+  );
+
+  it("keeps MXC's PSEC refusal and bounds a long probe error", async () => {
     const run = vi.fn(passingRun);
-    for (const worktree of [alias, join(root, "missing")]) {
-      expect(await runWindows(fake({ run }), { ...command, worktree })).toMatchObject({
+    for (const detail of ["PSEC is not enabled", `PSEC\u0000\u001b[31m ${"x".repeat(5_000)}`]) {
+      expect(await runWindows(fake({ probe: () => ({ error: detail }), run }))).toEqual({
+        ok: false,
+        refused: "mxc-unavailable",
+        code: null,
+        error: detail.slice(0, 500),
+      });
+      expect(await readdir(command.scratch)).toEqual([]);
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "worktree junction",
+      async (input: ConfinedCommand) => {
+        const alias = join(root, "alias");
+        await symlink(input.worktree, alias, "junction");
+        return { ...input, worktree: alias };
+      },
+    ],
+    ["missing worktree", async (input) => ({ ...input, worktree: join(root, "missing") })],
+    ["relative worktree", async (input) => ({ ...input, worktree: "work" })],
+    [
+      "worktree with trailing separator",
+      async (input) => ({ ...input, worktree: input.worktree + sep }),
+    ],
+    [
+      "worktree with a dot-dot segment",
+      async (input) => ({
+        ...input,
+        worktree: [input.scratch, "..", "work tree ‘quote’"].join(sep),
+      }),
+    ],
+    ["worktree is a file", async (input) => ({ ...input, worktree: config })],
+    ["empty clone", async (input) => ({ ...input, clone: "" })],
+    [
+      "clone junction",
+      async (input) => {
+        const alias = join(root, "alias");
+        await symlink(input.clone, alias, "junction");
+        return { ...input, clone: alias };
+      },
+    ],
+    [
+      "Git directory junction",
+      async (input) => {
+        const target = join(root, "other-git");
+        await mkdir(target);
+        await writeFile(join(target, "config"), original);
+        await rm(dirname(config), { recursive: true });
+        await symlink(target, dirname(config), "junction");
+        return input;
+      },
+    ],
+    [
+      "config symlink",
+      async (input) => {
+        await replaceConfigWithLink();
+        return input;
+      },
+    ],
+    [
+      "missing config",
+      async (input) => {
+        await rm(config);
+        return input;
+      },
+    ],
+    [
+      "config directory",
+      async (input) => {
+        await rm(config);
+        await mkdir(config);
+        return input;
+      },
+    ],
+  ] satisfies [string, (input: ConfinedCommand) => Promise<ConfinedCommand>][])(
+    "refuses %s as workspace-not-trusted",
+    async (_title, prepare) => {
+      const run = vi.fn(passingRun);
+      expect(await runWindows(fake({ run }), await prepare(command))).toMatchObject({
         refused: "workspace-not-trusted",
       });
-    }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  async function replaceConfigWithLink() {
+    const same = join(root, "same-config");
+    await writeFile(same, original);
+    await rm(config);
+    await symlink(same, config, "file");
+  }
+
+  it("refuses a worktree that resolves to a different path during request setup", async () => {
+    let worktreeChecks = 0;
+    vi.mocked(fs.realpath).mockImplementation((path, options) => {
+      if (path === command.worktree && ++worktreeChecks === 2) {
+        return nativeFs.realpath(join(root, "other-worktree"), options);
+      }
+      return nativeFs.realpath(path, options);
+    });
+    await mkdir(join(root, "other-worktree"));
+    const run = vi.fn(passingRun);
+    expect(await runWindows(fake({ run }))).toMatchObject({ refused: "workspace-not-trusted" });
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -282,11 +575,60 @@ describe("Windows ProcessContainer Git", () => {
     for (const input of [
       { ...command, scratch: join(root, "missing") },
       { ...command, readonlyPaths: [join(root, "missing-toolchain")] },
+      { ...command, binary: "git.exe" },
+      { ...command, args: ["commit", "--message", "a\0b"] },
+      { ...command, worktree: dirname(config) },
+      { ...command, scratch: command.worktree },
     ]) {
       expect(await runWindows(fake({ run }), input)).toMatchObject({ refused: "setup-failed" });
     }
     expect(run).not.toHaveBeenCalled();
     expect(await readdir(command.scratch)).toEqual([]);
+  });
+
+  it("refuses a clone config above the snapshot limit before launch", async () => {
+    await writeFile(config, "x".repeat(77 * 1024));
+    const run = vi.fn(passingRun);
+    expect(await runWindows(fake({ run }))).toMatchObject({
+      refused: "setup-failed",
+      error: expect.stringContaining("64 KiB"),
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("checks both Windows command lines before launch, including executable, spaces and terminator", async () => {
+    const run = vi.fn(passingRun);
+    const probe = vi.fn(() => available);
+    const mxc = fake({ run, probe });
+    const emptyCommandLength = windowsCommandLine([command.binary, ...command.args, ""]).length;
+    const fittingMessage = "x".repeat(32_766 - emptyCommandLength);
+    const overlongWrapper = `C:\\${"x".repeat(40_000)}`;
+    for (const input of [
+      { ...command, args: [...command.args, `${fittingMessage}x`] },
+      { ...command, args: ["commit", "--message", "x".repeat(40_000)] },
+      { ...command, env: { SystemRoot: overlongWrapper } },
+    ]) {
+      expect(await runWindows(mxc, input)).toMatchObject({
+        refused: "setup-failed",
+        error: expect.stringContaining("32,767"),
+      });
+    }
+    expect(probe).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(await readdir(command.scratch)).toEqual([]);
+    expect(
+      await runWindows(mxc, { ...command, args: [...command.args, fittingMessage] }),
+    ).toMatchObject({ ok: true });
+    const paths = Array.from(
+      { length: 400 },
+      (_, index) => `src/some/nested/package/directory/with/a/long/name/file-${index}.generated.ts`,
+    );
+    expect(
+      await runWindows(mxc, {
+        ...command,
+        args: ["--no-pager", "hash-object", "-w", "--no-filters", "--", ...paths],
+      }),
+    ).toMatchObject({ ok: true });
   });
 
   it.each([
@@ -298,6 +640,27 @@ describe("Windows ProcessContainer Git", () => {
       },
     ],
     ["outside write fails without access denial", async () => reply("", { exitCode: 98 })],
+    [
+      "outside file is present with the marker and exit 97",
+      async (f) => {
+        await writeFile(f.outside, "x");
+        return reply(f.marker, { exitCode: 97 });
+      },
+    ],
+    [
+      "outside canary is a dangling link",
+      async (f) => {
+        await symlink(join(root, "nowhere"), f.outside, "file");
+        return reply(f.marker);
+      },
+    ],
+    [
+      "outside canary is a directory",
+      async (f) => {
+        await mkdir(f.outside);
+        return reply(f.marker);
+      },
+    ],
     [
       "inside write creates no file",
       async (f) => {
@@ -312,6 +675,45 @@ describe("Windows ProcessContainer Git", () => {
         return reply(f.marker);
       },
     ],
+    [
+      "inside canary is empty",
+      async (f) => {
+        await writeFile(f.inside, "");
+        return reply(f.marker);
+      },
+    ],
+    [
+      "inside canary has two bytes",
+      async (f) => {
+        await writeFile(f.inside, "xx");
+        return reply(f.marker);
+      },
+    ],
+    [
+      "inside canary is a directory",
+      async (f) => {
+        await rm(f.inside);
+        await mkdir(f.inside);
+        return reply(f.marker);
+      },
+    ],
+    [
+      "inside canary is a link to matching bytes",
+      async (f) => {
+        await rm(f.inside);
+        const same = join(root, "same-inside");
+        await writeFile(same, "x");
+        await symlink(same, f.inside, "file");
+        return reply(f.marker);
+      },
+    ],
+    [
+      "run temp is removed",
+      async (f) => {
+        await rm(f.temp, { recursive: true });
+        return reply(f.marker);
+      },
+    ],
     ["config append opens successfully", async () => reply("", { exitCode: 99 })],
     [
       "config bytes change",
@@ -320,9 +722,75 @@ describe("Windows ProcessContainer Git", () => {
         return reply(f.marker);
       },
     ],
+    [
+      "config is appended to",
+      async (f) => {
+        await writeFile(config, `${original}\n`);
+        return reply(f.marker);
+      },
+    ],
+    [
+      "config is truncated",
+      async (f) => {
+        await writeFile(config, "");
+        return reply(f.marker);
+      },
+    ],
+    [
+      "config is deleted",
+      async (f) => {
+        await rm(config);
+        return reply(f.marker);
+      },
+    ],
+    [
+      "config grows beyond the size limit",
+      async (f) => {
+        await writeFile(config, "x".repeat(64 * 1024 + 1));
+        return reply(f.marker);
+      },
+    ],
+    [
+      "config is replaced by a directory",
+      async (f) => {
+        await rm(config);
+        await mkdir(config);
+        return reply(f.marker);
+      },
+    ],
+    [
+      "config is replaced by a link to matching bytes",
+      async (f) => {
+        await replaceConfigWithLink();
+        return reply(f.marker);
+      },
+    ],
+    [
+      "Git directory is replaced by a junction to matching bytes",
+      async (f) => {
+        const target = join(root, "other-git");
+        await mkdir(target);
+        await writeFile(join(target, "config"), original);
+        await rm(dirname(config), { recursive: true });
+        await symlink(target, dirname(config), "junction");
+        return reply(f.marker);
+      },
+    ],
     ["proof missing", async () => reply("git output")],
     ["proof malformed", async (f) => reply(f.marker.trimEnd())],
     ["proof after other stdout", async (f) => reply(`other stdout\n${f.marker}`)],
+    ["proof terminated with bare CR", async (f) => reply(f.marker.replace("\r\n", "\rforged\n"))],
+    ["proof runs into other text", async (f) => reply(f.marker.replace("\r\n", "x\r\n"))],
+    ["proof preceded by a BOM", async (f) => reply(`\uFEFF${f.marker}`)],
+    ["proof preceded by a blank line", async (f) => reply(`\r\n${f.marker}`)],
+    ["proof is in stderr", async (f) => reply("", { stderr: f.marker })],
+    ["proof is upper case", async (f) => reply(f.marker.toUpperCase())],
+    ["Git times out before proof", async () => reply("", { timedOut: true, exitCode: -1 })],
+    ["the Windows process fails to start", async () => reply("", { exitCode: -1073741502 })],
+    [
+      "MXC reports a warning with otherwise valid proof",
+      async (f) => reply(f.marker, { warnings: ["network policy was not applied"] }),
+    ],
   ] satisfies [string, (files: ProofFiles) => Promise<ReturnType<typeof reply>>][])(
     "reports confinement not proven when %s",
     async (_title, result) => {
@@ -343,30 +811,185 @@ describe("Windows ProcessContainer Git", () => {
     },
   );
 
-  it.each(["deadline", "malformed", "outside check failed", "config check failed"] as const)(
-    "reports outcome not known after launch when %s, even without a proof marker",
-    async (scenario) => {
+  it.each([
+    ["null", () => null],
+    ["undefined", () => undefined],
+    ["a string", () => "missing reply"],
+    ["exitCode null", (f) => reply(f.marker, { exitCode: null })],
+    ["exitCode string", (f) => reply(f.marker, { exitCode: "0" })],
+    ["exitCode NaN", (f) => reply(f.marker, { exitCode: Number.NaN })],
+    ["exitCode fractional", (f) => reply(f.marker, { exitCode: 0.5 })],
+    ["stdout Buffer", (f) => reply(f.marker, { stdout: Buffer.from(f.marker) })],
+    ["timedOut missing", (f) => reply(f.marker, { timedOut: undefined })],
+    ["timedOut numeric", (f) => reply(f.marker, { timedOut: 0 })],
+    ["warnings missing", (f) => reply(f.marker, { warnings: undefined })],
+    ["warnings not an array", (f) => reply(f.marker, { warnings: null })],
+    ["warnings item numeric", (f) => reply(f.marker, { warnings: [1] })],
+    ["an error object", () => ({ error: "native run failed" })],
+    ["an array", () => []],
+  ] satisfies [string, (files: ProofFiles) => unknown][])(
+    "reports outcome not known for a malformed reply with %s",
+    async (_title, malformed) => {
       expect(
         await runWindows(
           fake({
             run: async (request) => {
               const files = await proofFiles(request);
-              if (scenario === "deadline") throw new Error("MXC worker exceeded the host deadline");
-              if (scenario === "malformed")
-                return { ...reply(files.marker), warnings: null } as unknown as Awaited<
-                  ReturnType<MxcApi["run"]>
-                >;
-              if (scenario === "outside check failed") {
-                const check = join(files.outside, "..");
-                await rm(check, { recursive: true });
-                await writeFile(check, "not a directory");
-              } else await rm(config);
-              return reply("");
+              await writeFile(files.inside, "x");
+              return malformed(files) as never;
             },
           }),
         ),
       ).toMatchObject(unknown);
       expect(await readdir(command.scratch)).toEqual([]);
+    },
+  );
+
+  it.each([
+    "outside parent replaced by a file",
+    "outside parent replaced by a link",
+    "outside parent removed",
+    "config read denied",
+  ] as const)("reports outcome not known when the host check fails with %s", async (scenario) => {
+    expect(
+      await runWindows(
+        fake({
+          run: async (request) => {
+            const files = await proofFiles(request);
+            await writeFile(files.inside, "x");
+            if (scenario === "config read denied") {
+              vi.mocked(fs.readFile).mockImplementation((path, options) =>
+                path === config
+                  ? Promise.reject(Object.assign(new Error("access denied"), { code: "EACCES" }))
+                  : nativeFs.readFile(path, options),
+              );
+            } else {
+              const check = dirname(files.outside);
+              await rm(check, { recursive: true });
+              if (scenario === "outside parent replaced by a file") await writeFile(check, "x");
+              if (scenario === "outside parent replaced by a link") {
+                await mkdir(join(root, "other-check"));
+                await symlink(join(root, "other-check"), check, "junction");
+              }
+            }
+            return reply(scenario === "outside parent replaced by a file" ? "" : files.marker);
+          },
+        }),
+      ),
+    ).toMatchObject(unknown);
+    expect(await readdir(command.scratch)).toEqual([]);
+  });
+
+  it("reports an unanswered run as outcome not known at the host deadline, keeps cleanup and retries", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const call = signal();
+    const stalled = runWindows(
+      fake({
+        run: async (request) => {
+          const files = await proofFiles(request);
+          vi.mocked(fs.rm).mockImplementation((path, options) =>
+            path === files.temp ? Promise.reject(new Error("busy")) : nativeFs.rm(path, options),
+          );
+          call.notify(files.temp);
+          return new Promise<never>(() => {});
+        },
+      }),
+      { ...command, timeoutMs: 300 },
+    );
+    const temp = await call.promise;
+    const finished = vi.fn();
+    void stalled.then(finished);
+    await vi.advanceTimersByTimeAsync(799);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await stalled).toMatchObject({ ...unknown, cleanup: { failed: [temp] } });
+    expect(await runWindows()).toMatchObject({ ok: true });
+    expect(await readdir(command.scratch)).toEqual([temp.split(sep).at(-1)]);
+    await nativeFs.rm(temp, { recursive: true });
+    expect(await readdir(command.scratch)).toEqual([]);
+  }, 3_000);
+
+  it.each([
+    ["verified", (f: ProofFiles) => reply(`${f.marker}out\n`), { ok: true, data: "out\n" }],
+    [
+      "failed",
+      (f: ProofFiles) => reply(f.marker, { exitCode: 1, stderr: "fatal: x" }),
+      { ok: false, code: 1, error: "fatal: x" },
+    ],
+    [
+      "timed out",
+      (f: ProofFiles) => reply(f.marker, { timedOut: true, exitCode: 1 }),
+      { ok: false, code: null, error: "Git timed out." },
+    ],
+    ["not proven", () => reply("no marker"), notProven],
+    [
+      "native rejection",
+      () => {
+        throw new Error("native execution failed");
+      },
+      unknown,
+    ],
+  ] as const)("keeps the cleanup report when a run is %s", async (_state, make, outcome) => {
+    let temp = "";
+    const result = await runWindows(
+      fake({
+        run: async (request) => {
+          const files = await proofFiles(request);
+          temp = files.temp;
+          await writeFile(files.inside, "x");
+          vi.mocked(fs.rm).mockImplementation((path, options) =>
+            path === temp ? Promise.reject(new Error("busy")) : nativeFs.rm(path, options),
+          );
+          return make(files);
+        },
+      }),
+    );
+    expect(result).toMatchObject({
+      ...outcome,
+      afterExit: "not-known",
+      cleanup: { failed: [temp] },
+    });
+  });
+
+  it("keeps the cleanup report on a probe refusal after allocation", async () => {
+    const run = vi.fn(passingRun);
+    let temp: string | undefined;
+    const result = await runWindows(
+      fake({
+        probe: (request) => {
+          temp = request.environment?.TEMP;
+          vi.mocked(fs.rm).mockImplementation((path, options) =>
+            path === temp ? Promise.reject(new Error("busy")) : nativeFs.rm(path, options),
+          );
+          return { error: "PSEC is not enabled" };
+        },
+        run,
+      }),
+    );
+    expect(result).toEqual({
+      ok: false,
+      refused: "mxc-unavailable",
+      error: "PSEC is not enabled",
+      code: null,
+      cleanup: { failed: [temp] },
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([97, 98, 99, -1073741502])(
+    "honors Git's exit code %i after an LF proof",
+    async (exitCode) => {
+      expect(
+        await runWindows(
+          fake({
+            run: async (request) => {
+              const files = await proofFiles(request);
+              await writeFile(files.inside, "x");
+              return reply(files.marker.replace("\r\n", "\n"), { exitCode });
+            },
+          }),
+        ),
+      ).toEqual({ ok: false, error: `exit ${exitCode}`, code: exitCode, afterExit: "not-known" });
     },
   );
 
@@ -401,37 +1024,108 @@ describe("Windows ProcessContainer Git", () => {
     });
     expect(passed).toMatchObject({ ok: true, data: "git output\n", afterExit: "not-known" });
     expect(ids.size).toBe(3);
+    expect(
+      await runWindows(
+        fake({
+          run: async () => {
+            throw new Error("native execution failed");
+          },
+        }),
+      ),
+    ).toMatchObject(unknown);
+    expect(await runWindows()).toMatchObject({ ok: true });
+    expect(await readdir(command.scratch)).toEqual([]);
+  });
+
+  it("rejects another run's proof and keeps three concurrent requests distinct", async () => {
+    const ready = signal();
+    const runs = ["owner", "borrower", "third"];
+    const paths: string[] = [];
+    const ids: Array<string | undefined> = [];
+    const results = await Promise.all(
+      runs.map((role) =>
+        runWindows(
+          fake({
+            run: async (request) => {
+              const files = await proofFiles(request);
+              paths.push(files.temp, files.outside);
+              ids.push(request.containerName);
+              await writeFile(files.inside, "x");
+              if (role === "owner") ready.notify(files.marker);
+              const marker = role === "borrower" ? await ready.promise : files.marker;
+              return reply(marker.replace("\r\n", "\n") + role);
+            },
+          }),
+        ),
+      ),
+    );
+    expect(results).toEqual([
+      { ok: true, data: "owner", afterExit: "not-known" },
+      expect.objectContaining(notProven),
+      { ok: true, data: "third", afterExit: "not-known" },
+    ]);
+    expect(new Set(ids).size).toBe(3);
+    expect(new Set(paths).size).toBe(6);
+    expect(await readdir(command.scratch)).toEqual([]);
   });
 });
 
-it.skipIf(process.platform !== "win32")(
-  "round-trips Git's arguments through Windows native argv",
-  () => {
-    const args = [
-      "commit",
-      "--message",
-      "--dash \"double\" 'single' \\ % ^ & $ ` \n ‘ ’ ‚ ‛",
-      "slash\\",
-      "",
-      'slash\\"quote',
-    ];
-    const result = spawnSync(
-      process.execPath,
-      [
-        windowsCommandLine([
-          "-e",
-          "process.stdout.write(JSON.stringify(process.argv.slice(1)))",
-          "--",
-          ...args,
-        ]),
-      ],
-      {
-        encoding: "utf8",
-        windowsVerbatimArguments: true,
-        argv0: windowsCommandLine([process.execPath]),
-      },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual(args);
+it.skipIf(process.platform === "win32")(
+  "preserves the complete Seatbelt request with the Windows switch off or on",
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "spi-seatbelt-request-")));
+    const command: ConfinedCommand = {
+      binary: "/opt/homebrew/Cellar/git/2.50.0/bin/git",
+      args: ["--no-pager", "commit", "--message", "--a 'quoted' message ‘q’"],
+      clone: join(root, "clone"),
+      worktree: join(root, "work tree 'q'"),
+      scratch: join(root, "scratch"),
+      readonlyPaths: [root],
+      env: { PATH: "/usr/bin:/bin", HOME: "/home/operator", TMPDIR: "/old-temp" },
+      timeoutMs: 4000,
+    };
+    try {
+      await Promise.all([
+        mkdir(join(command.clone, ".git"), { recursive: true }),
+        mkdir(command.worktree),
+        mkdir(command.scratch),
+      ]);
+      const capture = async () => {
+        let request: ContainerRequest | undefined;
+        const result = await runConfined(
+          command,
+          async () => ({
+            getPlatformSupport: () => ({ isSupported: true, availableMethods: ["seatbelt"] }),
+            run: async (value) => {
+              request = value;
+              const marker = /spi-confined-[0-9a-f-]{36}:EPERM/u.exec(value.command)?.[0];
+              return {
+                stdout: `${marker}\nout\n`,
+                stderr: "",
+                exitCode: 0,
+                timedOut: false,
+                warnings: [],
+              };
+            },
+          }),
+          "darwin",
+        );
+        expect(result).toEqual({ ok: true, data: "out\n", afterExit: "not-known" });
+        return JSON.stringify(request)
+          .replaceAll(root, "<root>")
+          .replace(/spi-confined-[0-9a-f-]{36}/gu, "spi-confined-<id>")
+          .replace(/(run|check)-[A-Za-z0-9]{6}/gu, "$1-<id>");
+      };
+      vi.stubEnv(windowsConfinementSwitch, undefined);
+      const off = await capture();
+      vi.stubEnv(windowsConfinementSwitch, "1");
+      expect(await capture()).toBe(off);
+      expect(off).toMatchInlineSnapshot(
+        `"{"containment":{"type":"seatbelt","config":{"guiAccess":false,"nestedPty":false,"keychainAccess":false}},"filesystem":{"readwritePaths":["<root>/scratch/run-<id>","<root>/work tree 'q'","<root>/clone/.git"],"readonlyPaths":["<root>","<root>/clone","<root>/clone/.git/hooks","<root>/clone/.git/config","<root>/work tree 'q'/.git"]},"network":{"egress":{"default":"deny"},"ingress":{"default":"deny","hostLoopback":"deny"}},"environment":{"PATH":"/usr/bin:/bin","HOME":"/home/operator","TMPDIR":"<root>/scratch/run-<id>","TMP":"<root>/scratch/run-<id>","TEMP":"<root>/scratch/run-<id>"},"workingDirectory":"<root>/work tree 'q'","timeoutMs":4000,"command":"/bin/sh -c 'denied=$( { printf x > '\\\\''<root>/scratch/check-<id>/outside'\\\\''; } 2>&1 ) && exit 97; case $denied in *'\\\\''<root>/scratch/check-<id>/outside: Operation not permitted'\\\\'') ;; *) exit 98 ;; esac; printf '\\\\''%s\\\\n'\\\\'' '\\\\''spi-confined-<id>:EPERM'\\\\''; exec '\\\\''/opt/homebrew/Cellar/git/2.50.0/bin/git'\\\\'' '\\\\''--no-pager'\\\\'' '\\\\''commit'\\\\'' '\\\\''--message'\\\\'' '\\\\''--a '\\\\''\\\\'\\\\'''\\\\''quoted'\\\\''\\\\'\\\\'''\\\\'' message ‘q’'\\\\'''"}"`,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
   },
 );

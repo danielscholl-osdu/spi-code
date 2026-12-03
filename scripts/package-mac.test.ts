@@ -25,7 +25,23 @@ import {
   packagingEnvironment,
   stageWorkspace,
 } from "./package-mac.mjs";
-import { parseProbePid, runProbeSection, waitFor } from "./windows-sandbox-probe.mjs";
+import { assertMxcEvidence } from "./packaged-mxc.mjs";
+import { parseProbePid, psLiteral, runProbeSection, waitFor } from "./windows-sandbox-probe.mjs";
+
+it.skipIf(process.platform !== "win32").each(["'", "‘", "’", "‚", "‛"])(
+  "round-trips PowerShell quote %s in the probe's path literal",
+  (quote) => {
+    const value = `managed app ${quote}quote${quote}\\probe.cs`;
+    const command = `[Console]::Write([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(${psLiteral(value)})))`;
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    expect(Buffer.from(result.stdout, "base64").toString("utf16le")).toBe(value);
+  },
+);
 
 describe("production staging", () => {
   const fixtures: string[] = [];
@@ -391,6 +407,24 @@ describe("packaged smoke gate", () => {
   const withListenerCheck = (listenerCheck: Record<string, unknown>) => ({
     ...evidence,
     listenerCheck: { ...evidence.listenerCheck, ...listenerCheck },
+  });
+  it("requires MXC's PSEC refusal in Windows CI and accepts verified output on a supported host", () => {
+    const resources = "C:\\artifacts\\SPI Code\\resources";
+    const mxc = windowsMxc(resources);
+    const available = {
+      ...mxc,
+      on: { ok: true, data: "C:\\Windows\\System32\\where.exe\r\n", afterExit: "not-known" },
+    };
+    expect(() => assertMxcEvidence(mxc, resources, "win32", "x64", true)).not.toThrow();
+    expect(() => assertMxcEvidence(available, resources, "win32", "x64", true)).toThrow();
+    expect(() => assertMxcEvidence(available, resources, "win32", "x64", false)).not.toThrow();
+    for (const on of [
+      { ...mxc.on, error: "MXC failed for another reason" },
+      { ...mxc.on, refused: "confinement-not-proven", afterExit: "not-known" },
+      { ...mxc.on, refused: undefined, uncertain: "outcome-not-known", afterExit: "not-known" },
+    ]) {
+      expect(() => assertMxcEvidence({ ...mxc, on }, resources, "win32", "x64", false)).toThrow();
+    }
   });
   it.each(["darwin", "win32"] as const)(
     "pins the packaged scan bound to listenerScanBudget on %s",

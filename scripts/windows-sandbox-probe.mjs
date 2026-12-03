@@ -175,8 +175,8 @@ function powershell(command) {
 }
 
 /** @param {string} value */
-function psLiteral(value) {
-  return `'${value.replaceAll("'", "''")}'`;
+export function psLiteral(value) {
+  return `'${value.replace(/['‘’‚‛]/gu, "$&$&")}'`;
 }
 
 /** @param {number} pid */
