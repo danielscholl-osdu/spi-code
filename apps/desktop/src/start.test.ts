@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
@@ -363,7 +364,7 @@ it("skips the tree when a failed stop's cleanup finds the host it confirmed gone
   expect(desktop.stopDeadline()).toBe(deadline);
 });
 
-it("ends a failed quit's cleanup by the quit's own deadline, not 2 s after the failure", async () => {
+it("on Windows, ends a failed quit's cleanup by the quit's own deadline, not 2 s after the failure", async () => {
   const current = electron.current;
   if (!current) throw new Error("Missing Electron harness");
   exitPendingWithAFailingRelease(current);
@@ -384,6 +385,101 @@ it("ends a failed quit's cleanup by the quit's own deadline, not 2 s after the f
   await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1), { timeout: 1000 });
   await vi.waitFor(() => expect(current.app.exit).toHaveBeenCalledWith(1));
   expect(tree).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["darwin", "2 s after the failure"],
+  ["win32", "at the first stop's deadline"],
+] as const)("on %s, a quit whose first stop fails 3 s in exits %s", async (platform, _when) => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+  vi.useFakeTimers();
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { QUIT_BUDGET_MS } = await import("./host-tree.js");
+  const { LEASE_RELEASE_WAIT_MS } = await import("./lifecycle.js");
+  const failsAt = 3000;
+  const exitsAt = platform === "win32" ? QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS : failsAt + 2000;
+  let stops = 0;
+  hostTree.stop = async () => {
+    // The cleanup's stop never ends, so only the exit timer ends the app.
+    if (stops++) return new Promise<void>(() => {});
+    await new Promise((resolve) => setTimeout(resolve, failsAt));
+    throw new Error("Host did not stop");
+  };
+  await import("./index.js");
+  await vi.waitFor(() => expect(current.utilityProcess.fork).toHaveBeenCalledOnce());
+  current.app.emit("before-quit", { preventDefault: vi.fn() });
+  await vi.advanceTimersByTimeAsync(exitsAt - 1);
+  expect(stops).toBe(2);
+  expect(exit).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  expect(current.app.exit).not.toHaveBeenCalled();
+});
+
+it("starts no host once a stop has begun, even while the stop's lease release retries a busy store", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  const { SQLITE_BUSY } = await import("./lifecycle.js");
+  const store = new DatabaseSync(join(current.directory, "runs.sqlite"));
+  store.exec(
+    "CREATE TABLE leases (name TEXT PRIMARY KEY, owner TEXT, fence INTEGER, expires_at INTEGER)",
+  );
+  store.exec("INSERT INTO leases VALUES ('sweep', 'earlier-host', 1, 9999999999999)");
+  let busy = true;
+  const prepare = DatabaseSync.prototype.prepare;
+  const reads = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+    this: DatabaseSync,
+    sql,
+  ) {
+    if (busy && sql.includes("sqlite_master"))
+      throw Object.assign(new Error("database is locked"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode: SQLITE_BUSY,
+        errstr: "database is locked",
+      });
+    return prepare.call(this, sql);
+  });
+  try {
+    const { createDesktop } = await import("./start.js");
+    const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+    const handles = await desktop.start();
+    // Quit begins before the window has loaded, so no host has started yet.
+    const stopping = desktop.stopHost();
+    await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThanOrEqual(2));
+    // The window loads, and index.ts starts the host.
+    handles?.startHost();
+    busy = false;
+    await stopping;
+    expect(current.utilityProcess.fork).not.toHaveBeenCalled();
+    expect(store.prepare("SELECT owner FROM leases").get()?.owner).toBeNull();
+  } finally {
+    reads.mockRestore();
+    store.close();
+  }
+});
+
+it("on Windows, ends a failed stop at Electron's report of its host's exit and never kills the pid it read as occupied", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  // Electron's kill() fails, and every read of the pid finds a running process.
+  current.host.kill.mockImplementation(() => false);
+  const signals = vi.spyOn(process, "kill").mockImplementation(() => true);
+  treeSpy();
+  const { createDesktop } = await import("./start.js");
+  const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+  (await desktop.start())?.startHost();
+  const stopping = desktop.stopHost();
+  await vi.waitFor(() => expect(signals).toHaveBeenCalledWith(current.host.pid, 0));
+  current.host.emit("exit", 0);
+  await stopping;
+  expect(current.host.kill).toHaveBeenCalledOnce();
+  expect(signals).not.toHaveBeenCalledWith(current.host.pid, "SIGKILL");
 });
 
 it("pins the preload malformed probe version to PROTOCOL_VERSION", () => {

@@ -620,6 +620,39 @@ it.each([
   },
 );
 
+it.each([
+  ["inside the grace", "occupied", 500, 0, 0],
+  ["inside the kill wait", "EPERM", HOST_STOP_GRACE_MS + 300, 1, HOST_KILL_WAIT_MS - 300],
+] as const)(
+  "on Windows, a graceful stop that fails still ends at Electron's report of the host's exit %s, while its pid reads %s",
+  async (_case, read, reportedAt, kills, carried) => {
+    const clock = virtualClock();
+    const host = stubbornHost();
+    host.stop.mockImplementation(() => Promise.reject(new Error("Could not stop host")));
+    host.kill.mockImplementation(() => {});
+    const gone = hostGone(45, "win32", () => {
+      if (read === "EPERM") throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    const reported = new Promise<void>((resolve) => clock.schedule(reportedAt, resolve));
+    const carry = { ms: -1 };
+    const result = timed(
+      clock,
+      stopWithin(host.stop, host.kill, {
+        ...(gone ? { gone } : {}),
+        reported,
+        carry,
+        now: clock.now,
+        schedule: clock.schedule,
+        log: vi.fn(),
+      }),
+    );
+    await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
+    expect(result).toEqual({ at: reportedAt });
+    expect(host.kill).toHaveBeenCalledTimes(kills);
+    expect(carry.ms).toBe(carried);
+  },
+);
+
 it("propagates a failed graceful stop at once where the pid is not read", async () => {
   const host = stubbornHost();
   host.stop.mockImplementation(() => Promise.reject(new Error("Could not stop host")));
@@ -650,31 +683,39 @@ it("on Windows, reads the pid once more when the kill wait ends between two poll
 });
 
 it.each([
-  ["win32", undefined],
-  ["darwin", "kill ESRCH"],
+  ["win32", "gone", undefined],
+  ["win32", "occupied", undefined],
+  ["win32", "EPERM", undefined],
+  ["darwin", "gone", "kill ESRCH"],
 ] as const)(
-  "on %s, a hard kill's ESRCH counts as the host's exit only where the pid is read",
-  async (platform, rejection) => {
+  "on %s, a hard kill's ESRCH counts as the host's exit only where the pid is read, whatever the next read finds: %s",
+  async (platform, next, rejection) => {
     const clock = virtualClock();
     const host = stubbornHost();
-    const esrch = () => {
-      if (clock.now() >= HOST_STOP_GRACE_MS)
-        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    const fails = (code: string) => {
+      throw Object.assign(new Error(`kill ${code}`), { code });
     };
-    host.kill.mockImplementation(() => esrch());
-    const gone = hostGone(43, platform, esrch);
+    host.kill.mockImplementation(() => fails("ESRCH"));
+    const gone = hostGone(43, platform, () => {
+      if (clock.now() < HOST_STOP_GRACE_MS || next === "occupied") return;
+      fails(next === "gone" ? "ESRCH" : next);
+    });
+    const carry = { ms: -1 };
     const result = timed(
       clock,
       stopWithin(host.stop, host.kill, {
         ...(gone ? { gone } : {}),
+        carry,
+        now: clock.now,
         schedule: clock.schedule,
         log: vi.fn(),
       }),
     );
-    await clock.advanceTo(HOST_STOP_GRACE_MS);
+    await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
     expect(host.kill).toHaveBeenCalledOnce();
     expect(result.at).toBe(HOST_STOP_GRACE_MS);
     expect((result.error as Error | undefined)?.message).toBe(rejection);
+    expect(carry.ms).toBe(rejection ? 0 : HOST_KILL_WAIT_MS);
   },
 );
 

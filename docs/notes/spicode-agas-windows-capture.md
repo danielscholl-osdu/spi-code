@@ -48,11 +48,15 @@ plus `QUIT_BUDGET_MS` and its own 1000 ms, so quit's configured deadline stays 9
 end past that deadline by the overshoot measured below, up to 409 ms.
 
 Quit holds the supervisor's restarts before it reads the host's pid, so a host that crashes during
-the capture is never replaced, and its stop, kill and pid reads all go to that one host. A graceful
-stop that fails, such as `kill()` returning false for a host already gone, is left to the pid
-reads and the hard kill, and the pid is read once more when the kill wait ends. When a failed
-release sends quit to its cleanup, that cleanup ends by the first stop's deadline, and it skips
-the capture once the host's exit was confirmed.
+the capture is never replaced, and its stop, kill and pid reads all go to that one host. No host
+starts once a stop has begun, so a window that loads during the release's busy retry forks none.
+A graceful stop that fails, such as `kill()` returning false for a host already gone, is left to
+the pid reads, Electron's report of that host's exit and the hard kill, and the pid is read once
+more when the kill wait ends. After that report the pid can belong to another process, so quit
+never kills it then, and a hard kill's ESRCH is the exit whatever the next read finds. When a
+failed release sends a Windows quit to its cleanup, that cleanup ends by the first stop's
+deadline, and it skips the capture once the host's exit was confirmed. macOS still exits 2 s
+after the failure.
 
 What a hard kill leaves depends on whether the host was writing. On the Surface, 200 kills of a
 utility process that wrote every 5 ms, with the machine idle:

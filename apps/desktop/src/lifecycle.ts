@@ -213,6 +213,8 @@ interface StopBound {
   killWaitMs?: number;
   /** Reads whether the host's process has gone, for a platform where its exit can be reported late. */
   gone?(): boolean;
+  /** Settles at Electron's report of the host's exit, which ends the wait even once its stop has failed. */
+  reported?: Promise<void>;
   carry?: KillWaitCarry;
   pollMs?: number;
   now?(): number;
@@ -272,6 +274,7 @@ export async function stopWithin(
     graceMs = HOST_STOP_GRACE_MS,
     killWaitMs = HOST_KILL_WAIT_MS,
     gone,
+    reported,
     carry,
     pollMs = HOST_EXIT_POLL_MS,
     now = () => performance.now(),
@@ -284,7 +287,8 @@ export async function stopWithin(
 ): Promise<void> {
   if (carry) carry.ms = 0;
   // Where the pid is read, a stop that fails (Electron's kill() is false once the process has
-  // gone but before its exit is reported) leaves the host's exit to the pid's polls.
+  // gone but before its exit is reported) leaves the host's exit to the pid's polls and to
+  // Electron's report, after which the pid may belong to another process.
   let failed: { error: unknown } | undefined;
   const exited = stop().then(
     () => "exited" as const,
@@ -292,7 +296,7 @@ export async function stopWithin(
       if (!gone) throw error;
       if (gone()) return "exited" as const;
       failed = { error };
-      return new Promise<never>(() => {});
+      return (reported ?? new Promise<never>(() => {})).then(() => "exited" as const);
     },
   );
   const grace = wait(graceMs, schedule);
@@ -311,7 +315,8 @@ export async function stopWithin(
   try {
     hardKill();
   } catch (error) {
-    if (gone?.()) return keep();
+    // ESRCH: the host had gone by the kill, whatever process the next read finds on its pid.
+    if (gone && ((error as NodeJS.ErrnoException)?.code === "ESRCH" || gone())) return keep();
     throw error;
   }
   const killed = wait(killWaitMs, schedule);
