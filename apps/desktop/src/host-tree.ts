@@ -5,10 +5,11 @@ import { execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-export const DESCENDANT_CAPTURE_MS = 1000;
+/** Windows PowerShell's one process enumeration takes up to about 2 s cold (docs/notes/spicode-agas-windows-capture.md). */
+export const DESCENDANT_CAPTURE_MS = 3000;
 export const DESCENDANT_REAP_MS = 500;
 /** Capture, the host's 2 s grace and 1 s kill wait, then the reap's own wait; the reap never extends it. */
-export const QUIT_BUDGET_MS = 4500;
+export const QUIT_BUDGET_MS = 6500;
 
 export interface ExecResult {
   status: number;
@@ -197,15 +198,23 @@ export async function captureDescendants(
     return left;
   };
   if (platform === "win32") {
+    // Each CIM query costs as much as a full enumeration, so the tree is read once and walked here.
     // Windows keeps a dead parent's id on its children, so a reused id must not adopt older processes.
     const script = [
       '$ErrorActionPreference = "Stop"',
-      `$queue = @(Get-CimInstance Win32_Process -Filter "ProcessId=${root}")`,
+      "$queue = @()",
+      "$children = @{}",
+      "foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate) {",
+      `  if ($p.ProcessId -eq ${root}) { $queue = @($p) }`,
+      "  elseif ($p.ProcessId -ne $p.ParentProcessId) { $children[$p.ParentProcessId] += @($p) }",
+      "}",
       "$found = @()",
       "while ($queue.Count) {",
       "  $next = @()",
       "  foreach ($p in $queue) {",
-      '    $next += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.ProcessId)" | Where-Object { $_.CreationDate -ge $p.CreationDate })',
+      "    if ($children.ContainsKey($p.ProcessId)) {",
+      "      $next += @($children[$p.ProcessId] | Where-Object { $_.CreationDate -ge $p.CreationDate })",
+      "    }",
       "  }",
       "  $found += $next",
       "  $queue = $next",

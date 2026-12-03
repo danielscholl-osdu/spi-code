@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { afterEach, expect, it, vi } from "vitest";
-import { captureDescendants, identifyProcesses, reapProcesses, system32 } from "./host-tree.js";
+import {
+  captureDescendants,
+  DESCENDANT_CAPTURE_MS,
+  identifyProcesses,
+  reapProcesses,
+  system32,
+} from "./host-tree.js";
 import type { ExecResult } from "./smoke-listeners.js";
 
 const powershell = String.raw`WindowsPowerShell\v1.0\powershell.exe`;
@@ -106,10 +112,33 @@ it("captures Windows descendants with their creation times from the host down", 
   ]);
   const [[file, args]] = exec.mock.calls as unknown as [[string, string[]]];
   expect(file).toBe(system32PowerShell);
-  expect(args.at(-1)).toContain('-Filter "ProcessId=10"');
-  expect(args.at(-1)).toContain("ParentProcessId=$($p.ProcessId)");
-  expect(args.at(-1)).toContain("CreationDate -ge $p.CreationDate");
-  expect(args.at(-1)).toContain("$($_.CreationDate.ToFileTimeUtc())");
+  const script = args.at(-1) ?? "";
+  expect(script.match(/Get-CimInstance/g)).toHaveLength(1);
+  expect(script).toContain(
+    "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
+  );
+  expect(script).toContain("if ($p.ProcessId -eq 10) { $queue = @($p) }");
+  expect(script).toContain("$children[$p.ParentProcessId] += @($p)");
+  expect(script).toContain("CreationDate -ge $p.CreationDate");
+  expect(script).toContain("$($_.CreationDate.ToFileTimeUtc())");
+});
+
+it("gives a Windows capture the measured 3 s and refuses one that overruns it", async () => {
+  expect(DESCENDANT_CAPTURE_MS).toBe(3000);
+  let clock = 0;
+  const timeouts: number[] = [];
+  const exec = vi.fn(async (_file: string, _args: readonly string[], timeout: number) => {
+    timeouts.push(timeout);
+    clock += timeout;
+    throw Object.assign(new Error("Command failed"), { signal: "SIGTERM" });
+  });
+  await expect(
+    captureDescendants(10, { platform: "win32", exec, now: () => clock, sleep: async () => {} }),
+  ).rejects.toThrow(
+    "Windows process query failed after 1 attempts: Command failed (signal SIGTERM)",
+  );
+  expect(timeouts).toEqual([3000]);
+  expect(clock).toBe(DESCENDANT_CAPTURE_MS);
 });
 
 it("reads current identities with ps or CIM, leaving out pids that are gone", async () => {

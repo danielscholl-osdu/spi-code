@@ -10,7 +10,14 @@ import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { cacheSchema, createContext, emptyCache, factsSchema, Sweeper } from "@spi-code/core";
 import { openRunStore, SweepService } from "@spi-code/host";
 import { afterEach, expect, it, vi } from "vitest";
-import { type ProcessIdentity, QUIT_BUDGET_MS, reapProcesses, stopHostTree } from "./host-tree.js";
+import {
+  DESCENDANT_CAPTURE_MS,
+  DESCENDANT_REAP_MS,
+  type ProcessIdentity,
+  QUIT_BUDGET_MS,
+  reapProcesses,
+  stopHostTree,
+} from "./host-tree.js";
 import { WINDOW_LEAVE_ID, windowLeave } from "./leave.js";
 import {
   createLifecycle,
@@ -717,14 +724,21 @@ function budgetedTree(elapsedMs: number) {
   return { reap, log, stopping, clock: () => clock };
 }
 
-it.each([1200, 4350])("keeps quit within 4.5 s when %i ms are already spent", async (elapsedMs) => {
+it("bounds quit by the capture, the host's grace and kill wait, and the reap's own wait", () => {
+  expect(QUIT_BUDGET_MS).toBe(6500);
+  expect(QUIT_BUDGET_MS).toBe(
+    DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS,
+  );
+});
+
+it.each([1200, 6350])("keeps quit within 6.5 s when %i ms are already spent", async (elapsedMs) => {
   const tree = budgetedTree(elapsedMs);
   await tree.stopping;
   expect(tree.reap).toHaveBeenCalledWith(expect.anything(), QUIT_BUDGET_MS - elapsedMs);
   expect(tree.clock()).toBeLessThanOrEqual(QUIT_BUDGET_MS);
 });
 
-it.each([QUIT_BUDGET_MS, 4600])(
+it.each([QUIT_BUDGET_MS, 6600])(
   "skips the reap and logs once %i ms have spent the quit budget, and Quit still completes",
   async (elapsedMs) => {
     const tree = budgetedTree(elapsedMs);
@@ -732,7 +746,7 @@ it.each([QUIT_BUDGET_MS, 4600])(
     expect(tree.reap).not.toHaveBeenCalled();
     expect(tree.clock()).toBe(elapsedMs);
     expect(tree.log).toHaveBeenCalledWith(
-      "Host descendants not reaped: the 4500 ms quit budget is spent (508)",
+      "Host descendants not reaped: the 6500 ms quit budget is spent (508)",
     );
   },
 );
