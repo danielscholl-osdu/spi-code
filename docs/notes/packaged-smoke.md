@@ -9,6 +9,13 @@ packaging. Manifest discovery uses pnpm's workspace patterns and exclusions rath
 than a separate directory list. The packaged smoke test runs the app extracted from
 the generated ZIP, including the shipped runtime handshake, rather than the
 builder's app directory.
+On Windows, packaging runs pnpm the way it was started: `npm_execpath` is a
+JavaScript CLI that node runs, or a native `pnpm.exe` (the winget install) that
+runs directly. Every Windows PowerShell it starts, including the sandbox probe's,
+runs from `System32\WindowsPowerShell\v1.0` with `PSModulePath` set to that
+folder's `Modules` and `Program Files\WindowsPowerShell\Modules`; under
+PowerShell 7's path, 5.1 loads 7's `Microsoft.PowerShell.Archive` and
+`Expand-Archive` fails (spicode-30wt).
 The staging project receives only the target platform's checked-in ICNS or ICO.
 Before the runtime smoke, packaging compares the extracted app's native icon
 resource to that asset and records its frame sizes and hash; Windows checks both

@@ -23,12 +23,8 @@ import {
   sandboxToolList,
   sandboxUnavailable,
 } from "../packages/host/dist/copilot/sandbox.js";
-
 import { installRoot } from "../packages/host/dist/scopes/confined.js";
-import {
-  windowsCommandLine,
-  windowsPowerShell,
-} from "../packages/host/dist/scopes/confined-windows.js";
+import { windowsCommandLine } from "../packages/host/dist/scopes/confined-windows.js";
 import { PrivilegedGit } from "../packages/host/dist/scopes/git.js";
 import {
   configurePackagedMxc,
@@ -36,6 +32,12 @@ import {
 } from "../packages/host/dist/scopes/packaged-mxc.js";
 import { windowsConfinementEnabled } from "../packages/host/dist/scopes/windows-confinement.js";
 import { readFileDiff } from "../packages/host/dist/threads/changes.js";
+import {
+  windowsPowerShellEnvironment,
+  windowsPowerShellModulePath,
+  windowsPowerShellPath,
+  windowsSystemRoot,
+} from "./windows-powershell.mjs";
 
 const exec = promisify(execFile);
 const scriptPath = fileURLToPath(import.meta.url);
@@ -99,10 +101,13 @@ export async function runProbeSection(rows, checks, how, operation) {
   }
 }
 
-/** @param {string} command @param {string[]} args @returns {Promise<Fact>} */
-async function facts(command, args) {
+/**
+ * @param {string} command @param {string[]} args @param {NodeJS.ProcessEnv} [env]
+ * @returns {Promise<Fact>}
+ */
+async function facts(command, args, env) {
   try {
-    const { stdout } = await exec(command, args, { windowsHide: true, timeout: 10_000 });
+    const { stdout } = await exec(command, args, { env, windowsHide: true, timeout: 10_000 });
     return { ok: true, value: stdout.trim() };
   } catch (error) {
     return { ok: false, error: message(error) };
@@ -163,7 +168,7 @@ async function bounded(operation, timeoutMs, label) {
 /** @param {string} command */
 function powershell(command) {
   return [
-    "powershell.exe",
+    shell,
     "-NoLogo",
     "-NoProfile",
     "-NonInteractive",
@@ -182,12 +187,16 @@ export function psLiteral(value) {
 /** @param {number} pid */
 async function processAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  const result = await facts("powershell.exe", [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    `Get-CimInstance Win32_Process -Filter ${psLiteral(`ProcessId = ${pid}`)} | Select-Object -First 1 -ExpandProperty ProcessId`,
-  ]);
+  const result = await facts(
+    shell,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `Get-CimInstance Win32_Process -Filter ${psLiteral(`ProcessId = ${pid}`)} | Select-Object -First 1 -ExpandProperty ProcessId`,
+    ],
+    shellEnvironment,
+  );
   return result.ok && result.value === String(pid);
 }
 
@@ -220,9 +229,10 @@ function summarizeResult(result) {
   };
 }
 
-const systemRoot = process.env.SystemRoot ?? String.raw`C:\Windows`;
+const systemRoot = windowsSystemRoot(process.env);
 const system32 = join(systemRoot, "System32");
-const shell = windowsPowerShell(systemRoot);
+const shell = windowsPowerShellPath(process.env);
+const shellEnvironment = windowsPowerShellEnvironment(process.env);
 const identity = { name: "SPI Code Probe", email: "probe@example.invalid" };
 const canaryName = "SPI_CODE_WINDOWS_PROBE_CANARY";
 
@@ -391,12 +401,16 @@ async function probeNestedGit(workspace, report) {
       "} }",
     ].join("\r\n"),
   );
-  const built = await facts(shell, [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    `Add-Type -ErrorAction Stop -Path ${psLiteral(source)} -OutputAssembly ${psLiteral(exe)} -OutputType ConsoleApplication`,
-  ]);
+  const built = await facts(
+    shell,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `Add-Type -ErrorAction Stop -Path ${psLiteral(source)} -OutputAssembly ${psLiteral(exe)} -OutputType ConsoleApplication`,
+    ],
+    shellEnvironment,
+  );
   if (!built.ok) throw new Error(built.error);
   const info = join(sub, ".git", "info");
   await mkdir(info, { recursive: true });
@@ -501,6 +515,7 @@ async function probeMxc(root, workspace, report) {
   const environment = {
     SystemRoot: systemRoot,
     PATH: `${system32};${dirname(gitPath)}`,
+    PSModulePath: windowsPowerShellModulePath(process.env),
     LOCALAPPDATA: temp,
     TEMP: temp,
     TMP: temp,
@@ -702,9 +717,10 @@ async function probeHostOwnership(root, report) {
     "$ErrorActionPreference = 'Stop'",
     "$arguments = @('-NoLogo','-NoProfile','-NonInteractive','-Command', 'Write-Output $PID; Start-Sleep -Seconds 120')",
     "$child = $null",
-    "if ($Mode -eq 'foreground') { $child = Start-Process powershell.exe -ArgumentList $arguments -NoNewWindow -PassThru }",
-    "if ($Mode -eq 'redirected') { $child = Start-Process powershell.exe -ArgumentList $arguments -NoNewWindow -RedirectStandardOutput $Output -RedirectStandardError ($Output + '.err') -PassThru }",
-    "if ($Mode -eq 'detached') { $child = Start-Process powershell.exe -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardOutput $Output -RedirectStandardError ($Output + '.err') -PassThru }",
+    "$shell = Join-Path $PSHOME 'powershell.exe'",
+    "if ($Mode -eq 'foreground') { $child = Start-Process $shell -ArgumentList $arguments -NoNewWindow -PassThru }",
+    "if ($Mode -eq 'redirected') { $child = Start-Process $shell -ArgumentList $arguments -NoNewWindow -RedirectStandardOutput $Output -RedirectStandardError ($Output + '.err') -PassThru }",
+    "if ($Mode -eq 'detached') { $child = Start-Process $shell -ArgumentList $arguments -WindowStyle Hidden -RedirectStandardOutput $Output -RedirectStandardError ($Output + '.err') -PassThru }",
     "Set-Content -LiteralPath $PidFile -Value $child.Id",
     "if ($Mode -ne 'detached') { Wait-Process -Id $child.Id }",
   ].join("\n");
@@ -719,7 +735,7 @@ async function probeHostOwnership(root, report) {
       );
       if (!command) throw new Error("PowerShell command was not constructed");
       const parent = /** @type {import("node:child_process").ChildProcess} */ (
-        spawn(command, args, { stdio: "ignore", windowsHide: true })
+        spawn(command, args, { env: shellEnvironment, stdio: "ignore", windowsHide: true })
       );
       try {
         const pid = await waitFor(async () =>
@@ -729,12 +745,16 @@ async function probeHostOwnership(root, report) {
         if (mode !== "detached") parent.kill("SIGTERM");
         await ownerExit;
         const beforeRestart = await processAlive(pid);
-        const restartedObserver = await facts("powershell.exe", [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `[bool](Get-CimInstance Win32_Process -Filter ${psLiteral(`ProcessId = ${pid}`)})`,
-        ]);
+        const restartedObserver = await facts(
+          shell,
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `[bool](Get-CimInstance Win32_Process -Filter ${psLiteral(`ProcessId = ${pid}`)})`,
+          ],
+          shellEnvironment,
+        );
         report.ownership.push({
           check,
           observation: beforeRestart ? "survived" : "ended",

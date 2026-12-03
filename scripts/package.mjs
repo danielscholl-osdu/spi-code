@@ -22,6 +22,7 @@ import { basename, dirname, join, posix, relative, resolve, win32 } from "node:p
 import { fileURLToPath } from "node:url";
 import { assertMxcEvidence } from "./packaged-mxc.mjs";
 import { generateNotices } from "./third-party-notices.mjs";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "./windows-powershell.mjs";
 
 const runtimePackages = ["contracts", "core", "tools", "threads", "host"];
 const iconAssets = {
@@ -162,12 +163,64 @@ export function assertRuntimeEvidence(
   assert(typeof status.version === "string" && status.version.length > 0);
 }
 
+/**
+ * On Windows, pnpm is the one that started packaging: a JavaScript CLI run by node, or a native
+ * pnpm.exe run directly.
+ * @param {string[]} args
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {NodeJS.Platform} [platform]
+ * @param {string} [node]
+ * @returns {{file: string, args: string[]}}
+ */
+export function pnpmCommand(
+  args,
+  env = process.env,
+  platform = process.platform,
+  node = process.execPath,
+) {
+  if (platform !== "win32") return { file: "pnpm", args };
+  const cli = env.npm_execpath;
+  assert(cli, "Run packaging and its tests through pnpm so npm_execpath is available");
+  return /\.exe$/iu.test(cli) ? { file: cli, args } : { file: node, args: [cli, ...args] };
+}
+
 /** @param {string[]} args @param {import("node:child_process").ExecFileSyncOptions} options */
 function pnpm(args, options) {
-  if (process.platform !== "win32") return execFileSync("pnpm", args, options);
-  const cli = process.env.npm_execpath;
-  assert(cli, "Run packaging and its tests through pnpm so npm_execpath is available");
-  return execFileSync(process.execPath, [cli, ...args], options);
+  const command = pnpmCommand(args);
+  return execFileSync(command.file, command.args, options);
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} zip
+ * @param {string} destination
+ * @returns {{file: string, args: string[], env: NodeJS.ProcessEnv}}
+ */
+export function expandArchiveCommand(env, zip, destination) {
+  return {
+    file: windowsPowerShellPath(env),
+    args: [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:SPI_CODE_ZIP -DestinationPath $env:SPI_CODE_EXTRACTED",
+    ],
+    env: {
+      ...windowsPowerShellEnvironment(env),
+      SPI_CODE_ZIP: zip,
+      SPI_CODE_EXTRACTED: destination,
+    },
+  };
+}
+
+/** @param {NodeJS.ProcessEnv} env @param {string} zip @param {string} destination */
+export function expandWindowsArchive(env, zip, destination) {
+  const command = expandArchiveCommand(env, zip, destination);
+  execFileSync(command.file, command.args, {
+    env: command.env,
+    stdio: "inherit",
+    timeout: 120000,
+  });
 }
 
 /** @param {unknown} value */
@@ -542,20 +595,7 @@ export async function packageDesktop(platform = process.platform) {
     const zip = (await readdir(artifacts)).find((name) => name.endsWith(".zip"));
     assert(zip);
     if (windows) {
-      execFileSync(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:SPI_CODE_ZIP -DestinationPath $env:SPI_CODE_EXTRACTED",
-        ],
-        {
-          env: { ...env, SPI_CODE_ZIP: join(artifacts, zip), SPI_CODE_EXTRACTED: extracted },
-          stdio: "inherit",
-          timeout: 120000,
-        },
-      );
+      expandWindowsArchive(env, join(artifacts, zip), extracted);
     } else {
       execFileSync("ditto", ["-x", "-k", join(artifacts, zip), extracted], {
         stdio: "inherit",
