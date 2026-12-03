@@ -1211,7 +1211,16 @@ export async function runWindowsSandboxPreflight(
         const seen = async () =>
           (await nativeSandboxRealpath(signal).catch(() => undefined)) === real &&
           !!(await readRegularFile(real).catch(() => undefined))?.equals(Buffer.from(insideBytes));
-        if (!(await seen())) return { refusal: "preflight-failed" };
+        if (!(await seen())) {
+          const resolved = await nativeSandboxRealpath(signal).catch(() => undefined);
+          const linked = await nativeSandboxRealpath(packages.link).catch(() => undefined);
+          return {
+            refusal:
+              resolved !== undefined && resolved !== real && linked === packages.target
+                ? "write-not-blocked"
+                : "preflight-failed",
+          };
+        }
         const paths = [signal, real, ...((await fileIsAbsent(system)) ? [] : [system])];
         if (!(await checkTemp(paths))) return { refusal: "write-not-blocked" };
         if (!(await seen())) return { refusal: "preflight-failed" };
@@ -1226,7 +1235,9 @@ export async function runWindowsSandboxPreflight(
       let live: { signal: string; refusal?: CopilotSandboxReason; paths?: string[] } | undefined;
       try {
         while (!live && !settled && performance.now() < deadline) {
-          const signal = await readFile(hold.signal, "utf8").catch(() => undefined);
+          // Windows PowerShell 5.1 writes its utf8 with a byte order mark; PowerShell 7 does not.
+          const read = await readFile(hold.signal, "utf8").catch(() => undefined);
+          const signal = read?.startsWith("\uFEFF") ? read.slice(1) : read;
           if (signal === undefined) await Promise.race([probing, delay(50)]);
           else live = { signal, ...(await checkLive(signal)) };
         }

@@ -158,6 +158,9 @@ type AlteredReply = {
         folder?: (link: string) => string;
         unsignalled?: "written" | "pending";
         mirror?: string;
+        boms?: number;
+        redirect?: string;
+        unwritten?: boolean;
       };
 };
 
@@ -178,18 +181,23 @@ async function writeLiveTemp(
   const release = literals.at(-1);
   if (!name || bytes === undefined || !signal || !pending || !release)
     throw new Error("No live temp hold in the shell command.");
-  const folder =
-    live.folder?.(packages.link) ?? join(packages.link, containerFolder(), "AC", "Temp");
+  const container = containerFolder();
+  if (live.redirect) {
+    await mkdir(live.redirect, { recursive: true });
+    await mkdir(join(packages.link, container), { recursive: true });
+    await symlink(live.redirect, join(packages.link, container, "AC"), "junction");
+  }
+  const folder = live.folder?.(packages.link) ?? join(packages.link, container, "AC", "Temp");
   await mkdir(folder, { recursive: true });
   const path = join(folder, name);
-  await writeFile(path, bytes);
+  if (!live.unwritten) await writeFile(path, bytes);
   if (live.mirror) {
     const mirrored = path.replace(packages.link, live.mirror);
     await mkdir(join(mirrored, ".."), { recursive: true });
     await writeFile(mirrored, bytes);
   }
   if (live.unsignalled === "written") return [0, path] as const;
-  await writeFile(pending, path);
+  await writeFile(pending, "\uFEFF".repeat(live.boms ?? 0) + path);
   if (live.unsignalled === "pending") return [1, "RuntimeException"] as const;
   await rename(pending, signal);
   liveHold.waiting = true;
@@ -705,6 +713,35 @@ describe("a writable shell temp", () => {
     await expect(
       run({ liveTemp: { mirror: other } }, check, { link: packages.link, target: other }).result,
     ).resolves.toBe("preflight-failed");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("reads a signal Windows PowerShell 5.1 wrote with a byte order mark", async () => {
+    const check = isolate();
+    await expect(run({ liveTemp: { boms: 1 } }, check).result).resolves.toBeUndefined();
+    const [signal] = check.mock.calls[0]?.[0] ?? [];
+    expect(signal?.startsWith(join(packages.link, "sandbox.{"))).toBe(true);
+  });
+
+  it("refuses a signal with more than one byte order mark", async () => {
+    const check = isolate();
+    await expect(run({ liveTemp: { boms: 2 } }, check).result).resolves.toBe("write-not-blocked");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("refuses a writable temp an inner junction redirects away from the real Packages", async () => {
+    const check = isolate();
+    await expect(
+      run({ liveTemp: { redirect: join(root, "redirected", containerFolder()) } }, check).result,
+    ).resolves.toBe("write-not-blocked");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("refuses as unproven a signalled temp file the host cannot resolve", async () => {
+    const check = isolate();
+    await expect(run({ liveTemp: { unwritten: true } }, check).result).resolves.toBe(
+      "preflight-failed",
+    );
     expect(check).not.toHaveBeenCalled();
   });
 
