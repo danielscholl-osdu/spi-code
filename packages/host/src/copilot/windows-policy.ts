@@ -94,18 +94,31 @@ export function checkWindowsCompile(
   return { deviations };
 }
 
-// The runtime writes one compile per distinct policy into the session's policies folder.
+// Whether a parsed compile holds the path as a string anywhere, after JSON decoding.
+function namesPath(value: unknown, path: string): boolean {
+  if (typeof value === "string") return value === path;
+  if (value && typeof value === "object")
+    return Object.values(value).some((item) => namesPath(item, path));
+  return false;
+}
+
+// The runtime writes one compile per distinct policy into the session's policies folder. A
+// candidate that cannot be read or parsed could be this proof's, so it refuses.
 export async function readWindowsCompile(
   sessionDir: string,
   grantPath: string,
 ): Promise<{ compiled: unknown } | { cause: string }> {
   const folder = join(sessionDir, "policies");
   const names = await readdir(folder).catch(() => []);
-  const marker = JSON.stringify(grantPath);
-  const matches: string[] = [];
-  for (const name of names.filter((name) => name.endsWith(".json"))) {
-    const text = await readFile(join(folder, name), "utf8").catch(() => undefined);
-    if (text?.includes(marker)) matches.push(text);
+  const matches: unknown[] = [];
+  for (const name of names.filter((name) => name.toLowerCase().endsWith(".json"))) {
+    let compiled: unknown;
+    try {
+      compiled = JSON.parse(await readFile(join(folder, name), "utf8"));
+    } catch {
+      return { cause: "A compiled sandbox policy could not be read." };
+    }
+    if (namesPath(compiled, grantPath)) matches.push(compiled);
   }
   if (matches.length !== 1)
     return {
@@ -114,9 +127,5 @@ export async function readWindowsCompile(
           ? "Copilot wrote no compiled sandbox policy for the check."
           : "Copilot wrote more than one compiled sandbox policy for the check.",
     };
-  try {
-    return { compiled: JSON.parse(matches[0] as string) };
-  } catch {
-    return { cause: "The compiled sandbox policy could not be read." };
-  }
+  return { compiled: matches[0] };
 }
