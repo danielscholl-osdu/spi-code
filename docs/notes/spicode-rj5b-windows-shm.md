@@ -41,18 +41,22 @@ macOS, SQLite's unix VFS can also return 1546 when a truncate fails, and there i
 something else, so both callers propagate it at once.
 - **Quit:** the lease release waits asynchronously, for up to `LEASE_RELEASE_WAIT_MS` (1000,
   about 2.8 times the slowest measured window) in `apps/desktop/src/lifecycle.ts`. Each try
-  sets SQLite's busy timeout to what is left of that wait, so a competing lock cannot extend
-  it, and a retry whose timer wakes after the wait rethrows the last 1546. Quit still keeps a
+  takes the write lock with `BEGIN IMMEDIATE` under a busy timeout of what is left of that
+  wait, then rechecks the deadline holding the lock and rolls back if it has passed: SQLite's
+  busy wait overshoots its timeout on Windows, and a writer unlocking 10 to 50 ms after the
+  deadline was otherwise cleared at 1051 to 1070 ms. A retry whose timer wakes after the wait
+  rethrows the last 1546. Quit still keeps a
   host's leases rather than clearing them while the host's mapping is present. One window per
   app: the first release claims it before it opens the store, so when a failed quit's cleanup
   stops the host again it keeps the leases whatever the first release did, and they expire on
   their own. macOS has no `-shm` wait and no window, and keeps its 5000 ms busy timeout. The
   wait lives in the desktop so that quit doesn't load the host package into Electron's main
   process.
-- **Quit's worst case** is `quitWorstCaseMs` in `apps/desktop/src/host-tree.ts`: the window's
-  acknowledgement `LEAVE_WAIT_MS` (500), the host tree's `QUIT_BUDGET_MS` (7500) and the lease
-  release, so 9000 ms on Windows and 8000 ms on macOS. macOS's busy timeout is outside that
-  sum, as it was before.
+- **Quit's configured shutdown budget** is `quitWorstCaseMs` in
+  `apps/desktop/src/host-tree.ts`: the window's acknowledgement `LEAVE_WAIT_MS` (500), the
+  host tree's `QUIT_BUDGET_MS` (7500) and the lease release's wait, so 9000 ms on Windows and
+  8000 ms on macOS. The macOS figure excludes the release's 5000 ms busy timeout, which a
+  competing lock can add there, as it could before this change.
 - **Host start:** `openStore` waits synchronously, for up to `SHM_RELEASE_WAIT_MS` (2000) in
   `packages/host/src/store/shm.ts`, before the host serves anything. Only opening the
   connection and entering WAL are retried. The migrations run once after that, and a 1546

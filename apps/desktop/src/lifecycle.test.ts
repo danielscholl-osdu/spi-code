@@ -713,6 +713,40 @@ it.each(["win32", "darwin"] as const)(
   },
 );
 
+it("keeps leases when a competing writer unlocks just after the release's wait on Windows", async () => {
+  const store = leaseStore("just-late-host");
+  const lock = lockFor(store.path, LEASE_RELEASE_WAIT_MS + 40);
+  try {
+    await lock.locked;
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform: "win32" }),
+    ).rejects.toThrow();
+    expect(store.owner()).toBe("just-late-host");
+  } finally {
+    await lock.done;
+    store.close();
+  }
+});
+
+it("rolls back when the release takes a competing writer's lock after its wait has ended", async () => {
+  const store = leaseStore("overshot-host");
+  // SQLite's busy wait can overshoot its timeout: the clock runs four times fast, so the wait
+  // ends 250 ms in, while the busy timeout and the writer's 600 ms lock run in real time.
+  const started = performance.now();
+  const now = () => started + (performance.now() - started) * 4;
+  const lock = lockFor(store.path, 600);
+  try {
+    await lock.locked;
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform: "win32", now }),
+    ).rejects.toThrow(`after its ${LEASE_RELEASE_WAIT_MS} ms wait`);
+    expect(store.owner()).toBe("overshot-host");
+  } finally {
+    await lock.done;
+    store.close();
+  }
+});
+
 it("keeps leases once a competing lock outlasts the release's wait on Windows, and its cleanup keeps them too", async () => {
   const store = leaseStore("locked-host");
   const competitor = new DatabaseSync(store.path);

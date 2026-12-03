@@ -251,7 +251,12 @@ export async function stopHostAndReleaseLeases(
   const deadline = now() + waitMs;
   for (;;) {
     try {
-      releaseLeases(storePath, log, Math.max(0, Math.floor(deadline - now())));
+      releaseLeases(storePath, log, Math.max(0, Math.floor(deadline - now())), () => {
+        if (now() > deadline)
+          throw new Error(
+            `Leases kept: the release took the store's lock after its ${waitMs} ms wait`,
+          );
+      });
       return;
     } catch (error) {
       if ((error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE) throw error;
@@ -263,16 +268,31 @@ export async function stopHostAndReleaseLeases(
   }
 }
 
-function releaseLeases(storePath: string, log: (message: string) => void, busyMs: number): void {
+/**
+ * With `locked`, the release takes the write lock first and calls it holding the lock, so a
+ * busy timeout that overshoots the wait cannot clear the leases late.
+ */
+function releaseLeases(
+  storePath: string,
+  log: (message: string) => void,
+  busyMs: number,
+  locked?: () => void,
+): void {
   const db = new DatabaseSync(storePath);
   try {
     db.exec(`PRAGMA busy_timeout = ${busyMs}; PRAGMA synchronous = FULL`);
+    if (locked) {
+      db.exec("BEGIN IMMEDIATE");
+      locked();
+    }
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'leases'").get()) {
       log("Run store has no leases table; nothing to release");
       return;
     }
     db.exec("UPDATE leases SET owner = NULL, expires_at = 0 WHERE owner IS NOT NULL");
+    if (db.isTransaction) db.exec("COMMIT");
   } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
   }
 }

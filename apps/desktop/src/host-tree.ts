@@ -21,7 +21,11 @@ export const DESCENDANT_REAP_MS = DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS;
 /** Capture, the host's grace and kill wait, then the reap's own wait; the reap never extends it. */
 export const QUIT_BUDGET_MS =
   DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS;
-/** Quit at its slowest: the window's acknowledgement, the host tree's budget, then the lease release. */
+/**
+ * Quit's configured shutdown budget: the window's acknowledgement, the host tree's budget, then
+ * the lease release's wait. It excludes macOS's 5000 ms busy timeout, which bounds a competing
+ * lock on the release there, as it did before the Windows `-shm` wait.
+ */
 export function quitWorstCaseMs(platform: NodeJS.Platform = process.platform): number {
   return LEAVE_WAIT_MS + QUIT_BUDGET_MS + leaseReleaseWaitMs(platform);
 }
