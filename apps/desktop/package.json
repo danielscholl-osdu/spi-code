@@ -44,6 +44,7 @@
       "apps/window/build/**/*",
       "packages/*/dist/**/*",
       "scripts/packaged-host.mjs",
+      "scripts/packaged-mxc.mjs",
       "!**/*.test.js",
       "!**/*.map"
     ],
@@ -68,6 +69,12 @@
     },
     "win": {
       "icon": "build/spi-code.ico",
+      "extraResources": [
+        {
+          "from": "mxc-sdk",
+          "to": "mxc-sdk"
+        }
+      ],
       "target": [
         {
           "target": "nsis",

@@ -20,6 +20,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertMxcEvidence } from "./packaged-mxc.mjs";
 import { generateNotices } from "./third-party-notices.mjs";
 
 const runtimePackages = ["contracts", "core", "tools", "threads", "host"];
@@ -70,23 +71,6 @@ export function packagingEnvironment(inherited) {
   ])
     delete env[key];
   return env;
-}
-
-/**
- * @param {() => void} run
- * @param {(result: string) => void} [print]
- */
-export function runWindowsSandboxProbe(run, print = (result) => console.log(result)) {
-  try {
-    run();
-  } catch (error) {
-    const result = {
-      check: "Windows sandbox probe",
-      observation: "not run",
-      error: error instanceof Error ? error.message : String(error),
-    };
-    print(`Windows sandbox probe result:\n${JSON.stringify(result, null, 2)}`);
-  }
 }
 
 /**
@@ -154,21 +138,7 @@ export function assertRuntimeEvidence(
     typeof runtime.nodeVersion === "string" && /^\d+\.\d+\.\d+$/.test(runtime.nodeVersion),
     "Missing Node version from the packaged host",
   );
-  if (platform === "darwin") {
-    assert.deepEqual(
-      runtime.confinement,
-      { ok: true, data: "spi-code-packaged-mxc\n", afterExit: "not-known" },
-      "The packaged host must run a proven confined command",
-    );
-  } else {
-    const { error, ...result } = record(runtime.confinement);
-    assert.deepEqual(
-      result,
-      { ok: false, refused: "unsupported-platform", code: null },
-      "The packaged host must refuse confined commands on Windows",
-    );
-    assert(typeof error === "string" && error.length > 0, "Missing confinement refusal message");
-  }
+  assertMxcEvidence(runtime.mxc, resources, platform, arch);
   const target = `${platform}-${arch}`;
   const expected = (platform === "win32" ? win32.join : posix.join)(
     resources,
@@ -220,6 +190,11 @@ export async function stageMxcBinaries(stage, platform) {
   for (const name of await readdir(native)) {
     if (!files.includes(name)) await rm(join(native, name), { recursive: true });
   }
+  if (platform === "win32") {
+    const executor = join(stage, "mxc-sdk", "bin", arch, "wxc-exec.exe");
+    await mkdir(dirname(executor), { recursive: true });
+    await cp(join(native, "wxc-exec.exe"), executor);
+  }
 }
 
 /** @param {string} resources @param {keyof typeof mxcTargets} platform */
@@ -238,6 +213,10 @@ async function assertPackagedMxc(resources, platform) {
     "Wrong packaged MXC binaries",
   );
   if (platform === "darwin") await access(join(native, "mxc-exec-mac"), constants.X_OK);
+  else {
+    const executor = join(resources, "mxc-sdk", "bin", arch, "wxc-exec.exe");
+    assert((await stat(executor)).isFile(), "Missing MXC executor outside asar");
+  }
 }
 
 /** @param {string} root @param {string} stage */
@@ -401,6 +380,7 @@ export async function stageRuntimeFiles(root, stage) {
     "apps/desktop/src/preload.cjs",
     "apps/window/build",
     "scripts/packaged-host.mjs",
+    "scripts/packaged-mxc.mjs",
   ]) {
     await mkdir(dirname(join(stage, path)), { recursive: true });
     await cp(join(root, path), join(stage, path), {
@@ -589,20 +569,23 @@ export async function packageDesktop(platform = process.platform) {
       : "";
     await assertPackagedMxc(resources, platform);
     const icon = await assertPackagedIcons(root, platform, bundle, installer);
-    if (windows) {
-      const unpackedMxcBin = join(resources, "app.asar.unpacked", mxcBin);
-      runWindowsSandboxProbe(() =>
-        execFileSync(process.execPath, [join(root, "scripts/windows-sandbox-probe.mjs")], {
+    const { windowsConfinementEnabled } = await import(
+      "../packages/host/dist/scopes/windows-confinement.js"
+    );
+    if (windows && windowsConfinementEnabled(env)) {
+      execFileSync(
+        process.execPath,
+        [
+          join(root, "scripts/windows-sandbox-probe.mjs"),
+          resources,
+          join(output, "windows-sandbox.json"),
+        ],
+        {
           cwd: root,
-          env: {
-            ...env,
-            MXC_FFI_DIR: join(unpackedMxcBin, mxcTargets[platform].arch),
-            SPI_CODE_WINDOWS_MXC_BIN: unpackedMxcBin,
-            PATH: `${process.env.SystemRoot ?? String.raw`C:\Windows`}\\System32;${process.env.PATH ?? ""}`,
-          },
+          env,
           stdio: "inherit",
           timeout: 180_000,
-        }),
+        },
       );
     }
     const reportPath = join(output, "smoke.json");

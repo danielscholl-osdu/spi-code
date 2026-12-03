@@ -2,17 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { KNOWN_SERVICES } from "@spi-code/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MxcApi } from "../scopes/confined.js";
 import { PrivilegedGit, type PrivilegedGitOptions, type WorktreeTarget } from "../scopes/git.js";
 import { ScopeRegistry } from "../scopes/registry.js";
+import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import { ScopeWorkspaces } from "../scopes/workspace.js";
 import { commitChanges, readChanges, readFileDiff } from "./changes.js";
 import { operatorIdentity, parseUserIdentity } from "./identity.js";
@@ -90,6 +100,64 @@ beforeEach(async () => {
 afterEach(async () => {
   db.close();
   await rm(root, { recursive: true, force: true });
+});
+
+it("reads an untracked diff through Windows ProcessContainer only with the switch on", {
+  timeout: 120_000,
+}, async () => {
+  const { target, base, cwd } = await landed();
+  const path = "new file.txt";
+  await writeFile(join(cwd, path), "windows sandbox\n");
+  const executor = String.raw`C:\resources\mxc-sdk\bin\x64\wxc-exec.exe`;
+  const ffi = String.raw`C:\resources\app.asar.unpacked\node_modules\@microsoft\mxc-sdk\bin\x64\mxc_ffi.dll`;
+  const run = vi.fn<MxcApi["run"]>(async (request) => {
+    const temp = request.environment?.TEMP;
+    if (!temp) throw new Error("No Windows temp");
+    const script = await readFile(join(temp, "git.ps1"), "utf8");
+    const encoded = /\$start\.Arguments = .*FromBase64String\('([^']+)'\)/u.exec(script)?.[1];
+    if (!encoded) throw new Error("No Git arguments");
+    expect(Buffer.from(encoded, "base64").toString("utf16le")).toContain(
+      '"hash-object" "-w" "--no-filters" "--" "new file.txt"',
+    );
+    await writeFile(join(temp, "inside"), "x");
+    const oid = await fixtureGit(cwd, "hash-object", "-w", "--no-filters", "--", path);
+    return {
+      stdout: `${request.containerName}:ACCESS_DENIED\r\n${oid}\n`,
+      stderr: "",
+      timedOut: false,
+      exitCode: 0,
+      warnings: [],
+    };
+  });
+  const git = new PrivilegedGit({
+    appData: join(root, "app data"),
+    capturedPath,
+    platform: "win32",
+    mxc: async () => ({
+      getPlatformSupport: () => ({
+        isSupported: true,
+        availableMethods: ["processcontainer"],
+        isolationTier: "base-container",
+      }),
+      windowsBinaries: { executor, ffi, resolvedExecutor: executor, resolvedFfi: ffi },
+      probe: () => ({ tier: "base-container", needsDaclAugmentation: false }),
+      run,
+    }),
+  });
+  try {
+    vi.stubEnv(windowsConfinementSwitch, undefined);
+    expect(await readFileDiff(git, target, base, path)).toMatchObject({ state: "not read" });
+    expect(run).not.toHaveBeenCalled();
+    vi.stubEnv(windowsConfinementSwitch, "1");
+    expect(await readFileDiff(git, target, base, path)).toEqual({
+      state: "read",
+      patch: "--- /dev/null\n+++ b/new file.txt\n@@ -0,0 +1,1 @@\n+windows sandbox\n",
+      truncated: false,
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("a thread's changes", { timeout: 120_000 }, () => {

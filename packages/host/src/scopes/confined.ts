@@ -2,10 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 import { randomUUID } from "node:crypto";
-import { lstat, mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import type { ContainerRequest, ExecutionResult } from "@microsoft/mxc-sdk/v1";
 import { buildSandboxConfig, canonicalSandboxWorkspace, quoteShell } from "../copilot/sandbox.js";
+import {
+  insideCanaryByte,
+  windowsCommandLine,
+  windowsEnvironment,
+  windowsPowerShell,
+  windowsWrapper,
+} from "./confined-windows.js";
+import { resolvePackagedWindowsMxc } from "./packaged-mxc.js";
+import { windowsConfinementEnabled } from "./windows-confinement.js";
 
 export type ConfinementReason =
   | "unsupported-platform"
@@ -56,11 +65,28 @@ export type ConfinedResult = (
 ) & { readonly cleanup?: CleanupFailure };
 
 export interface MxcApi {
-  getPlatformSupport(): { readonly isSupported: boolean; readonly availableMethods: string[] };
+  getPlatformSupport(): {
+    readonly isSupported: boolean;
+    readonly availableMethods: string[];
+    readonly isolationTier?: string;
+    readonly reason?: string;
+    readonly unavailableReasons?: { readonly processcontainer?: string };
+  };
+  probe?(request: ContainerRequest): {
+    readonly tier?: string;
+    readonly needsDaclAugmentation?: boolean;
+    readonly error?: string;
+  };
+  readonly windowsBinaries?: Awaited<ReturnType<typeof resolvePackagedWindowsMxc>>;
   run(request: ContainerRequest): Promise<ExecutionResult>;
 }
 
-export const loadMxc = (): Promise<MxcApi> => import("@microsoft/mxc-sdk/v1");
+export async function loadMxc(): Promise<MxcApi> {
+  const windowsBinaries =
+    process.platform === "win32" ? await resolvePackagedWindowsMxc() : undefined;
+  const sdk = await import("@microsoft/mxc-sdk/v1");
+  return windowsBinaries ? { ...sdk, windowsBinaries } : sdk;
+}
 
 export interface ConfinedCommand {
   readonly binary: string;
@@ -169,6 +195,10 @@ async function judge(value: unknown, proof: string, canary: string): Promise<Con
   ) {
     return notProven;
   }
+  return gitResult(value, proof.length);
+}
+
+function gitResult(value: ExecutionResult, offset: number): ConfinedResult {
   if (value.timedOut) {
     return { ok: false, error: "Git timed out.", code: null, afterExit: "not-known" };
   }
@@ -180,7 +210,161 @@ async function judge(value: unknown, proof: string, canary: string): Promise<Con
       afterExit: "not-known",
     };
   }
-  return { ok: true, data: value.stdout.slice(proof.length), afterExit: "not-known" };
+  return { ok: true, data: value.stdout.slice(offset), afterExit: "not-known" };
+}
+
+function windowsUnavailable(detail: unknown): ConfinedResult {
+  const message = detail instanceof Error ? detail.message : detail;
+  return {
+    ok: false,
+    refused: "mxc-unavailable",
+    error:
+      typeof message === "string" && message.trim()
+        ? message.trim().slice(0, 500)
+        : messages["mxc-unavailable"],
+    code: null,
+  };
+}
+
+async function atRecordedPath(path: string, directory: boolean): Promise<boolean> {
+  if (!isAbsolute(path) || (await realpath(path)) !== path) return false;
+  const info = await lstat(path);
+  return directory ? info.isDirectory() : info.isFile();
+}
+
+async function insideProof(path: string): Promise<boolean> {
+  if (!(await exists(path))) return false;
+  const info = await lstat(path);
+  if (!info.isFile() || info.size !== 1) return false;
+  return (await readFile(path)).equals(Buffer.from([insideCanaryByte]));
+}
+
+async function outsideExists(check: string, path: string): Promise<boolean> {
+  if (!(await atRecordedPath(check, true))) throw new Error("Outside canary folder changed.");
+  return exists(path);
+}
+
+async function configSnapshot(path: string): Promise<Buffer | undefined> {
+  if (!(await atRecordedPath(path, false)) || (await lstat(path)).size > 64 * 1024)
+    return undefined;
+  return readFile(path);
+}
+
+async function runWindows(
+  command: ConfinedCommand,
+  mxc: MxcApi,
+  allocate: (prefix: string) => Promise<string>,
+  run: (request: ContainerRequest) => Promise<unknown>,
+): Promise<ConfinedResult> {
+  const binaries = mxc.windowsBinaries;
+  if (
+    !binaries?.resolvedFfi ||
+    binaries.resolvedFfi !== binaries.ffi ||
+    !binaries.resolvedExecutor ||
+    binaries.resolvedExecutor !== binaries.executor ||
+    !mxc.probe
+  )
+    return windowsUnavailable("MXC did not resolve to SPI Code's packaged native files.");
+
+  const git = join(command.clone, ".git");
+  const config = join(git, "config");
+  let configBefore: Buffer;
+  try {
+    const recorded = await Promise.all([
+      atRecordedPath(command.clone, true),
+      atRecordedPath(command.worktree, true),
+      atRecordedPath(git, true),
+    ]);
+    if (!recorded.every(Boolean)) return refuse("workspace-not-trusted");
+    const snapshot = await configSnapshot(config);
+    if (!snapshot) return refuse("workspace-not-trusted");
+    configBefore = snapshot;
+  } catch {
+    return refuse("workspace-not-trusted");
+  }
+
+  const temp = await allocate("run-");
+  const check = await allocate("check-");
+  const workspace = await canonicalSandboxWorkspace({
+    clonePath: command.clone,
+    worktreePath: command.worktree,
+    tempPath: temp,
+    toolchainPaths: command.readonlyPaths,
+  });
+  if (workspace.clonePath !== command.clone || workspace.worktreePath !== command.worktree)
+    return refuse("workspace-not-trusted");
+  const filesystem = buildSandboxConfig(workspace).userPolicy?.filesystem;
+  const checkPath = await realpath(check);
+  const outside = join(checkPath, "outside");
+  const writable = filesystem?.readwritePaths ?? [];
+  if (!filesystem || writable.some((path) => within(path, outside)) || !isAbsolute(command.binary))
+    return refuse("setup-failed");
+
+  const inside = join(workspace.tempPath, "inside");
+  const id = `spi-confined-${randomUUID()}`;
+  const proof = `${id}:ACCESS_DENIED`;
+  const script = join(workspace.tempPath, "git.ps1");
+  await writeFile(script, windowsWrapper(command, outside, inside, config, proof), { flag: "wx" });
+  const request: ContainerRequest = {
+    containment: { type: "processcontainer" },
+    containerName: id,
+    filesystem: {
+      readwritePaths: [...writable],
+      readonlyPaths: [...(filesystem.readonlyPaths ?? [])],
+    },
+    network: {
+      egress: { default: "deny" },
+      ingress: { default: "deny", hostLoopback: "deny" },
+    },
+    ui: { disable: false, clipboard: "none", allowInputInjection: false },
+    environment: windowsEnvironment(command.env, workspace.tempPath),
+    inheritDefaultEnvironment: false,
+    workingDirectory: workspace.worktreePath,
+    timeoutMs: command.timeoutMs,
+    command: windowsCommandLine([
+      windowsPowerShell(command.env.SystemRoot),
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      script,
+    ]),
+  };
+  try {
+    const support = mxc.getPlatformSupport();
+    const probe = mxc.probe(request);
+    if (
+      !support.isSupported ||
+      !support.availableMethods.includes("processcontainer") ||
+      support.isolationTier !== "base-container" ||
+      probe.tier !== "base-container" ||
+      probe.needsDaclAugmentation !== false ||
+      probe.error !== undefined
+    )
+      return windowsUnavailable(
+        probe.error || support.unavailableReasons?.processcontainer || support.reason,
+      );
+  } catch (error) {
+    return windowsUnavailable(error);
+  }
+
+  const result = await run(request);
+  if (!isExecutionResult(result)) return uncertain;
+  const [outsideWritten, insideWritten, configAfter] = await Promise.all([
+    outsideExists(checkPath, outside),
+    insideProof(inside),
+    configSnapshot(config),
+  ]);
+  const offset = result.stdout.startsWith(`${proof}\r\n`)
+    ? proof.length + 2
+    : result.stdout.startsWith(`${proof}\n`)
+      ? proof.length + 1
+      : 0;
+  if (outsideWritten || !insideWritten || !configAfter?.equals(configBefore) || offset === 0)
+    return notProven;
+  return gitResult(result, offset);
 }
 
 export async function runConfined(
@@ -188,16 +372,19 @@ export async function runConfined(
   load: () => Promise<MxcApi> = loadMxc,
   platform: NodeJS.Platform = process.platform,
 ): Promise<ConfinedResult> {
-  if (platform !== "darwin") return refuse("unsupported-platform");
+  const windows = platform === "win32" && windowsConfinementEnabled();
+  if (platform !== "darwin" && !windows) return refuse("unsupported-platform");
   let mxc: MxcApi;
   try {
     mxc = await load();
-    const support = mxc.getPlatformSupport();
-    if (!support.isSupported || !support.availableMethods.includes("seatbelt")) {
-      return refuse("mxc-unavailable");
+    if (!windows) {
+      const support = mxc.getPlatformSupport();
+      if (!support.isSupported || !support.availableMethods.includes("seatbelt")) {
+        return refuse("mxc-unavailable");
+      }
     }
-  } catch {
-    return refuse("mxc-unavailable");
+  } catch (error) {
+    return windows ? windowsUnavailable(error) : refuse("mxc-unavailable");
   }
   const allocated: string[] = [];
   const allocate = async (prefix: string) => {
@@ -208,7 +395,7 @@ export async function runConfined(
   let launched = false;
   let outcome: ConfinedResult;
   try {
-    outcome = await launch();
+    outcome = windows ? await runWindows(command, mxc, allocate, run) : await launch();
   } catch {
     outcome = launched ? uncertain : refuse("setup-failed");
   }
@@ -217,6 +404,11 @@ export async function runConfined(
   );
   const failed = allocated.filter((_, index) => removals[index]?.status === "rejected");
   return failed.length > 0 ? { ...outcome, cleanup: { failed } } : outcome;
+
+  function run(request: ContainerRequest): Promise<unknown> {
+    launched = true;
+    return mxc.run(request);
+  }
 
   async function launch(): Promise<ConfinedResult> {
     const temp = await allocate("run-");
@@ -241,8 +433,7 @@ export async function runConfined(
       `printf '%s\\n' ${quoteShell(`${id}:EPERM`)}`,
       `exec ${[command.binary, ...command.args].map(quoteShell).join(" ")}`,
     ].join("; ");
-    launched = true;
-    const result: unknown = await mxc.run({
+    const result = await run({
       containment: {
         type: "seatbelt",
         config: { guiAccess: false, nestedPty: false, keychainAccess: false },

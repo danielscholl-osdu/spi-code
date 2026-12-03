@@ -15,7 +15,6 @@ import {
   assertWindowsIconResources,
   icnsFrameSizes,
   icoFrameSizes,
-  runWindowsSandboxProbe,
   stageIconAssets,
   stageMxcBinaries,
   stageRuntimeFiles,
@@ -198,6 +197,7 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
       "apps/desktop/src/preload.cjs",
       "apps/window/build/index.html",
       "scripts/packaged-host.mjs",
+      "scripts/packaged-mxc.mjs",
       ...["report", "messages", "listeners", "snapshot", "supervision"].map(
         (name) => `apps/desktop/dist/smoke-${name}.js`,
       ),
@@ -288,6 +288,10 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
 
     expect(await readdir(bin)).toEqual([arch]);
     expect((await readdir(target)).sort()).toEqual([...expected].sort());
+    if (platform === "win32")
+      expect(await readFile(join(stage, "mxc-sdk", "bin", arch, "wxc-exec.exe"), "utf8")).toBe(
+        "wxc-exec.exe",
+      );
   });
 
   it("fails the staging install when its lockfile does not match a manifest", async () => {
@@ -323,24 +327,6 @@ describe("packaged smoke gate", () => {
     );
   });
 
-  it("continues to the packaged smoke when the Windows sandbox probe throws", () => {
-    const output: string[] = [];
-    let smokeStarted = false;
-    expect(() => {
-      runWindowsSandboxProbe(
-        () => {
-          throw new Error("probe timed out");
-        },
-        (result) => output.push(result),
-      );
-      smokeStarted = true;
-    }).not.toThrow();
-    expect(smokeStarted).toBe(true);
-    expect(output.join("\n")).toContain('"check": "Windows sandbox probe"');
-    expect(output.join("\n")).toContain('"observation": "not run"');
-    expect(output.join("\n")).toContain('"error": "probe timed out"');
-  });
-
   it("waits for a PID value instead of accepting an empty file", async () => {
     const values = ["", "4242"];
     await expect(waitFor(async () => parseProbePid(values.shift() ?? ""), 500)).resolves.toBe(4242);
@@ -369,10 +355,23 @@ describe("packaged smoke gate", () => {
     code: null,
     error: "Confined Git is not available on this platform yet.",
   };
+  const windowsMxc = (root: string) => {
+    const executor = win32.join(root, "mxc-sdk", "bin", "x64", "wxc-exec.exe");
+    const ffi = win32.join(
+      root,
+      "app.asar.unpacked/node_modules/@microsoft/mxc-sdk/bin/x64/mxc_ffi.dll",
+    );
+    return {
+      switch: "SPI_CODE_WINDOWS_CONFINEMENT",
+      binaries: { executor, ffi, resolvedExecutor: executor, resolvedFfi: ffi },
+      off: refusal,
+      on: { ...refusal, refused: "mxc-unavailable", error: "PSEC is not enabled" },
+    };
+  };
   const evidence = {
     hostPid: 42,
     nodeVersion: "24.0.0",
-    confinement: confined,
+    mxc: { confined },
     runtimePath: `${resources}/app.asar.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime`,
     transport: "stdio",
     handshakeMs: 104.5,
@@ -409,7 +408,7 @@ describe("packaged smoke gate", () => {
           { mainPid: 41, hostPid: 42 },
           {
             ...evidence,
-            confinement: platform === "win32" ? refusal : confined,
+            mxc: platform === "win32" ? windowsMxc(root) : { confined },
             runtimePath,
             listenerCheck: { ...evidence.listenerCheck, scanDurationMs },
           },
@@ -435,7 +434,7 @@ describe("packaged smoke gate", () => {
     const check = (path: string, overrides: Record<string, unknown> = {}) =>
       assertRuntimeEvidence(
         { mainPid: 41, hostPid: 42 },
-        { ...evidence, confinement: refusal, runtimePath: path, ...overrides },
+        { ...evidence, mxc: windowsMxc(windowsResources), runtimePath: path, ...overrides },
         windowsResources,
         "win32",
         "x64",
@@ -465,14 +464,17 @@ describe("packaged smoke gate", () => {
       runtimePath.replace("C:\\artifacts", "C:\\external"),
     ])
       expect(() => check(path)).toThrow();
-    for (const confinement of [
+    const mxc = windowsMxc(windowsResources);
+    for (const invalid of [
       undefined,
-      confined,
-      { ok: true },
-      { ...refusal, error: "" },
-      { ok: false, uncertain: "outcome-not-known", error: "No result", code: null },
+      { confined },
+      { ...mxc, off: { ...refusal, error: "" } },
+      { ...mxc, on: { ...mxc.on, error: "No result" } },
+      { ...mxc, on: { ok: false, uncertain: "outcome-not-known", error: "No result", code: null } },
+      { ...mxc, binaries: { ...mxc.binaries, resolvedFfi: "C:\\external\\mxc_ffi.dll" } },
+      { ...mxc, binaries: { ...mxc.binaries, resolvedExecutor: null } },
     ])
-      expect(() => check(runtimePath, { confinement })).toThrow();
+      expect(() => check(runtimePath, { mxc: invalid })).toThrow();
   });
   it.each([
     undefined,
@@ -484,7 +486,7 @@ describe("packaged smoke gate", () => {
     expect(() =>
       assertRuntimeEvidence(
         { mainPid: 41, hostPid: 42 },
-        { ...evidence, confinement },
+        { ...evidence, mxc: { confined: confinement } },
         resources,
         "darwin",
         "arm64",
