@@ -598,6 +598,58 @@ it("on Windows, does not hard-kill a host whose pid goes within the grace but wh
 });
 
 it.each([
+  ["already gone", 0, 0, false, undefined],
+  ["gone within the grace", 300, 300, false, undefined],
+  ["never gone", Number.POSITIVE_INFINITY, 3000, true, "Could not stop host"],
+])(
+  "on Windows, a graceful stop that fails leaves the host's exit to its pid: %s",
+  async (_name, goneAt, endsAt, killed, rejection) => {
+    const clock = virtualClock();
+    const host = stubbornHost();
+    host.stop.mockImplementation(() => Promise.reject(new Error("Could not stop host")));
+    host.kill.mockImplementation(() => {});
+    const gone = () => clock.now() >= goneAt;
+    const result = timed(
+      clock,
+      stopWithin(host.stop, host.kill, { gone, schedule: clock.schedule, log: vi.fn() }),
+    );
+    await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
+    expect(result.at).toBe(endsAt);
+    expect((result.error as Error | undefined)?.message).toBe(rejection);
+    expect(host.kill).toHaveBeenCalledTimes(killed ? 1 : 0);
+  },
+);
+
+it("propagates a failed graceful stop at once where the pid is not read", async () => {
+  const host = stubbornHost();
+  host.stop.mockImplementation(() => Promise.reject(new Error("Could not stop host")));
+  await expect(stopWithin(host.stop, host.kill, { log: vi.fn() })).rejects.toThrow(
+    "Could not stop host",
+  );
+  expect(host.kill).not.toHaveBeenCalled();
+});
+
+it("on Windows, reads the pid once more when the kill wait ends between two polls", async () => {
+  const clock = virtualClock();
+  const { host, gone } = goneAfterKill(clock, HOST_KILL_WAIT_MS - 10);
+  const carry = { ms: -1 };
+  const result = timed(
+    clock,
+    stopWithin(host.stop, host.kill, {
+      gone,
+      carry,
+      now: clock.now,
+      schedule: clock.schedule,
+      log: vi.fn(),
+    }),
+  );
+  await clock.advanceTo(HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS);
+  expect(host.kill).toHaveBeenCalledOnce();
+  expect(result).toEqual({ at: HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS });
+  expect(carry.ms).toBe(0);
+});
+
+it.each([
   ["win32", undefined],
   ["darwin", "kill ESRCH"],
 ] as const)(
@@ -826,11 +878,11 @@ it.each([
 );
 
 /**
- * How far past its deadline a release may end, for Windows' timer and the scheduler: up to 171 ms
- * measured on a busy Surface. Given its whole wait as one busy timeout, a 3500 ms release ended
- * 425 to 524 ms past it.
+ * A real-time watchdog on a release's end, loose for CI's scheduler: on the Surface a release ended
+ * up to 52 ms past its deadline idle, 171 ms on a busy host and 409 ms with every core busy. The
+ * virtual-clock tests below pin the deadline itself.
  */
-const RELEASE_END_SLACK_MS = 300;
+const RELEASE_WATCHDOG_MS = 1000;
 
 /** With `gated`, the lock's `ms` count from `start()` rather than from taking the lock. */
 function lockFor(path: string, ms: number, gated = false) {
@@ -939,20 +991,33 @@ it("ends the release at its deadline while a real writer holds the store past it
   // A long wait, so the busy timeout's overshoot stands clear of the scheduler's.
   const waitMs = 3000;
   const carry = { ms: 500 };
-  const lock = lockFor(store.path, waitMs + carry.ms + 1000);
+  const lock = lockFor(store.path, waitMs + carry.ms + RELEASE_WATCHDOG_MS + 500, true);
+  // The writer's countdown starts when the release reads its start, the clock's first read after the stop.
+  let stopped = false;
+  let started = 0;
+  const now = () => {
+    const at = performance.now();
+    if (stopped && !started) {
+      started = at;
+      lock.start();
+    }
+    return at;
+  };
   try {
     await lock.locked;
-    const started = performance.now();
     await expect(
-      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), {
-        platform: "win32",
-        carry,
-        waitMs,
-      }),
+      stopHostAndReleaseLeases(
+        async () => {
+          stopped = true;
+        },
+        store.path,
+        vi.fn(),
+        { platform: "win32", carry, waitMs, now },
+      ),
     ).rejects.toMatchObject({ errcode: SQLITE_BUSY });
     const elapsed = performance.now() - started;
     expect(elapsed).toBeGreaterThanOrEqual(waitMs + carry.ms);
-    expect(elapsed).toBeLessThan(waitMs + carry.ms + RELEASE_END_SLACK_MS);
+    expect(elapsed).toBeLessThan(waitMs + carry.ms + RELEASE_WATCHDOG_MS);
     expect(store.owner()).toBe("carried-locked-host");
   } finally {
     await lock.done;
@@ -966,14 +1031,27 @@ it("keeps leases once a competing lock outlasts the release's wait on Windows, a
   competitor.exec("BEGIN IMMEDIATE");
   const window = { claimed: false };
   const log = vi.fn();
+  let stopped = false;
+  let started = 0;
+  const now = () => {
+    const at = performance.now();
+    if (stopped && !started) started = at;
+    return at;
+  };
   try {
-    const started = performance.now();
     await expect(
-      stopHostAndReleaseLeases(async () => {}, store.path, log, { platform: "win32", window }),
+      stopHostAndReleaseLeases(
+        async () => {
+          stopped = true;
+        },
+        store.path,
+        log,
+        { platform: "win32", window, now },
+      ),
     ).rejects.toMatchObject({ errcode: 5 });
     const elapsed = performance.now() - started;
     expect(elapsed).toBeGreaterThanOrEqual(LEASE_RELEASE_WAIT_MS);
-    expect(elapsed).toBeLessThan(LEASE_RELEASE_WAIT_MS + RELEASE_END_SLACK_MS);
+    expect(elapsed).toBeLessThan(LEASE_RELEASE_WAIT_MS + RELEASE_WATCHDOG_MS);
     competitor.exec("ROLLBACK");
     const cleanup = performance.now();
     await stopHostAndReleaseLeases(async () => {}, store.path, log, { platform: "win32", window });

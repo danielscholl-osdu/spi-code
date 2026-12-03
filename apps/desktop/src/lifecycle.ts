@@ -283,7 +283,18 @@ export async function stopWithin(
   }: StopBound = {},
 ): Promise<void> {
   if (carry) carry.ms = 0;
-  const exited = stop().then(() => "exited" as const);
+  // Where the pid is read, a stop that fails (Electron's kill() is false once the process has
+  // gone but before its exit is reported) leaves the host's exit to the pid's polls.
+  let failed: { error: unknown } | undefined;
+  const exited = stop().then(
+    () => "exited" as const,
+    (error: unknown) => {
+      if (!gone) throw error;
+      if (gone()) return "exited" as const;
+      failed = { error };
+      return new Promise<never>(() => {});
+    },
+  );
   const grace = wait(graceMs, schedule);
   const graceGone = poll(gone, pollMs, schedule);
   try {
@@ -312,6 +323,8 @@ export async function stopWithin(
     killed.cancel();
     killedGone.cancel();
   }
+  if (gone?.()) return keep();
+  if (failed) throw failed.error;
   throw new Error(`Host did not exit within ${killWaitMs} ms of a hard kill`);
 }
 

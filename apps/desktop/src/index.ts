@@ -35,7 +35,12 @@ function saveReport(report: unknown): void {
 function fail(error: unknown): void {
   if (failing) return;
   failing = true;
-  setTimeout(() => process.exit(1), 2000).unref();
+  // A failed quit's cleanup ends by the quit's own deadline, not 2 s after the failure.
+  const deadline = desktop.stopDeadline();
+  setTimeout(
+    () => process.exit(1),
+    deadline === undefined ? 2000 : Math.max(0, deadline - performance.now()),
+  ).unref();
   console.error(error);
   try {
     if (smoke) saveReport({ error: error instanceof Error ? error.message : String(error) });

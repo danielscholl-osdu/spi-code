@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,6 +75,10 @@ function harness() {
   };
 }
 
+type StopHostTree = (pid: number | undefined, stop: () => Promise<void>) => Promise<void>;
+/** One host-tree mock per test, so a test's spy never races a second registration of the module. */
+const hostTree: { stop?: StopHostTree | undefined } = {};
+
 const originalArgv = process.argv;
 beforeEach(() => {
   vi.resetModules();
@@ -83,11 +87,13 @@ beforeEach(() => {
   vi.doMock("electron", () => current);
   vi.doMock("./host-tree.js", async (original) => ({
     ...(await original<typeof import("./host-tree.js")>()),
-    stopHostTree: (_pid: number, stop: () => Promise<void>) => stop(),
+    stopHostTree: ((pid, stop) =>
+      hostTree.stop ? hostTree.stop(pid, stop) : stop()) as StopHostTree,
   }));
   process.argv = ["electron", "."];
 });
 afterEach(() => {
+  hostTree.stop = undefined;
   process.argv = originalArgv;
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -292,6 +298,93 @@ it.each(["load", "run"])(
     expect(current.app.exit).not.toHaveBeenCalledWith(0);
   },
 );
+
+function treeSpy(during: (pid: number | undefined) => Promise<void> = async () => {}) {
+  const tree = vi.fn<StopHostTree>(async (pid, stop) => {
+    await during(pid);
+    await stop();
+  });
+  hostTree.stop = tree;
+  return tree;
+}
+
+// Electron has not reported the exit, but the pid has gone, and the store cannot be read.
+function exitPendingWithAFailingRelease(current: ReturnType<typeof harness>) {
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+  });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  current.host.kill.mockImplementation(() => true);
+  writeFileSync(join(current.directory, "runs.sqlite"), "x".repeat(4096));
+}
+
+it("holds restarts before capturing the host's tree, so a crash during the capture is never replaced", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  const pids = [41001, 41002];
+  current.utilityProcess.fork.mockImplementation(() => {
+    const host = Object.assign(new EventEmitter(), { pid: pids.shift(), kill: vi.fn(() => true) });
+    return host as unknown as typeof current.host;
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const tree = treeSpy(async () => {
+    const crashed = current.utilityProcess.fork.mock.results[0]?.value as EventEmitter | undefined;
+    if (!crashed) throw new Error("No host was forked");
+    crashed.emit("exit", 1);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+  const { createDesktop } = await import("./start.js");
+  const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+  (await desktop.start())?.startHost();
+  await desktop.stopHost();
+  expect(tree).toHaveBeenCalledExactlyOnceWith(41001, expect.any(Function));
+  expect(current.utilityProcess.fork).toHaveBeenCalledOnce();
+});
+
+it("skips the tree when a failed stop's cleanup finds the host it confirmed gone, and keeps the first deadline", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  exitPendingWithAFailingRelease(current);
+  const tree = treeSpy();
+  const { createDesktop } = await import("./start.js");
+  const { LEASE_RELEASE_WAIT_MS } = await import("./lifecycle.js");
+  const { QUIT_BUDGET_MS } = await import("./host-tree.js");
+  const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+  (await desktop.start())?.startHost();
+  expect(desktop.stopDeadline()).toBeUndefined();
+  const started = performance.now();
+  await expect(desktop.stopHost()).rejects.toMatchObject({ errcode: 26 });
+  const deadline = desktop.stopDeadline() ?? 0;
+  expect(deadline - started).toBeGreaterThanOrEqual(QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS);
+  expect(deadline - started).toBeLessThan(QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS + 100);
+  await desktop.stopHost();
+  expect(tree).toHaveBeenCalledOnce();
+  expect(desktop.stopDeadline()).toBe(deadline);
+});
+
+it("ends a failed quit's cleanup by the quit's own deadline, not 2 s after the failure", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  exitPendingWithAFailingRelease(current);
+  const { QUIT_BUDGET_MS } = await import("./host-tree.js");
+  const { LEASE_RELEASE_WAIT_MS } = await import("./lifecycle.js");
+  const now = performance.now.bind(performance);
+  let spent = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now() + spent);
+  // The tree and the release use the quit's whole budget, and the release fails 400 ms past it.
+  const tree = treeSpy(async () => {
+    spent = QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS + 400;
+  });
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await import("./index.js");
+  await vi.waitFor(() => expect(current.utilityProcess.fork).toHaveBeenCalledOnce());
+  current.app.emit("before-quit", { preventDefault: vi.fn() });
+  await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1), { timeout: 1000 });
+  await vi.waitFor(() => expect(current.app.exit).toHaveBeenCalledWith(1));
+  expect(tree).toHaveBeenCalledOnce();
+});
 
 it("pins the preload malformed probe version to PROTOCOL_VERSION", () => {
   const ipcRenderer = new EventEmitter();
