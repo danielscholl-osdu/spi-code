@@ -29,6 +29,7 @@ import {
   HOST_KILL_WAIT_MS,
   HOST_STOP_GRACE_MS,
   hostGone,
+  LEASE_RELEASE_BUSY_STEP_MS,
   LEASE_RELEASE_BUSY_TIMEOUT_MS,
   LEASE_RELEASE_RETRY_MS,
   LEASE_RELEASE_WAIT_MS,
@@ -802,10 +803,10 @@ it("propagates 1546 at once on macOS, where SQLite returns it for any failed tru
 });
 
 it.each([
-  ["win32", 2, LEASE_RELEASE_WAIT_MS - 2 * LEASE_RELEASE_RETRY_MS],
+  ["win32", 2, LEASE_RELEASE_BUSY_STEP_MS],
   ["darwin", 0, LEASE_RELEASE_BUSY_TIMEOUT_MS],
 ] as const)(
-  "sets the release's busy timeout on %s: what is left of the wait on Windows, 5000 ms on macOS",
+  "sets the release's busy timeout on %s: 100 ms an attempt on Windows, 5000 ms on macOS",
   async (platform, mappedFor, busyMs) => {
     const store = leaseStore("busy-host");
     const mapped = shmMappedOn(LEASES_TABLE, mappedFor);
@@ -823,6 +824,13 @@ it.each([
     }
   },
 );
+
+/**
+ * How far past its deadline a release may end, for Windows' timer and the scheduler: up to 171 ms
+ * measured on a busy Surface. Given its whole wait as one busy timeout, a 3500 ms release ended
+ * 425 to 524 ms past it.
+ */
+const RELEASE_END_SLACK_MS = 300;
 
 /** With `gated`, the lock's `ms` count from `start()` rather than from taking the lock. */
 function lockFor(path: string, ms: number, gated = false) {
@@ -897,11 +905,22 @@ it("keeps leases when a competing writer unlocks just after the release's wait o
 
 it("rolls back when the release takes a competing writer's lock after its wait has ended", async () => {
   const store = leaseStore("overshot-host");
-  // SQLite's busy wait can overshoot its timeout: the clock runs four times fast, so the wait
-  // ends 250 ms in, while the busy timeout and the writer's 600 ms lock run in real time.
-  const started = performance.now();
-  const now = () => started + (performance.now() - started) * 4;
-  const lock = lockFor(store.path, 600);
+  // SQLite's busy wait can overshoot its timeout under load: once the release starts waiting on
+  // the writer's 50 ms lock, the clock is past the release's wait.
+  const lock = lockFor(store.path, 50, true);
+  let waited = false;
+  const now = () => performance.now() + (waited ? 2 * LEASE_RELEASE_WAIT_MS : 0);
+  const exec = DatabaseSync.prototype.exec;
+  const begin = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+    this: DatabaseSync,
+    sql,
+  ) {
+    if (sql === "BEGIN IMMEDIATE") {
+      lock.start();
+      waited = true;
+    }
+    return exec.call(this, sql);
+  });
   try {
     await lock.locked;
     await expect(
@@ -909,10 +928,37 @@ it("rolls back when the release takes a competing writer's lock after its wait h
     ).rejects.toThrow(`after its ${LEASE_RELEASE_WAIT_MS} ms wait`);
     expect(store.owner()).toBe("overshot-host");
   } finally {
+    begin.mockRestore();
     await lock.done;
     store.close();
   }
 });
+
+it("ends the release at its deadline while a real writer holds the store past it on Windows", async () => {
+  const store = leaseStore("carried-locked-host");
+  // A long wait, so the busy timeout's overshoot stands clear of the scheduler's.
+  const waitMs = 3000;
+  const carry = { ms: 500 };
+  const lock = lockFor(store.path, waitMs + carry.ms + 1000);
+  try {
+    await lock.locked;
+    const started = performance.now();
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), {
+        platform: "win32",
+        carry,
+        waitMs,
+      }),
+    ).rejects.toMatchObject({ errcode: SQLITE_BUSY });
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(waitMs + carry.ms);
+    expect(elapsed).toBeLessThan(waitMs + carry.ms + RELEASE_END_SLACK_MS);
+    expect(store.owner()).toBe("carried-locked-host");
+  } finally {
+    await lock.done;
+    store.close();
+  }
+}, 10000);
 
 it("keeps leases once a competing lock outlasts the release's wait on Windows, and its cleanup keeps them too", async () => {
   const store = leaseStore("locked-host");
@@ -926,8 +972,8 @@ it("keeps leases once a competing lock outlasts the release's wait on Windows, a
       stopHostAndReleaseLeases(async () => {}, store.path, log, { platform: "win32", window }),
     ).rejects.toMatchObject({ errcode: 5 });
     const elapsed = performance.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(LEASE_RELEASE_WAIT_MS - 100);
-    expect(elapsed).toBeLessThan(LEASE_RELEASE_WAIT_MS + 2000);
+    expect(elapsed).toBeGreaterThanOrEqual(LEASE_RELEASE_WAIT_MS);
+    expect(elapsed).toBeLessThan(LEASE_RELEASE_WAIT_MS + RELEASE_END_SLACK_MS);
     competitor.exec("ROLLBACK");
     const cleanup = performance.now();
     await stopHostAndReleaseLeases(async () => {}, store.path, log, { platform: "win32", window });
@@ -1057,13 +1103,20 @@ it("retries SQLite's busy on Windows until the wait ends, then rethrows the last
   const kept = leaseStore("busy-host");
   const held = syntheticDelay();
   busy = busyUntil(held.now, Number.POSITIVE_INFINITY);
+  const exec = vi.spyOn(DatabaseSync.prototype, "exec");
   try {
     await expect(
       stopHostAndReleaseLeases(async () => {}, kept.path, vi.fn(), held),
     ).rejects.toMatchObject({ errcode: SQLITE_BUSY });
     expect(held.now()).toBe(LEASE_RELEASE_WAIT_MS);
+    // 100 ms an attempt, and none inside the wait's last 100 ms, where Windows' sleeps overshoot.
+    const pragmas = exec.mock.calls.flatMap(([sql]) => sql.match(/busy_timeout = \d+/u) ?? []);
+    expect(pragmas).toEqual(
+      [...Array(33).fill(100), 75, 50, 25, 0, 0, 0, 0, 0].map((ms) => `busy_timeout = ${ms}`),
+    );
     expect(kept.owner()).toBe("busy-host");
   } finally {
+    exec.mockRestore();
     busy.mockRestore();
     kept.close();
   }
