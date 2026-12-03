@@ -33,8 +33,9 @@ it.skipIf(process.platform !== "win32").each(["'", "‘", "’", "‚", "‛"])(
   (quote) => {
     const value = `managed app ${quote}quote${quote}\\probe.cs`;
     const command = `[Console]::Write([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(${psLiteral(value)})))`;
+    const systemRoot = process.env.SystemRoot ?? String.raw`C:\Windows`;
     const result = spawnSync(
-      "powershell.exe",
+      win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
       { encoding: "utf8", timeout: 10_000 },
     );

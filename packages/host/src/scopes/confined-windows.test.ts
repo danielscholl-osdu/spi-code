@@ -15,7 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { windowsCommandLine, windowsEnvironment, windowsWrapper } from "./confined-windows.js";
+import {
+  windowsCommandLine,
+  windowsEnvironment,
+  windowsPowerShell,
+  windowsWrapper,
+} from "./confined-windows.js";
 
 const argvSource = "process.stdout.write(JSON.stringify(process.argv.slice(1)))";
 const argv = [
@@ -234,6 +239,9 @@ function run(program: string, args: string[]) {
 it.skipIf(process.platform !== "win32")(
   "runs the proof wrapper in Windows PowerShell with writable, missing and access-denied files",
   async () => {
+    const systemRoot = process.env.SystemRoot ?? String.raw`C:\Windows`;
+    const system32 = join(systemRoot, "System32");
+    const powershell = windowsPowerShell(systemRoot);
     const root = await mkdtemp(join(tmpdir(), "spi managed app ‘quote’-"));
     const protectedDirectory = join(root, "protected");
     const config = join(root, "config");
@@ -243,14 +251,14 @@ it.skipIf(process.platform !== "win32")(
     const git = { binary: process.execPath, args: ["-e", argvSource, "--", ...argv] };
 
     function acl(path: string, ...args: string[]) {
-      const result = run("icacls.exe", [path, ...args]);
+      const result = run(join(system32, "icacls.exe"), [path, ...args]);
       expect(result.status, result.stdout + result.stderr).toBe(0);
     }
 
     async function execute(target: string, state: string) {
       const inside = join(root, `inside-${state}`);
       await writeFile(script, windowsWrapper(git, target, inside, config, proof));
-      const result = run("powershell.exe", [
+      const result = run(powershell, [
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
@@ -278,7 +286,7 @@ it.skipIf(process.platform !== "win32")(
       expect(missing.exit, missing.stderr).toBe(98);
       expect(missing.stdout).toBe("");
 
-      const user = run("whoami.exe", ["/user", "/fo", "csv", "/nh"]);
+      const user = run(join(system32, "whoami.exe"), ["/user", "/fo", "csv", "/nh"]);
       expect(user.status, user.stderr).toBe(0);
       const sid = /S-1-[\d-]+/u.exec(user.stdout)?.[0];
       if (!sid) throw new Error("Could not resolve the Windows test account SID");
