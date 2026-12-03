@@ -1373,7 +1373,10 @@ export async function runWindowsSandboxPreflight(
       )
         return "credential-environment";
 
-      const read = await readWindowsCompile(compile.sessionDir, grant.path);
+      const read = await sandboxRpc(
+        () => readWindowsCompile(compile.sessionDir, grant.path),
+        deadline - performance.now(),
+      );
       if ("cause" in read) return "sandbox-not-attested";
       const compiled = checkWindowsCompile(read.compiled, compile.sessionDir, {
         readonlyPaths,

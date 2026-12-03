@@ -15,7 +15,7 @@ A thread confined with the drive grant gets a `thread.sandbox` notice with `repo
 
 ## The compile check
 
-The runtime writes each distinct policy it compiles to `<app data>\copilot\session-state\<session id>\policies\<hash>.json`. SDK 2.0.2 has no RPC that returns it. After the main probe the host reads that folder and takes the one file that contains the probe's own `granted.txt` path; none, more than one, or one that does not parse refuses with `sandbox-not-attested`. Other files are ignored, including the compile an earlier proof of the same session wrote for its own grant.
+The runtime writes each distinct policy it compiles to `<app data>\copilot\session-state\<session id>\policies\<hash>.json`. SDK 2.0.2 has no RPC that returns it. After the main probe the host parses every `.json` file in that folder and takes the one whose decoded strings include the probe's own `granted.txt` path. It matches after JSON decoding, never on raw text, so a path spelled through an escape such as `\u0067` counts the same as a plain one. None or more than one refuses with `sandbox-not-attested`, and so does any file that cannot be read or parsed, since it could be the probe's. Parsed files that do not name the grant are ignored, including the compile an earlier proof of the same session wrote for its own grant. The scan runs within the proof's remaining deadline; a read that outlasts it fails the preflight.
 
 That file must equal, exactly, what SPI asked for plus the session's own paths: `events.jsonl` read-only, `files` read-write, `clearPolicyOnExit: true`, `captureDenials` in `block` mode to `sandbox-denials\denials.json`, version `1.0.0`, and network deny for egress, ingress and host loopback. The runtime names those three session paths with `\` on any host, so the check does not build them with the host's `path.join`. Path lists compare as sets. Any other key or value refuses, except the named deviations in `windows-policy.ts`. Each is allowed only with exactly its value: the same key with another value, a wider one or one missing its shape (`processContainer: {}`, `ui: {}`) refuses. A compile without a deviation passes and names none.
 
@@ -32,7 +32,7 @@ It maps to `ui.disable: false`, a Win32k and UI grant that lets processes such a
 
 ## The listing probe
 
-The main probe lists a host-made folder outside every grant that holds one file with a random name (`Get-ChildItem -Force -Name`); a grant that covers the folder refuses before the probe runs. The result is reported, never enforced: `visible` when the listing is exactly that name, `hidden` when it is empty, denied or not found, and `not-read` otherwise. It shows in the confined state and in the packaged smoke's `runtime.json`, which reads `not-read` because the smoke never confines.
+The main probe lists a host-made folder outside every grant that holds one file with a random name (`Get-ChildItem -Force -Name`); a grant that covers the folder refuses before the probe runs. The result is reported, never enforced: `visible` when the listing is exactly that name, `hidden` when it is empty, denied or not found, and `not-read` otherwise. It shows in the thread's confined sandbox state. The packaged smoke's `runtime.json` always reads `not-read`: the smoke stops at the host capability check and never runs a preflight, so it has no listing to report. Evidence of a listing result comes from a live confined run, not CI.
 
 ## A live run on the Surface
 
@@ -58,3 +58,6 @@ Break and restore, each caught by the tests named in `sandbox-windows.test.ts` u
 16. Drop `report` from the contract (`adapter.test.ts`, contracts rebuilt): the drive-grant notice case.
 17. Drop `report` in the window's entries (`entries.test.ts`): "keeps a confined report distinct from a refusal".
 18. Drop the report mark on the status line (`ThreadView.test.tsx`): "words a confined report as information on the same status line as a refusal".
+19. Match on the raw JSON text instead of the decoded path: "a second compile that names the grant through a JSON escape" and "finds the probe's compile when it names the grant through a JSON escape".
+20. Skip a candidate that cannot be read or parsed: "an unparseable compile beside the probe's" and "refuses a compile folder holding a candidate that cannot be read".
+21. Scan the folder without the proof's deadline: "gives up on a compile read that outlasts the proof's deadline" (times out at 30 s).

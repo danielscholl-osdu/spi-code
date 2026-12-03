@@ -62,7 +62,7 @@ const network = vi.hoisted(() => ({
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, realpath: vi.fn(fs.realpath) };
+  return { ...fs, readFile: vi.fn(fs.readFile), realpath: vi.fn(fs.realpath) };
 });
 
 vi.mock("node:os", async (importOriginal) => ({
@@ -174,6 +174,10 @@ function compiledFor(sessionDir: string, grants: Grants): Compile {
 }
 
 type CompileChange = "none" | ((compiled: Compile, sessionDir: string) => unknown);
+
+// The compile's text with the probe's grant spelled through a JSON escape.
+const escapedGrant = (compiled: Compile) =>
+  JSON.stringify(compiled).replaceAll("granted.txt", "\\u0067ranted.txt");
 
 async function writeCompile(sessionDir: string, policy: SandboxConfig, change?: CompileChange) {
   if (change === "none") return;
@@ -391,6 +395,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.mocked(realpath).mockReset();
+  vi.mocked(readFile).mockReset();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
@@ -815,6 +820,11 @@ it.each([
   ["an unreadable compile", (c: Compile) => `${JSON.stringify(c)}{`],
   ["a top-level list", (c: Compile) => [[c]]],
   ["two compiles that name the probe's grant", (c: Compile) => [c, JSON.stringify(c)]],
+  [
+    "a second compile that names the grant through a JSON escape",
+    (c: Compile) => [c, escapedGrant(c)],
+  ],
+  ["an unparseable compile beside the probe's", (c: Compile) => [c, "{"]],
 ] satisfies [string, CompileChange][])("refuses a probe compile with %s", async (_name, change) => {
   const proof = run({}, undefined, undefined, { change });
   await expect(proof.result).resolves.toBe("sandbox-not-attested");
@@ -837,6 +847,35 @@ it("ignores a compile that does not name the probe's grant", async () => {
   });
   await expect(proof.result).resolves.toBeUndefined();
   expect(proof.reports).toHaveLength(1);
+});
+
+it("finds the probe's compile when it names the grant through a JSON escape", async () => {
+  const proof = run({}, undefined, undefined, { change: escapedGrant });
+  await expect(proof.result).resolves.toBeUndefined();
+  expect(proof.reports).toHaveLength(1);
+});
+
+it("refuses a compile folder holding a candidate that cannot be read", async () => {
+  const folder = join(root, "session", "policies");
+  await mkdir(join(folder, "unreadable.json"), { recursive: true });
+  await writeFile(
+    join(folder, "probe.json"),
+    JSON.stringify({ filesystem: { readonlyPaths: [grant.path] } }),
+  );
+  await expect(readWindowsCompile(join(root, "session"), grant.path)).resolves.toEqual({
+    cause: "A compiled sandbox policy could not be read.",
+  });
+});
+
+it("gives up on a compile read that outlasts the proof's deadline", async () => {
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(readFile).mockImplementation(((path: string, options: never) =>
+    /[\\/]policies[\\/]/u.test(String(path))
+      ? new Promise(() => {})
+      : fs.readFile(path, options)) as typeof readFile);
+  const proof = run({});
+  await expect(proof.result).resolves.toBe("preflight-failed");
+  expect(proof.reports).toEqual([]);
 });
 
 it("reads a compile folder the probe cannot list as missing", async () => {
