@@ -68,13 +68,18 @@ export function createDesktop({
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
   const leaseWindow = { claimed: false };
-  /** The first stop's end: its tree's budget and the lease release's wait. */
+  /** The first Windows stop's end: its tree's budget and the lease release's wait. */
   let stopDeadline: number | undefined;
   let exitConfirmed: UtilityProcess | undefined;
-  /** Set by the first stop: a host started after it would outlive quit unstopped. */
+  /** Set by the first Windows stop: a host started after it would outlive quit unstopped. */
   let stopBegun = false;
+  function killHost(): void {
+    if (!child?.pid) throw new Error("Host has no pid to kill");
+    process.kill(child.pid, "SIGKILL");
+  }
 
   async function stopHost(): Promise<void> {
+    if (process.platform !== "win32") return stopHostOutsideWindows();
     stopBegun = true;
     // No restart may replace the host between its pid's capture and its stop.
     supervisor?.hold();
@@ -113,6 +118,27 @@ export function createDesktop({
       storePath,
       undefined,
       { window: leaseWindow, carry, budgetMs: QUIT_BUDGET_MS },
+    );
+  }
+
+  /** Restarts run until the supervisor's stop, and the kill reads the host current at the kill. */
+  async function stopHostOutsideWindows(): Promise<void> {
+    const stop = async () => {
+      if (supervisor) {
+        await supervisor.stop();
+        return;
+      }
+      if (!child) return;
+      const exited = once(child, "exit");
+      if (!child.kill()) throw new Error("Could not kill host");
+      await exited;
+      child = undefined;
+    };
+    await stopHostAndReleaseLeases(
+      () => stopHostTree(child?.pid, () => stopWithin(stop, killHost)),
+      storePath,
+      undefined,
+      { window: leaseWindow },
     );
   }
 

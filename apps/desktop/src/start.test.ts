@@ -320,28 +320,47 @@ function exitPendingWithAFailingRelease(current: ReturnType<typeof harness>) {
   writeFileSync(join(current.directory, "runs.sqlite"), "x".repeat(4096));
 }
 
-it("holds restarts before capturing the host's tree, so a crash during the capture is never replaced", async () => {
-  const current = electron.current;
-  if (!current) throw new Error("Missing Electron harness");
-  const pids = [41001, 41002];
-  current.utilityProcess.fork.mockImplementation(() => {
-    const host = Object.assign(new EventEmitter(), { pid: pids.shift(), kill: vi.fn(() => true) });
-    return host as unknown as typeof current.host;
-  });
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  const tree = treeSpy(async () => {
-    const crashed = current.utilityProcess.fork.mock.results[0]?.value as EventEmitter | undefined;
-    if (!crashed) throw new Error("No host was forked");
-    crashed.emit("exit", 1);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-  });
-  const { createDesktop } = await import("./start.js");
-  const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
-  (await desktop.start())?.startHost();
-  await desktop.stopHost();
-  expect(tree).toHaveBeenCalledExactlyOnceWith(41001, expect.any(Function));
-  expect(current.utilityProcess.fork).toHaveBeenCalledOnce();
-});
+it.each([
+  { platform: "win32", outcome: "holds restarts, so the crashed host is never replaced", forks: 1 },
+  {
+    platform: "darwin",
+    outcome: "starts a replacement and quit reports it would not stop, as on main",
+    forks: 2,
+  },
+] as const)(
+  "on $platform, a host crash during a slow tree capture $outcome",
+  async ({ platform, forks }) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    const pids = [41001, 41002];
+    // A replacement refuses to stop.
+    current.utilityProcess.fork.mockImplementation(() => {
+      const host = Object.assign(new EventEmitter(), {
+        pid: pids.shift(),
+        kill: vi.fn(() => false),
+      });
+      return host as unknown as typeof current.host;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const tree = treeSpy(async () => {
+      const crashed = current.utilityProcess.fork.mock.results[0]?.value as
+        | EventEmitter
+        | undefined;
+      if (!crashed) throw new Error("No host was forked");
+      crashed.emit("exit", 1);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    const { createDesktop } = await import("./start.js");
+    const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+    (await desktop.start())?.startHost();
+    const stopping = desktop.stopHost();
+    if (forks === 1) await stopping;
+    else await expect(stopping).rejects.toThrow("Could not stop host");
+    expect(tree).toHaveBeenCalledExactlyOnceWith(41001, expect.any(Function));
+    expect(current.utilityProcess.fork).toHaveBeenCalledTimes(forks);
+  },
+);
 
 it("skips the tree when a failed stop's cleanup finds the host it confirmed gone, and keeps the first deadline", async () => {
   const current = electron.current;
