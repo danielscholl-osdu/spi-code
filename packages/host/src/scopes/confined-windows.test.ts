@@ -32,6 +32,7 @@ const argv = [
   'slash\\"quote',
   "slash\\\\",
 ];
+const windowsSystemSpawnTimeoutMs = 30_000;
 
 /** The Windows backslash and quote rules for arguments after the executable. */
 function parseArguments(command: string): string[] {
@@ -231,7 +232,10 @@ it.skipIf(process.platform !== "win32")(
 );
 
 function run(program: string, args: string[]) {
-  const result = spawnSync(program, args, { encoding: "utf8", timeout: 10_000 });
+  const result = spawnSync(program, args, {
+    encoding: "utf8",
+    timeout: windowsSystemSpawnTimeoutMs,
+  });
   if (result.error) throw result.error;
   return result;
 }

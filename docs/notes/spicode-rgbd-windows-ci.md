@@ -1,0 +1,3 @@
+# Windows CI subprocess bounds
+
+Run 47039322918 attempt 1 timed out during the wrapper test's first PowerShell spawn, for the writable target, after its 10-second bound. The native Node argv spawn completed in 49ms. Successful Windows jobs completed the complete PowerShell and ACL test in 7.5-9.2 seconds across runs 47016625832, 47027514837, 47028897119, 47031151333, 47039322918 attempt 2, and 47046475407. The `whoami.exe`, `icacls.exe`, and PowerShell calls therefore use a 30-second bound, more than three times the slowest complete successful test; the 10-second Node argv bound stays unchanged.
