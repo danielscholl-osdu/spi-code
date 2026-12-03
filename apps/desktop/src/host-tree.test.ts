@@ -1,9 +1,20 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { expect, it, vi } from "vitest";
-import { captureDescendants, identifyProcesses, reapProcesses } from "./host-tree.js";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  captureDescendants,
+  identifyProcesses,
+  reapProcesses,
+  windowsPowerShell,
+} from "./host-tree.js";
 import type { ExecResult } from "./smoke-listeners.js";
+
+const system32PowerShell = String.raw`D:\WinNT\System32\WindowsPowerShell\v1.0\powershell.exe`;
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const ok = (stdout: string): ExecResult => ({ status: 0, stdout, stderr: "" });
 const none: ExecResult = { status: 1, stdout: "", stderr: "" };
@@ -74,14 +85,24 @@ it("refuses a failed or overdue capture", async () => {
   ).rejects.toThrow("Host descendants not captured within 100 ms");
 });
 
+it.each([
+  [{ SystemRoot: String.raw`D:\WinNT` }, system32PowerShell],
+  [{}, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
+  [{ SystemRoot: "" }, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
+  [{ SystemRoot: "WinNT" }, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
+])("finds Windows PowerShell under System32 for %j, never by bare name", (env, path) => {
+  expect(windowsPowerShell(env)).toBe(path);
+});
+
 it("captures Windows descendants with their creation times from the host down", async () => {
+  vi.stubEnv("SystemRoot", String.raw`D:\WinNT`);
   const exec = vi.fn(async () => ok("20:134000000000000001,21:134000000000000002\r\n"));
   await expect(captureDescendants(10, { platform: "win32", exec })).resolves.toEqual([
     { pid: 20, started: "134000000000000001" },
     { pid: 21, started: "134000000000000002" },
   ]);
   const [[file, args]] = exec.mock.calls as unknown as [[string, string[]]];
-  expect(file).toBe("powershell.exe");
+  expect(file).toBe(system32PowerShell);
   expect(args.at(-1)).toContain('-Filter "ProcessId=10"');
   expect(args.at(-1)).toContain("ParentProcessId=$($p.ProcessId)");
   expect(args.at(-1)).toContain("CreationDate -ge $p.CreationDate");
@@ -97,11 +118,13 @@ it("reads current identities with ps or CIM, leaving out pids that are gone", as
   await expect(
     identifyProcesses({ platform: "darwin", exec: async () => none })([20], 300),
   ).resolves.toEqual(new Map());
+  vi.stubEnv("SystemRoot", String.raw`D:\WinNT`);
   const cim = vi.fn(async () => ok("21:134000000000000002\r\n"));
   await expect(identifyProcesses({ platform: "win32", exec: cim })([20, 21], 300)).resolves.toEqual(
     new Map([[21, "134000000000000002"]]),
   );
-  const [[, args]] = cim.mock.calls as unknown as [[string, string[]]];
+  const [[file, args]] = cim.mock.calls as unknown as [[string, string[]]];
+  expect(file).toBe(system32PowerShell);
   expect(args.at(-1)).toContain('-Filter "ProcessId=20 OR ProcessId=21"');
 });
 
