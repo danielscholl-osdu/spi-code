@@ -21,7 +21,7 @@ import {
 } from "electron";
 import { externalLinkHandlers } from "./external-links.js";
 import { hostLaunch } from "./host-launch.js";
-import { stopHostTree } from "./host-tree.js";
+import { QUIT_BUDGET_MS, stopHostTree } from "./host-tree.js";
 import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave, windowLeaveSignal } from "./leave.js";
 import { createLifecycle, hostGone, stopHostAndReleaseLeases, stopWithin } from "./lifecycle.js";
@@ -81,11 +81,12 @@ export function createDesktop({
     };
     const pid = child?.pid;
     const gone = hostGone(pid);
+    const carry = { ms: 0 };
     await stopHostAndReleaseLeases(
-      () => stopHostTree(pid, () => stopWithin(stop, killHost, gone ? { gone } : {})),
+      () => stopHostTree(pid, () => stopWithin(stop, killHost, gone ? { gone, carry } : {})),
       storePath,
       undefined,
-      { window: leaseWindow },
+      { window: leaseWindow, carry, budgetMs: QUIT_BUDGET_MS },
     );
   }
 
