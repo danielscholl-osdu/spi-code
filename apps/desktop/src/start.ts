@@ -61,6 +61,7 @@ export function createDesktop({
   let wake: ReturnType<typeof wakeSweep> | undefined;
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
+  const leaseWindow = { spent: false };
   function killHost(): void {
     if (!child?.pid) throw new Error("Host has no pid to kill");
     process.kill(child.pid, "SIGKILL");
@@ -81,6 +82,8 @@ export function createDesktop({
     await stopHostAndReleaseLeases(
       () => stopHostTree(child?.pid, () => stopWithin(stop, killHost)),
       storePath,
+      undefined,
+      { window: leaseWindow },
     );
   }
 

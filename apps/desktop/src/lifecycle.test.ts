@@ -18,6 +18,7 @@ import {
   identifyProcesses,
   type ProcessIdentity,
   QUIT_BUDGET_MS,
+  QUIT_WORST_CASE_MS,
   reapProcesses,
   stopHostTree,
 } from "./host-tree.js";
@@ -26,6 +27,7 @@ import {
   createLifecycle,
   HOST_KILL_WAIT_MS,
   HOST_STOP_GRACE_MS,
+  LEASE_BUSY_TIMEOUT_MS,
   LEASE_RELEASE_RETRY_MS,
   LEASE_RELEASE_WAIT_MS,
   LEAVE_WAIT_MS,
@@ -538,12 +540,12 @@ function shmMappedOn(sql: string, failures: number) {
   });
 }
 
-function syntheticDelay() {
+function syntheticDelay(platform: NodeJS.Platform = "win32") {
   let clock = 0;
   const delay = vi.fn(async (ms: number) => {
     clock += ms;
   });
-  return { now: () => clock, delay };
+  return { platform, now: () => clock, delay };
 }
 
 const LEASES_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'leases'";
@@ -582,6 +584,48 @@ it("keeps leases and fails quit once the -shm mapping outlives the wait", async 
     ).rejects.toMatchObject({ errcode: SQLITE_IOERR_TRUNCATE });
     expect(wait.now()).toBe(LEASE_RELEASE_WAIT_MS);
     expect(store.owner()).toBe("lingering-host");
+  } finally {
+    mapped.mockRestore();
+    store.close();
+  }
+});
+
+it("spends one wait when a failed quit's cleanup stops the host again", async () => {
+  const store = leaseStore("late-mapping-host");
+  const attempts = LEASE_RELEASE_WAIT_MS / LEASE_RELEASE_RETRY_MS + 1;
+  // The mapping clears 50 ms after the wait ends.
+  const mapped = shmMappedOn(LEASES_TABLE, attempts + 2);
+  const wait = { ...syntheticDelay(), window: { spent: false } };
+  const log = vi.fn();
+  try {
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, log, wait),
+    ).rejects.toMatchObject({ errcode: SQLITE_IOERR_TRUNCATE });
+    const stop = vi.fn(async () => {});
+    await stopHostAndReleaseLeases(stop, store.path, log, wait);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(mapped.mock.calls.filter(([sql]) => sql === LEASES_TABLE)).toHaveLength(attempts);
+    expect(wait.now()).toBe(LEASE_RELEASE_WAIT_MS);
+    expect(store.owner()).toBe("late-mapping-host");
+    expect(log).toHaveBeenCalledWith(
+      "Leases kept: their release already spent its wait for the -shm mapping",
+    );
+  } finally {
+    mapped.mockRestore();
+    store.close();
+  }
+});
+
+it("propagates 1546 at once on macOS, where SQLite returns it for any failed truncate", async () => {
+  const store = leaseStore("mac-host");
+  const mapped = shmMappedOn(LEASES_TABLE, 1);
+  const wait = syntheticDelay("darwin");
+  try {
+    await expect(
+      stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), wait),
+    ).rejects.toMatchObject({ errcode: SQLITE_IOERR_TRUNCATE });
+    expect(wait.delay).not.toHaveBeenCalled();
+    expect(store.owner()).toBe("mac-host");
   } finally {
     mapped.mockRestore();
     store.close();
@@ -804,6 +848,13 @@ it("bounds quit by the capture, the host's grace and kill wait, and the reap's o
     DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS,
   );
   expect(DESCENDANT_REAP_MS).toBe(DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS);
+});
+
+it("states quit's Windows worst case as its window, tree, -shm and busy waits", () => {
+  expect(QUIT_WORST_CASE_MS).toBe(15000);
+  expect(QUIT_WORST_CASE_MS).toBe(
+    LEAVE_WAIT_MS + QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS + LEASE_BUSY_TIMEOUT_MS,
+  );
 });
 
 it.each([1200, 7350])("keeps quit within 7.5 s when %i ms are already spent", async (elapsedMs) => {

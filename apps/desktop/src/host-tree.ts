@@ -4,7 +4,13 @@
 import { execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { HOST_KILL_WAIT_MS, HOST_STOP_GRACE_MS } from "./lifecycle.js";
+import {
+  HOST_KILL_WAIT_MS,
+  HOST_STOP_GRACE_MS,
+  LEASE_BUSY_TIMEOUT_MS,
+  LEASE_RELEASE_WAIT_MS,
+  LEAVE_WAIT_MS,
+} from "./lifecycle.js";
 
 /** Windows PowerShell's one process enumeration takes up to about 2 s cold (docs/notes/spicode-agas-windows-capture.md). */
 export const DESCENDANT_CAPTURE_MS = 3000;
@@ -16,6 +22,12 @@ export const DESCENDANT_REAP_MS = DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS;
 /** Capture, the host's grace and kill wait, then the reap's own wait; the reap never extends it. */
 export const QUIT_BUDGET_MS =
   DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS;
+/**
+ * Quit at its slowest on Windows: the window's acknowledgement, the host tree's budget, then the
+ * lease release's wait for a killed host's `-shm` mapping and a busy timeout begun at its end.
+ */
+export const QUIT_WORST_CASE_MS =
+  LEAVE_WAIT_MS + QUIT_BUDGET_MS + LEASE_RELEASE_WAIT_MS + LEASE_BUSY_TIMEOUT_MS;
 
 export interface ExecResult {
   status: number;

@@ -147,13 +147,23 @@ export const HOST_KILL_WAIT_MS = 1000;
 /**
  * SQLite's 1546. On Windows, a host that Electron has reported exited can still map the store's
  * `-shm`, and the next opener's truncate of it fails (docs/notes/spicode-rj5b-windows-shm.md).
+ * SQLite's unix VFS returns it for any failed truncate, so quit retries it only on Windows.
  */
 export const SQLITE_IOERR_TRUNCATE = 1546;
 /** How long quit waits for that mapping to go before it keeps the leases: 23 to 360 ms measured. */
 export const LEASE_RELEASE_WAIT_MS = 2000;
 export const LEASE_RELEASE_RETRY_MS = 25;
+/** How long the release's statements wait on a competing lock; it can start just before the wait ends. */
+export const LEASE_BUSY_TIMEOUT_MS = 5000;
+
+/** One per app: once a release has spent its wait, a later stop keeps the leases. */
+export interface LeaseReleaseWindow {
+  spent: boolean;
+}
 
 export interface LeaseReleaseWait {
+  platform?: NodeJS.Platform;
+  window?: LeaseReleaseWindow;
   waitMs?: number;
   now?(): number;
   delay?(ms: number): Promise<void>;
@@ -210,6 +220,8 @@ export async function stopHostAndReleaseLeases(
   storePath: string | undefined,
   log: (message: string) => void = console.warn,
   {
+    platform = process.platform,
+    window = { spent: false },
     waitMs = LEASE_RELEASE_WAIT_MS,
     now = () => performance.now(),
     delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -217,6 +229,10 @@ export async function stopHostAndReleaseLeases(
 ): Promise<void> {
   await stop();
   if (!storePath || !existsSync(storePath)) return;
+  if (window.spent) {
+    log("Leases kept: their release already spent its wait for the -shm mapping");
+    return;
+  }
   // The single-instance lock still owns this store. Windows can terminate the
   // utility process without running its SIGTERM lease cleanup.
   const deadline = now() + waitMs;
@@ -225,9 +241,16 @@ export async function stopHostAndReleaseLeases(
       releaseLeases(storePath, log);
       return;
     } catch (error) {
-      const left = deadline - now();
-      if ((error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE || left <= 0)
+      if (
+        platform !== "win32" ||
+        (error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE
+      )
         throw error;
+      const left = deadline - now();
+      if (left <= 0) {
+        window.spent = true;
+        throw error;
+      }
       await delay(Math.min(LEASE_RELEASE_RETRY_MS, left));
     }
   }
@@ -236,7 +259,7 @@ export async function stopHostAndReleaseLeases(
 function releaseLeases(storePath: string, log: (message: string) => void): void {
   const db = new DatabaseSync(storePath);
   try {
-    db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL");
+    db.exec(`PRAGMA busy_timeout = ${LEASE_BUSY_TIMEOUT_MS}; PRAGMA synchronous = FULL`);
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'leases'").get()) {
       log("Run store has no leases table; nothing to release");
       return;

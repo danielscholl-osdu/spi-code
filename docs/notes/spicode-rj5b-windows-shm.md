@@ -36,21 +36,35 @@ opened the store as soon as Electron reported the exit:
   80 runs, because starting the process took longer than the mapping lasted. The smoke run
   below is the only time host start hit it.
 
-**Fix.** Both callers retry only 1546, every 25 ms, for up to 2000 ms (about 5.5 times the
-slowest measured window). Then they rethrow it.
+**Fix.** On Windows only, both callers retry only 1546, every 25 ms, for up to 2000 ms (about
+5.5 times the slowest measured window). Then they rethrow it. On macOS, SQLite's unix VFS can
+also return 1546 when a truncate fails, and there it means something else, so both callers
+propagate it at once.
 - **Quit:** the lease release waits asynchronously, for `LEASE_RELEASE_WAIT_MS` in
   `apps/desktop/src/lifecycle.ts`. Quit still keeps a host's leases rather than clearing
-  them while the host's mapping is present. Quit's bound is `QUIT_BUDGET_MS` plus this wait,
-  so 9500 ms. The wait lives in the desktop so that quit doesn't load the host package into
-  Electron's main process.
+  them while the host's mapping is present. One window per app: when a failed quit's
+  cleanup stops the host again, it skips the release once its wait is spent, and the kept
+  leases expire on their own. The wait lives in the desktop so that quit doesn't load the
+  host package into Electron's main process.
+- **Quit's worst case on Windows** is `QUIT_WORST_CASE_MS` in `apps/desktop/src/host-tree.ts`:
+  the window's acknowledgement `LEAVE_WAIT_MS` (500), the host tree's `QUIT_BUDGET_MS` (7500),
+  the `-shm` wait `LEASE_RELEASE_WAIT_MS` (2000) and SQLite's `LEASE_BUSY_TIMEOUT_MS` (5000),
+  so 15000 ms. The busy timeout stacks because a 1546 followed by a real competing lock
+  spends the whole wait and then the whole timeout (5.37 s measured). It applies once, since
+  a busy error is not retried. macOS has no `-shm` wait, so 13000 ms.
 - **Host start:** `openStore` waits synchronously, for `SHM_RELEASE_WAIT_MS` in
-  `packages/host/src/store/shm.ts`, before the host serves anything.
+  `packages/host/src/store/shm.ts`, before the host serves anything. Only opening the
+  connection and entering WAL are retried. The migrations run once after that, and a 1546
+  from them, such as at the shrink's `wal_checkpoint(TRUNCATE)` after the schema committed,
+  closes the connection and fails the open.
 
-**Not covered.** The first 5xvn packaged proof ran under packaging load. After the smoke's
-supervision killed host 1, every restart hit 1546 at `openStore` for about 35 s: seven
-attempts with 500 ms to 10 s of backoff, until the smoke's 10 s wait for the host timed out.
-A mapping that lasts 35 s is 100 times the slowest window measured here, and it never
-happened again on an idle machine. Waiting that long at every open would also delay a real
-failure past the smoke's own wait. So the fix covers the measured window and not that
-instance. If it happens again, the next step is to list the handles open on `-shm` while it
-fails.
+**Not covered.** The first 5xvn packaged proof ran under packaging load. Its log shows the
+1546 at the smoke's first host start, right after the contrast pass at 339.2 s, with no host
+killed before it. The only earlier opener was the desktop's smoke snapshot, which opens and
+closes the run store in Electron main. Eight hosts exited 1 in a row, two of them printing
+the 1546 at `openStore`'s `PRAGMA journal_mode = WAL`, until the smoke's 10 s wait for a
+host message timed out and it failed at 365.3 s, 26 s after the first failure. That
+mapping outlasted the measured window by far, and what held it is unknown. It never
+happened again on an idle machine. If it recurs, each start retries for 2000 ms and
+rethrows, so the smoke still fails through its host-message timeout, with the SQLite error
+on stderr. The next step then is to list the handles open on `-shm` while it fails.

@@ -7,13 +7,21 @@ import { retryWhileShmMapped, type ShmWait } from "./shm.js";
 
 /**
  * Opens and migrates the shared host connection. The caller closes it after all stores stop. A
- * replacement host waits out its predecessor's `-shm` mapping rather than crash-looping on it.
+ * replacement host waits out its predecessor's `-shm` mapping rather than crash-looping on it;
+ * only entering WAL waits, and the migrations run once.
  */
 export function openStore(path: string, wait?: ShmWait): DatabaseSync {
-  return retryWhileShmMapped(() => openOnce(path), wait);
+  const db = retryWhileShmMapped(() => connect(path), wait);
+  try {
+    migrate(db);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
-function openOnce(path: string): DatabaseSync {
+function connect(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
@@ -22,7 +30,6 @@ function openOnce(path: string): DatabaseSync {
       throw new Error(`SQLite WAL mode required; received ${journalMode}`);
     }
     db.exec("PRAGMA synchronous = FULL");
-    migrate(db);
     return db;
   } catch (error) {
     db.close();

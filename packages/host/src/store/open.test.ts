@@ -98,24 +98,24 @@ function shmMapped() {
   });
 }
 
-function mappedFor(failures: number) {
+function mappedFor(failures: number, at = "PRAGMA journal_mode = WAL") {
   const prepare = DatabaseSync.prototype.prepare;
   let left = failures;
   return vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
     this: DatabaseSync,
     sql,
   ) {
-    if (sql === "PRAGMA journal_mode = WAL" && left-- > 0) throw shmMapped();
+    if (sql === at && left-- > 0) throw shmMapped();
     return prepare.call(this, sql);
   });
 }
 
-function syntheticClock() {
+function syntheticClock(platform: NodeJS.Platform = "win32") {
   let clock = 0;
   const sleep = vi.fn((ms: number) => {
     clock += ms;
   });
-  return { now: () => clock, sleep };
+  return { platform, now: () => clock, sleep };
 }
 
 it("waits for a predecessor's -shm mapping to go before entering WAL", () => {
@@ -138,4 +138,26 @@ it("gives up with the SQLite error once the mapping outlives the wait", () => {
   );
   expect(clock.now()).toBe(SHM_RELEASE_WAIT_MS);
   expect(close).toHaveBeenCalledTimes(SHM_RELEASE_WAIT_MS / SHM_RETRY_MS + 1);
+});
+
+it("fails the open, once and closed, when the checkpoint after a committed migration hits 1546", () => {
+  mappedFor(Number.POSITIVE_INFINITY, "PRAGMA wal_checkpoint(TRUNCATE)");
+  const close = vi.spyOn(DatabaseSync.prototype, "close");
+  const clock = syntheticClock();
+  expect(() => openStore(path, clock)).toThrow(
+    expect.objectContaining({ errcode: SHM_MAPPED_ERRCODE }),
+  );
+  expect(clock.sleep).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("propagates 1546 at once on macOS, where SQLite returns it for any failed truncate", () => {
+  mappedFor(1);
+  const close = vi.spyOn(DatabaseSync.prototype, "close");
+  const clock = syntheticClock("darwin");
+  expect(() => openStore(path, clock)).toThrow(
+    expect.objectContaining({ errcode: SHM_MAPPED_ERRCODE }),
+  );
+  expect(clock.sleep).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
 });
