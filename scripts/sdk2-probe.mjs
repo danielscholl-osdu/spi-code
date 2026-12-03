@@ -32,7 +32,7 @@ import { askingPermission } from "../packages/host/dist/threads/permissions.js";
 /** @typedef {"app" | "clone" | "worktree" | "threadTemp" | "outside" | "denied" | "runtimeTemp" | "sameFolder"} FixturePath */
 /** @typedef {{ workingDirectory: string, baseDirectory: string, env: NodeJS.ProcessEnv & {HOME: string, USERPROFILE: string} }} Launch */
 /** @typedef {{ root: string, paths: Record<FixturePath, string>, base: Launch, token: string, policy: Payload, workspace: import("../packages/host/dist/copilot/sandbox.js").SandboxWorkspace, authEnv: NodeJS.ProcessEnv }} Fixtures */
-/** @typedef {Fixtures & {client: CopilotClient, systemTarget: string, mxcNode?: string | undefined, outboundUrl?: string | undefined}} Context */
+/** @typedef {Fixtures & {client: CopilotClient, systemTarget: string, outboundUrl?: string | undefined}} Context */
 /** @typedef {{mode?: "empty" | "coding-agent", home?: string, path?: string, cwd?: string, baseDirectory?: string, canary?: boolean}} LaunchOverrides */
 /** @typedef {"session_flag" | "user_enabled"} ClaimedSource */
 /** @typedef {{policy?: Payload | null, sandboxSource?: ClaimedSource, resumeId?: string, github?: Payload, discover?: boolean, model?: string, extra?: Payload, permissionRequests?: Payload[]}} SessionOverrides */
@@ -458,7 +458,7 @@ const callShell = (handle, command, id, description = "SPI sandbox probe") =>
  * @param {number} number
  * @param {() => Promise<Row>} operation
  */
-async function observe(report, number, operation) {
+async function recordObservation(report, number, operation) {
   try {
     report.rows[number] = await operation();
   } catch (error) {
@@ -1790,8 +1790,9 @@ async function credentials(ctx, h) {
 /**
  * @param {Report} report
  * @param {Context} ctx
+ * @param {typeof recordObservation} observe
  */
-async function compatibleRows(report, ctx) {
+async function compatibleRows(report, ctx, observe) {
   await observe(report, 1, () => hosting(ctx, ctx.client));
   await observe(report, 2, async () => {
     const reply = await ctx.client.rpc.sandbox.getHostSupport();
@@ -1856,12 +1857,23 @@ async function main() {
   const options = {};
   while (args.length) {
     const [key, value] = args.splice(0, 2);
-    if (!key || !["--mxc-node", "--outbound-url"].includes(key) || !value)
+    if (!key || !["--mxc-node", "--outbound-url", "--rows"].includes(key) || !value)
       throw new Error(
-        "Usage: node scripts/sdk2-probe.mjs [report.json] [--mxc-node executable] [--outbound-url URL]",
+        "Usage: node scripts/sdk2-probe.mjs [report.json] [--mxc-node executable] [--outbound-url URL] [--rows 1,2,...,13]",
       );
     options[key] = value;
   }
+  const rows = options["--rows"]?.split(",").map((row) => row.trim());
+  if (rows?.some((row) => !/^(?:[1-9]|1[0-3])$/u.test(row))) {
+    console.error("--rows requires a comma-separated list of row numbers from 1 to 13");
+    process.exitCode = 1;
+    return;
+  }
+  const selectedRows = new Set(rows?.map(Number) ?? Array.from({ length: 13 }, (_, i) => i + 1));
+  /** @type {typeof recordObservation} */
+  const observe = async (report, number, operation) => {
+    if (selectedRows.has(number)) await recordObservation(report, number, operation);
+  };
   const out = output ? resolve(output) : join(tmpdir(), `spicode-sdk2-${randomUUID()}.json`);
   const repository = fileURLToPath(new URL("../", import.meta.url));
   const fromRepository = relative(repository, out);
@@ -1897,25 +1909,29 @@ async function main() {
     return true;
   };
   try {
-    const fixtures = await setup(root);
     const mxc = options["--mxc-node"];
-    const client = clientFor(fixtures);
-    const context = {
-      ...fixtures,
-      client,
-      systemTarget,
-      mxcNode: mxc && resolve(mxc),
-      outboundUrl: options["--outbound-url"],
-    };
-    ctx = context;
-    await bounded(ctx.client.start(), 15_000, "SDK 2 startup");
-    await compatibleRows(report, ctx);
-    if (!windows) {
-      await observe(report, 10, () => continuity(context));
-      await observe(report, 11, () => traceTurn(context));
+    if ([...selectedRows].some((row) => (windows ? row <= 8 || row === 13 : row <= 11))) {
+      const fixtures = await setup(root);
+      ctx = {
+        ...fixtures,
+        client: clientFor(fixtures),
+        systemTarget,
+        outboundUrl: options["--outbound-url"],
+      };
     }
-    await observe(report, 12, () => ownershipWithSupportedNode(context));
-    if (windows) await observe(report, 13, () => windowsChecks(context));
+    const context = ctx;
+    if (context) {
+      await bounded(context.client.start(), 15_000, "SDK 2 startup");
+      await compatibleRows(report, context, observe);
+      if (!windows) {
+        await observe(report, 10, () => continuity(context));
+        await observe(report, 11, () => traceTurn(context));
+      }
+    }
+    await observe(report, 12, () =>
+      ownershipWithSupportedNode({ root, mxcNode: mxc && resolve(mxc) }),
+    );
+    if (windows && context) await observe(report, 13, () => windowsChecks(context));
   } catch (error) {
     report.setupError = describeError(error);
   } finally {
@@ -1934,7 +1950,7 @@ async function main() {
       }
     }
   }
-  for (const row of Array.from({ length: 13 }, (_, index) => index + 1)) {
+  for (const row of selectedRows) {
     report.rows[row] ??= probeResult("not run", null, "No observation");
   }
   const json = JSON.stringify(report, null, 2);
@@ -2241,7 +2257,7 @@ const workerArg = "--mxc-ownership-worker";
 const summaryArg = "--mxc-ownership-summary";
 
 /**
- * @param {Context} ctx
+ * @param {{root: string, mxcNode?: string | undefined}} ctx
  */
 async function ownershipWithSupportedNode(ctx) {
   const node = ctx.mxcNode;
@@ -2282,7 +2298,12 @@ async function launchOwned(directory, timeoutMs) {
     filesystem: { readwritePaths: [directory], readonlyPaths: [dirname(process.execPath)] },
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
     workingDirectory: directory,
-    environment: { SystemRoot: process.env.SystemRoot, PATH: dirname(process.execPath) },
+    environment: {
+      SystemRoot: process.env.SystemRoot,
+      PATH: dirname(process.execPath),
+      ...(windows ? { LOCALAPPDATA: directory } : {}),
+    },
+    ...(windows ? { ui: { disable: false, clipboard: "none", allowInputInjection: false } } : {}),
     inheritDefaultEnvironment: false,
     timeoutMs,
   });
