@@ -814,7 +814,7 @@ it.each([
   ["no compile", "none" as const],
   ["an unreadable compile", (c: Compile) => `${JSON.stringify(c)}{`],
   ["a top-level list", (c: Compile) => [[c]]],
-  ["two compiles that name the probe's grant", (c: Compile) => [c, { ...c, version: "1.0.0 " }]],
+  ["two compiles that name the probe's grant", (c: Compile) => [c, JSON.stringify(c)]],
 ] satisfies [string, CompileChange][])("refuses a probe compile with %s", async (_name, change) => {
   const proof = run({}, undefined, undefined, { change });
   await expect(proof.result).resolves.toBe("sandbox-not-attested");
@@ -876,6 +876,26 @@ it("fails a Windows preflight that was given no compile to check", async () => {
       packages,
     ),
   ).resolves.toBe("preflight-failed");
+});
+
+it("refuses before probing when a grant covers the listing folder", async () => {
+  const policy = workspacePolicy(workspace, runtimeTemp, binary);
+  policy.userPolicy?.filesystem?.readonlyPaths?.push(grant.path, join(root, "canaries", "listing"));
+  const execute = executeWindows();
+  await expect(
+    runWindowsSandboxPreflight(
+      { rpc: { tools: { execute } } } as unknown as CopilotSession,
+      workspace,
+      policy,
+      grant,
+      () => {},
+      performance.now() + 5_000,
+      containerTempOnly,
+      packages,
+      { sessionDir: join(root, "session-state", "fixture"), report: () => {} },
+    ),
+  ).resolves.toBe("preflight-failed");
+  expect(execute).not.toHaveBeenCalled();
 });
 
 it("allows a system temp write only after the same second session's denial", async () => {
