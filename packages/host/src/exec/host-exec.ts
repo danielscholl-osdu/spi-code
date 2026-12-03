@@ -3,7 +3,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import {
@@ -16,6 +16,7 @@ import {
   jsonResult,
   textResult,
 } from "@spi-code/core";
+import { windowsSystemRoot } from "@spi-code/tools";
 import {
   createManagedToolEnvironment,
   type ManagedToolEnvironmentOptions,
@@ -35,13 +36,17 @@ export interface HostExecOptions extends Omit<ManagedToolEnvironmentOptions, "pl
 
 const PIPE_GRACE_MS = 1000;
 
+export function taskkillCommand(env: NodeJS.ProcessEnv = process.env): string {
+  return win32.join(windowsSystemRoot(env), "System32", "taskkill.exe");
+}
+
 export interface HostExecRawOutput extends Omit<ExecOutput, "stdout"> {
   stdout: Buffer;
 }
 
 async function killTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
-    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    const taskkill = taskkillCommand();
     try {
       await promisify(execFile)(taskkill, ["/pid", String(pid), "/T", "/F"], { timeout: 5000 });
     } catch (error) {

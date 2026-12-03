@@ -97,6 +97,21 @@ test("SFX failure falls back to MinGit; bad checksums never execute an archive",
   expect(await readdir(join(home, "bad"))).toEqual([]);
 });
 
+test.each([
+  ["", String.raw`C:\Windows\System32\tar.exe`],
+  [String.raw`\WinNT`, String.raw`C:\Windows\System32\tar.exe`],
+  ["C:", String.raw`C:\Windows\System32\tar.exe`],
+  [String.raw`\\server\share`, String.raw`C:\Windows\System32\tar.exe`],
+  [String.raw`C:\Windows`, String.raw`C:\Windows\System32\tar.exe`],
+  ["d:/WinNT", String.raw`d:\WinNT\System32\tar.exe`],
+])("MinGit accepts only drive-rooted SystemRoot %j", async (SystemRoot, command) => {
+  const { home, pin, runner } = await fixture();
+  runner.mockResolvedValueOnce({ code: 1, stdout: "" });
+  const installer = new WindowsGitInstaller(join(home, "app"), pin, runner, { SystemRoot });
+  await installer.install();
+  expect(runner.mock.calls[1]?.[0]).toBe(command);
+});
+
 test("read-only extracted files can be flushed and published", async () => {
   const { home, pin, runner } = await fixture();
   const installer = new WindowsGitInstaller(home, pin, async (cmd, args, signal) => {

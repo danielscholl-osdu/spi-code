@@ -22,7 +22,7 @@ import {
   symlink,
   unlink,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -31,11 +31,21 @@ import { isVersion, parseManifest, type ToolPin, type ToolPlatform } from "./man
 import { pinnedManifest } from "./pinned-manifest.js";
 
 const exec = promisify(execFile);
+
+export function windowsSystemRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot;
+  return root && /^[A-Za-z]:[\\/]/.test(root) ? root : String.raw`C:\Windows`;
+}
+
+export function tarCommand(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return platform === "win32" ? win32.join(windowsSystemRoot(env), "System32", "tar.exe") : "tar";
+}
+
 // GNU tar from Git or MSYS can come first on a Windows PATH and cannot read C:\ paths or zips.
-const tar =
-  process.platform === "win32"
-    ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-    : "tar";
+const tar = tarCommand();
 export type Readiness =
   | { state: "missing" }
   | { state: "installing" }

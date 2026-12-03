@@ -28,6 +28,7 @@ import {
   extractBinary,
   flushPayloadFile,
   ToolInstaller,
+  tarCommand,
 } from "./installer.js";
 import { parseManifest } from "./manifest.js";
 
@@ -118,6 +119,17 @@ afterEach(async () => {
       listening.close((error) => (error ? reject(error) : resolve())),
     );
   await rm(home, { recursive: true, force: true });
+});
+
+test.each([
+  ["", String.raw`C:\Windows\System32\tar.exe`],
+  [String.raw`\WinNT`, String.raw`C:\Windows\System32\tar.exe`],
+  ["C:", String.raw`C:\Windows\System32\tar.exe`],
+  [String.raw`\\server\share`, String.raw`C:\Windows\System32\tar.exe`],
+  [String.raw`C:\Windows`, String.raw`C:\Windows\System32\tar.exe`],
+  ["d:/WinNT", String.raw`d:\WinNT\System32\tar.exe`],
+])("tar command accepts only drive-rooted SystemRoot %j", (SystemRoot, command) => {
+  expect(tarCommand("win32", { SystemRoot })).toBe(command);
 });
 
 test("checksum mismatch never extracts or changes tools, including an existing current", async () => {

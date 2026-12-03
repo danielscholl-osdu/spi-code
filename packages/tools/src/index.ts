@@ -16,5 +16,6 @@ export {
   extractBinary,
   type Readiness,
   ToolInstaller,
+  windowsSystemRoot,
 } from "./installer.js";
 export { parseManifest, type ToolPin, type ToolPlatform } from "./manifest.js";

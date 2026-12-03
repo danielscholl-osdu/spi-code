@@ -12,7 +12,7 @@ import { type ExecOptions, RecordingExec } from "@spi-code/core";
 import { ToolInstaller } from "@spi-code/tools";
 import { afterEach, expect, it, vi } from "vitest";
 import { createManagedToolEnvironment } from "../env/tool-environment.js";
-import { HostExec, type HostExecLog } from "./host-exec.js";
+import { HostExec, type HostExecLog, taskkillCommand } from "./host-exec.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -56,6 +56,17 @@ async function fixture() {
     installer: { binDir: async () => undefined },
   };
 }
+
+it.each([
+  ["", String.raw`C:\Windows\System32\taskkill.exe`],
+  [String.raw`\WinNT`, String.raw`C:\Windows\System32\taskkill.exe`],
+  ["C:", String.raw`C:\Windows\System32\taskkill.exe`],
+  [String.raw`\\server\share`, String.raw`C:\Windows\System32\taskkill.exe`],
+  [String.raw`C:\Windows`, String.raw`C:\Windows\System32\taskkill.exe`],
+  ["d:/WinNT", String.raw`d:\WinNT\System32\taskkill.exe`],
+])("taskkill accepts only drive-rooted SystemRoot %j", (SystemRoot, command) => {
+  expect(taskkillCommand({ SystemRoot })).toBe(command);
+});
 
 it("preserves binary stdout for privileged object reads", async () => {
   const options = await fixture();

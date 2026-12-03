@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { execFile } from "node:child_process";
-import { join } from "node:path";
+import { win32 } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
-import { type Readiness, ToolInstaller } from "../installer.js";
+import { type Readiness, ToolInstaller, windowsSystemRoot } from "../installer.js";
 import { isVersion } from "../manifest.js";
 import { pinnedManifest } from "../pinned-manifest.js";
 
@@ -47,7 +47,12 @@ export class WindowsGitInstaller {
   private current: ToolInstaller;
   private state: Readiness | undefined;
 
-  constructor(appData: string, pin: GitPin, runner: Runner = run) {
+  constructor(
+    appData: string,
+    pin: GitPin,
+    runner: Runner = run,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+  ) {
     if (!isVersion(pin.version)) throw new Error("Invalid Git version");
     const create = (asset: GitAsset, portable: boolean) => {
       if (!asset || !new URL(asset.url).pathname.endsWith(portable ? ".7z.exe" : ".zip"))
@@ -66,7 +71,7 @@ export class WindowsGitInstaller {
         populate: async (archive, payload, signal) => {
           const command = portable
             ? archive
-            : join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+            : win32.join(windowsSystemRoot(this.env), "System32", "tar.exe");
           const args = portable ? ["-y", `-o${payload}`] : ["-xf", archive, "-C", payload];
           const result = await runner(command, args, signal);
           if (result.code !== 0) throw new Error(`Git extraction exited ${result.code}`);
