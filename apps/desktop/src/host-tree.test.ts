@@ -88,6 +88,11 @@ it.each([
   [{}, powershell, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`],
   [{ SystemRoot: "" }, "taskkill.exe", String.raw`C:\Windows\System32\taskkill.exe`],
   [{ SystemRoot: "WinNT" }, "taskkill.exe", String.raw`C:\Windows\System32\taskkill.exe`],
+  [
+    { SystemRoot: String.raw`\WinNT` },
+    "taskkill.exe",
+    String.raw`C:\Windows\System32\taskkill.exe`,
+  ],
 ])("with %j, finds %s under System32, never by bare name", (env, program, path) => {
   expect(system32(program, env)).toBe(path);
 });

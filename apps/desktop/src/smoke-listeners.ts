@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { type Exec, execText, queryWindowsProcesses } from "./host-tree.js";
+import { type Exec, execText, queryWindowsProcesses, system32 } from "./host-tree.js";
 
 export { type Exec, type ExecResult, execText } from "./host-tree.js";
 
@@ -67,7 +67,7 @@ async function socketSnapshot(
   pids?: readonly number[],
 ): Promise<ListenerRow[]> {
   if (process.platform === "win32") {
-    return windowsListenerRows(await run(exec, "netstat.exe", ["-ano"], timeout));
+    return windowsListenerRows(await run(exec, system32("netstat.exe"), ["-ano"], timeout));
   }
   const result = await exec(
     "lsof",

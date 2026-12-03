@@ -31,6 +31,7 @@ const output = [
 ].join("\r\n");
 const lsofHeader = "COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME";
 const powershell = String.raw`D:\WinNT\System32\WindowsPowerShell\v1.0\powershell.exe`;
+const netstat = String.raw`D:\WinNT\System32\netstat.exe`;
 
 function ok(stdout: string) {
   return Promise.resolve({ status: 0, stdout, stderr: "" });
@@ -63,15 +64,16 @@ describe("TCP listener evidence", () => {
     "takes one %s socket snapshot for several pids",
     async (platform) => {
       Object.defineProperty(process, "platform", { value: platform });
+      vi.stubEnv("SystemRoot", String.raw`D:\WinNT`);
       const exec = vi.fn<Exec>((file) =>
-        file === "netstat.exe"
+        file === netstat
           ? ok(output)
           : ok(`${lsofHeader}\nnode       42 user   12u  IPv4 0x1      0t0  TCP *:9222 (LISTEN)\n`),
       );
       const listeners = await listenersOf([7, 42, 99], exec);
       expect(listeners).toHaveLength(platform === "win32" ? 2 : 1);
       expect(exec).toHaveBeenCalledTimes(1);
-      if (platform === "win32") expect(exec).toHaveBeenCalledWith("netstat.exe", ["-ano"], 10000);
+      if (platform === "win32") expect(exec).toHaveBeenCalledWith(netstat, ["-ano"], 10000);
       else
         expect(exec).toHaveBeenCalledWith(
           "lsof",
@@ -141,7 +143,7 @@ describe("TCP listener evidence", () => {
               })),
             ),
           });
-        if (file === "netstat.exe")
+        if (file === netstat)
           return ok(listeningPid ? `TCP 0.0.0.0:9222 0.0.0.0:0 LISTENING ${listeningPid}` : "");
         if (file === "lsof") {
           if (listeningPid) return ok(`${lsofHeader}\nruntime ${listeningPid} TCP *:9222 (LISTEN)`);
@@ -171,7 +173,7 @@ describe("TCP listener evidence", () => {
       expect(process.kill).not.toHaveBeenCalled();
       expect(exec).toHaveBeenCalledTimes(2);
       expect(exec.mock.calls.map(([file]) => file)).toEqual(
-        platform === "win32" ? ["netstat.exe", powershell] : ["lsof", "ps"],
+        platform === "win32" ? [netstat, powershell] : ["lsof", "ps"],
       );
       if (platform === "win32")
         expect(exec).toHaveBeenCalledWith(

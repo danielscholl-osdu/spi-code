@@ -19,11 +19,11 @@ export interface ExecResult {
 
 export type Exec = (file: string, args: readonly string[], timeout: number) => Promise<ExecResult>;
 
-/** A program under System32, so a same-named file earlier on PATH never runs; C:\Windows when SystemRoot is unusable. */
+/** A program under System32, so a same-named file earlier on PATH never runs; C:\Windows unless SystemRoot names a drive. */
 export function system32(program: string, env: NodeJS.ProcessEnv = process.env): string {
   const root = env.SystemRoot;
   return win32.join(
-    root && win32.isAbsolute(root) ? root : String.raw`C:\Windows`,
+    root && /^[A-Za-z]:[\\/]/.test(root) ? root : String.raw`C:\Windows`,
     "System32",
     program,
   );
