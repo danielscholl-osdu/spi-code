@@ -414,12 +414,19 @@ describe("packaged smoke gate", () => {
     const mxc = windowsMxc(resources);
     const available = {
       ...mxc,
-      on: { ok: true, data: "C:\\Windows\\System32\\where.exe\r\n", afterExit: "not-known" },
+      on: { ok: true, data: "spi-code-packaged-mxc\r\n", afterExit: "not-known" },
     };
     expect(() => assertMxcEvidence(mxc, resources, "win32", "x64", true)).not.toThrow();
     expect(() => assertMxcEvidence(available, resources, "win32", "x64", true)).toThrow();
     expect(() => assertMxcEvidence(available, resources, "win32", "x64", false)).not.toThrow();
     for (const on of [
+      { ...available.on, data: "C:\\Windows\\System32\\where.exe\r\n" },
+      {
+        ok: false,
+        error: "INFO: Could not find files for the given pattern(s).",
+        code: 1,
+        afterExit: "not-known",
+      },
       { ...mxc.on, error: "MXC failed for another reason" },
       { ...mxc.on, refused: "confinement-not-proven", afterExit: "not-known" },
       { ...mxc.on, refused: undefined, uncertain: "outcome-not-known", afterExit: "not-known" },

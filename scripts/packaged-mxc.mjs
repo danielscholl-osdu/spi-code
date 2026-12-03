@@ -35,11 +35,12 @@ export async function probePackagedMxc(appDataDir) {
     await writeFile(join(clone, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
     const SystemRoot = process.env.SystemRoot ?? String.raw`C:\Windows`;
     const system32 = join(SystemRoot, "System32");
-    const binary = join(system32, "where.exe");
+    // The container denies the drive root, which where.exe and cmd's dir touch on any lookup.
+    const binary = join(system32, "WindowsPowerShell", "v1.0", "powershell.exe");
     const windowsCommand = {
       ...command,
       binary,
-      args: ["where.exe"],
+      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `'${marker}'`],
       env: { SystemRoot, PATH: system32, HOME: clone },
       timeoutMs: 15_000,
     };
@@ -113,8 +114,11 @@ export function assertMxcEvidence(
   assert(typeof offError === "string" && offError.length > 0, "Missing switch-off reason");
   const { error, ...on } = object(evidence.on);
   if (!ci && on.ok === true) {
-    assert.equal(on.afterExit, "not-known");
-    assert(typeof on.data === "string" && /[\\/]where\.exe\s*$/iu.test(on.data));
+    assert.deepEqual(
+      on,
+      { ok: true, data: `${marker}\r\n`, afterExit: "not-known" },
+      "The packaged host must run a proven confined command",
+    );
   } else {
     assert.deepEqual(on, { ok: false, refused: "mxc-unavailable", code: null });
     assert(

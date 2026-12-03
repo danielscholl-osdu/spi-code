@@ -93,6 +93,13 @@ failed, and the commit advanced HEAD.
   macOS arm64 and to 35.09 MiB for the Windows x64 staged file set. The macOS
   ZIP dropped from 199.4 to 187.5 MiB and the DMG from 205.9 to 193.6 MiB.
 - Windows and Linux refuse with `unsupported-platform` until spicode-xia.17.
+- A Windows ProcessContainer denies the drive root, even its attributes, while
+  System32, the Windows folder and Program Files stay readable. `where.exe` and
+  `cmd`'s `dir` touch the root on every lookup, so they fail with exit 1 or
+  "Access is denied", while .NET file reads and Git for Windows work: on a PSEC
+  machine, confined `hash-object -w`, `add` and `commit` succeeded. With the
+  switch on, the Windows ZIP smoke therefore echoes its marker through
+  `powershell.exe`, as macOS does through `/bin/echo`.
 
 ## Thread worktrees
 
