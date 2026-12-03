@@ -536,6 +536,22 @@ it("cancels pending restarts and never restarts an intentionally stopped or stil
   expect(spawn).toHaveBeenCalledTimes(2);
 });
 
+it("holds restarts without stopping the host, so a crash after the hold is never replaced", async () => {
+  const { clock, hosts, spawn, supervisor } = harness();
+  supervisor.start();
+  hosts[0]?.emit("exit", 1);
+  supervisor.hold();
+  clock.advance(120000);
+  expect(spawn).toHaveBeenCalledOnce();
+  supervisor.start();
+  supervisor.hold();
+  expect(hosts[1]?.kill).not.toHaveBeenCalled();
+  hosts[1]?.emit("exit", 1);
+  clock.advance(120000);
+  expect(spawn).toHaveBeenCalledTimes(2);
+  await supervisor.stop();
+});
+
 it("retries synchronous launch failures and reports a failed intentional kill", async () => {
   const { clock, spawn, hosts, supervisor } = harness();
   spawn.mockImplementationOnce(() => {

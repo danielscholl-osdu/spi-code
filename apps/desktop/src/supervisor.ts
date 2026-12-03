@@ -175,12 +175,17 @@ export class HostSupervisor<Host extends HostProcess> {
     this.launch();
   }
 
-  async stop(): Promise<void> {
+  /** Ends restarts and leaves the running host, if any, as the only one until `stop()`. */
+  hold(): void {
     this.desiredRunning = false;
     this.cancelRestart?.();
     this.cancelRestart = undefined;
     this.cancelStable?.();
     this.cancelStable = undefined;
+  }
+
+  async stop(): Promise<void> {
+    this.hold();
     const run = this.active;
     if (!run) return;
     if (!run.stopping) {

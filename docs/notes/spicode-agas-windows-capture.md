@@ -43,8 +43,16 @@ The packaged proof gave the host a child and a grandchild whose recorded parent 
 Electron can report a hard-killed host's exit seconds after its pid has gone. On Windows quit reads
 the pid every 25 ms, and the part of the 1000 ms kill wait it doesn't use goes to the lease
 release, which retries `SQLITE_BUSY` as well as 1546. The release still ends by the tree's start
-plus `QUIT_BUDGET_MS` and its own 1000 ms, so quit's configured worst case stays 9000 ms: leave
-500, capture 3000, grace 2000, kill wait 1000, reap 1500 and lease release 1000.
+plus `QUIT_BUDGET_MS` and its own 1000 ms, so quit's configured deadline stays 9000 ms: leave
+500, capture 3000, grace 2000, kill wait 1000, reap 1500 and lease release 1000. The release can
+end past that deadline by the overshoot measured below, up to 409 ms.
+
+Quit holds the supervisor's restarts before it reads the host's pid, so a host that crashes during
+the capture is never replaced, and its stop, kill and pid reads all go to that one host. A graceful
+stop that fails, such as `kill()` returning false for a host already gone, is left to the pid
+reads and the hard kill, and the pid is read once more when the kill wait ends. When a failed
+release sends quit to its cleanup, that cleanup ends by the first stop's deadline, and it skips
+the capture once the host's exit was confirmed.
 
 What a hard kill leaves depends on whether the host was writing. On the Surface, 200 kills of a
 utility process that wrote every 5 ms, with the machine idle:
@@ -63,5 +71,5 @@ SQLite's busy wait counts its sleeps, not the clock, and Windows rounds each sho
 15.6 ms tick: a 100 ms busy timeout took 167 to 190 ms, and a release given the whole wait as its
 timeout ended 176 to 262 ms past it, idle. So on Windows each attempt's busy timeout is at most
 100 ms and stops 100 ms before the deadline, and the 25 ms retry polls the rest. Such a release
-ended 2 to 52 ms past the deadline, idle, and up to 409 ms past it with every core busy, where the
-event loop's own timers ran late.
+ended 2 to 52 ms past the deadline, idle, up to 171 ms past it on a busy host, and up to 409 ms
+past it with every core busy, where the event loop's own timers ran late.

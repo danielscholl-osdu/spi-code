@@ -24,7 +24,13 @@ import { hostLaunch } from "./host-launch.js";
 import { QUIT_BUDGET_MS, stopHostTree } from "./host-tree.js";
 import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave, windowLeaveSignal } from "./leave.js";
-import { createLifecycle, hostGone, stopHostAndReleaseLeases, stopWithin } from "./lifecycle.js";
+import {
+  createLifecycle,
+  hostGone,
+  leaseReleaseWaitMs,
+  stopHostAndReleaseLeases,
+  stopWithin,
+} from "./lifecycle.js";
 import { createOutageNotifications } from "./outage.js";
 import { HostSupervisor, hostPortCallbacks } from "./supervisor.js";
 import { createSweepTray, trayChannel } from "./tray.js";
@@ -62,28 +68,40 @@ export function createDesktop({
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
   const leaseWindow = { claimed: false };
-  function killHost(): void {
-    if (!child?.pid) throw new Error("Host has no pid to kill");
-    process.kill(child.pid, "SIGKILL");
-  }
+  /** The first stop's end: its tree's budget and the lease release's wait. */
+  let stopDeadline: number | undefined;
+  let exitConfirmed: UtilityProcess | undefined;
 
   async function stopHost(): Promise<void> {
+    // No restart may replace the host between its pid's capture and its stop.
+    supervisor?.hold();
+    const host = child;
+    const pid = host?.pid;
+    stopDeadline ??= performance.now() + QUIT_BUDGET_MS + leaseReleaseWaitMs();
     const stop = async () => {
       if (supervisor) {
         await supervisor.stop();
         return;
       }
-      if (!child) return;
-      const exited = once(child, "exit");
-      if (!child.kill()) throw new Error("Could not kill host");
+      if (!host) return;
+      const exited = once(host, "exit");
+      if (!host.kill()) throw new Error("Could not kill host");
       await exited;
-      child = undefined;
+      if (child === host) child = undefined;
     };
-    const pid = child?.pid;
+    const kill = () => {
+      if (!pid) throw new Error("Host has no pid to kill");
+      process.kill(pid, "SIGKILL");
+    };
     const gone = hostGone(pid);
     const carry = { ms: 0 };
     await stopHostAndReleaseLeases(
-      () => stopHostTree(pid, () => stopWithin(stop, killHost, gone ? { gone, carry } : {})),
+      async () => {
+        // A failed quit's cleanup stops again; a host whose exit was confirmed needs no new capture.
+        if (host && host === exitConfirmed) return;
+        await stopHostTree(pid, () => stopWithin(stop, kill, gone ? { gone, carry } : {}));
+        exitConfirmed = host;
+      },
       storePath,
       undefined,
       { window: leaseWindow, carry, budgetMs: QUIT_BUDGET_MS },
@@ -239,7 +257,12 @@ export function createDesktop({
     };
   }
 
-  return { start, stopHost, disposeHostPorts: () => hostPorts?.dispose() };
+  return {
+    start,
+    stopHost,
+    stopDeadline: () => stopDeadline,
+    disposeHostPorts: () => hostPorts?.dispose(),
+  };
 }
 
 export type DesktopHandles = NonNullable<
