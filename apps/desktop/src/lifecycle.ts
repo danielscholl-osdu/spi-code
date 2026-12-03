@@ -23,7 +23,6 @@
 
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { retryWhileShmMappedAsync } from "@spi-code/host/shm";
 
 interface QuitEvent {
   preventDefault(): void;
@@ -145,6 +144,20 @@ export function createLifecycle(
 
 export const HOST_STOP_GRACE_MS = 2000;
 export const HOST_KILL_WAIT_MS = 1000;
+/**
+ * SQLite's 1546. On Windows, a host that Electron has reported exited can still map the store's
+ * `-shm`, and the next opener's truncate of it fails (docs/notes/spicode-rj5b-windows-shm.md).
+ */
+export const SQLITE_IOERR_TRUNCATE = 1546;
+/** How long quit waits for that mapping to go before it keeps the leases: 23 to 360 ms measured. */
+export const LEASE_RELEASE_WAIT_MS = 2000;
+export const LEASE_RELEASE_RETRY_MS = 25;
+
+export interface LeaseReleaseWait {
+  waitMs?: number;
+  now?(): number;
+  delay?(ms: number): Promise<void>;
+}
 
 interface StopBound {
   graceMs?: number;
@@ -196,13 +209,28 @@ export async function stopHostAndReleaseLeases(
   stop: () => Promise<void>,
   storePath: string | undefined,
   log: (message: string) => void = console.warn,
-  wait?: Parameters<typeof retryWhileShmMappedAsync>[1],
+  {
+    waitMs = LEASE_RELEASE_WAIT_MS,
+    now = () => performance.now(),
+    delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  }: LeaseReleaseWait = {},
 ): Promise<void> {
   await stop();
   if (!storePath || !existsSync(storePath)) return;
   // The single-instance lock still owns this store. Windows can terminate the
   // utility process without running its SIGTERM lease cleanup.
-  await retryWhileShmMappedAsync(() => releaseLeases(storePath, log), wait);
+  const deadline = now() + waitMs;
+  for (;;) {
+    try {
+      releaseLeases(storePath, log);
+      return;
+    } catch (error) {
+      const left = deadline - now();
+      if ((error as { errcode?: unknown })?.errcode !== SQLITE_IOERR_TRUNCATE || left <= 0)
+        throw error;
+      await delay(Math.min(LEASE_RELEASE_RETRY_MS, left));
+    }
+  }
 }
 
 function releaseLeases(storePath: string, log: (message: string) => void): void {

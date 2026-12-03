@@ -9,10 +9,7 @@ import { retryWhileShmMapped, type ShmWait } from "./shm.js";
  * Opens and migrates the shared host connection. The caller closes it after all stores stop. A
  * replacement host waits out its predecessor's `-shm` mapping rather than crash-looping on it.
  */
-export function openStore(
-  path: string,
-  wait?: ShmWait & { sleep?(ms: number): void },
-): DatabaseSync {
+export function openStore(path: string, wait?: ShmWait): DatabaseSync {
   return retryWhileShmMapped(() => openOnce(path), wait);
 }
 

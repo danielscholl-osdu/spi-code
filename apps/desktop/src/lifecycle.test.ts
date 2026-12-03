@@ -9,7 +9,6 @@ import { DatabaseSync } from "node:sqlite";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { cacheSchema, createContext, emptyCache, factsSchema, Sweeper } from "@spi-code/core";
 import { openRunStore, SweepService } from "@spi-code/host";
-import { SHM_MAPPED_ERRCODE, SHM_RELEASE_WAIT_MS, SHM_RETRY_MS } from "@spi-code/host/shm";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   DESCENDANT_CAPTURE_MS,
@@ -27,7 +26,10 @@ import {
   createLifecycle,
   HOST_KILL_WAIT_MS,
   HOST_STOP_GRACE_MS,
+  LEASE_RELEASE_RETRY_MS,
+  LEASE_RELEASE_WAIT_MS,
   LEAVE_WAIT_MS,
+  SQLITE_IOERR_TRUNCATE,
   stopHostAndReleaseLeases,
   stopWithin,
 } from "./lifecycle.js";
@@ -529,7 +531,7 @@ function shmMappedOn(sql: string, failures: number) {
     if (statement === sql && left-- > 0)
       throw Object.assign(new Error("disk I/O error"), {
         code: "ERR_SQLITE_ERROR",
-        errcode: SHM_MAPPED_ERRCODE,
+        errcode: SQLITE_IOERR_TRUNCATE,
         errstr: "disk I/O error",
       });
     return prepare.call(this, statement);
@@ -562,7 +564,7 @@ it("releases leases after the host's exit, once its -shm mapping has gone", asyn
     expect(mapped).not.toHaveBeenCalledWith(LEASES_TABLE);
     exit();
     await quitting;
-    expect(wait.delay.mock.calls).toEqual([[SHM_RETRY_MS], [SHM_RETRY_MS]]);
+    expect(wait.delay.mock.calls).toEqual([[LEASE_RELEASE_RETRY_MS], [LEASE_RELEASE_RETRY_MS]]);
     expect(store.owner()).toBeNull();
   } finally {
     mapped.mockRestore();
@@ -577,8 +579,8 @@ it("keeps leases and fails quit once the -shm mapping outlives the wait", async 
   try {
     await expect(
       stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), wait),
-    ).rejects.toMatchObject({ errcode: SHM_MAPPED_ERRCODE });
-    expect(wait.now()).toBe(SHM_RELEASE_WAIT_MS);
+    ).rejects.toMatchObject({ errcode: SQLITE_IOERR_TRUNCATE });
+    expect(wait.now()).toBe(LEASE_RELEASE_WAIT_MS);
     expect(store.owner()).toBe("lingering-host");
   } finally {
     mapped.mockRestore();

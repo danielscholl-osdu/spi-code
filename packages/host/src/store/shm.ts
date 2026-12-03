@@ -13,6 +13,7 @@ export const SHM_RETRY_MS = 25;
 export interface ShmWait {
   waitMs?: number;
   now?(): number;
+  sleep?(ms: number): void;
 }
 
 export function shmStillMapped(error: unknown): boolean {
@@ -26,12 +27,6 @@ export function shmStillMapped(error: unknown): boolean {
 
 const pause = new Int32Array(new SharedArrayBuffer(4));
 
-function retryIn(error: unknown, deadline: number, now: () => number): number {
-  const left = deadline - now();
-  if (!shmStillMapped(error) || left <= 0) throw error;
-  return Math.min(SHM_RETRY_MS, left);
-}
-
 /** Runs `open` again while an exited host's `-shm` mapping lingers, for at most `waitMs`. */
 export function retryWhileShmMapped<T>(
   open: () => T,
@@ -39,33 +34,16 @@ export function retryWhileShmMapped<T>(
     waitMs = SHM_RELEASE_WAIT_MS,
     now = () => performance.now(),
     sleep = (ms) => void Atomics.wait(pause, 0, 0, ms),
-  }: ShmWait & { sleep?(ms: number): void } = {},
+  }: ShmWait = {},
 ): T {
   const deadline = now() + waitMs;
   for (;;) {
     try {
       return open();
     } catch (error) {
-      sleep(retryIn(error, deadline, now));
-    }
-  }
-}
-
-/** The same wait for a caller that must not block its thread. */
-export async function retryWhileShmMappedAsync<T>(
-  open: () => T,
-  {
-    waitMs = SHM_RELEASE_WAIT_MS,
-    now = () => performance.now(),
-    delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  }: ShmWait & { delay?(ms: number): Promise<void> } = {},
-): Promise<T> {
-  const deadline = now() + waitMs;
-  for (;;) {
-    try {
-      return open();
-    } catch (error) {
-      await delay(retryIn(error, deadline, now));
+      const left = deadline - now();
+      if (!shmStillMapped(error) || left <= 0) throw error;
+      sleep(Math.min(SHM_RETRY_MS, left));
     }
   }
 }

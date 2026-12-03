@@ -25,22 +25,26 @@ opened the store as soon as Electron reported the exit:
 | --- | --- | --- |
 | `kill()`, 40 and then 60 runs | 4 and 8 | |
 | `SIGKILL`, 40 and then 60 runs | 6 and 10 | |
-| Built `stopHostAndReleaseLeases` with `kill()`, 80 runs | | 21 hit 1546; all 80 released, slowest 346 ms |
+| Built `stopHostAndReleaseLeases` with `kill()`: 80, 80 and then 120 runs | | 21, 14 and 11 hit 1546; all 280 released |
 
 - **How long the error lasted:** each 1546 cleared 23 to 360 ms after the exit was
-  reported, on the 2nd to the 23rd retry at 2 ms.
+  reported, on the 2nd to the 23rd retry at 2 ms. With the fix, the 11 releases that hit it
+  in the last run finished 52 to 120 ms after the exit.
 - **Control:** when the host closed its connection before it was killed, 0 of 60 runs hit
   1546. So the cause is the killed host's own mapping, not Defender or another scanner.
 - **Host start:** a fresh utility process opening the store with no retry hit 1546 in 0 of
   80 runs, because starting the process took longer than the mapping lasted. The smoke run
   below is the only time host start hit it.
 
-**Fix.** Both callers retry only 1546, every 25 ms, for up to `SHM_RELEASE_WAIT_MS`
-(2000 ms, about 5.5 times the slowest measured window). Then they rethrow it.
-- **Quit:** the lease release waits asynchronously. Quit still keeps a host's leases rather
-  than clearing them while the host's mapping is present. Quit's bound is `QUIT_BUDGET_MS`
-  plus this wait, so 9500 ms.
-- **Host start:** `openStore` waits synchronously, before the host serves anything.
+**Fix.** Both callers retry only 1546, every 25 ms, for up to 2000 ms (about 5.5 times the
+slowest measured window). Then they rethrow it.
+- **Quit:** the lease release waits asynchronously, for `LEASE_RELEASE_WAIT_MS` in
+  `apps/desktop/src/lifecycle.ts`. Quit still keeps a host's leases rather than clearing
+  them while the host's mapping is present. Quit's bound is `QUIT_BUDGET_MS` plus this wait,
+  so 9500 ms. The wait lives in the desktop so that quit doesn't load the host package into
+  Electron's main process.
+- **Host start:** `openStore` waits synchronously, for `SHM_RELEASE_WAIT_MS` in
+  `packages/host/src/store/shm.ts`, before the host serves anything.
 
 **Not covered.** The first 5xvn packaged proof ran under packaging load. After the smoke's
 supervision killed host 1, every restart hit 1546 at `openStore` for about 35 s: seven
