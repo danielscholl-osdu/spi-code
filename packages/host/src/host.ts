@@ -43,6 +43,7 @@ import { WatchRoutes, watchFleet } from "./process/routes.js";
 import { probeStore } from "./process/store-probe.js";
 import { PrivilegedGit } from "./scopes/git.js";
 import { ScopeRegistry } from "./scopes/registry.js";
+import { windowsConfinementEnabled } from "./scopes/windows-confinement.js";
 import { ScopeWorkspaces } from "./scopes/workspace.js";
 import { probeCopilotSeat } from "./setup/seat.js";
 import { type SetupGit, SetupService } from "./setup/service.js";
@@ -75,6 +76,7 @@ export function startHost(options: HostOptions) {
   const appData = dirname(storePath);
   const threadRuntime = join(appData, "thread-runtime");
   if (platform === "win32") clearStaleWindowsPackages(threadRuntime);
+  const managesPackages = platform === "win32" && windowsConfinementEnabled(env);
   const db = openStore(storePath);
   if (probe) probeStore(createRunStore(db), probe.phase, probe.rowId, probe.reportPath);
   const ctx = createContext({
@@ -270,6 +272,15 @@ export function startHost(options: HostOptions) {
     }
     if (stopped) throw new Error("Host is stopped");
   };
+  let threadWindowVisible = true;
+  let threadRuntimeInstance: CopilotRuntime | undefined;
+  function setThreadWindowVisible(visible: boolean): void {
+    if (stopped) return;
+    threadWindowVisible = visible;
+    void threadRuntimeInstance?.setThreadWindowVisible(visible).catch(() => {
+      console.error("Could not close the Windows Copilot thread runtime.");
+    });
+  }
   const threads = new ThreadRoutes({
     db,
     storePath,
@@ -291,14 +302,20 @@ export function startHost(options: HostOptions) {
     exec,
     forgeCwd: join(appData, "forge"),
     workspaces: (git) => new ScopeWorkspaces(git),
-    runtime: async (onCredential) =>
-      new CopilotRuntime({
+    runtime: async (onCredential) => {
+      const runtime = new CopilotRuntime({
         appDataDir: threadRuntime,
         capturedPath: await capturedPath(),
         installer: await toolInstaller(),
         env,
         onCredential,
-      }),
+      });
+      if (managesPackages) {
+        threadRuntimeInstance = runtime;
+        if (!threadWindowVisible) await runtime.setThreadWindowVisible(false);
+      }
+      return runtime;
+    },
   });
   const registrations: HostRoutes = {
     ...watch.routes,
@@ -395,7 +412,11 @@ export function startHost(options: HostOptions) {
       } else setup.connect(sendToWindow);
     },
     console.error,
+    managesPackages ? setThreadWindowVisible : undefined,
   );
-  lifecycle.once("exit", closeStore);
+  lifecycle.once("exit", () => {
+    if (managesPackages) clearStaleWindowsPackages(threadRuntime);
+    closeStore();
+  });
   return { routes, stop };
 }

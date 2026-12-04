@@ -5,8 +5,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  clearStaleWindowsPackages,
+  threadWindowHidden,
+  threadWindowVisible,
+  windowsConfinementEnabled,
+} from "@spi-code/host";
 import {
   app,
   BrowserWindow,
@@ -67,12 +73,24 @@ export function createDesktop({
   let wake: ReturnType<typeof wakeSweep> | undefined;
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
+  const managesPackages = process.platform === "win32" && windowsConfinementEnabled();
+  let windowVisible = true;
   const leaseWindow = { claimed: false };
   /** The first Windows stop's end: its tree's budget and the lease release's wait. */
   let stopDeadline: number | undefined;
   let exitConfirmed: UtilityProcess | undefined;
   /** Set by the first Windows stop: a host started after it would outlive quit unstopped. */
   let stopBegun = false;
+  function clearPackages(): void {
+    if (managesPackages && storePath)
+      clearStaleWindowsPackages(join(dirname(storePath), "thread-runtime"));
+  }
+
+  function setThreadWindowVisible(visible: boolean): void {
+    windowVisible = visible;
+    child?.postMessage(visible ? threadWindowVisible : threadWindowHidden);
+  }
+
   function killHost(): void {
     if (!child?.pid) throw new Error("Host has no pid to kill");
     process.kill(child.pid, "SIGKILL");
@@ -85,6 +103,7 @@ export function createDesktop({
     supervisor?.hold();
     const host = child;
     const pid = host?.pid;
+    if (managesPackages && !exitConfirmed) setThreadWindowVisible(false);
     stopDeadline ??= performance.now() + QUIT_BUDGET_MS + leaseReleaseWaitMs();
     const stop = async () => {
       if (supervisor) {
@@ -113,6 +132,7 @@ export function createDesktop({
         await stopHostTree(pid, () =>
           stopWithin(stop, kill, gone && reported ? { gone, reported, carry } : {}),
         );
+        clearPackages();
         exitConfirmed = host;
       },
       storePath,
@@ -153,9 +173,16 @@ export function createDesktop({
     host.stderr?.on("data", (data: Buffer) => process.stderr.write(data));
     host.stdout?.on("data", (data: Buffer) => process.stdout.write(data));
     host.once("exit", () => {
-      if (child === host) child = undefined;
+      if (child === host) {
+        child = undefined;
+        clearPackages();
+      }
       tray?.disconnected();
     });
+    if (managesPackages)
+      host.once("spawn", () => {
+        if (child === host && !windowVisible) host.postMessage(threadWindowHidden);
+      });
     return host;
   }
 
@@ -173,6 +200,7 @@ export function createDesktop({
       stopHost,
       dispose,
       onError,
+      ...(managesPackages ? { setThreadWindowVisible } : {}),
       leave: () => leaving?.leave() ?? Promise.resolve(),
     });
     if (!lifecycle) return;
