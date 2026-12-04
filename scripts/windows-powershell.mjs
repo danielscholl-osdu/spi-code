@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { win32 } from "node:path";
+import { windowsSystemRoot } from "../packages/tools/dist/index.js";
+
+export { windowsSystemRoot };
 
 const drive = /^[A-Za-z]:[\\/]/u;
 
@@ -14,11 +17,6 @@ function lookup(env, name) {
 /** @param {string | undefined} value @param {string} fallback */
 function absolute(value, fallback) {
   return value && drive.test(value) ? value : fallback;
-}
-
-/** @param {NodeJS.ProcessEnv} env */
-export function windowsSystemRoot(env) {
-  return absolute(lookup(env, "SystemRoot"), String.raw`C:\Windows`);
 }
 
 /**

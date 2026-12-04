@@ -18,6 +18,7 @@ import type {
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import capture from "../../test/fixtures/sandbox-sdk-2.0.2.json" with { type: "json" };
+import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import { askingPermission } from "../threads/permissions.js";
 import {
   agreesWithSandboxDecision,
@@ -32,6 +33,10 @@ import {
 } from "./thread-session.js";
 
 const networkFault = vi.hoisted(() => ({ hostUnreachable: false }));
+const windowsGate = vi.hoisted(() => ({
+  active: false,
+  check: vi.fn(),
+}));
 vi.mock("node:net", async (original) => {
   const actual = await original<typeof import("node:net")>();
   return {
@@ -42,6 +47,43 @@ vi.mock("node:net", async (original) => {
       queueMicrotask(() => socket.emit("error", new Error("loopback unavailable")));
       return socket;
     },
+  };
+});
+
+vi.mock("./sandbox.js", async (original) => {
+  const actual = await original<typeof import("./sandbox.js")>();
+  return {
+    ...actual,
+    buildWindowsSandboxConfig: async (
+      workspace: Parameters<typeof actual.buildWindowsSandboxConfig>[0],
+      runtimeTemp: string,
+      binaryFolder: string,
+    ) => {
+      return windowsGate.active
+        ? actual.buildSandboxConfig(workspace, runtimeTemp)
+        : actual.buildWindowsSandboxConfig(workspace, runtimeTemp, binaryFolder);
+    },
+    isPlainWindowsPath: (path: string) => windowsGate.active || actual.isPlainWindowsPath(path),
+    runWindowsSandboxPreflight: async (
+      ...args: Parameters<typeof actual.runWindowsSandboxPreflight>
+    ) => {
+      if (!windowsGate.active) return actual.runWindowsSandboxPreflight(...args);
+      args[8]?.report?.({} as Parameters<NonNullable<(typeof args)[8]>["report"]>[0], {
+        sessionDir: "fixture",
+        probe: {},
+        seen: new Map(),
+      });
+      return undefined;
+    },
+  };
+});
+
+vi.mock("./windows-policy.js", async (original) => {
+  const actual = await original<typeof import("./windows-policy.js")>();
+  return {
+    ...actual,
+    checkWindowsTurnCompiles: (...args: Parameters<typeof actual.checkWindowsTurnCompiles>) =>
+      windowsGate.active ? windowsGate.check() : actual.checkWindowsTurnCompiles(...args),
   };
 });
 
@@ -260,6 +302,9 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
         getEnforcementStatus: vi.fn().mockResolvedValue(capture.enforcement),
       },
       tools: {
+        getCurrentMetadata: vi.fn().mockResolvedValue({
+          tools: [{ name: "powershell" }],
+        }),
         initializeAndValidate: vi.fn(async () => ({})),
         execute: vi.fn(async (call: Execute) => {
           trace.push("execute");
@@ -430,7 +475,11 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
         client as unknown as CopilotClient,
         "fixture-token",
         paths,
-        { canaryRoot: root, tempPath: runtimeTemp },
+        {
+          canaryRoot: root,
+          tempPath: runtimeTemp,
+          ...(windowsGate.active ? { sessionState: join(root, "session-state") } : {}),
+        },
         {
           ...(resumeId === undefined ? {} : { resumeId }),
           model: "picked",
@@ -470,6 +519,9 @@ describe("Copilot sandbox preflight and proof", () => {
   afterEach(async () => {
     vi.useRealTimers();
     networkFault.hostUnreachable = false;
+    windowsGate.active = false;
+    windowsGate.check.mockReset();
+    vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -1251,6 +1303,50 @@ describe("Copilot sandbox preflight and proof", () => {
       await thread.release();
     }
     expect(exercised).toBeGreaterThan(0);
+  });
+
+  it("rechecks a Windows approval after an agreeing event lands during its compile check", async () => {
+    windowsGate.active = true;
+    vi.stubEnv(windowsConfinementSwitch, "1");
+    const runtime = makeRuntime(root, paths);
+    const compile = deferred<undefined>();
+    windowsGate.check.mockReturnValue(compile.promise);
+    const thread = await runtime.open(undefined, "win32");
+    expect(thread.sandbox).toEqual({ kind: "confined", backend: "process_container" });
+
+    const getState = runtime.session.rpc.sandbox.getState;
+    const approval = Promise.resolve(
+      runtime.permission(writeRequest(join(root, "linked", "windows.txt"))),
+    );
+    let settled = false;
+    void approval.then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(windowsGate.check).toHaveBeenCalledOnce());
+
+    const normal = getState.getMockImplementation();
+    if (!normal) throw new Error("Expected the sandbox-state fixture.");
+    const beforeEvent = getState.mock.calls.length;
+    const eventRead = deferred<Snapshot>();
+    getState.mockReturnValueOnce(eventRead.promise);
+    runtime.emit("sandbox.decision", {
+      kind: "access_denied",
+      outcome: "denied",
+      platform: "windows",
+      backend: "process_container",
+      enforcementPoint: "shell",
+      attestation: "spawn_succeeded",
+      control: "filesystem",
+      denialClass: "filesystem_read",
+    });
+    await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(beforeEvent + 1));
+
+    compile.resolve(undefined);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    eventRead.resolve(await normal());
+    await expect(approval).resolves.toEqual(approved);
+    await thread.release();
   });
 
   it.for([

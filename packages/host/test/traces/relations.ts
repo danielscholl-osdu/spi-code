@@ -43,6 +43,10 @@ const quotaDetails = new Set([
   "capacityState",
 ]);
 const assignmentContext = "assignmentContext";
+const quotaCarrierFallback = new RegExp(
+  `(?<![A-Za-z0-9_])(?:\\\\?["'])?(?:${[...quotaCarriers].join("|")})(?:\\\\?["'])?(?![A-Za-z0-9_])`,
+  "u",
+);
 
 const LEAKS: readonly [string, RegExp][] = [
   ["an email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/u],
@@ -57,7 +61,7 @@ const LEAKS: readonly [string, RegExp][] = [
 function hasQuotaLeak(value: JsonValue, quotaCarrier = false, quotaData = false): boolean {
   if (typeof value === "string") {
     try {
-      return hasQuotaLeak(JSON.parse(value) as JsonValue);
+      return hasQuotaLeak(JSON.parse(value) as JsonValue, quotaCarrier, quotaData);
     } catch {
       return false;
     }
@@ -75,30 +79,38 @@ function hasQuotaLeak(value: JsonValue, quotaCarrier = false, quotaData = false)
 
 export function findLeaks(text: string): string[] {
   const leaks = LEAKS.flatMap(([name, pattern]) => (pattern.test(text) ? [name] : []));
-  try {
-    if (hasQuotaLeak(JSON.parse(text) as JsonValue)) leaks.push("an account quota figure");
-  } catch {
-    // This helper also receives prose and non-JSON recorder excerpts.
+  for (const line of text.split(/\r?\n/u)) {
+    if (!line.trim()) continue;
+    let found = false;
+    try {
+      found = hasQuotaLeak(JSON.parse(line) as JsonValue);
+    } catch {
+      found = quotaCarrierFallback.test(line);
+    }
+    if (found) {
+      leaks.push("an account quota figure");
+      break;
+    }
   }
   return leaks;
 }
 
 export function maskTraceAccount(value: JsonValue): JsonValue {
+  return maskObject(value);
+}
+
+function maskObject(value: JsonValue, quotaCarrier = false, quotaData = false): JsonValue {
   if (typeof value === "string") {
     const masked = value.replaceAll(allCopilotHosts, "copilot.example.invalid");
     try {
       const parsed = JSON.parse(masked) as JsonValue;
-      if (parsed && typeof parsed === "object") return JSON.stringify(maskTraceAccount(parsed));
+      if (parsed && typeof parsed === "object")
+        return JSON.stringify(maskObject(parsed, quotaCarrier, quotaData));
     } catch {
       // Ordinary prose is not JSON.
     }
     return masked;
   }
-  return maskObject(value);
-}
-
-function maskObject(value: JsonValue, quotaCarrier = false, quotaData = false): JsonValue {
-  if (typeof value === "string") return maskTraceAccount(value);
   if (Array.isArray(value)) return value.map((entry) => maskObject(entry, quotaCarrier));
   if (value && typeof value === "object") {
     const observation = "type" in value && value.type === "session.quota_observation";

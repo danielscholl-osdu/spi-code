@@ -555,6 +555,71 @@ it("removes quota state encoded inside a JSON string", () => {
   });
 });
 
+it.each([
+  "Copilot request failed after quotaSnapshots was returned",
+  String.raw`Copilot request failed: {\"quotaSnapshots\":{\"remainingPercentage\":12}}`,
+])("redacts a plain-text error containing a quota carrier: %s", (error) => {
+  const redact = (text: string) => (findLeaks(text).length ? "[redacted]" : text);
+  expect(redact(error)).toBe("[redacted]");
+});
+
+it("finds quota carriers in one line of a multi-line trace", () => {
+  const line = {
+    op: "event",
+    event: {
+      type: "assistant.usage",
+      data: {
+        quotaSnapshots: {
+          premium_interactions: { remainingPercentage: 12, entitlementRequests: 300 },
+        },
+      },
+    },
+  };
+  const trace = [
+    JSON.stringify({ op: "trace", scenario: "fixture" }),
+    JSON.stringify({ op: "sent", prompt: "fixture" }),
+    JSON.stringify(line),
+  ].join("\n");
+  expect(findLeaks(trace)).toEqual(["an account quota figure"]);
+});
+
+it("parses quota-observation context in each line of a multi-line trace", () => {
+  const trace = [
+    JSON.stringify({ op: "trace", scenario: "fixture" }),
+    JSON.stringify({
+      op: "event",
+      event: {
+        type: "session.quota_observation",
+        data: { observation: { remainingPercentage: 12 } },
+      },
+    }),
+  ].join("\n");
+  expect(findLeaks(trace)).toEqual(["an account quota figure"]);
+});
+
+it.each(["data", "observation"] as const)(
+  "keeps quota-observation context when %s is a JSON string",
+  (encoded) => {
+    const observation = { hasQuota: false, remaining: 12, keep: "value" };
+    const input = {
+      type: "session.quota_observation",
+      data:
+        encoded === "data"
+          ? JSON.stringify({ observation })
+          : { observation: JSON.stringify(observation) },
+    };
+    expect(findLeaks(JSON.stringify(input))).toEqual(["an account quota figure"]);
+    const masked = maskTraceAccount(input);
+    expect(masked).toEqual({
+      type: "session.quota_observation",
+      data:
+        encoded === "data"
+          ? JSON.stringify({ observation: { keep: "value" } })
+          : { observation: JSON.stringify({ keep: "value" }) },
+    });
+  },
+);
+
 it("removes assignment context from model events", () => {
   const kind = "captured_assignment_context";
   const data = { kind, assignmentContext: "synthetic-test-assignment" };

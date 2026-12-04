@@ -59,7 +59,7 @@ Every bead in flight carries one stage label, swapped by the orchestrator as it 
 
 ## 4. Build
 
-Skill: `bead-build`. Work happens only in the bead's worktree, on branch `bead/<id>`, never in the main checkout. Commits use `aipr` with a `Bead: <id>` trailer and no AI attribution.
+Skill: `bead-build`. Work happens only in the bead's worktree, on branch `bead/<id>`, never in the main checkout. Commit messages come from the aipr skill when the harness has it; otherwise write a conventional-commit message by hand. Put it in a file and run `git commit -F <message file> --trailer "Bead: <id>"`, with no `-s` or AI attribution.
 
 The builder runs `scripts/check --quick`, pushes the branch so CI runs the full check and the packaged smoke on both platforms, and hands off with evidence: for each acceptance line, the test and its result, or the capture or command that proves it. Break-and-restore evidence is required only for stores, state machines, parsing and gates. Anything outside the bead's acceptance is a follow-up.
 
