@@ -47,11 +47,11 @@ it("logs malformed connections, closes their ports and still accepts connections
   expect(second.close).not.toHaveBeenCalled();
 });
 
-it("accepts window visibility only on the parent channel without a transferred port", () => {
+it("accepts runtime stop only on the parent channel without a transferred port", () => {
   let receive: (event: HostConnection) => void = () => {};
   const connect = vi.fn();
   const log = vi.fn();
-  const setVisible = vi.fn();
+  const stopThreadRuntime = vi.fn();
   attachHostConnections(
     {
       on: (_event, listener) => {
@@ -60,15 +60,14 @@ it("accepts window visibility only on the parent channel without a transferred p
     },
     connect,
     log,
-    setVisible,
+    stopThreadRuntime,
   );
   const port = { on: vi.fn(), postMessage: vi.fn(), start: vi.fn(), close: vi.fn() };
-  receive({ data: "thread-window-hidden", ports: [port] });
+  receive({ data: "stop-thread-runtime", ports: [port] });
   expect(port.close).toHaveBeenCalledOnce();
   expect(log).toHaveBeenCalledOnce();
-  expect(setVisible).not.toHaveBeenCalled();
-  receive({ data: "thread-window-hidden", ports: [] });
-  receive({ data: "thread-window-visible", ports: [] });
-  expect(setVisible.mock.calls).toEqual([[false], [true]]);
+  expect(stopThreadRuntime).not.toHaveBeenCalled();
+  receive({ data: "stop-thread-runtime", ports: [] });
+  expect(stopThreadRuntime).toHaveBeenCalledExactlyOnceWith();
   expect(connect).not.toHaveBeenCalled();
 });

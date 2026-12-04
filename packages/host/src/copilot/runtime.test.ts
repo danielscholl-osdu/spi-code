@@ -1264,8 +1264,8 @@ describe("Copilot runtime boundary", () => {
     },
   );
 
-  it("closing the window unlinks Packages while the runtime is still stopping", async () => {
-    await using confined = await confinedRuntime("spicode-packages-close-");
+  it("unlinks Packages during runtime shutdown before the client finishes stopping", async () => {
+    await using confined = await confinedRuntime("spicode-packages-shutdown-");
     const { runtime, workspace, options } = confined;
     const canary = join(confined.target, "canary.txt");
     await writeFile(canary, "kept");
@@ -1279,25 +1279,19 @@ describe("Copilot runtime boundary", () => {
           finish = () => resolve([]);
         }),
     );
-    const closed = runtime.setThreadWindowVisible(false);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stopping = runtime.stop();
     try {
-      await vi.waitFor(async () => expect(await confined.linked()).toBe(false));
+      expect(unlinkSpy).toHaveBeenCalledOnce();
+      await unlinkSpy.mock.results[0]?.value;
+      await expect(confined.linked()).resolves.toBe(false);
+      expect(fake.forceStop).not.toHaveBeenCalled();
       expect(thread.connected).toBe(false);
-      await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow(
-        /window was closed/,
-      );
-      expect(linkSpy).toHaveBeenCalledOnce();
     } finally {
       finish();
-      await closed;
+      await stopping;
     }
     await expect(readFile(canary, "utf8")).resolves.toBe("kept");
-
-    await runtime.setThreadWindowVisible(true);
-    fake.resumeSession.mockResolvedValueOnce(openedThread());
-    await runtime.openThreadSession(workspace, { ...options, resumeId: thread.sessionId });
-    await expect(confined.linked()).resolves.toBe(true);
-    expect(fake.resumeSession).toHaveBeenCalledWith(thread.sessionId, expect.anything());
   });
 
   it("keeps Packages linked until the last session is released", async () => {

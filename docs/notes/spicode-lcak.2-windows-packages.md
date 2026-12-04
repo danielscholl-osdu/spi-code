@@ -15,11 +15,11 @@ cleanup. Closing the window by itself hides it to the tray and leaves the app ru
 Surface inventory rules out a window close alone. A quit, host crash or kill after a window close
 could still have left it. [Electron 44.10.0 utility-process source](https://github.com/electron/electron/blob/v44.10.0/shell/browser/api/electron_api_utility_process.cc#L453-L467)
 
-On Windows with confinement enabled, closing the main window interrupts its Copilot sessions.
-The tray and Watch keep running, and opening the window allows the next turn to resume a saved
-session. The runtime unlinks when the last session is released or when an open fails and no other
-session needs the link. Quit asks the host to close its sessions. The desktop also unlinks when
-the utility host exits and after confirming it has stopped on Quit. A host start still clears the
+On Windows with confinement enabled, closing the main window hides SPI Code to the tray. Copilot
+keeps running, including any turn in progress, and open sessions retain their junction. The
+runtime unlinks when the last session is released or when an open fails and no other session
+needs the link. Quit asks the host to close its sessions. The desktop also unlinks when the
+utility host exits and after confirming it has stopped on Quit. A host start still clears the
 link before opening the store.
 
 A Task Manager kill of the whole app or loss of power can leave a junction from a proof in flight

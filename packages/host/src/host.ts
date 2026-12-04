@@ -272,13 +272,13 @@ export function startHost(options: HostOptions) {
     }
     if (stopped) throw new Error("Host is stopped");
   };
-  let threadWindowVisible = true;
+  let threadRuntimeStopping = false;
   let threadRuntimeInstance: CopilotRuntime | undefined;
-  function setThreadWindowVisible(visible: boolean): void {
+  function stopThreadRuntime(): void {
     if (stopped) return;
-    threadWindowVisible = visible;
-    void threadRuntimeInstance?.setThreadWindowVisible(visible).catch(() => {
-      console.error("Could not close the Windows Copilot thread runtime.");
+    threadRuntimeStopping = true;
+    void threadRuntimeInstance?.stop().catch(() => {
+      console.error("Could not stop the Windows Copilot thread runtime.");
     });
   }
   const threads = new ThreadRoutes({
@@ -312,7 +312,7 @@ export function startHost(options: HostOptions) {
       });
       if (managesPackages) {
         threadRuntimeInstance = runtime;
-        if (!threadWindowVisible) await runtime.setThreadWindowVisible(false);
+        if (threadRuntimeStopping) await runtime.stop();
       }
       return runtime;
     },
@@ -412,7 +412,7 @@ export function startHost(options: HostOptions) {
       } else setup.connect(sendToWindow);
     },
     console.error,
-    managesPackages ? setThreadWindowVisible : undefined,
+    managesPackages ? stopThreadRuntime : undefined,
   );
   lifecycle.once("exit", () => {
     if (managesPackages) clearStaleWindowsPackages(threadRuntime);
