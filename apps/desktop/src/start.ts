@@ -9,8 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   clearStaleWindowsPackages,
-  threadWindowHidden,
-  threadWindowVisible,
+  stopThreadRuntimeMessage,
   windowsConfinementEnabled,
 } from "@spi-code/host";
 import {
@@ -74,7 +73,6 @@ export function createDesktop({
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
   const managesPackages = process.platform === "win32" && windowsConfinementEnabled();
-  let windowVisible = true;
   const leaseWindow = { claimed: false };
   /** The first Windows stop's end: its tree's budget and the lease release's wait. */
   let stopDeadline: number | undefined;
@@ -84,11 +82,6 @@ export function createDesktop({
   function clearPackages(): void {
     if (managesPackages && storePath)
       clearStaleWindowsPackages(join(dirname(storePath), "thread-runtime"));
-  }
-
-  function setThreadWindowVisible(visible: boolean): void {
-    windowVisible = visible;
-    child?.postMessage(visible ? threadWindowVisible : threadWindowHidden);
   }
 
   function killHost(): void {
@@ -103,7 +96,7 @@ export function createDesktop({
     supervisor?.hold();
     const host = child;
     const pid = host?.pid;
-    if (managesPackages && !exitConfirmed) setThreadWindowVisible(false);
+    if (managesPackages && !exitConfirmed) host?.postMessage(stopThreadRuntimeMessage);
     stopDeadline ??= performance.now() + QUIT_BUDGET_MS + leaseReleaseWaitMs();
     const stop = async () => {
       if (supervisor) {
@@ -179,10 +172,6 @@ export function createDesktop({
       }
       tray?.disconnected();
     });
-    if (managesPackages)
-      host.once("spawn", () => {
-        if (child === host && !windowVisible) host.postMessage(threadWindowHidden);
-      });
     return host;
   }
 
@@ -200,7 +189,6 @@ export function createDesktop({
       stopHost,
       dispose,
       onError,
-      ...(managesPackages ? { setThreadWindowVisible } : {}),
       leave: () => leaving?.leave() ?? Promise.resolve(),
     });
     if (!lifecycle) return;

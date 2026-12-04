@@ -317,6 +317,18 @@ function treeSpy(during: (pid: number | undefined) => Promise<void> = async () =
   return tree;
 }
 
+async function makePackagesJunction(directory: string) {
+  const local = join(directory, "thread-runtime", "copilot", "home", "AppData", "Local");
+  const link = join(local, "Packages");
+  const target = join(directory, "real-local", "Packages");
+  const canary = join(target, "canary.txt");
+  await mkdir(local, { recursive: true });
+  await mkdir(target, { recursive: true });
+  await writeFile(canary, "kept");
+  await symlink(target, link, "junction");
+  return { link, canary };
+}
+
 it.each(["normal quit", "normal quit before Electron reports exit", "host crash"] as const)(
   "on confined Windows, %s unlinks Packages even when the host runs no cleanup",
   async (path) => {
@@ -334,14 +346,7 @@ it.each(["normal quit", "normal quit before Electron reports exit", "host crash"
     }
     const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
     (await desktop.start())?.startHost();
-    const local = join(current.directory, "thread-runtime", "copilot", "home", "AppData", "Local");
-    const link = join(local, "Packages");
-    const target = join(current.directory, "real-local", "Packages");
-    const canary = join(target, "canary.txt");
-    await mkdir(local, { recursive: true });
-    await mkdir(target, { recursive: true });
-    await writeFile(canary, "kept");
-    await symlink(target, link, "junction");
+    const { link, canary } = await makePackagesJunction(current.directory);
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
     if (path === "host crash") {
       current.host.emit("exit", 1);
@@ -350,37 +355,40 @@ it.each(["normal quit", "normal quit before Electron reports exit", "host crash"
     } else {
       current.app.emit("before-quit", { preventDefault: vi.fn() });
       await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+      expect(current.host.postMessage).toHaveBeenCalledExactlyOnceWith("stop-thread-runtime");
       await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
     }
     await expect(readFile(canary, "utf8")).resolves.toBe("kept");
   },
 );
 
-it.each([
-  ["win32", "1", [["thread-window-hidden"], ["thread-window-visible"]]],
-  ["win32", undefined, []],
-  ["darwin", "1", []],
-] as const)(
-  "on %s with confinement %s, only the confined host sees window visibility",
-  async (platform, confinement, messages) => {
-    const current = electron.current;
-    if (!current) throw new Error("Missing Electron harness");
-    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-    vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT", confinement);
-    const { createDesktop } = await import("./start.js");
-    const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
-    (await desktop.start())?.startHost();
-    const window = current.BrowserWindow.windows[0];
-    if (!window) throw new Error("Missing BrowserWindow harness");
-    window.emit("close", { preventDefault: vi.fn() });
-    expect(window.hide).toHaveBeenCalledOnce();
-    expect(current.host.kill).not.toHaveBeenCalled();
-    current.app.emit("activate");
-    expect(window.show).toHaveBeenCalledOnce();
-    expect(current.host.postMessage.mock.calls).toEqual(messages);
-    await desktop.stopHost();
-  },
-);
+it("on confined Windows, closing the main window keeps Copilot running and Packages linked", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT", "1");
+  const { createDesktop } = await import("./start.js");
+  const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+  const handles = await desktop.start();
+  if (!handles) throw new Error("Missing desktop handles");
+  handles.startHost();
+  const { link, canary } = await makePackagesJunction(current.directory);
+  const window = current.BrowserWindow.windows[0];
+  if (!window) throw new Error("Missing BrowserWindow harness");
+  const close = { preventDefault: vi.fn() };
+  window.emit("close", close);
+  expect(close.preventDefault).toHaveBeenCalledOnce();
+  expect(window.hide).toHaveBeenCalledOnce();
+  expect(handles.currentHost()).toBe(current.host);
+  expect(current.host.kill).not.toHaveBeenCalled();
+  expect(current.host.postMessage).not.toHaveBeenCalled();
+  expect((await lstat(link)).isSymbolicLink()).toBe(true);
+  await expect(readFile(canary, "utf8")).resolves.toBe("kept");
+  current.app.emit("activate");
+  expect(window.show).toHaveBeenCalledOnce();
+  expect(current.host.postMessage).not.toHaveBeenCalled();
+  await desktop.stopHost();
+});
 
 // Electron has not reported the exit, but the pid has gone, and the store cannot be read.
 function exitPendingWithAFailingRelease(current: ReturnType<typeof harness>) {

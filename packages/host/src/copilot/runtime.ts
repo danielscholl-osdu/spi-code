@@ -297,9 +297,7 @@ export class CopilotRuntime {
   private client: CopilotClient | undefined;
   private retiringClient: CopilotClient | undefined;
   private disposing: Promise<void> | undefined;
-  private shutdown = new AbortController();
-  private stopped = false;
-  private threadWindowVisible = true;
+  private readonly shutdown = new AbortController();
   private token: string | undefined;
   private mode: CredentialMode | undefined;
   private readonly readToken: (env?: NodeJS.ProcessEnv) => Promise<string>;
@@ -485,13 +483,6 @@ export class CopilotRuntime {
     options: ThreadSessionOptions,
   ): Promise<ThreadCopilotSession> {
     return this.serialize(async () => {
-      if (confinedHost()) {
-        if (this.threadWindowVisible && !this.stopped && this.shutdown.signal.aborted) {
-          await this.disposeClient();
-          if (this.threadWindowVisible && !this.stopped) this.shutdown = new AbortController();
-        }
-        this.shutdown.signal.throwIfAborted();
-      }
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
@@ -721,19 +712,7 @@ export class CopilotRuntime {
   }
 
   stop(): Promise<void> {
-    this.stopped = true;
     this.shutdown.abort(new Error("Copilot runtime is stopped."));
-    return this.stopAfterAbort();
-  }
-
-  setThreadWindowVisible(visible: boolean): Promise<void> {
-    this.threadWindowVisible = visible;
-    if (visible || this.stopped) return Promise.resolve();
-    this.shutdown.abort(new Error("The SPI Code window was closed."));
-    return this.stopAfterAbort();
-  }
-
-  private stopAfterAbort(): Promise<void> {
     const linking = this.linking;
     if (!linking)
       return this.disposeClient().catch((error: unknown) => {

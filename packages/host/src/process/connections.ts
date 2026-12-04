@@ -10,23 +10,18 @@ export interface HostConnection {
   ports: TransferredPort[];
 }
 
-export const threadWindowHidden = "thread-window-hidden";
-export const threadWindowVisible = "thread-window-visible";
+export const stopThreadRuntimeMessage = "stop-thread-runtime";
 
 export function attachHostConnections(
   parent: { on(event: "message", listener: (event: HostConnection) => void): unknown },
   connect: (port: TransferredPort) => void,
   log: (message: string) => void,
-  setThreadWindowVisible?: (visible: boolean) => void,
+  stopThreadRuntime?: () => void,
 ): void {
   let current: TransferredPort | undefined;
   parent.on("message", ({ data, ports }) => {
-    if (
-      setThreadWindowVisible &&
-      ports.length === 0 &&
-      (data === threadWindowHidden || data === threadWindowVisible)
-    ) {
-      setThreadWindowVisible(data === threadWindowVisible);
+    if (stopThreadRuntime && ports.length === 0 && data === stopThreadRuntimeMessage) {
+      stopThreadRuntime();
       return;
     }
     const parsed = parseMessage(data);
