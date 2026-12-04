@@ -90,14 +90,22 @@ const unlinkSpy = vi.mocked(unlinkWindowsPackages);
 const { linkWindowsPackages: actualLink } =
   await vi.importActual<typeof import("./sandbox.js")>("./sandbox.js");
 
-async function confinedRuntime(prefix: string) {
+function confinedRuntime(prefix: string) {
+  return threadRuntime(prefix, "win32", "1");
+}
+
+async function threadRuntime(
+  prefix: string,
+  platform: NodeJS.Platform,
+  confinement: string | undefined,
+) {
   const root = await mkdtemp(join(tmpdir(), prefix));
   const appDataDir = join(root, "thread-runtime");
   const realLocal = join(root, "real-local");
   await mkdir(join(realLocal, "Packages"), { recursive: true });
   const workspace = { tempPath: join(root, "temp") };
   await mkdir(workspace.tempPath);
-  const restore = pretendPlatform("win32", realLocal, "1");
+  const restore = pretendPlatform(platform, realLocal, confinement);
   const runtime = new CopilotRuntime(
     { appDataDir, capturedPath: "", cliPath: join(root, "copilot-runtime") },
     async () => "token",
@@ -1317,6 +1325,72 @@ describe("Copilot runtime boundary", () => {
     expect(fake.start).toHaveBeenCalledTimes(2);
     await expect(confined.linked()).resolves.toBe(true);
   });
+
+  it("on confined Windows, retires the client 30 s after a rejected open, so a retry starts another", async () => {
+    await using confined = await confinedRuntime("spicode-packages-rejected-open-");
+    const { runtime, workspace, options } = confined;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fake.createSession.mockRejectedValueOnce(new Error("session stub"));
+    await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
+    await expect(confined.linked()).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fake.stop).toHaveBeenCalledOnce();
+    await vi.waitFor(async () => expect(await confined.linked()).toBe(false));
+    fake.createSession.mockResolvedValueOnce(openedThread());
+    await runtime.openThreadSession(workspace, options);
+    expect(fake.construct).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["darwin", "1"],
+    ["win32", undefined],
+  ] as const)(
+    "on %s with the switch %s, a retry 30 s after a rejected open reuses the client",
+    async (platform, confinement) => {
+      await using unconfined = await threadRuntime("spicode-rejected-open-", platform, confinement);
+      const { runtime, workspace, options } = unconfined;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fake.createSession.mockRejectedValueOnce(new Error("session stub"));
+      await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fake.stop).not.toHaveBeenCalled();
+      fake.createSession.mockResolvedValueOnce(openedThread());
+      await runtime.openThreadSession(workspace, options);
+      expect(fake.construct).toHaveBeenCalledOnce();
+      expect(fake.start).toHaveBeenCalledOnce();
+      expect(linkSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["darwin", "1"],
+    ["win32", undefined],
+  ] as const)(
+    "on %s with the switch %s, a failed opening proof force-stops the client and a retry reuses it",
+    async (platform, confinement) => {
+      await using unconfined = await threadRuntime("spicode-forced-", platform, confinement);
+      const { runtime, workspace, options } = unconfined;
+      fake.createSession.mockResolvedValueOnce({
+        ...openedThread(),
+        disconnect: async () => {
+          throw new Error("disconnect stub");
+        },
+        rpc: {
+          options: {
+            update: async () => {
+              throw new Error("update stub");
+            },
+          },
+        },
+      });
+      await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("update stub");
+      expect(fake.forceStop).toHaveBeenCalledOnce();
+      fake.createSession.mockResolvedValueOnce(openedThread());
+      await runtime.openThreadSession(workspace, options);
+      expect(fake.construct).toHaveBeenCalledOnce();
+      expect(fake.start).toHaveBeenCalledOnce();
+    },
+  );
 
   it("does not finish stopping while the Packages link is still being made", async () => {
     await using confined = await confinedRuntime("spicode-packages-paused-");

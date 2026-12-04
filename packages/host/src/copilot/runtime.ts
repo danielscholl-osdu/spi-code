@@ -481,6 +481,7 @@ export class CopilotRuntime {
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
+      const confined = process.platform === "win32" && windowsConfinementEnabled();
       let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);
       let released = false;
@@ -501,10 +502,7 @@ export class CopilotRuntime {
             ({ client, token } = await this.acquire("thread"));
           }
         }
-        const packages =
-          process.platform === "win32" && windowsConfinementEnabled()
-            ? await this.linkPackages()
-            : undefined;
+        const packages = confined ? await this.linkPackages() : undefined;
         opened = await this.openSession(() =>
           openSandboxedThread(
             client,
@@ -527,11 +525,12 @@ export class CopilotRuntime {
               }),
             process.platform,
             this.shutdown.signal,
-            forceStop,
+            confined ? forceStop : undefined,
           ),
         );
       } catch (error) {
-        if (this.client) this.retireWhenIdle(this.client);
+        if (confined && this.client && !this.shutdown.signal.aborted)
+          this.retireWhenIdle(this.client);
         throw error;
       }
       const thread = opened;
@@ -575,8 +574,7 @@ export class CopilotRuntime {
   }
 
   private retireWhenIdle(client: CopilotClient): void {
-    if (this.client !== client || this.threadSessions.size > 0 || this.shutdown.signal.aborted)
-      return;
+    if (this.client !== client || this.threadSessions.size > 0) return;
     clearTimeout(this.threadIdleTimer);
     this.threadIdleTimer = setTimeout(() => {
       void this.serialize(async () => {
@@ -631,8 +629,10 @@ export class CopilotRuntime {
     try {
       await this.stopClient(force);
     } finally {
-      await this.linking?.catch(() => {});
-      await this.unlinkPackages();
+      if (this.linking || this.packagesLinked) {
+        await this.linking?.catch(() => {});
+        await this.unlinkPackages();
+      }
     }
   }
 
@@ -683,9 +683,18 @@ export class CopilotRuntime {
     return this.serialize(() => this.disposeClient());
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
     this.shutdown.abort(new Error("Copilot runtime is stopped."));
-    const [disposed, linking] = await Promise.allSettled([this.disposeClient(), this.linking]);
+    const linking = this.linking;
+    if (!linking)
+      return this.disposeClient().catch((error: unknown) => {
+        throw redactError(error, this.tokens);
+      });
+    return this.stopLinking(linking);
+  }
+
+  private async stopLinking(link: Promise<void>): Promise<void> {
+    const [disposed, linking] = await Promise.allSettled([this.disposeClient(), link]);
     if (disposed.status === "rejected") throw redactError(disposed.reason, this.tokens);
     // The link's own unlink can fail and retirement's retry remove it: report what is left.
     if (linking.status === "rejected" && this.packagesLinked)
