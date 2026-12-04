@@ -1054,6 +1054,7 @@ describe("the compiles a session writes after its proof", () => {
     await write("earlier.json", { ...earlier, version: "1.0.0-rewritten" });
     await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
       cause: "A compiled sandbox policy grants more than the proven one: its version differs.",
+      contradicts: true,
     });
   });
 
@@ -1062,6 +1063,7 @@ describe("the compiles a session writes after its proof", () => {
     await write("turn.json", wider(structuredClone(turns.turn)));
     await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
       cause: "A compiled sandbox policy grants more than the proven one: it grants another write.",
+      contradicts: true,
     });
   });
 
@@ -1087,6 +1089,7 @@ describe("the compiles a session writes after its proof", () => {
     vi.mocked(readFile).mockClear();
     await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
       cause: "A compiled sandbox policy could not be read.",
+      contradicts: false,
     });
     expect(policyReads()).toHaveLength(2);
   });
@@ -1114,6 +1117,7 @@ describe("the compiles a session writes after its proof", () => {
     await rm(folder, { recursive: true });
     await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
       cause: "A compiled sandbox policy could not be read.",
+      contradicts: false,
     });
   });
 
@@ -1688,6 +1692,7 @@ describe("Windows production proof with captured SDK replies", () => {
         { kind: "read", intention: "read", path: join(workspace.clonePath, ".git", "config") },
         { sessionId: "fixture" },
       );
+    const lost = vi.fn();
     let confirm: (() => void) | undefined;
     const permission = vi.fn(async () => {
       await new Promise<void>((resolve) => {
@@ -1712,12 +1717,14 @@ describe("Windows production proof with captured SDK replies", () => {
             ...(resumeId ? { resumeId } : {}),
             tools: [{ name: "spi_read", handler: async () => "fixture" }],
             onPermissionRequest: permission,
+            onSandboxLost: lost,
           },
           () => true,
           (operation) => operation(),
           "win32",
         ),
       history,
+      lost,
       session,
       update,
       create,
@@ -1849,7 +1856,11 @@ describe("Windows production proof with captured SDK replies", () => {
       processContainer: _drive,
       ...turn
     } = JSON.parse(await readFile(join(policies, probe ?? ""), "utf8")) as Compile;
-    await writeFile(join(policies, `${randomUUID()}.json`), JSON.stringify(change(turn)));
+    const written = change(turn);
+    await writeFile(
+      join(policies, `${randomUUID()}.json`),
+      typeof written === "string" ? written : JSON.stringify(written),
+    );
   }
   const widerTurn = (turn: Turn) => ({
     ...turn,
@@ -1861,7 +1872,7 @@ describe("Windows production proof with captured SDK replies", () => {
     ["an unknown key", (turn: Turn) => ({ ...turn, registry: {} })],
     ["another version", (turn: Turn) => ({ ...turn, version: "1.1.0" })],
   ] satisfies [string, (turn: Turn) => unknown][])(
-    "voids the proof after a turn whose compile has %s, and proves again on the next send",
+    "voids the proof after a turn whose compile has %s, and proves again only on reopen",
     async (_name, change) => {
       const runtime = fake();
       const thread = await runtime.open();
@@ -1872,12 +1883,17 @@ describe("Windows production proof with captured SDK replies", () => {
         await writeTurn(change);
         runtime.idle();
         await expect(read).resolves.toEqual({ kind: "reject" });
-        expect(thread.sandbox).toMatchObject({
+        const voided = {
           kind: "not-confined",
           reason: "sandbox-not-attested",
           detail: expect.stringMatching(/^A compiled sandbox policy grants more than the proven/u),
+        };
+        expect(thread.sandbox).toMatchObject(voided);
+        expect(thread.sandboxRecovery).toBe("reopen");
+        expect(runtime.lost).toHaveBeenCalledExactlyOnceWith({
+          cause: voided.detail,
+          recovery: "reopen",
         });
-        expect(thread.sandboxRecovery).toBe("next-send");
         await vi.waitFor(() =>
           expect(runtime.update.mock.calls.at(-1)?.[0].tools?.availableTools).toEqual([
             "custom:spi_read",
@@ -1885,12 +1901,40 @@ describe("Windows production proof with captured SDK replies", () => {
         );
         const probes = runtime.session.rpc.tools.execute.mock.calls.length;
         await expect(thread.send({ prompt: "fixture turn" })).resolves.toMatchObject({
-          sandbox: windowsConfined,
+          sandbox: voided,
         });
-        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes + 1);
-        expect(thread.sandbox).toEqual(windowsConfined);
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(thread.sandboxRecovery).toBe("reopen");
       } finally {
         runtime.approve();
+        await thread.release();
+      }
+      const reopened = await runtime.open(workspace, thread.sessionId);
+      try {
+        expect(reopened.sandbox).toEqual(windowsConfined);
+      } finally {
+        await reopened.release();
+      }
+    },
+  );
+
+  onWindows(
+    "voids the proof after a turn whose compile cannot be read, and proves again on the next send",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        await writeTurn(() => '{ "version": "1.0.0",');
+        runtime.idle();
+        await vi.waitFor(() =>
+          expect(thread.sandbox).toMatchObject({
+            kind: "not-confined",
+            reason: "sandbox-not-attested",
+            detail: "A compiled sandbox policy could not be read.",
+          }),
+        );
+        expect(thread.sandboxRecovery).toBe("next-send");
+      } finally {
         await thread.release();
       }
     },
@@ -1911,7 +1955,7 @@ describe("Windows production proof with captured SDK replies", () => {
           kind: "not-confined",
           reason: "sandbox-not-attested",
         });
-        expect(thread.sandboxRecovery).toBe("next-send");
+        expect(thread.sandboxRecovery).toBe("reopen");
       } finally {
         await thread.release();
       }

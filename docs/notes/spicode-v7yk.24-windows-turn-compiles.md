@@ -11,7 +11,7 @@ The runtime writes a compile into `<session>\policies\<hash>.json` the first tim
 | (none, a turn that calls no tool) | the turn compile | 5 to 15 ms before `assistant.turn_start` |
 | `view` | none of its own | |
 | `create`, `edit`, `apply_patch` | none of its own | |
-| `glob`, `grep` (the runtime's `rg`) | the search compile | about 20 ms after the tool starts |
+| `glob`, `grep` (the runtime's `rg`) | the search compile | 20 to 75 ms after the tool starts |
 
 - The probe's compile, from the preflight: the session's grants plus `events.jsonl` read-only and the `files` folder read-write, `captureDenials` in `block` mode, and both named deviations.
 - The turn compile: the probe's grants exactly, `ui.allowWindows`, no `captureDenials` and no `processContainer`.
@@ -30,13 +30,17 @@ After the proof the host keeps the probe's compile and the name, size and change
 - `captureDenials` absent or the probe's; `processContainer` and `ui` absent or exactly the named deviation;
 - each write path one the probe may write, each read path one it may read or write, and every denial the probe has.
 
-It runs when the session goes idle after a turn, and before a native approval passes, after the state read that approval waits for. A file that grants more, a key or version it does not know, or a file that cannot be read voids the proof as `sandbox-not-attested` with the next send's recovery: the file tools are withdrawn, pending approvals are refused, and the next send proves again. The search compile appears about 20 ms after `glob` or `rg` starts, and the tool asks its read approval after it starts. When the compile is on disk by the time that approval is checked, a wider one refuses it before the tool reads anything; otherwise the check at the turn's end voids the proof. Which comes first was not timed.
+It runs when the session goes idle after a turn, and before a native approval passes, after the state read that approval waits for. A file that grants more, or a key or version it does not know, is the sandbox contradicting the proof. It voids the proof as `sandbox-not-attested` with the reopen recovery, as a contradicting event does: the file tools are withdrawn, pending approvals are refused, the next send stays unconfined without a new probe, and only a reopen proves again. A file that cannot be read, or a check out of time, is a failed check, not a contradiction, and keeps the next send's recovery.
+
+The search compile lands after `glob`'s and `grep`'s read approvals are checked, so a wider search compile is caught when the turn ends, not before the tool reads. In the live run below, both tools started at 18920 ms and asked their read approvals at 18935 ms. The host's checks for those approvals listed the folder and read the turn compile between 18939 and 18947 ms. The search compile's temporary file appeared at 18982 ms and its final name at 18995 ms, about 40 ms after the checks and 75 ms after the tools started. The check when the session went idle, at 20775 ms, read it.
 
 Reads take an abort signal at the proof's or the check's deadline, and no read starts after it. A file that cannot be read or parsed is read once more after up to 50 ms, then refuses; a second read the deadline cuts short counts as out of time.
 
 ## A live run on the Surface
 
-On 2026-12-04 a worktree thread opened through the built host package confined in 7.8 s. A turn that ran `glob` and `grep` left three compiles and stayed confined; both read approvals passed. A compile like the turn's with `C:\Users` added read-write, written into the folder by the host, voided the proof when the next turn ended: `A compiled sandbox policy grants more than the proven one: it grants another write.`, recovery `next-send`. The send after that proved again in 6.5 s and `view` ran under the new proof. Log: `%TEMP%\v7yk24\live-run1.log`.
+On 2026-12-04 a worktree thread opened through the built host package confined in 7.8 s. A turn that ran `glob` and `grep` left three compiles and stayed confined; both read approvals passed. A compile like the turn's with `C:\Users` added read-write, written into the folder by the host, voided the proof when the next turn ended: `A compiled sandbox policy grants more than the proven one: it grants another write.`. That run used the next send's recovery, which this bead has since replaced (`%TEMP%\v7yk24\live-run1.log`).
+
+The run was repeated after the switch to reopen, with the host's reads of the policies folder timed (`%TEMP%\v7yk24\live-run3.log`, harness `live2.mjs` beside it). The thread confined 16.2 s after the harness started, a time that here includes capturing the login shell's path. The turn running `glob` and `grep` left three compiles, and both read approvals passed. After the same injection the next turn's end read `not-confined`, `sandbox-not-attested`, with the same cause and recovery `reopen`. The next send went out unconfined with no new probe. The model returned no response and called no tool, so the withdrawn tools were not exercised live; the thread tests pin that. A reopen of the same session confined again in 10.8 s, and `view` ran under the new proof. The reopen's proof read the injected compile and kept it as seen, because it was already in the folder when the proof ran. The check covers only compiles written after the proof. The build in that run sent every void from the check to reopen; the build committed after it keeps an unreadable compile on the next send, which does not change the path the run took.
 
 ## Break and restore
 
@@ -44,7 +48,7 @@ Each caught by the tests named in `sandbox-windows.test.ts` (`%TEMP%\v7yk24\muta
 
 1. No check when the session goes idle (`thread-session.ts`): the three "voids the proof after a turn whose compile has …".
 2. No check before an approval passes: "refuses a native approval while a turn's compile is wider than the proof's".
-3. A wider compile needs a reopen instead of the next send: the three "voids the proof after a turn …" and the approval test.
+3. A wider compile recovers on the next send instead of a reopen: the three "voids the proof after a turn …, and proves again only on reopen" and the approval test. An unreadable compile needs a reopen instead of the next send: "voids the proof after a turn whose compile cannot be read, and proves again on the next send" (both in `%TEMP%\v7yk24\mutation-reopen.log`).
 4. Allow an unknown key: "refuses a turn compile with an unknown key" and its thread case.
 5. Allow another version: "another version", "no version", "checks only what the runtime wrote or rewrote since the proof" and the thread case.
 6. Allow another network: "egress allowed".

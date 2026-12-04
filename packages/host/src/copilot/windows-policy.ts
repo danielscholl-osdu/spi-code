@@ -234,22 +234,23 @@ export async function readWindowsCompile(
   return { compiled: matches[0], seen };
 }
 
-// Each compile written or rewritten since the proof must grant no more than the proof's own.
+// Each compile written or rewritten since the proof must grant no more than the proof's own. One
+// that grants more contradicts the proof; one that cannot be read leaves it unchecked.
 export async function checkWindowsTurnCompiles(
   baseline: WindowsCompileBaseline,
   deadline: number,
-): Promise<{ cause: string } | undefined> {
+): Promise<{ cause: string; contradicts: boolean } | undefined> {
   const folder = join(baseline.sessionDir, "policies");
   const names = await listCompiles(folder).catch(() => undefined);
-  if (!names) return { cause: unreadable };
+  if (!names) return { cause: unreadable, contradicts: false };
   for (const name of names) {
     const path = join(folder, name);
     const now = await stat(path).then(stampOf, () => undefined);
     if (now !== undefined && baseline.seen.get(name) === now) continue;
     const candidate = await readCandidate(path, deadline);
-    if (!candidate) return { cause: unreadable };
+    if (!candidate) return { cause: unreadable, contradicts: false };
     const cause = checkWindowsTurnCompile(candidate.compiled, baseline.probe);
-    if (cause) return { cause };
+    if (cause) return { cause, contradicts: true };
     baseline.seen.set(name, candidate.stamp);
   }
 }

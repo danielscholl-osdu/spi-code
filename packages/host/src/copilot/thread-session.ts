@@ -459,7 +459,8 @@ export async function openSandboxedThread(
     );
     if (!scan || !active() || loss) return false;
     if (scan.value) {
-      invalidate(scan.value.cause, "next-send");
+      // A wider compile is the sandbox contradicting the proof, so only a reopen proves again.
+      invalidate(scan.value.cause, scan.value.contradicts ? "reopen" : "next-send");
       return false;
     }
     return true;
