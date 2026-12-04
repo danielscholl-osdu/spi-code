@@ -257,6 +257,33 @@ code{font-family:var(--mono);font-size:.9em}
 .appear .srow{grid-template-columns:120px minmax(0,1fr) auto}
 .twoup{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start;margin-top:16px}
 .twoup>div{min-width:0;max-width:100%}
+/* about and the update band */
+.about-row{grid-template-columns:120px minmax(0,1fr) auto}
+.about-row .val{color:var(--strong);font-variant-numeric:tabular-nums}
+.about-row .more{grid-column:2/-1}
+.about-row .more .sp,.appear .mh .sp{flex:1}
+.btn[aria-disabled="true"]{color:var(--muted);background:var(--raised)}
+.about-links{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:2px}
+.about-states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 20px;margin-top:16px}
+.about-states figure{margin:0;min-width:0}
+.about-states figcaption{font-size:12.5px;color:var(--muted);margin-bottom:8px}
+.about-states figcaption b{display:block;color:var(--strong);font-weight:600}
+.about-states .appear{width:100%}
+.band-set{display:flex;flex-wrap:wrap;gap:20px 28px;margin-top:16px}
+.band-set figure{margin:0;width:232px}
+.band-set figcaption{font-size:12.5px;color:var(--muted);min-height:38px}
+.band-set figcaption b{display:block;color:var(--strong);font-weight:600}
+.band-set .footer-demo{margin-top:8px}
+.update-band{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 4px;padding:8px 0;color:var(--muted);font:12px/1.5 var(--app)}
+.update-band .acts{display:inline-flex;gap:4px;white-space:nowrap}
+.update-band button{border:0;padding:0;background:transparent;color:var(--accent-text);font:inherit;font-weight:600}
+.app-menu{width:240px;max-width:100%;border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:5px;font:12px/1.5 var(--app)}
+.app-menu .mi{display:flex;justify-content:space-between;padding:3px 10px;border-radius:4px}
+.app-menu .mi span:last-child{color:var(--muted)}
+.app-menu .mi.on{background:var(--accent);color:var(--on-fill)} .app-menu .mi.on span:last-child{color:var(--on-fill)}
+.app-menu .bar-title{font-weight:600;color:var(--strong);padding:3px 10px 5px}
+.app-menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+@media (max-width:760px){ .about-states{grid-template-columns:minmax(0,1fr)} }
 /* sweep settings */
 .setwin.sweep{width:100%;max-width:1000px}
 .sweep .modal{left:50%;transform:translateX(-50%);width:calc(100% - 48px);max-width:820px}
@@ -459,7 +486,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
 <div class="wrap">
   <p class="eyebrow">spi-code · window shell · design</p>
   <h1>SPI Code Window Layout</h1>
-  <p class="lead">What the window looks like after the M2 layout, sweep-settings and shell passes: one top row that each pane owns its part of, holding the title and a pin control at the centre's right end, flush panes that resize, a fixed status block above removable pins and a sweep beside the footer gear, rows and popovers that open in place instead of a side panel, and Settings for Readiness, Sweep and Appearance behind a gear.</p>
+  <p class="lead">What the window looks like after the M2 layout, sweep-settings and shell passes: one top row that each pane owns its part of, holding the title and a pin control at the centre's right end, flush panes that resize, a fixed status block above removable pins and a sweep beside the footer gear, rows and popovers that open in place instead of a side panel, and Settings for Readiness, Sweep, Appearance and About behind a gear.</p>
 
   <div class="problem">
     <p>The window used to spend 71 px on two status rows before any work showed, said when it last swept in three places, framed the centre as a floating card, fixed a detail panel at 300 px and stated readiness in five full-width cards. The layout pass merged the rows, drew the panes flush and resizable within a width budget, and turned Setup into the Readiness section of a Settings dialog opened with ⌘,. After it, the top row still read as a sentence of states, dates and counts, both panel toggles sat at the far right from the sidebar they open, and the sidebar held permanent links to places, each with a value Today already shows.</p>
@@ -899,12 +926,12 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ================= SETTINGS ================= -->
   <section id="settings">
     <h2>Settings</h2>
-    <p>Setup becomes the Readiness section of a Settings dialog that opens over the current place with ⌘, or from the gear in the sidebar footer, and closes with Escape or its close button without changing the place behind it. Its sections are Readiness, Sweep and Appearance, in that order. The dialog is at most 820 by 560 px and never closer than 24 px to the window edge; its body scrolls. Below 760 px of window width the left nav becomes a section picker in the dialog header.</p>
+    <p>Setup becomes the Readiness section of a Settings dialog that opens over the current place with ⌘, or from the gear in the sidebar footer, and closes with Escape or its close button without changing the place behind it. Its sections are Readiness, Sweep, Appearance and About, in that order. The dialog is at most 820 by 560 px and never closer than 24 px to the window edge; its body scrolls. Below 760 px of window width the left nav becomes a section picker in the dialog header.</p>
     <p>Each tool is one row: name, a status chip, the reason or version, and an action on the right. Rows keep a fixed order whatever their state. Reasons wrap; nothing is cut off. A row that needs more than a line (a sign-in code, a token field, an install in progress, an error) grows a body under its first line. Rows that are ready have no button; Check all in the header checks every tool again, and the header says when it last checked.</p>
 
     <p class="shot-cap">In a 1000 px window, first launch, gh signing in and glab installing</p>
     <div class="shot">
-      <div class="setwin" role="img" aria-label="The Settings dialog over a dimmed window: left nav with Readiness, Sweep and Appearance; a banner saying Watch needs gh signed in and glab can finish later; rows for Copilot, git, gh with a sign-in code and Copy and Open buttons, and glab installing with a progress bar. A one-line link opens the GitHub budget in Sweep.">
+      <div class="setwin" role="img" aria-label="The Settings dialog over a dimmed window: left nav with Readiness, Sweep, Appearance and About; a banner saying Watch needs gh signed in and glab can finish later; rows for Copilot, git, gh with a sign-in code and Copy and Open buttons, and glab installing with a progress bar. A one-line link opens the GitHub budget in Sweep.">
         <div class="ghost"><div class="t"></div><div class="b"><i></i><u></u></div></div>
         <div class="scrim"></div>
         <div class="modal">
@@ -913,6 +940,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="i on"><span>Readiness</span><span class="navdot"></span></div>
             <div class="i"><span>Sweep</span></div>
             <div class="i"><span>Appearance</span></div>
+            <div class="i"><span>About</span></div>
           </nav>
           <div class="main">
             <div class="mh"><span class="crumb">Settings / <b>Readiness</b></span><span class="sp"></span><span style="color:var(--muted);font-size:11.5px">Checked 09:04</span><span class="btn">Check all</span><span class="close">✕</span></div>
@@ -970,7 +998,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="ghost"><div class="t"></div><div class="b"><i></i><u></u></div></div>
         <div class="scrim"></div>
         <div class="modal">
-          <nav><div class="h">Settings</div><div class="i"><span>Readiness</span></div><div class="i on"><span>Sweep</span></div><div class="i"><span>Appearance</span></div></nav>
+          <nav><div class="h">Settings</div><div class="i"><span>Readiness</span></div><div class="i on"><span>Sweep</span></div><div class="i"><span>Appearance</span></div><div class="i"><span>About</span></div></nav>
           <div class="main">
             <div class="mh"><span class="crumb">Settings / <b>Sweep</b></span><span class="navsel picker">Sweep ▾</span><span class="sp"></span><span class="btn">Sweep now</span><span class="close">✕</span></div>
             <div class="mb">
@@ -1063,6 +1091,133 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div>
     <p class="note">Theme and Palette are independent, so the window has four looks. Neutral is the default: with nothing stored, or a stored value that is neither, the palette is Neutral. A change applies at once and is kept across restarts on this machine. The <a href="spi-code-visual-design.html">visual design</a> has both palettes' tokens. Example values throughout. 740 px is the narrowest window, so it is the narrowest the dialog is drawn.</p>
 
+    <h3 id="settings-about">The About section</h3>
+    <p>About is the last section. It says which copy is running and whether a newer one is ready, and it never interrupts: an update can wait (PS-19), so the gear's amber dot and the Readiness nav dot keep meaning Readiness only. Version reads the release and its commit, "0.1.0 (1713713)", or "0.0.0 dev (1713713)" for a local or smoke build. Updates says the state in words. Check now sits in the header in every state; it reads Checking, disabled, while a check runs, and is disabled while updates are off. The links to this version's release notes and the shipped third-party notices close the section.</p>
+    <p class="shot-cap">In a 1000 px window, an update ready to install</p>
+    <div class="shot">
+      <div class="setwin" role="img" aria-label="The Settings dialog on About: left nav with Readiness, Sweep, Appearance and About, About selected. The header has Check now. Version reads 0.1.0 (1713713). Updates reads 0.2.0 is ready to install, with a Restart to update button. Links to the release notes for 0.1.0 and the third-party notices follow.">
+        <div class="ghost"><div class="t"></div><div class="b"><i></i><u></u></div></div>
+        <div class="scrim"></div>
+        <div class="modal">
+          <nav>
+            <div class="h">Settings</div>
+            <div class="i"><span>Readiness</span></div>
+            <div class="i"><span>Sweep</span></div>
+            <div class="i"><span>Appearance</span></div>
+            <div class="i on"><span>About</span></div>
+          </nav>
+          <div class="main">
+            <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span><span class="close">✕</span></div>
+            <div class="mb">
+              <div class="sgroup">
+                <div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div>
+                <div class="srow about-row"><span class="nm">Updates</span><span class="why">0.2.0 is ready to install</span><span class="act"><span class="btn pri">Restart to update</span></span></div>
+              </div>
+              <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p>The other states, in the same section:</p>
+    <div class="about-states">
+      <figure><figcaption><b>Up to date</b>The last check found nothing newer.</figcaption>
+        <div class="appear" role="img" aria-label="About, up to date: Version 0.1.0 (1713713); Updates reads Up to date, checked 09:04; Check now in the header; release notes and third-party notices links.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">Up to date · checked 09:04</span><span></span></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>Checking</b>A check is running, from the timer, Check now or the menu.</figcaption>
+        <div class="appear" role="img" aria-label="About, checking: Version 0.1.0 (1713713); Updates reads Checking for updates; the header button reads Checking, disabled.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn" aria-disabled="true">Checking</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">Checking for updates</span><span></span></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>Downloading</b>A newer normal release was found and downloads in the background.</figcaption>
+        <div class="appear" role="img" aria-label="About, downloading: Version 0.1.0 (1713713); Updates reads Downloading 0.2.0; Check now in the header.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">Downloading 0.2.0</span><span></span></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>Error: the feed couldn't be read</b>A network or GitHub failure, or a missing or malformed update file. Never up to date.</figcaption>
+        <div class="appear" role="img" aria-label="About, error: Version 0.1.0 (1713713); Updates reads Couldn't check for updates, the release feed couldn't be read, SPI Code tries again at its next check; Check now in the header.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">Couldn't check for updates: the release feed couldn't be read. SPI Code tries again at its next check.</span><span></span></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>Error: the update couldn't be installed</b>The install didn't run; the release page has the installer.</figcaption>
+        <div class="appear" role="img" aria-label="About, error: Version 0.1.0 (1713713); Updates reads 0.2.0 couldn't be installed, you can install it from its release page, with a Release page link; Check now in the header.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">0.2.0 couldn't be installed. You can install it from its release page.</span><span class="act"><a class="sweep-link">Release page →</a></span></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>Off: a development build</b>A local or Packaged smoke build at 0.0.0 never updates itself.</figcaption>
+        <div class="appear" role="img" aria-label="About, updates off: Version 0.0.0 dev (1713713); Updates reads Off, this is a development build; Check now disabled; only the third-party notices link.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn" aria-disabled="true">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.0.0 dev (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">Off · this is a development build</span><span></span></div></div>
+          <div class="about-links"><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>Off: turned off</b>The release runs with the switch set.</figcaption>
+        <div class="appear" role="img" aria-label="About, updates off: Version 0.1.0 (1713713); Updates reads Off, SPI_CODE_DISABLE_AUTO_UPDATE is set; Check now disabled; release notes and third-party notices links.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn" aria-disabled="true">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">Off · <code>SPI_CODE_DISABLE_AUTO_UPDATE</code> is set</span><span></span></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+    </div>
+    <p class="note">Downloading has no bar or percentage: main reports the state, not the bytes. A copy installed from a GitHub pre-release reads as up to date until a newer normal release exists; the app can't tell from its version where it came from, so no state says pre-release. A development build has no release notes link, since no release carries its version. Release notes open github.com/danielscholl-osdu/spi-code/releases/tag/v0.1.0 in the browser. Example values throughout.</p>
+
+    <h3 id="update-band">The update band</h3>
+    <p>When a download is ready, the Undo band's slot just above the sidebar footer reads "SPI Code 0.2.0 is ready · Restart · Later". It shows once per version, with no notification, dot, icon or tone: the words are muted, and Restart and Later are text buttons like Undo. Restart asks as Restart to update does in About. Later hides the band; About keeps the offer, and the band shows again only for a newer version. When the sidebar is too narrow for one line, Restart and Later wrap together under the words.</p>
+    <p>The slot holds one band, and Undo keeps it. While "Unpinned partition · Undo" shows, a ready update waits, and its band shows once Undo clears, by Undo, its 8 s timer or another key. It is neither lost nor stacked beside the Undo band.</p>
+    <div class="band-set">
+      <figure><figcaption><b>Ready, the slot free</b>The band shows at once.</figcaption>
+        <div class="footer-demo" role="img" aria-label="Sidebar footer: the band reads SPI Code 0.2.0 is ready, Restart, Later, above the footer row with the gear, no dot, and the sweep at 09:04."><div class="update-band"><span>SPI Code 0.2.0 is ready ·</span><span class="acts"><button>Restart</button>·<button>Later</button></span></div><div class="footer-row"><svg class="i"><use href="#i-gear"/></svg><span class="footer-sweep"><span class="sg sw"><svg class="i"><use href="#i-check"/></svg>09:04</span></span></div></div></figure>
+      <figure><figcaption><b>Undo holds the slot</b>0.2.0 is ready and waits behind it.</figcaption>
+        <div class="footer-demo" role="img" aria-label="Sidebar footer: the Undo band reads Unpinned partition, Undo. No update band shows above or below it."><div class="pin-notice">Unpinned partition · <button>Undo</button></div><div class="footer-row"><svg class="i"><use href="#i-gear"/></svg><span class="footer-sweep"><span class="sg sw"><svg class="i"><use href="#i-check"/></svg>09:04</span></span></div></div></figure>
+      <figure><figcaption><b>Undo clears</b>The waiting band takes the slot.</figcaption>
+        <div class="footer-demo" role="img" aria-label="Sidebar footer after Undo clears: the band reads SPI Code 0.2.0 is ready, Restart, Later."><div class="update-band"><span>SPI Code 0.2.0 is ready ·</span><span class="acts"><button>Restart</button>·<button>Later</button></span></div><div class="footer-row"><svg class="i"><use href="#i-gear"/></svg><span class="footer-sweep"><span class="sg sw"><svg class="i"><use href="#i-check"/></svg>09:04</span></span></div></div></figure>
+    </div>
+
+    <h3 id="restart-to-update">Restart to update</h3>
+    <p>Restart to update in About and Restart on the band ask desktop main, which counts the turns in progress, turns waiting on an approval among them, and answers. The window never counts them. With none, the app restarts at once and there is nothing more to draw. Otherwise the answer shows where Restart was pressed: About's Updates row grows a body, or the band's words change.</p>
+    <div class="about-states">
+      <figure><figcaption><b>A known count</b>Main read the host: 2 turns are in progress.</figcaption>
+        <div class="appear" role="img" aria-label="About, after Restart to update: the Updates row reads 0.2.0 is ready to install and grows a body saying 2 turns in progress will be stopped, with Restart now and Not yet buttons.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">0.2.0 is ready to install</span><span></span>
+            <div class="more"><span>2 turns in progress will be stopped.</span><span class="sp"></span><span class="act"><span class="btn">Restart now</span><span class="btn">Not yet</span></span></div></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+      <figure><figcaption><b>An unknown count</b>Main couldn't read the count. It never restarts at once.</figcaption>
+        <div class="appear" role="img" aria-label="About, after Restart to update: the Updates row grows a body saying Turns in progress may be stopped, with Restart now and Not yet buttons.">
+          <div class="mh"><span class="crumb">Settings / <b>About</b></span><span class="sp"></span><span class="btn">Check now</span></div>
+          <div class="mb"><div class="sgroup"><div class="srow about-row"><span class="nm">Version</span><span class="val">0.1.0 (1713713)</span><span></span></div><div class="srow about-row"><span class="nm">Updates</span><span class="why">0.2.0 is ready to install</span><span></span>
+            <div class="more"><span>Turns in progress may be stopped.</span><span class="sp"></span><span class="act"><span class="btn">Restart now</span><span class="btn">Not yet</span></span></div></div></div>
+          <div class="about-links"><a class="sweep-link">Release notes for 0.1.0 →</a><a class="sweep-link">Third-party notices →</a></div></div>
+        </div></figure>
+    </div>
+    <div class="band-set">
+      <figure><figcaption><b>On the band, a known count</b>The band's words become main's answer.</figcaption>
+        <div class="footer-demo" role="img" aria-label="Sidebar footer: the band reads 2 turns in progress will be stopped, Restart now, Not yet."><div class="update-band"><span>2 turns in progress will be stopped ·</span><span class="acts"><button>Restart now</button>·<button>Not yet</button></span></div><div class="footer-row"><svg class="i"><use href="#i-gear"/></svg><span class="footer-sweep"><span class="sg sw"><svg class="i"><use href="#i-check"/></svg>09:04</span></span></div></div></figure>
+      <figure><figcaption><b>On the band, an unknown count</b>The same two buttons; no immediate restart.</figcaption>
+        <div class="footer-demo" role="img" aria-label="Sidebar footer: the band reads Turns in progress may be stopped, Restart now, Not yet."><div class="update-band"><span>Turns in progress may be stopped ·</span><span class="acts"><button>Restart now</button>·<button>Not yet</button></span></div><div class="footer-row"><svg class="i"><use href="#i-gear"/></svg><span class="footer-sweep"><span class="sg sw"><svg class="i"><use href="#i-check"/></svg>09:04</span></span></div></div></figure>
+    </div>
+    <p class="note">Restart now restarts with the version the warning was shown for, whatever the count. Not yet closes the warning and the update stays ready. With no answer from main, or a refusal, the update stays ready and nothing says the app is restarting. A running sweep never blocks a restart.</p>
+
+    <h3 id="check-for-updates">Check for Updates… on macOS</h3>
+    <div class="twoup">
+      <div class="app-menu" role="img" aria-label="The macOS SPI Code menu: About SPI Code, Check for Updates… highlighted, then Services, Hide SPI Code, Hide Others, Show All and Quit SPI Code.">
+        <div class="bar-title">SPI Code</div>
+        <div class="mi"><span>About SPI Code</span><span></span></div>
+        <div class="mi on"><span>Check for Updates…</span><span></span></div>
+        <hr><div class="mi"><span>Services</span><span>›</span></div>
+        <hr><div class="mi"><span>Hide SPI Code</span><span>⌘H</span></div><div class="mi"><span>Hide Others</span><span>⌥⌘H</span></div><div class="mi"><span>Show All</span><span></span></div>
+        <hr><div class="mi"><span>Quit SPI Code</span><span>⌘Q</span></div>
+      </div>
+      <div style="flex:1;min-width:240px"><p>The SPI Code menu keeps its standard items and adds Check for Updates…, which starts a check and opens Settings on About over the current place. On Windows the window has no menu bar; Settings → About is the way there.</p></div>
+    </div>
+
     <div class="tblwrap">
       <table class="tbl compact">
         <thead><tr><th>Situation</th><th>What opens</th><th>Behind it</th></tr></thead>
@@ -1071,6 +1226,8 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
           <tr><td><b>Watch becomes ready while the dialog is open</b></td><td>The banner turns green: "Watch is ready" with a Go to Today button. The dialog stays open until closed.</td><td>The gate lifts; closing the dialog or Go to Today lands on Today</td></tr>
           <tr><td><b>⌘, or the footer gear</b></td><td>Settings on the last section viewed</td><td>The current place, unchanged</td></tr>
           <tr><td><b>A tool needs attention later</b></td><td>Nothing opens. The gear takes a dot, and the Readiness nav dot turns amber, or red for a failure.</td><td>The current place</td></tr>
+          <tr><td><b>An update is ready</b></td><td>Nothing opens. The update band takes the Undo band's slot, or waits until Undo clears. The gear takes no dot.</td><td>The current place</td></tr>
+          <tr><td><b>Check for Updates… on macOS</b></td><td>Settings on About, with a check running</td><td>The current place, unchanged</td></tr>
           <tr><td><b>A request fails to send</b></td><td>The row shows the error in its reason and a Try again action</td><td>The current place</td></tr>
         </tbody>
       </table>
@@ -1248,6 +1405,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
     <p>The status mapping still uses snapshots (spicode-8i9.1): stopped over waiting, failed over pending, the clock at exactly 2 hours, inside, past and unknown, and no check for unread, empty or missing data. Store tests in <code>store/pins.test.ts</code> (spicode-1l9.1) cover every v3, v2 and legacy storage ruling, corrupt values, untouched old keys, refused reads and writes, fixed-id no-ops and persisted moves. Sidebar tests in <code>components/sidebar/ProgramSidebar.test.tsx</code> (spicode-1l9.1) cover fixed order and no affordances, empty Pinned hidden, row menu, Alt+Up/Down, focus after Unpin, drop boundaries and service-word dots; the named compatibility tests are rewritten, never deleted. The packaged hover rule checks that every mark or word drawn at rest stays visible in the same box, and rows with none still have none; it rejects the old hover-hide proof. Captures show rest, hover and menu, light and dark.</p>
     <p><code>SweepSegment.test.tsx</code>, Shell, PanelControls, navigation, reachability and settings tests named by spicode-1l9.7 are rewritten for the footer: no route or sheet has a top-row sweep, each tone and spinner opens the same popover actions, progress spans the hidden or off-canvas sidebar, and bad/warn/unread dot cases obey error precedence. Text rules, upstream boundary and reachability move their selectors to the footer. Packaged smoke retires the capsule's end-position rule and drag record; the 740 px one-row and 48 px drag-span rules stay unedited. It captures each footer tone, the popover, the hidden-sidebar running line and its dot and measures contrast at rest and hovered in both palettes and themes.</p>
     <p>Pin-control, Place, service-place, palette, Line and shortcut tests (spicode-1l9.2) cover state names and titles, pin/unpin, excluded routes, the declared end slot, Find's unchanged query/highlight/focus and no open, ⌘↩ never unpinning, ⌘⇧P and dialog/overlay exclusions, and Dock/Undock. Packaged geometry at 1440, 900 and 740 px checks the end slot within 1 px with the Line sheet docked or not and both pin states, rejecting both under-800 px hiding and beside-title placement. Captures prove pin-off on hover; contrast measures Find, top-row and Line controls. Feedback path tests (spicode-1l9.3) exercise every unpin, Undo and ⌘Z at the old index, pin flash versus hidden/collapsed notice, normal Undo after expiry or another key, the pre-mounted status region, paused 8 s timer and refused writes retaining the words and Undo without a saved claim. Its packaged captures show the band and hidden-sidebar notice in both palettes and themes.</p>
+    <p>spicode-ztze.6's packaged smoke captures About in each drawn state, the update band, the band while Undo holds the slot and both restart warnings, from fixture update states, and its reviewer compares them with these drawings.</p>
     <p>The first-sweep state, copy, retry, hand-over, retained Evidence and tray tests stay, with the sweep target in the footer. Settings keeps its keyboard, focus-return, Watch gate, banner and row-state tests. Packaged smoke on macOS and Windows captures the shell and first-sweep surfaces at 1440, 900 and 740 px; the reviewer compares these figures and the maintainer judges the running window.</p>
     <p>The sweep-settings pass checks ST-07's contract extension and protocol rules, forced all-source reads with the readiness gate and budget floor, timer restart and cooldown joins, resume and unlock, and no persistence of session status. Window tests cover every drawn Sweep now state, expired times, the moved budget and link, and the 740 px column fold. Desktop tests cover tray actions and committed dot tone, the badge and tooltip counting Today's members on the 16 Nov brief and reading "Today not read" without lines (<code>tray.test.ts</code>, spicode-djg.29), coalesced notifications, focus suppression, rung dedupe and relaunch, both outage triggers and reset on commit, click targets and every never-notify case. Its document-only bead renders this page in headless Chrome at 1440 and 740 px in light and dark; it does not run a packaged smoke.</p>
   </section>
