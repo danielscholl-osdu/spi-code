@@ -92,6 +92,7 @@ describe("synchronous recursive deletes", () => {
     ["a name in a string", 'vi.spyOn(fs, "rmSync");'],
     ["computed access to another name", 'fs["rm"](dir, { recursive: true });'],
     ["the declaration itself", "function rmSync(path: string) {}"],
+    ["a comma callee without options", "(0, fs.rmSync)(file);"],
   ])("passes %s", (_name, source) => {
     expect(syncRecursiveDeletes(`${source}\n`)).toEqual([]);
   });
