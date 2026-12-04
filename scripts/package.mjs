@@ -69,6 +69,8 @@ export function packagingEnvironment(inherited) {
     "APPLE_API_KEY_ID",
     "APPLE_API_ISSUER",
     "SPI_CODE_STUB_MODEL",
+    "CUSTOM_DMGBUILD_PATH",
+    "SPI_CODE_DMGBUILD_DETACH_LOG",
   ])
     delete env[key];
   return env;
@@ -520,6 +522,12 @@ export async function packageDesktop(platform = process.platform) {
   const extracted = await mkdtemp(join(output, "zip-smoke-"));
   const artifacts = join(output, "artifacts");
   const env = packagingEnvironment(process.env);
+  const detachLog = join(output, "dmgbuild-detach.log");
+  if (!windows) {
+    env.CUSTOM_DMGBUILD_PATH = join(root, "scripts", "dmgbuild-launcher.mjs");
+    env.SPI_CODE_DMGBUILD_DETACH_LOG = detachLog;
+    await rm(detachLog, { force: true });
+  }
   /** @param {string[]} args @param {string} [cwd] */
   const run = (args, cwd = root) => pnpm(args, { cwd, env, stdio: "inherit", timeout: 600000 });
   /** @param {string} path @returns {Promise<unknown>} */
@@ -625,6 +633,17 @@ export async function packageDesktop(platform = process.platform) {
       "--publish",
       "never",
     ]);
+    if (!windows) {
+      console.log(`DMG detach path:\n${(await readFile(detachLog, "utf8")).trim()}`);
+      await rm(detachLog, { force: true });
+      const dmg = (await readdir(artifacts)).find((name) => name.endsWith(".dmg"));
+      assert(dmg);
+      execFileSync("/usr/bin/hdiutil", ["verify", join(artifacts, dmg)], {
+        env,
+        stdio: "inherit",
+        timeout: 120_000,
+      });
+    }
     for (const extension of [windows ? ".exe" : ".dmg", ".zip"]) {
       const files = (await readdir(artifacts)).filter((name) => name.endsWith(extension));
       assert.equal(files.length, 1, `Expected one ${extension} artifact`);

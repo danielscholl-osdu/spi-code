@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { Data, Resource } from "resedit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listenerScanBudget } from "../apps/desktop/src/smoke-listeners.js";
+import { detachDevice } from "./dmgbuild-launcher.mjs";
 import {
   assertPackagedIcons,
   assertWindowsIconResources,
@@ -122,6 +123,54 @@ describe("staging cleanup", () => {
     await writeFile(join(root, "nested", "file.txt"), "x");
     await removeStaging([root], false);
     await expect(readdir(root)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+describe("DMG detach", () => {
+  it("accepts a successful eject", async () => {
+    const run = vi.fn(() => ({ status: 0, stdout: "", stderr: "" }));
+    const wait = vi.fn(async () => {});
+
+    await expect(
+      detachDevice("/dev/disk9", { run, wait, backoffMs: [2, 4] }),
+    ).resolves.toBeUndefined();
+    expect(run.mock.calls).toEqual([
+      ["/bin/sync", []],
+      ["/usr/sbin/diskutil", ["eject", "/dev/disk9"]],
+    ]);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it("forces a detach after eject is refused", async () => {
+    const run = vi
+      .fn()
+      .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" })
+      .mockReturnValueOnce({ status: 1, stdout: "", stderr: "Resource busy" })
+      .mockReturnValueOnce({ status: 1, stdout: "", stderr: "Resource busy" })
+      .mockReturnValueOnce({ status: 0, stdout: "forced", stderr: "" });
+    const wait = vi.fn(async () => {});
+
+    await expect(
+      detachDevice("/dev/disk9", { run, wait, backoffMs: [2] }),
+    ).resolves.toBeUndefined();
+    expect(run.mock.calls).toEqual([
+      ["/bin/sync", []],
+      ["/usr/sbin/diskutil", ["eject", "/dev/disk9"]],
+      ["/usr/sbin/diskutil", ["eject", "/dev/disk9"]],
+      ["/usr/bin/hdiutil", ["detach", "-force", "/dev/disk9"]],
+    ]);
+    expect(wait).toHaveBeenCalledWith(2);
+  });
+
+  it("raises when force detach fails", async () => {
+    const run = vi
+      .fn()
+      .mockReturnValueOnce({ status: 0, stdout: "", stderr: "" })
+      .mockReturnValue({ status: 1, stdout: "", stderr: "Resource busy" });
+
+    await expect(
+      detachDevice("/dev/disk9", { run, wait: async () => {}, backoffMs: [] }),
+    ).rejects.toThrow("Unable to detach /dev/disk9");
   });
 });
 
@@ -677,6 +726,8 @@ describe("packaged smoke gate", () => {
         CSC_IDENTITY_AUTO_DISCOVERY: "true",
         APPLE_API_KEY: "key",
         SPI_CODE_STUB_MODEL: "1",
+        CUSTOM_DMGBUILD_PATH: "/tmp/custom-dmgbuild",
+        SPI_CODE_DMGBUILD_DETACH_LOG: "/tmp/custom-dmgbuild.log",
       }),
     ).toEqual({ PATH: "/bin", CSC_IDENTITY_AUTO_DISCOVERY: "false" });
   });
