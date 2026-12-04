@@ -18,10 +18,13 @@ import { API } from "typescript/unstable/sync";
 // form: a direct call, <x>.rmSync(...) or rmSync(...) with that import, with no spread among its
 // arguments and, when it has options, an object literal of plain keys whose recursive key, if any,
 // is false. A __proto__ key is not plain. Every other occurrence of either name fails, whether an
-// identifier, a string, a template or a key, and so does a computed key it cannot read on an fs
-// module object. A file with a syntax error fails. It does not see a name built at runtime and
-// read from an fs module object reached through an alias or another object, async
-// fs.promises.rm (allowed by design), rimraf, or a shell delete.
+// identifier, a string, a template or a key. An fs module object (a default or namespace import,
+// a require, or an awaited import of one of those modules, and its default) may appear only as
+// <fs>.<name>: passed on, spread, assigned, returned, read with a computed key or used in a with
+// statement, it fails, and so does export * from one of the modules. A file with a syntax error
+// TypeScript reports fails. Async rm and fs.promises.rm are allowed by design. It does not see an
+// object not known to be fs, an alias made in another file, rimrafSync, a shell delete, or a
+// syntax error TypeScript does not report.
 export const roots = ["apps/desktop/src/", "packages/host/src/"];
 const extensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
 const deletes = new Set(["rmSync", "rmdirSync"]);
@@ -162,13 +165,6 @@ function unwrap(node) {
   return node;
 }
 
-/** @param {any} node */
-function assignment(node) {
-  return (
-    node.kind === SyntaxKind.BinaryExpression && node.operatorToken.kind === SyntaxKind.EqualsToken
-  );
-}
-
 /** The text of a string or number literal, or undefined for anything else. */
 function literal(/** @type {any} */ node) {
   const inner = unwrap(node);
@@ -291,54 +287,37 @@ function fsImport(/** @type {any} */ node) {
   );
 }
 
-/**
- * The assignment or loop that destructures an object literal, or undefined when the literal is a
- * value.
- * @param {any} pattern
- */
-function destructuredBy(pattern) {
-  let node = pattern;
-  for (;;) {
-    const parent = node.parent;
-    if (assignment(parent) && parent.left === node) return parent;
-    if (
-      (parent.kind === SyntaxKind.ForOfStatement || parent.kind === SyntaxKind.ForInStatement) &&
-      parent.initializer === node
-    )
-      return parent;
-    if (parent.kind === SyntaxKind.PropertyAssignment && parent.initializer === node) {
-      node = parent.parent;
-    } else if (
-      parent.kind === SyntaxKind.ParenthesizedExpression ||
-      parent.kind === SyntaxKind.ArrayLiteralExpression ||
-      parent.kind === SyntaxKind.SpreadElement ||
-      parent.kind === SyntaxKind.SpreadAssignment
-    ) {
-      node = parent;
-    } else {
-      return undefined;
-    }
+/** Whether an identifier names a declaration, a key or a label rather than reading a value. */
+function nameOnly(/** @type {any} */ node) {
+  const parent = node.parent;
+  if (parent.kind === SyntaxKind.ShorthandPropertyAssignment) return false;
+  if (parent.kind === SyntaxKind.ExportSpecifier) {
+    if (parent.parent.parent.moduleSpecifier) return true;
+    return parent.propertyName !== undefined && parent.name === node;
   }
+  if (parent.kind === SyntaxKind.QualifiedName) return parent.right === node;
+  return parent.name === node || parent.propertyName === node || parent.label === node;
+}
+
+/** Whether an export declaration re-exports a whole fs module or its default object. */
+function exportsFs(/** @type {any} */ node) {
+  if (!node.moduleSpecifier || !fsModules.has(literal(node.moduleSpecifier) ?? "")) return false;
+  const clause = node.exportClause;
+  if (!clause || clause.kind !== SyntaxKind.NamedExports) return true;
+  return clause.elements.some(
+    (/** @type {any} */ specifier) => key(specifier.propertyName ?? specifier.name) === "default",
+  );
 }
 
 /**
  * The line of each occurrence of rmSync or rmdirSync in one parsed file that is not an fs import
- * or the safe call, and of each key it cannot read on an fs module object.
+ * or the safe call, of each use of an fs module object other than <fs>.<name>, and of each
+ * re-export of a whole fs module.
  * @param {import("typescript/unstable/ast").SourceFile} file
  */
 function findDeletes(file) {
   const all = nodes(file);
   const fs = fsNames(all);
-  /** Whether an expression is the fs module, by a name bound to it or by loading it. */
-  const fsObject = (/** @type {any} */ node) => {
-    let inner = unwrap(node);
-    if (inner.kind === SyntaxKind.NonNullExpression) inner = unwrap(inner.expression);
-    if (inner.kind === SyntaxKind.Identifier) return fs.has(inner.text);
-    return loadsFs(inner);
-  };
-  /** Whether a key cannot be read while it takes from the fs module. */
-  const unreadable = (/** @type {string | undefined} */ name, /** @type {any} */ source) =>
-    name === undefined && source !== undefined && fsObject(source);
   const imported = new Set(
     all
       .filter((node) => node.kind === SyntaxKind.Identifier && deletes.has(node.text))
@@ -353,12 +332,50 @@ function findDeletes(file) {
       return safeCallee(parent);
     return imported.has(node.text) && safeCallee(node);
   };
+  /**
+   * Whether an expression that is an fs module object is used only as <fs>.<name>.
+   * @param {any} node
+   * @returns {boolean}
+   */
+  const memberOnly = (node) => {
+    let child = node;
+    let parent = child.parent;
+    while (
+      (typeWrappers.has(parent.kind) || parent.kind === SyntaxKind.NonNullExpression) &&
+      parent.expression === child
+    ) {
+      child = parent;
+      parent = child.parent;
+    }
+    if (parent.kind === SyntaxKind.PropertyAccessExpression && parent.expression === child)
+      return parent.name.text === "default" ? memberOnly(parent) : true;
+    if (parent.kind === SyntaxKind.QualifiedName && parent.left === child)
+      return parent.right.text !== "default";
+    if (parent.kind === SyntaxKind.TypeQuery) return true;
+    return (
+      (node.kind === SyntaxKind.CallExpression || node.kind === SyntaxKind.AwaitExpression) &&
+      parent.kind === SyntaxKind.VariableDeclaration &&
+      parent.initializer === child &&
+      parent.name.kind === SyntaxKind.Identifier
+    );
+  };
+  /** Whether a node is an fs module object: a name bound to it, require, or an awaited import. */
+  const fsObject = (/** @type {any} */ node) => {
+    if (node.kind === SyntaxKind.Identifier) return fs.has(node.text) && !nameOnly(node);
+    if (node.kind === SyntaxKind.AwaitExpression) return loadsFs(node);
+    return (
+      node.kind === SyntaxKind.CallExpression &&
+      node.expression.kind !== SyntaxKind.ImportKeyword &&
+      loadsFs(node)
+    );
+  };
 
   /** @type {number[]} */
   const lines = [];
   const flag = (/** @type {any} */ node) =>
     lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
   for (const node of all) {
+    if (fsObject(node) && !memberOnly(node)) flag(node);
     switch (node.kind) {
       case SyntaxKind.Identifier:
         if (deletes.has(node.text) && !allowedName(node)) flag(node);
@@ -367,24 +384,9 @@ function findDeletes(file) {
       case SyntaxKind.NoSubstitutionTemplateLiteral:
         if (deletes.has(node.text)) flag(node);
         break;
-      case SyntaxKind.ElementAccessExpression:
-        if (unreadable(literal(node.argumentExpression), node.expression)) flag(node);
+      case SyntaxKind.ExportDeclaration:
+        if (exportsFs(node)) flag(node);
         break;
-      case SyntaxKind.BindingElement: {
-        if (node.parent.kind !== SyntaxKind.ObjectBindingPattern) break;
-        const declaration = node.parent.parent;
-        const source =
-          declaration.kind === SyntaxKind.VariableDeclaration ? declaration.initializer : undefined;
-        if (unreadable(key(node.propertyName ?? node.name), source)) flag(node);
-        break;
-      }
-      case SyntaxKind.PropertyAssignment: {
-        const by = destructuredBy(node.parent);
-        if (!by) break;
-        const source = assignment(by) && unwrap(by.left) === node.parent ? by.right : undefined;
-        if (unreadable(key(node.name), source)) flag(node);
-        break;
-      }
     }
   }
   return lines;

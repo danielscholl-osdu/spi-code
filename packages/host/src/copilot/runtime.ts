@@ -281,6 +281,10 @@ export function listModelsWithToken<T>(
 
 type CredentialMode = "client" | "thread";
 
+function confinedHost(): boolean {
+  return process.platform === "win32" && windowsConfinementEnabled();
+}
+
 function connected(client: CopilotClient): boolean {
   try {
     return client.rpc !== undefined;
@@ -481,7 +485,7 @@ export class CopilotRuntime {
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
-      const confined = process.platform === "win32" && windowsConfinementEnabled();
+      const confined = confinedHost();
       let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);
       let released = false;
@@ -625,7 +629,12 @@ export class CopilotRuntime {
     return this.disposing;
   }
 
-  private async retireClient(force: boolean): Promise<void> {
+  private retireClient(force: boolean): Promise<void> {
+    if (!this.linking && !this.packagesLinked && !confinedHost()) return this.stopClient(force);
+    return this.retireLinkedClient(force);
+  }
+
+  private async retireLinkedClient(force: boolean): Promise<void> {
     try {
       await this.stopClient(force);
     } finally {
