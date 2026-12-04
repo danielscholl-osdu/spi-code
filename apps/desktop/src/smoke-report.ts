@@ -609,6 +609,8 @@ function assertShotImage(
 }
 
 export interface SmokeReport {
+  version: string;
+  commit: string;
   mainPid: number;
   hostPid: number;
   restartedHostPid: number;
@@ -633,6 +635,15 @@ export interface SmokeReport {
 export function assertSmokeReport(value: unknown): asserts value is SmokeReport {
   assert(value !== null && typeof value === "object", "Smoke report must be an object");
   const report = value as Record<string, unknown>;
+  assert(
+    typeof report.version === "string" && /^\d+\.\d+\.\d+$/u.test(report.version),
+    "version must be X.Y.Z",
+  );
+  assert(
+    typeof report.commit === "string" &&
+      (report.commit === "unknown" || /^[0-9a-f]{7}$/u.test(report.commit)),
+    "commit must be a short commit or unknown",
+  );
   for (const key of ["mainPid", "hostPid", "restartedHostPid"]) {
     assert(Number.isSafeInteger(report[key]) && Number(report[key]) > 0, `${key} must be a pid`);
   }

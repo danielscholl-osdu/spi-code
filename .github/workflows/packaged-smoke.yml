@@ -7,6 +7,11 @@ on:
   push:
     branches: ["bead/**", "land/**"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Optional package version
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -55,6 +60,12 @@ jobs:
       - name: Build application
         run: pnpm run build
       - name: Build unsigned artifacts and smoke the extracted ZIP
+        if: ${{ !inputs.version }}
+        run: pnpm run package:${{ matrix.package }}
+      - name: Build versioned unsigned artifacts and smoke the extracted ZIP
+        if: ${{ inputs.version }}
+        env:
+          SPI_CODE_VERSION: ${{ inputs.version }}
         run: pnpm run package:${{ matrix.package }}
       - name: Upload packages
         if: always()
@@ -66,6 +77,7 @@ jobs:
             build/package-${{ matrix.package }}/artifacts/*.dmg
             build/package-${{ matrix.package }}/artifacts/*.zip
             build/package-${{ matrix.package }}/artifacts/*.blockmap
+            build/package-${{ matrix.package }}/artifacts/latest*.yml
           if-no-files-found: error
           retention-days: 14
       - name: Upload smoke evidence

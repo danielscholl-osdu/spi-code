@@ -3,6 +3,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
@@ -12,9 +13,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { listenerScanBudget } from "../apps/desktop/src/smoke-listeners.js";
 import {
   assertPackagedIcons,
+  assertPackagedUpdateConfig,
+  assertUpdateMetadata,
   assertWindowsIconResources,
+  electronBuilderConfig,
   icnsFrameSizes,
   icoFrameSizes,
+  packageCommit,
+  packagedDependencies,
+  packagedVersion,
   removeStaging,
   stageIconAssets,
   stageMxcBinaries,
@@ -28,6 +35,198 @@ import {
 } from "./package-mac.mjs";
 import { assertMxcEvidence } from "./packaged-mxc.mjs";
 import { parseProbePid, psLiteral, runProbeSection, waitFor } from "./windows-sandbox-probe.mjs";
+
+describe("release packaging", () => {
+  const fixtures: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(fixtures.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+  });
+
+  it.each(["0.1.0", "12.3.45"])("accepts release version %s", (version) => {
+    expect(packagedVersion({ SPI_CODE_VERSION: version }, "0.0.0")).toBe(version);
+  });
+
+  it.each(["v0.1.0", "0.1", "0.1.0-rc.1", "0.0.0", "", " 0.1.0", "01.2.3"])(
+    "rejects release version %j",
+    (version) => {
+      expect(() => packagedVersion({ SPI_CODE_VERSION: version }, "0.0.0")).toThrow(
+        "SPI_CODE_VERSION",
+      );
+    },
+  );
+
+  it("keeps the desktop version when SPI_CODE_VERSION is unset", () => {
+    expect(packagedVersion({}, "0.0.0")).toBe("0.0.0");
+  });
+
+  it("reads seven commit characters from git and reports unknown outside a checkout", async () => {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    expect(packageCommit(root)).toMatch(/^[0-9a-f]{7}$/u);
+    const outside = await mkdtemp(join(tmpdir(), "spi-package-commit-"));
+    fixtures.push(outside);
+    expect(packageCommit(outside)).toBe("unknown");
+  });
+
+  it("includes desktop dependencies and refuses a conflicting runtime pin", () => {
+    const desktop = {
+      name: "@spi-code/desktop",
+      dependencies: {
+        "@spi-code/host": "workspace:*",
+        "electron-updater": "6.7.1",
+      },
+    };
+    const runtime = [
+      {
+        name: "@spi-code/host",
+        dependencies: { "electron-updater": "6.7.1", shared: "2.0.0" },
+      },
+    ];
+    expect(packagedDependencies(desktop, runtime)).toEqual({
+      "electron-updater": "6.7.1",
+      shared: "2.0.0",
+      "@spi-code/host": "file:packages/host",
+    });
+    expect(() =>
+      packagedDependencies(desktop, [
+        {
+          name: "@spi-code/host",
+          dependencies: { "electron-updater": "6.7.0" },
+        },
+      ]),
+    ).toThrow("Conflicting pin: electron-updater");
+  });
+
+  it("configures names, update files and ad-hoc mac signing without touching the app name", () => {
+    const desktop = {
+      build: {
+        productName: "SPI Code",
+        mac: { identity: null },
+        win: { target: "nsis" },
+      },
+    };
+    expect(electronBuilderConfig(desktop, false, "/mac")).toMatchObject({
+      productName: "SPI Code",
+      artifactName: `SPI-Code-\${version}-\${arch}.\${ext}`,
+      publish: [{ provider: "github", owner: "danielscholl-osdu", repo: "spi-code" }],
+      mac: { identity: "-" },
+      directories: { output: "/mac" },
+    });
+    expect(electronBuilderConfig(desktop, true, "/win")).toMatchObject({
+      artifactName: `SPI-Code-\${version}-\${arch}.\${ext}`,
+      win: {
+        target: [
+          { target: "nsis", arch: ["x64"] },
+          { target: "zip", arch: ["x64"] },
+        ],
+      },
+    });
+  });
+
+  async function updateFixture(platform: "darwin" | "win32") {
+    const artifacts = await mkdtemp(join(tmpdir(), `spi-package-update-${platform}-`));
+    fixtures.push(artifacts);
+    const extension = platform === "darwin" ? ".zip" : ".exe";
+    const artifact = `SPI-Code-0.1.0-${platform === "darwin" ? "arm64" : "x64"}${extension}`;
+    const contents = Buffer.from(`artifact-${platform}`);
+    const sha512 = createHash("sha512").update(contents).digest("base64");
+    await writeFile(join(artifacts, artifact), contents);
+    const metadata = `version: 0.1.0
+files:
+  - url: ${artifact}
+    sha512: ${sha512}
+    size: ${contents.length}
+path: ${artifact}
+sha512: ${sha512}
+releaseDate: '2026-12-04T00:00:00.000Z'
+`;
+    const metadataPath = join(artifacts, platform === "darwin" ? "latest-mac.yml" : "latest.yml");
+    await writeFile(metadataPath, metadata);
+    return { artifacts, artifact, contents, metadata, metadataPath };
+  }
+
+  it.each(["darwin", "win32"] as const)("validates %s update metadata", async (platform) => {
+    const { artifacts, artifact } = await updateFixture(platform);
+    await expect(assertUpdateMetadata(artifacts, platform, "0.1.0")).resolves.toMatchObject({
+      version: "0.1.0",
+      path: artifact,
+    });
+  });
+
+  it.each(["darwin", "win32"] as const)("refuses missing %s update metadata", async (platform) => {
+    const { artifacts, metadataPath } = await updateFixture(platform);
+    await rm(metadataPath);
+    await expect(assertUpdateMetadata(artifacts, platform, "0.1.0")).rejects.toThrow(
+      "Missing update metadata",
+    );
+  });
+
+  it.each(["darwin", "win32"] as const)("refuses empty %s update metadata", async (platform) => {
+    const { artifacts, metadataPath } = await updateFixture(platform);
+    await writeFile(metadataPath, " \n");
+    await expect(assertUpdateMetadata(artifacts, platform, "0.1.0")).rejects.toThrow("is empty");
+  });
+
+  it.each([
+    ["wrong version", (metadata: string) => metadata.replace("version: 0.1.0", "version: 0.2.0")],
+    [
+      "missing required artifact",
+      (metadata: string) =>
+        metadata
+          .replace("url: SPI-Code-0.1.0-arm64.zip", "url: SPI-Code-0.1.0-arm64.dmg")
+          .replace("path: SPI-Code-0.1.0-arm64.zip", "path: SPI-Code-0.1.0-arm64.dmg"),
+    ],
+    [
+      "missing artifact path",
+      (metadata: string) =>
+        metadata.replace("  - url: SPI-Code-0.1.0-arm64.zip", "  - url: absent.zip"),
+    ],
+    ["wrong sha512", (metadata: string) => metadata.replace(/sha512: .+/u, "sha512: wrong")],
+    ["wrong size", (metadata: string) => metadata.replace(/size: \d+/u, "size: 999")],
+  ])("refuses update metadata with %s", async (_case, change) => {
+    const fixture = await updateFixture("darwin");
+    await writeFile(fixture.metadataPath, change(fixture.metadata));
+    if (_case === "missing required artifact") {
+      const alternative = join(fixture.artifacts, "SPI-Code-0.1.0-arm64.dmg");
+      await writeFile(alternative, fixture.contents);
+    }
+    await expect(assertUpdateMetadata(fixture.artifacts, "darwin", "0.1.0")).rejects.toThrow();
+  });
+
+  it("refuses a Windows metadata file that leaves out the installer", async () => {
+    const fixture = await updateFixture("win32");
+    const metadata = fixture.metadata
+      .replace("SPI-Code-0.1.0-x64.exe", "SPI-Code-0.1.0-x64.zip")
+      .replace(/path: SPI-Code-0\.1\.0-x64\.exe/u, "path: SPI-Code-0.1.0-x64.zip");
+    await writeFile(join(fixture.artifacts, "SPI-Code-0.1.0-x64.zip"), fixture.contents);
+    await writeFile(fixture.metadataPath, metadata);
+    await expect(assertUpdateMetadata(fixture.artifacts, "win32", "0.1.0")).rejects.toThrow(
+      "does not list the .exe artifact",
+    );
+  });
+
+  it("reads the GitHub update provider from packaged resources", async () => {
+    const resources = await mkdtemp(join(tmpdir(), "spi-package-updater-"));
+    fixtures.push(resources);
+    await writeFile(
+      join(resources, "app-update.yml"),
+      "provider: github\nowner: danielscholl-osdu\nrepo: spi-code\n",
+    );
+    await expect(assertPackagedUpdateConfig(resources)).resolves.toBeUndefined();
+  });
+
+  it("keeps the package job unversioned unless an optional input is supplied", () => {
+    const workflow = readFileSync(
+      join(fileURLToPath(new URL("..", import.meta.url)), ".github/workflows/packaged-smoke.yml"),
+      "utf8",
+    );
+    expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).toMatch(/inputs:\s*\n\s+version:\s*\n[\s\S]+?required: false/u);
+    expect(workflow).toMatch(/if: \$\{\{ !inputs\.version \}\}/u);
+    expect(workflow).toMatch(/SPI_CODE_VERSION: \$\{\{ inputs\.version \}\}/u);
+    expect(workflow).toContain("*.yml");
+  });
+});
 
 it.skipIf(process.platform !== "win32").each(["'", "‘", "’", "‚", "‛"])(
   "round-trips PowerShell quote %s in the probe's path literal",

@@ -29,6 +29,11 @@ const iconAssets = {
   darwin: "spi-code.icns",
   win32: "spi-code.ico",
 };
+const updatePublisher = {
+  provider: "github",
+  owner: "danielscholl-osdu",
+  repo: "spi-code",
+};
 
 /** @param {NodeJS.Platform} platform */
 function iconAsset(platform) {
@@ -72,6 +77,92 @@ export function packagingEnvironment(inherited) {
   ])
     delete env[key];
   return env;
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} inherited
+ * @param {string} fallback
+ */
+export function packagedVersion(inherited, fallback) {
+  const version = inherited.SPI_CODE_VERSION;
+  if (version === undefined) return fallback;
+  assert(
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(version) && version !== "0.0.0",
+    "SPI_CODE_VERSION must be a release version greater than 0.0.0 (X.Y.Z)",
+  );
+  return version;
+}
+
+/** @param {string} root */
+export function packageCommit(root) {
+  try {
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return /^[0-9a-f]{7,64}$/u.test(commit) ? commit.slice(0, 7) : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * @typedef {{name: string, dependencies?: Record<string, string>}} DependencyManifest
+ */
+
+/**
+ * @param {DependencyManifest} desktop
+ * @param {readonly DependencyManifest[]} runtime
+ */
+export function packagedDependencies(desktop, runtime) {
+  /** @type {Record<string, string>} */
+  const dependencies = {};
+  for (const manifest of [desktop, ...runtime]) {
+    for (const [dependency, version] of Object.entries(manifest.dependencies ?? {})) {
+      if (version.startsWith("workspace:")) continue;
+      assert(
+        !dependencies[dependency] || dependencies[dependency] === version,
+        `Conflicting pin: ${dependency}`,
+      );
+      dependencies[dependency] = version;
+    }
+  }
+  for (const manifest of runtime) {
+    dependencies[manifest.name] = `file:packages/${manifest.name.slice("@spi-code/".length)}`;
+  }
+  return dependencies;
+}
+
+/**
+ * @param {{build: Record<string, unknown>}} desktop
+ * @param {boolean} windows
+ * @param {string} artifacts
+ */
+export function electronBuilderConfig(desktop, windows, artifacts) {
+  const build = desktop.build;
+  return {
+    ...build,
+    artifactName: `SPI-Code-\${version}-\${arch}.\${ext}`,
+    publish: [updatePublisher],
+    ...(windows
+      ? {
+          win: {
+            .../** @type {Record<string, unknown>} */ (build.win),
+            target: [
+              { target: "nsis", arch: ["x64"] },
+              { target: "zip", arch: ["x64"] },
+            ],
+          },
+        }
+      : {
+          mac: {
+            .../** @type {Record<string, unknown>} */ (build.mac),
+            identity: "-",
+          },
+        }),
+    directories: { output: artifacts },
+  };
 }
 
 /**
@@ -227,6 +318,117 @@ export function expandWindowsArchive(env, zip, destination) {
 function record(value) {
   assert(value && typeof value === "object" && !Array.isArray(value), "Expected a report object");
   return /** @type {Record<string, unknown>} */ (value);
+}
+
+/** @param {string} value */
+function yamlScalar(value) {
+  const text = value.trim();
+  if (text.startsWith('"')) return /** @type {string} */ (JSON.parse(text));
+  if (text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replaceAll("''", "'");
+  return text;
+}
+
+/** @param {string} content */
+function parseUpdateMetadata(content) {
+  const result = {
+    version: "",
+    path: "",
+    sha512: "",
+    /** @type {{url: string, sha512: string, size: number}[]} */
+    files: [],
+  };
+  /** @type {{url: string, sha512: string, size: number} | undefined} */
+  let file;
+  let inFiles = false;
+  for (const line of content.split(/\r?\n/u)) {
+    let match = /^version:\s*(.+)$/u.exec(line);
+    if (match?.[1]) result.version = yamlScalar(match[1]);
+    match = /^path:\s*(.+)$/u.exec(line);
+    if (match?.[1]) result.path = yamlScalar(match[1]);
+    match = /^sha512:\s*(.+)$/u.exec(line);
+    if (match?.[1]) result.sha512 = yamlScalar(match[1]);
+    if (/^files:\s*$/u.test(line)) {
+      inFiles = true;
+      file = undefined;
+      continue;
+    }
+    if (!inFiles) continue;
+    if (/^\S/u.test(line)) {
+      inFiles = false;
+      file = undefined;
+      continue;
+    }
+    match = /^\s+-\s+url:\s*(.+)$/u.exec(line);
+    if (match?.[1]) {
+      file = { url: yamlScalar(match[1]), sha512: "", size: -1 };
+      result.files.push(file);
+      continue;
+    }
+    if (!file) continue;
+    match = /^\s+sha512:\s*(.+)$/u.exec(line);
+    if (match?.[1]) file.sha512 = yamlScalar(match[1]);
+    match = /^\s+size:\s*(\d+)\s*$/u.exec(line);
+    if (match?.[1]) file.size = Number(match[1]);
+  }
+  return result;
+}
+
+/**
+ * @param {string} artifacts
+ * @param {NodeJS.Platform} platform
+ * @param {string} version
+ */
+export async function assertUpdateMetadata(artifacts, platform, version) {
+  assert(platform === "darwin" || platform === "win32", "Unsupported update metadata platform");
+  const metadataPath = join(artifacts, platform === "darwin" ? "latest-mac.yml" : "latest.yml");
+  let content;
+  try {
+    content = await readFile(metadataPath, "utf8");
+  } catch (error) {
+    throw new Error(`Missing update metadata: ${basename(metadataPath)}`, { cause: error });
+  }
+  assert(content.trim(), `${basename(metadataPath)} is empty`);
+  const metadata = parseUpdateMetadata(content);
+  assert.equal(metadata.version, version, "Update metadata version differs from the package");
+  assert(metadata.files.length > 0, "Update metadata lists no files");
+  const expectedExtension = platform === "darwin" ? ".zip" : ".exe";
+  const required = metadata.files.find(({ url }) => url.endsWith(expectedExtension));
+  assert(required, `Update metadata does not list the ${expectedExtension} artifact`);
+  assert(metadata.path, "Update metadata has no primary path");
+  const paths = new Set(metadata.files.map(({ url }) => url));
+  assert(paths.has(metadata.path), "Update metadata path is not among its files");
+  assert.equal(metadata.path, required.url, "Update metadata points at the wrong primary artifact");
+  for (const file of metadata.files) {
+    assert(file.url && basename(file.url) === file.url, "Artifact path leaves the artifact folder");
+    assert(file.sha512, `Missing sha512 for ${file.url}`);
+    assert(Number.isSafeInteger(file.size) && file.size >= 0, `Invalid size for ${file.url}`);
+    let contents;
+    try {
+      contents = await readFile(join(artifacts, file.url));
+    } catch (error) {
+      throw new Error(`Update metadata names a missing artifact: ${file.url}`, { cause: error });
+    }
+    assert.equal(
+      file.sha512,
+      createHash("sha512").update(contents).digest("base64"),
+      `sha512 differs for ${file.url}`,
+    );
+    assert.equal(file.size, contents.length, `size differs for ${file.url}`);
+  }
+  assert(
+    metadata.sha512 === required.sha512,
+    "Update metadata primary sha512 differs from its artifact",
+  );
+  return metadata;
+}
+
+/** @param {string} resources */
+export async function assertPackagedUpdateConfig(resources) {
+  const updatePath = join(resources, "app-update.yml");
+  const content = await readFile(updatePath, "utf8");
+  assert(/^provider:\s*github\s*$/mu.test(content), "Packaged updater provider is not GitHub");
+  assert(/^owner:\s*danielscholl-osdu\s*$/mu.test(content), "Packaged updater has the wrong owner");
+  assert(/^repo:\s*spi-code\s*$/mu.test(content), "Packaged updater has the wrong repository");
 }
 
 /** @param {string} stage @param {keyof typeof mxcTargets} platform */
@@ -514,6 +716,12 @@ export async function packageDesktop(platform = process.platform) {
   );
   const windows = platform === "win32";
   const root = fileURLToPath(new URL("..", import.meta.url));
+  const desktop = /** @type {Manifest} */ (
+    await (async () =>
+      JSON.parse(await readFile(join(root, "apps/desktop/package.json"), "utf8")))()
+  );
+  const version = packagedVersion(process.env, desktop.version);
+  const commit = packageCommit(root);
   const output = join(root, windows ? "build/package-win" : "build/package-mac");
   await mkdir(output, { recursive: true });
   const stage = await mkdtemp(join(output, "stage-"));
@@ -540,24 +748,13 @@ export async function packageDesktop(platform = process.platform) {
     process.stdout.write(installProductionDependencies(stage, env));
     await stageMxcBinaries(stage, platform);
     await stageIconAssets(root, stage, platform);
-    const desktop = /** @type {Manifest} */ (
-      await readJson(join(root, "apps/desktop/package.json"))
-    );
-    /** @type {Record<string, string>} */
-    const dependencies = {};
+    /** @type {Manifest[]} */
+    const runtimeManifests = [];
     for (const name of runtimePackages) {
       const manifest = /** @type {Manifest} */ (
         await readJson(join(root, "packages", name, "package.json"))
       );
-      for (const [dependency, version] of Object.entries(manifest.dependencies ?? {})) {
-        if (version.startsWith("workspace:")) continue;
-        assert(
-          !dependencies[dependency] || dependencies[dependency] === version,
-          `Conflicting pin: ${dependency}`,
-        );
-        dependencies[dependency] = version;
-      }
-      dependencies[manifest.name] = `file:packages/${name}`;
+      runtimeManifests.push(manifest);
       const destination = join(stage, "packages", name);
       await json(join(destination, "package.json"), {
         ...manifest,
@@ -579,15 +776,17 @@ export async function packageDesktop(platform = process.platform) {
         windows ? "junction" : "dir",
       );
     }
+    const dependencies = packagedDependencies(desktop, runtimeManifests);
     const manifest = {
       name: "spi-code",
-      version: desktop.version,
+      version,
       description: desktop.description,
       author: desktop.author,
       license: desktop.license,
       type: "module",
       main: "apps/desktop/dist/index.js",
       dependencies,
+      spiCode: { commit },
     };
     await json(join(stage, "package.json"), manifest);
     assert(desktop.devDependencies.electron, "Electron must have a pinned version");
@@ -598,20 +797,8 @@ export async function packageDesktop(platform = process.platform) {
     await stageRuntimeFiles(root, stage);
     await rm(artifacts, { recursive: true, force: true });
     await json(join(stage, "electron-builder.json"), {
-      ...desktop.build,
-      ...(windows
-        ? {
-            win: {
-              .../** @type {Record<string, unknown>} */ (desktop.build.win),
-              target: [
-                { target: "nsis", arch: ["x64"] },
-                { target: "zip", arch: ["x64"] },
-              ],
-            },
-          }
-        : {}),
+      ...electronBuilderConfig(desktop, windows, artifacts),
       electronVersion: desktop.devDependencies.electron,
-      directories: { output: artifacts },
     });
     run([
       "exec",
@@ -630,7 +817,9 @@ export async function packageDesktop(platform = process.platform) {
       assert.equal(files.length, 1, `Expected one ${extension} artifact`);
       assert(files[0]);
       assert((await stat(join(artifacts, files[0]))).size > 0);
+      assert(!/\s/u.test(files[0]), `Artifact name contains a space: ${files[0]}`);
     }
+    await assertUpdateMetadata(artifacts, platform, version);
     const zip = (await readdir(artifacts)).find((name) => name.endsWith(".zip"));
     assert(zip);
     if (windows) {
@@ -643,6 +832,7 @@ export async function packageDesktop(platform = process.platform) {
     }
     const bundle = windows ? extracted : join(extracted, "SPI Code.app/Contents");
     const resources = join(bundle, windows ? "resources" : "Resources");
+    await assertPackagedUpdateConfig(resources);
     const installer = windows
       ? join(artifacts, (await readdir(artifacts)).find((name) => name.endsWith(".exe")) ?? "")
       : "";
@@ -692,6 +882,9 @@ export async function packageDesktop(platform = process.platform) {
     const assertSmokeReport = (await import("../apps/desktop/dist/smoke-report.js"))
       .assertSmokeReport;
     assertSmokeReport(report);
+    const build = record(report);
+    assert.equal(build.version, version, "Packaged smoke read the wrong version");
+    assert.equal(build.commit, commit, "Packaged smoke read the wrong commit");
     const runtime = await readJson(runtimeReportPath);
     assertRuntimeEvidence(report, runtime, resources);
     const combined = { ...report, runtime, icon };
