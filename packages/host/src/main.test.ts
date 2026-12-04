@@ -1,7 +1,16 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
@@ -22,12 +31,18 @@ const mocks = vi.hoisted(() => ({
   setupOptions: [] as SetupServiceOptions[],
   setupServices: [] as SetupService[],
   probeSeat: vi.fn().mockResolvedValue({ kind: "seat-ok", models: ["auto"] }),
+  storeOpened: vi.fn(),
+  fakeStore: "/tmp/unused.sqlite",
 }));
 vi.mock("./store/open.js", async (original) => {
   const actual = await original<typeof import("./store/open.js")>();
   return {
-    openStore: (path: string) =>
-      path === "/tmp/unused.sqlite" ? { close: mocks.close } : actual.openStore(path),
+    openStore: (path: string) => {
+      mocks.storeOpened(path);
+      return path === "/tmp/unused.sqlite" || path === mocks.fakeStore
+        ? { close: mocks.close }
+        : actual.openStore(path);
+    },
   };
 });
 // The stub records what main.ts wires; the real-wiring test swaps in the real SetupService.
@@ -1266,3 +1281,52 @@ it("drops a backend delta after stop answered its turn", async () => {
   delta("after");
   expect(host.sent).toHaveLength(count);
 });
+
+it.each([
+  ["win32", false],
+  ["darwin", true],
+] as const)(
+  "on %s, clears a stale Packages link before the store opens: kept %s",
+  async (platform, kept) => {
+    const root = await mkdtemp(join(tmpdir(), "spi-code-stale-packages-"));
+    const local = join(root, "thread-runtime", "copilot", "home", "AppData", "Local");
+    const target = join(root, "real-local", "Packages");
+    const link = join(local, "Packages");
+    const isLink = async () =>
+      (await lstat(link).catch(() => undefined))?.isSymbolicLink() === true;
+    await mkdir(join(target, "app"), { recursive: true });
+    await writeFile(join(target, "app", "canary.txt"), "kept");
+    await mkdir(local, { recursive: true });
+    await symlink(target, link, "junction");
+    let linkedAtOpen: boolean | undefined;
+    mocks.fakeStore = join(root, "runs.sqlite");
+    mocks.storeOpened.mockImplementation((path: string) => {
+      if (path === mocks.fakeStore)
+        linkedAtOpen = lstatSync(link, { throwIfNoEntry: false }) !== undefined;
+    });
+    try {
+      const { startHost } = await import("./host.js");
+      const host = startHost({
+        storePath: mocks.fakeStore,
+        stub: true,
+        smoke: true,
+        parentPort: { on: vi.fn() },
+        env: {},
+        platform,
+        pid: 123,
+        lifecycle: {
+          once: vi.fn().mockReturnThis(),
+          exit: vi.fn() as unknown as NodeJS.Process["exit"],
+        },
+      });
+      expect(linkedAtOpen).toBe(kept);
+      await expect(isLink()).resolves.toBe(kept);
+      await expect(readFile(join(target, "app", "canary.txt"), "utf8")).resolves.toBe("kept");
+      await host.stop();
+    } finally {
+      mocks.storeOpened.mockReset();
+      mocks.fakeStore = "/tmp/unused.sqlite";
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

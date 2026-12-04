@@ -33,6 +33,7 @@ import {
   type ThreadCopilotSession,
   type ThreadSessionOptions,
 } from "./thread-session.js";
+import { unlinkWindowsPackages, windowsPackagesLocal } from "./windows-packages.js";
 
 export type { SandboxWorkspace } from "./sandbox.js";
 export type { ThreadCopilotSession, ThreadSessionOptions } from "./thread-session.js";
@@ -301,6 +302,7 @@ export class CopilotRuntime {
   private readonly threadSessions = new Map<string, ThreadCopilotSession>();
   private threadIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
+  private packagesLocal: string | undefined;
 
   get clientGeneration(): number {
     return this.generation;
@@ -478,13 +480,6 @@ export class CopilotRuntime {
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
-      const packages =
-        process.platform === "win32" && windowsConfinementEnabled()
-          ? await linkWindowsPackages(
-              join(this.options.appDataDir, "copilot", "home", "AppData", "Local"),
-              process.env.LOCALAPPDATA,
-            )
-          : undefined;
       let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);
       if (options.resumeId !== undefined) {
@@ -495,6 +490,10 @@ export class CopilotRuntime {
           ({ client, token } = await this.acquire("thread"));
         }
       }
+      const packages =
+        process.platform === "win32" && windowsConfinementEnabled()
+          ? await this.linkPackages()
+          : undefined;
       let released = false;
       const thread = await this.openSession(() =>
         openSandboxedThread(
@@ -568,6 +567,17 @@ export class CopilotRuntime {
     });
   }
 
+  private async linkPackages() {
+    const privateLocal = windowsPackagesLocal(this.options.appDataDir);
+    this.packagesLocal = privateLocal;
+    const packages = await linkWindowsPackages(privateLocal, process.env.LOCALAPPDATA);
+    if (this.shutdown.signal.aborted) {
+      await unlinkWindowsPackages(privateLocal);
+      this.shutdown.signal.throwIfAborted();
+    }
+    return packages;
+  }
+
   private disposeClient(force = false): Promise<void> {
     this.disposing ??= this.retireClient(force).finally(() => {
       this.disposing = undefined;
@@ -576,6 +586,16 @@ export class CopilotRuntime {
   }
 
   private async retireClient(force: boolean): Promise<void> {
+    const packagesLocal = this.packagesLocal;
+    this.packagesLocal = undefined;
+    try {
+      await this.stopClient(force);
+    } finally {
+      if (packagesLocal) await unlinkWindowsPackages(packagesLocal);
+    }
+  }
+
+  private async stopClient(force: boolean): Promise<void> {
     clearTimeout(this.threadIdleTimer);
     const activeClient = this.client;
     const client = activeClient ?? this.retiringClient;
