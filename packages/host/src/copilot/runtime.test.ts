@@ -1358,6 +1358,31 @@ describe("Copilot runtime boundary", () => {
     await expect(confined.linked()).resolves.toBe(false);
   });
 
+  it("resolves a stop whose retry removed the link its first unlink left", async () => {
+    await using confined = await confinedRuntime("spicode-packages-retried-");
+    const { runtime, workspace, options } = confined;
+    let resume = () => {};
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    linkSpy.mockImplementationOnce(async (...args) => {
+      await paused;
+      return actualLink(...args);
+    });
+    unlinkSpy.mockRejectedValueOnce(new Error("first unlink stub"));
+    const opening = runtime.openThreadSession(workspace, options);
+    opening.catch(() => {});
+    await vi.waitFor(() => expect(linkSpy).toHaveBeenCalledOnce());
+    const stopping = runtime.stop();
+    resume();
+    await expect(stopping).resolves.toBeUndefined();
+    expect(unlinkSpy).toHaveBeenCalledTimes(2);
+    await expect(unlinkSpy.mock.results[0]?.value).rejects.toThrow("first unlink stub");
+    await expect(confined.linked()).resolves.toBe(false);
+    await expect(opening).rejects.toThrow();
+    expect(fake.createSession).not.toHaveBeenCalled();
+  });
+
   it("force-stops on quit while an unrelated SDK request holds the queue", async () => {
     const runtime = new CopilotRuntime(
       { appDataDir: "/tmp/spicode", capturedPath: "" },
