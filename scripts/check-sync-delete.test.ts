@@ -59,7 +59,7 @@ describe("synchronous recursive deletes", () => {
     ["a same-file alias", "const remove = fs.rmSync;\nremove(home);"],
     ["an alias used before it is declared", "go(home);\nconst go = fs.rmSync;"],
     ["an alias assigned later", "let remove;\nremove = fs.rmdirSync;\nremove(home);"],
-    ["a destructured binding", 'const { rmSync } = require("node:fs");\nrmSync(file);'],
+    ["a destructured binding", "const { rmSync } = mod;\nrmSync(file);"],
     ["a computed destructured key", 'const { ["rmSync"]: remove } = fs;\nremove(home);'],
     [
       "a destructured key it cannot read",
@@ -161,6 +161,107 @@ describe("synchronous recursive deletes", () => {
     expect(syncRecursiveDeletes("rmSync: for (;;) break rmSync;\n")).toEqual([1, 1]);
   });
 
+  const ns = 'import * as fs from "node:fs";\n';
+  it.each([
+    ["computed Reflect.get", `${ns}Reflect.get(fs, key)(home, { recursive: true });`, [2]],
+    [
+      "a descriptor lookup with a computed key",
+      `${ns}Object.getOwnPropertyDescriptor(fs, key).value(home, { recursive: true });`,
+      [2],
+    ],
+    [
+      "Object.values enumeration",
+      `${ns}for (const f of Object.values(fs)) if (f.name === key) f(home, { recursive: true });`,
+      [2],
+    ],
+    [
+      "Object.entries enumeration",
+      `${ns}Object.entries(fs).find(([k]) => k === key)?.[1](home, { recursive: true });`,
+      [2],
+    ],
+    ["Object.keys enumeration", `${ns}const keys = Object.keys(fs);`, [2]],
+    ["export enumeration of the namespace", 'export * from "node:fs";', [1]],
+    ["export enumeration as a namespace", 'export * as files from "fs";', [1]],
+    ["a re-export of the default object", 'export { default } from "original-fs";', [1]],
+    ["a renamed re-export of the default object", 'export { default as files } from "fs";', [1]],
+    ["a type-only export enumeration", 'export type * from "node:fs";', [1]],
+    ["computed access with a literal key", `${ns}fs["readFileSync"](file);`, [2]],
+    ["computed access with a number", `${ns}const first = fs[0];`, [2]],
+    ["computed access through a cast", `${ns}(fs as any)[key](home);`, [2]],
+    ["an optional computed access", `${ns}fs?.[key](home);`, [2]],
+    ["a call argument", `${ns}run(fs);`, [2]],
+    ["a constructor argument", `${ns}new Proxy(fs, {});`, [2]],
+    ["a spread into an object", `${ns}const copy = { ...fs };`, [2]],
+    ["a spread into a call", `${ns}Object.assign({}, ...[fs]);`, [2]],
+    ["a shorthand key", `${ns}const holder = { fs };`, [2]],
+    ["a value in an object", `${ns}const holder = { files: fs };`, [2]],
+    ["an array element", `${ns}const list = [fs];`, [2]],
+    ["a constant alias", `${ns}const files = fs;`, [2]],
+    ["an alias assigned later", `${ns}let files;\nfiles = fs;`, [3]],
+    ["a default value", `${ns}function go(files = fs) {}`, [2]],
+    ["a destructuring default", `${ns}const { files = fs } = options;`, [2]],
+    ["a return", `${ns}function files() {\n  return fs;\n}`, [3]],
+    ["an arrow body", `${ns}const files = () => fs;`, [2]],
+    ["a conditional", `${ns}(ready ? fs : other)[key](home);`, [2]],
+    ["a logical default", `${ns}const files = fs ?? other;`, [2]],
+    ["a comma", `${ns}(0, fs)[key](home);`, [2]],
+    ["a template", `${ns}const text = \`$\{fs}\`;`, [2]],
+    ["a with statement", `${ns}with (fs) { go(); }`, [2]],
+    ["a default export", `${ns}export default fs;`, [2]],
+    ["a named export", `${ns}export { fs };`, [2]],
+    ["a renamed export", `${ns}export { fs as files };`, [2]],
+    ["an import-equals alias", `${ns}import files = fs;`, [2]],
+    ["module.exports", `${ns}module.exports = fs;`, [2]],
+    ["a destructured binding", `${ns}const { readFileSync } = fs;`, [2]],
+    ["a destructured rest", `${ns}const { readFileSync, ...rest } = fs;`, [2]],
+    ["a destructured assignment", `${ns}let files;\n({ readFileSync: files } = fs);`, [3]],
+    ["a destructured require", 'const { readFileSync } = require("node:fs");', [1]],
+    [
+      "a destructured require of a delete",
+      'const { rmSync } = require("node:fs");\nrmSync(file);',
+      [1, 1, 2],
+    ],
+    ["a destructured awaited import", 'const { default: files } = await import("fs");', [1]],
+    ["Reflect.get on require", 'Reflect.get(require("fs"), key)(home);', [1]],
+    [
+      "Object.values on an awaited import",
+      'const all = Object.values(await import("node:fs"));',
+      [1],
+    ],
+    ["a spread of original-fs", 'const copy = { ...require("original-fs") };', [1]],
+    ["an alias of a default import", 'import files from "fs";\nconst alias = files;', [2]],
+    ["Reflect.get on default", `${ns}Reflect.get(fs.default, key)(home);`, [2]],
+    ["computed access on default", `${ns}fs.default[key](home);`, [2]],
+    ["an alias of default", `${ns}const files = fs!.default;`, [2]],
+    ["an import of default", 'import { default as files } from "node:fs";\nrun(files);', [2]],
+    ["an fs variable passed on", 'const files = require("fs");\nrun(files);', [2]],
+    ["a default of require bound to a name", 'const files = require("fs").default;', [1]],
+  ])("finds the fs module object in %s", (_name, source, lines) => {
+    expect(syncRecursiveDeletes(`${source}\n`)).toEqual(lines);
+  });
+
+  it.each([
+    ["a member call", `${ns}fs.readFileSync(file);`],
+    ["a member through a cast", `${ns}(fs as typeof import("fs")).readFileSync(file);`],
+    ["a non-null member", `${ns}fs!.existsSync(file);`],
+    ["an optional member", `${ns}fs?.existsSync(file);`],
+    ["a member of default", 'import fs from "fs";\nfs.default.statSync(file);'],
+    ["a member of require", 'require("node:fs").readFileSync(file);'],
+    ["a member of an awaited import", '(await import("node:fs")).readFileSync(file);'],
+    ["an awaited import bound to a name", 'const fs = await import("fs");\nfs.statSync(file);'],
+    ["an import-equals require", 'import fs = require("node:fs");\nfs.statSync(file);'],
+    ["a type query", `${ns}type Files = typeof fs;`],
+    ["a type query on a member", `${ns}type Read = typeof fs.readFileSync;`],
+    ["a named re-export", 'export { readFileSync } from "node:fs";'],
+    ["a re-export of another module", 'export * from "./files";'],
+    ["a key named fs", `${ns}const holder = { fs: 1 };\nholder.fs;`],
+    ["a re-export under the name", 'export { files as fs } from "./files";'],
+    ["an awaited import of another module", 'Reflect.get(await import("./fs"), key);'],
+    ["a local export of another name", `${ns}const files = 1;\nexport { files };`],
+  ])("passes the fs module object in %s", (_name, source) => {
+    expect(syncRecursiveDeletes(`${source}\n`)).toEqual([]);
+  });
+
   it.each([
     ["a file delete", "rmSync(file);"],
     ["a forced file delete", "rmSync(file, { force: true });"],
@@ -187,10 +288,6 @@ describe("synchronous recursive deletes", () => {
     ["recursive off behind a comment", "rmSync(dir, { recursive /* true */: false });"],
     ["a commented-out key", "rmSync(file, { force: true /* , recursive: true */ });"],
     ["an async alias", "const remove = fs.rm;\nawait remove(dir, { recursive: true });"],
-    [
-      "computed access to another name",
-      'import * as fs from "node:fs";\nfs["readFileSync"](file);',
-    ],
     ["computed access on another object", "table[name](file);"],
     ["a key in an object it builds", "const mock = { remove: vi.fn(), [name]: 1 };"],
     ["a call on another object", "fake.rmSync(file, { force: true });"],

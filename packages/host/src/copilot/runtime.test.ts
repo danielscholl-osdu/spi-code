@@ -1457,6 +1457,28 @@ describe("Copilot runtime boundary", () => {
     expect(fake.createSession).not.toHaveBeenCalled();
   });
 
+  it.each(["win32", "darwin"] as const)(
+    "with the switch unset on %s, settles stop as soon as the client's retirement settles",
+    async (platform) => {
+      await using unset = await threadRuntime("spicode-stop-ticks-", platform, undefined);
+      let settle = () => {};
+      const retirement = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      const internals = unset.runtime as unknown as { stopClient: () => Promise<void> };
+      internals.stopClient = () => retirement;
+      const order: string[] = [];
+      const stopping = unset.runtime.stop().then(() => order.push("stop"));
+      const reference = retirement
+        .finally(() => {})
+        .catch(() => {})
+        .then(() => order.push("reference"));
+      settle();
+      await Promise.all([stopping, reference]);
+      expect(order).toEqual(["stop", "reference"]);
+    },
+  );
+
   it("force-stops on quit while an unrelated SDK request holds the queue", async () => {
     const runtime = new CopilotRuntime(
       { appDataDir: "/tmp/spicode", capturedPath: "" },
