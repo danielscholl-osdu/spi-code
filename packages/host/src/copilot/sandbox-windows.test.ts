@@ -15,7 +15,9 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -69,7 +71,12 @@ const network = vi.hoisted(() => ({
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, readFile: vi.fn(fs.readFile), realpath: vi.fn(fs.realpath) };
+  return {
+    ...fs,
+    readFile: vi.fn(fs.readFile),
+    realpath: vi.fn(fs.realpath),
+    stat: vi.fn(fs.stat),
+  };
 });
 
 vi.mock("node:os", async (importOriginal) => ({
@@ -403,6 +410,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.mocked(realpath).mockReset();
   vi.mocked(readFile).mockReset();
+  vi.mocked(stat).mockReset();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
@@ -1125,6 +1133,8 @@ describe("the compiles a session writes after its proof", () => {
   }
   const policyReads = () =>
     vi.mocked(readFile).mock.calls.filter(([path]) => /[\\/]policies[\\/]/u.test(String(path)));
+  const turnReads = () =>
+    vi.mocked(readFile).mock.calls.filter(([path]) => String(path).endsWith("turn.json"));
 
   beforeEach(async () => {
     folder = join(root, "session", "policies");
@@ -1169,20 +1179,46 @@ describe("the compiles a session writes after its proof", () => {
     });
   });
 
+  it("refuses a rewrite that keeps the size and change time of a compile it passed", async () => {
+    const proven = await baseline();
+    const path = join(folder, "turn.json");
+    const kept = new Date("2026-01-01T00:00:00Z");
+    await write("turn.json", turns.turn);
+    await utimes(path, kept, kept);
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toBe(
+      undefined,
+    );
+    const before = await stat(path);
+    const replaced = structuredClone(turns.turn);
+    replaced.filesystem.readwritePaths = replaced.filesystem.readwritePaths.map((grant) =>
+      grant === "C:\\Probe\\worktree" ? "C:\\Probe\\worktrex" : grant,
+    );
+    await write("turn.json", replaced);
+    await utimes(path, kept, kept);
+    const after = await stat(path);
+    expect([after.size, after.mtimeMs]).toEqual([before.size, before.mtimeMs]);
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
+      cause: "A compiled sandbox policy grants more than the proven one: it grants another write.",
+      contradicts: true,
+    });
+  });
+
   it("reads a partly written compile once more before checking it", async () => {
     const proven = await baseline();
     await write("turn.json", turns.turn);
     const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let partial = true;
     vi.mocked(readFile)
       .mockClear()
-      .mockImplementationOnce(
-        (async () => '{\n  "version": "1.0.0",') as unknown as typeof readFile,
-      )
-      .mockImplementation(fs.readFile);
+      .mockImplementation((async (path: string, options: never) => {
+        if (!String(path).endsWith("turn.json") || !partial) return fs.readFile(path, options);
+        partial = false;
+        return '{\n  "version": "1.0.0",';
+      }) as typeof readFile);
     await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toBe(
       undefined,
     );
-    expect(policyReads()).toHaveLength(2);
+    expect(turnReads()).toHaveLength(2);
   });
 
   it("refuses a compile still unreadable after one more read", async () => {
@@ -1193,7 +1229,7 @@ describe("the compiles a session writes after its proof", () => {
       cause: "A compiled sandbox policy could not be read.",
       contradicts: false,
     });
-    expect(policyReads()).toHaveLength(2);
+    expect(turnReads()).toHaveLength(2);
   });
 
   it("counts a second read the deadline cuts short as out of time", async () => {
@@ -1243,6 +1279,27 @@ describe("the compiles a session writes after its proof", () => {
     ).rejects.toBeInstanceOf(WindowsCompileDeadline);
     await delay(200);
     expect(policyReads()).toHaveLength(1);
+  });
+
+  it("starts no compile read after the deadline when looking up the file is slow", async () => {
+    const proven = await baseline();
+    await write("turn.json", turns.turn);
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(stat).mockImplementation((async (path: string) => {
+      await delay(200);
+      return fs.stat(path);
+    }) as typeof stat);
+    const started: number[] = [];
+    vi.mocked(readFile).mockImplementation(((path: string, options: never) => {
+      started.push(performance.now());
+      return fs.readFile(path, options);
+    }) as typeof readFile);
+    const deadline = performance.now() + 100;
+    await checkWindowsTurnCompiles(proven, deadline).catch((error: unknown) => {
+      expect(error).toBeInstanceOf(WindowsCompileDeadline);
+    });
+    await delay(300);
+    expect(started.every((at) => at < deadline)).toBe(true);
   });
 
   it("aborts a compile read at the deadline", async () => {
@@ -2081,6 +2138,58 @@ describe("Windows production proof with captured SDK replies", () => {
           reason: "sandbox-not-attested",
         });
         expect(thread.sandboxRecovery).toBe("reopen");
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows.each([
+    ["is wider", widerTurn, "reopen", 0],
+    ["cannot be read", () => '{ "version": "1.0.0",', "next-send", 1],
+  ] satisfies [string, (turn: Turn) => unknown, string, number][])(
+    "holds the next send until the last turn's compile check ends, when the compile %s",
+    async (_name, change, recovery, newProbes) => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        await writeTurn(change);
+        const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+        let finish = () => {};
+        const scanning = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        let held = 0;
+        vi.mocked(readFile).mockImplementation((async (path: string, options: never) => {
+          if (/[\\/]policies[\\/]/u.test(String(path))) {
+            held++;
+            await scanning;
+          }
+          return fs.readFile(path, options);
+        }) as typeof readFile);
+        runtime.idle();
+        await vi.waitFor(() => expect(held).toBeGreaterThan(0));
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        const sent = thread.send({ prompt: "fixture turn" });
+        await delay(100);
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        finish();
+        const reply = await sent;
+        expect(runtime.lost).toHaveBeenNthCalledWith(1, {
+          cause:
+            recovery === "reopen"
+              ? "A compiled sandbox policy grants more than the proven one: it grants another write."
+              : "A compiled sandbox policy could not be read.",
+          recovery,
+        });
+        expect(runtime.lost.mock.invocationCallOrder[0]).toBeLessThan(
+          runtime.session.send.mock.invocationCallOrder[0] ?? 0,
+        );
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes + newProbes);
+        expect(reply.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+        });
       } finally {
         await thread.release();
       }

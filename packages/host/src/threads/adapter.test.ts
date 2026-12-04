@@ -2610,6 +2610,43 @@ it.each(["next-send", "reopen", "new-thread"] as const)(
   },
 );
 
+it("asks for a new thread when a reconnect's re-proof finds a wider earlier compile", async () => {
+  const { runtime, sessions, open } = recordedRuntime("first-sdk", "reconnected-sdk", "next-sdk");
+  const [first, reconnected, next] = sessions;
+  if (!first || !reconnected || !next) throw new Error("Incomplete recording");
+  reconnected.sandboxRecovery = "next-send";
+  reconnected.sandboxState = { kind: "not-confined", reason: "preflight-failed" };
+  const cause =
+    "A compiled sandbox policy grants more than the proven one: it grants another write.";
+  reconnected.send.mockImplementationOnce(async () => {
+    open.mock.calls[1]?.[1].onSandboxLost?.({ cause, recovery: "new-thread" });
+    return {
+      messageId: reconnected.messageId,
+      sandbox: { kind: "not-confined", reason: "sandbox-not-attested", detail: cause },
+    };
+  });
+  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  const run = async (session: RecordedSession) => {
+    const request = port.send({ prompt: "Ask" });
+    await port.waitForSend(session, request);
+    session.begin(session.id);
+    session.finish(session.id);
+    expect(await port.response(request)).toMatchObject({ payload: { outcome: "completed" } });
+  };
+  await run(first);
+  first.connected = false;
+  await run(reconnected);
+  expect(open.mock.calls[1]?.[1]).toMatchObject({ resumeId: first.id });
+  expect(open.mock.calls[1]?.[1].skipSandboxProof).toBeUndefined();
+  const notices = port.events().filter((event) => event.type === "thread.sandbox");
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.message).toContain(cause);
+  expect(notices[0]?.message).toMatch(/reopening this thread would fail.*start a new thread/i);
+  reconnected.connected = false;
+  await run(next);
+  expect(open.mock.calls[2]?.[1].skipSandboxProof).toBe(true);
+});
+
 it("clears an old reopen requirement after a Windows host refusal is reported", async () => {
   const { runtime, sessions, open } = recordedRuntime("first-sdk", "next-sdk");
   const [first, next] = sessions;

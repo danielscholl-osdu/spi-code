@@ -196,6 +196,7 @@ export async function openSandboxedThread(
   let toolListUpdated = false;
   let withdrawal: Promise<void> | undefined;
   const pendingApprovals = new Set<AbortController>();
+  const idleScans = new Set<Promise<void>>();
 
   const active = () => !released && isCurrent();
   const currentState = () => (active() ? state : sandboxUnavailable("session-released"));
@@ -378,7 +379,15 @@ export async function openSandboxedThread(
       return;
     const type: string = event.type;
     if (type === "session.idle") {
-      if (windows && !opening && !loss && state.kind === "confined") void checkTurnCompiles();
+      if (windows && !opening && !loss && state.kind === "confined") {
+        const scan: Promise<void> = checkTurnCompiles()
+          .then(
+            () => {},
+            () => {},
+          )
+          .finally(() => idleScans.delete(scan));
+        idleScans.add(scan);
+      }
       return;
     }
     if (type !== "sandbox.decision" && type !== "session.sandbox_state_changed") return;
@@ -900,6 +909,8 @@ export async function openSandboxedThread(
       if (!active()) throw new Error("Reopen the Copilot session before sending.");
       return withCurrentCredential(async () => {
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
+        // The last turn's compiles must be checked before this send leans on the proof.
+        await Promise.all(idleScans);
         if (loss?.recovery === "next-send") {
           await retryProof();
         } else if (state.kind === "confined" && (await checkEnforcement())) {

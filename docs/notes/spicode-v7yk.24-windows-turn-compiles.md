@@ -23,7 +23,7 @@ With the switch unset the runtime still compiles the policy SPI passes at sessio
 
 ## The check
 
-After the proof the host keeps the probe's compile and the name, size and change time of every `.json` in the folder. Each later check reads only a file that is new or whose size or time changed, and every such file must grant no more than the probe's compile:
+After the proof the host keeps the probe's compile and, for every `.json` in the folder, its name and a SHA-256 digest of its bytes. Each later check reads every file again. A file whose bytes match the digest kept for its name has passed before; any other file must grant no more than the probe's compile, and once it does its digest is kept. A file's size and change time decide nothing, so a rewrite that keeps both is still checked:
 
 - keys only from `version`, `network`, `filesystem`, `captureDenials`, `processContainer` and `ui`, and filesystem keys only from the three path lists and `clearPolicyOnExit`;
 - the same `version`, `network` and `clearPolicyOnExit`;
@@ -32,9 +32,11 @@ After the proof the host keeps the probe's compile and the name, size and change
 
 It runs when the session goes idle after a turn, and before a native approval passes, after the state read that approval waits for. A file that grants more, or a key or version it does not know, is the sandbox contradicting the proof. It voids the proof as `sandbox-not-attested` with the reopen recovery, as a contradicting event does: the file tools are withdrawn, pending approvals are refused, the next send stays unconfined without a new probe, and only a reopen proves again. That reopen's proof finds the file still in the folder and asks for a new thread (below). A file that cannot be read, or a check out of time, is a failed check, not a contradiction, and keeps the next send's recovery.
 
+A send waits for any check still running from the last turn's end before it decides how to send, so it never goes out on a proof that check is about to void. The wait is bounded by that check's own deadline, and a check that runs out is a failed check, so the send then proves again first.
+
 The search compile lands after `glob`'s and `grep`'s read approvals are checked, so a wider search compile is caught when the turn ends, not before the tool reads. In the live run below, both tools started at 18920 ms and asked their read approvals at 18935 ms. The host's checks for those approvals listed the folder and read the turn compile between 18939 and 18947 ms. The search compile's temporary file appeared at 18982 ms and its final name at 18995 ms, about 40 ms after the checks and 75 ms after the tools started. The check when the session went idle, at 20775 ms, read it.
 
-Reads take an abort signal at the proof's or the check's deadline, and no read starts after it. A file that cannot be read or parsed is read once more after up to 50 ms, then refuses; a second read the deadline cuts short counts as out of time.
+Reads take an abort signal at the proof's or the check's deadline, and no read starts after it. Nothing is awaited between working out what is left before the deadline and starting the read. A file that cannot be read or parsed is read once more after up to 50 ms, then refuses; a second read the deadline cuts short counts as out of time.
 
 ## The compiles already in the folder when a proof runs
 
@@ -104,3 +106,11 @@ These cover the check at every proof (`%TEMP%\v7yk24\mutations-3.log`, runner `m
 29. The session treats `new-thread` as the next send's: the same three, since their reopen also sees a later contradiction. Before that step was added to the test, nothing caught this mutation.
 30. The thread adapter treats `new-thread` as the next send's: "reports the first open's new-thread result …" and "reports the new-thread result of a reopened session …".
 31. The notice names a reopen: the same two.
+
+These cover the fixes after the round 3 review (`%TEMP%\v7yk24\mutations-4.log`, runner `mutate4.mjs`), each caught by the named tests and nothing else in `sandbox-windows.test.ts` and `adapter.test.ts`:
+
+32. Skip a compile whose size and change time match the ones kept, as at 172a317c, with the read's budget taken after the look-up: "refuses a rewrite that keeps the size and change time of a compile it passed".
+33. A look-up of the file between taking the budget and starting the read: "starts no compile read after the deadline when looking up the file is slow".
+34. A send does not wait for the last turn's check: both "holds the next send until the last turn's compile check ends, …".
+35. The adapter marks a reopen as needed only for `reopen` when confinement is lost: "asks for a new thread when a reconnect's re-proof finds a wider earlier compile".
+36. The adapter reports a lost `new-thread` as a reopen: the same test.

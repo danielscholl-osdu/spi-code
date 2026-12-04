@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -171,22 +172,16 @@ export class WindowsCompileDeadline extends Error {
 const unreadable = "A compiled sandbox policy could not be read.";
 const partialWriteRetryMs = 50;
 
-// A file's size and change time, taken before it is read, so a later rewrite reads as changed.
-const stampOf = ({ size, mtimeMs }: { size: number; mtimeMs: number }) => `${size}:${mtimeMs}`;
-
 // The runtime may still be writing a compile, so one that cannot be read or parsed is read once
-// more before it refuses.
+// more before it refuses. Each compile is known by a digest of the bytes it was checked from.
 async function readCandidate(path: string, deadline: number) {
   for (let attempt = 0; ; attempt++) {
     const left = deadline - performance.now();
     if (left <= 0) throw new WindowsCompileDeadline();
     try {
-      const stamp = stampOf(await stat(path));
-      const text = await readFile(path, {
-        encoding: "utf8",
-        signal: AbortSignal.timeout(Math.ceil(left)),
-      });
-      return { compiled: JSON.parse(text) as unknown, stamp };
+      const bytes = await readFile(path, { signal: AbortSignal.timeout(Math.ceil(left)) });
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      return { compiled: JSON.parse(bytes.toString("utf8")) as unknown, digest };
     } catch {
       if (attempt === 0) await delay(Math.min(partialWriteRetryMs, left));
       else if (performance.now() >= deadline) throw new WindowsCompileDeadline();
@@ -198,8 +193,8 @@ async function readCandidate(path: string, deadline: number) {
 const listCompiles = async (folder: string) =>
   (await readdir(folder)).filter((name) => name.toLowerCase().endsWith(".json"));
 
-// What the proof read: its own compile, and each compile in the folder by name and stamp, so a
-// later check reads only what the runtime has written since.
+// What the proof read: its own compile, and each compile in the folder by name and digest, so a
+// later check passes only bytes it has already checked.
 export interface WindowsCompileBaseline {
   readonly sessionDir: string;
   readonly probe: Record<string, unknown>;
@@ -224,7 +219,7 @@ export async function readWindowsCompile(
   for (const name of names) {
     const candidate = await readCandidate(join(folder, name), deadline);
     if (!candidate) return { cause: unreadable };
-    seen.set(name, candidate.stamp);
+    seen.set(name, candidate.digest);
     (namesPath(candidate.compiled, grantPath) ? matches : earlier).push(candidate.compiled);
   }
   if (matches.length !== 1)
@@ -278,13 +273,11 @@ export async function checkWindowsTurnCompiles(
   const names = await listCompiles(folder).catch(() => undefined);
   if (!names) return { cause: unreadable, contradicts: false };
   for (const name of names) {
-    const path = join(folder, name);
-    const now = await stat(path).then(stampOf, () => undefined);
-    if (now !== undefined && baseline.seen.get(name) === now) continue;
-    const candidate = await readCandidate(path, deadline);
+    const candidate = await readCandidate(join(folder, name), deadline);
     if (!candidate) return { cause: unreadable, contradicts: false };
+    if (baseline.seen.get(name) === candidate.digest) continue;
     const cause = checkWindowsTurnCompile(candidate.compiled, baseline.probe);
     if (cause) return { cause, contradicts: true };
-    baseline.seen.set(name, candidate.stamp);
+    baseline.seen.set(name, candidate.digest);
   }
 }
