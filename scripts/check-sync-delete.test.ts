@@ -236,6 +236,48 @@ describe("synchronous recursive deletes", () => {
     ["an import of default", 'import { default as files } from "node:fs";\nrun(files);', [2]],
     ["an fs variable passed on", 'const files = require("fs");\nrun(files);', [2]],
     ["a default of require bound to a name", 'const files = require("fs").default;', [1]],
+    ["computed access on a non-null require", 'require("node:fs")![key](home);', [1]],
+    ["computed access on a non-null require callee", 'require!("node:fs")[key](home);', [1]],
+    ["computed access on a parenthesized require", '(require)("node:fs")[key](home);', [1]],
+    ["computed access on a non-null awaited import", '(await import("node:fs"))![key](home);', [1]],
+    [
+      "computed access on a non-null require variable",
+      'const files = require("node:fs")!;\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a non-null awaited import variable",
+      'const files = (await import("node:fs"))!;\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a parenthesized require variable",
+      'const files = (require)("node:fs");\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a require variable cast with as",
+      'const files = require("fs") as typeof import("fs");\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a require variable that satisfies a type",
+      'const files = require("fs") satisfies object;\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a require variable with a type assertion",
+      'const files = <typeof import("fs")>require("fs");\nfiles[key](home);',
+      [2],
+    ],
+    ["an exported require variable", 'export const files = require("node:fs");', [1]],
+    ["an exported awaited import variable", 'export const files = await import("fs");', [1]],
+    ["an exported import-equals require", 'export import files = require("original-fs");', [1]],
+    [
+      "a namespace member set to require",
+      'namespace Holder {\n  export const files = require("fs");\n}\nHolder.files[key](home);',
+      [2],
+    ],
   ])("finds the fs module object in %s", (_name, source, lines) => {
     expect(syncRecursiveDeletes(`${source}\n`)).toEqual(lines);
   });
@@ -258,6 +300,15 @@ describe("synchronous recursive deletes", () => {
     ["a re-export under the name", 'export { files as fs } from "./files";'],
     ["an awaited import of another module", 'Reflect.get(await import("./fs"), key);'],
     ["a local export of another name", `${ns}const files = 1;\nexport { files };`],
+    ["a type query on default", `${ns}type Files = typeof fs.default;`],
+    ["a type query on a member of default", `${ns}type Read = typeof fs.default.readFileSync;`],
+    ["a non-null require variable", 'const files = require("node:fs")!;\nfiles.statSync(file);'],
+    ["a parenthesized require", '(require)("node:fs").readFileSync(file);'],
+    [
+      "a namespace member that is not exported",
+      'namespace Holder {\n  const files = require("fs");\n  files.statSync(file);\n}',
+    ],
+    ["an exported constant of another module", 'export const files = require("./files");'],
   ])("passes the fs module object in %s", (_name, source) => {
     expect(syncRecursiveDeletes(`${source}\n`)).toEqual([]);
   });

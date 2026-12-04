@@ -20,11 +20,12 @@ import { API } from "typescript/unstable/sync";
 // is false. A __proto__ key is not plain. Every other occurrence of either name fails, whether an
 // identifier, a string, a template or a key. An fs module object (a default or namespace import,
 // a require, or an awaited import of one of those modules, and its default) may appear only as
-// <fs>.<name>: passed on, spread, assigned, returned, read with a computed key or used in a with
-// statement, it fails, and so does export * from one of the modules. A file with a syntax error
-// TypeScript reports fails. Async rm and fs.promises.rm are allowed by design. It does not see an
-// object not known to be fs, an alias made in another file, rimrafSync, a shell delete, or a
-// syntax error TypeScript does not report.
+// <fs>.<name>: passed on, spread, assigned, returned, exported, read with a computed key or used
+// in a with statement, it fails, and so do an exported fs declaration and export * from one of the
+// modules. Parentheses, !, as, satisfies and type assertions do not hide one. A file with a syntax
+// error TypeScript reports fails. Async rm and fs.promises.rm are allowed by design. It does not
+// see an object not known to be fs, an alias made in another file, another loader, an unawaited
+// import, rimrafSync, a shell delete, or a syntax error TypeScript does not report.
 export const roots = ["apps/desktop/src/", "packages/host/src/"];
 const extensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
 const deletes = new Set(["rmSync", "rmdirSync"]);
@@ -154,6 +155,7 @@ function parse(sources) {
 /** Type-only wrappers, which leave the value inside as written. */
 const typeWrappers = new Set([
   SyntaxKind.ParenthesizedExpression,
+  SyntaxKind.NonNullExpression,
   SyntaxKind.AsExpression,
   SyntaxKind.SatisfiesExpression,
   SyntaxKind.TypeAssertionExpression,
@@ -201,11 +203,36 @@ function loadsFs(/** @type {any} */ node) {
   let inner = unwrap(node);
   if (inner.kind === SyntaxKind.AwaitExpression) inner = unwrap(inner.expression);
   if (inner.kind !== SyntaxKind.CallExpression || inner.arguments.length === 0) return false;
-  const callee = inner.expression;
+  const callee = unwrap(inner.expression);
   const loader =
     callee.kind === SyntaxKind.ImportKeyword ||
     (callee.kind === SyntaxKind.Identifier && callee.text === "require");
   return loader && fsModules.has(literal(inner.arguments[0]) ?? "");
+}
+
+/** The name an import-equals require or a variable set to require("fs") binds, if any. */
+function boundFs(/** @type {any} */ node) {
+  if (
+    node.kind === SyntaxKind.ImportEqualsDeclaration &&
+    node.moduleReference.kind === SyntaxKind.ExternalModuleReference &&
+    fsModules.has(literal(node.moduleReference.expression) ?? "")
+  )
+    return node.name.text;
+  if (
+    node.kind === SyntaxKind.VariableDeclaration &&
+    node.name.kind === SyntaxKind.Identifier &&
+    node.initializer &&
+    loadsFs(node.initializer)
+  )
+    return node.name.text;
+}
+
+/** Whether an import-equals or a variable's statement carries an export modifier. */
+function exported(/** @type {any} */ node) {
+  const holder = node.kind === SyntaxKind.VariableDeclaration ? node.parent?.parent : node;
+  return [...(holder?.modifiers ?? [])].some(
+    (/** @type {any} */ modifier) => modifier.kind === SyntaxKind.ExportKeyword,
+  );
 }
 
 /**
@@ -229,19 +256,9 @@ function fsNames(all) {
             names.add(specifier.name.text);
         }
       }
-    } else if (
-      node.kind === SyntaxKind.ImportEqualsDeclaration &&
-      node.moduleReference.kind === SyntaxKind.ExternalModuleReference &&
-      fsModules.has(literal(node.moduleReference.expression) ?? "")
-    ) {
-      names.add(node.name.text);
-    } else if (
-      node.kind === SyntaxKind.VariableDeclaration &&
-      node.name.kind === SyntaxKind.Identifier &&
-      node.initializer &&
-      loadsFs(node.initializer)
-    ) {
-      names.add(node.name.text);
+    } else {
+      const name = boundFs(node);
+      if (name !== undefined) names.add(name);
     }
   }
   return names;
@@ -340,17 +357,14 @@ function findDeletes(file) {
   const memberOnly = (node) => {
     let child = node;
     let parent = child.parent;
-    while (
-      (typeWrappers.has(parent.kind) || parent.kind === SyntaxKind.NonNullExpression) &&
-      parent.expression === child
-    ) {
+    while (typeWrappers.has(parent.kind) && parent.expression === child) {
       child = parent;
       parent = child.parent;
     }
     if (parent.kind === SyntaxKind.PropertyAccessExpression && parent.expression === child)
       return parent.name.text === "default" ? memberOnly(parent) : true;
     if (parent.kind === SyntaxKind.QualifiedName && parent.left === child)
-      return parent.right.text !== "default";
+      return parent.right.text === "default" ? memberOnly(parent) : true;
     if (parent.kind === SyntaxKind.TypeQuery) return true;
     return (
       (node.kind === SyntaxKind.CallExpression || node.kind === SyntaxKind.AwaitExpression) &&
@@ -376,6 +390,7 @@ function findDeletes(file) {
     lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
   for (const node of all) {
     if (fsObject(node) && !memberOnly(node)) flag(node);
+    if (boundFs(node) !== undefined && exported(node)) flag(node);
     switch (node.kind) {
       case SyntaxKind.Identifier:
         if (deletes.has(node.text) && !allowedName(node)) flag(node);
