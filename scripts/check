@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 #
 # The checks a bead must pass. CI runs all of them and scripts/land waits for it; see docs/sdlc.md.
-#   scripts/check           everything: lint, typecheck, every test twice, headers, licenses
+#   scripts/check           everything: lint, typecheck, every test twice, headers, licenses,
+#                           and no synchronous recursive delete in the desktop or host source
 #   scripts/check --as-is   everything but the second test pass
 #   scripts/check --shifted the second test pass alone: typecheck and every test, once, with
 #                           the clock 400 days forward in another zone
@@ -54,6 +55,7 @@ if [[ -f package.json ]]; then
     pnpm run lint
     pnpm run typecheck
     pnpm run check:headers
+    node scripts/check-sync-delete.mjs
     echo "check: static pass only; no test ran"
     exit 0
   fi
@@ -62,6 +64,7 @@ if [[ -f package.json ]]; then
     pnpm run lint
     pnpm run typecheck
     pnpm run check:headers
+    node scripts/check-sync-delete.mjs
     node scripts/watch-generated.mjs
     changed=$({ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)
     # Vitest follows imports. It does not follow one package into another's built output, a
@@ -122,6 +125,7 @@ if [[ -f package.json ]]; then
       pnpm run test
     fi
     pnpm run check:headers
+    node scripts/check-sync-delete.mjs
   fi
   if [[ -n $shifted ]]; then
     # A second zone too, so a test that only passes in this machine's zone fails here, not in CI.

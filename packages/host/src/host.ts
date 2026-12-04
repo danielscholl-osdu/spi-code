@@ -23,6 +23,7 @@ import {
 } from "@spi-code/tools";
 import { z } from "zod";
 import { CopilotRuntime } from "./copilot/runtime.js";
+import { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
 import { captureLoginShellPath } from "./env/shell-environment.js";
 import { HostExec } from "./exec/host-exec.js";
 import { attachHostConnections, type HostConnection } from "./process/connections.js";
@@ -71,9 +72,11 @@ export function startHost(options: HostOptions) {
   if (smoke && !stub) throw new Error("Smoke requires the stub model");
   if (!storePath) throw new Error("Host requires an app-data store path");
   if (!parentPort) throw new Error("Host must run inside an Electron utilityProcess");
+  const appData = dirname(storePath);
+  const threadRuntime = join(appData, "thread-runtime");
+  if (platform === "win32") clearStaleWindowsPackages(threadRuntime);
   const db = openStore(storePath);
   if (probe) probeStore(createRunStore(db), probe.phase, probe.rowId, probe.reportPath);
-  const appData = dirname(storePath);
   const ctx = createContext({
     ...contextFromEnv(env),
     timeStyle: "instant",
@@ -290,7 +293,7 @@ export function startHost(options: HostOptions) {
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) =>
       new CopilotRuntime({
-        appDataDir: join(appData, "thread-runtime"),
+        appDataDir: threadRuntime,
         capturedPath: await capturedPath(),
         installer: await toolInstaller(),
         env,

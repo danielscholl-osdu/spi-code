@@ -49,7 +49,7 @@ Break and restore in `sandbox-windows.test.ts`, each caught by the tests named:
 
 ## Recursive delete through the link
 
-Electron 44.10.0 (Node 24.22.1) `rmSync(<copilot\home>, { recursive: true })` follows the junction and empties the real `%LOCALAPPDATA%\Packages`. Its async `rm`, and both on Node 26.12.1, remove only the link. Nothing in the app deletes `copilot\home` recursively today; anything that does must remove the link first or use async `rm`.
+Electron 44.10.0 (Node 24.22.1) `rmSync(<copilot\home>, { recursive: true })` follows the junction and empties the real `%LOCALAPPDATA%\Packages`. Its async `rm`, and both on Node 26.12.1, remove only the link. Nothing in the app deletes `copilot\home` recursively today; anything that does must remove the link first or use async `rm`. Since spicode-v7yk.23 the link lives only while a confined thread runtime runs: it is unlinked when that runtime stops and when the next host starts, and `scripts/check` refuses a synchronous recursive delete in the desktop and host source. `spicode-v7yk.6-windows-host.md` has the survey of deletion tools.
 
 ## Upstream report (draft, for MXC)
 

@@ -66,6 +66,10 @@ if (process.env.RECORD_FAILS && process.env.RECORD_FAILS === process.argv[2]) pr
     'process.argv[2] = "watch-generated";\nawait import("../record.mjs");\n',
   );
   writeFileSync(
+    join(directory, "scripts/check-sync-delete.mjs"),
+    'process.argv[2] = "sync-delete";\nawait import("../record.mjs");\n',
+  );
+  writeFileSync(
     join(directory, "package.json"),
     JSON.stringify({
       type: "module",
@@ -137,6 +141,7 @@ it("--quick lints, typechecks, checks headers and runs once the tests the diff a
     { args: ["lint"], shifted: "" },
     { args: ["typecheck"], shifted: "" },
     { args: ["check:headers"], shifted: "" },
+    { args: ["sync-delete"], shifted: "" },
     { args: ["watch-generated"], shifted: "" },
     { args: ["test", "--changed", repo.base, "--passWithNoTests"], shifted: "" },
   ]);
@@ -154,7 +159,7 @@ it("--quick runs the scripts project whole for a changed script, and the test be
   const result = repo.check("--quick");
 
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(repo.calls().slice(4)).toEqual([
+  expect(repo.calls().slice(5)).toEqual([
     { args: ["test", "--project", "scripts"], shifted: "" },
     { args: ["test", "styles/panel.test.ts"], shifted: "" },
   ]);
@@ -174,7 +179,7 @@ it("--quick runs whole the packages that depend on a changed one", () => {
   const result = repo.check("--quick");
 
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(repo.calls().slice(4)).toEqual([
+  expect(repo.calls().slice(5)).toEqual([
     {
       args: [
         "test",
@@ -206,6 +211,7 @@ it("with no option runs the whole check, the shifted pass and the notices", () =
     { args: ["watch-generated"], shifted: "" },
     { args: ["test"], shifted: "" },
     { args: ["check:headers"], shifted: "" },
+    { args: ["sync-delete"], shifted: "" },
     { args: ["test"], shifted: "1" },
     { args: [], shifted: "" },
   ]);
@@ -217,6 +223,7 @@ const asIs = [
   { args: ["watch-generated"], shifted: "" },
   { args: ["test"], shifted: "" },
   { args: ["check:headers"], shifted: "" },
+  { args: ["sync-delete"], shifted: "" },
   { args: [], shifted: "" },
 ];
 const shifted = [
@@ -259,6 +266,19 @@ it.each(["--as-is", "--shifted"])(
 
     expect(result.status, result.stdout + result.stderr).not.toBe(0);
     expect(repo.calls().at(-1)?.args).toEqual(["test"]);
+  },
+  90_000,
+);
+
+it.each(["--static", "--quick", "--as-is"])(
+  "%s fails when the synchronous recursive delete rule fails",
+  (option) => {
+    const repo = fixture();
+
+    const result = repo.checkWith({ RECORD_FAILS: "sync-delete" }, option);
+
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(repo.calls().at(-1)?.args).toEqual(["sync-delete"]);
   },
   90_000,
 );
@@ -370,6 +390,7 @@ it("--static lints, typechecks and checks headers, and runs no test", () => {
     { args: ["lint"], shifted: "" },
     { args: ["typecheck"], shifted: "" },
     { args: ["check:headers"], shifted: "" },
+    { args: ["sync-delete"], shifted: "" },
   ]);
   expect(result.stdout).toContain("no test ran");
 }, 90_000);
@@ -393,6 +414,7 @@ it("with a report directory runs the same steps in the same order, with a JSON r
     { args: ["watch-generated"], shifted: "" },
     { args: reporter(1), shifted: "" },
     { args: ["check:headers"], shifted: "" },
+    { args: ["sync-delete"], shifted: "" },
     { args: reporter(2), shifted: "1" },
     { args: [], shifted: "" },
   ]);

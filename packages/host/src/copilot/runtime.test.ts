@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { inspect } from "node:util";
@@ -28,6 +28,7 @@ import {
   stubToolSource,
   unpackRuntimePath,
 } from "./runtime.js";
+import { linkWindowsPackages } from "./sandbox.js";
 
 const fake = vi.hoisted(() => ({
   configs: [] as ReturnType<typeof buildClientOptions>[],
@@ -72,6 +73,41 @@ vi.mock("../env/shell-environment.js", async (original) => ({
   ...(await original<typeof import("../env/shell-environment.js")>()),
   captureLoginShellPath: async () => ({ path: "", captured: true, failures: [] }),
 }));
+
+vi.mock("./sandbox.js", async (original) => {
+  const actual = await original<typeof import("./sandbox.js")>();
+  return { ...actual, linkWindowsPackages: vi.fn(actual.linkWindowsPackages) };
+});
+
+const linkSpy = vi.mocked(linkWindowsPackages);
+const { linkWindowsPackages: actualLink } =
+  await vi.importActual<typeof import("./sandbox.js")>("./sandbox.js");
+
+function pretendPlatform(platform: NodeJS.Platform, realLocal: string, confinement?: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform });
+  vi.stubEnv("LOCALAPPDATA", realLocal);
+  vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT", confinement);
+  return () => {
+    vi.unstubAllEnvs();
+    if (descriptor) Object.defineProperty(process, "platform", descriptor);
+  };
+}
+
+async function packagesLinked(appDataDir: string): Promise<boolean> {
+  const link = join(appDataDir, "copilot", "home", "AppData", "Local", "Packages");
+  return (await lstat(link).catch(() => undefined))?.isSymbolicLink() === true;
+}
+
+function openedThread() {
+  return {
+    sessionId: "thread",
+    on: () => () => {},
+    getEvents: async () => [],
+    disconnect: async () => {},
+    rpc: { options: { update: async () => ({ success: true }) } },
+  };
+}
 
 describe("Copilot runtime boundary", () => {
   it("resolves only the archive path segment to its unpacked sibling on both platforms", () => {
@@ -1104,6 +1140,106 @@ describe("Copilot runtime boundary", () => {
       expect(fake.resumeSession).not.toHaveBeenCalled();
     } finally {
       finishStop([]);
+      await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["win32", "1", true],
+    ["win32", undefined, false],
+    ["darwin", "1", false],
+  ] as const)(
+    "on %s with the switch %s, keeps the Packages link only while the thread runtime runs: %s",
+    async (platform, confinement, linked) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-packages-link-"));
+      const appDataDir = join(root, "thread-runtime");
+      const realLocal = join(root, "real-local");
+      const canary = join(realLocal, "Packages", "app", "canary.txt");
+      await mkdir(join(realLocal, "Packages", "app"), { recursive: true });
+      await writeFile(canary, "kept");
+      const restore = pretendPlatform(platform, realLocal, confinement);
+      const runtime = new CopilotRuntime(
+        { appDataDir, capturedPath: "", cliPath: join(root, "copilot-runtime") },
+        async () => "token",
+      );
+      const workspace = { tempPath: join(root, "temp") };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      const linkedNow = () => packagesLinked(appDataDir);
+      try {
+        await mkdir(workspace.tempPath);
+        await expect(linkedNow()).resolves.toBe(false);
+        fake.createSession.mockResolvedValueOnce(openedThread());
+        const thread = await runtime.openThreadSession(workspace, options);
+        await expect(linkedNow()).resolves.toBe(linked);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await thread.release();
+        await expect(linkedNow()).resolves.toBe(linked);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fake.stop).toHaveBeenCalledOnce();
+        await vi.waitFor(async () => expect(await linkedNow()).toBe(false));
+        vi.useRealTimers();
+
+        fake.createSession.mockResolvedValueOnce(openedThread());
+        await runtime.openThreadSession(workspace, options);
+        await expect(linkedNow()).resolves.toBe(linked);
+        await runtime.reset();
+        await expect(linkedNow()).resolves.toBe(false);
+
+        fake.createSession.mockRejectedValueOnce(new Error("session stub"));
+        await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
+        await expect(linkedNow()).resolves.toBe(linked);
+        await runtime.stop();
+        await expect(linkedNow()).resolves.toBe(false);
+        await expect(readFile(canary, "utf8")).resolves.toBe("kept");
+      } finally {
+        vi.useRealTimers();
+        restore();
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("unlinks a Packages link made after the app began to stop, before the stop ends", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-packages-stop-"));
+    const appDataDir = join(root, "thread-runtime");
+    const realLocal = join(root, "real-local");
+    await mkdir(join(realLocal, "Packages"), { recursive: true });
+    const restore = pretendPlatform("win32", realLocal, "1");
+    const runtime = new CopilotRuntime(
+      { appDataDir, capturedPath: "", cliPath: join(root, "copilot-runtime") },
+      async () => "token",
+    );
+    let finishStop: (errors: Error[]) => void = () => {};
+    fake.stop.mockImplementationOnce(
+      () =>
+        new Promise<Error[]>((resolve) => {
+          finishStop = resolve;
+        }),
+    );
+    let stopping: Promise<void> | undefined;
+    linkSpy.mockImplementationOnce(async (...args) => {
+      const link = await actualLink(...args);
+      stopping = runtime.stop();
+      return link;
+    });
+    try {
+      const workspace = { tempPath: join(root, "temp") };
+      await mkdir(workspace.tempPath);
+      await expect(
+        runtime.openThreadSession(workspace, {
+          onPermissionRequest: stubToolSource.onPermissionRequest,
+        }),
+      ).rejects.toThrow("Copilot runtime is stopped.");
+      expect(linkSpy).toHaveBeenCalledOnce();
+      expect(fake.stop).toHaveBeenCalledOnce();
+      await expect(packagesLinked(appDataDir)).resolves.toBe(false);
+      expect(fake.createSession).not.toHaveBeenCalled();
+    } finally {
+      finishStop([]);
+      await stopping;
+      restore();
       await runtime.stop();
       await rm(root, { recursive: true, force: true });
     }
