@@ -13,14 +13,18 @@ import { API } from "typescript/unstable/sync";
 // and the thread runtime's home links into the user's real %LOCALAPPDATA%\Packages. Async rm, and
 // a plain unlink of the link, do not follow it.
 //
-// The rule reads each file's syntax tree. It finds rmSync and rmdirSync by name, by computed
-// access with a string or a same-file string constant, through same-file aliases, destructuring,
-// imports, bind, call and apply, and it counts a delete whose options it cannot read. It does not
-// follow an alias made in another file, async fs.promises.rm (allowed by design), rimraf, or a
-// shell delete.
+// The rule reads each file's syntax tree and allows one form of rmSync and rmdirSync: a direct call,
+// fs.rmSync(...) or rmSync(...) imported by that name, with no spread among its arguments and, when
+// it has options, an object literal of plain keys whose recursive key, if any, is false. Every other
+// reference fails: bind, call, apply, an alias, a renamed import, destructuring, the function passed
+// as a value, an optional or wrapped callee, a computed access that names it, and a computed access
+// with a key it cannot read on an fs module object. A file with a syntax error fails. It does not
+// see a name built at runtime, an fs module object reached through an alias or another object, an
+// alias made in another file, async fs.promises.rm (allowed by design), rimraf, or a shell delete.
 export const roots = ["apps/desktop/src/", "packages/host/src/"];
 const extensions = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
 const deletes = new Set(["rmSync", "rmdirSync"]);
+const fsModules = new Set(["fs", "node:fs", "original-fs"]);
 
 /**
  * Each file allowed to keep synchronous recursive deletes, how many, and why none of them can
@@ -85,8 +89,9 @@ export const allowed = {
 };
 
 /**
- * The syntax tree of each source, parsed by the TypeScript the repository ships.
+ * Each source's deletes, or the syntax errors that stop the rule reading it.
  * @param {{ source: string, extension: string }[]} sources
+ * @returns {({ lines: number[], errors?: undefined } | { errors: string[] })[]}
  */
 function parse(sources) {
   const directory = "/virtual/check-sync-delete";
@@ -112,9 +117,25 @@ function parse(sources) {
     const snapshot = api.updateSnapshot({ openProjects: [config] });
     try {
       const program = snapshot.getProject(config)?.program;
+      /** @type {Map<string, { pos: number, text: string }[]>} */
+      const diagnostics = new Map();
+      for (const diagnostic of program?.getSyntacticDiagnostics() ?? []) {
+        const path = diagnostic.fileName ?? "";
+        diagnostics.set(path, [...(diagnostics.get(path) ?? []), diagnostic]);
+      }
       return paths.map((path) => {
         const file = program?.getSourceFile(path);
-        return file ? findDeletes(file) : undefined;
+        if (!file) return { errors: ["it is not in the program"] };
+        const found = diagnostics.get(path);
+        if (found) {
+          return {
+            errors: found.map(
+              ({ pos, text }) =>
+                `line ${file.getLineAndCharacterOfPosition(pos).line + 1}: ${text}`,
+            ),
+          };
+        }
+        return { lines: findDeletes(file) };
       });
     } finally {
       snapshot.dispose();
@@ -126,19 +147,18 @@ function parse(sources) {
 
 /** @typedef {import("typescript/unstable/ast").Node} Node */
 
-const wrappers = new Set([
+/** Type-only wrappers, which leave the value inside as written. */
+const typeWrappers = new Set([
   SyntaxKind.ParenthesizedExpression,
   SyntaxKind.AsExpression,
-  SyntaxKind.NonNullExpression,
   SyntaxKind.SatisfiesExpression,
   SyntaxKind.TypeAssertionExpression,
 ]);
 
 /** @param {any} node */
-function comma(node) {
-  return (
-    node.kind === SyntaxKind.BinaryExpression && node.operatorToken.kind === SyntaxKind.CommaToken
-  );
+function unwrap(node) {
+  while (typeWrappers.has(node.kind)) node = node.expression;
+  return node;
 }
 
 /** @param {any} node */
@@ -148,10 +168,23 @@ function assignment(node) {
   );
 }
 
-/** @param {any} node */
-function unwrap(node) {
-  while (wrappers.has(node.kind) || comma(node)) node = comma(node) ? node.right : node.expression;
-  return node;
+/** The text of a string or number literal, or undefined for anything else. */
+function literal(/** @type {any} */ node) {
+  const inner = unwrap(node);
+  if (
+    inner.kind === SyntaxKind.StringLiteral ||
+    inner.kind === SyntaxKind.NoSubstitutionTemplateLiteral ||
+    inner.kind === SyntaxKind.NumericLiteral
+  )
+    return inner.text;
+}
+
+/** The name a property or binding key spells, or undefined when it is not written out. */
+function key(/** @type {any} */ name) {
+  if (name.kind === SyntaxKind.Identifier || name.kind === SyntaxKind.PrivateIdentifier)
+    return name.text;
+  if (name.kind === SyntaxKind.ComputedPropertyName) return literal(name.expression);
+  return literal(name);
 }
 
 /** @param {Node} root */
@@ -166,206 +199,232 @@ function nodes(root) {
   return all;
 }
 
+/** Whether an expression loads the fs module: require("fs"), or import("node:fs") awaited. */
+function loadsFs(/** @type {any} */ node) {
+  let inner = unwrap(node);
+  if (inner.kind === SyntaxKind.AwaitExpression) inner = unwrap(inner.expression);
+  if (inner.kind !== SyntaxKind.CallExpression || inner.arguments.length === 0) return false;
+  const callee = inner.expression;
+  const loader =
+    callee.kind === SyntaxKind.ImportKeyword ||
+    (callee.kind === SyntaxKind.Identifier && callee.text === "require");
+  return loader && fsModules.has(literal(inner.arguments[0]) ?? "");
+}
+
 /**
- * The line of each synchronous recursive delete in one parsed file.
+ * The names a file binds to the fs module itself: a default or namespace import, an import of
+ * default, an import-equals require, or a variable set to require("fs").
+ * @param {any[]} all
+ */
+function fsNames(all) {
+  /** @type {Set<string>} */
+  const names = new Set();
+  for (const node of all) {
+    if (node.kind === SyntaxKind.ImportDeclaration) {
+      if (!fsModules.has(literal(node.moduleSpecifier) ?? "")) continue;
+      const clause = node.importClause;
+      if (clause?.name) names.add(clause.name.text);
+      const bindings = clause?.namedBindings;
+      if (bindings?.kind === SyntaxKind.NamespaceImport) names.add(bindings.name.text);
+      if (bindings?.kind === SyntaxKind.NamedImports) {
+        for (const specifier of bindings.elements) {
+          if (key(specifier.propertyName ?? specifier.name) === "default")
+            names.add(specifier.name.text);
+        }
+      }
+    } else if (
+      node.kind === SyntaxKind.ImportEqualsDeclaration &&
+      node.moduleReference.kind === SyntaxKind.ExternalModuleReference &&
+      fsModules.has(literal(node.moduleReference.expression) ?? "")
+    ) {
+      names.add(node.name.text);
+    } else if (
+      node.kind === SyntaxKind.VariableDeclaration &&
+      node.name.kind === SyntaxKind.Identifier &&
+      node.initializer &&
+      loadsFs(node.initializer)
+    ) {
+      names.add(node.name.text);
+    }
+  }
+  return names;
+}
+
+/** Whether a direct call's arguments are all read and ask for no recursive delete. */
+function safeArguments(/** @type {any[]} */ args) {
+  if (args.some((arg) => arg.kind === SyntaxKind.SpreadElement)) return false;
+  if (args.length < 2) return true;
+  const options = unwrap(args[1]);
+  if (options.kind !== SyntaxKind.ObjectLiteralExpression) return false;
+  return options.properties.every((/** @type {any} */ property) => {
+    if (property.kind !== SyntaxKind.PropertyAssignment) return false;
+    const name = key(property.name);
+    if (name === undefined) return false;
+    return name !== "recursive" || unwrap(property.initializer).kind === SyntaxKind.FalseKeyword;
+  });
+}
+
+/** Whether a reference to a delete is the callee of a direct call with safe arguments. */
+function safeCall(/** @type {any} */ reference) {
+  const call = reference.parent;
+  return (
+    call.kind === SyntaxKind.CallExpression &&
+    call.expression === reference &&
+    !call.questionDotToken &&
+    !reference.questionDotToken &&
+    safeArguments([...call.arguments])
+  );
+}
+
+/** Whether an identifier names a value here rather than declaring or keying one. */
+function referenced(/** @type {any} */ node) {
+  const parent = node.parent;
+  switch (parent.kind) {
+    case SyntaxKind.PropertyAccessExpression:
+      return parent.expression === node;
+    case SyntaxKind.VariableDeclaration:
+    case SyntaxKind.BindingElement:
+    case SyntaxKind.Parameter:
+    case SyntaxKind.FunctionDeclaration:
+    case SyntaxKind.FunctionExpression:
+    case SyntaxKind.ClassDeclaration:
+    case SyntaxKind.ClassExpression:
+    case SyntaxKind.PropertyAssignment:
+    case SyntaxKind.PropertyDeclaration:
+    case SyntaxKind.PropertySignature:
+    case SyntaxKind.MethodDeclaration:
+    case SyntaxKind.MethodSignature:
+    case SyntaxKind.GetAccessor:
+    case SyntaxKind.SetAccessor:
+    case SyntaxKind.EnumMember:
+      return parent.initializer === node;
+    case SyntaxKind.ImportSpecifier:
+    case SyntaxKind.ImportClause:
+    case SyntaxKind.NamespaceImport:
+    case SyntaxKind.ImportEqualsDeclaration:
+    case SyntaxKind.ExportSpecifier:
+    case SyntaxKind.QualifiedName:
+    case SyntaxKind.TypeQuery:
+    case SyntaxKind.TypeReference:
+    case SyntaxKind.LabeledStatement:
+    case SyntaxKind.BreakStatement:
+    case SyntaxKind.ContinueStatement:
+      return false;
+    default:
+      return true;
+  }
+}
+
+/**
+ * The assignment or loop that destructures an object literal, or undefined when the literal is a
+ * value.
+ * @param {any} pattern
+ */
+function destructuredBy(pattern) {
+  let node = pattern;
+  for (;;) {
+    const parent = node.parent;
+    if (assignment(parent) && parent.left === node) return parent;
+    if (
+      (parent.kind === SyntaxKind.ForOfStatement || parent.kind === SyntaxKind.ForInStatement) &&
+      parent.initializer === node
+    )
+      return parent;
+    if (parent.kind === SyntaxKind.PropertyAssignment && parent.initializer === node) {
+      node = parent.parent;
+    } else if (
+      parent.kind === SyntaxKind.ParenthesizedExpression ||
+      parent.kind === SyntaxKind.ArrayLiteralExpression ||
+      parent.kind === SyntaxKind.SpreadElement ||
+      parent.kind === SyntaxKind.SpreadAssignment
+    ) {
+      node = parent;
+    } else {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * The line of each rmSync or rmdirSync reference in one parsed file that is not the safe form.
  * @param {import("typescript/unstable/ast").SourceFile} file
  */
 function findDeletes(file) {
   const all = nodes(file);
-  /** @type {Map<string, string>} */
-  const constants = new Map();
-  for (const node of all) {
-    const value = node.initializer && unwrap(node.initializer);
-    if (
-      node.kind === SyntaxKind.VariableDeclaration &&
-      node.name.kind === SyntaxKind.Identifier &&
-      (value?.kind === SyntaxKind.StringLiteral ||
-        value?.kind === SyntaxKind.NoSubstitutionTemplateLiteral)
-    )
-      constants.set(node.name.text, value.text);
-  }
-
-  /** @param {any} node */
-  const text = (node) => {
-    const inner = unwrap(node);
-    if (
-      inner.kind === SyntaxKind.StringLiteral ||
-      inner.kind === SyntaxKind.NoSubstitutionTemplateLiteral ||
-      inner.kind === SyntaxKind.NumericLiteral
-    )
-      return inner.text;
-    if (inner.kind === SyntaxKind.Identifier) return constants.get(inner.text);
+  const fs = fsNames(all);
+  /** Whether an expression is the fs module, by a name bound to it or by loading it. */
+  const fsObject = (/** @type {any} */ node) => {
+    let inner = unwrap(node);
+    if (inner.kind === SyntaxKind.NonNullExpression) inner = unwrap(inner.expression);
+    if (inner.kind === SyntaxKind.Identifier) return fs.has(inner.text);
+    return loadsFs(inner);
   };
-  /** The name a property or binding key spells, or undefined when it cannot be read. */
-  const key = (/** @type {any} */ name) => {
-    if (name.kind === SyntaxKind.Identifier || name.kind === SyntaxKind.PrivateIdentifier)
-      return name.text;
-    if (name.kind === SyntaxKind.ComputedPropertyName) return text(name.expression);
-    return text(name);
-  };
-  const member = (/** @type {any} */ node) => {
-    if (node.kind === SyntaxKind.PropertyAccessExpression) return node.name.text;
-    if (node.kind === SyntaxKind.ElementAccessExpression) return text(node.argumentExpression);
-  };
-
-  const aliases = new Set(deletes);
-  /**
-   * Whether an expression is a delete function: a name, an alias, a member or a bound one.
-   * @type {(node: any) => boolean}
-   */
-  const isDelete = (node) => {
-    const inner = unwrap(node);
-    if (inner.kind === SyntaxKind.Identifier) return aliases.has(inner.text);
-    const name = member(inner);
-    if (name !== undefined) return deletes.has(name);
-    return (
-      inner.kind === SyntaxKind.CallExpression &&
-      member(inner.expression) === "bind" &&
-      isDelete(inner.expression.expression)
-    );
-  };
-  for (let grew = true; grew; ) {
-    const before = aliases.size;
-    for (const node of all) {
-      if (node.kind === SyntaxKind.VariableDeclaration && node.initializer) {
-        if (node.name.kind === SyntaxKind.Identifier && isDelete(node.initializer))
-          aliases.add(node.name.text);
-      } else if (assignment(node) && unwrap(node.left).kind === SyntaxKind.Identifier) {
-        if (isDelete(node.right)) aliases.add(unwrap(node.left).text);
-      } else if (
-        node.kind === SyntaxKind.BindingElement &&
-        node.name?.kind === SyntaxKind.Identifier &&
-        node.parent.kind === SyntaxKind.ObjectBindingPattern
-      ) {
-        if (deletes.has(key(node.propertyName ?? node.name) ?? "")) aliases.add(node.name.text);
-      } else if (node.kind === SyntaxKind.ImportSpecifier) {
-        if (deletes.has(key(node.propertyName ?? node.name) ?? "")) aliases.add(node.name.text);
-      }
-    }
-    grew = aliases.size > before;
-  }
-
-  /** Whether options may be recursive: anything it cannot read counts. */
-  const recursiveOptions = (/** @type {any} */ options) => {
-    const node = unwrap(options);
-    if (node.kind === SyntaxKind.Identifier && node.text === "undefined") return false;
-    if (node.kind !== SyntaxKind.ObjectLiteralExpression) return true;
-    return node.properties.some((/** @type {any} */ property) => {
-      if (property.kind === SyntaxKind.SpreadAssignment) return true;
-      const name = key(property.name);
-      if (name === undefined) return true;
-      if (name !== "recursive") return false;
-      if (property.kind !== SyntaxKind.PropertyAssignment) return true;
-      return unwrap(property.initializer).kind !== SyntaxKind.FalseKeyword;
-    });
-  };
-  /** Whether a call's arguments, from the path on, may ask for a recursive delete. */
-  const recursiveArguments = (/** @type {any[]} */ args) => {
-    const spread = args.findIndex((arg) => arg.kind === SyntaxKind.SpreadElement);
-    if (spread !== -1 && spread <= 1) return true;
-    return args[1] !== undefined && recursiveOptions(args[1]);
-  };
-
-  /** Whether a delete expression is used where the rule can read what it deletes with. */
-  const recursiveUse = (/** @type {any} */ reference) => {
-    let node = reference;
-    for (;;) {
-      const parent = node.parent;
-      if (wrappers.has(parent.kind) || (comma(parent) && parent.right === node)) {
-        node = parent;
-        continue;
-      }
-      if (parent.kind === SyntaxKind.CallExpression && parent.expression === node)
-        return recursiveArguments([...parent.arguments]);
-      const via = member(parent);
-      if (via !== undefined && parent.expression === node) {
-        const call = parent.parent;
-        if (call.kind !== SyntaxKind.CallExpression || call.expression !== parent) return true;
-        if (via === "bind") {
-          node = call;
-          continue;
-        }
-        if (via === "call") return recursiveArguments([...call.arguments].slice(1));
-        if (via === "apply") {
-          const [, list] = call.arguments;
-          if (list === undefined) return false;
-          const array = unwrap(list);
-          return (
-            array.kind !== SyntaxKind.ArrayLiteralExpression ||
-            recursiveArguments([...array.elements])
-          );
-        }
-        return true;
-      }
-      if (parent.kind === SyntaxKind.VariableDeclaration && parent.initializer === node)
-        return parent.name.kind !== SyntaxKind.Identifier;
-      if (assignment(parent) && parent.right === node)
-        return unwrap(parent.left).kind !== SyntaxKind.Identifier;
-      if (assignment(parent) && parent.left === node) return false;
-      return true;
-    }
-  };
-
-  /** Whether an identifier names a value here rather than declaring or keying one. */
-  const referenced = (/** @type {any} */ node) => {
-    const parent = node.parent;
-    switch (parent.kind) {
-      case SyntaxKind.PropertyAccessExpression:
-        return parent.expression === node;
-      case SyntaxKind.VariableDeclaration:
-      case SyntaxKind.BindingElement:
-      case SyntaxKind.Parameter:
-      case SyntaxKind.FunctionDeclaration:
-      case SyntaxKind.FunctionExpression:
-      case SyntaxKind.ClassDeclaration:
-      case SyntaxKind.PropertyAssignment:
-      case SyntaxKind.PropertyDeclaration:
-      case SyntaxKind.PropertySignature:
-      case SyntaxKind.MethodDeclaration:
-      case SyntaxKind.MethodSignature:
-      case SyntaxKind.GetAccessor:
-      case SyntaxKind.SetAccessor:
-      case SyntaxKind.EnumMember:
-        return parent.initializer === node;
-      case SyntaxKind.ImportSpecifier:
-      case SyntaxKind.ImportClause:
-      case SyntaxKind.NamespaceImport:
-      case SyntaxKind.ExportSpecifier:
-      case SyntaxKind.QualifiedName:
-      case SyntaxKind.TypeQuery:
-      case SyntaxKind.TypeReference:
-      case SyntaxKind.LabeledStatement:
-      case SyntaxKind.BreakStatement:
-      case SyntaxKind.ContinueStatement:
-        return false;
-      default:
-        return !(assignment(parent) && parent.left === node);
-    }
-  };
+  /** Whether a key names a delete, or cannot be read while it takes from the fs module. */
+  const deleteKey = (/** @type {string | undefined} */ name, /** @type {any} */ source) =>
+    name === undefined ? source !== undefined && fsObject(source) : deletes.has(name);
 
   /** @type {number[]} */
   const lines = [];
+  const flag = (/** @type {any} */ node) =>
+    lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
   for (const node of all) {
-    const reference =
-      node.kind === SyntaxKind.Identifier
-        ? aliases.has(node.text) && referenced(node)
-        : deletes.has(member(node) ?? "");
-    if (reference && recursiveUse(node)) {
-      lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
+    switch (node.kind) {
+      case SyntaxKind.Identifier:
+        if (deletes.has(node.text) && referenced(node) && !safeCall(node)) flag(node);
+        break;
+      case SyntaxKind.PropertyAccessExpression:
+        if (deletes.has(node.name.text) && !safeCall(node)) flag(node);
+        break;
+      case SyntaxKind.ElementAccessExpression:
+        if (deleteKey(literal(node.argumentExpression), node.expression)) flag(node);
+        break;
+      case SyntaxKind.ImportSpecifier: {
+        const imported = key(node.propertyName ?? node.name);
+        if (deletes.has(imported ?? "") && node.name.text !== imported) flag(node);
+        break;
+      }
+      case SyntaxKind.ExportSpecifier:
+        if (deletes.has(key(node.propertyName ?? node.name) ?? "")) flag(node);
+        break;
+      case SyntaxKind.ImportEqualsDeclaration:
+        if (
+          node.moduleReference.kind === SyntaxKind.QualifiedName &&
+          deletes.has(node.moduleReference.right.text)
+        )
+          flag(node);
+        break;
+      case SyntaxKind.BindingElement: {
+        if (node.parent.kind !== SyntaxKind.ObjectBindingPattern) break;
+        const declaration = node.parent.parent;
+        const source =
+          declaration.kind === SyntaxKind.VariableDeclaration ? declaration.initializer : undefined;
+        if (deleteKey(key(node.propertyName ?? node.name), source)) flag(node);
+        break;
+      }
+      case SyntaxKind.PropertyAssignment: {
+        const by = destructuredBy(node.parent);
+        if (!by) break;
+        const source = assignment(by) && unwrap(by.left) === node.parent ? by.right : undefined;
+        if (deleteKey(key(node.name), source)) flag(node);
+        break;
+      }
     }
   }
   return lines;
 }
 
 /**
- * The line of each synchronous recursive delete in a source file.
+ * The line of each rmSync or rmdirSync reference in a source that is not the safe form. It throws
+ * when the source has a syntax error.
  * @param {string} source
  * @param {string} [extension]
  */
 export function syncRecursiveDeletes(source, extension = ".ts") {
-  const [lines] = parse([{ source, extension }]);
-  if (!lines) throw new Error("The source could not be parsed.");
-  return lines;
+  const [result] = parse([{ source, extension }]);
+  if (!result || result.errors) {
+    throw new Error(`The source has a syntax error: ${result?.errors?.join("; ") ?? "no result"}`);
+  }
+  return result.lines;
 }
 
 /** @param {string} root */
@@ -393,11 +452,12 @@ export function checkSyncDeletes(root) {
   const counts = new Map();
   const found = parse(sources);
   sources.forEach(({ file }, index) => {
-    const lines = found[index];
-    if (!lines) {
-      failures.push(`${file}: could not be parsed`);
+    const result = found[index];
+    if (!result || result.errors) {
+      failures.push(`${file}: syntax error, ${result?.errors?.join("; ") ?? "not parsed"}`);
       return;
     }
+    const { lines } = result;
     if (lines.length === 0) return;
     counts.set(file, lines.length);
     const allowance = allowed[file];
@@ -416,7 +476,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const failures = checkSyncDeletes(process.cwd());
   if (failures.length > 0) {
     console.error(
-      `Synchronous recursive delete (use async rm, or unlink a link first; see scripts/check-sync-delete.mjs):\n${failures.map((failure) => `  ${failure}`).join("\n")}`,
+      `Synchronous delete that is not a direct call with plain, non-recursive options (use async rm, or unlink a link first; see scripts/check-sync-delete.mjs):\n${failures.map((failure) => `  ${failure}`).join("\n")}`,
     );
     process.exitCode = 1;
   } else {
