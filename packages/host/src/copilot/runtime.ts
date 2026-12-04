@@ -685,9 +685,11 @@ export class CopilotRuntime {
 
   async stop(): Promise<void> {
     this.shutdown.abort(new Error("Copilot runtime is stopped."));
-    const results = await Promise.allSettled([this.disposeClient(), this.linking]);
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure) throw redactError(failure.reason, this.tokens);
+    const [disposed, linking] = await Promise.allSettled([this.disposeClient(), this.linking]);
+    if (disposed.status === "rejected") throw redactError(disposed.reason, this.tokens);
+    // The link's own unlink can fail and retirement's retry remove it: report what is left.
+    if (linking.status === "rejected" && this.packagesLinked)
+      throw redactError(linking.reason, this.tokens);
   }
 
   restartThreadClient(generation: number): Promise<void> {
