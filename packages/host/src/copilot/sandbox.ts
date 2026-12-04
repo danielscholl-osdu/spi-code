@@ -24,6 +24,7 @@ import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 import {
   checkWindowsCompile,
   readWindowsCompile,
+  type WindowsCompileBaseline,
   type WindowsPolicyDeviation,
 } from "./windows-policy.js";
 
@@ -276,7 +277,7 @@ export interface WindowsConfinedReport {
 
 export interface WindowsCompileCheck {
   readonly sessionDir: string;
-  readonly report: (report: WindowsConfinedReport) => void;
+  readonly report: (report: WindowsConfinedReport, baseline: WindowsCompileBaseline) => void;
 }
 
 export type CopilotSandboxState =
@@ -1374,7 +1375,7 @@ export async function runWindowsSandboxPreflight(
         return "credential-environment";
 
       const read = await sandboxRpc(
-        () => readWindowsCompile(compile.sessionDir, grant.path),
+        () => readWindowsCompile(compile.sessionDir, grant.path, deadline),
         deadline - performance.now(),
       );
       if ("cause" in read) return "sandbox-not-attested";
@@ -1384,10 +1385,14 @@ export async function runWindowsSandboxPreflight(
         deniedPaths: policy.userPolicy?.filesystem?.deniedPaths ?? [],
       });
       if ("cause" in compiled) return "sandbox-not-attested";
-      compile.report({
-        deviations: compiled.deviations,
-        listing: windowsListing(probe("listing"), listed),
-      });
+      compile.report(
+        { deviations: compiled.deviations, listing: windowsListing(probe("listing"), listed) },
+        {
+          sessionDir: compile.sessionDir,
+          probe: read.compiled as Record<string, unknown>,
+          seen: read.seen,
+        },
+      );
     } finally {
       await Promise.all(junctions.map((path) => rm(path, { force: true }).catch(() => {})));
     }

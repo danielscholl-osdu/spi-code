@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 
 // What the Copilot runtime adds to the policy SPI asks for, and SPI cannot turn off. The runtime
@@ -94,6 +95,65 @@ export function checkWindowsCompile(
   return { deviations };
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+const isPathList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((path) => typeof path === "string");
+
+const turnKeys = new Set([
+  "version",
+  "network",
+  "filesystem",
+  "captureDenials",
+  "processContainer",
+  "ui",
+]);
+const turnFileKeys = new Set<string>([...pathLists, "clearPolicyOnExit"]);
+
+// The runtime compiles the session's policy again for each turn and for its search tools, without
+// the probe's denial capture and with fewer session files. Such a compile may grant less than the
+// proof's own compile, never more, apart from the named deviations at their exact values.
+export function checkWindowsTurnCompile(
+  compiled: unknown,
+  probe: Record<string, unknown>,
+): string | undefined {
+  const refuse = (detail: string) =>
+    `A compiled sandbox policy grants more than the proven one: ${detail}.`;
+  if (!isObject(compiled)) return refuse("it is not an object");
+  const unknown = Object.keys(compiled).find((key) => !turnKeys.has(key));
+  if (unknown !== undefined) return refuse(`it has the unknown key ${unknown}`);
+  if (compiled.version !== probe.version) return refuse("its version differs");
+  if (!isDeepStrictEqual(compiled.network, probe.network)) return refuse("network differs");
+  if (
+    "captureDenials" in compiled &&
+    !isDeepStrictEqual(compiled.captureDenials, probe.captureDenials)
+  )
+    return refuse("captureDenials differs");
+  for (const { key, value } of Object.values(windowsPolicyDeviations))
+    if (key in compiled && !isDeepStrictEqual(compiled[key], value))
+      return refuse(`${key} differs`);
+  const files = compiled.filesystem;
+  const proven = probe.filesystem as Record<string, unknown>;
+  if (!isObject(files)) return refuse("filesystem is missing");
+  const unknownFileKey = Object.keys(files).find((key) => !turnFileKeys.has(key));
+  if (unknownFileKey !== undefined)
+    return refuse(`filesystem has the unknown key ${unknownFileKey}`);
+  if (files.clearPolicyOnExit !== proven.clearPolicyOnExit)
+    return refuse("clearPolicyOnExit differs");
+  const [readonly, readwrite, denied] = pathLists.map((list) => files[list] ?? []);
+  if (!isPathList(readonly) || !isPathList(readwrite) || !isPathList(denied))
+    return refuse("a grant is not a list of paths");
+  const provenList = (list: (typeof pathLists)[number]) => proven[list] as string[];
+  const writable = new Set(provenList("readwritePaths"));
+  const readable = new Set([...provenList("readonlyPaths"), ...writable]);
+  if (readwrite.some((path) => !writable.has(path))) return refuse("it grants another write");
+  if (readonly.some((path) => !readable.has(path))) return refuse("it grants another read");
+  const stillDenied = new Set(denied);
+  if (provenList("deniedPaths").some((path) => !stillDenied.has(path)))
+    return refuse("it drops a denial");
+}
+
 // Whether a parsed compile holds the path as a string anywhere, after JSON decoding.
 function namesPath(value: unknown, path: string): boolean {
   if (typeof value === "string") return value === path;
@@ -102,23 +162,67 @@ function namesPath(value: unknown, path: string): boolean {
   return false;
 }
 
+export class WindowsCompileDeadline extends Error {
+  constructor() {
+    super("The compiled sandbox policy check ran out of time.");
+  }
+}
+
+const unreadable = "A compiled sandbox policy could not be read.";
+const partialWriteRetryMs = 50;
+
+// A file's size and change time, taken before it is read, so a later rewrite reads as changed.
+const stampOf = ({ size, mtimeMs }: { size: number; mtimeMs: number }) => `${size}:${mtimeMs}`;
+
+// The runtime may still be writing a compile, so one that cannot be read or parsed is read once
+// more before it refuses.
+async function readCandidate(path: string, deadline: number) {
+  for (let attempt = 0; ; attempt++) {
+    const left = deadline - performance.now();
+    if (left <= 0) throw new WindowsCompileDeadline();
+    try {
+      const stamp = stampOf(await stat(path));
+      const text = await readFile(path, {
+        encoding: "utf8",
+        signal: AbortSignal.timeout(Math.ceil(left)),
+      });
+      return { compiled: JSON.parse(text) as unknown, stamp };
+    } catch {
+      if (attempt === 0) await delay(Math.min(partialWriteRetryMs, left));
+      else if (performance.now() >= deadline) throw new WindowsCompileDeadline();
+      else return;
+    }
+  }
+}
+
+const listCompiles = async (folder: string) =>
+  (await readdir(folder)).filter((name) => name.toLowerCase().endsWith(".json"));
+
+// What the proof read: its own compile, and each compile in the folder by name and stamp, so a
+// later check reads only what the runtime has written since.
+export interface WindowsCompileBaseline {
+  readonly sessionDir: string;
+  readonly probe: Record<string, unknown>;
+  readonly seen: Map<string, string>;
+}
+
 // The runtime writes one compile per distinct policy into the session's policies folder. A
-// candidate that cannot be read or parsed could be this proof's, so it refuses.
+// candidate that cannot be read or parsed could be this proof's, so it refuses. Reads and the
+// scan stop at the deadline.
 export async function readWindowsCompile(
   sessionDir: string,
   grantPath: string,
-): Promise<{ compiled: unknown } | { cause: string }> {
+  deadline: number,
+): Promise<{ compiled: unknown; seen: Map<string, string> } | { cause: string }> {
   const folder = join(sessionDir, "policies");
-  const names = await readdir(folder).catch(() => []);
+  const names = await listCompiles(folder).catch(() => []);
   const matches: unknown[] = [];
-  for (const name of names.filter((name) => name.toLowerCase().endsWith(".json"))) {
-    let compiled: unknown;
-    try {
-      compiled = JSON.parse(await readFile(join(folder, name), "utf8"));
-    } catch {
-      return { cause: "A compiled sandbox policy could not be read." };
-    }
-    if (namesPath(compiled, grantPath)) matches.push(compiled);
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const candidate = await readCandidate(join(folder, name), deadline);
+    if (!candidate) return { cause: unreadable };
+    seen.set(name, candidate.stamp);
+    if (namesPath(candidate.compiled, grantPath)) matches.push(candidate.compiled);
   }
   if (matches.length !== 1)
     return {
@@ -127,5 +231,25 @@ export async function readWindowsCompile(
           ? "Copilot wrote no compiled sandbox policy for the check."
           : "Copilot wrote more than one compiled sandbox policy for the check.",
     };
-  return { compiled: matches[0] };
+  return { compiled: matches[0], seen };
+}
+
+// Each compile written or rewritten since the proof must grant no more than the proof's own.
+export async function checkWindowsTurnCompiles(
+  baseline: WindowsCompileBaseline,
+  deadline: number,
+): Promise<{ cause: string } | undefined> {
+  const folder = join(baseline.sessionDir, "policies");
+  const names = await listCompiles(folder).catch(() => undefined);
+  if (!names) return { cause: unreadable };
+  for (const name of names) {
+    const path = join(folder, name);
+    const now = await stat(path).then(stampOf, () => undefined);
+    if (now !== undefined && baseline.seen.get(name) === now) continue;
+    const candidate = await readCandidate(path, deadline);
+    if (!candidate) return { cause: unreadable };
+    const cause = checkWindowsTurnCompile(candidate.compiled, baseline.probe);
+    if (cause) return { cause };
+    baseline.seen.set(name, candidate.stamp);
+  }
 }

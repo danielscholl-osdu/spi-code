@@ -43,6 +43,11 @@ import {
   windowsSandboxHostRefusal,
   windowsShell,
 } from "./sandbox.js";
+import {
+  checkWindowsTurnCompiles,
+  type WindowsCompileBaseline,
+  WindowsCompileDeadline,
+} from "./windows-policy.js";
 
 export type CheckedPermissionHandler = (
   ...args: [...Parameters<PermissionHandler>, check?: ApprovalCheck]
@@ -239,8 +244,11 @@ export async function openSandboxedThread(
       const deadline = performance.now() + sandboxTimeoutMs;
       while (hasProof()) {
         if (!(await Promise.race([revoked, refreshProof(deadline)]))) return reject;
-        if (canApprove() && !approval.signal.aborted && verifiedRead > afterDecision)
-          return accept() ? decision : reject;
+        if (canApprove() && !approval.signal.aborted && verifiedRead > afterDecision) {
+          if (windows && !(await Promise.race([revoked, checkTurnCompiles(deadline)])))
+            return reject;
+          if (canApprove() && !approval.signal.aborted) return accept() ? decision : reject;
+        }
       }
       return reject;
     } finally {
@@ -326,11 +334,8 @@ export async function openSandboxedThread(
   }
 
   function failedRead(check: string, error: unknown) {
-    if (active())
-      invalidate(
-        `The ${check} ${error instanceof SandboxTimeout ? "timed out" : "failed"}.`,
-        "next-send",
-      );
+    const timedOut = error instanceof SandboxTimeout || error instanceof WindowsCompileDeadline;
+    if (active()) invalidate(`The ${check} ${timedOut ? "timed out" : "failed"}.`, "next-send");
   }
 
   async function readSandbox<T>(read: () => Promise<T>, check: string, timeout?: number) {
@@ -362,6 +367,10 @@ export async function openSandboxedThread(
     )
       return;
     const type: string = event.type;
+    if (type === "session.idle") {
+      if (windows && !opening && !loss && state.kind === "confined") void checkTurnCompiles();
+      return;
+    }
     if (type !== "sandbox.decision" && type !== "session.sandbox_state_changed") return;
     if (windows && readsStarted === 0) return;
     eventEpoch++;
@@ -432,6 +441,29 @@ export async function openSandboxedThread(
 
   const confined = { kind: "confined", backend: backend ?? "seatbelt" } as const;
   let windowsReport: WindowsConfinedReport | undefined;
+  let compileBaseline: WindowsCompileBaseline | undefined;
+
+  // The runtime compiles the policy again for each turn and for its search tools; none of those
+  // compiles may grant more than the one the proof checked.
+  async function checkTurnCompiles(deadline = performance.now() + sandboxTimeoutMs) {
+    if (!active() || loss) return false;
+    const baseline = compileBaseline;
+    if (!baseline) {
+      invalidate("Copilot could not check the compiled sandbox policy.", "next-send");
+      return false;
+    }
+    const scan = await readSandbox(
+      () => checkWindowsTurnCompiles(baseline, deadline),
+      "compiled sandbox policy check",
+      deadline - performance.now(),
+    );
+    if (!scan || !active() || loss) return false;
+    if (scan.value) {
+      invalidate(scan.value.cause, "next-send");
+      return false;
+    }
+    return true;
+  }
   async function proofUpdate(operation: () => Promise<void>) {
     try {
       await operation();
@@ -447,6 +479,7 @@ export async function openSandboxedThread(
     if (!sandboxConfig) return;
     let grant: { path: string; contents: string };
     windowsReport = undefined;
+    compileBaseline = undefined;
     try {
       await cleanSetup();
       setupDir = await mkdtemp(join(runtimePaths.canaryRoot, "shell-"));
@@ -663,8 +696,9 @@ export async function openSandboxedThread(
         ? undefined
         : {
             sessionDir: join(runtimePaths.sessionState, session.sessionId),
-            report: (report) => {
+            report: (report, baseline) => {
               windowsReport = report;
+              compileBaseline = baseline;
             },
           },
     );

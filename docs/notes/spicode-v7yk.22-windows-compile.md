@@ -15,7 +15,7 @@ A thread confined with the drive grant gets a `thread.sandbox` notice with `repo
 
 ## The compile check
 
-The runtime writes each distinct policy it compiles to `<app data>\copilot\session-state\<session id>\policies\<hash>.json`. SDK 2.0.2 has no RPC that returns it. After the main probe the host parses every `.json` file in that folder and takes the one whose decoded strings include the probe's own `granted.txt` path. It matches after JSON decoding, never on raw text, so a path spelled through an escape such as `\u0067` counts the same as a plain one. None or more than one refuses with `sandbox-not-attested`, and so does any file that cannot be read or parsed, since it could be the probe's. Parsed files that do not name the grant are ignored, including the compile an earlier proof of the same session wrote for its own grant. The scan runs within the proof's remaining deadline; a read that outlasts it fails the preflight.
+The runtime writes each distinct policy it compiles to `<app data>\copilot\session-state\<session id>\policies\<hash>.json`. SDK 2.0.2 has no RPC that returns it. After the main probe the host parses every `.json` file in that folder and takes the one whose decoded strings include the probe's own `granted.txt` path. It matches after JSON decoding, never on raw text, so a path spelled through an escape such as `\u0067` counts the same as a plain one. None or more than one refuses with `sandbox-not-attested`, and so does any file that cannot be read or parsed on a second read, since it could be the probe's. Parsed files that do not name the grant are ignored, including the compile an earlier proof of the same session wrote for its own grant. The scan runs within the proof's remaining deadline and starts no read after it; a read that outlasts it is aborted and fails the preflight.
 
 That file must equal, exactly, what SPI asked for plus the session's own paths: `events.jsonl` read-only, `files` read-write, `clearPolicyOnExit: true`, `captureDenials` in `block` mode to `sandbox-denials\denials.json`, version `1.0.0`, and network deny for egress, ingress and host loopback. The runtime names those three session paths with `\` on any host, so the check does not build them with the host's `path.join`. Path lists compare as sets. Any other key or value refuses, except the named deviations in `windows-policy.ts`. Each is allowed only with exactly its value: the same key with another value, a wider one or one missing its shape (`processContainer: {}`, `ui: {}`) refuses. A compile without a deviation passes and names none.
 
@@ -24,7 +24,7 @@ That file must equal, exactly, what SPI asked for plus the session's own paths: 
 
 The confined state names the deviations found. The container cannot write the policies folder: confined writes there failed with `UnauthorizedAccessException` while a host control write succeeded.
 
-The check covers the probe's compile only. Once a turn runs, a session holds three compiles (the probe's, the turn start's and one for `glob`/`rg`); checking those is spicode-v7yk.24.
+The proof checks the probe's compile. Once a turn runs, a session holds three compiles (the probe's, the turn start's and one for `glob`/`rg`); `spicode-v7yk.24-windows-turn-compiles.md` says how the later ones are checked against the probe's.
 
 ## `ui.allowWindows` in MXC 1.1.0
 

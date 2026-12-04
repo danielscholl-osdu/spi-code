@@ -33,6 +33,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import report from "../../test/fixtures/sandbox-sdk-2.0.2-windows.json" with { type: "json" };
 import capture from "../../test/fixtures/sandbox-windows-compile.json" with { type: "json" };
 import frames from "../../test/fixtures/sandbox-windows-network-frames.json" with { type: "json" };
+import turns from "../../test/fixtures/sandbox-windows-turn-compiles.json" with { type: "json" };
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import {
   agreesWithSandboxDecision,
@@ -50,7 +51,13 @@ import {
   windowsSandboxHostRefusal,
 } from "./sandbox.js";
 import { openSandboxedThread } from "./thread-session.js";
-import { checkWindowsCompile, readWindowsCompile } from "./windows-policy.js";
+import {
+  checkWindowsCompile,
+  checkWindowsTurnCompile,
+  checkWindowsTurnCompiles,
+  readWindowsCompile,
+  WindowsCompileDeadline,
+} from "./windows-policy.js";
 
 const network = vi.hoisted(() => ({
   githubReachable: true,
@@ -862,9 +869,9 @@ it("refuses a compile folder holding a candidate that cannot be read", async () 
     join(folder, "probe.json"),
     JSON.stringify({ filesystem: { readonlyPaths: [grant.path] } }),
   );
-  await expect(readWindowsCompile(join(root, "session"), grant.path)).resolves.toEqual({
-    cause: "A compiled sandbox policy could not be read.",
-  });
+  await expect(
+    readWindowsCompile(join(root, "session"), grant.path, performance.now() + 5_000),
+  ).resolves.toEqual({ cause: "A compiled sandbox policy could not be read." });
 });
 
 it("gives up on a compile read that outlasts the proof's deadline", async () => {
@@ -879,8 +886,275 @@ it("gives up on a compile read that outlasts the proof's deadline", async () => 
 });
 
 it("reads a compile folder the probe cannot list as missing", async () => {
-  await expect(readWindowsCompile(join(root, "absent"), grant.path)).resolves.toEqual({
-    cause: "Copilot wrote no compiled sandbox policy for the check.",
+  await expect(
+    readWindowsCompile(join(root, "absent"), grant.path, performance.now() + 5_000),
+  ).resolves.toEqual({ cause: "Copilot wrote no compiled sandbox policy for the check." });
+});
+
+type TurnCompile = typeof turns.turn;
+const probeGrant = turns.probe.filesystem.readonlyPaths.find((path) =>
+  path.endsWith("granted.txt"),
+);
+
+it("accepts the turn and search compiles captured with the probe's on Windows", () => {
+  expect(probeGrant).toBeDefined();
+  for (const compiled of [turns.probe, turns.turn, turns.search])
+    expect(checkWindowsTurnCompile(compiled, turns.probe)).toBeUndefined();
+  expect(
+    checkWindowsTurnCompile(
+      {
+        ...turns.search,
+        filesystem: {
+          ...turns.search.filesystem,
+          readonlyPaths: [turns.probe.filesystem.readwritePaths[0]],
+          readwritePaths: [],
+          deniedPaths: [...turns.search.filesystem.deniedPaths, "C:\\Probe\\clone"],
+        },
+      },
+      turns.probe,
+    ),
+  ).toBeUndefined();
+});
+
+it.each([
+  [
+    "an injected read-only grant",
+    (c: TurnCompile) => ({
+      ...c,
+      filesystem: { ...c.filesystem, readonlyPaths: [...c.filesystem.readonlyPaths, "C:\\Users"] },
+    }),
+  ],
+  [
+    "an injected read-write grant",
+    (c: TurnCompile) => ({
+      ...c,
+      filesystem: { ...c.filesystem, readwritePaths: [...c.filesystem.readwritePaths, "C:\\"] },
+    }),
+  ],
+  [
+    "a read-only grant made writable",
+    (c: TurnCompile) => ({
+      ...c,
+      filesystem: {
+        ...c.filesystem,
+        readwritePaths: [...c.filesystem.readwritePaths, "C:\\Probe\\clone"],
+      },
+    }),
+  ],
+  [
+    "a dropped denial",
+    (c: TurnCompile) => ({ ...c, filesystem: { ...c.filesystem, deniedPaths: [] } }),
+  ],
+  [
+    "a policy kept after exit",
+    (c: TurnCompile) => ({ ...c, filesystem: { ...c.filesystem, clearPolicyOnExit: false } }),
+  ],
+  [
+    "no clearPolicyOnExit",
+    ({ filesystem: { clearPolicyOnExit: _clear, ...files }, ...c }: TurnCompile) => ({
+      ...c,
+      filesystem: files,
+    }),
+  ],
+  [
+    "a grant that is not a list",
+    (c: TurnCompile) => ({ ...c, filesystem: { ...c.filesystem, readonlyPaths: "C:\\" } }),
+  ],
+  ["no filesystem", ({ filesystem: _files, ...c }: TurnCompile) => c],
+  [
+    "an unknown filesystem key",
+    (c: TurnCompile) => ({ ...c, filesystem: { ...c.filesystem, enumeratePaths: ["C:\\"] } }),
+  ],
+  ["an unknown key", (c: TurnCompile) => ({ ...c, registry: {} })],
+  ["another version", (c: TurnCompile) => ({ ...c, version: "1.1.0" })],
+  ["no version", ({ version: _version, ...c }: TurnCompile) => c],
+  [
+    "egress allowed",
+    (c: TurnCompile) => ({ ...c, network: { ...c.network, egress: { default: "allow" } } }),
+  ],
+  [
+    "denials only audited",
+    (c: TurnCompile) => ({
+      ...c,
+      captureDenials: { ...turns.probe.captureDenials, mode: "audit" },
+    }),
+  ],
+  [
+    "a second enumerated drive",
+    (c: TurnCompile) => ({
+      ...c,
+      processContainer: { filesystem: { enumeratePaths: ["C:\\", "D:\\"] } },
+    }),
+  ],
+  ["a wider UI grant", (c: TurnCompile) => ({ ...c, ui: { allowWindows: true, clipboard: true } })],
+  ["a top-level list", (c: TurnCompile) => [c]],
+] satisfies [string, (compiled: TurnCompile) => unknown][])(
+  "refuses a turn compile with %s",
+  (_name, change) => {
+    expect(checkWindowsTurnCompile(change(structuredClone(turns.turn)), turns.probe)).toMatch(
+      /^A compiled sandbox policy grants more than the proven one: /u,
+    );
+  },
+);
+
+describe("the compiles a session writes after its proof", () => {
+  let folder: string;
+  const write = (name: string, compiled: unknown) =>
+    writeFile(
+      join(folder, name),
+      typeof compiled === "string" ? compiled : JSON.stringify(compiled, null, 2),
+    );
+  const wider = (c: TurnCompile) => ({
+    ...c,
+    filesystem: { ...c.filesystem, readwritePaths: [...c.filesystem.readwritePaths, "C:\\"] },
+  });
+  async function baseline() {
+    const read = await readWindowsCompile(
+      join(root, "session"),
+      probeGrant ?? "",
+      performance.now() + 5_000,
+    );
+    if (!("compiled" in read)) throw new Error(read.cause);
+    return {
+      sessionDir: join(root, "session"),
+      probe: read.compiled as Record<string, unknown>,
+      seen: read.seen,
+    };
+  }
+  const policyReads = () =>
+    vi.mocked(readFile).mock.calls.filter(([path]) => /[\\/]policies[\\/]/u.test(String(path)));
+
+  beforeEach(async () => {
+    folder = join(root, "session", "policies");
+    await mkdir(folder, { recursive: true });
+    await write("probe.json", turns.probe);
+  });
+
+  it("checks only what the runtime wrote or rewrote since the proof", async () => {
+    const earlier = wider({ ...turns.turn, filesystem: { ...turns.turn.filesystem } });
+    earlier.filesystem.readonlyPaths = earlier.filesystem.readonlyPaths.filter(
+      (path) => path !== probeGrant,
+    );
+    await write("earlier.json", earlier);
+    const proven = await baseline();
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toBe(
+      undefined,
+    );
+    await write("turn.json", turns.turn);
+    await write("search.json", turns.search);
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toBe(
+      undefined,
+    );
+    expect([...proven.seen.keys()].sort()).toEqual([
+      "earlier.json",
+      "probe.json",
+      "search.json",
+      "turn.json",
+    ]);
+    await write("earlier.json", { ...earlier, version: "1.0.0-rewritten" });
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
+      cause: "A compiled sandbox policy grants more than the proven one: its version differs.",
+    });
+  });
+
+  it("refuses a wider compile written after the proof", async () => {
+    const proven = await baseline();
+    await write("turn.json", wider(structuredClone(turns.turn)));
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
+      cause: "A compiled sandbox policy grants more than the proven one: it grants another write.",
+    });
+  });
+
+  it("reads a partly written compile once more before checking it", async () => {
+    const proven = await baseline();
+    await write("turn.json", turns.turn);
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(readFile)
+      .mockClear()
+      .mockImplementationOnce(
+        (async () => '{\n  "version": "1.0.0",') as unknown as typeof readFile,
+      )
+      .mockImplementation(fs.readFile);
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toBe(
+      undefined,
+    );
+    expect(policyReads()).toHaveLength(2);
+  });
+
+  it("refuses a compile still unreadable after one more read", async () => {
+    const proven = await baseline();
+    await write("turn.json", '{\n  "version": "1.0.0",');
+    vi.mocked(readFile).mockClear();
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
+      cause: "A compiled sandbox policy could not be read.",
+    });
+    expect(policyReads()).toHaveLength(2);
+  });
+
+  it("counts a second read the deadline cuts short as out of time", async () => {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(readFile)
+      .mockImplementationOnce((async () => "{") as unknown as typeof readFile)
+      .mockImplementationOnce(
+        ((_path: string, options: { signal: AbortSignal }) =>
+          new Promise((_, reject) => {
+            options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+              once: true,
+            });
+          })) as typeof readFile,
+      )
+      .mockImplementation(fs.readFile);
+    await expect(
+      readWindowsCompile(join(root, "session"), probeGrant ?? "", performance.now() + 200),
+    ).rejects.toBeInstanceOf(WindowsCompileDeadline);
+  });
+
+  it("refuses when the policies folder can no longer be listed", async () => {
+    const proven = await baseline();
+    await rm(folder, { recursive: true });
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
+      cause: "A compiled sandbox policy could not be read.",
+    });
+  });
+
+  it("reads a partly written probe compile once more within the proof", async () => {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(readFile)
+      .mockImplementationOnce((async () => "{") as unknown as typeof readFile)
+      .mockImplementation(fs.readFile);
+    await expect(baseline()).resolves.toMatchObject({ probe: turns.probe });
+  });
+
+  it("starts no compile read after the deadline", async () => {
+    await write("turn.json", turns.turn);
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(readFile).mockImplementation((async (path: string, options: never) => {
+      await delay(150);
+      return fs.readFile(path, options);
+    }) as typeof readFile);
+    await expect(
+      readWindowsCompile(join(root, "session"), probeGrant ?? "", performance.now() + 50),
+    ).rejects.toBeInstanceOf(WindowsCompileDeadline);
+    await delay(200);
+    expect(policyReads()).toHaveLength(1);
+  });
+
+  it("aborts a compile read at the deadline", async () => {
+    const signals: AbortSignal[] = [];
+    vi.mocked(readFile).mockImplementation(((_path: string, options: { signal: AbortSignal }) => {
+      signals.push(options.signal);
+      return new Promise((_, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+          once: true,
+        });
+      });
+    }) as typeof readFile);
+    const proven = { sessionDir: join(root, "session"), probe: turns.probe, seen: new Map() };
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 50)).rejects.toBeInstanceOf(
+      WindowsCompileDeadline,
+    );
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
   });
 });
 
@@ -1294,6 +1568,9 @@ describe("Windows production proof with captured SDK replies", () => {
     function emit(data: unknown) {
       config.events?.onEvent?.({ type: "sandbox.decision", data } as unknown as SessionEvent);
     }
+    function idle() {
+      config.events?.onEvent?.({ type: "session.idle", data: {} } as unknown as SessionEvent);
+    }
     function optOut() {
       config.events?.onEvent?.({
         type: "session.sandbox_state_changed",
@@ -1446,6 +1723,7 @@ describe("Windows production proof with captured SDK replies", () => {
       create,
       hostSupport,
       emit,
+      idle,
       read,
       permission,
       approve: () => confirm?.(),
@@ -1559,6 +1837,115 @@ describe("Windows production proof with captured SDK replies", () => {
       }
     },
   );
+
+  type Turn = Omit<Compile, "captureDenials" | "processContainer">;
+  const sessionDir = () => join(root, "session-state", "fixture");
+  // A turn compile as the runtime writes it: the probe's, without its denial capture or drive grant.
+  async function writeTurn(change: (turn: Turn) => unknown = (turn) => turn) {
+    const policies = join(sessionDir(), "policies");
+    const [probe] = await readdir(policies);
+    const {
+      captureDenials: _capture,
+      processContainer: _drive,
+      ...turn
+    } = JSON.parse(await readFile(join(policies, probe ?? ""), "utf8")) as Compile;
+    await writeFile(join(policies, `${randomUUID()}.json`), JSON.stringify(change(turn)));
+  }
+  const widerTurn = (turn: Turn) => ({
+    ...turn,
+    filesystem: { ...turn.filesystem, readwritePaths: [...turn.filesystem.readwritePaths, "C:\\"] },
+  });
+
+  onWindows.each([
+    ["a wider grant", widerTurn],
+    ["an unknown key", (turn: Turn) => ({ ...turn, registry: {} })],
+    ["another version", (turn: Turn) => ({ ...turn, version: "1.1.0" })],
+  ] satisfies [string, (turn: Turn) => unknown][])(
+    "voids the proof after a turn whose compile has %s, and proves again on the next send",
+    async (_name, change) => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        expect(thread.sandbox).toEqual(windowsConfined);
+        const read = runtime.read();
+        await vi.waitFor(() => expect(runtime.permission).toHaveBeenCalled());
+        await writeTurn(change);
+        runtime.idle();
+        await expect(read).resolves.toEqual({ kind: "reject" });
+        expect(thread.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+          detail: expect.stringMatching(/^A compiled sandbox policy grants more than the proven/u),
+        });
+        expect(thread.sandboxRecovery).toBe("next-send");
+        await vi.waitFor(() =>
+          expect(runtime.update.mock.calls.at(-1)?.[0].tools?.availableTools).toEqual([
+            "custom:spi_read",
+          ]),
+        );
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        await expect(thread.send({ prompt: "fixture turn" })).resolves.toMatchObject({
+          sandbox: windowsConfined,
+        });
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes + 1);
+        expect(thread.sandbox).toEqual(windowsConfined);
+      } finally {
+        runtime.approve();
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "refuses a native approval while a turn's compile is wider than the proof's",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        const read = runtime.read();
+        await vi.waitFor(() => expect(runtime.permission).toHaveBeenCalled());
+        await writeTurn(widerTurn);
+        runtime.approve();
+        await expect(read).resolves.toEqual({ kind: "reject" });
+        expect(thread.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+        });
+        expect(thread.sandboxRecovery).toBe("next-send");
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows("keeps the proof through the turn and search compiles the runtime writes", async () => {
+    const runtime = fake();
+    const thread = await runtime.open();
+    try {
+      await writeTurn();
+      await writeTurn((turn) => ({
+        ...turn,
+        processContainer: { filesystem: { enumeratePaths: ["C:\\"] } },
+        filesystem: {
+          ...turn.filesystem,
+          readonlyPaths: turn.filesystem.readonlyPaths.filter(
+            (path) => !path.startsWith(sessionDir()),
+          ),
+          readwritePaths: turn.filesystem.readwritePaths.filter(
+            (path) => !path.startsWith(sessionDir()),
+          ),
+        },
+      }));
+      runtime.idle();
+      const read = runtime.read();
+      await vi.waitFor(() => expect(runtime.permission).toHaveBeenCalled());
+      runtime.approve();
+      await expect(read).resolves.toEqual({ kind: "approve-once" });
+      expect(thread.sandbox).toEqual(windowsConfined);
+    } finally {
+      await thread.release();
+    }
+  });
 
   it("does not preflight a program thread", async () => {
     const runtime = fake();

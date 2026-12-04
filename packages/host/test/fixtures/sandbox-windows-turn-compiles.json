@@ -1,0 +1,118 @@
+{
+  "source": "Captured on the Surface, Windows 26300.10167, 2026-12-04: the three compiles Copilot runtime 2.0.2 wrote to one confined session's policies folder for SPI Code's preflight and one turn that ran glob, with the confinement switch on and a worktree, paths moved under C:\\Probe. The preflight wrote probe, the turn's start wrote turn, and glob's start wrote search. spicode-v7yk.24.",
+  "sessionDir": "C:\\Probe\\app\\copilot\\session-state\\eb74ffec-74f9-421c-b0a2-6e7722e250a8",
+  "probe": {
+    "version": "1.0.0",
+    "network": {
+      "egress": {
+        "default": "deny"
+      },
+      "ingress": {
+        "default": "deny",
+        "hostLoopback": "deny"
+      }
+    },
+    "filesystem": {
+      "readonlyPaths": [
+        "C:\\Probe\\app\\copilot\\session-state\\eb74ffec-74f9-421c-b0a2-6e7722e250a8\\events.jsonl",
+        "C:\\Probe\\clone",
+        "C:\\Probe\\clone\\.git\\config",
+        "C:\\Probe\\clone\\.git\\hooks",
+        "C:\\Probe\\worktree\\.git",
+        "C:\\Probe\\app\\sandbox-checks\\shell-gSKMyD\\granted.txt",
+        "C:\\Probe\\sdk\\copilot-sdk-win32-x64"
+      ],
+      "readwritePaths": [
+        "C:\\Probe\\app\\copilot\\session-state\\eb74ffec-74f9-421c-b0a2-6e7722e250a8\\files",
+        "C:\\Probe\\clone\\.git",
+        "C:\\Probe\\worktree",
+        "C:\\Probe\\app\\thread-temp"
+      ],
+      "deniedPaths": ["C:\\Probe\\app\\copilot\\runtime-temp"],
+      "clearPolicyOnExit": true
+    },
+    "ui": {
+      "allowWindows": true
+    },
+    "captureDenials": {
+      "mode": "block",
+      "outputPath": "C:\\Probe\\app\\copilot\\session-state\\eb74ffec-74f9-421c-b0a2-6e7722e250a8\\sandbox-denials\\denials.json"
+    },
+    "processContainer": {
+      "filesystem": {
+        "enumeratePaths": ["C:\\"]
+      }
+    }
+  },
+  "turn": {
+    "version": "1.0.0",
+    "network": {
+      "egress": {
+        "default": "deny"
+      },
+      "ingress": {
+        "default": "deny",
+        "hostLoopback": "deny"
+      }
+    },
+    "filesystem": {
+      "readonlyPaths": [
+        "C:\\Probe\\app\\copilot\\session-state\\eb74ffec-74f9-421c-b0a2-6e7722e250a8\\events.jsonl",
+        "C:\\Probe\\clone",
+        "C:\\Probe\\clone\\.git\\config",
+        "C:\\Probe\\clone\\.git\\hooks",
+        "C:\\Probe\\worktree\\.git",
+        "C:\\Probe\\app\\sandbox-checks\\shell-gSKMyD\\granted.txt",
+        "C:\\Probe\\sdk\\copilot-sdk-win32-x64"
+      ],
+      "readwritePaths": [
+        "C:\\Probe\\app\\copilot\\session-state\\eb74ffec-74f9-421c-b0a2-6e7722e250a8\\files",
+        "C:\\Probe\\clone\\.git",
+        "C:\\Probe\\worktree",
+        "C:\\Probe\\app\\thread-temp"
+      ],
+      "deniedPaths": ["C:\\Probe\\app\\copilot\\runtime-temp"],
+      "clearPolicyOnExit": true
+    },
+    "ui": {
+      "allowWindows": true
+    }
+  },
+  "search": {
+    "version": "1.0.0",
+    "network": {
+      "egress": {
+        "default": "deny"
+      },
+      "ingress": {
+        "default": "deny",
+        "hostLoopback": "deny"
+      }
+    },
+    "filesystem": {
+      "readonlyPaths": [
+        "C:\\Probe\\clone",
+        "C:\\Probe\\clone\\.git\\config",
+        "C:\\Probe\\clone\\.git\\hooks",
+        "C:\\Probe\\worktree\\.git",
+        "C:\\Probe\\app\\sandbox-checks\\shell-gSKMyD\\granted.txt",
+        "C:\\Probe\\sdk\\copilot-sdk-win32-x64"
+      ],
+      "readwritePaths": [
+        "C:\\Probe\\clone\\.git",
+        "C:\\Probe\\worktree",
+        "C:\\Probe\\app\\thread-temp"
+      ],
+      "deniedPaths": ["C:\\Probe\\app\\copilot\\runtime-temp"],
+      "clearPolicyOnExit": true
+    },
+    "ui": {
+      "allowWindows": true
+    },
+    "processContainer": {
+      "filesystem": {
+        "enumeratePaths": ["C:\\"]
+      }
+    }
+  }
+}
