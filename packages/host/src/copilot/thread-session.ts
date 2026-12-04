@@ -869,7 +869,7 @@ export async function openSandboxedThread(
       performance.now() +
       (windows ? windowsProofMs : retryAfterOpen ? openingProofMs : sandboxTimeoutMs);
     retryAfterOpen = false;
-    await withdrawal;
+    await Promise.race([withdrawal, stopping]);
     withdrawal = undefined;
     await refresh;
     if (!active()) {
@@ -938,8 +938,12 @@ export async function openSandboxedThread(
         // turn ends while this send waits; one that outlasts the deadline is unchecked.
         const scansBy = performance.now() + sandboxTimeoutMs;
         const waitForScans = async () => {
-          if (!(await waitForIdleScans(scansBy)) && active() && state.kind === "confined")
-            invalidate("The compiled sandbox policy check timed out.", "next-send");
+          while (idleScans.size > 0 && active()) {
+            if (await waitForIdleScans(scansBy)) continue;
+            if (active() && state.kind === "confined")
+              invalidate("The compiled sandbox policy check timed out.", "next-send");
+            return;
+          }
         };
         await waitForScans();
         if (loss?.recovery === "next-send") {
@@ -953,10 +957,10 @@ export async function openSandboxedThread(
           await waitForScans();
           if (withdrawal) {
             const withdrawing = withdrawal;
-            await withdrawing;
+            await Promise.race([withdrawing, stopping]);
             if (withdrawal === withdrawing) withdrawal = undefined;
           }
-          if (!active() || idleScans.size === 0 || state.kind !== "confined") break;
+          if (!active() || idleScans.size === 0 || performance.now() >= scansBy) break;
         }
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
         const messageId = await session.send(message);

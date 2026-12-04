@@ -2063,6 +2063,26 @@ describe("Windows production proof with captured SDK replies", () => {
   }
   const widerCause =
     "A compiled sandbox policy grants more than the proven one: it grants another write.";
+  async function failFirstListing() {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let unlist = () => {};
+    const listing = new Promise<void>((resolve) => {
+      unlist = resolve;
+    });
+    let listed = 0;
+    vi.mocked(readdir).mockImplementation((async (path: string) => {
+      if (/[\\/]policies$/u.test(String(path)) && listed++ === 0) {
+        await listing;
+        throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      }
+      return fs.readdir(path);
+    }) as unknown as typeof readdir);
+    return { listed: () => listed, unlist };
+  }
+  const unreadable = {
+    cause: "A compiled sandbox policy could not be read.",
+    recovery: "next-send",
+  } as const;
   const widerTurn = (turn: Turn) => ({
     ...turn,
     filesystem: { ...turn.filesystem, readwritePaths: [...turn.filesystem.readwritePaths, "C:\\"] },
@@ -2387,6 +2407,183 @@ describe("Windows production proof with captured SDK replies", () => {
         expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
         expect(thread.sandboxRecovery).toBe("reopen");
       } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "proves no send again while a later compile check from the same proof is still running",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      let reads: Awaited<ReturnType<typeof holdPolicyReads>> | undefined;
+      try {
+        await writeTurn(widerTurn);
+        const listing = await failFirstListing();
+        reads = await holdPolicyReads();
+        runtime.idle();
+        await vi.waitFor(() => expect(listing.listed()).toBe(1));
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        const sent = thread.send({ prompt: "fixture turn" });
+        await delay(50);
+        runtime.idle();
+        await vi.waitFor(() => expect(reads?.held).toHaveLength(1));
+        listing.unlist();
+        await vi.waitFor(() => expect(runtime.lost).toHaveBeenCalledExactlyOnceWith(unreadable));
+        await delay(100);
+        expect(thread.sandboxRecovery).toBe("next-send");
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        reads.letGo();
+        const reply = await sent;
+        expect(runtime.lost).toHaveBeenNthCalledWith(2, { cause: widerCause, recovery: "reopen" });
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(thread.sandboxRecovery).toBe("reopen");
+        expect(reply.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+          detail: widerCause,
+        });
+      } finally {
+        reads?.letGo();
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "holds the next send for a later compile check when an earlier one cannot be read after the enforcement check",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      let reads: Awaited<ReturnType<typeof holdPolicyReads>> | undefined;
+      try {
+        let enforce = () => {};
+        const enforcement = runtime.session.rpc.sandbox.getEnforcementStatus;
+        enforcement.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              enforce = () => resolve({ blocked: false });
+            }),
+        );
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        const sent = thread.send({ prompt: "fixture turn" });
+        await vi.waitFor(() => expect(enforcement).toHaveBeenCalledOnce());
+        await writeTurn(widerTurn);
+        const listing = await failFirstListing();
+        reads = await holdPolicyReads();
+        runtime.idle();
+        await vi.waitFor(() => expect(listing.listed()).toBe(1));
+        enforce();
+        await delay(50);
+        runtime.idle();
+        await vi.waitFor(() => expect(reads?.held).toHaveLength(1));
+        listing.unlist();
+        await vi.waitFor(() => expect(runtime.lost).toHaveBeenCalledExactlyOnceWith(unreadable));
+        await delay(100);
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        reads.letGo();
+        const reply = await sent;
+        expect(runtime.lost).toHaveBeenNthCalledWith(2, { cause: widerCause, recovery: "reopen" });
+        expect(runtime.lost.mock.invocationCallOrder[1]).toBeLessThan(
+          runtime.session.send.mock.invocationCallOrder[0] ?? 0,
+        );
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(thread.sandboxRecovery).toBe("reopen");
+        expect(reply.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+          detail: widerCause,
+        });
+      } finally {
+        reads?.letGo();
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "lets a send held on the tool withdrawal after the enforcement check go when the session closes",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      let withdraw = () => {};
+      try {
+        let enforce = () => {};
+        const enforcement = runtime.session.rpc.sandbox.getEnforcementStatus;
+        enforcement.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              enforce = () => resolve({ blocked: false });
+            }),
+        );
+        const sent = thread.send({ prompt: "fixture turn" }).then(
+          () => "sent",
+          (error: Error) => error.message,
+        );
+        await vi.waitFor(() => expect(enforcement).toHaveBeenCalledOnce());
+        const update = runtime.session.rpc.options.update;
+        const updates = update.mock.calls.length;
+        update.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              withdraw = () => resolve({ success: true });
+            }) as never,
+        );
+        const listing = await failFirstListing();
+        runtime.idle();
+        await vi.waitFor(() => expect(listing.listed()).toBe(1));
+        enforce();
+        await delay(50);
+        listing.unlist();
+        await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(updates + 1));
+        void thread.release();
+        await expect(Promise.race([sent, delay(1_000, "still waiting")])).resolves.toBe(
+          "Reopen the Copilot session before sending.",
+        );
+        expect(runtime.session.send).not.toHaveBeenCalled();
+      } finally {
+        withdraw();
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "lets a send held on the tool withdrawal before its new proof go when the session closes",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      let withdraw = () => {};
+      try {
+        const update = runtime.session.rpc.options.update;
+        const updates = update.mock.calls.length;
+        update.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              withdraw = () => resolve({ success: true });
+            }) as never,
+        );
+        const listing = await failFirstListing();
+        runtime.idle();
+        await vi.waitFor(() => expect(listing.listed()).toBe(1));
+        listing.unlist();
+        await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(updates + 1));
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        const sent = thread.send({ prompt: "fixture turn" }).then(
+          () => "sent",
+          (error: Error) => error.message,
+        );
+        await delay(50);
+        void thread.release();
+        await expect(Promise.race([sent, delay(1_000, "still waiting")])).resolves.toBe(
+          "Reopen the Copilot session before sending.",
+        );
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+      } finally {
+        withdraw();
         await thread.release();
       }
     },
