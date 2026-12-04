@@ -29,6 +29,7 @@ import {
   unpackRuntimePath,
 } from "./runtime.js";
 import { linkWindowsPackages } from "./sandbox.js";
+import { unlinkWindowsPackages } from "./windows-packages.js";
 
 const fake = vi.hoisted(() => ({
   configs: [] as ReturnType<typeof buildClientOptions>[],
@@ -79,9 +80,41 @@ vi.mock("./sandbox.js", async (original) => {
   return { ...actual, linkWindowsPackages: vi.fn(actual.linkWindowsPackages) };
 });
 
+vi.mock("./windows-packages.js", async (original) => {
+  const actual = await original<typeof import("./windows-packages.js")>();
+  return { ...actual, unlinkWindowsPackages: vi.fn(actual.unlinkWindowsPackages) };
+});
+
 const linkSpy = vi.mocked(linkWindowsPackages);
+const unlinkSpy = vi.mocked(unlinkWindowsPackages);
 const { linkWindowsPackages: actualLink } =
   await vi.importActual<typeof import("./sandbox.js")>("./sandbox.js");
+
+async function confinedRuntime(prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  const appDataDir = join(root, "thread-runtime");
+  const realLocal = join(root, "real-local");
+  await mkdir(join(realLocal, "Packages"), { recursive: true });
+  const workspace = { tempPath: join(root, "temp") };
+  await mkdir(workspace.tempPath);
+  const restore = pretendPlatform("win32", realLocal, "1");
+  const runtime = new CopilotRuntime(
+    { appDataDir, capturedPath: "", cliPath: join(root, "copilot-runtime") },
+    async () => "token",
+  );
+  return {
+    runtime,
+    workspace,
+    options: { onPermissionRequest: stubToolSource.onPermissionRequest },
+    linked: () => packagesLinked(appDataDir),
+    async [Symbol.asyncDispose]() {
+      vi.useRealTimers();
+      restore();
+      await runtime.stop().catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
 
 function pretendPlatform(platform: NodeJS.Platform, realLocal: string, confinement?: string) {
   const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
@@ -1243,6 +1276,86 @@ describe("Copilot runtime boundary", () => {
       await runtime.stop();
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("retires the idle runtime and its Packages link after a thread open fails", async () => {
+    await using confined = await confinedRuntime("spicode-packages-failed-open-");
+    const { runtime, workspace, options } = confined;
+    fake.createSession.mockResolvedValueOnce(openedThread());
+    const thread = await runtime.openThreadSession(workspace, options);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await thread.release();
+    fake.createSession.mockRejectedValueOnce(new Error("session stub"));
+    await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
+    await expect(confined.linked()).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fake.stop).toHaveBeenCalledOnce();
+    await vi.waitFor(async () => expect(await confined.linked()).toBe(false));
+  });
+
+  it("unlinks the Packages link when a failed opening proof force-stops the client", async () => {
+    await using confined = await confinedRuntime("spicode-packages-forced-");
+    const { runtime, workspace, options } = confined;
+    fake.createSession.mockResolvedValueOnce({
+      ...openedThread(),
+      disconnect: async () => {
+        throw new Error("disconnect stub");
+      },
+      rpc: {
+        options: {
+          update: async () => {
+            throw new Error("update stub");
+          },
+        },
+      },
+    });
+    await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("update stub");
+    expect(fake.forceStop).toHaveBeenCalledOnce();
+    await expect(confined.linked()).resolves.toBe(false);
+    fake.createSession.mockResolvedValueOnce(openedThread());
+    await runtime.openThreadSession(workspace, options);
+    expect(fake.start).toHaveBeenCalledTimes(2);
+    await expect(confined.linked()).resolves.toBe(true);
+  });
+
+  it("does not finish stopping while the Packages link is still being made", async () => {
+    await using confined = await confinedRuntime("spicode-packages-paused-");
+    const { runtime, workspace, options } = confined;
+    let resume = () => {};
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    linkSpy.mockImplementationOnce(async (...args) => {
+      await paused;
+      return actualLink(...args);
+    });
+    const opening = runtime.openThreadSession(workspace, options);
+    opening.catch(() => {});
+    await vi.waitFor(() => expect(linkSpy).toHaveBeenCalledOnce());
+    let stopped = false;
+    const stopping = runtime.stop().then(() => {
+      stopped = true;
+      return confined.linked();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(stopped).toBe(false);
+    resume();
+    await expect(stopping).resolves.toBe(false);
+    await expect(linkSpy.mock.results[0]?.value).resolves.toBeDefined();
+    await expect(opening).rejects.toThrow("Copilot runtime is stopped.");
+    expect(fake.createSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps a failed Packages unlink pending until a later stop removes the link", async () => {
+    await using confined = await confinedRuntime("spicode-packages-pending-");
+    const { runtime, workspace, options } = confined;
+    fake.createSession.mockResolvedValueOnce(openedThread());
+    await runtime.openThreadSession(workspace, options);
+    unlinkSpy.mockRejectedValueOnce(new Error("Copilot's Packages link could not be removed."));
+    await expect(runtime.stop()).rejects.toThrow("Copilot's Packages link could not be removed.");
+    await expect(confined.linked()).resolves.toBe(true);
+    await expect(runtime.stop()).resolves.toBeUndefined();
+    await expect(confined.linked()).resolves.toBe(false);
   });
 
   it("force-stops on quit while an unrelated SDK request holds the queue", async () => {

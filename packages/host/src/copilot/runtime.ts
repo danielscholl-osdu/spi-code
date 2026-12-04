@@ -302,7 +302,8 @@ export class CopilotRuntime {
   private readonly threadSessions = new Map<string, ThreadCopilotSession>();
   private threadIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
-  private packagesLocal: string | undefined;
+  private packagesLinked = false;
+  private linking: Promise<void> | undefined;
 
   get clientGeneration(): number {
     return this.generation;
@@ -482,43 +483,58 @@ export class CopilotRuntime {
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
       let { client, token } = await this.acquire("thread");
       clearTimeout(this.threadIdleTimer);
-      if (options.resumeId !== undefined) {
-        const previous = this.threadSessions.get(options.resumeId);
-        this.threadSessions.delete(options.resumeId);
-        if (previous) {
-          await this.detachThread(previous, client);
-          ({ client, token } = await this.acquire("thread"));
-        }
-      }
-      const packages =
-        process.platform === "win32" && windowsConfinementEnabled()
-          ? await this.linkPackages()
-          : undefined;
       let released = false;
-      const thread = await this.openSession(() =>
-        openSandboxedThread(
-          client,
-          token,
-          canonical,
-          {
-            canaryRoot,
-            tempPath: this.threadRuntimeTemp,
-            sessionState: join(this.options.appDataDir, "copilot", "session-state"),
-            ...(packages ? { packages } : {}),
-          },
-          options,
-          () => !released && this.client === client && connected(client),
-          (operation) =>
-            this.serialize(async () => {
-              await this.acquire("thread");
-              return operation();
-            }).catch((error: unknown) => {
-              throw redactError(error, new Set([token]));
-            }),
-          process.platform,
-          this.shutdown.signal,
-        ),
-      );
+      let opened: ThreadCopilotSession | undefined;
+      // A forced stop retires the client through the runtime, so its Packages link goes with it.
+      const forceStop = async () => {
+        if (opened && this.threadSessions.get(opened.sessionId) === opened)
+          this.threadSessions.delete(opened.sessionId);
+        if (this.client === client) await this.disposeClient(true);
+        else await client.forceStop();
+      };
+      try {
+        if (options.resumeId !== undefined) {
+          const previous = this.threadSessions.get(options.resumeId);
+          this.threadSessions.delete(options.resumeId);
+          if (previous) {
+            await this.detachThread(previous, client);
+            ({ client, token } = await this.acquire("thread"));
+          }
+        }
+        const packages =
+          process.platform === "win32" && windowsConfinementEnabled()
+            ? await this.linkPackages()
+            : undefined;
+        opened = await this.openSession(() =>
+          openSandboxedThread(
+            client,
+            token,
+            canonical,
+            {
+              canaryRoot,
+              tempPath: this.threadRuntimeTemp,
+              sessionState: join(this.options.appDataDir, "copilot", "session-state"),
+              ...(packages ? { packages } : {}),
+            },
+            options,
+            () => !released && this.client === client && connected(client),
+            (operation) =>
+              this.serialize(async () => {
+                await this.acquire("thread");
+                return operation();
+              }).catch((error: unknown) => {
+                throw redactError(error, new Set([token]));
+              }),
+            process.platform,
+            this.shutdown.signal,
+            forceStop,
+          ),
+        );
+      } catch (error) {
+        if (this.client) this.retireWhenIdle(this.client);
+        throw error;
+      }
+      const thread = opened;
       this.threadSessions.set(thread.sessionId, thread);
       const tokens = this.tokens;
       return {
@@ -550,16 +566,7 @@ export class CopilotRuntime {
                 await this.detachThread(thread);
               }
             } finally {
-              if (this.client === client && this.threadSessions.size === 0) {
-                clearTimeout(this.threadIdleTimer);
-                this.threadIdleTimer = setTimeout(() => {
-                  void this.serialize(async () => {
-                    if (this.client === client && this.threadSessions.size === 0)
-                      await this.disposeClient();
-                  }).catch(() => console.error("Copilot runtime shutdown failed."));
-                }, threadClientIdleMs);
-                this.threadIdleTimer.unref();
-              }
+              this.retireWhenIdle(client);
             }
           });
         },
@@ -567,15 +574,50 @@ export class CopilotRuntime {
     });
   }
 
+  private retireWhenIdle(client: CopilotClient): void {
+    if (this.client !== client || this.threadSessions.size > 0 || this.shutdown.signal.aborted)
+      return;
+    clearTimeout(this.threadIdleTimer);
+    this.threadIdleTimer = setTimeout(() => {
+      void this.serialize(async () => {
+        if (this.client === client && this.threadSessions.size === 0) await this.disposeClient();
+      }).catch(() => console.error("Copilot runtime shutdown failed."));
+    }, threadClientIdleMs);
+    this.threadIdleTimer.unref();
+  }
+
+  // Stop and retirement wait for a link being made, so none appears after they finish.
   private async linkPackages() {
-    const privateLocal = windowsPackagesLocal(this.options.appDataDir);
-    this.packagesLocal = privateLocal;
-    const packages = await linkWindowsPackages(privateLocal, process.env.LOCALAPPDATA);
-    if (this.shutdown.signal.aborted) {
-      await unlinkWindowsPackages(privateLocal);
-      this.shutdown.signal.throwIfAborted();
+    const { signal } = this.shutdown;
+    signal.throwIfAborted();
+    this.packagesLinked = true;
+    const made = linkWindowsPackages(
+      windowsPackagesLocal(this.options.appDataDir),
+      process.env.LOCALAPPDATA,
+    );
+    const linking = made.then(async () => {
+      if (signal.aborted) await this.unlinkPackages();
+    });
+    this.linking = linking;
+    try {
+      await linking;
+    } finally {
+      if (this.linking === linking) this.linking = undefined;
     }
-    return packages;
+    signal.throwIfAborted();
+    return made;
+  }
+
+  // The link stays pending until its removal is confirmed, so a later stop tries again.
+  private async unlinkPackages(): Promise<void> {
+    if (!this.packagesLinked) return;
+    this.packagesLinked = false;
+    try {
+      await unlinkWindowsPackages(this.options.appDataDir);
+    } catch (error) {
+      this.packagesLinked = true;
+      throw error;
+    }
   }
 
   private disposeClient(force = false): Promise<void> {
@@ -586,12 +628,11 @@ export class CopilotRuntime {
   }
 
   private async retireClient(force: boolean): Promise<void> {
-    const packagesLocal = this.packagesLocal;
-    this.packagesLocal = undefined;
     try {
       await this.stopClient(force);
     } finally {
-      if (packagesLocal) await unlinkWindowsPackages(packagesLocal);
+      await this.linking?.catch(() => {});
+      await this.unlinkPackages();
     }
   }
 
@@ -642,11 +683,11 @@ export class CopilotRuntime {
     return this.serialize(() => this.disposeClient());
   }
 
-  stop(): Promise<void> {
+  async stop(): Promise<void> {
     this.shutdown.abort(new Error("Copilot runtime is stopped."));
-    return this.disposeClient().catch((error: unknown) => {
-      throw redactError(error, this.tokens);
-    });
+    const results = await Promise.allSettled([this.disposeClient(), this.linking]);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw redactError(failure.reason, this.tokens);
   }
 
   restartThreadClient(generation: number): Promise<void> {

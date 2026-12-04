@@ -138,6 +138,7 @@ export async function openSandboxedThread(
   withCurrentCredential: <T>(operation: () => Promise<T>) => Promise<T>,
   platform: NodeJS.Platform = process.platform,
   runtimeSignal?: AbortSignal,
+  forceStop: () => Promise<void> = () => client.forceStop(),
 ): Promise<ThreadCopilotSession> {
   const backend = sandboxBackend(platform);
   const windows = backend === "process_container";
@@ -330,7 +331,7 @@ export async function openSandboxedThread(
   const disconnect = () => {
     stop();
     release ??= sandboxRpc(() => session.disconnect(), 700)
-      .catch(() => sandboxRpc(() => client.forceStop()).catch(() => {}))
+      .catch(() => sandboxRpc(forceStop).catch(() => {}))
       .then(() => cleanSetup().catch(() => {}));
     return release;
   };
