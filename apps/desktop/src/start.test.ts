@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -30,6 +31,7 @@ function harness() {
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false,
     requestSingleInstanceLock: () => true,
+    quit: vi.fn(),
     whenReady: async () => {},
     getPath: () => directory,
     setPath: vi.fn(),
@@ -40,6 +42,7 @@ function harness() {
   const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn(), removeHandler: vi.fn() });
   const host = Object.assign(new EventEmitter(), {
     pid: 999999,
+    postMessage: vi.fn<(data: unknown) => void>(),
     kill: vi.fn(() => {
       queueMicrotask(() => host.emit("exit", 0));
       return true;
@@ -57,6 +60,10 @@ function harness() {
       setWindowOpenHandler: vi.fn(),
     });
     isDestroyed = () => false;
+    isMinimized = () => false;
+    hide = vi.fn();
+    show = vi.fn();
+    focus = vi.fn();
     loadFile = vi.fn(async () => {});
     constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
       super();
@@ -93,13 +100,14 @@ beforeEach(() => {
   }));
   process.argv = ["electron", "."];
 });
-afterEach(() => {
+afterEach(async () => {
   hostTree.stop = undefined;
   process.argv = originalArgv;
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const module of smokeModules) vi.doUnmock(module);
-  rmSync(electron.current?.directory ?? "", { recursive: true, force: true });
+  if (electron.current) await rm(electron.current.directory, { recursive: true, force: true });
 });
 
 it("keeps every renderer limit when the start function builds a fake BrowserWindow", async () => {
@@ -308,6 +316,71 @@ function treeSpy(during: (pid: number | undefined) => Promise<void> = async () =
   hostTree.stop = tree;
   return tree;
 }
+
+it.each(["normal quit", "normal quit before Electron reports exit", "host crash"] as const)(
+  "on confined Windows, %s unlinks Packages even when the host runs no cleanup",
+  async (path) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT", "1");
+    const { createDesktop } = await import("./start.js");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    if (path === "normal quit before Electron reports exit") {
+      current.host.kill.mockReturnValue(true);
+      vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      });
+    }
+    const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+    (await desktop.start())?.startHost();
+    const local = join(current.directory, "thread-runtime", "copilot", "home", "AppData", "Local");
+    const link = join(local, "Packages");
+    const target = join(current.directory, "real-local", "Packages");
+    const canary = join(target, "canary.txt");
+    await mkdir(local, { recursive: true });
+    await mkdir(target, { recursive: true });
+    await writeFile(canary, "kept");
+    await symlink(target, link, "junction");
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    if (path === "host crash") {
+      current.host.emit("exit", 1);
+      await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+      await desktop.stopHost();
+    } else {
+      current.app.emit("before-quit", { preventDefault: vi.fn() });
+      await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+      await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    await expect(readFile(canary, "utf8")).resolves.toBe("kept");
+  },
+);
+
+it.each([
+  ["win32", "1", [["thread-window-hidden"], ["thread-window-visible"]]],
+  ["win32", undefined, []],
+  ["darwin", "1", []],
+] as const)(
+  "on %s with confinement %s, only the confined host sees window visibility",
+  async (platform, confinement, messages) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    vi.stubEnv("SPI_CODE_WINDOWS_CONFINEMENT", confinement);
+    const { createDesktop } = await import("./start.js");
+    const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+    (await desktop.start())?.startHost();
+    const window = current.BrowserWindow.windows[0];
+    if (!window) throw new Error("Missing BrowserWindow harness");
+    window.emit("close", { preventDefault: vi.fn() });
+    expect(window.hide).toHaveBeenCalledOnce();
+    expect(current.host.kill).not.toHaveBeenCalled();
+    current.app.emit("activate");
+    expect(window.show).toHaveBeenCalledOnce();
+    expect(current.host.postMessage.mock.calls).toEqual(messages);
+    await desktop.stopHost();
+  },
+);
 
 // Electron has not reported the exit, but the pid has gone, and the store cannot be read.
 function exitPendingWithAFailingRelease(current: ReturnType<typeof harness>) {

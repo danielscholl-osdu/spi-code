@@ -115,6 +115,7 @@ async function threadRuntime(
     workspace,
     options: { onPermissionRequest: stubToolSource.onPermissionRequest },
     linked: () => packagesLinked(appDataDir),
+    target: join(realLocal, "Packages"),
     async [Symbol.asyncDispose]() {
       vi.useRealTimers();
       restore();
@@ -1210,7 +1211,7 @@ describe("Copilot runtime boundary", () => {
     ["win32", undefined, false],
     ["darwin", "1", false],
   ] as const)(
-    "on %s with the switch %s, keeps the Packages link only while the thread runtime runs: %s",
+    "on %s with the switch %s, links Packages only during an open session: %s",
     async (platform, confinement, linked) => {
       const root = await mkdtemp(join(tmpdir(), "spicode-packages-link-"));
       const appDataDir = join(root, "thread-runtime");
@@ -1232,9 +1233,11 @@ describe("Copilot runtime boundary", () => {
         fake.createSession.mockResolvedValueOnce(openedThread());
         const thread = await runtime.openThreadSession(workspace, options);
         await expect(linkedNow()).resolves.toBe(linked);
+        expect(linkSpy).toHaveBeenCalledTimes(linked ? 1 : 0);
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         await thread.release();
-        await expect(linkedNow()).resolves.toBe(linked);
+        await expect(linkedNow()).resolves.toBe(false);
+        expect(fake.stop).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(30_000);
         expect(fake.stop).toHaveBeenCalledOnce();
         await vi.waitFor(async () => expect(await linkedNow()).toBe(false));
@@ -1248,7 +1251,7 @@ describe("Copilot runtime boundary", () => {
 
         fake.createSession.mockRejectedValueOnce(new Error("session stub"));
         await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
-        await expect(linkedNow()).resolves.toBe(linked);
+        await expect(linkedNow()).resolves.toBe(false);
         await runtime.stop();
         await expect(linkedNow()).resolves.toBe(false);
         await expect(readFile(canary, "utf8")).resolves.toBe("kept");
@@ -1260,6 +1263,57 @@ describe("Copilot runtime boundary", () => {
       }
     },
   );
+
+  it("closing the window unlinks Packages while the runtime is still stopping", async () => {
+    await using confined = await confinedRuntime("spicode-packages-close-");
+    const { runtime, workspace, options } = confined;
+    const canary = join(confined.target, "canary.txt");
+    await writeFile(canary, "kept");
+    fake.createSession.mockResolvedValueOnce(openedThread());
+    const thread = await runtime.openThreadSession(workspace, options);
+    await expect(confined.linked()).resolves.toBe(true);
+    let finish = () => {};
+    fake.stop.mockImplementationOnce(
+      () =>
+        new Promise<Error[]>((resolve) => {
+          finish = () => resolve([]);
+        }),
+    );
+    const closed = runtime.setThreadWindowVisible(false);
+    try {
+      await vi.waitFor(async () => expect(await confined.linked()).toBe(false));
+      expect(thread.connected).toBe(false);
+      await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow(
+        /window was closed/,
+      );
+      expect(linkSpy).toHaveBeenCalledOnce();
+    } finally {
+      finish();
+      await closed;
+    }
+    await expect(readFile(canary, "utf8")).resolves.toBe("kept");
+
+    await runtime.setThreadWindowVisible(true);
+    fake.resumeSession.mockResolvedValueOnce(openedThread());
+    await runtime.openThreadSession(workspace, { ...options, resumeId: thread.sessionId });
+    await expect(confined.linked()).resolves.toBe(true);
+    expect(fake.resumeSession).toHaveBeenCalledWith(thread.sessionId, expect.anything());
+  });
+
+  it("keeps Packages linked until the last session is released", async () => {
+    await using confined = await confinedRuntime("spicode-packages-last-release-");
+    const { runtime, workspace, options } = confined;
+    fake.createSession
+      .mockResolvedValueOnce(openedThread())
+      .mockResolvedValueOnce({ ...openedThread(), sessionId: "other-thread" });
+    const first = await runtime.openThreadSession(workspace, options);
+    const second = await runtime.openThreadSession(workspace, options);
+    await first.release();
+    await expect(confined.linked()).resolves.toBe(true);
+    await second.release();
+    await expect(confined.linked()).resolves.toBe(false);
+    expect(fake.stop).not.toHaveBeenCalled();
+  });
 
   it("unlinks a Packages link made after the app began to stop, before the stop ends", async () => {
     const root = await mkdtemp(join(tmpdir(), "spicode-packages-stop-"));
@@ -1305,7 +1359,7 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
-  it("retires the idle runtime and its Packages link after a thread open fails", async () => {
+  it("unlinks Packages when a thread open fails and still retires the idle runtime", async () => {
     await using confined = await confinedRuntime("spicode-packages-failed-open-");
     const { runtime, workspace, options } = confined;
     fake.createSession.mockResolvedValueOnce(openedThread());
@@ -1314,7 +1368,7 @@ describe("Copilot runtime boundary", () => {
     await thread.release();
     fake.createSession.mockRejectedValueOnce(new Error("session stub"));
     await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
-    await expect(confined.linked()).resolves.toBe(true);
+    await expect(confined.linked()).resolves.toBe(false);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(fake.stop).toHaveBeenCalledOnce();
     await vi.waitFor(async () => expect(await confined.linked()).toBe(false));
@@ -1323,6 +1377,8 @@ describe("Copilot runtime boundary", () => {
   it("unlinks the Packages link when a failed opening proof force-stops the client", async () => {
     await using confined = await confinedRuntime("spicode-packages-forced-");
     const { runtime, workspace, options } = confined;
+    const canary = join(confined.target, "canary.txt");
+    await writeFile(canary, "kept");
     fake.createSession.mockResolvedValueOnce({
       ...openedThread(),
       disconnect: async () => {
@@ -1339,6 +1395,7 @@ describe("Copilot runtime boundary", () => {
     await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("update stub");
     expect(fake.forceStop).toHaveBeenCalledOnce();
     await expect(confined.linked()).resolves.toBe(false);
+    await expect(readFile(canary, "utf8")).resolves.toBe("kept");
     fake.createSession.mockResolvedValueOnce(openedThread());
     await runtime.openThreadSession(workspace, options);
     expect(fake.start).toHaveBeenCalledTimes(2);
@@ -1351,7 +1408,7 @@ describe("Copilot runtime boundary", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fake.createSession.mockRejectedValueOnce(new Error("session stub"));
     await expect(runtime.openThreadSession(workspace, options)).rejects.toThrow("session stub");
-    await expect(confined.linked()).resolves.toBe(true);
+    await expect(confined.linked()).resolves.toBe(false);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(fake.stop).toHaveBeenCalledOnce();
     await vi.waitFor(async () => expect(await confined.linked()).toBe(false));

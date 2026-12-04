@@ -297,7 +297,9 @@ export class CopilotRuntime {
   private client: CopilotClient | undefined;
   private retiringClient: CopilotClient | undefined;
   private disposing: Promise<void> | undefined;
-  private readonly shutdown = new AbortController();
+  private shutdown = new AbortController();
+  private stopped = false;
+  private threadWindowVisible = true;
   private token: string | undefined;
   private mode: CredentialMode | undefined;
   private readonly readToken: (env?: NodeJS.ProcessEnv) => Promise<string>;
@@ -308,6 +310,7 @@ export class CopilotRuntime {
   private generation = 0;
   private packagesLinked = false;
   private linking: Promise<void> | undefined;
+  private unlinking: Promise<void> | undefined;
 
   get clientGeneration(): number {
     return this.generation;
@@ -482,6 +485,13 @@ export class CopilotRuntime {
     options: ThreadSessionOptions,
   ): Promise<ThreadCopilotSession> {
     return this.serialize(async () => {
+      if (confinedHost()) {
+        if (this.threadWindowVisible && !this.stopped && this.shutdown.signal.aborted) {
+          await this.disposeClient();
+          if (this.threadWindowVisible && !this.stopped) this.shutdown = new AbortController();
+        }
+        this.shutdown.signal.throwIfAborted();
+      }
       const canonical = await canonicalSandboxWorkspace(workspace);
       const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
       await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
@@ -533,8 +543,13 @@ export class CopilotRuntime {
           ),
         );
       } catch (error) {
-        if (confined && this.client && !this.shutdown.signal.aborted)
-          this.retireWhenIdle(this.client);
+        if (confined && this.client && !this.shutdown.signal.aborted) {
+          try {
+            await this.unlinkWhenIdle(this.client);
+          } catch (cleanupError) {
+            throw new AggregateError([error, cleanupError], "Copilot session cleanup failed.");
+          }
+        }
         throw error;
       }
       const thread = opened;
@@ -569,12 +584,18 @@ export class CopilotRuntime {
                 await this.detachThread(thread);
               }
             } finally {
-              this.retireWhenIdle(client);
+              if (confined) await this.unlinkWhenIdle(client);
+              else this.retireWhenIdle(client);
             }
           });
         },
       };
     });
+  }
+
+  private async unlinkWhenIdle(client: CopilotClient): Promise<void> {
+    this.retireWhenIdle(client);
+    if (this.client === client && this.threadSessions.size === 0) await this.unlinkPackages();
   }
 
   private retireWhenIdle(client: CopilotClient): void {
@@ -611,15 +632,16 @@ export class CopilotRuntime {
   }
 
   // The link stays pending until its removal is confirmed, so a later stop tries again.
-  private async unlinkPackages(): Promise<void> {
-    if (!this.packagesLinked) return;
-    this.packagesLinked = false;
-    try {
-      await unlinkWindowsPackages(this.options.appDataDir);
-    } catch (error) {
-      this.packagesLinked = true;
-      throw error;
-    }
+  private unlinkPackages(): Promise<void> {
+    if (!this.packagesLinked) return Promise.resolve();
+    this.unlinking ??= unlinkWindowsPackages(this.options.appDataDir)
+      .then(() => {
+        this.packagesLinked = false;
+      })
+      .finally(() => {
+        this.unlinking = undefined;
+      });
+    return this.unlinking;
   }
 
   private disposeClient(force = false): Promise<void> {
@@ -635,6 +657,12 @@ export class CopilotRuntime {
   }
 
   private async retireLinkedClient(force: boolean): Promise<void> {
+    if (this.shutdown.signal.aborted && !this.linking && this.packagesLinked) {
+      const results = await Promise.allSettled([this.stopClient(force), this.unlinkPackages()]);
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+      return;
+    }
     try {
       await this.stopClient(force);
     } finally {
@@ -693,7 +721,19 @@ export class CopilotRuntime {
   }
 
   stop(): Promise<void> {
+    this.stopped = true;
     this.shutdown.abort(new Error("Copilot runtime is stopped."));
+    return this.stopAfterAbort();
+  }
+
+  setThreadWindowVisible(visible: boolean): Promise<void> {
+    this.threadWindowVisible = visible;
+    if (visible || this.stopped) return Promise.resolve();
+    this.shutdown.abort(new Error("The SPI Code window was closed."));
+    return this.stopAfterAbort();
+  }
+
+  private stopAfterAbort(): Promise<void> {
     const linking = this.linking;
     if (!linking)
       return this.disposeClient().catch((error: unknown) => {

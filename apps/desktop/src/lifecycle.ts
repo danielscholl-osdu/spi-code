@@ -55,6 +55,7 @@ export function createLifecycle(
     stopHost(): Promise<void>;
     dispose(): void;
     onError(error: unknown): void;
+    setThreadWindowVisible?(visible: boolean): void;
     /** Settles once the window's acknowledgement has reached the host. */
     leave?(): Promise<void>;
     leaveWaitMs?: number;
@@ -77,6 +78,7 @@ export function createLifecycle(
       return;
     }
     if (window.isMinimized()) window.restore();
+    options.setThreadWindowVisible?.(true);
     window.show();
     window.focus();
   };
@@ -130,6 +132,7 @@ export function createLifecycle(
       window.on("close", (event) => {
         if (quitting) return;
         event.preventDefault();
+        options.setThreadWindowVisible?.(false);
         value.hide();
       });
       window.on("query-session-end", quitForOs);
