@@ -112,6 +112,7 @@ function parse(sources) {
           allowJs: true,
           jsx: "preserve",
           noEmit: true,
+          moduleDetection: "force",
         },
         files: paths,
       }),
@@ -201,11 +202,12 @@ function nodes(root) {
 /** Whether an expression loads the fs module: require("fs"), or import("node:fs") awaited. */
 function loadsFs(/** @type {any} */ node) {
   let inner = unwrap(node);
-  if (inner.kind === SyntaxKind.AwaitExpression) inner = unwrap(inner.expression);
+  const awaited = inner.kind === SyntaxKind.AwaitExpression;
+  if (awaited) inner = unwrap(inner.expression);
   if (inner.kind !== SyntaxKind.CallExpression || inner.arguments.length === 0) return false;
   const callee = unwrap(inner.expression);
   const loader =
-    callee.kind === SyntaxKind.ImportKeyword ||
+    (awaited && callee.kind === SyntaxKind.ImportKeyword) ||
     (callee.kind === SyntaxKind.Identifier && callee.text === "require");
   return loader && fsModules.has(literal(inner.arguments[0]) ?? "");
 }
