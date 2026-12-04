@@ -34,6 +34,42 @@ describe("synchronous recursive deletes", () => {
       "a call over lines",
       "rmSync(\n  join(root, `a$" + "{b}`),\n  {\n    recursive: true,\n  },\n);",
     ],
+    ["a comment inside the options", "rmSync(home, { recursive /* c */: true });"],
+    ["a comment before the key", "rmSync(home, { /* c */ recursive: true });"],
+    ["computed access", 'fs["rmSync"](home, { recursive: true });'],
+    ["computed access with a template", "fs[`rmdirSync`](home, { recursive: true });"],
+    [
+      "computed access through a constant",
+      'const name = "rmSync";\nfs[name](home, { recursive: true });',
+    ],
+    ["a same-file alias", "const remove = fs.rmSync;\nremove(home, { recursive: true });"],
+    ["an alias of an alias", "const a = fs.rmSync;\nconst b = a;\nb(home, { recursive: true });"],
+    [
+      "an alias assigned later",
+      "let remove;\nremove = fs.rmdirSync;\nremove(home, { recursive: true });",
+    ],
+    [
+      "an alias used before it is declared",
+      "go(home, { recursive: true });\nconst go = fs.rmSync;",
+    ],
+    [
+      "a destructured binding",
+      'const { rmSync } = require("node:fs");\nrmSync(home, { recursive: true });',
+    ],
+    [
+      "a computed destructured key",
+      'const { ["rmSync"]: remove } = fs;\nremove(home, { recursive: true });',
+    ],
+    ["a bound alias", "const remove = fs.rmSync.bind(fs);\nremove(home, { recursive: true });"],
+    ["call", "fs.rmSync.call(fs, home, { recursive: true });"],
+    ["apply", "fs.rmSync.apply(fs, args);"],
+    ["a comma callee", "(0, fs.rmSync)(home, { recursive: true });"],
+    ["a non-null callee", "fs.rmSync!(home, { recursive: true });"],
+    ["spread arguments", "rmSync(...args);"],
+    ["spread options", "rmSync(home, ...rest);"],
+    ["a reference passed on", "homes.forEach(fs.rmSync);"],
+    ["a recursive value it cannot read", "rmSync(home, { recursive: deep });"],
+    ["a getter", "rmSync(home, { get recursive() { return true; } });"],
   ])("finds %s", (_name, source) => {
     expect(syncRecursiveDeletes(`// header\n${source}\n`)).toHaveLength(1);
   });
@@ -50,6 +86,12 @@ describe("synchronous recursive deletes", () => {
     ["a template's text", "const text = `rmSync(dir, { recursive: true }) $" + "{name}`;"],
     ["a longer name", "myrmSync(dir, { recursive: true });"],
     ["an unlink", "unlinkSync(link);"],
+    ["recursive off behind a comment", "rmSync(dir, { recursive /* true */: false });"],
+    ["a commented-out key", "rmSync(file, { force: true /* , recursive: true */ });"],
+    ["an async alias", "const remove = fs.rm;\nawait remove(dir, { recursive: true });"],
+    ["a name in a string", 'vi.spyOn(fs, "rmSync");'],
+    ["computed access to another name", 'fs["rm"](dir, { recursive: true });'],
+    ["the declaration itself", "function rmSync(path: string) {}"],
   ])("passes %s", (_name, source) => {
     expect(syncRecursiveDeletes(`${source}\n`)).toEqual([]);
   });
