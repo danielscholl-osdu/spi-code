@@ -208,21 +208,24 @@ export interface WindowsCompileBaseline {
 
 // The runtime writes one compile per distinct policy into the session's policies folder. A
 // candidate that cannot be read or parsed could be this proof's, so it refuses. Reads and the
-// scan stop at the deadline.
+// scan stop at the deadline. Every other compile in the folder comes back as earlier.
 export async function readWindowsCompile(
   sessionDir: string,
   grantPath: string,
   deadline: number,
-): Promise<{ compiled: unknown; seen: Map<string, string> } | { cause: string }> {
+): Promise<
+  { compiled: unknown; earlier: unknown[]; seen: Map<string, string> } | { cause: string }
+> {
   const folder = join(sessionDir, "policies");
   const names = await listCompiles(folder).catch(() => []);
   const matches: unknown[] = [];
+  const earlier: unknown[] = [];
   const seen = new Map<string, string>();
   for (const name of names) {
     const candidate = await readCandidate(join(folder, name), deadline);
     if (!candidate) return { cause: unreadable };
     seen.set(name, candidate.stamp);
-    if (namesPath(candidate.compiled, grantPath)) matches.push(candidate.compiled);
+    (namesPath(candidate.compiled, grantPath) ? matches : earlier).push(candidate.compiled);
   }
   if (matches.length !== 1)
     return {
@@ -231,7 +234,38 @@ export async function readWindowsCompile(
           ? "Copilot wrote no compiled sandbox policy for the check."
           : "Copilot wrote more than one compiled sandbox policy for the check.",
     };
-  return { compiled: matches[0], seen };
+  return { compiled: matches[0], earlier, seen };
+}
+
+// Each proof grants its own canary, `shell-<random>\granted.txt` in the same folder, so a compile
+// from an earlier proof of the session names that proof's canary as a read.
+const canaryShape = /^(.*[\\/])shell-[A-Za-z0-9]{6}([\\/]granted\.txt)$/u;
+
+// A compile already in the folder when a proof runs stays in force for the session's later
+// turns, so it must grant no more than the new probe's compile. An earlier proof's canary is read
+// as this proof's; any other difference is checked as a turn compile is.
+export function checkEarlierWindowsCompiles(
+  earlier: readonly unknown[],
+  probe: Record<string, unknown>,
+  grantPath: string,
+): string | undefined {
+  const grant = canaryShape.exec(grantPath);
+  const asThisCanary = (path: unknown) => {
+    const match = typeof path === "string" ? canaryShape.exec(path) : null;
+    return grant && match && match[1] === grant[1] && match[2] === grant[2] ? grantPath : path;
+  };
+  for (const compiled of earlier) {
+    const files = isObject(compiled) ? compiled.filesystem : undefined;
+    const read =
+      isObject(compiled) && isObject(files) && Array.isArray(files.readonlyPaths)
+        ? {
+            ...compiled,
+            filesystem: { ...files, readonlyPaths: files.readonlyPaths.map(asThisCanary) },
+          }
+        : compiled;
+    const cause = checkWindowsTurnCompile(read, probe);
+    if (cause) return cause;
+  }
 }
 
 // Each compile written or rewritten since the proof must grant no more than the proof's own. One

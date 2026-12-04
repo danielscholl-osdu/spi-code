@@ -41,6 +41,10 @@ type Settings = {
 };
 export type AskingTurnWorkspace = { cwd: string; sandbox: SandboxWorkspace; reading?: JsonValue };
 type Notice = (message: string, recovery?: ThreadCopilotSession["sandboxRecovery"]) => void;
+
+// Until a reopen, or a new thread, the thread sends unconfined without proving again.
+const needsNewProof = (recovery?: ThreadCopilotSession["sandboxRecovery"]) =>
+  recovery === "reopen" || recovery === "new-thread";
 type Lease = {
   session: ThreadCopilotSession;
   generation: number;
@@ -137,7 +141,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     let pendingNotice: string | undefined;
     let confinedNotice = false;
     const notice: Notice = (message, recovery) => {
-      if (recovery === "reopen" || pendingNotice === undefined)
+      if (needsNewProof(recovery) || pendingNotice === undefined)
         pendingNotice = sandboxRecoveryMessage(message, recovery);
     };
     try {
@@ -180,7 +184,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     threadId: string,
     recovery?: ThreadCopilotSession["sandboxRecovery"],
   ) {
-    if (recovery === "reopen") this.sandboxReopen.set(threadId, "required");
+    if (needsNewProof(recovery)) this.sandboxReopen.set(threadId, "required");
     else this.sandboxReopen.delete(threadId);
   }
 
@@ -317,7 +321,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         : {}),
       onSandboxLost: ({ cause, recovery }) => {
         if (!lease || this.sessions.get(threadId) !== lease || lease.releasing) return;
-        if (recovery === "reopen") this.sandboxReopen.set(threadId, "required");
+        if (needsNewProof(recovery)) this.sandboxReopen.set(threadId, "required");
         report(`Copilot lost confinement. ${cause}`, recovery);
       },
       onSandboxRetryFailed: (state, recovery) => {
@@ -367,7 +371,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     const unsupported = unsupportedSandboxHost(sandbox);
     if (sandboxRecovery || unsupported || (reopening && sandbox.kind === "confined"))
       this.applySandboxRecovery(threadId, sandboxRecovery);
-    if (sandbox.kind === "not-confined" && (sandboxRecovery === "reopen" || unsupported))
+    if (sandbox.kind === "not-confined" && (needsNewProof(sandboxRecovery) || unsupported))
       notice(`Copilot is unconfined. ${sandboxFailureMessage(sandbox)}`, sandboxRecovery);
     return lease;
   }

@@ -30,17 +30,41 @@ After the proof the host keeps the probe's compile and the name, size and change
 - `captureDenials` absent or the probe's; `processContainer` and `ui` absent or exactly the named deviation;
 - each write path one the probe may write, each read path one it may read or write, and every denial the probe has.
 
-It runs when the session goes idle after a turn, and before a native approval passes, after the state read that approval waits for. A file that grants more, or a key or version it does not know, is the sandbox contradicting the proof. It voids the proof as `sandbox-not-attested` with the reopen recovery, as a contradicting event does: the file tools are withdrawn, pending approvals are refused, the next send stays unconfined without a new probe, and only a reopen proves again. A file that cannot be read, or a check out of time, is a failed check, not a contradiction, and keeps the next send's recovery.
+It runs when the session goes idle after a turn, and before a native approval passes, after the state read that approval waits for. A file that grants more, or a key or version it does not know, is the sandbox contradicting the proof. It voids the proof as `sandbox-not-attested` with the reopen recovery, as a contradicting event does: the file tools are withdrawn, pending approvals are refused, the next send stays unconfined without a new probe, and only a reopen proves again. That reopen's proof finds the file still in the folder and asks for a new thread (below). A file that cannot be read, or a check out of time, is a failed check, not a contradiction, and keeps the next send's recovery.
 
 The search compile lands after `glob`'s and `grep`'s read approvals are checked, so a wider search compile is caught when the turn ends, not before the tool reads. In the live run below, both tools started at 18920 ms and asked their read approvals at 18935 ms. The host's checks for those approvals listed the folder and read the turn compile between 18939 and 18947 ms. The search compile's temporary file appeared at 18982 ms and its final name at 18995 ms, about 40 ms after the checks and 75 ms after the tools started. The check when the session went idle, at 20775 ms, read it.
 
 Reads take an abort signal at the proof's or the check's deadline, and no read starts after it. A file that cannot be read or parsed is read once more after up to 50 ms, then refuses; a second read the deadline cuts short counts as out of time.
 
+## The compiles already in the folder when a proof runs
+
+The runtime never deletes a compile, and a session keeps its folder across reopens, so a compile from earlier in the session may still apply to later turns. At every proof (at open and at each re-prove), every compile in the folder other than the probe's must pass the same check against the new probe's compile.
+
+There is one exception. Each proof grants its own canary, `shell-<6 letters or digits>\granted.txt`, in the same folder as the others, and every compile written under that proof names it as a read; in the fixture the probe, turn and search compiles all do. A read-only path of that shape, in the new canary's folder, is read as the new canary. Such a path is still refused as a write, and so is one in another folder, with another name or in a folder of another shape. Without the exception, every reopen of a session that had been confined would refuse.
+
+If an earlier compile grants more, or has a key or version the check does not know, the proof refuses as `sandbox-not-attested` with the recovery `new-thread`. The folder keeps the file, so a reopen of the same session would refuse the same way. The notice says so and asks for a new thread: `… This Copilot session keeps that policy, so reopening this thread would fail the same way. Start a new thread to work confined.`
+
+`new-thread` behaves as `reopen` does after that. Later sends on the thread go out unconfined without a probe, and a later contradiction does not change the step. A reopen proves again and refuses again. A compile that cannot be read during the proof refuses as before, with `reopen`.
+
+Two consequences follow that were not exercised live:
+
+- A session whose compiles name a grant the current build no longer asks for, such as an SDK folder an update moved, will ask for a new thread.
+- A session first used with the switch unset holds compiles of the policy SPI passed then. If they grant more than the confined probe, turning the switch on also asks for a new thread.
+
 ## A live run on the Surface
 
 On 2026-12-04 a worktree thread opened through the built host package confined in 7.8 s. A turn that ran `glob` and `grep` left three compiles and stayed confined; both read approvals passed. A compile like the turn's with `C:\Users` added read-write, written into the folder by the host, voided the proof when the next turn ended: `A compiled sandbox policy grants more than the proven one: it grants another write.`. That run used the next send's recovery, which this bead has since replaced (`%TEMP%\v7yk24\live-run1.log`).
 
-The run was repeated after the switch to reopen, with the host's reads of the policies folder timed (`%TEMP%\v7yk24\live-run3.log`, harness `live2.mjs` beside it). The thread confined 16.2 s after the harness started, a time that here includes capturing the login shell's path. The turn running `glob` and `grep` left three compiles, and both read approvals passed. After the same injection the next turn's end read `not-confined`, `sandbox-not-attested`, with the same cause and recovery `reopen`. The next send went out unconfined with no new probe. The model returned no response and called no tool, so the withdrawn tools were not exercised live; the thread tests pin that. A reopen of the same session confined again in 10.8 s, and `view` ran under the new proof. The reopen's proof read the injected compile and kept it as seen, because it was already in the folder when the proof ran. The check covers only compiles written after the proof. The build in that run sent every void from the check to reopen; the build committed after it keeps an unreadable compile on the next send, which does not change the path the run took.
+The run was repeated after the switch to reopen, with the host's reads of the policies folder timed (`%TEMP%\v7yk24\live-run3.log`, harness `live2.mjs` beside it). The thread confined 16.2 s after the harness started, a time that here includes capturing the login shell's path. The turn running `glob` and `grep` left three compiles, and both read approvals passed. After the same injection the next turn's end read `not-confined`, `sandbox-not-attested`, with the same cause and recovery `reopen`. The next send went out unconfined with no new probe. The model returned no response and called no tool, so the withdrawn tools were not exercised live; the thread tests pin that. A reopen of the same session confined again in 10.8 s, and `view` ran under the new proof. The reopen's proof read the injected compile and kept it as seen, because it was already in the folder when the proof ran. That build checked only compiles written after the proof; the check at every proof, above, closes this. The build in that run sent every void from the check to reopen; the build committed after it keeps an unreadable compile on the next send, which does not change the path the run took.
+
+The run was repeated with the check at every proof (`%TEMP%\v7yk24\live-run4.log`, harness `live4.mjs` beside it). The profile was under `%APPDATA%\v7yk24-app` and was removed afterwards, its Packages junction first. The notices in the log are the adapter's text for each open's state, built in the harness with the same two functions the adapter uses.
+
+1. A new worktree thread confined at 14.3 s. A turn running `glob` and `grep` left the probe, turn and search compiles, all naming canary `shell-NEJOuh`, and both read approvals passed.
+2. A clean reopen of that session confined at 32.4 s beside those three compiles, under a new canary, `shell-G89XEc`, and `view` passed. This is the canary exception, live.
+3. The harness wrote a compile like the turn's into the folder, with `C:\Users` added read-write. The next turn's end read `sandbox-not-attested`, `it grants another write`, recovery `reopen`.
+4. A reopen ran the probe (canary `shell-TIx1A9`) and read `not-confined`, `sandbox-not-attested`, `it grants another write`, recovery `new-thread`. The notice read `Copilot is unconfined. A compiled sandbox policy grants more than the proven one: it grants another write. This Copilot session keeps that policy, so reopening this thread would fail the same way. Start a new thread to work confined.` The send went out unconfined, and the model returned no response, as in the earlier run.
+5. A second reopen (canary `shell-5n24gj`) read the same state, recovery and notice.
+6. A new thread, in a new session, confined at 80.2 s, and `view` passed.
 
 ## Break and restore
 
@@ -70,3 +94,13 @@ Each caught by the tests named in `sandbox-windows.test.ts` (`%TEMP%\v7yk24\muta
 22. No abort signal on the read: "aborts a compile read at the deadline", "counts a second read the deadline cuts short as out of time".
 23. Count a second read the deadline cuts short as unreadable: "counts a second read the deadline cuts short as out of time".
 24. Pass a folder that can no longer be listed: "refuses when the policies folder can no longer be listed".
+
+These cover the check at every proof (`%TEMP%\v7yk24\mutations-3.log`, runner `mutate3.mjs`), each caught by the tests named in `sandbox-windows.test.ts` and `adapter.test.ts`:
+
+25. No check of the compiles already in the folder (`sandbox.ts`): the two "refuses an earlier compile …", the four "refuses an earlier canary …" and the three "… and refuses a reopen of the session".
+26. No earlier canary read as this proof's: "reads an earlier proof's canary as this proof's", "… proves on cold resume", and "keeps the proof through the turn and search compiles the runtime writes", whose reopen confines.
+27. A canary in any folder read as this proof's: "refuses an earlier canary in another folder".
+28. A wider earlier compile asks for a reopen: the three "… and refuses a reopen of the session".
+29. The session treats `new-thread` as the next send's: the same three, since their reopen also sees a later contradiction. Before that step was added to the test, nothing caught this mutation.
+30. The thread adapter treats `new-thread` as the next send's: "reports the first open's new-thread result …" and "reports the new-thread result of a reopened session …".
+31. The notice names a reopen: the same two.

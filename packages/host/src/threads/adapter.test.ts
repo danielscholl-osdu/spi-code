@@ -2456,7 +2456,7 @@ it("keeps the sandbox recovery step when a failed re-prove is still disconnectin
   expect(await port.response(next)).toMatchObject({ payload: { outcome: "completed" } });
 });
 
-it.each(["next-send", "reopen", "unsupported", "unsupported-windows"] as const)(
+it.each(["next-send", "reopen", "new-thread", "unsupported", "unsupported-windows"] as const)(
   "reports the first open's %s result at most once and applies it at reconnect",
   async (failure) => {
     const { runtime, sessions, open } = recordedRuntime("first-sdk", "reconnected-sdk");
@@ -2467,6 +2467,7 @@ it.each(["next-send", "reopen", "unsupported", "unsupported-windows"] as const)(
     const reasons = {
       "next-send": "preflight-failed",
       reopen: "write-not-blocked",
+      "new-thread": "sandbox-not-attested",
       unsupported: "unsupported-host",
       "unsupported-windows": "unsupported-windows-host",
     } as const;
@@ -2525,16 +2526,21 @@ it.each(["next-send", "reopen", "unsupported", "unsupported-windows"] as const)(
     } else if (failure === "unsupported") {
       expect(notices[0]?.message).toMatch(/host does not support the Copilot sandbox/i);
       expect(notices[0]?.message).not.toMatch(/reopen/i);
+    } else if (failure === "new-thread") {
+      expect(notices[0]?.message).toMatch(/reopening this thread would fail.*start a new thread/i);
+      expect(notices[0]?.message).not.toMatch(/leave and reopen/i);
     } else {
       expect(notices[0]?.message).toMatch(/leave and reopen/i);
     }
     first.connected = false;
     await run(reconnected);
-    expect(open.mock.calls[1]?.[1].skipSandboxProof).toBe(failure === "reopen" ? true : undefined);
+    expect(open.mock.calls[1]?.[1].skipSandboxProof).toBe(
+      failure === "reopen" || failure === "new-thread" ? true : undefined,
+    );
   },
 );
 
-it.each(["next-send", "reopen"] as const)(
+it.each(["next-send", "reopen", "new-thread"] as const)(
   "reports the %s result of a reopened session and applies it at reconnect",
   async (recovery) => {
     const { runtime, sessions, open } = recordedRuntime("first-sdk", "reopened-sdk", "next-sdk");
@@ -2543,7 +2549,11 @@ it.each(["next-send", "reopen"] as const)(
     reopened.sandboxRecovery = recovery;
     reopened.sandboxState = {
       kind: "not-confined",
-      reason: recovery === "next-send" ? "preflight-failed" : "write-not-blocked",
+      reason: {
+        "next-send": "preflight-failed",
+        reopen: "write-not-blocked",
+        "new-thread": "sandbox-not-attested",
+      }[recovery] as "preflight-failed" | "write-not-blocked" | "sandbox-not-attested",
     };
     const port = await connect(runtime, undefined, undefined, undefined, true, true);
     const run = async (session: RecordedSession) => {
@@ -2581,7 +2591,11 @@ it.each(["next-send", "reopen"] as const)(
     );
     expect(notice).toMatchObject({
       message: expect.stringMatching(
-        recovery === "next-send" ? /next send will check/i : /leave and reopen/i,
+        {
+          "next-send": /next send will check/i,
+          reopen: /leave and reopen/i,
+          "new-thread": /start a new thread/i,
+        }[recovery],
       ),
     });
     if (recovery === "next-send")
@@ -2590,7 +2604,9 @@ it.each(["next-send", "reopen"] as const)(
       });
     reopened.connected = false;
     await run(next);
-    expect(open.mock.calls[2]?.[1].skipSandboxProof).toBe(recovery === "reopen" ? true : undefined);
+    expect(open.mock.calls[2]?.[1].skipSandboxProof).toBe(
+      recovery === "next-send" ? undefined : true,
+    );
   },
 );
 

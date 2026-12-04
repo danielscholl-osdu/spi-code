@@ -53,14 +53,21 @@ export type CheckedPermissionHandler = (
   ...args: [...Parameters<PermissionHandler>, check?: ApprovalCheck]
 ) => ReturnType<PermissionHandler>;
 
-type SandboxRecovery = "next-send" | "reopen";
+type SandboxRecovery = "next-send" | "reopen" | "new-thread";
 type ProofLoss = { cause: string; recovery: SandboxRecovery };
 const openingProofMs = sandboxTimeoutMs / 2;
 const windowsProofMs = 32_000;
 const withdrawToolsMs = 500;
 const maxFailedReproofs = 3;
 
+// A reopen proves the same session again. A new thread is a new session, needed when the session's
+// own folder keeps what refused the proof.
+const needsNewProof = (recovery?: SandboxRecovery) =>
+  recovery === "reopen" || recovery === "new-thread";
+
 export function sandboxRecoveryMessage(cause: string, recovery?: SandboxRecovery): string {
+  if (recovery === "new-thread")
+    return `${cause} This Copilot session keeps that policy, so reopening this thread would fail the same way. Start a new thread to work confined.`;
   if (recovery === "reopen")
     return `${cause} Leave and reopen this thread to check confinement before the next send.`;
   if (recovery === "next-send") return `${cause} The next send will check confinement again.`;
@@ -81,7 +88,10 @@ export function isSandboxProofBlocked(
   return (
     error instanceof Error &&
     error.name === "SandboxProofBlocked" &&
-    (error.cause === undefined || error.cause === "next-send" || error.cause === "reopen")
+    (error.cause === undefined ||
+      error.cause === "next-send" ||
+      error.cause === "reopen" ||
+      error.cause === "new-thread")
   );
 }
 
@@ -320,7 +330,7 @@ export async function openSandboxedThread(
   };
   function invalidate(cause: string, recovery: ProofLoss["recovery"] = "reopen") {
     const previous = loss;
-    if (previous && (previous.recovery === "reopen" || recovery === "next-send")) return;
+    if (previous && (needsNewProof(previous.recovery) || recovery === "next-send")) return;
     const withdraw = !opening && state.kind === "confined";
     loss = { cause, recovery };
     preflight = undefined;
@@ -362,7 +372,7 @@ export async function openSandboxedThread(
     if (
       !preflights ||
       !active() ||
-      loss?.recovery === "reopen" ||
+      needsNewProof(loss?.recovery) ||
       (!opening && state.kind !== "confined" && !loss)
     )
       return;
@@ -399,7 +409,7 @@ export async function openSandboxedThread(
       "sandbox state check",
       deadline - performance.now(),
     );
-    if (!reply || !active() || getLoss()?.recovery === "reopen") return false;
+    if (!reply || !active() || needsNewProof(getLoss()?.recovery)) return false;
     const check = checkSandboxState(reply.value, policy);
     const mayRecordRevision = toolListUpdated;
     toolListUpdated = false;
@@ -701,6 +711,9 @@ export async function openSandboxedThread(
               windowsReport = report;
               compileBaseline = baseline;
             },
+            refuseEarlier: (cause) => {
+              if (active()) invalidate(cause, "new-thread");
+            },
           },
     );
   }
@@ -795,7 +808,7 @@ export async function openSandboxedThread(
           : "Copilot could not confirm the sandbox options update.";
       if (!getLoss() && state.kind === "not-confined" && state.reason !== "preflight-not-run")
         recordFailure(state, false);
-      if (getLoss()?.recovery !== "reopen") {
+      if (!needsNewProof(getLoss()?.recovery)) {
         loss = undefined;
         invalidate(cause, "next-send");
       }
@@ -843,7 +856,7 @@ export async function openSandboxedThread(
     }
     if (state.kind === "not-confined") {
       const retryLoss = getLoss();
-      if (retryLoss?.recovery === "reopen") {
+      if (needsNewProof(retryLoss?.recovery)) {
         options.onSandboxLost?.(retryLoss);
       } else if (!active()) {
         options.onSandboxRetryFailed?.(sandboxUnavailable("session-released"));

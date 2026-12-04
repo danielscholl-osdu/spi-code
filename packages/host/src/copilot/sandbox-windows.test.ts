@@ -587,9 +587,11 @@ function run(
   const sessionDir = join(root, "session-state", "fixture");
   const execute = executeWindows(adjust, () => writeCompile(sessionDir, policy, compile?.change));
   const reports: WindowsConfinedReport[] = [];
+  const refusals: string[] = [];
   return {
     execute,
     reports,
+    refusals,
     sessionDir,
     result: runWindowsSandboxPreflight(
       { rpc: { tools: { execute } } } as unknown as CopilotSession,
@@ -600,7 +602,11 @@ function run(
       performance.now() + 5_000,
       checkTemp,
       link ?? undefined,
-      { sessionDir, report: (report) => reports.push(report) },
+      {
+        sessionDir,
+        report: (report) => reports.push(report),
+        refuseEarlier: (cause) => refusals.push(cause),
+      },
     ),
   };
 }
@@ -838,22 +844,118 @@ it.each([
   expect(proof.reports).toEqual([]);
 });
 
-it("ignores a compile that does not name the probe's grant", async () => {
-  const proof = run({}, undefined, undefined, {
-    change: (c) => [
-      c,
-      {
-        ...c,
-        filesystem: {
-          ...c.filesystem,
-          readonlyPaths: c.filesystem.readonlyPaths.filter((path) => path !== grant.path),
-          readwritePaths: [...c.filesystem.readwritePaths, "C:\\"],
-        },
+describe("the compiles already in the folder when a proof runs", () => {
+  // A compile from earlier in the session, as a turn writes it: the probe's grants without its
+  // denial capture, drive grant or this proof's canary.
+  const earlierTurn = (c: Compile) => {
+    const { captureDenials: _capture, processContainer: _drive, ...turn } = c;
+    return {
+      ...turn,
+      filesystem: {
+        ...turn.filesystem,
+        readonlyPaths: turn.filesystem.readonlyPaths.filter((path) => path !== grant.path),
       },
-    ],
+    };
+  };
+  const besideProbe = (change: (turn: ReturnType<typeof earlierTurn>) => unknown) => ({
+    change: (c: Compile) => [c, change(earlierTurn(c))],
   });
-  await expect(proof.result).resolves.toBeUndefined();
-  expect(proof.reports).toHaveLength(1);
+
+  it("refuses an earlier compile that grants another write", async () => {
+    const proof = run(
+      {},
+      undefined,
+      undefined,
+      besideProbe((turn) => ({
+        ...turn,
+        filesystem: {
+          ...turn.filesystem,
+          readwritePaths: [...turn.filesystem.readwritePaths, "C:\\"],
+        },
+      })),
+    );
+    await expect(proof.result).resolves.toBe("sandbox-not-attested");
+    expect(proof.reports).toEqual([]);
+    expect(proof.refusals).toEqual([
+      "A compiled sandbox policy grants more than the proven one: it grants another write.",
+    ]);
+  });
+
+  it("refuses an earlier compile with an unknown key", async () => {
+    const proof = run(
+      {},
+      undefined,
+      undefined,
+      besideProbe((turn) => ({ ...turn, registry: {} })),
+    );
+    await expect(proof.result).resolves.toBe("sandbox-not-attested");
+    expect(proof.reports).toEqual([]);
+    expect(proof.refusals).toEqual([
+      "A compiled sandbox policy grants more than the proven one: it has the unknown key registry.",
+    ]);
+  });
+
+  it("accepts an earlier compile that grants less than the probe's", async () => {
+    const proof = run(
+      {},
+      undefined,
+      undefined,
+      besideProbe((turn) => ({
+        ...turn,
+        ui: { allowWindows: true },
+        filesystem: {
+          ...turn.filesystem,
+          readonlyPaths: turn.filesystem.readonlyPaths.slice(1),
+          readwritePaths: turn.filesystem.readwritePaths.slice(1),
+        },
+      })),
+    );
+    await expect(proof.result).resolves.toBeUndefined();
+    expect(proof.reports).toHaveLength(1);
+    expect(proof.refusals).toEqual([]);
+  });
+
+  describe("with a canary in the shape each proof makes", () => {
+    let canaries: string;
+    const canary = (folder: string) => join(canaries, folder, "granted.txt");
+    beforeEach(async () => {
+      canaries = join(root, "sandbox-checks");
+      await mkdir(join(canaries, "shell-AbC123"), { recursive: true });
+      grant = { path: canary("shell-AbC123"), contents: "test control" };
+      await writeFile(grant.path, grant.contents);
+    });
+    const earlierCanary = (place: "read" | "write", path: string) =>
+      besideProbe((turn) => ({
+        ...turn,
+        filesystem: {
+          ...turn.filesystem,
+          [place === "read" ? "readonlyPaths" : "readwritePaths"]: [
+            ...turn.filesystem[place === "read" ? "readonlyPaths" : "readwritePaths"],
+            path,
+          ],
+        },
+      }));
+
+    it("reads an earlier proof's canary as this proof's", async () => {
+      const proof = run({}, undefined, undefined, earlierCanary("read", canary("shell-Old456")));
+      await expect(proof.result).resolves.toBeUndefined();
+      expect(proof.reports).toHaveLength(1);
+      expect(proof.refusals).toEqual([]);
+    });
+
+    it.each([
+      ["a write", "write", () => canary("shell-Old456")],
+      ["in another folder", "read", () => join(root, "elsewhere", "shell-Old456", "granted.txt")],
+      ["with another name", "read", () => join(canaries, "shell-Old456", "other.txt")],
+      ["in a folder of another shape", "read", () => canary("shell-Old4567")],
+    ] as const)("refuses an earlier canary %s", async (_name, place, path) => {
+      const proof = run({}, undefined, undefined, earlierCanary(place, path()));
+      await expect(proof.result).resolves.toBe("sandbox-not-attested");
+      expect(proof.refusals).toEqual([
+        `A compiled sandbox policy grants more than the proven one: it grants another ${place}.`,
+      ]);
+    });
+  });
 });
 
 it("finds the probe's compile when it names the grant through a JSON escape", async () => {
@@ -1209,7 +1311,11 @@ it("refuses before probing when a grant covers the listing folder", async () => 
       performance.now() + 5_000,
       containerTempOnly,
       packages,
-      { sessionDir: join(root, "session-state", "fixture"), report: () => {} },
+      {
+        sessionDir: join(root, "session-state", "fixture"),
+        report: () => {},
+        refuseEarlier: () => {},
+      },
     ),
   ).resolves.toBe("preflight-failed");
   expect(execute).not.toHaveBeenCalled();
@@ -1872,7 +1978,7 @@ describe("Windows production proof with captured SDK replies", () => {
     ["an unknown key", (turn: Turn) => ({ ...turn, registry: {} })],
     ["another version", (turn: Turn) => ({ ...turn, version: "1.1.0" })],
   ] satisfies [string, (turn: Turn) => unknown][])(
-    "voids the proof after a turn whose compile has %s, and proves again only on reopen",
+    "voids the proof after a turn whose compile has %s, and refuses a reopen of the session",
     async (_name, change) => {
       const runtime = fake();
       const thread = await runtime.open();
@@ -1909,9 +2015,28 @@ describe("Windows production proof with captured SDK replies", () => {
         runtime.approve();
         await thread.release();
       }
+      // The session's folder keeps that compile, so its next proof refuses the same way.
+      const probes = runtime.session.rpc.tools.execute.mock.calls.length;
       const reopened = await runtime.open(workspace, thread.sessionId);
       try {
-        expect(reopened.sandbox).toEqual(windowsConfined);
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes + 1);
+        expect(reopened.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+          detail: expect.stringMatching(/^A compiled sandbox policy grants more than the proven/u),
+        });
+        expect(reopened.sandboxRecovery).toBe("new-thread");
+        expect(runtime.update.mock.calls.at(-1)?.[0].tools?.availableTools).toEqual([
+          "custom:spi_read",
+        ]);
+        await expect(reopened.send({ prompt: "fixture turn" })).resolves.toMatchObject({
+          sandbox: { kind: "not-confined", reason: "sandbox-not-attested" },
+        });
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes + 1);
+        // A later contradiction does not turn the step back into a reopen.
+        runtime.emit({ ...report.decisions[0], backend: "unsupported" });
+        expect(reopened.sandboxRecovery).toBe("new-thread");
+        expect(runtime.lost).toHaveBeenCalledOnce();
       } finally {
         await reopened.release();
       }
@@ -1988,6 +2113,13 @@ describe("Windows production proof with captured SDK replies", () => {
       expect(thread.sandbox).toEqual(windowsConfined);
     } finally {
       await thread.release();
+    }
+    // Those compiles grant this proof's canary, and a reopen proves with a new one beside them.
+    const reopened = await runtime.open(workspace, thread.sessionId);
+    try {
+      expect(reopened.sandbox).toEqual(windowsConfined);
+    } finally {
+      await reopened.release();
     }
   });
 

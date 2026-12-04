@@ -22,6 +22,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 import {
+  checkEarlierWindowsCompiles,
   checkWindowsCompile,
   readWindowsCompile,
   type WindowsCompileBaseline,
@@ -278,6 +279,9 @@ export interface WindowsConfinedReport {
 export interface WindowsCompileCheck {
   readonly sessionDir: string;
   readonly report: (report: WindowsConfinedReport, baseline: WindowsCompileBaseline) => void;
+  // A compile already in the session's folder grants more than the new probe's. The folder keeps
+  // it, so every later proof of the session would refuse the same way.
+  readonly refuseEarlier: (cause: string) => void;
 }
 
 export type CopilotSandboxState =
@@ -1385,6 +1389,15 @@ export async function runWindowsSandboxPreflight(
         deniedPaths: policy.userPolicy?.filesystem?.deniedPaths ?? [],
       });
       if ("cause" in compiled) return "sandbox-not-attested";
+      const wider = checkEarlierWindowsCompiles(
+        read.earlier,
+        read.compiled as Record<string, unknown>,
+        grant.path,
+      );
+      if (wider) {
+        compile.refuseEarlier(wider);
+        return "sandbox-not-attested";
+      }
       compile.report(
         { deviations: compiled.deviations, listing: windowsListing(probe("listing"), listed) },
         {
