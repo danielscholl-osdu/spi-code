@@ -14,6 +14,7 @@ Builders, reviewers and orchestrators all follow these. A brief can add to them;
 - Never run `gh` or `glab` with an auth subcommand (`auth token`, `auth status`, `auth login`, `api user`), even with a fake config directory: `gh` reads real tokens from the keychain and prints them. Test sign-in behaviour only with fixture `gh` and `glab` scripts on a test `PATH`. Reading runs (`gh run list`, `gh run view`) is fine.
 - If a real credential appears in your output, stop, do not repeat it, and say so first in your reply.
 - Push only your own `bead/<id>` branch. Never push `main`, never add or change a remote. Only `scripts/land` moves `main`.
+- Agents never change GitHub settings, rulesets or environments, push tags, or publish, edit or delete releases. Start the release workflow only when the maintainer asks.
 - The repository is public. Private repository names may appear; credentials, email addresses and the contents of private repositories may not.
 
 ## Beads
@@ -38,7 +39,7 @@ Several agents share this machine. The full `scripts/check` runs every test twic
 
 - A builder runs `scripts/check --quick`. It takes one to six minutes depending on how much depends on what you changed; give it a ten-minute timeout. A builder pushes its branch and lets CI run the rest, and puts the run id in a bead note. A reviewer runs only the bead's own test files and its probes, and pushes nothing.
 - Reviewers check CI once. Red blocks a pass; running is fine. They don't wait. `scripts/land --wait` still lands only a commit CI passed.
-- CI is one workflow, named Packaged smoke. Its `check` jobs run the full `scripts/check` as two jobs side by side (`--as-is`, and `--shifted` for the second test pass) and its `package` jobs build and smoke the app, each on macOS and Windows. It runs on `bead/**` and `land/**` pushes, not on `main`: `scripts/land` moves `main` only to a commit that passed on its `land/` branch. A commit made on `main` by hand starts a run with `gh workflow run packaged-smoke.yml --ref main`.
+- Packaged smoke runs both `scripts/check` passes (`--as-is` and `--shifted`) and builds and smokes the app on macOS and Windows. Pushes to `bead/**` and `land/**` start it. The GitHub ruleset in `.github/rulesets/main.json` requires its six check contexts before `main` moves. For a direct design or process change, the maintainer pushes the commit to a fresh `land/` branch, waits for Packaged smoke to pass on that SHA and then fast-forwards `main` to it.
 - To see which test files are slow, read a run's timings instead of running the suite: each check job's summary lists its pass's ten slowest, and `gh run download <run id> -R <owner>/<repo> -n timings-macos-latest-as-is-<head sha>` (or `windows-latest`, or `shifted`) gives every file's seconds in that pass.
 - To run one test file: from the repository root, `pnpm vitest run <path>`. Tests in one package run another package's built output, so after changing a package run `pnpm --filter <package> build` (or `pnpm build`) first.
 - A builder runs `pnpm package:mac` only when the diff changes what the packaged smoke looks at: `apps/desktop/src/smoke*`, `scripts/package*.mjs`, `scripts/packaged-host.mjs`, or a selector the smoke reads. A reviewer never does; CI packages and smokes every pushed branch on macOS and Windows.

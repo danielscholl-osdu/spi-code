@@ -1,0 +1,137 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { isScalar, parseDocument, visit } from "yaml";
+
+const smoke = parseDocument(
+  readFileSync(new URL("../.github/workflows/packaged-smoke.yml", import.meta.url), "utf8"),
+);
+const mainRuleset = JSON.parse(
+  readFileSync(new URL("../.github/rulesets/main.json", import.meta.url), "utf8"),
+) as {
+  rules: {
+    type: string;
+    parameters?: {
+      required_status_checks?: { context: string; integration_id: number }[];
+      strict_required_status_checks_policy?: boolean;
+    };
+  }[];
+};
+
+type MatrixValue = string | number | boolean;
+type MatrixRow = Record<string, MatrixValue>;
+type Matrix = Record<string, MatrixValue[] | MatrixRow[]> & {
+  include?: MatrixRow[];
+  exclude?: MatrixRow[];
+};
+type Job = { name?: string; strategy?: { matrix?: Matrix } };
+
+function matrixRows(matrix: Matrix): MatrixRow[] {
+  expect(matrix).toBeTypeOf("object");
+  const { include = [], exclude = [], ...axes } = matrix;
+  const entries = Object.entries(axes);
+  const original = entries
+    .reduce<MatrixRow[]>(
+      (rows, [axis, values]) => {
+        expect(values, `matrix axis ${axis}`).toBeInstanceOf(Array);
+        return rows.flatMap((row) =>
+          values.map((value) => {
+            expect(["string", "number", "boolean"], `matrix value for ${axis}`).toContain(
+              typeof value,
+            );
+            return { ...row, [axis]: value as MatrixValue };
+          }),
+        );
+      },
+      entries.length === 0 ? [] : [{}],
+    )
+    .filter(
+      (row) =>
+        !exclude.some((skip) => Object.entries(skip).every(([key, value]) => row[key] === value)),
+    );
+
+  const combinations = original.map((axes) => ({ axes, row: { ...axes } }));
+  const added: MatrixRow[] = [];
+  for (const addition of include) {
+    const matches = combinations.filter(({ axes }) =>
+      Object.entries(addition).every(
+        ([key, value]) => !Object.hasOwn(axes, key) || axes[key] === value,
+      ),
+    );
+    for (const { row } of matches) Object.assign(row, addition);
+    if (matches.length === 0) added.push(addition);
+  }
+  return [...combinations.map(({ row }) => row), ...added];
+}
+
+function checkContexts(jobs: Record<string, Job>): string[] {
+  return Object.entries(jobs).flatMap(([id, job]) => {
+    const matrix = job.strategy?.matrix;
+    if (matrix !== undefined)
+      expect(job.name, `matrix job ${id} must name its checks`).toBeDefined();
+    const rows = matrix === undefined ? [{}] : matrixRows(matrix);
+    expect(rows.length, `job ${id} must produce a check`).toBeGreaterThan(0);
+    return rows.map((row) => {
+      const name = (job.name ?? id).replaceAll(
+        /\$\{\{\s*matrix\.([\w-]+)\s*\}\}/g,
+        (_, key: string) => {
+          expect(Object.hasOwn(row, key), `job ${id} references an absent matrix key ${key}`).toBe(
+            true,
+          );
+          return String(row[key]);
+        },
+      );
+      expect(name, `job ${id} has an unresolved check name`).not.toContain("${{");
+      return name;
+    });
+  });
+}
+
+it("requires exactly the GitHub Actions check contexts produced by Packaged smoke", () => {
+  expect(smoke.errors).toEqual([]);
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const contexts = checkContexts(jobs);
+  expect(new Set(contexts).size, "job check names must be unique").toBe(contexts.length);
+
+  const required = mainRuleset.rules.find((rule) => rule.type === "required_status_checks");
+  const checks = required?.parameters?.required_status_checks ?? [];
+  expect(checks.map(({ context }) => context).sort()).toEqual(contexts.sort());
+  expect(checks.map(({ integration_id }) => integration_id)).toEqual(contexts.map(() => 15368));
+});
+
+it("protects the default branch against force pushes and deletion with no bypass", () => {
+  expect(mainRuleset).toMatchObject({
+    target: "branch",
+    enforcement: "active",
+    bypass_actors: [],
+    conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+  });
+  expect(mainRuleset.rules.map(({ type }) => type).sort()).toEqual([
+    "deletion",
+    "non_fast_forward",
+    "required_status_checks",
+  ]);
+  const required = mainRuleset.rules.find((rule) => rule.type === "required_status_checks");
+  expect(required?.parameters?.strict_required_status_checks_policy).toBe(false);
+});
+
+it("keeps secrets and deployment environments out of Packaged smoke", () => {
+  expect(smoke.errors).toEqual([]);
+  visit(smoke, {
+    Pair(_key, pair) {
+      expect(
+        isScalar(pair.key) && pair.key.value === "environment",
+        "deployment environment key",
+      ).toBe(false);
+    },
+    Scalar(_key, scalar) {
+      const value = scalar.value;
+      const secrets = /\bsecrets\s*(?:\.|\[)|\$\{\{[^}]*\bsecrets\b[^}]*\}\}/i;
+      expect(typeof value === "string" && secrets.test(value), "secrets context reference").toBe(
+        false,
+      );
+    },
+  });
+});

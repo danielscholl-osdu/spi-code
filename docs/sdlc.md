@@ -20,7 +20,7 @@ This file is the process and nothing else. What a builder learned about the prod
 | **`.agents/orchestration/rules.md`** | What every agent follows: where to work, secrets, commits, checks and load. |
 | **`scripts/check --quick`** | The builder's and reviewer's pass: lint, typecheck, license headers and, once, the tests the diff reaches. |
 | **`scripts/check`** | Everything: lint, a strict TypeScript build, every test twice (the second time 400 days ahead in another time zone), license headers and third-party notices. CI runs it as two jobs side by side on each platform: `--shifted` is the second test pass, `--as-is` the rest. |
-| **CI** | The Packaged smoke workflow runs the full check and the packaged smoke on macOS and Windows for every pushed `bead/**` branch and the `land/**` branch a landing waits on. A push to `main` starts no run; `main` only moves to a commit that passed on its `land/` branch. |
+| **CI** | Packaged smoke runs the full check and the packaged smoke on macOS and Windows for pushes to `bead/**` and `land/**`. The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) backs `scripts/land` by requiring the six check contexts on the commit before `main` moves. |
 | **`scripts/land`** | The only way onto `main`. It is deterministic, so it behaves the same whichever harness or model calls it. |
 | **Keelson** | The beads board shows the wave map and the decisions waiting on the maintainer. The `adversarial-review` workflow is an alternative to a two-seat review for `risk:high` beads. |
 
@@ -32,7 +32,7 @@ A change to how the window looks or reads starts as a prototype bead: its own wo
 
 A probe, a `spike` bead whose only output is an answer, never lands either. It pushes its branch, writes its findings on its bead and is closed with that reason. Its note lands with the first bead that builds on the answer.
 
-The maintainer changes the design pages and these process docs directly on `main`, or through a `review:exempt` bead. Agents do so only when the maintainer asks.
+The maintainer changes the design pages and these process docs through a `review:exempt` bead or takes the CI-first path for direct changes in §6. Agents make direct changes only when the maintainer asks.
 
 ## 2. Breakdown, when an epic starts
 
@@ -104,11 +104,11 @@ Skill: `bead-land`. `scripts/land <id>`:
 5. Waits for CI to pass on that exact commit, on macOS and Windows, with the packaged smoke. A green run from the bead's own branch counts when the rebase changed nothing; otherwise the commit goes to a new `land/<id>--…` branch to get a run. Failed jobs are rerun once; a second failure refuses the landing.
 6. Checks again that `main` isn't broken, then fast-forwards `main` to the exact commit CI passed. It pushes, closes the bead with "Landed <sha>", and cleans up worktrees under `.worktrees/`. If the push fails, the bead stays open, and rerunning the script finishes the landing.
 
-`scripts/land --wait <id>` queues behind other landings instead of refusing. `SPI_LAND_LOCAL=1` runs the full check on this machine instead of waiting for CI, for when CI is down; it says so in its output, and it checks neither Windows nor the packaged smoke.
+The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires the six GitHub Actions check contexts on the target commit, blocks force pushes and deletion, and has no bypass actors. GitHub can accept skipped or neutral checks, and passing checks can come from an unreviewed branch. The release preflight requires all six jobs to succeed. Administrators can change or disable the ruleset.
 
-A checkout with no remote runs the full check locally in place of steps 3 and 5.
+For a direct design or process change, push the commit to a fresh `land/` branch, wait for Packaged smoke to pass on that SHA, then fast-forward `main` to it. A push to `main` starts no run. A checkout with no remote runs the full check locally in place of steps 3 and 5.
 
-History stays linear, and `main` always equals a commit that passed every check on both platforms, except a landing made with no remote or under `SPI_LAND_LOCAL=1`, which passed them on this machine only.
+`scripts/land --wait <id>` queues behind other landings. When CI is down, `SPI_LAND_LOCAL=1` runs the full check on this machine. That pass covers this platform only and omits the packaged smoke. For a remote landing without CI results, the maintainer disables the ruleset for the landing and reactivates it immediately afterward.
 
 ## 7. Stop the line
 
@@ -116,7 +116,6 @@ Skill: `stop-the-line`. When `main` breaks, locally or in CI, open a P0 bug labe
 
 ## Not doing
 
-- **Pull requests.** Review is recorded on beads and the maintainer signs off at checkpoints, so a pull request would track the same thing twice. Revisit when a second person reviews changes.
-- **GitHub branch protection.** With no pull requests, `scripts/land` waiting on CI does that job.
+- **Pull requests.** Review is recorded on beads and the maintainer signs off at checkpoints. Revisit when beads are shared with a second engineer.
 - **A workflow that runs breakdown, dispatch and landing on its own.** The orchestrator does this by hand, from the guide.
 - **Planning beyond epics.**
