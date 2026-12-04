@@ -316,9 +316,14 @@ export async function openSandboxedThread(
   };
   const updateTools = (availableTools: string[], deadline?: number) =>
     update({ tools: { availableTools, filterPrecedence: "excluded" } }, deadline);
+  let stopped = () => {};
+  const stopping = new Promise<void>((resolve) => {
+    stopped = resolve;
+  });
   function stop() {
     released = true;
     proof = undefined;
+    stopped();
     refusePending("The Copilot session closed before the approval could run.");
   }
   let release: Promise<void> | undefined;
@@ -476,13 +481,33 @@ export async function openSandboxedThread(
       "compiled sandbox policy check",
       deadline - performance.now(),
     );
-    if (!scan || !active() || loss) return false;
-    if (scan.value) {
+    if (!scan || !active()) return false;
+    if (scan.value?.contradicts) {
       // A wider compile is the sandbox contradicting the proof, so only a reopen proves again.
-      invalidate(scan.value.cause, scan.value.contradicts ? "reopen" : "next-send");
+      invalidate(scan.value.cause, "reopen");
+      return false;
+    }
+    if (loss) return false;
+    if (scan.value) {
+      invalidate(scan.value.cause, "next-send");
       return false;
     }
     return true;
+  }
+
+  async function waitForIdleScans(deadline: number) {
+    if (idleScans.size === 0 || !active()) return true;
+    const left = deadline - performance.now();
+    if (left <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), left);
+    });
+    try {
+      return (await Promise.race([Promise.all(idleScans), stopping, late])) !== "late";
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async function proofUpdate(operation: () => Promise<void>) {
     try {
@@ -909,8 +934,14 @@ export async function openSandboxedThread(
       if (!active()) throw new Error("Reopen the Copilot session before sending.");
       return withCurrentCredential(async () => {
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
-        // The last turn's compiles must be checked before this send leans on the proof.
-        await Promise.all(idleScans);
+        // Every compile check started before the dispatch must end first, including those a
+        // turn ends while this send waits; one that outlasts the deadline is unchecked.
+        const scansBy = performance.now() + sandboxTimeoutMs;
+        const waitForScans = async () => {
+          if (!(await waitForIdleScans(scansBy)) && active() && state.kind === "confined")
+            invalidate("The compiled sandbox policy check timed out.", "next-send");
+        };
+        await waitForScans();
         if (loss?.recovery === "next-send") {
           await retryProof();
         } else if (state.kind === "confined" && (await checkEnforcement())) {
@@ -918,7 +949,15 @@ export async function openSandboxedThread(
           await refreshProof(deadline);
           while (!canApprove() && active() && !loss) await refreshProof(deadline);
         }
-        if (withdrawal) await withdrawal;
+        for (;;) {
+          await waitForScans();
+          if (withdrawal) {
+            const withdrawing = withdrawal;
+            await withdrawing;
+            if (withdrawal === withdrawing) withdrawal = undefined;
+          }
+          if (!active() || idleScans.size === 0 || state.kind !== "confined") break;
+        }
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
         const messageId = await session.send(message);
         return { messageId, sandbox: currentState() };

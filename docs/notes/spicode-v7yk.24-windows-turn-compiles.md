@@ -32,7 +32,11 @@ After the proof the host keeps the probe's compile and, for every `.json` in the
 
 It runs when the session goes idle after a turn, and before a native approval passes, after the state read that approval waits for. A file that grants more, or a key or version it does not know, is the sandbox contradicting the proof. It voids the proof as `sandbox-not-attested` with the reopen recovery, as a contradicting event does: the file tools are withdrawn, pending approvals are refused, the next send stays unconfined without a new probe, and only a reopen proves again. That reopen's proof finds the file still in the folder and asks for a new thread (below). A file that cannot be read, or a check out of time, is a failed check, not a contradiction, and keeps the next send's recovery.
 
-A send waits for any check still running from the last turn's end before it decides how to send, so it never goes out on a proof that check is about to void. The wait is bounded by that check's own deadline, and a check that runs out is a failed check, so the send then proves again first.
+A contradiction outranks a failed check. A check reads every file in the folder, past one it cannot read, and reports the wider file if there is one. When a failed check has already set the next send's recovery, a later check that finds a wider file turns it into a reopen, so the next send stays unconfined and runs no probe.
+
+A send does not go out while a check from a turn's end is still running. It first waits for the checks running when it starts. Then it decides as before: it proves again if the recovery is the next send's, or else asks for the enforcement status and reads the sandbox state. After that it waits until no check is running, including checks that start during those reads or during the wait itself, and dispatches only when none is running, with nothing awaited between that last look and the dispatch. A check that fails or contradicts the proof during that last wait voids it, so the send goes out unconfined; a failed check leaves the next send's recovery for the send after it, as a failed enforcement read does. One deadline, the sandbox timeout from the start of the send, bounds both waits, and a check still running at the deadline counts as a failed check: in the first wait, the send then proves again; in the last, it goes out unconfined. A held send ends as soon as the session closes.
+
+A check lists the folder once and reads what it listed. A compile the runtime finalizes after that listing is read by the next check. A check starts each time the session goes idle while it is confined, and a send waits for it as above. The runtime emits `session.idle` when a turn ends, aborted or not, but only once no background agent or attached shell command is still running, so a turn whose background work outlives it has no check until that work ends.
 
 The search compile lands after `glob`'s and `grep`'s read approvals are checked, so a wider search compile is caught when the turn ends, not before the tool reads. In the live run below, both tools started at 18920 ms and asked their read approvals at 18935 ms. The host's checks for those approvals listed the folder and read the turn compile between 18939 and 18947 ms. The search compile's temporary file appeared at 18982 ms and its final name at 18995 ms, about 40 ms after the checks and 75 ms after the tools started. The check when the session went idle, at 20775 ms, read it.
 
@@ -114,3 +118,14 @@ These cover the fixes after the round 3 review (`%TEMP%\v7yk24\mutations-4.log`,
 34. A send does not wait for the last turn's check: both "holds the next send until the last turn's compile check ends, …".
 35. The adapter marks a reopen as needed only for `reopen` when confinement is lost: "asks for a new thread when a reconnect's re-proof finds a wider earlier compile".
 36. The adapter reports a lost `new-thread` as a reopen: the same test.
+
+These cover the fixes after the round 4 review (`%TEMP%\v7yk24\mutations-5.log`, runner `mutate5.mjs`), each caught by the named tests and nothing else in `sandbox-windows.test.ts` and `adapter.test.ts`:
+
+37. A send waits once for the checks running when it starts, as at 5f128a3c: "holds the next send for each compile check a turn starts while the send waits on an earlier one", "holds the next send for a compile check a turn starts during the enforcement check" and "lets a held send go when the session closes".
+38. A send goes out right after the enforcement status and state reads without waiting again: the first two of those.
+39. A send waits once after those reads instead of until no check is running: "holds the next send for each compile check …".
+40. The wait does not end when the session closes: "lets a held send go when the session closes".
+41. A check's contradiction is dropped once a failed check set the next send's recovery: "reopens on a wider compile found after an unreadable one from the same proof, with no new probe".
+42. A check stops at the first file it cannot read: "refuses a wider compile listed after one that cannot be read as wider".
+
+Nothing tests the send's deadline itself: reaching it needs a check that outlasts the 15 s sandbox timeout. A check's own reads stop at its deadline, the same timeout from its start.

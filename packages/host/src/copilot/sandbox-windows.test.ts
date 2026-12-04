@@ -73,6 +73,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...fs,
+    readdir: vi.fn(fs.readdir),
     readFile: vi.fn(fs.readFile),
     realpath: vi.fn(fs.realpath),
     stat: vi.fn(fs.stat),
@@ -409,6 +410,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.mocked(realpath).mockReset();
+  vi.mocked(readdir).mockReset();
   vi.mocked(readFile).mockReset();
   vi.mocked(stat).mockReset();
   vi.unstubAllEnvs();
@@ -1232,6 +1234,21 @@ describe("the compiles a session writes after its proof", () => {
     expect(turnReads()).toHaveLength(2);
   });
 
+  it("refuses a wider compile listed after one that cannot be read as wider", async () => {
+    const proven = await baseline();
+    await write("partial.json", '{\n  "version": "1.0.0",');
+    await write("turn.json", wider(structuredClone(turns.turn)));
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(readdir).mockImplementation((async (path: string) =>
+      String(path) === folder
+        ? ["partial.json", "probe.json", "turn.json"]
+        : fs.readdir(path)) as unknown as typeof readdir);
+    await expect(checkWindowsTurnCompiles(proven, performance.now() + 5_000)).resolves.toEqual({
+      cause: "A compiled sandbox policy grants more than the proven one: it grants another write.",
+      contradicts: true,
+    });
+  });
+
   it("counts a second read the deadline cuts short as out of time", async () => {
     const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     vi.mocked(readFile)
@@ -2011,7 +2028,7 @@ describe("Windows production proof with captured SDK replies", () => {
   type Turn = Omit<Compile, "captureDenials" | "processContainer">;
   const sessionDir = () => join(root, "session-state", "fixture");
   // A turn compile as the runtime writes it: the probe's, without its denial capture or drive grant.
-  async function writeTurn(change: (turn: Turn) => unknown = (turn) => turn) {
+  async function turnOf(change: (turn: Turn) => unknown = (turn) => turn) {
     const policies = join(sessionDir(), "policies");
     const [probe] = await readdir(policies);
     const {
@@ -2020,11 +2037,32 @@ describe("Windows production proof with captured SDK replies", () => {
       ...turn
     } = JSON.parse(await readFile(join(policies, probe ?? ""), "utf8")) as Compile;
     const written = change(turn);
-    await writeFile(
-      join(policies, `${randomUUID()}.json`),
-      typeof written === "string" ? written : JSON.stringify(written),
-    );
+    return typeof written === "string" ? written : JSON.stringify(written);
   }
+  const writeCompiled = (contents: string) =>
+    writeFile(join(sessionDir(), "policies", `${randomUUID()}.json`), contents);
+  async function writeTurn(change?: (turn: Turn) => unknown) {
+    await writeCompiled(await turnOf(change));
+  }
+  async function holdPolicyReads() {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const held: Array<() => void> = [];
+    let holding = true;
+    vi.mocked(readFile).mockImplementation((async (path: string, options: never) => {
+      if (holding && /[\\/]policies[\\/]/u.test(String(path)))
+        await new Promise<void>((resolve) => held.push(resolve));
+      return fs.readFile(path, options);
+    }) as typeof readFile);
+    return {
+      held,
+      letGo: () => {
+        holding = false;
+        for (const resolve of held.splice(0)) resolve();
+      },
+    };
+  }
+  const widerCause =
+    "A compiled sandbox policy grants more than the proven one: it grants another write.";
   const widerTurn = (turn: Turn) => ({
     ...turn,
     filesystem: { ...turn.filesystem, readwritePaths: [...turn.filesystem.readwritePaths, "C:\\"] },
@@ -2190,6 +2228,164 @@ describe("Windows production proof with captured SDK replies", () => {
           kind: "not-confined",
           reason: "sandbox-not-attested",
         });
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "holds the next send for each compile check a turn starts while the send waits on an earlier one",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        const wider = await turnOf(widerTurn);
+        const reads = await holdPolicyReads();
+        runtime.idle();
+        await vi.waitFor(() => expect(reads.held).toHaveLength(1));
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        const sent = thread.send({ prompt: "fixture turn" });
+        await delay(50);
+        runtime.idle();
+        await vi.waitFor(() => expect(reads.held).toHaveLength(2));
+        reads.held.shift()?.();
+        await delay(100);
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        await writeCompiled(wider);
+        runtime.idle();
+        await vi.waitFor(() => expect(reads.held).toHaveLength(2));
+        reads.held.shift()?.();
+        await delay(100);
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        reads.letGo();
+        const reply = await sent;
+        expect(runtime.lost).toHaveBeenCalledExactlyOnceWith({
+          cause: widerCause,
+          recovery: "reopen",
+        });
+        expect(runtime.lost.mock.invocationCallOrder[0]).toBeLessThan(
+          runtime.session.send.mock.invocationCallOrder[0] ?? 0,
+        );
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(reply.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+        });
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows(
+    "holds the next send for a compile check a turn starts during the enforcement check",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        const wider = await turnOf(widerTurn);
+        let enforce = () => {};
+        const enforcement = runtime.session.rpc.sandbox.getEnforcementStatus;
+        enforcement.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              enforce = () => resolve({ blocked: false });
+            }),
+        );
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        const sent = thread.send({ prompt: "fixture turn" });
+        await vi.waitFor(() => expect(enforcement).toHaveBeenCalledOnce());
+        const reads = await holdPolicyReads();
+        await writeCompiled(wider);
+        runtime.idle();
+        await vi.waitFor(() => expect(reads.held).toHaveLength(1));
+        enforce();
+        await delay(100);
+        expect(runtime.session.send).not.toHaveBeenCalled();
+        reads.letGo();
+        const reply = await sent;
+        expect(runtime.lost).toHaveBeenCalledExactlyOnceWith({
+          cause: widerCause,
+          recovery: "reopen",
+        });
+        expect(runtime.lost.mock.invocationCallOrder[0]).toBeLessThan(
+          runtime.session.send.mock.invocationCallOrder[0] ?? 0,
+        );
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(reply.sandbox).toMatchObject({
+          kind: "not-confined",
+          reason: "sandbox-not-attested",
+        });
+      } finally {
+        await thread.release();
+      }
+    },
+  );
+
+  onWindows("lets a held send go when the session closes", async () => {
+    const runtime = fake();
+    const thread = await runtime.open();
+    const reads = await holdPolicyReads();
+    try {
+      runtime.idle();
+      await vi.waitFor(() => expect(reads.held).toHaveLength(1));
+      const sent = thread.send({ prompt: "fixture turn" }).then(
+        () => "sent",
+        (error: Error) => error.message,
+      );
+      await delay(50);
+      void thread.release();
+      await expect(Promise.race([sent, delay(1_000, "still waiting")])).resolves.toBe(
+        "Reopen the Copilot session before sending.",
+      );
+      expect(runtime.session.send).not.toHaveBeenCalled();
+    } finally {
+      reads.letGo();
+      await thread.release();
+    }
+  });
+
+  onWindows(
+    "reopens on a wider compile found after an unreadable one from the same proof, with no new probe",
+    async () => {
+      const runtime = fake();
+      const thread = await runtime.open();
+      try {
+        await writeTurn(widerTurn);
+        const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+        let unlist = () => {};
+        const listing = new Promise<void>((resolve) => {
+          unlist = resolve;
+        });
+        let listed = 0;
+        vi.mocked(readdir).mockImplementation((async (path: string) => {
+          if (/[\\/]policies$/u.test(String(path)) && listed++ === 0) {
+            await listing;
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          return fs.readdir(path);
+        }) as unknown as typeof readdir);
+        const reads = await holdPolicyReads();
+        runtime.idle();
+        await vi.waitFor(() => expect(listed).toBe(1));
+        runtime.idle();
+        await vi.waitFor(() => expect(reads.held).toHaveLength(1));
+        unlist();
+        await vi.waitFor(() => expect(thread.sandboxRecovery).toBe("next-send"));
+        reads.letGo();
+        await vi.waitFor(() => expect(thread.sandboxRecovery).toBe("reopen"));
+        expect(runtime.lost).toHaveBeenNthCalledWith(1, {
+          cause: "A compiled sandbox policy could not be read.",
+          recovery: "next-send",
+        });
+        expect(runtime.lost).toHaveBeenNthCalledWith(2, { cause: widerCause, recovery: "reopen" });
+        const probes = runtime.session.rpc.tools.execute.mock.calls.length;
+        await expect(thread.send({ prompt: "fixture turn" })).resolves.toMatchObject({
+          sandbox: { kind: "not-confined", reason: "sandbox-not-attested", detail: widerCause },
+        });
+        expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
+        expect(thread.sandboxRecovery).toBe("reopen");
       } finally {
         await thread.release();
       }

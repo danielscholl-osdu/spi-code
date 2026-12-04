@@ -264,7 +264,8 @@ export function checkEarlierWindowsCompiles(
 }
 
 // Each compile written or rewritten since the proof must grant no more than the proof's own. One
-// that grants more contradicts the proof; one that cannot be read leaves it unchecked.
+// that grants more contradicts the proof; one that cannot be read leaves it unchecked. A
+// contradiction anywhere in the folder outranks a compile that cannot be read.
 export async function checkWindowsTurnCompiles(
   baseline: WindowsCompileBaseline,
   deadline: number,
@@ -272,12 +273,17 @@ export async function checkWindowsTurnCompiles(
   const folder = join(baseline.sessionDir, "policies");
   const names = await listCompiles(folder).catch(() => undefined);
   if (!names) return { cause: unreadable, contradicts: false };
+  let unread = false;
   for (const name of names) {
     const candidate = await readCandidate(join(folder, name), deadline);
-    if (!candidate) return { cause: unreadable, contradicts: false };
+    if (!candidate) {
+      unread = true;
+      continue;
+    }
     if (baseline.seen.get(name) === candidate.digest) continue;
     const cause = checkWindowsTurnCompile(candidate.compiled, baseline.probe);
     if (cause) return { cause, contradicts: true };
     baseline.seen.set(name, candidate.digest);
   }
+  if (unread) return { cause: unreadable, contradicts: false };
 }
