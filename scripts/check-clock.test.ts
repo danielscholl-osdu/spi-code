@@ -137,6 +137,7 @@ process.exitCode = result.status;
         `${header}\nconsole.log("third-party notices: fixture stub ran");\n`,
       );
       writeFileSync(join(directory, "scripts/watch-generated.mjs"), `${header}\n`);
+      writeFileSync(join(directory, "scripts/check-sync-delete.mjs"), `${header}\n`);
       writeFileSync(
         join(directory, "package.json"),
         JSON.stringify({
@@ -251,7 +252,11 @@ it.each(["--as-is", "--shifted"])(
       cpSync(join(root, "scripts/check"), join(directory, "check"));
       symlinkSync(join(root, "node_modules"), join(directory, "node_modules"), "junction");
       mkdirSync(join(directory, "scripts"));
-      for (const script of ["watch-generated.mjs", "third-party-notices.mjs"])
+      for (const script of [
+        "watch-generated.mjs",
+        "third-party-notices.mjs",
+        "check-sync-delete.mjs",
+      ])
         writeFileSync(join(directory, "scripts", script), "");
       writeFileSync(
         join(directory, "run-vitest.mjs"),
