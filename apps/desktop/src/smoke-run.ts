@@ -20,6 +20,23 @@ import {
 } from "./smoke-report.js";
 import type { DesktopHandles } from "./start.js";
 
+function buildMetadata(): { version: string; commit: string } {
+  const version = app.getVersion();
+  if (!app.isPackaged) return { version, commit: "unknown" };
+  const manifest: unknown = JSON.parse(
+    readFileSync(join(app.getAppPath(), "package.json"), "utf8"),
+  );
+  assert(manifest !== null && typeof manifest === "object");
+  assert("version" in manifest && manifest.version === version);
+  assert(
+    "spiCode" in manifest && manifest.spiCode !== null && typeof manifest.spiCode === "object",
+  );
+  assert("commit" in manifest.spiCode);
+  const { commit } = manifest.spiCode;
+  assert(typeof commit === "string" && (commit === "unknown" || /^[0-9a-f]{7}$/u.test(commit)));
+  return { version, commit };
+}
+
 export async function runSmoke(
   {
     window,
@@ -161,6 +178,7 @@ export async function runSmoke(
   assert("sqliteIsTransaction" in probe && probe.sqliteIsTransaction === true);
   assert("nodeVersion" in probe && typeof probe.nodeVersion === "string");
   const report: SmokeReport = {
+    ...buildMetadata(),
     mainPid: process.pid,
     hostPid,
     restartedHostPid,

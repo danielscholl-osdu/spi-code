@@ -418,6 +418,8 @@ function morningShot(
 }
 
 const report: SmokeReport = {
+  version: "0.1.0",
+  commit: "abcdef0",
   mainPid: 101,
   hostPid: 102,
   restartedHostPid: 103,
@@ -512,6 +514,10 @@ it("accepts Sweep headings transformed to uppercase by the rendered stylesheet",
 });
 
 it.each([
+  { version: "v0.1.0" },
+  { version: undefined },
+  { commit: "abc" },
+  { commit: undefined },
   { hostPid: 101 },
   { restartedHostPid: 102 },
   { rendererPids: undefined },
