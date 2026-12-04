@@ -11,6 +11,7 @@ import { allowed, checkSyncDeletes, syncRecursiveDeletes } from "./check-sync-de
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
 const directories: string[] = [];
+const imports = 'import { rmSync, rmdirSync } from "node:fs";\n';
 
 afterEach(async () => {
   for (const directory of directories.splice(0)) {
@@ -42,10 +43,6 @@ describe("synchronous recursive deletes", () => {
     ["computed access", 'fs["rmSync"](file);'],
     ["computed access with a template", "fs[`rmdirSync`](file);"],
     [
-      "computed access through a constant",
-      'import * as fs from "node:fs";\nconst name = "rmSync";\nfs[name](home, { recursive: true });',
-    ],
-    [
       "computed access behind a shadowed constant",
       'import * as fs from "node:fs";\nfunction a() { const name = "rm"; }\nfunction b(name: string) { fs[name](home, { recursive: true }); }',
     ],
@@ -69,7 +66,6 @@ describe("synchronous recursive deletes", () => {
       'const { [name]: remove } = require("fs");\nremove(home);',
     ],
     ["a destructured assignment", "let remove;\n({ rmSync: remove } = fs);\nremove(home);"],
-    ["a shorthand destructured assignment", "let rmSync;\n({ rmSync } = fs);"],
     ["a nested destructured assignment", "let remove;\n[{ rmdirSync: remove }] = [fs];"],
     [
       "a destructured assignment with a key it cannot read",
@@ -97,8 +93,72 @@ describe("synchronous recursive deletes", () => {
     ["an import-equals alias", "import remove = fs.rmSync;"],
     ["a recursive value it cannot read", "rmSync(home, { recursive: deep });"],
     ["a getter", "rmSync(home, { get recursive() { return true; } });"],
+    ["Reflect.get", 'Reflect.get(fs, "rmSync")(home, { recursive: true });'],
+    [
+      "a descriptor lookup",
+      'Object.getOwnPropertyDescriptor(fs, "rmdirSync").value(home, { recursive: true });',
+    ],
+    ["a name in a string passed on", 'vi.spyOn(fs, "rmSync");'],
+    ["a name in a string it keeps", 'const names = ["rmSync"];'],
+    ["a name in a template", "const name = `rmdirSync`;"],
+    ["a name in a literal type", 'type Remove = Pick<typeof fs, "rmSync">;'],
+    ["a key in an object it builds", "const mock = { rmSync: vi.fn() };"],
+    ["a quoted key in an object it builds", 'const mock = { "rmdirSync": vi.fn() };'],
+    ["a computed key in an object it builds", 'const mock = { ["rmSync"]: vi.fn() };'],
+    ["a class member", "class Fake { rmSync() {} }"],
+    ["a type query", "type Remove = typeof rmSync;"],
+    ["a type query on fs", "type Remove = typeof fs.rmSync;"],
+    ["a property read", "const arity = fs.rmSync.length;"],
+    ["a property assigned", "fs.rmSync = () => {};"],
+    ["a local function", "function rmSync(path: string) {}"],
+    ["a local constant", "const rmdirSync = (path: string) => {};"],
+    ["a parameter", "const go = (rmSync: Remove) => {};"],
+    ["an import from another module", 'import { rmSync } from "./fake";'],
+    [
+      "an import of another name under the name",
+      'import { rm as rmSync2, rmSync as rm } from "fs";',
+    ],
+    ["a default import named for it", 'import rmSync from "node:fs";'],
+    ["a namespace import named for it", 'import * as rmdirSync from "node:fs";'],
+    ["a __proto__ key", "rmSync(home, { __proto__: deep });"],
+    ["a quoted __proto__ key", 'rmSync(home, { "__proto__": deep });'],
+    ["a computed __proto__ key", 'rmSync(home, { ["__proto__"]: deep });'],
+    ["a __proto__ key and no recursive key", "fs.rmSync(file, { __proto__: null, force: true });"],
+    ["spread options in the object", "rmSync(home, { recursive: false, ...deep });"],
   ])("finds %s", (_name, source) => {
-    expect(syncRecursiveDeletes(`// header\n${source}\n`)).toHaveLength(1);
+    expect(syncRecursiveDeletes(`${imports}${source}\n`)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a bare call with no import", "rmSync(file);\n", ".ts"],
+    ["a bare call to a local function", "function rmSync(path) {}\nrmSync(file);\n", ".js"],
+    [
+      "a bare call through with",
+      'const fs = require("node:fs");\nwith (fs) { rmSync(file); }\n',
+      ".cjs",
+    ],
+    [
+      "a recursive bare call through with",
+      'const fs = require("fs");\nwith (fs) { rmdirSync(home, { recursive: true }); }\n',
+      ".js",
+    ],
+    [
+      "a bare call with only the other import",
+      'import { rmSync } from "fs";\nrmdirSync(dir);\n',
+      ".ts",
+    ],
+    [
+      "computed access through a constant",
+      'import * as fs from "node:fs";\nconst name = "rmSync";\nfs[name](home, { recursive: true });\n',
+      ".ts",
+    ],
+    ["a shorthand destructured assignment", "let rmSync;\n({ rmSync } = fs);\n", ".ts"],
+  ])("finds %s", (_name, source, extension) => {
+    expect(syncRecursiveDeletes(source, extension).length).toBeGreaterThan(0);
+  });
+
+  it("finds each occurrence of the names in a label", () => {
+    expect(syncRecursiveDeletes("rmSync: for (;;) break rmSync;\n")).toEqual([1, 1]);
   });
 
   it.each([
@@ -127,17 +187,21 @@ describe("synchronous recursive deletes", () => {
     ["recursive off behind a comment", "rmSync(dir, { recursive /* true */: false });"],
     ["a commented-out key", "rmSync(file, { force: true /* , recursive: true */ });"],
     ["an async alias", "const remove = fs.rm;\nawait remove(dir, { recursive: true });"],
-    ["a name in a string", 'vi.spyOn(fs, "rmSync");'],
     [
       "computed access to another name",
       'import * as fs from "node:fs";\nfs["readFileSync"](file);',
     ],
     ["computed access on another object", "table[name](file);"],
-    ["a key in an object it builds", "const mock = { rmSync: vi.fn(), [name]: 1 };"],
-    ["a type query", "type Remove = typeof rmSync;"],
-    ["the declaration itself", "function rmSync(path: string) {}"],
+    ["a key in an object it builds", "const mock = { remove: vi.fn(), [name]: 1 };"],
+    ["a call on another object", "fake.rmSync(file, { force: true });"],
+    [
+      "an import that keeps its name",
+      'import { rmSync as rmSync } from "original-fs";\nrmSync(file);',
+    ],
+    ["a bare call through with and the import", "with (fs) { rmSync(file); }"],
+    ["a string that holds more than the name", 'throw new Error("rmSync failed");'],
   ])("passes %s", (_name, source) => {
-    expect(syncRecursiveDeletes(`${source}\n`)).toEqual([]);
+    expect(syncRecursiveDeletes(`${imports}${source}\n`)).toEqual([]);
   });
 
   it("refuses a file with a syntax error and names the line", () => {
@@ -153,9 +217,9 @@ describe("synchronous recursive deletes", () => {
   it("reports the line of each delete", () => {
     expect(
       syncRecursiveDeletes(
-        "const a = 1;\nrmSync(a, { recursive: true });\nrmSync(a);\nrmdirSync(a, { recursive: true });\n",
+        `${imports}const a = 1;\nrmSync(a, { recursive: true });\nrmSync(a);\nrmdirSync(a, { recursive: true });\n`,
       ),
-    ).toEqual([2, 4]);
+    ).toEqual([3, 5]);
   });
 
   it("passes this repository, and names why for each allowed file", () => {
