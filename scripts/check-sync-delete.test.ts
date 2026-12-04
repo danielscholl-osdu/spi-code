@@ -153,6 +153,11 @@ describe("synchronous recursive deletes", () => {
       ".ts",
     ],
     ["a shorthand destructured assignment", "let rmSync;\n({ rmSync } = fs);\n", ".ts"],
+    [
+      "computed access on a parenthesized awaited import in a JavaScript script",
+      'const files = await (import("node:fs"));\nfiles[key](home);\n',
+      ".js",
+    ],
   ])("finds %s", (_name, source, extension) => {
     expect(syncRecursiveDeletes(source, extension).length).toBeGreaterThan(0);
   });
@@ -278,6 +283,36 @@ describe("synchronous recursive deletes", () => {
       'namespace Holder {\n  export const files = require("fs");\n}\nHolder.files[key](home);',
       [2],
     ],
+    [
+      "computed access on a parenthesized awaited import in a script",
+      '(await (import("node:fs")))[key](home);',
+      [1],
+    ],
+    [
+      "computed access on a parenthesized awaited import variable in a script",
+      'const files = await (import("node:fs"));\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a non-null parenthesized awaited import variable in a script",
+      'const files = (await (import("node:fs")))!;\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a parenthesized awaited import variable cast with as in a script",
+      'const files = await (import("node:fs")) as any;\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a parenthesized awaited import variable that satisfies a type in a script",
+      'const files = await (import("node:fs")) satisfies object;\nfiles[key](home);',
+      [2],
+    ],
+    [
+      "computed access on a parenthesized awaited import variable with a type assertion in a script",
+      'const files = <any>await (import("node:fs"));\nfiles[key](home);',
+      [2],
+    ],
   ])("finds the fs module object in %s", (_name, source, lines) => {
     expect(syncRecursiveDeletes(`${source}\n`)).toEqual(lines);
   });
@@ -309,6 +344,10 @@ describe("synchronous recursive deletes", () => {
       'namespace Holder {\n  const files = require("fs");\n  files.statSync(file);\n}',
     ],
     ["an exported constant of another module", 'export const files = require("./files");'],
+    [
+      "an exported unawaited import consumed through then",
+      'export const fsReady = import("node:fs");\nfsReady.then((fs) => fs.statSync(file));',
+    ],
   ])("passes the fs module object in %s", (_name, source) => {
     expect(syncRecursiveDeletes(`${source}\n`)).toEqual([]);
   });
