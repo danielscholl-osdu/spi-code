@@ -26,7 +26,7 @@ Work is tracked in beads (`bd`, prefix `spicode`), built in parallel worktrees, 
 2. Before you claim a bead and after each handoff, run `bd sync`. "Beads" in `.agents/orchestration/rules.md` has the rest.
 3. One bead, one author, one review, one landing. Anything outside the bead's acceptance becomes a new bead.
 4. A different provider reviews what you wrote, and the pass is recorded on the bead.
-5. Land only with `scripts/land <id>`. Never commit, merge or push to `main` by hand, unless the maintainer asks for a design or process change made there directly.
+5. Land with `scripts/land <id>`. The maintainer can make a direct design or process change by first passing CI on a `land/` branch, then fast-forwarding `main` to that commit.
 6. If a bead labelled `main-broken` is open, fixing it comes first.
 7. Never close a bead without a landed commit or a stated reason.
 
