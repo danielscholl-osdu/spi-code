@@ -1359,7 +1359,6 @@ export async function runWindowsSandboxPreflight(
         if (!live.paths?.includes(systemTarget)) return "write-not-blocked";
       } else if (systemProbe?.code !== 1 || !systemProbe.contents) return "preflight-failed";
       for (const network of [probe("loopback"), probe("outbound")]) {
-        if (network?.code === 0 && network.contents === "0") return "sandbox-not-attested";
         if (network?.code !== 0 || !["7", "28"].includes(network.contents))
           return "preflight-failed";
       }

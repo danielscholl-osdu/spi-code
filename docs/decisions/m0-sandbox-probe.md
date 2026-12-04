@@ -4,6 +4,9 @@
 credential reads and writes outside the checkout. This is the M0 CT-07/CT-09
 spike, not the complete M5 command sandbox.
 
+SPI Code's current build pins `@microsoft/copilot-sdk` 2.0.2. The 1.0.26
+reference below remains part of this probe's 2026-11 observation.
+
 ## Reproduce
 
 From a prepared worktree (`pnpm install --frozen-lockfile`), run the current

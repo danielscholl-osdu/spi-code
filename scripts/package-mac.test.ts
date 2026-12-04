@@ -502,6 +502,7 @@ describe("packaged smoke gate", () => {
     expect(() => assertMxcEvidence(available, resources, "win32", "x64", false)).not.toThrow();
     for (const on of [
       { ...available.on, data: "C:\\Windows\\System32\\where.exe\r\n" },
+      { ...available.on, data: "spi-code-packaged-mxc\r\nextra\r\n" },
       {
         ok: false,
         error: "INFO: Could not find files for the given pattern(s).",

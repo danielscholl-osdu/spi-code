@@ -83,6 +83,7 @@ async function sentinelControl(options: RuntimeOptions, home: string, token: str
     await client.start();
     const session = await client.createSession({
       model: "auto",
+      github: { token, telemetryEnabled: false },
       tools: { availableTools: ["mcp:*"] },
       permissions: { onRequest: stubToolSource.onPermissionRequest },
       enableConfigDiscovery: true,

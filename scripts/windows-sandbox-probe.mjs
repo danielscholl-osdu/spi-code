@@ -18,11 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import {
-  buildSandboxConfig,
-  sandboxToolList,
-  sandboxUnavailable,
-} from "../packages/host/dist/copilot/sandbox.js";
+import { buildSandboxConfig } from "../packages/host/dist/copilot/sandbox.js";
 import { installRoot } from "../packages/host/dist/scopes/confined.js";
 import { windowsCommandLine } from "../packages/host/dist/scopes/confined-windows.js";
 import { PrivilegedGit } from "../packages/host/dist/scopes/git.js";
@@ -50,8 +46,7 @@ const scriptPath = fileURLToPath(import.meta.url);
  * @typedef {{check: string, observation: string, how: string, [key: string]: unknown}} Observation
  * @typedef {{platform: string, arch: string, node: string, electron: string | null,
  * host: Record<string, unknown>, mxc: Record<string, unknown>,
- * copilotSandboxConfig: unknown, copilotToolPolicy: string[],
- * copilotSandboxState: unknown, confinement: Observation[], ownership: Observation[],
+ * confinement: Observation[], ownership: Observation[],
  * notes: string[]}} ProbeReport
  * @typedef {import("@microsoft/mxc-sdk/v1").ContainerRequest} Request
  */
@@ -477,13 +472,6 @@ async function probeMxc(root, workspace, report) {
     },
     appData,
   );
-  report.copilotSandboxConfig = config;
-  report.copilotToolPolicy = sandboxToolList([], sandboxUnavailable("unsupported-platform"), {
-    clonePath: clone,
-    worktreePath: worktree,
-    tempPath: temp,
-  });
-  report.copilotSandboxState = sandboxUnavailable("unsupported-platform");
   if (!windowsConfinementEnabled()) return;
 
   const psFile = join(temp, "windows-probe.ps1");
@@ -785,9 +773,6 @@ export async function probeWindowsSandbox(resources) {
     electron: process.versions.electron ?? null,
     host: { build: await facts(join(system32, "cmd.exe"), ["/d", "/c", "ver"]) },
     mxc: {},
-    copilotSandboxConfig: null,
-    copilotToolPolicy: [],
-    copilotSandboxState: null,
     confinement: [],
     ownership: [],
     notes: ["This probe uses no Copilot session or model turn."],

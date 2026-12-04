@@ -132,6 +132,12 @@ test.each([
   expect(tarCommand("win32", { SystemRoot })).toBe(command);
 });
 
+test("tar command reads SystemRoot case-insensitively from a copied environment", () => {
+  expect(tarCommand("win32", { SYSTEMROOT: String.raw`D:\Windows` })).toBe(
+    String.raw`D:\Windows\System32\tar.exe`,
+  );
+});
+
 test("checksum mismatch never extracts or changes tools, including an existing current", async () => {
   const appData = join(home, "app");
   const installer = new ToolInstaller(appData, manifest(), platform);

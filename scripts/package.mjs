@@ -466,7 +466,6 @@ export function installProductionDependencies(stage, env) {
  * devDependencies: Record<string, string>, build: Record<string, unknown>}} Manifest
  */
 
-/** @param {NodeJS.Platform} [platform] */
 const lockedCodes = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 
 /**
@@ -505,6 +504,7 @@ export async function removeStaging(paths, failed, options = {}) {
   for (const error of errors) console.warn(`Staging left behind after the failure: ${error}`);
 }
 
+/** @param {NodeJS.Platform} [platform] */
 export async function packageDesktop(platform = process.platform) {
   assert(
     platform === process.platform &&

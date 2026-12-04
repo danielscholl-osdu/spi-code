@@ -994,6 +994,25 @@ describe("Copilot runtime boundary", () => {
     },
   );
 
+  it("reads a rejected SDK stop as an unclean shutdown and force-stops", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-stop-rejection-"));
+    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => "token");
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fake.stop.mockRejectedValueOnce(new Error("stop failed"));
+    try {
+      await runtime.start();
+      await runtime.stop();
+      expect(warning).toHaveBeenCalledExactlyOnceWith(
+        "Copilot runtime could not shut down cleanly. Forcing it to stop.",
+      );
+      expect(fake.forceStop).toHaveBeenCalledOnce();
+    } finally {
+      warning.mockRestore();
+      await runtime.stop().catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["idle", "credential change", "app stop"] as const)(
     "bounds a stalled graceful shutdown on %s before retiring the process",
     async (entry) => {

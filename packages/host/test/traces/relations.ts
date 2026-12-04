@@ -5,18 +5,21 @@ import type { SessionEvent } from "@microsoft/copilot-sdk";
 import type { JsonValue } from "@spi-code/threads";
 import type { TraceOp } from "./trace.js";
 
-const copilotHost = /(?<![\w.-])(?:[a-z\d-]+\.)+githubcopilot\.com(?![\w-]|\.[\w-])/iu;
+const copilotHost =
+  /(?<![\w.-])(?:(?:[a-z\d-]+\.)+githubcopilot\.com|copilot-api\.(?:[a-z\d-]+\.)+ghe\.com)(?![\w-]|\.[\w-])/iu;
 const allCopilotHosts = new RegExp(copilotHost, "giu");
 
-const quotaFields = [
+const quotaCarriers = new Set([
   "quotaSnapshots",
   "quota_snapshots",
   "providerQuotas",
+  "monthlyUsage",
+  "budgetMetadata",
+]);
+const quotaDetails = new Set([
   "entitledQuantity",
   "availableQuantity",
-  "monthlyUsage",
   "consumedQuantity",
-  "budgetMetadata",
   "consumed",
   "entitlement",
   "entitlementRequests",
@@ -35,8 +38,11 @@ const quotaFields = [
   "resetDateEpochMs",
   "resetAtEpochMs",
   "quota_reset_at",
-];
-const accountFields = new Set([...quotaFields, "assignmentContext"]);
+  "hasQuota",
+  "accessState",
+  "capacityState",
+]);
+const assignmentContext = "assignmentContext";
 
 const LEAKS: readonly [string, RegExp][] = [
   ["an email address", /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/u],
@@ -45,25 +51,72 @@ const LEAKS: readonly [string, RegExp][] = [
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
   ["a bearer credential", /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/u],
   ["a Copilot API host", copilotHost],
-  ["an account quota figure", new RegExp(`"(?:${quotaFields.join("|")})"\\s*:`, "u")],
   ["an account experiment assignment", /"assignmentContext"\s*:/u],
 ];
 
+function hasQuotaLeak(value: JsonValue, quotaCarrier = false, quotaData = false): boolean {
+  if (typeof value === "string") {
+    try {
+      return hasQuotaLeak(JSON.parse(value) as JsonValue);
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(value)) return value.some((entry) => hasQuotaLeak(entry, quotaCarrier));
+  if (!value || typeof value !== "object") return false;
+  const observation = "type" in value && value.type === "session.quota_observation";
+  return Object.entries(value).some(([key, entry]) => {
+    if (quotaCarriers.has(key)) return true;
+    if (quotaCarrier && quotaDetails.has(key)) return true;
+    if (observation && key === "data") return hasQuotaLeak(entry, false, true);
+    return hasQuotaLeak(entry, quotaCarrier || (quotaData && key === "observation"), false);
+  });
+}
+
 export function findLeaks(text: string): string[] {
-  return LEAKS.flatMap(([name, pattern]) => (pattern.test(text) ? [name] : []));
+  const leaks = LEAKS.flatMap(([name, pattern]) => (pattern.test(text) ? [name] : []));
+  try {
+    if (hasQuotaLeak(JSON.parse(text) as JsonValue)) leaks.push("an account quota figure");
+  } catch {
+    // This helper also receives prose and non-JSON recorder excerpts.
+  }
+  return leaks;
 }
 
 export function maskTraceAccount(value: JsonValue): JsonValue {
-  if (typeof value === "string")
-    return value.replaceAll(allCopilotHosts, "copilot.example.invalid");
-  if (Array.isArray(value)) return value.map(maskTraceAccount);
+  if (typeof value === "string") {
+    const masked = value.replaceAll(allCopilotHosts, "copilot.example.invalid");
+    try {
+      const parsed = JSON.parse(masked) as JsonValue;
+      if (parsed && typeof parsed === "object") return JSON.stringify(maskTraceAccount(parsed));
+    } catch {
+      // Ordinary prose is not JSON.
+    }
+    return masked;
+  }
+  return maskObject(value);
+}
+
+function maskObject(value: JsonValue, quotaCarrier = false, quotaData = false): JsonValue {
+  if (typeof value === "string") return maskTraceAccount(value);
+  if (Array.isArray(value)) return value.map((entry) => maskObject(entry, quotaCarrier));
   if (value && typeof value === "object") {
+    const observation = "type" in value && value.type === "session.quota_observation";
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => !accountFields.has(key))
+        .filter(
+          ([key]) =>
+            key !== assignmentContext &&
+            !quotaCarriers.has(key) &&
+            !(quotaCarrier && quotaDetails.has(key)),
+        )
         .map(([key, entry]) => [
           key.replaceAll(allCopilotHosts, "copilot.example.invalid"),
-          maskTraceAccount(entry),
+          maskObject(
+            entry,
+            quotaCarrier || (quotaData && key === "observation"),
+            observation && key === "data",
+          ),
         ]),
     );
   }

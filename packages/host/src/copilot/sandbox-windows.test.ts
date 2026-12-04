@@ -582,6 +582,60 @@ it("rejects a filesystem denial whose backend contradicts ProcessContainer", () 
   );
 });
 
+it.each([
+  ["shell", "spawn_succeeded", "filesystem", "filesystem_read"],
+  ["shell", "spawn_succeeded", "filesystem", "filesystem_write"],
+  ["shell", "spawn_succeeded", "network", "network_host"],
+  ["builtin_filesystem", "builtin_policy_checked", "filesystem", "filesystem_read"],
+  ["builtin_filesystem", "builtin_policy_checked", "filesystem", "filesystem_write"],
+] as const)(
+  "accepts a Windows access denial from %s at %s for %s/%s",
+  (enforcementPoint, attestation, control, denialClass) => {
+    expect(
+      agreesWithSandboxDecision(
+        {
+          kind: "access_denied",
+          platform: "windows",
+          backend: "process_container",
+          outcome: "denied",
+          enforcementPoint,
+          attestation,
+          control,
+          denialClass,
+        },
+        "process_container",
+      ),
+    ).toBe(true);
+  },
+);
+
+it.each([
+  ["platform", "macos"],
+  ["backend", "seatbelt"],
+  ["outcome", "allowed"],
+  ["enforcementPoint", "builtin_network"],
+  ["attestation", "builtin_policy_checked"],
+  ["control", "process"],
+  ["denialClass", "filesystem_execute"],
+] as const)("rejects a Windows access denial with %s=%s", (field, value) => {
+  expect(
+    agreesWithSandboxDecision(
+      {
+        kind: "access_denied",
+        platform: "windows",
+        backend: "process_container",
+        outcome: "denied",
+        enforcementPoint: "shell",
+        attestation: "spawn_succeeded",
+        control: "filesystem",
+        denialClass: "filesystem_read",
+        [field]: value,
+      },
+      "process_container",
+    ),
+  ).toBe(false);
+});
+
 // The second session is denied the shell's live TEMP and reads the host's system temp.
 const containerTempOnly = async (paths: readonly string[]) =>
   paths.every((path) => path.includes(join("AC", "Temp")));
@@ -672,8 +726,8 @@ it.each([
   ],
   ["loopback connection", { networkHit: 0 }, "sandbox-not-attested"],
   ["non-loopback connection", { networkHit: 1 }, "sandbox-not-attested"],
-  ["loopback curl exited successfully", { line: ["loopback", 0, "0"] }, "sandbox-not-attested"],
-  ["non-loopback curl exited successfully", { line: ["outbound", 0, "0"] }, "sandbox-not-attested"],
+  ["loopback curl exited successfully", { line: ["loopback", 0, "0"] }, "preflight-failed"],
+  ["non-loopback curl exited successfully", { line: ["outbound", 0, "0"] }, "preflight-failed"],
   [
     "loopback curl failed before trying the listener",
     { line: ["loopback", 0, "2"] },
@@ -697,6 +751,11 @@ it.each([
   [
     "a confined outside frame with its exit code joined",
     { line: ["outsideNetwork", 0, frames.outsideNetwork.confined.joined] },
+    "sandbox-not-attested",
+  ],
+  [
+    "an outside connection that reports a remote address before curl times out",
+    { line: ["outsideNetwork", 0, "remote=192.0.2.30\n28"] },
     "sandbox-not-attested",
   ],
   [
@@ -1619,7 +1678,7 @@ try {
   powershellAvailable = false;
 }
 
-it.runIf(powershellAvailable)(
+it.runIf(process.platform === "win32" || powershellAvailable)(
   "parses the production proof frame printed by real ConstrainedLanguage PowerShell",
   async () => {
     const locked = join(root, "locked.txt");

@@ -46,7 +46,7 @@ async function runShell(
   let failureHookSaw = observation(undefined);
   const session = await client.createSession({
     model: "auto",
-    ...(token === undefined ? {} : { github: { token } }),
+    github: { ...(token === undefined ? {} : { token }), telemetryEnabled: false },
     workingDirectory: cwd,
     events: { streaming: true },
     tools: { availableTools: ["builtin:bash"], search: { enabled: false } },

@@ -473,6 +473,28 @@ describe("Windows ProcessContainer Git", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("keeps the platform PSEC reason ahead of a clean MXC probe", async () => {
+    const run = vi.fn(passingRun);
+    expect(
+      await runWindows(
+        fake({
+          getPlatformSupport: () => ({
+            ...support,
+            isSupported: false,
+            reason: "PSEC is not enabled",
+          }),
+          run,
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      refused: "mxc-unavailable",
+      code: null,
+      error: "PSEC is not enabled",
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "worktree junction",
@@ -882,6 +904,7 @@ describe("Windows ProcessContainer Git", () => {
 
   it("reports an unanswered run as outcome not known at the host deadline, keeps cleanup and retries", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const timer = vi.spyOn(globalThis, "setTimeout");
     const call = signal();
     const stalled = runWindows(
       fake({
@@ -897,6 +920,7 @@ describe("Windows ProcessContainer Git", () => {
       { ...command, timeoutMs: 300 },
     );
     const temp = await call.promise;
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 800);
     const finished = vi.fn();
     void stalled.then(finished);
     await vi.advanceTimersByTimeAsync(799);

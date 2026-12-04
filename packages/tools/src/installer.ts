@@ -33,7 +33,8 @@ import { pinnedManifest } from "./pinned-manifest.js";
 const exec = promisify(execFile);
 
 export function windowsSystemRoot(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.SystemRoot;
+  const key = Object.keys(env).find((name) => name.toLowerCase() === "systemroot");
+  const root = key === undefined ? undefined : env[key];
   return root && /^[A-Za-z]:[\\/]/.test(root) ? root : String.raw`C:\Windows`;
 }
 

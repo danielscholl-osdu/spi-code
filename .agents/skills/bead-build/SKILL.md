@@ -58,10 +58,10 @@ Never edit files in the main checkout.
 - Follow `AGENTS.md` and `.agents/orchestration/rules.md`: the MIT header on new source files, no comments that narrate the change.
 - What you learn that a later builder could not get from the code and tests goes in `docs/notes/<area>.md`, in a line or two. Never in `docs/sdlc.md`.
 - A probe, a `spike` bead whose only output is an answer, does not land. Push its branch, write its findings on its bead and stop; it is closed with that reason. Its note lands with the first bead that builds on the answer.
-- Commit with `aipr` and the bead trailer:
+- Commit with a message from the aipr skill when the harness has it; otherwise write a conventional-commit message by hand. Put it in a file and keep the bead trailer:
 
   ```bash
-  git commit -m "$(aipr commit -s)" --trailer "Bead: <id>"
+  git commit -F <message file> --trailer "Bead: <id>"
   ```
 
 - For work that runs long, keep the claim alive: `bd heartbeat <id> --actor <worker>`.

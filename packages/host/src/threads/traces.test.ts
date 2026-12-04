@@ -451,9 +451,9 @@ it("has every field trackTurn reads in at least one recorded event of that type"
 
 it("masks Copilot hosts and account quotas in recorder data", () => {
   const input = {
-    url: "https://api.enterprise.githubcopilot.com/responses",
+    url: "https://copilot-api.acme.ghe.com/responses",
     history: [{ host: "API.Individual.GitHubCopilot.com:443", quotaSnapshots: { chat: 100 } }],
-    other: "https://api.githubcopilot.com.example/path",
+    other: "https://api.githubcopilot.com.Word/path",
   };
   expect(findLeaks(JSON.stringify(input))).toEqual([
     "a Copilot API host",
@@ -470,6 +470,7 @@ it("masks Copilot hosts and account quotas in recorder data", () => {
 
 it("removes account quantities from a recorded quota observation", () => {
   const observation = {
+    hasQuota: false,
     accessState: "allowed",
     capacityState: "available",
     entitledQuantity: 300,
@@ -485,19 +486,34 @@ it("removes account quantities from a recorded quota observation", () => {
   const masked = maskTraceAccount(input);
   expect(masked).toEqual({
     op: input.op,
-    event: {
-      type: input.event.type,
-      data: { observation: { accessState: "allowed", capacityState: "available" } },
-    },
+    event: { type: input.event.type, data: { observation: {} } },
   });
   expect(findLeaks(JSON.stringify(masked))).toEqual([]);
 });
 
+it.each(["quotaSnapshots", "quota_snapshots", "providerQuotas", "monthlyUsage", "budgetMetadata"])(
+  "fails closed on the account quota carrier %s",
+  (field) => {
+    const input = [{ [field]: 42, keep: "value" }];
+    expect(findLeaks(JSON.stringify(input))).toEqual(["an account quota figure"]);
+    const masked = maskTraceAccount(input);
+    expect(masked).toEqual([{ keep: "value" }]);
+    expect(findLeaks(JSON.stringify(masked))).toEqual([]);
+  },
+);
+
+it.each(["remaining", "unlimited", "consumed", "entitlement", "overage", "remainingPercentage"])(
+  "keeps the generic tool argument %s outside a quota carrier",
+  (field) => {
+    const input = { arguments: { [field]: "fixture" }, result: { [field]: 0 } };
+    expect(findLeaks(JSON.stringify(input))).toEqual([]);
+    expect(maskTraceAccount(input)).toEqual(input);
+  },
+);
+
 it.each([
-  "quotaSnapshots",
   "entitledQuantity",
   "availableQuantity",
-  "monthlyUsage",
   "entitlementRequests",
   "remainingPercentage",
   "isUnlimitedEntitlement",
@@ -508,12 +524,35 @@ it.each([
   "consumedQuantity",
   "resetDateEpochMs",
   "percent_remaining",
-])("fails closed on the account quota field %s", (field) => {
-  const input = [{ [field]: 42, keep: "value" }];
+  "hasQuota",
+  "accessState",
+  "capacityState",
+])("fails closed on the quota observation field %s", (field) => {
+  const input = {
+    type: "session.quota_observation",
+    data: { observation: { [field]: 42, keep: "value" } },
+  };
   expect(findLeaks(JSON.stringify(input))).toEqual(["an account quota figure"]);
   const masked = maskTraceAccount(input);
-  expect(masked).toEqual([{ keep: "value" }]);
+  expect(masked).toEqual({
+    type: "session.quota_observation",
+    data: { observation: { keep: "value" } },
+  });
   expect(findLeaks(JSON.stringify(masked))).toEqual([]);
+});
+
+it("removes quota state encoded inside a JSON string", () => {
+  const encoded = JSON.stringify({
+    type: "session.quota_observation",
+    data: { observation: { hasQuota: false, remaining: 12 } },
+  });
+  expect(findLeaks(JSON.stringify({ output: encoded }))).toEqual(["an account quota figure"]);
+  expect(maskTraceAccount({ output: encoded })).toEqual({
+    output: JSON.stringify({
+      type: "session.quota_observation",
+      data: { observation: {} },
+    }),
+  });
 });
 
 it("removes assignment context from model events", () => {

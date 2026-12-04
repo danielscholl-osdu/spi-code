@@ -31,6 +31,8 @@ const argv = [
   "",
   'slash\\"quote',
   "slash\\\\",
+  "|<>",
+  'C:\\work tree "quoted"\\commit.txt',
 ];
 const windowsSystemSpawnTimeoutMs = 30_000;
 
@@ -319,6 +321,7 @@ it.skipIf(process.platform !== "win32")(
       await rm(root, { recursive: true, force: true });
     }
   },
+  120_000,
 );
 
 it("clears inherited MXC resolver overrides before an unconfigured host refuses", async () => {

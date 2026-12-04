@@ -22,13 +22,13 @@ Builders, reviewers and orchestrators all follow these. A brief can add to them;
 - Before you claim: `bd sync`, then `bd show <id>` to see the bead is still free, then claim, then `bd sync` again so the other machine sees the claim.
 - Before you read a bead someone on the other machine may have written to (a brief, a ruling, a verdict, an evidence note): `bd sync`.
 - After the writes of a handoff (the evidence note, a verdict, a ruling, a stage label, a new bead): `bd sync`. Once per handoff, not once per write.
-- While a sync runs, every other `bd` command on that machine waits for it, silently, for up to a minute. Give `bd` commands a two-minute timeout and never kill one that is waiting.
+- A `bd` command can wait silently for up to a minute behind a sync, and `bd sync` can take a few minutes while it pushes. Never wrap `bd` in `timeout` or kill it; report one still waiting after five minutes.
 - Exit 0 means published. Exit 3 is a lost race: run it again. Exit 2 is a conflict and exit 4 a stuck working set: stop and tell the orchestrator. Never resolve either yourself.
 - Never run `bd dolt push --force`, and never add, change or remove the Dolt remote. It is never the git origin: that repository is public, and bd offers to adopt it when no remote is set.
 
 ## Commits
 
-- `git commit -m "$(aipr commit -s)" --trailer "Bead: <id>"`. If `aipr` fails, write a conventional-commit message yourself and keep the trailer.
+- Commit messages come from the aipr skill when the harness has it; otherwise write a conventional-commit message by hand. Put it in a file and run `git commit -F <message file> --trailer "Bead: <id>"`, with no `-s`. The aipr CLI is retired.
 - No AI attribution: no `Co-authored-by` naming an agent, no "Generated with" line. `scripts/land` refuses both. Before you stop: `git log main..HEAD --format=%B | grep -i co-authored-by` prints nothing.
 - New source files start with the MIT header in `AGENTS.md`. No comments that narrate the change.
 

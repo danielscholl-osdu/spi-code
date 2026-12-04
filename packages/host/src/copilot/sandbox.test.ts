@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { spawnSync } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { EventEmitter, once } from "node:events";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -19,12 +19,31 @@ import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import capture from "../../test/fixtures/sandbox-sdk-2.0.2.json" with { type: "json" };
 import { askingPermission } from "../threads/permissions.js";
-import { buildSandboxConfig, type SandboxWorkspace, sandboxTimeoutMs } from "./sandbox.js";
+import {
+  agreesWithSandboxDecision,
+  buildSandboxConfig,
+  type SandboxWorkspace,
+  sandboxTimeoutMs,
+} from "./sandbox.js";
 import {
   type CheckedPermissionHandler,
   openSandboxedThread,
   type ThreadSessionOptions,
 } from "./thread-session.js";
+
+const networkFault = vi.hoisted(() => ({ hostUnreachable: false }));
+vi.mock("node:net", async (original) => {
+  const actual = await original<typeof import("node:net")>();
+  return {
+    ...actual,
+    createConnection: (options: Parameters<typeof createConnection>[0]) => {
+      if (!networkFault.hostUnreachable) return actual.createConnection(options);
+      const socket = Object.assign(new EventEmitter(), { destroy: () => {} });
+      queueMicrotask(() => socket.emit("error", new Error("loopback unavailable")));
+      return socket;
+    },
+  };
+});
 
 const roots = {
   clone: resolve("managed", "clone"),
@@ -178,6 +197,7 @@ type Fault =
   | "malformed-execute"
   | "managed-approval"
   | "different-command"
+  | "wrong-call-id"
   | "no-decision"
   | "early-contradiction";
 
@@ -246,7 +266,7 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
           const request = {
             kind: "shell",
             fullCommandText: fault === "different-command" ? "different" : shellCommand(call),
-            toolCallId: call.toolCallId,
+            toolCallId: fault === "wrong-call-id" ? "different-call" : call.toolCallId,
             managedApprovalRequired: fault === "managed-approval",
           } as PermissionRequest;
           if ((await permission(request))?.kind !== "approve-once") {
@@ -281,11 +301,7 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
             connection.destroy();
           }
           const deniedWrite = `${capture.shell.filesystemDenial}\n`;
-          const names = [
-            ...capture.shell.names,
-            "COPILOT_AUTO_UPDATE",
-            "COPILOT_TELEMETRY_DISABLED",
-          ];
+          const names = [...capture.shell.names];
           if (fault === "environment-name") names.push("COPILOT_SDK_AUTH_TOKEN");
           if (fault === "environment-malformed") names.push("PATH ");
           let gitStatus = 0;
@@ -370,15 +386,7 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
         }),
       },
     },
-    createSession: vi.fn(
-      async (options: CreateSessionOptions & { readonly availableTools?: string[] }) => {
-        // The platform test reads the initial list independently of the wire shape.
-        Object.defineProperty(options, "availableTools", {
-          get: () => options.tools?.availableTools,
-        });
-        return open(options);
-      },
-    ),
+    createSession: vi.fn(async (options: CreateSessionOptions) => open(options)),
     resumeSession: vi.fn(async (_id: string, options: ResumeSessionOptions) => {
       incarnation++;
       return open(options);
@@ -400,6 +408,9 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
     },
     advanceRevision: () => {
       revision++;
+    },
+    setRevision: (next: number) => {
+      revision = next;
     },
     changeIncarnation: () => {
       incarnation++;
@@ -458,6 +469,7 @@ describe("Copilot sandbox preflight and proof", () => {
   });
   afterEach(async () => {
     vi.useRealTimers();
+    networkFault.hostUnreachable = false;
     await rm(root, { recursive: true, force: true });
   });
 
@@ -466,6 +478,51 @@ describe("Copilot sandbox preflight and proof", () => {
   };
   const toolList = (reads: string[], writes: string[] = []) => ({
     tools: { availableTools: [...customOnly, ...reads, ...writes], filterPrecedence: "excluded" },
+  });
+
+  it.each([
+    ["shell", "spawn_succeeded", "filesystem", "filesystem_read"],
+    ["shell", "spawn_succeeded", "filesystem", "filesystem_write"],
+    ["shell", "spawn_succeeded", "network", "network_host"],
+    ["builtin_filesystem", "builtin_policy_checked", "filesystem", "filesystem_read"],
+    ["builtin_filesystem", "builtin_policy_checked", "filesystem", "filesystem_write"],
+  ] as const)(
+    "accepts a macOS access denial from %s at %s for %s/%s",
+    (enforcementPoint, attestation, control, denialClass) => {
+      expect(
+        agreesWithSandboxDecision({
+          kind: "access_denied",
+          platform: "macos",
+          outcome: "denied",
+          enforcementPoint,
+          attestation,
+          control,
+          denialClass,
+        }),
+      ).toBe(true);
+    },
+  );
+
+  it.each([
+    ["platform", "windows"],
+    ["outcome", "allowed"],
+    ["enforcementPoint", "builtin_network"],
+    ["attestation", "builtin_policy_checked"],
+    ["control", "process"],
+    ["denialClass", "filesystem_execute"],
+  ] as const)("rejects a macOS access denial with %s=%s", (field, value) => {
+    expect(
+      agreesWithSandboxDecision({
+        kind: "access_denied",
+        platform: "macos",
+        outcome: "denied",
+        enforcementPoint: "shell",
+        attestation: "spawn_succeeded",
+        control: "filesystem",
+        denialClass: "filesystem_read",
+        [field]: value,
+      }),
+    ).toBe(false);
   });
 
   it.each([undefined, "session-prior"])(
@@ -545,6 +602,68 @@ describe("Copilot sandbox preflight and proof", () => {
     },
   );
 
+  it.each(["sibling", "outside"] as const)(
+    "refuses when the %s canary was planted before the preflight",
+    async (target) => {
+      const runtime = makeRuntime(root, paths);
+      const update = runtime.session.rpc.options.update;
+      const normal = update.getMockImplementation();
+      update.mockImplementationOnce(async (request) => {
+        const script = request.tools?.shell?.initScripts?.[0]?.path;
+        if (!script) throw new Error("Expected the preflight init script.");
+        await writeFile(join(script, "..", target), "planted");
+        return normal ? normal(request) : capture.update;
+      });
+      const thread = await runtime.open();
+      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+      await thread.release();
+    },
+  );
+
+  it("refuses a symlinked append target before running the shell", async () => {
+    const pointer = join(paths.worktreePath ?? "", ".git");
+    const realPointer = join(root, "real-pointer");
+    await rm(pointer);
+    await writeFile(realPointer, "gitdir: fixture\n");
+    await symlink(realPointer, pointer);
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    await thread.release();
+  });
+
+  it.each(["system temp", "worktree", "clone"] as const)(
+    "refuses scratch below the %s before running the shell",
+    async (location) => {
+      const scratch =
+        location === "system temp"
+          ? await realpath(await mkdtemp(join(tmpdir(), "spicode-sandbox-scratch-")))
+          : location === "worktree"
+            ? (paths.worktreePath ?? "")
+            : (paths.clonePath ?? "");
+      const runtime = makeRuntime(scratch, paths);
+      try {
+        const thread = await runtime.open();
+        expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+        expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+        await thread.release();
+      } finally {
+        if (location === "system temp") await rm(scratch, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("refuses when the host cannot reach its own loopback listener", async () => {
+    networkFault.hostUnreachable = true;
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+    await thread.release();
+  });
+
   it.for([
     ["write", "write-not-blocked"],
     ["outside-denial", "preflight-failed"],
@@ -569,6 +688,7 @@ describe("Copilot sandbox preflight and proof", () => {
     ["malformed-execute", "preflight-failed"],
     ["managed-approval", "preflight-failed"],
     ["different-command", "preflight-failed"],
+    ["wrong-call-id", "preflight-failed"],
   ] as const)("keeps only SPI tools when canaries record %s", async ([fault, reason]) => {
     const runtime = makeRuntime(root, paths, fault);
     const thread = await runtime.open();
@@ -577,6 +697,23 @@ describe("Copilot sandbox preflight and proof", () => {
     expect(await runtime.permission(readRequest(join(root, "linked", "file")))).toEqual(rejected);
     await thread.send({ prompt: "Ask" });
     expect(runtime.session.send).toHaveBeenCalledOnce();
+    await thread.release();
+  });
+
+  it("rejects supported false when every capability is present", async () => {
+    const runtime = makeRuntime(root, paths);
+    runtime.client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({
+      ...capture.support,
+      supported: false,
+      reason: "Host disabled the sandbox",
+    } as unknown as typeof capture.support);
+    const thread = await runtime.open();
+    expect(thread.sandbox).toEqual({
+      ...attestationFailure,
+      reason: "unsupported-host",
+      detail: "Host disabled the sandbox",
+    });
+    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
     await thread.release();
   });
 
@@ -1079,6 +1216,43 @@ describe("Copilot sandbox preflight and proof", () => {
     },
   );
 
+  it("requires an event-current read after the caller decides a late approval", async () => {
+    let exercised = 0;
+    for (let eventHops = 0; eventHops < 10; eventHops++) {
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open();
+      const getState = runtime.session.rpc.sandbox.getState;
+      const decisionRead = deferred<Snapshot>();
+      getState.mockReturnValueOnce(decisionRead.promise);
+      let verdict: typeof approved | typeof rejected | undefined;
+      const approval = Promise.resolve(
+        runtime.permission(writeRequest(join(root, "linked", "late.txt"))),
+      ).then((result) => {
+        verdict = result;
+        return result;
+      });
+      await vi.waitFor(() => expect(getState).toHaveBeenCalledTimes(4));
+      decisionRead.resolve(runtime.snapshot());
+      for (let hop = 0; hop < eventHops; hop++) await Promise.resolve();
+      if (verdict) {
+        await thread.release();
+        continue;
+      }
+
+      exercised++;
+      const eventRead = deferred<Snapshot>();
+      getState.mockReturnValueOnce(eventRead.promise);
+      runtime.emit("sandbox.decision", capture.nativeDenial);
+      for (let hop = 0; hop < 6; hop++) await Promise.resolve();
+      expect(verdict).toBeUndefined();
+      eventRead.resolve(runtime.snapshot());
+      expect(await approval).toEqual(approved);
+      expect(thread.sandbox).toEqual(confined);
+      await thread.release();
+    }
+    expect(exercised).toBeGreaterThan(0);
+  });
+
   it.for([
     ["while asked", "contradiction", undefined],
     ["while checking a decision", "contradiction", undefined],
@@ -1510,6 +1684,42 @@ describe("Copilot sandbox preflight and proof", () => {
     expect((await thread.send({ prompt: "Ask" })).sandbox).toMatchObject(attestationFailure);
     expect(update).toHaveBeenLastCalledWith(customUpdate);
     await thread.release();
+  });
+
+  it("rejects a lower revision after recording the tool-list-only update allowance", async () => {
+    const runtime = makeRuntime(root, paths);
+    const update = runtime.session.rpc.options.update;
+    const normal = update.getMockImplementation();
+    if (!normal) throw new Error("Expected the runtime fixture.");
+    update.mockImplementationOnce(normal).mockImplementationOnce(async (request) => {
+      const result = await normal(request);
+      runtime.advanceRevision();
+      return result;
+    });
+    const thread = await runtime.open();
+    runtime.setRevision(capture.state.revision);
+    const request = writeRequest(join(root, "linked", "lower-revision.txt"));
+    expect(await runtime.permission(request)).toEqual(rejected);
+    expect(thread.sandbox).toEqual({
+      ...attestationFailure,
+      detail: "The sandbox policy revision changed.",
+    });
+    await thread.release();
+  });
+
+  it("rejects an approval that resolves after the session is released", async () => {
+    const runtime = makeRuntime(root, paths);
+    const thread = await runtime.open();
+    const pending = deferred<typeof approved>();
+    runtime.onPermissionRequest.mockReturnValueOnce(pending.promise);
+    const approval = runtime.permission(writeRequest(join(root, "linked", "released.txt")));
+    await vi.waitFor(() => expect(runtime.onPermissionRequest).toHaveBeenCalledOnce());
+    await thread.release();
+    expect(await approval).toEqual(rejected);
+    pending.resolve(approved);
+    expect(await runtime.permission(readRequest(join(root, "clone", "after.txt")))).toEqual(
+      rejected,
+    );
   });
 
   it.for([
@@ -1946,7 +2156,9 @@ describe("Copilot sandbox preflight and proof", () => {
     const thread = await runtime.open(undefined, "win32");
     expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
     expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "unsupported-platform" });
-    expect(runtime.client.createSession.mock.calls[0]?.[0].availableTools).toEqual(customOnly);
+    expect(runtime.client.createSession.mock.calls[0]?.[0].tools?.availableTools).toEqual(
+      customOnly,
+    );
     runtime.emit("sandbox.decision", { ...capture.decisions[0], allowBypass: true });
     expect((await thread.send({ prompt: "Ask" })).sandbox).toEqual({
       kind: "not-confined",
