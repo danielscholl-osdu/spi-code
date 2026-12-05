@@ -3,7 +3,16 @@
 
 import { spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -1760,6 +1769,8 @@ describe("Copilot sandbox preflight and proof", () => {
     expect(runtime.session.disconnect).toHaveBeenCalledTimes(1);
     expect(runtime.client.forceStop).toHaveBeenCalledTimes(detach === "resolves" ? 0 : 1);
     expect(thread.connected).toBe(false);
+    await thread.release();
+    expect((await readdir(root)).filter((name) => name.startsWith("shell-"))).toEqual([]);
   });
 
   it("records a newer revision after the successful tool-list-only update and consumes that allowance", async () => {

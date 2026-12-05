@@ -6,6 +6,10 @@ Copilot tool observations have no SDK turn key: the host binds their sender to t
 active serialized turn; a callback from an earlier turn arriving during a later
 turn cannot be distinguished. Callbacks outside a turn are logged and dropped.
 
+In the Copilot sandbox tests, a rejected send can precede completion of the session's
+`shell-*` cleanup. Await `release()` before removing the fixture root. On Windows,
+overlapping recursive removals can fail with `EPERM` on the shell directory.
+
 The host's stores borrow one `openStore` connection; only `openRunStore` owns an
 extra connection for external callers.
 
