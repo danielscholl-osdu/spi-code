@@ -25,6 +25,7 @@ import { midSweep } from "../sweep/test-helper.js";
 import { EnvelopeBadge } from "./EnvelopeBadge.js";
 import { EvidencePage } from "./EvidencePage.js";
 import { SelectionEvidenceChip, SweepEvidence } from "./EvidenceTab.js";
+import { readFork } from "./FailedReads.js";
 import { expectEvidenceMarks, expectNoEvidenceMarks } from "./marks.test-helper.js";
 import { SectionEvidence } from "./SectionEvidence.js";
 import { SweepLine, type SweepLineSnapshot } from "./SweepLine.js";
@@ -1146,11 +1147,11 @@ it.each([
   }
 });
 
-it("groups failed radar records by their collecting area", async () => {
-  const record = {
-    ...failedRead("merged MRs", "gitlab unavailable", "osdu/platform/system/indexer-service"),
-    area: "radar" as const,
-  };
+it.each([
+  ["GitHub", "Azure/osdu-spi-partition", "GitHub timed out"],
+  ["GitLab", "osdu/platform/system/indexer-service", "GitLab timed out"],
+] as const)("groups a failed radar %s read by its collecting area", async (_, source, words) => {
+  const record = { ...failedRead("read", "timeout", source), area: "radar" as const };
   const view = await render(
     <SweepEvidence snapshot={{ ...snapshot(areas()), reads: [record] }} sweep={null} now={now} />,
   );
@@ -1158,9 +1159,39 @@ it("groups failed radar records by their collecting area", async () => {
     const row = failedRows(view.container)[0];
     expect(row?.dataset.source).toBe("radar");
     expect(row?.querySelector(".sweep-name")?.textContent).toBe("Upstream radar");
+    expect(row?.querySelector(".sweep-outcome")?.textContent).toBe(
+      `${words} · ${source.startsWith("Azure") ? "partition" : "indexer"}`,
+    );
   } finally {
     await view.cleanup();
   }
+});
+
+it("keeps non-radar failures in the source group", async () => {
+  const record = {
+    ...failedRead("fork-runs", "timeout", "Azure/osdu-spi-partition"),
+    area: "runs" as const,
+  };
+  const view = await render(
+    <SweepEvidence snapshot={{ ...snapshot(areas()), reads: [record] }} sweep={null} now={now} />,
+  );
+  try {
+    const row = failedRows(view.container)[0];
+    expect(row?.dataset.source).toBe("github");
+    expect(row?.querySelector(".sweep-name")?.textContent).toBe("GitHub issues and PRs");
+    expect(row?.querySelector(".sweep-outcome")?.textContent).toBe("GitHub timed out · partition");
+  } finally {
+    await view.cleanup();
+  }
+});
+
+it("owns a failed fork-runs read from its source", () => {
+  expect(
+    readFork({
+      ...failedRead("fork-runs", "HTTP 504", "Azure/osdu-spi-partition"),
+      area: "runs",
+    }),
+  ).toEqual({ forge: "github", fork: "partition" });
 });
 
 it("keeps local saves and dropped caches out of forge groups and service lists", async () => {

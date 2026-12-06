@@ -455,6 +455,38 @@ test("a null merged MR head keeps every MR and service in the radar fact", async
   expect(recorded.paths.filter((path) => path.includes("/merge_requests/4/diffs"))).toEqual([]);
 });
 
+test("an open MR with a null head keeps normal MRs and parses as radar facts", async () => {
+  const recorded = recording({
+    mrs: [
+      mr(1),
+      {
+        ...mr(2),
+        sha: null,
+        detailed_merge_status: "commits_status",
+      },
+    ],
+  });
+  const result = await readRadar(
+    new Gh(recorded.exec),
+    new Glab(recorded.exec),
+    {},
+    emptyRadarState(),
+    ctx,
+  );
+  expect(result.services.partition?.mrs).toHaveLength(2);
+  expect(result.services.partition?.mrs[0]).toMatchObject({ iid: 1, headSha: "head1" });
+  expect(result.services.partition?.mrs[1]).toMatchObject({
+    iid: 2,
+    headSha: null,
+    mergeStatus: "commits_status",
+  });
+  expect(result.services.partition?.mrs[1]).not.toHaveProperty("paths");
+  expect(recorded.paths.filter((path) => path.includes("/merge_requests/2/diffs"))).toEqual([]);
+  const { reads: _reads, ...data } = result;
+  const parsed = factsSchema.parse({ ...emptyFacts(), radar: { data } });
+  expect(parsed.radar.data?.services.partition?.mrs[1]?.headSha).toBeNull();
+});
+
 test("MR lists paginate through the forge until the short page", async () => {
   const recorded = recording({ many: true });
   const result = await readRadar(

@@ -89,16 +89,18 @@ function forgeName(source: WindowSource): string {
   return source === "upstream" || source === "radar" ? "GitLab" : "GitHub";
 }
 
-function windowSource({ source, object, area }: ReadRecord): WindowSource {
+function sourceWindowSource({ source, object }: ReadRecord): WindowSource {
   if (source === "persist" && object !== "save" && object !== "load") return "local-cache";
-  if (area && Object.hasOwn(RECORDED_SOURCES, area))
-    return RECORDED_SOURCES[area as keyof typeof RECORDED_SOURCES];
   if (Object.hasOwn(RECORDED_SOURCES, source))
     return RECORDED_SOURCES[source as keyof typeof RECORDED_SOURCES];
   // Flat SPI repo records lack their collecting area; unrelated paths are not forge sources.
   if (/^osdu\/platform(?:\/[\w.-]+)*$/.test(source)) return "upstream";
   if (/^[\w.-]+\/osdu-spi(?:-[\w.-]+)?$/.test(source)) return "github";
   return "other";
+}
+
+function windowSource(record: ReadRecord): WindowSource {
+  return record.area === "radar" ? "radar" : sourceWindowSource(record);
 }
 
 function serviceName(record: ReadRecord, source: WindowSource): string | undefined {
@@ -128,17 +130,10 @@ function serviceName(record: ReadRecord, source: WindowSource): string | undefin
 
 /** The fork a GitHub or GitLab read belongs to, by the same names Failed reads groups under. */
 export function readFork(record: ReadRecord): { forge: "github" | "gitlab"; fork: string } | null {
-  const source = windowSource(record);
-  if (source !== "github" && source !== "upstream" && source !== "radar") return null;
+  const source = sourceWindowSource(record);
+  if (source !== "github" && source !== "upstream") return null;
   const fork = serviceName(record, source);
-  const forge =
-    source === "radar" && /^osdu\/platform(?:\/[\w.-]+)*$/.test(record.source)
-      ? "gitlab"
-      : source === "radar"
-        ? "github"
-        : source === "github"
-          ? "github"
-          : "gitlab";
+  const forge = source === "github" ? "github" : "gitlab";
   return fork === undefined ? null : { forge, fork };
 }
 
@@ -175,6 +170,7 @@ export function failedReadGroups(
     string,
     {
       source: WindowSource;
+      forge: string;
       row: string | undefined;
       code: FailureCode;
       services: Set<string>;
@@ -185,18 +181,21 @@ export function failedReadGroups(
     if (record.failure === undefined) continue;
     const code = failureCode(record.failure);
     const source = windowSource(record);
+    const forge = source === "radar" ? forgeName(sourceWindowSource(record)) : "";
     const service = serviceName(record, source);
     const row = rowOf({ source, service });
-    const key = JSON.stringify([source, code, row ?? null]);
+    const key = JSON.stringify(
+      source === "radar" ? [source, forge, code, row ?? null] : [source, code, row ?? null],
+    );
     let group = groups.get(key);
     if (!group) {
-      group = { source, row, code, services: new Set(), details: new Set() };
+      group = { source, forge, row, code, services: new Set(), details: new Set() };
       groups.set(key, group);
     }
     if (service !== undefined) group.services.add(service);
     group.details.add(`${record.source} · ${record.object}: ${record.failure}`);
   }
-  return [...groups].map(([key, { source, row, code, services, details }]) => {
+  return [...groups].map(([key, { source, forge, row, code, services, details }]) => {
     const subject =
       code === "budget" ||
       code === "throttled" ||
@@ -204,7 +203,7 @@ export function failedReadGroups(
       source === "releases" ||
       source === "upstream" ||
       source === "radar"
-        ? forgeName(source)
+        ? forge || forgeName(source)
         : "";
     return {
       key,
