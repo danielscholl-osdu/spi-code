@@ -26,6 +26,7 @@ const services = [
   { id: "entitlements", upstream: ENT, repo: "Azure/osdu-spi-entitlements", seeded: "2026-08-04" },
 ];
 const ctx = createContext({ fleet: fleetOf(services), clock: { now: () => FIXTURE_NOW } });
+const branches = { partition: "master", entitlements: "master" } as const;
 const later = createContext({
   fleet: ctx.fleet,
   clock: { now: () => new Date("2026-10-13T00:00:00Z") },
@@ -145,11 +146,21 @@ test("merged fork PRs are kept by number and later reads ask only since the newe
 
 test("a failed merged-MR read keeps the last good list; a paged-out project stays unread", async () => {
   const state = emptyLedgerState();
-  const result = await readMerged(new Glab(exec({ p0: mr(), p1: mr(true) }).exec), state, ctx);
+  const result = await readMerged(
+    new Glab(exec({ p0: mr(), p1: mr(true) }).exec),
+    state,
+    ctx,
+    branches,
+  );
   expect(result.merged.partition?.map((m) => m.iid)).toEqual([826]);
   expect(result.merged.entitlements).toBeUndefined();
   expect(result.reads[1]?.completeness).toMatchObject({ kind: "cut", read: 1, total: 2 });
-  const failed = await readMerged(new Glab(exec(new Error("timeout")).exec), state, later);
+  const failed = await readMerged(
+    new Glab(exec(new Error("timeout")).exec),
+    state,
+    later,
+    branches,
+  );
   expect(failed.merged.partition?.map((m) => m.iid)).toEqual([826]);
   expect(failed.reads[0]).toMatchObject({
     failure: expect.stringContaining("timeout"),
@@ -157,11 +168,25 @@ test("a failed merged-MR read keeps the last good list; a paged-out project stay
   });
 });
 
+test("merged MRs query the default branch of each project", async () => {
+  const source = exec({ p0: mr(), p1: mr() });
+  const result = await readMerged(new Glab(source.exec), emptyLedgerState(), ctx, {
+    partition: "main",
+    entitlements: "master",
+  });
+  expect(result.merged.partition).toHaveLength(1);
+  expect(result.merged.entitlements).toHaveLength(1);
+  expect(source.queries).toHaveLength(1);
+  expect(source.queries[0]).toContain(`targetBranches: ["main"]`);
+  expect(source.queries[0]).toContain(`targetBranches: ["master"]`);
+});
+
 test("unread projects and alias-scoped GraphQL errors have their own failure records", async () => {
   const merged = await readMerged(
     new Glab(exec({ p0: mr(), p1: null }).exec),
     emptyLedgerState(),
     ctx,
+    branches,
   );
   expect(merged.reads.filter((r) => r.failure).map((r) => r.source)).toEqual([ENT]);
   const result = await readPortPrs(

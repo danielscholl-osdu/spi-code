@@ -193,7 +193,9 @@ function recording() {
           },
         };
       } else if (cmd === "glab" && query) {
-        data = { data: { p0: { mergeRequests: { nodes: [], pageInfo: { hasNextPage: false } } } } };
+        data = query.includes("rootRef")
+          ? { data: { p0: { repository: { rootRef: "master" } } } }
+          : { data: { p0: { mergeRequests: { nodes: [], pageInfo: { hasNextPage: false } } } } };
       } else if (args.includes("status") || args[1] === "user") {
         return { stdout: "", stderr: "", exit: 0 };
       } else if (path.endsWith("SYNC_LAST_EVALUATED_SHA")) {

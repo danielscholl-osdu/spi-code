@@ -440,13 +440,13 @@ export const REST_SHAPES: readonly RestShape[] = [
     "operator",
   ),
   shape("user", "gh", "rest", "user", ".login", "operator"),
-  shape("upstream branch", "glab", "rest", `${PROJECT}repository/branches/master`),
+  shape("upstream branch", "glab", "rest", `${PROJECT}repository/branches/${ENCODED}`),
   shape("upstream compare", "glab", "rest", `${PROJECT}repository/compare\\?from=${SHA}&to=${SHA}`),
   shape(
     "open merge requests",
     "glab",
     "rest",
-    `${PROJECT}merge_requests\\?state=opened&target_branch=master&${GITLAB_PAGE}`,
+    `${PROJECT}merge_requests\\?state=opened&target_branch=${ENCODED}&${GITLAB_PAGE}`,
   ),
   shape(
     "merge request diffs",
@@ -573,10 +573,16 @@ export const GRAPHQL_BLOCKS: readonly BlockTemplate[] = [
     pattern: tpl`${"(?<key>repository)"} ( owner : ${OWNER} name : ${REPO_NAME} ) {${`(?: p\\d+ : object \\( expression : ${EXPRESSION} \\) \\{ \\.\\.\\. on Blob \\{ text \\} \\})+`} }`,
   },
   {
+    id: "default branches",
+    cmd: "glab",
+    class: "public-content",
+    pattern: tpl`${"(?<key>p\\d+)"} : project ( fullPath : ${`"(?<project>${NAME}(?:/${NAME})+)"`} ) { repository { rootRef } }`,
+  },
+  {
     id: "merged requests",
     cmd: "glab",
     class: "public-content",
-    pattern: tpl`${"(?<key>p\\d+)"} : project ( fullPath : ${`"(?<project>${NAME}(?:/${NAME})+)"`} ) { mergeRequests ( state : merged targetBranches : [ "master" ] mergedAfter : ${STR} first : ${N} ) { pageInfo { hasNextPage } nodes { iid title webUrl mergedAt diffHeadSha } } }`,
+    pattern: tpl`${"(?<key>p\\d+)"} : project ( fullPath : ${`"(?<project>${NAME}(?:/${NAME})+)"`} ) { mergeRequests ( state : merged targetBranches : [ ${STR} ] mergedAfter : ${STR} first : ${N} ) { pageInfo { hasNextPage } nodes { iid title webUrl mergedAt diffHeadSha } } }`,
   },
 ];
 

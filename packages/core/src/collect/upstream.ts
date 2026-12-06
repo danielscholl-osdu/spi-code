@@ -9,11 +9,16 @@ import type { PastPrFact, RepoFact, SyncRange, SyncRangeRead, UpstreamCommit, Up
 import { upstreamCommit } from "../facts-schema.js";
 import { encodeProject, type Glab } from "../forge.js";
 import { classifyPr } from "../model/attribution.js";
+import { branchObject, DEFAULT_BRANCH_OBJECT } from "../upstream/branch.js";
 import { errorText, pool } from "../util.js";
 import { usedAtSchema } from "./recency.js";
 
 interface RawBranch {
   commit: { id: string; committed_date?: string; created_at?: string; web_url?: string };
+}
+
+interface RawProject {
+  repository?: { rootRef?: string | null } | null;
 }
 
 interface RawCompare {
@@ -87,6 +92,44 @@ function rangeKey(
 
 const sameKey = (one: SyncRangeKey, other: SyncRangeKey) =>
   one.pr === other.pr && one.fromSha === other.fromSha && one.toSha === other.toSha;
+
+async function readDefaultBranches(
+  glab: Glab, forks: readonly Fork[], ctx: CoreContext,
+): Promise<{ branches: Record<string, string>; reads: ReadRecord[] }> {
+  const branches: Record<string, string> = {};
+  const reads: ReadRecord[] = [];
+  if (!forks.length) return { branches, reads };
+  const fields = forks.map((fork, i) =>
+    `p${i}: project(fullPath: ${JSON.stringify(fork.upstream)}) { repository { rootRef } }`);
+  let data: Record<string, RawProject | null> = {};
+  let failure: unknown;
+  try {
+    data = await glab.graphql<Record<string, RawProject | null>>(`query { ${fields.join(" ")} }`);
+  } catch (error) {
+    failure = error;
+  }
+  forks.forEach((fork, i) => {
+    const read: ReadRecord = {
+      source: fork.upstream,
+      object: DEFAULT_BRANCH_OBJECT,
+      observedAt: ctx.clock.now().toISOString(),
+      completeness: { kind: "complete" },
+    };
+    const branch = data[`p${i}`]?.repository?.rootRef;
+    if (failure !== undefined || !branch) {
+      reads.push({
+        ...read,
+        failure: failure !== undefined
+          ? errorText(failure)
+          : `GitLab project has no readable default branch`,
+      });
+      return;
+    }
+    branches[fork.upstream] = branch;
+    reads.push(read);
+  });
+  return { branches, reads };
+}
 
 function pastProved(repo: RepoFact, read: ReadRecord | undefined, areaFailed: boolean): boolean {
   return !!read && !areaFailed && read.source === "github" && read.object === repo.repo
@@ -228,12 +271,15 @@ export async function readUpstream(
   evaluated: Record<string, string | undefined> = {},
 ): Promise<{ upstream: Record<string, UpstreamFact>; reads: ReadRecord[] }> {
   const upstream: Record<string, UpstreamFact> = {};
-  const reads: ReadRecord[] = [];
+  const defaults = await readDefaultBranches(glab, ctx.fleet.forks, ctx);
+  const reads: ReadRecord[] = [...defaults.reads];
   const now = ctx.clock.now();
   const usedAt = now.toISOString();
   await pool(ctx.fleet.forks, 3, async (fork) => {
     const project = encodeProject(fork.upstream);
-    let object = "repository/branches/master";
+    const branch = defaults.branches[fork.upstream];
+    if (!branch) return;
+    let object = branchObject(branch);
     const record = (target = object, source = fork.upstream): ReadRecord => ({
       source, object: target, observedAt: ctx.clock.now().toISOString(),
       completeness: { kind: "complete" },
@@ -257,6 +303,7 @@ export async function readUpstream(
     const lastEvaluated = evaluated[fork.repo];
     const fact: UpstreamFact = {
       service: fork.id,
+      branch,
       synced,
       ...(lastEvaluated ? { evaluated: lastEvaluated } : {}),
       commits: [],

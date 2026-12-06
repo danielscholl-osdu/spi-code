@@ -16,6 +16,8 @@ import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
 import { emptyFacts, type PastPrFact, type RepoFact } from "../../src/facts.js";
 import { Glab } from "../../src/forge.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
+import { queueRead } from "../../src/upstream/source-read.js";
+import { rangeRead } from "../../src/upstream/synced.js";
 import fixture from "../fixtures/upstream.json";
 import { FIXTURE_NOW } from "../harness.js";
 
@@ -28,6 +30,7 @@ const ctx = createContext({ fleet: fleetOf([fork]), clock: { now: () => FIXTURE_
 const recordedFact = fixture.upstream.data.partition;
 const expected = {
   ...recordedFact,
+  branch: "master",
   commits: recordedFact.commits.map((commit, index) => ({ ...commit, merge: index === 1 })),
 };
 const repos = fixture.github.data.repos;
@@ -39,6 +42,18 @@ function recording(timeout = false, failCompare = false, malformed = false) {
     async (_cmd, args) => {
       const path = args.at(-1) ?? "";
       calls.push(path);
+      if (path.startsWith("query=")) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              p0: { repository: { rootRef: "master" } },
+              ...(args.some((arg) => arg.includes('"osdu/broken"')) ? { p1: null } : {}),
+            },
+          }),
+          stderr: "",
+          exit: 0,
+        };
+      }
       if (path.includes("broken")) return { stdout: "", stderr: "project unavailable", exit: 1 };
       if (failCompare && path.includes("/compare?"))
         return { stdout: "", stderr: "compare unavailable", exit: 1 };
@@ -75,7 +90,7 @@ test("a glab compare replay reproduces fixture commits and caches the fixed SHA 
     const compares: UpstreamCompares = {};
     const result = await readUpstream(new Glab(exec), repos, compares, ctx);
     expect(result.upstream.partition).toEqual(expected);
-    expect(result.reads).toHaveLength(2);
+    expect(result.reads).toHaveLength(3);
     expect(result.reads.every((r) => r.observedAt === FIXTURE_NOW.toISOString())).toBe(true);
     expect(Object.values(compares)).toEqual([
       { commits: expected.commits, usedAt: FIXTURE_NOW.toISOString() },
@@ -99,9 +114,103 @@ test("one failed project records its own failure without losing another project'
   expect(result.reads.filter((r) => r.failure)).toEqual([
     expect.objectContaining({
       source: "osdu/broken",
-      failure: expect.stringContaining("project unavailable"),
+      failure: expect.stringContaining("default branch"),
     }),
   ]);
+});
+
+test("default branches drive GitLab heads, lag and synced range reads for main beside master", async () => {
+  const other = { ...fork, id: "secret", upstream: "osdu/secret", repo: "owner/secret" };
+  const context = createContext({ fleet: fleetOf([fork, other]), clock: ctx.clock });
+  const heads = {
+    "osdu/partition": "11111111",
+    "osdu/secret": "22222222",
+  } as const;
+  const calls: string[] = [];
+  const exec: Exec = {
+    runText: async () => {
+      throw new Error("Unexpected text command");
+    },
+    runJSON: async <T>(_cmd: string, args: string[]) => {
+      const path = args.at(-1) ?? "";
+      calls.push(path);
+      if (path.startsWith("query=")) {
+        return {
+          ok: true,
+          data: {
+            data: {
+              p0: { repository: { rootRef: "master" } },
+              p1: { repository: { rootRef: "main" } },
+            },
+          } as T,
+        };
+      }
+      const project = decodeURIComponent(/projects\/([^/]+)/.exec(path)?.[1] ?? "");
+      if (path.includes("/repository/branches/")) {
+        const id = heads[project as keyof typeof heads];
+        return {
+          ok: true,
+          data: { commit: { id, committed_date: FIXTURE_NOW.toISOString() } } as T,
+        };
+      }
+      const from = /from=([^&]+)/.exec(path)?.[1] ?? "";
+      const to = /to=(.+)$/.exec(path)?.[1] ?? "";
+      return {
+        ok: true,
+        data: {
+          commits: [
+            {
+              id: to,
+              title: `${project} changed`,
+              created_at: FIXTURE_NOW.toISOString(),
+              web_url: `https://gitlab/${to}`,
+              parent_ids: [from],
+            },
+          ],
+        } as T,
+      };
+    },
+  };
+  const repo = (sha: string): RepoFact => ({
+    ...repos[fork.repo],
+    upstreamSha: { sha, at: "" },
+    pastPrs: [],
+  });
+  const result = await readUpstream(
+    new Glab(exec),
+    { [fork.repo]: repo("aaaaaaaa"), [other.repo]: repo("bbbbbbbb") },
+    {},
+    context,
+  );
+  expect(result.upstream.partition).toMatchObject({
+    branch: "master",
+    head: { sha: "11111111" },
+    lag: 1,
+  });
+  expect(result.upstream.secret).toMatchObject({
+    branch: "main",
+    head: { sha: "22222222" },
+    lag: 1,
+  });
+  expect(calls.filter((path) => path.startsWith("query="))).toHaveLength(1);
+  expect(calls.filter((path) => path.includes("/repository/branches/"))).toEqual([
+    expect.stringMatching(/partition\/repository\/branches\/master$/),
+    expect.stringMatching(/secret\/repository\/branches\/main$/),
+  ]);
+  for (const [id, project] of [
+    ["partition", fork.upstream],
+    ["secret", other.upstream],
+  ] as const) {
+    const fact = result.upstream[id];
+    expect(queueRead(result.reads, project, fact)).toBe("read");
+    expect(
+      rangeRead(
+        { upstream: result.reads },
+        project,
+        fact?.syncRange ?? { pr: 1, fromSha: "aaaaaaaa", toSha: "bbbbbbbb", commits: [] },
+      ),
+    ).toBe("read");
+  }
 });
 
 test("a timed-out compare is incomplete, is not cached, and never reports a measured lag", async () => {
@@ -124,7 +233,7 @@ test.each([
   const result = await readUpstream(new Glab(source.exec), repos, {}, ctx);
   expect(result.upstream.partition).toBeUndefined();
   expect(result.reads[0]?.failure).toBeUndefined();
-  expect(result.reads[1]).toMatchObject({
+  expect(result.reads[2]).toMatchObject({
     object: expect.stringContaining("repository/compare?"),
     failure: expect.stringContaining(failure),
   });
@@ -141,7 +250,7 @@ test("equal head and synced SHAs need no compare; a missing trailer leaves lag u
       {},
       ctx,
     );
-    expect(result.reads).toHaveLength(1);
+    expect(result.reads).toHaveLength(2);
     expect(result.upstream.partition?.lag).toBe(upstreamSha ? 0 : undefined);
   }
 });
@@ -156,6 +265,12 @@ test("an evaluated head is caught up without comparing the old trailer's commits
     runJSON: async <T>(_cmd: string, args: string[]) => {
       const path = args.at(-1) ?? "";
       calls.push(path);
+      if (path.startsWith("query=")) {
+        return {
+          ok: true,
+          data: { data: { p0: { repository: { rootRef: "master" } } } } as T,
+        };
+      }
       const data = path.includes("/compare?")
         ? {
             commits: commits.map((c) => ({
@@ -450,6 +565,12 @@ test.each([
       expect(cache).toEqual({});
     }
     expect(result.reads.filter((read) => read.source === fork.upstream)).toEqual([
+      {
+        source: fork.upstream,
+        object: "project default branch",
+        observedAt: FIXTURE_NOW.toISOString(),
+        completeness: { kind: "complete" },
+      },
       {
         source: fork.upstream,
         object: "repository/branches/master",

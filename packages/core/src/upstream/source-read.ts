@@ -4,6 +4,7 @@
 import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { DiffFact, GithubList, RepoFact, UpstreamFact } from "../facts.js";
+import { branchObject, upstreamBranch } from "./branch.js";
 
 /** "partial" is a fresh read that was cut: what it holds stands, and there may be more. */
 export type SourceRead = "read" | "partial" | "not read";
@@ -28,20 +29,20 @@ export function sourceRead(
   return own.flat().some(({ completeness }) => completeness.kind === "cut") ? "partial" : "read";
 }
 
-const BRANCH = "repository/branches/master";
-
 /** The queue rests on the branch, and on the compare when the branch moved past what was synced or evaluated. */
 export function queueRead(
   records: readonly ReadRecord[] | undefined,
   source: string,
   fact: UpstreamFact | undefined,
 ): SourceRead {
+  const branch = upstreamBranch(records, source, fact?.branch);
+  if (!branch) return "not read";
   const head = fact?.head?.sha ?? "";
   const at = [fact?.synced, fact?.evaluated].some(
     (sha) => sha && (head.startsWith(sha) || sha.startsWith(head)),
   );
   const compare = `repository/compare?from=${fact?.synced}&to=${head}`;
-  const read = sourceRead(records, source, at ? [BRANCH] : [BRANCH, compare], head !== "");
+  const read = sourceRead(records, source, at ? [branchObject(branch)] : [branchObject(branch), compare], head !== "");
   return read === "read" && fact?.lag === undefined ? "not read" : read;
 }
 

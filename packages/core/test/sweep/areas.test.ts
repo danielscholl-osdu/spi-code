@@ -105,11 +105,17 @@ function harness(repo = "owner/partition", remaining = 4000) {
           },
         };
       } else if (cmd === "glab" && query)
-        data = {
-          data: aliases(query, /p\d+(?=:)/g, {
-            mergeRequests: { nodes: [], pageInfo: { hasNextPage: false } },
-          }),
-        };
+        data = query.includes("rootRef")
+          ? {
+              data: aliases(query, /p\d+(?=:)/g, {
+                repository: { rootRef: "master" },
+              }),
+            }
+          : {
+              data: aliases(query, /p\d+(?=:)/g, {
+                mergeRequests: { nodes: [], pageInfo: { hasNextPage: false } },
+              }),
+            };
       else if (args.includes("status")) return { stdout: "", stderr: "", exit: 0 };
       else if (path.endsWith("SYNC_LAST_EVALUATED_SHA"))
         return { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 };
@@ -1435,14 +1441,16 @@ test("a failed sync range keeps the fork's freshly read head and queue", async (
   expect(fresh?.syncRange).toBeUndefined();
   const reads = sweeper.reads.upstream ?? [];
   expect(reads.filter((read) => read.source === project)).toEqual(
-    ["repository/branches/master", `repository/compare?from=${toSha}&to=${nextHead}`].map(
-      (object) => ({
-        source: project,
-        object,
-        observedAt: h.options.ctx.clock.now().toISOString(),
-        completeness: { kind: "complete" },
-      }),
-    ),
+    [
+      "project default branch",
+      "repository/branches/master",
+      `repository/compare?from=${toSha}&to=${nextHead}`,
+    ].map((object) => ({
+      source: project,
+      object,
+      observedAt: h.options.ctx.clock.now().toISOString(),
+      completeness: { kind: "complete" },
+    })),
   );
   expect(reads.find((read) => read.source === "sync-range")).toMatchObject({
     object: rangeObject,

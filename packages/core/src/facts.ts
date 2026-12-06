@@ -282,6 +282,7 @@ export interface SyncRangeRead extends Omit<SyncRange, "commits"> {
 
 export interface UpstreamFact {
   service: string;
+  branch?: string;
   head?: { sha: string; at: string; url: string };
   synced?: string;
   evaluated?: string;

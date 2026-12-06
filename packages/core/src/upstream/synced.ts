@@ -12,6 +12,7 @@ import { count, distinct, forks as forksFigure, gapOf, newestFirst, titleKey, ty
 import type { UpstreamCell, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamPair, UpstreamRow, UpstreamSection } from "./contract.js";
 import { alsoOf, type Held, heldOf, todayStatus } from "./queued.js";
 import { type SourceRead, sourceRead } from "./source-read.js";
+import { branchObject, upstreamBranch } from "./branch.js";
 
 const SOURCES = Object.freeze(["prs", "issues", "runs", "deployments", "history"] as const);
 type Source = (typeof SOURCES)[number];
@@ -64,7 +65,12 @@ export function rangeRead(reads: SweepReads, upstream: string, range: SyncRange 
   const own = reads.upstream?.some((read) => read.source === "sync-range" && read.object === compare);
   return own
     ? sourceRead(reads.upstream, "sync-range", [compare], true)
-    : sourceRead(reads.upstream, upstream, ["repository/branches/master"], true);
+    : (() => {
+        const branch = upstreamBranch(reads.upstream, upstream);
+        return branch
+          ? sourceRead(reads.upstream, upstream, [branchObject(branch)], true)
+          : "not read";
+      })();
 }
 
 export function syncForks({ facts, reads, model, now, forks, lines }: UpstreamInput): SyncFork[] {

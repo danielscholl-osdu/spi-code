@@ -266,6 +266,7 @@ const syncRange = z.object({
 
 const upstreamFact = z.object({
   service: z.string(),
+  branch: z.string().optional(),
   head: z.object({ sha: z.string(), at: z.string(), url: z.string() }).optional(),
   synced: z.string().optional(),
   evaluated: z.string().optional(),

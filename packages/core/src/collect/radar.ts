@@ -7,6 +7,7 @@ import type { DiffFact, MrFact, RadarFacts, UpstreamFact } from "../facts.js";
 import { encodeProject, type Gh, type Glab } from "../forge.js";
 import { parseFilter } from "../model/filter.js";
 import { forkOwned } from "../model/radar.js";
+import { branchObject, mergeRequestListObject, upstreamBranch } from "../upstream/branch.js";
 import { errorText, pool } from "../util.js";
 import { FILTER_PATH, readFilterFile } from "./filters.js";
 import { emptyLedgerState, type LedgerState, readMerged, readPortPrs } from "./ledgers.js";
@@ -210,13 +211,24 @@ export async function readRadar(
       return undefined;
     }
   }
-  const merged = await readMerged(glab, state.ledgers, ctx);
+  const branches = Object.fromEntries(ctx.fleet.forks.map((fork) => [
+    fork.id, upstreamBranch(upstreamReads, fork.upstream, upstream[fork.id]?.branch),
+  ]));
+  const merged = await readMerged(glab, state.ledgers, ctx, branches);
   const ports = await readPortPrs(gh, state.ledgers, ctx);
   out.reads.push(...merged.reads, ...ports.reads);
   out.portRead = ports.read;
   const lists = await pool(ctx.fleet.forks, 3, async (fork) => {
     const project = encodeProject(fork.upstream);
-    const object = "merge_requests?state=opened&target_branch=master";
+    const branch = branches[fork.id];
+    const object = mergeRequestListObject(branch);
+    if (!branch) {
+      out.reads.push({
+        ...record(fork.upstream, object),
+        failure: "Upstream default branch is not readable",
+      });
+      return { fork, raw: undefined };
+    }
     try {
       const raw = await glab.restAll<RawMr>(`projects/${project}/${object}`);
       const read = record(fork.upstream, object);
@@ -265,8 +277,10 @@ export async function readRadar(
         } : m;
       }) : undefined;
       const forkPrs = ports.prs[fork.id];
+      const branch = branches[fork.id];
       const pins = await readUpstreamPins(glab, fork.upstream, upstream[fork.id]?.head?.sha, state.pins, ctx,
-        upstreamReads.find((r) => r.source === fork.upstream && r.object === "repository/branches/master"));
+        upstreamReads.find((r) =>
+          r.source === fork.upstream && branch !== undefined && r.object === branchObject(branch)));
       out.reads.push(...pins.reads);
       out.services[fork.id] = {
         project: fork.upstream, mrs, queued,

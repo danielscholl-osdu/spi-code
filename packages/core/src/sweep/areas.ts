@@ -22,6 +22,7 @@ import { ForgeError, Gh, Glab, GraphqlBudget, THROTTLE_WAIT_ALLOWANCE_MS } from 
 import { failedChecks, javaBuilt } from "../model/checks.js";
 import { workflowFailure } from "../model/workflow-failure.js";
 import { errorText } from "../util.js";
+import { branchObject, isMergeRequestListObject, upstreamBranch } from "../upstream/branch.js";
 import { type CollectorCache, cacheSchema, emptyCache, pruneCache } from "./cache.js";
 import { due } from "./cadence.js";
 import { collectorInflight } from "./inflight.js";
@@ -130,10 +131,11 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   function upstreamForks({ ctx, facts, reads, clock, force }: Input) {
     return ctx.fleet.forks.filter((fork) => {
       const records = reads.upstream?.filter((r) => r.source === fork.upstream);
-      const branch = records?.find((r) => r.object === "repository/branches/master");
+      const branch = upstreamBranch(records, fork.upstream, facts.upstream.data?.[fork.id]?.branch);
+      const branchRead = branch ? records?.find((r) => r.object === branchObject(branch)) : undefined;
       return !facts.upstream.data?.[fork.id] || records?.some((r) => r.failure) ||
         facts.upstream.data[fork.id]?.evaluated !== facts.fleet.data?.evaluated?.[fork.repo] ||
-        due(branch?.observedAt ?? facts.upstream.at, GITLAB_EVERY_MS, clock.now(), force);
+        due(branchRead?.observedAt ?? facts.upstream.at, GITLAB_EVERY_MS, clock.now(), force);
     });
   }
   // A GraphQL area whose throttle hold outlasts what this sweep may still wait is deferred
@@ -371,7 +373,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   area("radar", false, 5, GITLAB_EVERY_MS, async ({ ctx, facts, reads, cache }, gh, glab) => {
     const result = await readRadar(gh, glab, facts.upstream.data ?? {}, cache.radar, ctx,
       reads.upstream, facts.radar.data, reads.radar);
-    const lists = result.reads.filter((r) => r.object === "merge_requests?state=opened&target_branch=master");
+    const lists = result.reads.filter((r) => isMergeRequestListObject(r.object));
     if (lists.length && lists.every((r) => r.failure))
       throw new ForgeError(lists[0]?.failure ?? "GitLab merge request lists failed", null,
         glabNeedsReadiness ? "signin" : undefined);

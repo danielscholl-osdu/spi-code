@@ -27,6 +27,7 @@ const ctx = createContext({ fleet: fleetOf([fork]), clock: { now: () => FIXTURE_
 const upstream = {
   partition: {
     service: "partition",
+    branch: "master",
     commits: [{ sha: "q1", title: "add schemathesis", at: "2026-10-12T00:00:00Z", url: "u" }],
   },
 };
@@ -280,7 +281,7 @@ test.each([
   const result = await readRadar(
     new Gh(source.exec),
     new Glab(source.exec),
-    {},
+    upstream,
     emptyRadarState(),
     ctx,
   );
@@ -375,7 +376,7 @@ test("merged MR caches without deletion information are refreshed", async () => 
   const result = await readRadar(
     new Gh(recorded.exec),
     new Glab(recorded.exec),
-    {},
+    upstream,
     state,
     context,
   );
@@ -393,7 +394,7 @@ test("MR lists paginate through the forge until the short page", async () => {
   const result = await readRadar(
     new Gh(recorded.exec),
     new Glab(recorded.exec),
-    {},
+    upstream,
     emptyRadarState(),
     ctx,
   );
@@ -404,6 +405,42 @@ test("MR lists paginate through the forge until the short page", async () => {
   ]);
 });
 
+test("MR lists use main and master without guessing an unread branch", async () => {
+  const other = { id: "secret", repo: "owner/secret", upstream: "osdu/secret" };
+  const context = createContext({ fleet: fleetOf([fork, other]), clock: ctx.clock });
+  const readable = recording();
+  const result = await readRadar(
+    new Gh(readable.exec),
+    new Glab(readable.exec),
+    {
+      partition: upstream.partition,
+      secret: { service: "secret", branch: "main", commits: [] },
+    },
+    emptyRadarState(),
+    context,
+  );
+  expect(result.services.partition?.mrs).toHaveLength(2);
+  expect(result.services.secret?.mrs).toHaveLength(2);
+  expect(readable.paths.filter((path) => path.includes("/merge_requests?state=opened"))).toEqual([
+    "projects/osdu%2Fpartition/merge_requests?state=opened&target_branch=master&per_page=100&page=1",
+    "projects/osdu%2Fsecret/merge_requests?state=opened&target_branch=main&per_page=100&page=1",
+  ]);
+
+  const unknown = recording();
+  const unread = await readRadar(
+    new Gh(unknown.exec),
+    new Glab(unknown.exec),
+    {},
+    emptyRadarState(),
+    context,
+  );
+  expect(unknown.paths.filter((path) => path.includes("/merge_requests?"))).toEqual([]);
+  expect(unread.services).toEqual({});
+  expect(
+    unread.reads.filter((read) => read.failure && read.object === "merge_requests?state=opened"),
+  ).toHaveLength(2);
+});
+
 test("a failed MR list or filter is explicit and does not lose another fork's reads", async () => {
   const other = { ...fork, id: "broken", upstream: "osdu/broken", repo: "owner/broken" };
   const context = createContext({ fleet: fleetOf([fork, other]), clock: ctx.clock });
@@ -411,7 +448,10 @@ test("a failed MR list or filter is explicit and does not lose another fork's re
   const result = await readRadar(
     new Gh(recorded.exec),
     new Glab(recorded.exec),
-    {},
+    {
+      ...upstream,
+      broken: { service: "broken", branch: "master", commits: [] },
+    },
     emptyRadarState(),
     context,
   );
@@ -437,7 +477,7 @@ test("a failed MR list keeps the last good list with the time it was read", asyn
   const first = await readRadar(
     new Gh(recording().exec),
     new Glab(recording().exec),
-    {},
+    upstream,
     state,
     ctx,
   );
@@ -447,7 +487,7 @@ test("a failed MR list keeps the last good list with the time it was read", asyn
   const result = await readRadar(
     new Gh(failing.exec),
     new Glab(failing.exec),
-    {},
+    upstream,
     state,
     context,
     [],
@@ -472,7 +512,7 @@ test("a failed MR list keeps the last good list with the time it was read", asyn
     const out = await readRadar(
       new Gh(again.exec),
       new Glab(again.exec),
-      {},
+      upstream,
       old,
       context,
       [],
@@ -498,7 +538,13 @@ test.each([
     const state = emptyRadarState();
     const source = recording();
     const previous = retained
-      ? await readRadar(new Gh(source.exec), new Glab(source.exec), {}, state, ctx)
+      ? await readRadar(
+          new Gh(source.exec),
+          new Glab(source.exec),
+          { partition: { service: "partition", branch: "master", commits: [] } },
+          state,
+          ctx,
+        )
       : undefined;
     const next = routed((path) => {
       if (anotherListSucceeds && path.includes("other/merge_requests?state=opened")) return [];
@@ -513,8 +559,10 @@ test.each([
       {
         partition: {
           service: "partition",
+          branch: "master",
           commits: upstream.partition.commits.map((commit) => ({ ...commit, merge: true })),
         },
+        other: { service: "other", branch: "master", commits: [] },
       },
       state,
       context,
@@ -638,7 +686,7 @@ function collapsedSweep(
 test("a too_large pom.xml and a collapsed .fossa.yml are classified from the full change and cached", async () => {
   const state = emptyRadarState();
   const sweep = collapsedSweep("ok");
-  const result = await readRadar(new Gh(sweep.exec), new Glab(sweep.exec), {}, state, ctx);
+  const result = await readRadar(new Gh(sweep.exec), new Glab(sweep.exec), upstream, state, ctx);
   const [pomMr, fossaMr] = result.services.partition?.mrs ?? [];
   const filter = parseFilter(collapsedFilter);
   expect(pomMr?.hunks).toEqual({
@@ -662,7 +710,7 @@ test("a too_large pom.xml and a collapsed .fossa.yml are classified from the ful
     expect(state.mrDiffs[mrKey(fork.upstream, iid, `head${iid}`)]?.hunks).toBeDefined();
   }
   const next = collapsedSweep("ok");
-  const again = await readRadar(new Gh(next.exec), new Glab(next.exec), {}, state, ctx);
+  const again = await readRadar(new Gh(next.exec), new Glab(next.exec), upstream, state, ctx);
   expect(next.paths.filter((p) => /merge_requests\/\d+\//.test(p))).toEqual([]);
   expect(again.services.partition?.mrs.map((m) => m.hunks)).toEqual([pomMr?.hunks, fossaMr?.hunks]);
 });
@@ -672,7 +720,7 @@ test.each(["fails", "answers for another head", "still collapses", "omits the di
   async (full) => {
     const state = emptyRadarState();
     const sweep = collapsedSweep(full);
-    const result = await readRadar(new Gh(sweep.exec), new Glab(sweep.exec), {}, state, ctx);
+    const result = await readRadar(new Gh(sweep.exec), new Glab(sweep.exec), upstream, state, ctx);
     for (const iid of [11, 12]) {
       expect(result.reads.find((r) => r.object === `merge_requests/${iid}/diffs`)).toMatchObject({
         completeness: { kind: "cut", reason: CUT_REASON, read: 1, total: 2 },
@@ -682,7 +730,7 @@ test.each(["fails", "answers for another head", "still collapses", "omits the di
     expect(result.services.partition?.mrs[0]?.paths).toEqual(["pom.xml", "core/a.java"]);
     expect(state.mrDiffs).toEqual({});
     const retry = collapsedSweep(full);
-    await readRadar(new Gh(retry.exec), new Glab(retry.exec), {}, state, ctx);
+    await readRadar(new Gh(retry.exec), new Glab(retry.exec), upstream, state, ctx);
     expect(retry.paths.filter((p) => /merge_requests\/\d+\//.test(p))).toHaveLength(4);
   },
 );
@@ -722,7 +770,13 @@ test("each MR with collapsed classification files costs one extra request, howev
     .filter((d) => /(^|\/)pom\.xml$/.test(d.new_path) && d.collapsed);
   expect(collapsed).toHaveLength(15);
   const run = storageSweep();
-  await readRadar(new Gh(run.exec), new Glab(run.exec), {}, emptyRadarState(), context);
+  await readRadar(
+    new Gh(run.exec),
+    new Glab(run.exec),
+    { storage: { service: "storage", branch: "master", commits: [] } },
+    emptyRadarState(),
+    context,
+  );
   const mrReads = (iid: number) =>
     run.paths.filter((p) => p.includes(`/merge_requests/${iid}/`)).map((p) => p.split("/").at(-1));
   expect(mrReads(1090)).toEqual([
@@ -737,7 +791,13 @@ test("storage MR 1090, 125 of 140 read live, is classified from its 15 collapsed
   const context = createContext({ fleet: fleetOf([storage]), clock: ctx.clock });
   const state = emptyRadarState();
   const run = storageSweep();
-  const result = await readRadar(new Gh(run.exec), new Glab(run.exec), {}, state, context);
+  const result = await readRadar(
+    new Gh(run.exec),
+    new Glab(run.exec),
+    { storage: { service: "storage", branch: "master", commits: [] } },
+    state,
+    context,
+  );
   const read = result.reads.find((r) => r.object === "merge_requests/1090/diffs");
   expect(read?.completeness).toEqual({ kind: "complete" });
   const fact = result.services.storage?.mrs[0];
@@ -804,7 +864,10 @@ test("the radar area envelope aggregates cut diff reads across services", async 
   const result = await readRadar(
     new Gh(recorded.exec),
     new Glab(recorded.exec),
-    upstream,
+    {
+      ...upstream,
+      legal: { service: "legal", branch: "master", commits: [] },
+    },
     emptyRadarState(),
     two,
   );
@@ -868,7 +931,7 @@ test("Radar composes pin readers on its context clock and retains their actual l
   vi.setSystemTime(new Date("2040-01-01T00:00:00Z"));
   const state = emptyRadarState();
   const first = recording({ pins: true });
-  const result = await readRadar(new Gh(first.exec), new Glab(first.exec), {}, state, ctx);
+  const result = await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
   expect(result.services.partition?.pins?.fork).toEqual({
     osCoreCommon: "3.0.0",
     coreLibAzure: "2.0.0",
@@ -884,7 +947,7 @@ test("Radar composes pin readers on its context clock and retains their actual l
   const retained = await readRadar(
     new Gh(failure.exec),
     new Glab(failure.exec),
-    {},
+    upstream,
     state,
     context,
   );
@@ -1052,7 +1115,13 @@ test("a nested Azure reactor reads its pin from the nested module, not a missing
     },
     () => {},
   );
-  const result = await readRadar(new Gh(exec), new Glab(exec), {}, emptyRadarState(), context);
+  const result = await readRadar(
+    new Gh(exec),
+    new Glab(exec),
+    { unit: { service: "unit", branch: "master", commits: [] } },
+    emptyRadarState(),
+    context,
+  );
   const pom = result.reads.filter((r) => r.source === unit.repo && r.object.endsWith("pom.xml"));
   expect(pom.map((r) => [r.object, r.failure])).toEqual([
     ["main:pom.xml", undefined],

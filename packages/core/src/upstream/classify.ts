@@ -10,11 +10,12 @@ import type { Model } from "../model/index.js";
 import { diffVerdicts } from "../model/radar.js";
 import { newerVersion } from "../model/repos.js";
 import type { SweepReads } from "../sweep/index.js";
+import { mergeRequestListObject, upstreamBranch } from "./branch.js";
 import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "./contract.js";
 import { diffRead, openRead, queueRead, runsRead, type SourceRead, sourceRead } from "./source-read.js";
 
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
-export const MR_LIST = "merge_requests?state=opened&target_branch=master";
+export const MR_LIST = mergeRequestListObject("master");
 
 export type Readiness = "draft" | "quiet" | "not read" | "in conflict" | "near merge" | "in review";
 /** What the next sync does with a change; "not read" when its diff or the fork's filter was not. */
@@ -190,10 +191,15 @@ export function classifyUpstream(source: UpstreamSource): UpstreamInput {
     const radar = facts.radar.data?.services[id];
     const file = facts.radar.data?.filters[id];
     const queue = facts.upstream.data?.[id];
+    const branch = upstreamBranch(
+      [...(reads.upstream ?? []), ...(reads.radar ?? [])],
+      upstream,
+      queue?.branch,
+    );
     const github = facts.github.data?.repos[repo];
     const lists = facts.github.data?.lists?.[repo];
     const read = {
-      list: sourceRead(reads.radar, upstream, [MR_LIST], !!radar),
+      list: sourceRead(reads.radar, upstream, [mergeRequestListObject(branch)], !!radar && !!branch),
       filter: sourceRead(reads.radar, repo, [FILTER_PATH], !!file),
       queue: queueRead(reads.upstream, upstream, queue),
       prs: openRead(reads.github, "pullRequests", repo, github, lists?.pullRequests),

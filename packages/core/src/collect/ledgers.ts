@@ -75,15 +75,29 @@ interface RawMerged {
 const PROJECTS_PER_QUERY = 5;
 
 export async function readMerged(
-  glab: Glab, state: LedgerState, ctx: CoreContext,
+  glab: Glab,
+  state: LedgerState,
+  ctx: CoreContext,
+  branches: Readonly<Record<string, string | undefined>> = {},
 ): Promise<{ merged: Record<string, MergedMrFact[]>; reads: ReadRecord[] }> {
   const forks = ctx.fleet.forks.filter((f) => seedOf(f));
   const out: Record<string, MergedMrFact[]> = {};
   const reads: ReadRecord[] = [];
-  for (let at = 0; at < forks.length; at += PROJECTS_PER_QUERY) {
-    const chunk = forks.slice(at, at + PROJECTS_PER_QUERY);
+  const readable = forks.filter((fork) => {
+    if (branches[fork.id]) return true;
+    const kept = state.merged[fork.id];
+    if (kept) out[fork.id] = kept;
+    const key = `merged:${fork.id}`;
+    reads.push({
+      ...record(ctx, fork.upstream, "merged MRs", state.observed[key]),
+      failure: "Upstream default branch is not readable",
+    });
+    return false;
+  });
+  for (let at = 0; at < readable.length; at += PROJECTS_PER_QUERY) {
+    const chunk = readable.slice(at, at + PROJECTS_PER_QUERY);
     const fields = chunk.map((f, i) =>
-      `p${i}: project(fullPath: ${JSON.stringify(f.upstream)}) { mergeRequests(state: merged, targetBranches: ["master"], mergedAfter: "${seedOf(f)}", first: ${PAGE}) { pageInfo { hasNextPage } nodes { iid title webUrl mergedAt diffHeadSha } } }`);
+      `p${i}: project(fullPath: ${JSON.stringify(f.upstream)}) { mergeRequests(state: merged, targetBranches: [${JSON.stringify(branches[f.id])}], mergedAfter: "${seedOf(f)}", first: ${PAGE}) { pageInfo { hasNextPage } nodes { iid title webUrl mergedAt diffHeadSha } } }`);
     let data: Record<string, RawMerged | null> = {};
     let failure: unknown;
     try {
