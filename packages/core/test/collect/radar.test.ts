@@ -15,6 +15,8 @@ import { createContext } from "../../src/context.js";
 import { envelopeOf, type ReadRecord } from "../../src/evidence/index.js";
 import type { Exec } from "../../src/exec/index.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
+import { emptyFacts } from "../../src/facts.js";
+import { factsSchema } from "../../src/facts-schema.js";
 import { Gh, Glab } from "../../src/forge.js";
 import { parseFilter } from "../../src/model/filter.js";
 import { diffVerdicts } from "../../src/model/radar.js";
@@ -61,6 +63,7 @@ function recording(
     allDiffs?: boolean;
     headSha?: string;
     mrs?: object[];
+    missingMergedSha?: boolean;
   } = {},
 ) {
   const paths: string[] = [];
@@ -78,22 +81,47 @@ function recording(
           },
         };
       } else if (options.merged && path.startsWith("query=") && cmd === "glab") {
+        const aliases =
+          [...path.matchAll(/\bp(\d+):\s*project/g)].map(([, index]) => `p${index}`) ?? [];
+        const nodes = options.missingMergedSha
+          ? [
+              {
+                iid: "3",
+                title: "merged",
+                webUrl: "u/3",
+                mergedAt: FIXTURE_NOW.toISOString(),
+                diffHeadSha: "merged-head",
+              },
+              {
+                iid: "4",
+                title: "merged without diff",
+                webUrl: "u/4",
+                mergedAt: FIXTURE_NOW.toISOString(),
+                diffHeadSha: null,
+              },
+            ]
+          : [
+              {
+                iid: "3",
+                title: "merged",
+                webUrl: "u",
+                mergedAt: FIXTURE_NOW.toISOString(),
+                diffHeadSha: "merged-head",
+              },
+            ];
         data = {
           data: {
-            p0: {
-              mergeRequests: {
-                pageInfo: { hasNextPage: false },
-                nodes: [
-                  {
-                    iid: "3",
-                    title: "merged",
-                    webUrl: "u",
-                    mergedAt: FIXTURE_NOW.toISOString(),
-                    diffHeadSha: "merged-head",
+            ...Object.fromEntries(
+              (aliases.length > 0 ? aliases : ["p0"]).map((alias) => [
+                alias,
+                {
+                  mergeRequests: {
+                    pageInfo: { hasNextPage: false },
+                    nodes,
                   },
-                ],
-              },
-            },
+                },
+              ]),
+            ),
           },
         };
       } else if (options.pins && path.includes("/git/blobs/")) {
@@ -387,6 +415,44 @@ test("merged MR caches without deletion information are refreshed", async () => 
   expect(recorded.paths).toContain(
     "projects/osdu%2Fpartition/merge_requests/3/diffs?per_page=100&page=1",
   );
+});
+
+test("a null merged MR head keeps every MR and service in the radar fact", async () => {
+  const other = {
+    ...fork,
+    id: "legal",
+    upstream: "osdu/platform/system/legal",
+    repo: "owner/legal",
+    seeded: "2026-10-01",
+  };
+  const context = createContext({
+    fleet: fleetOf([{ ...fork, seeded: "2026-10-01" }, other]),
+    clock: ctx.clock,
+  });
+  const recorded = recording({
+    merged: true,
+    missingMergedSha: true,
+    allDiffs: true,
+  });
+  const result = await readRadar(
+    new Gh(recorded.exec),
+    new Glab(recorded.exec),
+    {},
+    emptyRadarState(),
+    context,
+  );
+  expect(Object.keys(result.services).sort()).toEqual(["legal", "partition"]);
+  for (const service of Object.values(result.services)) {
+    expect(service.merged).toHaveLength(2);
+    expect(service.merged?.[0]).toMatchObject({ iid: 3, headSha: "merged-head" });
+    expect(service.merged?.[1]).toMatchObject({ iid: 4, headSha: null });
+    expect(service.merged?.[1]).not.toHaveProperty("paths");
+    expect(service.mrs).toHaveLength(2);
+  }
+  const { reads: _reads, ...data } = result;
+  const parsed = factsSchema.parse({ ...emptyFacts(), radar: { data } });
+  expect(parsed.radar.data?.services.partition?.merged?.[1]?.headSha).toBeNull();
+  expect(recorded.paths.filter((path) => path.includes("/merge_requests/4/diffs"))).toEqual([]);
 });
 
 test("MR lists paginate through the forge until the short page", async () => {

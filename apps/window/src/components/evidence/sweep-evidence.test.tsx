@@ -1146,6 +1146,23 @@ it.each([
   }
 });
 
+it("groups failed radar records by their collecting area", async () => {
+  const record = {
+    ...failedRead("merged MRs", "gitlab unavailable", "osdu/platform/system/indexer-service"),
+    area: "radar" as const,
+  };
+  const view = await render(
+    <SweepEvidence snapshot={{ ...snapshot(areas()), reads: [record] }} sweep={null} now={now} />,
+  );
+  try {
+    const row = failedRows(view.container)[0];
+    expect(row?.dataset.source).toBe("radar");
+    expect(row?.querySelector(".sweep-name")?.textContent).toBe("Upstream radar");
+  } finally {
+    await view.cleanup();
+  }
+});
+
 it("keeps local saves and dropped caches out of forge groups and service lists", async () => {
   const fixture = ViewSnapshotSchema.parse(
     JSON.parse(readFileSync("fixtures/watch/snapshot-1106.json", "utf8")),
@@ -1179,7 +1196,7 @@ it("keeps local saves and dropped caches out of forge groups and service lists",
         row.querySelector(".sweep-outcome")?.textContent,
       ]),
     ).toEqual([
-      ["GitHub issues and PRs", "read failed · unit, crs-catalog, crs-conversion"],
+      ["Upstream radar", "read failed · unit, crs-catalog, crs-conversion"],
       ["Local state", "read failed"],
       ["Saved reads", "read failed"],
     ]);
@@ -1229,7 +1246,7 @@ it("groups repo-backed pom failures under a window source name with the three fl
   try {
     const rows = failedRows(view.container);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.querySelector(".sweep-name")?.textContent).toBe("GitHub issues and PRs");
+    expect(rows[0]?.querySelector(".sweep-name")?.textContent).toBe("Upstream radar");
     expect(rows[0]?.querySelector(".sweep-outcome")?.textContent).toBe(
       "read failed · unit, crs-catalog, crs-conversion",
     );

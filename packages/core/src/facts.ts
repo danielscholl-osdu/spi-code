@@ -354,7 +354,7 @@ export interface MrFact {
   labels: string[];
   createdAt: string;
   updatedAt: string;
-  headSha: string;
+  headSha: string | null;
   url: string;
   mergeStatus?: string;
   hasConflicts?: boolean;
@@ -369,7 +369,7 @@ export interface MergedMrFact {
   title: string;
   url: string;
   mergedAt: string;
-  headSha: string;
+  headSha: string | null;
   paths?: string[];
   deleted?: string[];
   cut?: true;

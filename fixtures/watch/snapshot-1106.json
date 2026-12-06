@@ -61653,7 +61653,8 @@
       "completeness": {
         "kind": "complete"
       },
-      "failure": "main:provider/unit-azure/pom.xml is not readable"
+      "failure": "main:provider/unit-azure/pom.xml is not readable",
+      "area": "radar"
     },
     {
       "source": "Azure/osdu-spi-crs-catalog",
@@ -61670,7 +61671,8 @@
       "completeness": {
         "kind": "complete"
       },
-      "failure": "main:provider/crs-catalog-azure/pom.xml is not readable"
+      "failure": "main:provider/crs-catalog-azure/pom.xml is not readable",
+      "area": "radar"
     },
     {
       "source": "Azure/osdu-spi-crs-conversion",
@@ -61687,7 +61689,8 @@
       "completeness": {
         "kind": "complete"
       },
-      "failure": "main:provider/crs-converter-azure/pom.xml is not readable"
+      "failure": "main:provider/crs-converter-azure/pom.xml is not readable",
+      "area": "radar"
     },
     {
       "source": "osdu/platform/system/lib/core/os-core-common",

@@ -5,6 +5,21 @@ import { z } from "zod";
 
 export const IdentifierSchema = z.string().min(1);
 export const ObservedAtSchema = z.iso.datetime({ offset: true });
+// Mirrors core's AREAS; a core test keeps the two lists equal (contracts stay core-free).
+export const AREAS = Object.freeze([
+  "fleet",
+  "github",
+  "runs",
+  "approvals",
+  "lifecycle",
+  "details",
+  "upstream",
+  "radar",
+  "template",
+  "auth",
+  "security",
+] as const);
+export const AreaNameSchema = z.enum(AREAS);
 export const EvidenceStateSchema = z.enum(["fresh", "stale", "incomplete", "failed", "unread"]);
 export const CompletenessSchema = z.union([
   z.strictObject({ kind: z.literal("complete") }),
@@ -25,6 +40,7 @@ export const ReadRecordSchema = z.strictObject({
   failure: IdentifierSchema.optional(),
   retainedFrom: ObservedAtSchema.optional(),
   inferred: z.boolean().optional(),
+  area: z.enum([...AREAS, "persist"]).optional(),
 });
 export const EnvelopeSchema = z.union([
   z.strictObject({
@@ -58,21 +74,6 @@ export const EnvelopeSchema = z.union([
 export type ReadRecord = z.infer<typeof ReadRecordSchema>;
 export type Envelope = z.infer<typeof EnvelopeSchema>;
 
-// Mirrors core's AREAS; a core test keeps the two lists equal (contracts stay core-free).
-export const AREAS = Object.freeze([
-  "fleet",
-  "github",
-  "runs",
-  "approvals",
-  "lifecycle",
-  "details",
-  "upstream",
-  "radar",
-  "template",
-  "auth",
-  "security",
-] as const);
-export const AreaNameSchema = z.enum(AREAS);
 export const AreaEnvelopeSchema = z.strictObject({
   area: AreaNameSchema,
   envelope: EnvelopeSchema,

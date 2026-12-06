@@ -20,7 +20,7 @@ const commitCutSchema = z.object({
 export const ledgerSchema = z.object({
   merged: z.record(z.string(), z.array(z.object({
     iid: z.number().int().positive(), title: z.string(), url: z.string(),
-    mergedAt: z.iso.datetime({ offset: true }), headSha: z.string(),
+    mergedAt: z.iso.datetime({ offset: true }), headSha: z.string().nullable(),
     paths: z.array(z.string()).optional(), deleted: z.array(z.string()).optional(),
   }))),
   portPrs: z.record(z.string(), z.object({
@@ -122,7 +122,7 @@ export async function readMerged(
         });
         return;
       }
-      const merged = raw.nodes.flatMap((m) => m.mergedAt && m.diffHeadSha ? [{
+      const merged = raw.nodes.flatMap((m) => m.mergedAt ? [{
         iid: Number(m.iid), title: m.title, url: m.webUrl,
         mergedAt: m.mergedAt, headSha: m.diffHeadSha,
       }] : []);

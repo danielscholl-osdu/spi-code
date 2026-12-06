@@ -410,7 +410,7 @@ describe("Watch projection", () => {
       partition: [{ pr: 1, mergedAt: at, fromSha: "a", toSha: "b", read }],
     };
     const snapshot = projectWatch(input);
-    expect(snapshot.reads).toContainEqual(input.reads.github[0]);
+    expect(snapshot.reads).toContainEqual({ ...input.reads.github[0], area: "github" });
     expect(snapshot.reads).toContainEqual(read);
     expect(snapshot.tree.find(({ id }) => id === "repositories")?.status).toBe("failed");
     expect(snapshot.tree.find(({ id }) => id === "threads")?.status).toBe("unread");

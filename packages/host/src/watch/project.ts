@@ -168,7 +168,11 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     upstreamPlace: projectUpstream(model, input, briefing, now),
     tree: treeOf(input, now),
     reads: [
-      ...Object.values(input.reads).flat(),
+      ...Object.entries(input.reads).flatMap(([area, records]) =>
+        (records ?? []).map((record) =>
+          record.failure === undefined ? record : { ...record, area },
+        ),
+      ),
       ...input.releaseRecords,
       ...Object.values(input.facts.serviceRuns ?? {}).flatMap(({ read, workflowReads, jobs }) => [
         read,

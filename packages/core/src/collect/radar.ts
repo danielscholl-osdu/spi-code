@@ -29,7 +29,7 @@ interface RawMr {
   labels?: string[];
   created_at: string;
   updated_at: string;
-  sha: string;
+  sha: string | null;
   web_url: string;
   detailed_merge_status?: string | null;
   has_conflicts?: boolean | null;
@@ -256,7 +256,7 @@ export async function readRadar(
       draft: m.draft ?? m.work_in_progress ?? false, labels: m.labels ?? [],
       createdAt: m.created_at, updatedAt: m.updated_at, headSha: m.sha, url: m.web_url,
       ...mrReadiness(m),
-    }, await cachedDiff(
+    }, m.sha === null ? undefined : await cachedDiff(
       "mr", state.mrDiffs, mrKey(fork.upstream, m.iid, m.sha),
       fork.upstream, `merge_requests/${m.iid}/diffs`, fullChanges(m.iid, m.sha),
     )));
@@ -267,6 +267,7 @@ export async function readRadar(
     if (mrs) {
       const list = merged.merged[fork.id];
       const landed = list ? await pool(list, 3, async (m) => {
+        if (m.headSha === null) return m;
         const entry = await cachedDiff(
           "mr", state.mrDiffs, mrKey(fork.upstream, m.iid, m.headSha),
           fork.upstream, `merge_requests/${m.iid}/diffs`, fullChanges(m.iid, m.headSha),
@@ -348,7 +349,9 @@ export function pruneRadar(state: RadarState, facts: RadarFacts | undefined, cap
   const blobs = new Set<string>();
   const projects = new Set(Object.values(facts?.services ?? {}).map((svc) => svc.project));
   for (const svc of Object.values(facts?.services ?? {})) {
-    for (const m of [...svc.mrs, ...(svc.merged ?? [])]) mrs.add(mrKey(svc.project, m.iid, m.headSha));
+    for (const m of [...svc.mrs, ...(svc.merged ?? [])]) {
+      if (m.headSha !== null) mrs.add(mrKey(svc.project, m.iid, m.headSha));
+    }
     for (const c of svc.queued) commits.add(c.sha);
   }
   for (const f of Object.values(facts?.filters ?? {})) blobs.add(f.sha);

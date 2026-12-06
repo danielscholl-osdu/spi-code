@@ -89,8 +89,10 @@ function forgeName(source: WindowSource): string {
   return source === "upstream" || source === "radar" ? "GitLab" : "GitHub";
 }
 
-function windowSource({ source, object }: ReadRecord): WindowSource {
+function windowSource({ source, object, area }: ReadRecord): WindowSource {
   if (source === "persist" && object !== "save" && object !== "load") return "local-cache";
+  if (area && Object.hasOwn(RECORDED_SOURCES, area))
+    return RECORDED_SOURCES[area as keyof typeof RECORDED_SOURCES];
   if (Object.hasOwn(RECORDED_SOURCES, source))
     return RECORDED_SOURCES[source as keyof typeof RECORDED_SOURCES];
   // Flat SPI repo records lack their collecting area; unrelated paths are not forge sources.
@@ -127,9 +129,17 @@ function serviceName(record: ReadRecord, source: WindowSource): string | undefin
 /** The fork a GitHub or GitLab read belongs to, by the same names Failed reads groups under. */
 export function readFork(record: ReadRecord): { forge: "github" | "gitlab"; fork: string } | null {
   const source = windowSource(record);
-  if (source !== "github" && source !== "upstream") return null;
+  if (source !== "github" && source !== "upstream" && source !== "radar") return null;
   const fork = serviceName(record, source);
-  return fork === undefined ? null : { forge: source === "github" ? "github" : "gitlab", fork };
+  const forge =
+    source === "radar" && /^osdu\/platform(?:\/[\w.-]+)*$/.test(record.source)
+      ? "gitlab"
+      : source === "radar"
+        ? "github"
+        : source === "github"
+          ? "github"
+          : "gitlab";
+  return fork === undefined ? null : { forge, fork };
 }
 
 export type FailedReadGroup = {
