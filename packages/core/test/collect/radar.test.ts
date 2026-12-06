@@ -437,7 +437,10 @@ test("a null merged MR head keeps every MR and service in the radar fact", async
   const result = await readRadar(
     new Gh(recorded.exec),
     new Glab(recorded.exec),
-    {},
+    {
+      ...upstream,
+      legal: { service: "legal", branch: "master", commits: [] },
+    },
     emptyRadarState(),
     context,
   );
@@ -469,7 +472,7 @@ test("an open MR with a null head keeps normal MRs and parses as radar facts", a
   const result = await readRadar(
     new Gh(recorded.exec),
     new Glab(recorded.exec),
-    {},
+    upstream,
     emptyRadarState(),
     ctx,
   );
