@@ -9,6 +9,9 @@ const groups = [
   ["perf", "Performance"],
 ];
 
+const subjectMarkup =
+  /((?:(?:https?:\/\/|www\.)[^\s`\\<>()[\]]+|[\w.+-]+@[\w.-]+\.[a-z]+|@[\w-]+(?:\/[\w-]+)?|(?:[\w.-]+\/[\w.-]+)?#\d+)+)|[&\\`*_~[\]<>]/giu;
+
 /**
  * @param {string} subjects
  * @param {{previous?: string | undefined, signed: boolean, limits: string, installUrl: string}} options
@@ -25,7 +28,10 @@ export function releaseNotes(subjects, { previous, signed, limits, installUrl })
     const bullets = subjects.split(/\r?\n/u).flatMap((subject) => {
       const match = /^(feat|fix|perf)(?:\([\w./-]+\))?!?: +(.+)$/u.exec(subject);
       if (!match || match[1] !== kind || !match[2]) return [];
-      return [`- ${match[2].replaceAll(/[\\`*_~[\]<>]/gu, "\\$&")}`];
+      const text = match[2].replaceAll(subjectMarkup, (token, reference) =>
+        reference ? `\`${token}\`` : `\\${token}`,
+      );
+      return [`- ${text}`];
     });
     if (bullets.length) sections.push(`### ${title}\n\n${bullets.join("\n")}`);
   }

@@ -11,7 +11,9 @@ publication.
   `release`, limits deployment branches to `main`, and leaves required reviewers
   unset. Both build jobs use this environment.
 - Resolve any open `main-broken` bead. Check that the head of `main` has a
-  completed Packaged smoke attempt with all six jobs successful.
+  completed Packaged smoke attempt whose GitHub job listing shows all six jobs
+  successful. A re-run of failed jobs can carry forward successful jobs on
+  that same commit.
 - Check the repository's Releases page with maintainer access. There must be
   no unpublished draft. Check existing release versions and tags before choosing
   a version.

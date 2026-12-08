@@ -150,6 +150,8 @@ type ReleasePolicy = {
     string,
     {
       environment?: string | { name: string };
+      needs?: string | string[];
+      steps?: { run?: string; uses?: string; with?: { ref?: string } }[];
       permissions?: string | Record<string, string>;
     }
   >;
@@ -172,18 +174,41 @@ it("serializes releases across refs and versions without cancelling a running re
   expect(concurrency).toEqual({ group: "spi-code-release", "cancel-in-progress": false });
 });
 
-it("gives contents write only to the draft job and the release environment only to builds", () => {
+it("gives write permissions only to the draft job and the release environment only to builds", () => {
   const { jobs, permissions } = release.toJS() as ReleasePolicy;
   expect(permissions).toEqual({ contents: "read" });
   const writers = Object.entries(jobs).filter(([, job]) => {
     const value = job.permissions;
-    return value === "write-all" || (typeof value === "object" && value.contents === "write");
+    return value === "write-all" || Object.values(value ?? {}).includes("write");
   });
   expect(writers.map(([name]) => name)).toEqual(["draft"]);
   expect(jobs.draft?.permissions).toEqual({ contents: "write" });
   expect(Object.entries(jobs).filter(([, job]) => job.environment !== undefined)).toEqual([
     ["build", expect.objectContaining({ environment: "release" })],
   ]);
+});
+
+it("keeps release values out of shell interpolation and gates draft on pinned builds", () => {
+  const { jobs } = release.toJS() as ReleasePolicy;
+  for (const [name, job] of Object.entries(jobs)) {
+    for (const step of job.steps ?? []) {
+      expect(step.run ?? "", name).not.toMatch(
+        /github\.event\.inputs|\$\{\{\s*(?:inputs|needs)\./u,
+      );
+    }
+  }
+
+  for (const name of ["build", "draft"]) {
+    const checkouts = jobs[name]?.steps?.filter((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    );
+    expect(
+      checkouts?.map((step) => step.with?.ref),
+      name,
+    ).toEqual([`\${{ needs.preflight.outputs.sha }}`]);
+  }
+  expect(jobs.draft?.needs).toEqual(["preflight", "build"]);
+  expect(jobs.draft).not.toHaveProperty("if");
 });
 
 it("keeps the release environment isolated to the release workflow", () => {

@@ -108,9 +108,6 @@ async function stageAssets(platform, version) {
         ? "Verified Developer ID signing and notarization."
         : "macOS build is treated as unsigned.",
     );
-  } else {
-    const zip = `SPI-Code-${version}-x64.zip`;
-    await copyFile(join(root, "artifacts", zip), join(directory, zip));
   }
 }
 
