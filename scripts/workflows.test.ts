@@ -243,6 +243,9 @@ it("scopes the five signing secrets to the macOS packaging step", () => {
     env: {
       SPI_CODE_VERSION: `\${{ needs.preflight.outputs.version }}`,
       SPI_CODE_MAC_RELEASE: "1",
+      NODE_DEBUG: "",
+      NODE_DEBUG_NATIVE: "",
+      NODE_OPTIONS: "",
       CSC_LINK: `\${{ secrets.CSC_LINK }}`,
       CSC_KEY_PASSWORD: `\${{ secrets.CSC_KEY_PASSWORD }}`,
       APPLE_API_KEY: `\${{ secrets.APPLE_API_KEY }}`,
