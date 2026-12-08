@@ -179,56 +179,90 @@ describe("release packaging", () => {
     }
   });
 
-  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
-    "runs the packaged Copilot layout with original, mixed and ad-hoc signatures",
-    async () => {
-      const directory = await mkdtemp(join(tmpdir(), "spi-copilot-signing-"));
-      fixtures.push(directory);
-      const source = fileURLToPath(new URL(`../${prebuilds}/`, import.meta.url));
-      const layout = join(directory, "SPI Code.app", unpacked, prebuilds);
-      await cp(source, layout, { recursive: true });
-      const home = join(directory, "home");
-      await mkdir(home);
-      const env = { PATH: "/usr/bin:/bin", HOME: home, COPILOT_HOME: home };
-      const runtime = join(layout, "copilot-runtime");
-      const run = () =>
-        spawnSync(runtime, ["--headless", "--no-auto-update", "--stdio", "--no-auto-login"], {
-          env,
-          input: "",
-          encoding: "utf8",
-          timeout: 15_000,
-        });
-      const sign = (file: string, entitlements: string[] = []) =>
-        execFileSync(
-          "/usr/bin/codesign",
-          ["--force", "--sign", "-", "--options", "runtime", ...entitlements, join(layout, file)],
-          { env, stdio: "pipe" },
-        );
-
-      for (const file of native) {
-        const path = join(layout, file);
-        execFileSync("/usr/bin/codesign", ["--verify", "--strict", path], { env, stdio: "pipe" });
-        const result = spawnSync("/usr/bin/codesign", ["--display", "--verbose=4", path], {
-          env,
-          encoding: "utf8",
-        });
-        expect(result.stderr).toMatch(/^TeamIdentifier=VEKTX9H2N7$/mu);
+  describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
+    "packaged Copilot signatures",
+    () => {
+      async function copilotLayout() {
+        const directory = await mkdtemp(join(tmpdir(), "spi-copilot-signing-"));
+        fixtures.push(directory);
+        const source = fileURLToPath(new URL(`../${prebuilds}/`, import.meta.url));
+        const layout = join(directory, "SPI Code.app", unpacked, prebuilds);
+        await cp(source, layout, { recursive: true });
+        const home = join(directory, "home");
+        await mkdir(home);
+        const env = { PATH: "/usr/bin:/bin", HOME: home, COPILOT_HOME: home };
+        const runtime = join(layout, "copilot-runtime");
+        const run = () =>
+          spawnSync(runtime, ["--headless", "--no-auto-update", "--stdio", "--no-auto-login"], {
+            env,
+            input: "",
+            encoding: "utf8",
+            timeout: 15_000,
+          });
+        const sign = (file: string, entitlements: string[] = []) =>
+          execFileSync(
+            "/usr/bin/codesign",
+            ["--force", "--sign", "-", "--options", "runtime", ...entitlements, join(layout, file)],
+            { env, stdio: "pipe" },
+          );
+        return { source, layout, env, run, sign };
       }
-      expect(run(), "original vendor signature").toMatchObject({ status: 0, stderr: "" });
-      sign("libOneAuthInterop.dylib");
-      expect(run(), "only OneAuth re-signed").toMatchObject({ status: 0, stderr: "" });
-      sign("runtime.node");
-      expect(run()).toMatchObject({ status: 1, stderr: /runtime\.node: dlopen failed/u });
-      await cp(join(source, "libOneAuthInterop.dylib"), join(layout, "libOneAuthInterop.dylib"));
-      expect(run()).toMatchObject({ status: 1, stderr: /runtime\.node: dlopen failed/u });
-      sign("libOneAuthInterop.dylib");
-      const ciEntitlements = fileURLToPath(
-        import.meta.resolve("app-builder-lib/templates/entitlements.mac.plist"),
+
+      it("starts with the original, OneAuth-only and all-ad-hoc signatures", async () => {
+        const { layout, env, run, sign } = await copilotLayout();
+        for (const file of native) {
+          const path = join(layout, file);
+          execFileSync("/usr/bin/codesign", ["--verify", "--strict", path], { env, stdio: "pipe" });
+          const result = spawnSync("/usr/bin/codesign", ["--display", "--verbose=4", path], {
+            env,
+            encoding: "utf8",
+          });
+          expect(result.stderr).toMatch(/^TeamIdentifier=VEKTX9H2N7$/mu);
+        }
+        expect(run(), "original vendor signature").toMatchObject({ status: 0, stderr: "" });
+        sign("libOneAuthInterop.dylib");
+        expect(run(), "only OneAuth re-signed").toMatchObject({ status: 0, stderr: "" });
+        sign("runtime.node");
+        const ciEntitlements = fileURLToPath(
+          import.meta.resolve("app-builder-lib/templates/entitlements.mac.plist"),
+        );
+        sign("copilot-runtime", ["--entitlements", ciEntitlements]);
+        expect(run(), "ad-hoc signing with CI entitlements").toMatchObject({
+          status: 0,
+          stderr: "",
+        });
+      }, 60_000);
+
+      it.for(["GitHub-signed", "ad-hoc"] as const)(
+        "rejects re-signed runtime.node with %s OneAuth",
+        { timeout: 60_000 },
+        async (oneAuthSignature, { skip }) => {
+          const { source, layout, run, sign } = await copilotLayout();
+          const addon = join(layout, "runtime.node");
+          await cp(join(source, "libOneAuthInterop.dylib"), addon);
+          const canaryLoaded = /runtime\.node is missing export .*: dlsym failed/u;
+          const libraryRejected = { status: 1, stderr: /runtime\.node: dlopen failed/u };
+          expect(
+            run(),
+            "GitHub-signed canary loads and is missing the runtime export",
+          ).toMatchObject({ status: 1, stderr: canaryLoaded });
+          sign("runtime.node");
+          const canary = run();
+          if (canary.status === 1 && canaryLoaded.test(canary.stderr)) {
+            const reason =
+              "The Copilot launcher loaded the ad-hoc canary without library validation";
+            console.info(`Skipped. ${reason}`);
+            skip(reason);
+          }
+          expect(canary, "ad-hoc canary is rejected by the loader").toMatchObject(libraryRejected);
+
+          await cp(join(source, "runtime.node"), addon);
+          sign("runtime.node");
+          if (oneAuthSignature === "ad-hoc") sign("libOneAuthInterop.dylib");
+          expect(run()).toMatchObject(libraryRejected);
+        },
       );
-      sign("copilot-runtime", ["--entitlements", ciEntitlements]);
-      expect(run(), "ad-hoc signing with CI entitlements").toMatchObject({ status: 0, stderr: "" });
     },
-    60_000,
   );
 
   it.each([false, true])(
