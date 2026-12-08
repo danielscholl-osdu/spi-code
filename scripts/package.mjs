@@ -18,9 +18,9 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { macSigningKeys, runMacReleaseBuilder } from "./mac-release-signing.mjs";
 import { assertMxcEvidence } from "./packaged-mxc.mjs";
 import { generateNotices } from "./third-party-notices.mjs";
 import { windowsPowerShellEnvironment, windowsPowerShellPath } from "./windows-powershell.mjs";
@@ -61,20 +61,14 @@ const mxcTargets = {
   },
 };
 
-const macSigningKeys = [
-  "CSC_LINK",
-  "CSC_KEY_PASSWORD",
-  "APPLE_API_KEY",
-  "APPLE_API_KEY_ID",
-  "APPLE_API_ISSUER",
-];
-
 /** @param {NodeJS.ProcessEnv} inherited @param {boolean} [macRelease] */
 export function packagingEnvironment(inherited, macRelease = false) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...inherited };
   for (const key of Object.keys(env)) {
     if (/^(?:CSC_|WIN_CSC_|APPLE_)/iu.test(key)) delete env[key];
+    if (macRelease && /^(?:DEBUG|NODE_DEBUG(?:_NATIVE)?|NODE_OPTIONS)$/iu.test(key))
+      delete env[key];
   }
   for (const key of [
     "ELECTRON_RUN_AS_NODE",
@@ -93,23 +87,6 @@ export function packagingEnvironment(inherited, macRelease = false) {
     }
   }
   return env;
-}
-
-/**
- * @param {NodeJS.ProcessEnv} env
- * @param {(env: NodeJS.ProcessEnv) => unknown} build
- */
-export async function withMacSigningKey(env, build) {
-  const key = env.APPLE_API_KEY;
-  assert(key, "Missing macOS notarization key");
-  const directory = await mkdtemp(join(tmpdir(), "spi-mac-notary-"));
-  try {
-    const path = join(directory, "AuthKey.p8");
-    await writeFile(path, key, { mode: 0o600, flag: "wx" });
-    await build({ ...env, APPLE_API_KEY: path });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
 }
 
 /**
@@ -203,7 +180,7 @@ export function electronBuilderConfig(desktop, windows, artifacts, macRelease = 
                   entitlements: macEntitlements,
                   entitlementsInherit: macEntitlements,
                   signIgnore: [
-                    String.raw`/Contents/Resources/app\.asar\.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime$`,
+                    String.raw`/Contents/Resources/app\.asar\.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/`,
                   ],
                 }
               : { identity: "-", notarize: false }),
@@ -769,6 +746,7 @@ export async function packageDesktop(platform = process.platform) {
   const windows = platform === "win32";
   const macRelease = !windows && process.env.SPI_CODE_MAC_RELEASE === "1";
   const builderEnv = packagingEnvironment(process.env, macRelease);
+  for (const key of macSigningKeys) delete process.env[key];
   const env = macRelease ? packagingEnvironment(process.env) : builderEnv;
   const root = fileURLToPath(new URL("..", import.meta.url));
   const desktop = /** @type {Manifest} */ (
@@ -874,13 +852,9 @@ export async function packageDesktop(platform = process.platform) {
     ];
     if (macRelease) {
       console.log("Building the Developer ID signed and notarized macOS packages.");
-      await withMacSigningKey(builderEnv, (env) => {
-        try {
-          pnpm(builderArgs, { cwd: root, env, stdio: "ignore", timeout: 1_200_000 });
-        } catch {
-          throw new Error("macOS release packaging failed during signing or artifact creation");
-        }
-      });
+      const cli = fileURLToPath(import.meta.resolve("electron-builder/out/cli/cli.js"));
+      await runMacReleaseBuilder([cli, ...builderArgs.slice(2)], root, builderEnv);
+      for (const key of macSigningKeys) delete builderEnv[key];
     } else {
       run(builderArgs);
     }

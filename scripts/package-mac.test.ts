@@ -1,10 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { Data, Resource } from "resedit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listenerScanBudget } from "../apps/desktop/src/smoke-listeners.js";
 import { detachDevice } from "./dmgbuild-launcher.mjs";
+import { withMacSigningKey } from "./mac-release-signing.mjs";
 import {
   assertPackagedIcons,
   assertPackagedUpdateConfig,
@@ -27,7 +28,6 @@ import {
   stageIconAssets,
   stageMxcBinaries,
   stageRuntimeFiles,
-  withMacSigningKey,
 } from "./package.mjs";
 import {
   assertRuntimeEvidence,
@@ -125,9 +125,14 @@ describe("release packaging", () => {
     });
   });
 
-  it("requires Developer ID signing and notarization for both release containers", () => {
-    const desktop = { build: { mac: { identity: null, notarize: false } } };
+  it("requires Developer ID signing and notarization for both release containers", async () => {
+    const desktop = JSON.parse(
+      await readFile(new URL("../apps/desktop/package.json", import.meta.url), "utf8"),
+    );
     const config = JSON.parse(JSON.stringify(electronBuilderConfig(desktop, false, "/mac", true)));
+    const { validateConfiguration } = await import("app-builder-lib/out/util/config/config.js");
+    const { DebugLogger } = await import("builder-util");
+    await validateConfiguration(config, new DebugLogger(false));
     expect(config.mac).not.toHaveProperty("identity");
     expect(config).toMatchObject({
       mac: {
@@ -138,16 +143,93 @@ describe("release packaging", () => {
         entitlements: expect.stringMatching(/entitlements\.mac\.plist$/u),
         entitlementsInherit: expect.stringMatching(/entitlements\.mac\.plist$/u),
       },
-      dmg: { sign: true },
-      artifactBuildCompleted: expect.stringMatching(/notarize-dmg\.mjs$/u),
+      dmg: { filesystem: "APFS", sign: true },
+      artifactBuildCompleted: fileURLToPath(new URL("./notarize-dmg.mjs", import.meta.url)),
     });
-    const [ignored] = config.mac.signIgnore;
-    const runtime =
-      "/SPI Code.app/Contents/Resources/app.asar.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime";
-    expect(runtime).toMatch(new RegExp(ignored));
-    expect(`${runtime}-other`).not.toMatch(new RegExp(ignored));
-    expect(runtime.replace("/Resources/", "/Frameworks/")).not.toMatch(new RegExp(ignored));
   });
+
+  const sdk = "node_modules/@microsoft/copilot-sdk-darwin-arm64";
+  const unpacked = "Contents/Resources/app.asar.unpacked";
+  const prebuilds = `${sdk}/prebuilds/darwin-arm64`;
+  const native = ["copilot-runtime", "runtime.node", "libOneAuthInterop.dylib"];
+  const outside = [
+    `${sdk}/prebuilds/darwin-arm64-other/copilot-runtime`,
+    `${sdk}/plugins/computer-use/computer-use-mcp`,
+    `${sdk}/plugins/computer-use/Copilot Computer Use.app/Contents/MacOS/Copilot Computer Use`,
+    `${sdk}/ripgrep/bin/darwin-arm64/rg`,
+    `${sdk}/tgrep/bin/darwin-arm64/tgrep`,
+    "node_modules/@microsoft/mxc-sdk/bin/arm64/mxc-exec-mac",
+    "node_modules/@microsoft/mxc-sdk/bin/arm64/libmxc_ffi.dylib",
+  ];
+
+  it("excludes only the unpacked Copilot arm64 prebuild directory from release signing", () => {
+    const config = electronBuilderConfig({ build: {} }, false, "/mac", true);
+    const ignored =
+      "mac" in config && "signIgnore" in config.mac
+        ? config.mac.signIgnore.map((pattern) => new RegExp(pattern))
+        : [];
+    const matches = (path: string) => ignored.some((regex) => regex.test(path));
+    const app = "/SPI Code.app";
+    for (const file of [...native, "future/worker.node"]) {
+      expect(matches(`${app}/${unpacked}/${prebuilds}/${file}`), file).toBe(true);
+      expect(matches(`${app}/Contents/Frameworks/${prebuilds}/${file}`), file).toBe(false);
+    }
+    for (const file of outside) {
+      expect(matches(`${app}/${unpacked}/${file}`), file).toBe(false);
+    }
+  });
+
+  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
+    "runs the packaged Copilot layout with original, mixed and ad-hoc signatures",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "spi-copilot-signing-"));
+      fixtures.push(directory);
+      const source = fileURLToPath(new URL(`../${prebuilds}/`, import.meta.url));
+      const layout = join(directory, "SPI Code.app", unpacked, prebuilds);
+      await cp(source, layout, { recursive: true });
+      const home = join(directory, "home");
+      await mkdir(home);
+      const env = { PATH: "/usr/bin:/bin", HOME: home, COPILOT_HOME: home };
+      const runtime = join(layout, "copilot-runtime");
+      const run = () =>
+        spawnSync(runtime, ["--headless", "--no-auto-update", "--stdio", "--no-auto-login"], {
+          env,
+          input: "",
+          encoding: "utf8",
+          timeout: 15_000,
+        });
+      const sign = (file: string, entitlements: string[] = []) =>
+        execFileSync(
+          "/usr/bin/codesign",
+          ["--force", "--sign", "-", "--options", "runtime", ...entitlements, join(layout, file)],
+          { env, stdio: "pipe" },
+        );
+
+      for (const file of native) {
+        const path = join(layout, file);
+        execFileSync("/usr/bin/codesign", ["--verify", "--strict", path], { env, stdio: "pipe" });
+        const result = spawnSync("/usr/bin/codesign", ["--display", "--verbose=4", path], {
+          env,
+          encoding: "utf8",
+        });
+        expect(result.stderr).toMatch(/^TeamIdentifier=VEKTX9H2N7$/mu);
+      }
+      expect(run(), "original vendor signature").toMatchObject({ status: 0, stderr: "" });
+      sign("libOneAuthInterop.dylib");
+      expect(run(), "only OneAuth re-signed").toMatchObject({ status: 0, stderr: "" });
+      sign("runtime.node");
+      expect(run()).toMatchObject({ status: 1, stderr: /runtime\.node: dlopen failed/u });
+      await cp(join(source, "libOneAuthInterop.dylib"), join(layout, "libOneAuthInterop.dylib"));
+      expect(run()).toMatchObject({ status: 1, stderr: /runtime\.node: dlopen failed/u });
+      sign("libOneAuthInterop.dylib");
+      const ciEntitlements = fileURLToPath(
+        import.meta.resolve("app-builder-lib/templates/entitlements.mac.plist"),
+      );
+      sign("copilot-runtime", ["--entitlements", ciEntitlements]);
+      expect(run(), "ad-hoc signing with CI entitlements").toMatchObject({ status: 0, stderr: "" });
+    },
+    60_000,
+  );
 
   it.each([false, true])(
     "removes the temporary notarization key after failure=%s",
@@ -160,7 +242,10 @@ describe("release packaging", () => {
         expect(keyPath).toBeDefined();
         if (!keyPath) throw new Error("Missing key path");
         expect(await readFile(keyPath, "utf8")).toBe(fixtureKey);
-        if (process.platform !== "win32") expect((await stat(keyPath)).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32") {
+          expect((await stat(keyPath)).mode & 0o777).toBe(0o600);
+          expect((await stat(join(keyPath, ".."))).mode & 0o777).toBe(0o700);
+        }
         if (fails) throw buildError;
       });
       if (fails) await expect(build).rejects.toBe(buildError);
@@ -995,10 +1080,38 @@ describe("packaged smoke gate", () => {
   });
 
   it("allows only the five signing values in macOS release mode", () => {
-    expect(packagingEnvironment({ ...signing, ...overrides }, true)).toEqual({
+    expect(
+      packagingEnvironment(
+        {
+          ...signing,
+          ...overrides,
+          DEBUG: "electron-builder",
+          NODE_DEBUG: "child_process",
+          NODE_DEBUG_NATIVE: "*",
+          NODE_OPTIONS: "--report-uncaught-exception",
+          csc_link: "fixture-lowercase",
+        },
+        true,
+      ),
+    ).toEqual({
       ...signing,
       CSC_IDENTITY_AUTO_DISCOVERY: "true",
     });
+  });
+
+  it("strips mixed-case signing names and requires the canonical names in release mode", () => {
+    const inherited = {
+      csc_link: "fixture-certificate",
+      Csc_Key_Password: "fixture-password",
+      apple_api_key: "fixture-key",
+      Win_Csc_Link: "fixture-windows",
+      PATH: "/bin",
+    };
+    expect(packagingEnvironment(inherited)).toEqual({
+      PATH: "/bin",
+      CSC_IDENTITY_AUTO_DISCOVERY: "false",
+    });
+    expect(() => packagingEnvironment(inherited, true)).toThrow("CSC_LINK");
   });
 
   it.each(Object.keys(signing))("refuses macOS release mode when %s is missing or blank", (key) => {

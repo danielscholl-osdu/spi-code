@@ -87,9 +87,8 @@ async function verifiedSigning(zip) {
   }
 }
 
-/** @param {Platform} platform @param {string} version */
-async function stageAssets(platform, version) {
-  const root = `build/package-${platform}`;
+/** @param {Platform} platform @param {string} version @param {string} [root] */
+export async function stageAssets(platform, version, root = `build/package-${platform}`) {
   const directory = join(root, "release");
   await mkdir(directory, { recursive: true });
   const names = assetNames(platform, version);

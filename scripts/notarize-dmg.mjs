@@ -15,7 +15,9 @@ export default async function notarizeDmg(event) {
     options && "appleApiKey" in options,
     "DMG notarization requires an App Store Connect API key",
   );
-  execFileSync("/usr/bin/codesign", ["--verify", "--strict", event.file], { stdio: "ignore" });
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", event.file], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   await notarize(options);
   // The ticket changes the DMG bytes after electron-builder computed the original blockmap.
   event.updateInfo = await buildBlockMap(event.file, "gzip", `${event.file}.blockmap`);

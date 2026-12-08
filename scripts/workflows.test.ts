@@ -4,6 +4,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { type Document, isScalar, parseDocument, visit } from "yaml";
+import { macReleaseBuilderTimeoutMs } from "./mac-release-signing.mjs";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
 const workflow = (name: string) => parseDocument(readFileSync(new URL(name, workflows), "utf8"));
@@ -121,7 +122,7 @@ it("protects the default branch against force pushes and deletion with no bypass
 function assertNoSecrets(document: Document) {
   visit(document, {
     Scalar(_key, { value }) {
-      const secrets = /\bsecrets\s*(?:\.|\[)|\$\{\{[^}]*\bsecrets\b[^}]*\}\}/i;
+      const secrets = /\bsecrets\b/iu;
       expect(typeof value === "string" && secrets.test(value), "secrets context reference").toBe(
         false,
       );
@@ -152,6 +153,7 @@ type ReleasePolicy = {
       environment?: string | { name: string };
       needs?: string | string[];
       "runs-on"?: string;
+      "timeout-minutes"?: number;
       steps?: {
         id?: string;
         run?: string;
@@ -218,6 +220,32 @@ it("keeps release values out of shell interpolation and gates draft on pinned bu
   expect(jobs.draft).not.toHaveProperty("if");
 });
 
+function assertOtherEnvironment(environment: string | { name: string } | undefined, file: string) {
+  const name = typeof environment === "string" ? environment : environment?.name;
+  expect(name?.toLowerCase(), file).not.toBe("release");
+}
+
+it.each(["Release", { name: "rElEaSe" }])(
+  "rejects other workflow jobs using the release environment as %j",
+  (environment) => {
+    expect(() => assertOtherEnvironment(environment, "fixture.yml")).toThrow();
+  },
+);
+
+it("rejects references to the whole secrets context inside expressions", () => {
+  const document = parseDocument(`env: { ALL: "\${{ format('{0}', toJSON(secrets)) }}" }`);
+  expect(document.errors).toEqual([]);
+  expect(() => assertNoSecrets(document)).toThrow("secrets context reference");
+});
+
+it("allows time for macOS release preparations, signing and both notarizations", () => {
+  const { jobs } = release.toJS() as ReleasePolicy;
+  expect(macReleaseBuilderTimeoutMs).toBeGreaterThanOrEqual(45 * 60_000);
+  expect(jobs["build-mac"]?.["timeout-minutes"]).toBeGreaterThanOrEqual(
+    macReleaseBuilderTimeoutMs / 60_000 + 15,
+  );
+});
+
 it("keeps the release environment isolated to the release workflow", () => {
   for (const file of readdirSync(workflows)) {
     if (file === "release.yml" || !/\.ya?ml$/u.test(file)) continue;
@@ -225,9 +253,7 @@ it("keeps the release environment isolated to the release workflow", () => {
     expect(document.errors, file).toEqual([]);
     const { jobs } = document.toJS() as ReleasePolicy;
     for (const { environment } of Object.values(jobs)) {
-      expect(typeof environment === "string" ? environment : environment?.name, file).not.toBe(
-        "release",
-      );
+      assertOtherEnvironment(environment, file);
     }
   }
 });

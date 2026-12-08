@@ -44,7 +44,7 @@ it("sign-checks and notarizes the disk image before refreshing its blockmap and 
     expect(notarize).not.toHaveBeenCalled();
     await notarizeDmg(event);
     expect(execFileSync).toHaveBeenCalledWith("/usr/bin/codesign", ["--verify", "--strict", file], {
-      stdio: "ignore",
+      stdio: ["ignore", "pipe", "pipe"],
     });
     expect(notarize).toHaveBeenCalledExactlyOnceWith({
       tool: "notarytool",
@@ -78,4 +78,19 @@ it("rejects a disk image whose notarization or staple failed", async () => {
   const event = { file: "fixture.dmg", updateInfo: {} };
   await expect(notarizeDmg(event)).rejects.toBe(failure);
   expect(event.updateInfo).toEqual({});
+});
+
+it("refuses the DMG when the API key is missing", async () => {
+  for (const key of [
+    "APPLE_API_KEY",
+    "APPLE_API_KEY_ID",
+    "APPLE_API_ISSUER",
+    "APPLE_KEYCHAIN_PROFILE",
+  ])
+    vi.stubEnv(key, undefined);
+  await expect(notarizeDmg({ file: "fixture.dmg" })).rejects.toThrow(
+    "DMG notarization requires an App Store Connect API key",
+  );
+  expect(execFileSync).not.toHaveBeenCalled();
+  expect(notarize).not.toHaveBeenCalled();
 });
