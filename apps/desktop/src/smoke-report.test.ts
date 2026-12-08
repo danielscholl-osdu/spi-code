@@ -420,6 +420,11 @@ function morningShot(
 const report: SmokeReport = {
   version: "0.1.0",
   commit: "abcdef0",
+  updates: {
+    state: { status: "disabled", reason: "smoke" },
+    updaterFromAsar: true,
+    menuCopyPaste: "passed",
+  },
   mainPid: 101,
   hostPid: 102,
   restartedHostPid: 103,
@@ -518,6 +523,8 @@ it.each([
   { version: undefined },
   { commit: "abc" },
   { commit: undefined },
+  { updates: undefined },
+  { updates: { ...report.updates, state: { status: "disabled", reason: "dev" } } },
   { hostPid: 101 },
   { restartedHostPid: 102 },
   { rendererPids: undefined },

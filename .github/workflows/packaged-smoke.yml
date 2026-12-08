@@ -121,6 +121,8 @@ jobs:
           cache: pnpm
       - name: Install pinned dependencies
         run: pnpm install --frozen-lockfile
+      - name: Prepare the pinned Electron test executable
+        run: pnpm --filter @spi-code/desktop exec electron --version
       - name: Check (${{ matrix.pass }} pass)
         env:
           SPI_CHECK_REPORT_DIR: build/test-report

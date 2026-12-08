@@ -55,6 +55,7 @@ export function createLifecycle(
     stopHost(): Promise<void>;
     dispose(): void;
     onError(error: unknown): void;
+    onQuitStart?(): void;
     /** Settles once the window's acknowledgement has reached the host. */
     leave?(): Promise<void>;
     leaveWaitMs?: number;
@@ -102,7 +103,10 @@ export function createLifecycle(
     }
   };
   const quit = () => {
-    quitting = true;
+    if (!quitting) {
+      quitting = true;
+      options.onQuitStart?.();
+    }
     shutdown ??= Promise.resolve()
       .then(() =>
         options.leave ? leave(options.leave).then(() => options.stopHost()) : options.stopHost(),

@@ -39,6 +39,7 @@ import {
 import { createOutageNotifications } from "./outage.js";
 import { HostSupervisor, hostPortCallbacks } from "./supervisor.js";
 import { createSweepTray, trayChannel } from "./tray.js";
+import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
 import { wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
 import { showDestination } from "./window-navigation.js";
@@ -185,7 +186,9 @@ export function createDesktop({
   }
 
   async function start() {
+    let updates: ReturnType<typeof bindDesktopUpdates> | undefined;
     const lifecycle = createLifecycle(app, {
+      onQuitStart: () => updates?.stop(),
       stopHost,
       dispose,
       onError,
@@ -223,6 +226,12 @@ export function createDesktop({
       },
     });
     lifecycle.setWindow(window);
+    const windowUpdates = bindDesktopUpdates(window, { smoke, proof });
+    updates = windowUpdates;
+    addUpdateMenu(() => {
+      if (!windowUpdates.check()) return;
+      showDestination(lifecycle.open, window.webContents, { to: "about" });
+    });
     leaving = windowLeave(windowLeaveSignal(window, () => relay?.connected() ?? false));
     tray = createSweepTray(lifecycle.open, () => void lifecycle.quit().catch(onError), {
       hidden: () => window.isDestroyed() || !window.isVisible() || window.isMinimized(),
@@ -285,6 +294,7 @@ export function createDesktop({
       channels,
       tray,
       deniedPermissionRequests: () => deniedPermissionRequests,
+      updateState: windowUpdates.state,
       currentHost: () => {
         assert(child, "Supervised utility process is missing");
         return child;

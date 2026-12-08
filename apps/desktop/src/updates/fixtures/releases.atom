@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/OWNER/REPO/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/OWNER/REPO/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/OWNER/REPO/releases.atom"/>
+  <title>Release notes from REPO</title>
+  <updated>2026-12-07T15:19:02Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/58559694/vVERSION</id>
+    <updated>2026-12-07T16:42:14Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/OWNER/REPO/releases/tag/vVERSION"/>
+    <title>SPI Code VERSION</title>
+  </entry>
+</feed>

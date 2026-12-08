@@ -611,6 +611,11 @@ function assertShotImage(
 export interface SmokeReport {
   version: string;
   commit: string;
+  updates: {
+    state: { status: "disabled"; reason: "smoke" };
+    updaterFromAsar: boolean;
+    menuCopyPaste: "passed" | "not-applicable";
+  };
   mainPid: number;
   hostPid: number;
   restartedHostPid: number;
@@ -644,6 +649,11 @@ export function assertSmokeReport(value: unknown): asserts value is SmokeReport 
       (report.commit === "unknown" || /^[0-9a-f]{7}$/u.test(report.commit)),
     "commit must be a short commit or unknown",
   );
+  assert(report.updates !== null && typeof report.updates === "object", "Missing updater proof");
+  const updates = report.updates as Record<string, unknown>;
+  assert.deepEqual(updates.state, { status: "disabled", reason: "smoke" });
+  assert(typeof updates.updaterFromAsar === "boolean");
+  assert(updates.menuCopyPaste === "passed" || updates.menuCopyPaste === "not-applicable");
   for (const key of ["mainPid", "hostPid", "restartedHostPid"]) {
     assert(Number.isSafeInteger(report[key]) && Number(report[key]) > 0, `${key} must be a pid`);
   }

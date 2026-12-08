@@ -8,9 +8,11 @@ let fixture = false;
 const listeners = new Set();
 const navigators = new Set();
 const leavers = new Set();
+const updateListeners = new Set();
+let latestUpdate;
 let pendingDestination;
 // The closed set of places desktop main may send the window to; anything else is dropped here.
-const DESTINATIONS = new Set(["evidence", "readiness"]);
+const DESTINATIONS = new Set(["evidence", "readiness", "about"]);
 function windowDestination(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
   const keys = Object.keys(input);
@@ -36,6 +38,81 @@ function windowDestination(input) {
   if (typeof input.to !== "string" || !DESTINATIONS.has(input.to)) return undefined;
   return { to: input.to };
 }
+const UPDATE_FIELDS = {
+  disabled: ["reason"],
+  idle: [],
+  checking: [],
+  "up-to-date": ["checkedAt"],
+  available: ["updateVersion"],
+  downloading: ["updateVersion", "percent"],
+  downloaded: ["updateVersion"],
+  error: ["reason"],
+};
+const UPDATE_DISABLED_REASONS = new Set([
+  "smoke",
+  "proof",
+  "switch",
+  "unpackaged",
+  "dev",
+  "missing-config",
+]);
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+function updateSnapshot(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const { status, version, commit, dev, reason, checkedAt, updateVersion, percent } = input;
+  if (typeof status !== "string" || !Object.hasOwn(UPDATE_FIELDS, status)) return undefined;
+  const required = ["status", "version", "commit", "dev", ...UPDATE_FIELDS[status]];
+  if (
+    Object.keys(input).length !== required.length ||
+    !required.every((key) => Object.hasOwn(input, key))
+  )
+    return undefined;
+  if (
+    typeof version !== "string" ||
+    !VERSION.test(version) ||
+    version.length > 64 ||
+    typeof commit !== "string" ||
+    (commit !== "unknown" && !/^[0-9a-f]{7}$/u.test(commit)) ||
+    typeof dev !== "boolean"
+  )
+    return undefined;
+  const build = { version, commit, dev };
+  switch (status) {
+    case "disabled":
+      return UPDATE_DISABLED_REASONS.has(reason) ? { ...build, status, reason } : undefined;
+    case "idle":
+    case "checking":
+      return { ...build, status };
+    case "up-to-date": {
+      if (typeof checkedAt !== "string" || checkedAt.length !== 24) return undefined;
+      const time = new Date(checkedAt);
+      return Number.isFinite(time.valueOf()) && time.toISOString() === checkedAt
+        ? { ...build, status, checkedAt }
+        : undefined;
+    }
+    case "error":
+      return typeof reason === "string" &&
+        reason.length > 0 &&
+        reason.length <= 120 &&
+        !/[\p{Cc}]/u.test(reason)
+        ? { ...build, status, reason }
+        : undefined;
+    case "available":
+    case "downloading":
+    case "downloaded":
+      if (
+        typeof updateVersion !== "string" ||
+        !/^\d+\.\d+\.\d+$/u.test(updateVersion) ||
+        updateVersion.length > 64
+      )
+        return undefined;
+      if (status !== "downloading") return { ...build, status, updateVersion };
+      return Number.isFinite(percent) && percent >= 0 && percent <= 100
+        ? { ...build, status, updateVersion, percent }
+        : undefined;
+  }
+}
+
 contextBridge.exposeInMainWorld("spi", {
   proof: process.argv.includes("--spi-proof"),
   openExternal(url) {
@@ -62,6 +139,17 @@ contextBridge.exposeInMainWorld("spi", {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
+  checkForUpdates() {
+    return ipcRenderer.invoke("updates:check");
+  },
+  openThirdPartyNotices() {
+    return ipcRenderer.invoke("updates:notices");
+  },
+  onUpdateState(listener) {
+    updateListeners.add(listener);
+    if (latestUpdate) listener({ ...latestUpdate });
+    return () => updateListeners.delete(listener);
+  },
   onNavigate(listener) {
     navigators.add(listener);
     if (pendingDestination) {
@@ -75,6 +163,12 @@ contextBridge.exposeInMainWorld("spi", {
     leavers.add(listener);
     return () => leavers.delete(listener);
   },
+});
+ipcRenderer.on("updates:state", (_event, input) => {
+  const snapshot = updateSnapshot(input);
+  if (!snapshot) return;
+  latestUpdate = snapshot;
+  for (const listener of updateListeners) listener({ ...snapshot });
 });
 // leave.ts in desktop main holds the same channel name.
 ipcRenderer.on("window:leave", () => {

@@ -1,0 +1,11 @@
+version: VERSION
+files:
+  - url: SPI-Code-VERSION-ARCH.zip
+    sha512: SHA512
+    size: SIZE
+  - url: SPI-Code-VERSION-ARCH.dmg
+    sha512: SHA512
+    size: SIZE
+path: SPI-Code-VERSION-ARCH.zip
+sha512: SHA512
+releaseDate: '2026-12-08T01:34:56.629Z'

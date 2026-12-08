@@ -18,6 +18,7 @@ import {
   type SmokeReport,
   smokeSections,
 } from "./smoke-report.js";
+import { smokeUpdates } from "./smoke-updates.js";
 import type { DesktopHandles } from "./start.js";
 
 function buildMetadata(): { version: string; commit: string } {
@@ -45,6 +46,7 @@ export async function runSmoke(
     channels,
     tray,
     deniedPermissionRequests,
+    updateState,
     currentHost,
     startHost,
     stopHost,
@@ -179,6 +181,7 @@ export async function runSmoke(
   assert("nodeVersion" in probe && typeof probe.nodeVersion === "string");
   const report: SmokeReport = {
     ...buildMetadata(),
+    updates: await smokeUpdates(window, updateState()),
     mainPid: process.pid,
     hostPid,
     restartedHostPid,

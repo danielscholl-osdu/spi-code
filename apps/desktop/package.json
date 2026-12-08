@@ -21,7 +21,11 @@
   },
   "dependencies": {
     "@spi-code/contracts": "workspace:*",
-    "@spi-code/host": "workspace:*"
+    "@spi-code/host": "workspace:*",
+    "builder-util-runtime": "9.7.0",
+    "electron-updater": "6.8.9",
+    "sax": "1.6.1",
+    "semver": "7.7.4"
   },
   "build": {
     "appId": "com.danielscholl.spicode",
@@ -93,8 +97,10 @@
     }
   },
   "devDependencies": {
+    "@spi-code/core": "workspace:*",
+    "@types/sax": "1.2.7",
+    "@types/semver": "7.7.1",
     "electron": "44.10.0",
-    "electron-builder": "26.16.1",
-    "@spi-code/core": "workspace:*"
+    "electron-builder": "26.16.1"
   }
 }

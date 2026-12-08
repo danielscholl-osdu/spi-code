@@ -62,6 +62,14 @@ it("routes the can't-read banner's Readiness through the preload to the renderer
   expect(listener).toHaveBeenCalledExactlyOnceWith({ to: "readiness" });
 });
 
+it("routes About through preload for Check for Updates", () => {
+  const { bridge, contents } = preload();
+  const listener = vi.fn();
+  bridge.onNavigate(listener);
+  showDestination(vi.fn(), contents, { to: "about" });
+  expect(listener).toHaveBeenCalledExactlyOnceWith({ to: "about" });
+});
+
 it("routes Today item identifiers through preload, never paths, URLs or extra fields", () => {
   const { bridge, contents, deliver } = preload();
   const listener = vi.fn();

@@ -8,6 +8,7 @@ export const WINDOW_NAVIGATE_CHANNEL = "window:navigate";
 export type WindowDestination =
   | { to: "evidence" }
   | { to: "readiness" }
+  | { to: "about" }
   | { to: "today"; item: string };
 
 /** Shows the window, then sends it to a destination its preload accepts. */
