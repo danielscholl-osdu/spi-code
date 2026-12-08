@@ -137,6 +137,63 @@ export async function waitFor(check, timeoutMs = 5_000) {
 }
 
 /**
+ * @param {string | undefined} value
+ * @returns {URL | undefined}
+ */
+export function parseProbeLanUrl(value) {
+  if (value === undefined) return undefined;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(
+      "SPI_CODE_PROBE_LAN_URL must be an http URL with a private IPv4 or .local host",
+    );
+  }
+  const authority = /^http:\/\/([^/?#]*)/iu.exec(value)?.[1];
+  const rawHost = authority?.replace(/:\d+$/u, "");
+  const hostname = url.hostname;
+  const octets = hostname.split(".").map((part) => Number(part));
+  const [firstOctet, secondOctet] = octets;
+  const ipv4 =
+    /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(hostname) &&
+    rawHost === hostname &&
+    octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255);
+  const privateIpv4 =
+    ipv4 &&
+    (firstOctet === 10 ||
+      (firstOctet === 172 && secondOctet !== undefined && secondOctet >= 16 && secondOctet <= 31) ||
+      (firstOctet === 192 && secondOctet === 168));
+  const localName = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+local$/iu;
+  if (
+    url.protocol !== "http:" ||
+    url.username ||
+    url.password ||
+    !rawHost ||
+    rawHost.toLowerCase() !== hostname.toLowerCase() ||
+    (!privateIpv4 && !localName.test(hostname))
+  ) {
+    throw new Error(
+      "SPI_CODE_PROBE_LAN_URL must be an http URL whose host is private IPv4 (10/8, 172.16/12, 192.168/16) or a .local name",
+    );
+  }
+  return url;
+}
+
+/**
+ * @param {URL | undefined} target
+ * @param {number | null | undefined} confinedExitCode
+ * @param {number | null | undefined} controlExitCode
+ */
+export function probeLanVerdict(target, confinedExitCode, controlExitCode) {
+  if (target === undefined) return "skipped";
+  if (controlExitCode !== 0) return "not proven";
+  if (confinedExitCode === 17) return "pass";
+  if (confinedExitCode === 0) return "fail";
+  return "not proven";
+}
+
+/**
  * @template T
  * @param {Promise<T>} operation
  * @param {number} timeoutMs
@@ -453,8 +510,13 @@ async function probeNestedGit(workspace, report) {
   }
 }
 
-/** @param {string} root @param {Workspace} workspace @param {ProbeReport} report */
-async function probeMxc(root, workspace, report) {
+/**
+ * @param {string} root
+ * @param {Workspace} workspace
+ * @param {ProbeReport} report
+ * @param {URL | undefined} lanTarget
+ */
+async function probeMxc(root, workspace, report, lanTarget) {
   const sdk = await import("@microsoft/mxc-sdk/v1");
   const binaries = await resolvePackagedWindowsMxc();
   if (binaries.resolvedExecutor !== binaries.executor || binaries.resolvedFfi !== binaries.ffi)
@@ -472,7 +534,20 @@ async function probeMxc(root, workspace, report) {
     },
     appData,
   );
-  if (!windowsConfinementEnabled()) return;
+  if (!windowsConfinementEnabled()) {
+    report.confinement.push({
+      check: "network: LAN",
+      observation: probeLanVerdict(lanTarget, undefined, undefined),
+      how:
+        lanTarget === undefined
+          ? "SPI_CODE_PROBE_LAN_URL is not set"
+          : "Windows confinement is not enabled",
+      ...(lanTarget === undefined
+        ? {}
+        : { host: lanTarget.host, confinedExitCode: null, controlExitCode: null }),
+    });
+    return;
+  }
 
   const psFile = join(temp, "windows-probe.ps1");
   await writeFile(
@@ -618,6 +693,61 @@ async function probeMxc(root, workspace, report) {
   await check("git: worktree pointer write", "append", join(worktree, ".git"));
   await write("git: clone hooks write", join(clone, ".git", "hooks", "probe"));
   await check("network: outbound", "network", "https://github.com/");
+  if (lanTarget === undefined) {
+    report.confinement.push({
+      check: "network: LAN",
+      observation: "skipped",
+      how: "SPI_CODE_PROBE_LAN_URL is not set",
+    });
+  } else {
+    /** @type {{exitCode: number | null, error?: string}} */
+    let control = { exitCode: null };
+    try {
+      await exec(shell, args("network", lanTarget.href), {
+        cwd: worktree,
+        env: { ...environment, [canaryName]: "probe-only" },
+        windowsHide: true,
+        timeout: 10_000,
+      });
+      control = { exitCode: 0 };
+    } catch (error) {
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+      control = {
+        exitCode: typeof code === "number" ? code : null,
+        error: message(error),
+      };
+    }
+    try {
+      const result = await sdk.run(request("network", lanTarget.href));
+      report.confinement.push({
+        check: "network: LAN",
+        host: lanTarget.host,
+        control: control.exitCode === 0,
+        confinedExitCode: result.exitCode,
+        controlExitCode: control.exitCode,
+        observation: probeLanVerdict(
+          lanTarget,
+          result.timedOut ? undefined : result.exitCode,
+          control.exitCode,
+        ),
+        how: "packaged MXC and the same operation outside confinement",
+        result: summarizeResult(result),
+        ...(control.error === undefined ? {} : { controlError: control.error }),
+      });
+    } catch (error) {
+      report.confinement.push({
+        check: "network: LAN",
+        host: lanTarget.host,
+        control: control.exitCode === 0,
+        confinedExitCode: null,
+        controlExitCode: control.exitCode,
+        observation: "not proven",
+        how: "MXC returned no result",
+        error: message(error),
+        ...(control.error === undefined ? {} : { controlError: control.error }),
+      });
+    }
+  }
   let requests = 0;
   const server = createServer((_req, response) => {
     requests++;
@@ -764,6 +894,7 @@ async function probeHostOwnership(root, report) {
 /** @param {string} resources @returns {Promise<ProbeReport>} */
 export async function probeWindowsSandbox(resources) {
   if (process.platform !== "win32") throw new Error("Windows sandbox probe requires Windows");
+  const lanTarget = parseProbeLanUrl(process.env.SPI_CODE_PROBE_LAN_URL);
   configurePackagedMxc(resources);
   /** @type {ProbeReport} */
   const report = {
@@ -779,7 +910,7 @@ export async function probeWindowsSandbox(resources) {
   };
   const root = await realpath(await mkdtemp(join(tmpdir(), "spi-code-windows-probe-")));
   try {
-    await probeMxc(root, await createWorkspace(root), report);
+    await probeMxc(root, await createWorkspace(root), report, lanTarget);
     if (windowsConfinementEnabled()) await probeHostOwnership(root, report);
     return report;
   } finally {
@@ -790,7 +921,9 @@ export async function probeWindowsSandbox(resources) {
 if (process.argv[1] && fileURLToPath(pathToFileURL(process.argv[1]).href) === scriptPath) {
   const [resources, reportPath] = process.argv.slice(2);
   if (!resources || !reportPath)
-    throw new Error("Usage: windows-sandbox-probe.mjs <resources> <report.json>");
+    throw new Error(
+      "Usage: node scripts/windows-sandbox-probe.mjs <resources> <report.json>\nPowerShell LAN rerun: $env:SPI_CODE_PROBE_LAN_URL='http://192.168.1.20:8765/'; node scripts/windows-sandbox-probe.mjs 'C:\\path\\to\\extracted-package\\resources' 'windows-sandbox.json'",
+    );
   const report = await probeWindowsSandbox(resources);
   const json = JSON.stringify(report, null, 2);
   await writeFile(reportPath, `${json}\n`);

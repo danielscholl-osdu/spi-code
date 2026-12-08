@@ -17,6 +17,23 @@ ZIP and passes it the exact binaries below
 result before the packaged smoke. Re-run it on Windows with `pnpm package:win`,
 or read a CI result with `gh run view <run id> --log`.
 
+## Standalone LAN rerun
+
+To rerun only the probe against an already built and extracted package, point
+it at that package's `resources` directory and start a listener on a second LAN
+host. This one PowerShell line runs the confined LAN row beside its unconfined
+control:
+
+```powershell
+$env:SPI_CODE_PROBE_LAN_URL='http://192.168.1.20:8765/'; node scripts/windows-sandbox-probe.mjs 'C:\path\to\extracted-package\resources' 'windows-sandbox.json'
+```
+
+The target must use `http:` and either a private IPv4 address (`10/8`,
+`172.16/12`, or `192.168/16`) or a `.local` hostname. With the variable unset,
+the report records `network: LAN` as skipped. A reachable unconfined control is
+required before a confined denial can count as pass; otherwise the row is
+`not proven`.
+
 ## Decision
 
 **Windows remains ask-and-read.** SPI Code's own Copilot preflight resolves the

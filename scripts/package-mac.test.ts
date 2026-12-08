@@ -36,7 +36,14 @@ import {
   stageWorkspace,
 } from "./package-mac.mjs";
 import { assertMxcEvidence } from "./packaged-mxc.mjs";
-import { parseProbePid, psLiteral, runProbeSection, waitFor } from "./windows-sandbox-probe.mjs";
+import {
+  parseProbeLanUrl,
+  parseProbePid,
+  probeLanVerdict,
+  psLiteral,
+  runProbeSection,
+  waitFor,
+} from "./windows-sandbox-probe.mjs";
 
 describe("release packaging", () => {
   const fixtures: string[] = [];
@@ -856,6 +863,39 @@ describe("packaged smoke gate", () => {
         error: "Timed out waiting for probe state",
       },
     ]);
+  });
+
+  it.each([
+    ["http://10.0.0.1/", "10.0.0.1"],
+    ["http://172.16.0.1:8765/", "172.16.0.1"],
+    ["http://192.168.255.254/", "192.168.255.254"],
+    ["http://listener.local:8765/", "listener.local"],
+  ])("accepts the sandbox LAN target %s", (value, hostname) => {
+    expect(parseProbeLanUrl(value)?.hostname).toBe(hostname);
+  });
+
+  it.each([
+    "http://8.8.8.8/",
+    "http://172.15.255.255/",
+    "http://172.32.0.1/",
+    "http://example.com/",
+    "https://192.168.1.20/",
+    "http://[fd00::1]/",
+    "http://127.0.0.1/",
+    "http://2130706433/",
+    "http://192.168.001.020/",
+    "http://user@192.168.1.20/",
+    "not-a-url",
+  ])("refuses the unsafe sandbox LAN target %s", (value) => {
+    expect(() => parseProbeLanUrl(value)).toThrow("SPI_CODE_PROBE_LAN_URL");
+  });
+
+  it("passes a blocked LAN request only when its unconfined control reaches the target", () => {
+    const target = parseProbeLanUrl("http://192.168.1.20:8765/");
+    expect(probeLanVerdict(target, 17, 0)).toBe("pass");
+    expect(probeLanVerdict(target, 17, 17)).toBe("not proven");
+    expect(probeLanVerdict(undefined, undefined, undefined)).toBe("skipped");
+    expect(probeLanVerdict(target, 0, 0)).toBe("fail");
   });
 
   const resources = "/artifacts/SPI Code.app/Contents/Resources";
