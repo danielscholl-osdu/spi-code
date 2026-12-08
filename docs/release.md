@@ -9,7 +9,8 @@ publication.
 
 - Before the first run, the maintainer creates the GitHub environment
   `release`, limits deployment branches to `main`, and leaves required reviewers
-  unset. Both build jobs use this environment.
+  unset. The macOS build uses this environment and requires the Developer ID
+  and App Store Connect credentials described in [M0 macOS signing](decisions/m0-host-and-signing.md).
 - Resolve any open `main-broken` bead. Check that the head of `main` has a
   completed Packaged smoke attempt whose GitHub job listing shows all six jobs
   successful. A re-run of failed jobs can carry forward successful jobs on

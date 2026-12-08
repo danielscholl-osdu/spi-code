@@ -151,7 +151,13 @@ type ReleasePolicy = {
     {
       environment?: string | { name: string };
       needs?: string | string[];
-      steps?: { run?: string; uses?: string; with?: { ref?: string } }[];
+      "runs-on"?: string;
+      steps?: {
+        id?: string;
+        run?: string;
+        uses?: string;
+        with?: { ref?: string };
+      }[];
       permissions?: string | Record<string, string>;
     }
   >;
@@ -174,7 +180,7 @@ it("serializes releases across refs and versions without cancelling a running re
   expect(concurrency).toEqual({ group: "spi-code-release", "cancel-in-progress": false });
 });
 
-it("gives write permissions only to the draft job and the release environment only to builds", () => {
+it("gives write permissions only to the draft job and the release environment only to macOS", () => {
   const { jobs, permissions } = release.toJS() as ReleasePolicy;
   expect(permissions).toEqual({ contents: "read" });
   const writers = Object.entries(jobs).filter(([, job]) => {
@@ -184,8 +190,9 @@ it("gives write permissions only to the draft job and the release environment on
   expect(writers.map(([name]) => name)).toEqual(["draft"]);
   expect(jobs.draft?.permissions).toEqual({ contents: "write" });
   expect(Object.entries(jobs).filter(([, job]) => job.environment !== undefined)).toEqual([
-    ["build", expect.objectContaining({ environment: "release" })],
+    ["build-mac", expect.objectContaining({ environment: "release", "runs-on": "macos-latest" })],
   ]);
+  expect(jobs["build-win"]?.["runs-on"]).toBe("windows-latest");
 });
 
 it("keeps release values out of shell interpolation and gates draft on pinned builds", () => {
@@ -198,7 +205,7 @@ it("keeps release values out of shell interpolation and gates draft on pinned bu
     }
   }
 
-  for (const name of ["build", "draft"]) {
+  for (const name of ["build-mac", "build-win", "draft"]) {
     const checkouts = jobs[name]?.steps?.filter((step) =>
       step.uses?.startsWith("actions/checkout@"),
     );
@@ -207,7 +214,7 @@ it("keeps release values out of shell interpolation and gates draft on pinned bu
       name,
     ).toEqual([`\${{ needs.preflight.outputs.sha }}`]);
   }
-  expect(jobs.draft?.needs).toEqual(["preflight", "build"]);
+  expect(jobs.draft?.needs).toEqual(["preflight", "build-mac", "build-win"]);
   expect(jobs.draft).not.toHaveProperty("if");
 });
 
@@ -225,8 +232,32 @@ it("keeps the release environment isolated to the release workflow", () => {
   }
 });
 
+it("scopes the five signing secrets to the macOS packaging step", () => {
+  const { jobs } = release.toJS() as ReleasePolicy;
+  const steps = jobs["build-mac"]?.steps ?? [];
+  expect(steps.filter(({ id }) => id === "package-mac")).toHaveLength(1);
+  const index = steps.findIndex(({ id }) => id === "package-mac");
+  expect(steps[index]).toEqual({
+    id: "package-mac",
+    name: expect.any(String),
+    env: {
+      SPI_CODE_VERSION: `\${{ needs.preflight.outputs.version }}`,
+      SPI_CODE_MAC_RELEASE: "1",
+      CSC_LINK: `\${{ secrets.CSC_LINK }}`,
+      CSC_KEY_PASSWORD: `\${{ secrets.CSC_KEY_PASSWORD }}`,
+      APPLE_API_KEY: `\${{ secrets.APPLE_API_KEY }}`,
+      APPLE_API_KEY_ID: `\${{ secrets.APPLE_API_KEY_ID }}`,
+      APPLE_API_ISSUER: `\${{ secrets.APPLE_API_ISSUER }}`,
+    },
+    run: "pnpm run package:mac",
+  });
+  const rest = release.clone();
+  rest.deleteIn(["jobs", "build-mac", "steps", index, "env"]);
+  rest.toJS(); // An alias to any removed value is now unresolved.
+  assertNoSecrets(rest);
+});
+
 it("pins release actions and uses the Packaged smoke Windows confinement setting", () => {
-  assertNoSecrets(release);
   visit(release, {
     Pair(_key, { key, value }) {
       if (isScalar(key) && key.value === "uses") {

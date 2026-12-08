@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,7 @@ import {
   stageIconAssets,
   stageMxcBinaries,
   stageRuntimeFiles,
+  withMacSigningKey,
 } from "./package.mjs";
 import {
   assertRuntimeEvidence,
@@ -102,7 +103,7 @@ describe("release packaging", () => {
     const desktop = {
       build: {
         productName: "SPI Code",
-        mac: { identity: null },
+        mac: { identity: null, notarize: false },
         win: { target: "nsis" },
       },
     };
@@ -110,7 +111,7 @@ describe("release packaging", () => {
       productName: "SPI Code",
       artifactName: `SPI-Code-\${version}-\${arch}.\${ext}`,
       publish: [{ provider: "github", owner: "danielscholl-osdu", repo: "spi-code" }],
-      mac: { identity: "-" },
+      mac: { identity: "-", notarize: false },
       directories: { output: "/mac" },
     });
     expect(electronBuilderConfig(desktop, true, "/win")).toMatchObject({
@@ -123,6 +124,51 @@ describe("release packaging", () => {
       },
     });
   });
+
+  it("requires Developer ID signing and notarization for both release containers", () => {
+    const desktop = { build: { mac: { identity: null, notarize: false } } };
+    const config = JSON.parse(JSON.stringify(electronBuilderConfig(desktop, false, "/mac", true)));
+    expect(config.mac).not.toHaveProperty("identity");
+    expect(config).toMatchObject({
+      mac: {
+        type: "distribution",
+        forceCodeSigning: true,
+        hardenedRuntime: true,
+        notarize: true,
+        entitlements: expect.stringMatching(/entitlements\.mac\.plist$/u),
+        entitlementsInherit: expect.stringMatching(/entitlements\.mac\.plist$/u),
+      },
+      dmg: { sign: true },
+      artifactBuildCompleted: expect.stringMatching(/notarize-dmg\.mjs$/u),
+    });
+    const [ignored] = config.mac.signIgnore;
+    const runtime =
+      "/SPI Code.app/Contents/Resources/app.asar.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime";
+    expect(runtime).toMatch(new RegExp(ignored));
+    expect(`${runtime}-other`).not.toMatch(new RegExp(ignored));
+    expect(runtime.replace("/Resources/", "/Frameworks/")).not.toMatch(new RegExp(ignored));
+  });
+
+  it.each([false, true])(
+    "removes the temporary notarization key after failure=%s",
+    async (fails) => {
+      const fixtureKey = "fixture-p8";
+      const buildError = new Error("fixture build failure");
+      let keyPath: string | undefined;
+      const build = withMacSigningKey({ APPLE_API_KEY: fixtureKey }, async (env) => {
+        keyPath = env.APPLE_API_KEY;
+        expect(keyPath).toBeDefined();
+        if (!keyPath) throw new Error("Missing key path");
+        expect(await readFile(keyPath, "utf8")).toBe(fixtureKey);
+        if (process.platform !== "win32") expect((await stat(keyPath)).mode & 0o777).toBe(0o600);
+        if (fails) throw buildError;
+      });
+      if (fails) await expect(build).rejects.toBe(buildError);
+      else await build;
+      expect(keyPath).toBeDefined();
+      if (keyPath) await expect(stat(keyPath)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
 
   async function updateFixture(platform: "darwin" | "win32") {
     const artifacts = await mkdtemp(join(tmpdir(), `spi-package-update-${platform}-`));
@@ -913,21 +959,53 @@ describe("packaged smoke gate", () => {
       assertRuntimeEvidence({ mainPid: 41, hostPid: 42 }, invalid, resources, "darwin", "arm64"),
     ).toThrow();
   });
+  const signing = {
+    CSC_LINK: "fixture-certificate",
+    CSC_KEY_PASSWORD: "fixture-password",
+    APPLE_API_KEY: "fixture-key",
+    APPLE_API_KEY_ID: "fixture-id",
+    APPLE_API_ISSUER: "fixture-issuer",
+  };
+  const overrides = {
+    APPLE_ID: "fixture-apple-id",
+    APPLE_APP_SPECIFIC_PASSWORD: "fixture-apple-password",
+    APPLE_TEAM_ID: "fixture-team",
+    APPLE_KEYCHAIN_PROFILE: "fixture-profile",
+    CSC_NAME: "fixture-identity",
+    CSC_KEYCHAIN: "fixture-keychain",
+    CSC_INSTALLER_LINK: "fixture-installer-certificate",
+    WIN_CSC_LINK: "fixture-windows-certificate",
+    WIN_CSC_KEY_PASSWORD: "fixture-windows-password",
+    CSC_IDENTITY_AUTO_DISCOVERY: "true",
+  };
+
   it("removes Node boot and signing overrides without enabling environment stub mode", () => {
     expect(
       packagingEnvironment({
+        ...signing,
+        ...overrides,
         PATH: "/bin",
         ELECTRON_RUN_AS_NODE: "1",
-        CSC_LINK: "certificate",
-        CSC_KEY_PASSWORD: "password",
-        WIN_CSC_LINK: "certificate",
-        WIN_CSC_KEY_PASSWORD: "password",
-        CSC_IDENTITY_AUTO_DISCOVERY: "true",
-        APPLE_API_KEY: "key",
+        SPI_CODE_MAC_RELEASE: "1",
         SPI_CODE_STUB_MODEL: "1",
         CUSTOM_DMGBUILD_PATH: "/tmp/custom-dmgbuild",
         SPI_CODE_DMGBUILD_DETACH_LOG: "/tmp/custom-dmgbuild.log",
       }),
     ).toEqual({ PATH: "/bin", CSC_IDENTITY_AUTO_DISCOVERY: "false" });
+  });
+
+  it("allows only the five signing values in macOS release mode", () => {
+    expect(packagingEnvironment({ ...signing, ...overrides }, true)).toEqual({
+      ...signing,
+      CSC_IDENTITY_AUTO_DISCOVERY: "true",
+    });
+  });
+
+  it.each(Object.keys(signing))("refuses macOS release mode when %s is missing or blank", (key) => {
+    const inherited: NodeJS.ProcessEnv = { ...signing, ...overrides };
+    delete inherited[key];
+    expect(() => packagingEnvironment(inherited, true)).toThrow(key);
+    inherited[key] = " ";
+    expect(() => packagingEnvironment(inherited, true)).toThrow(key);
   });
 });

@@ -18,6 +18,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertMxcEvidence } from "./packaged-mxc.mjs";
@@ -60,25 +61,55 @@ const mxcTargets = {
   },
 };
 
-/** @param {NodeJS.ProcessEnv} inherited */
-export function packagingEnvironment(inherited) {
+const macSigningKeys = [
+  "CSC_LINK",
+  "CSC_KEY_PASSWORD",
+  "APPLE_API_KEY",
+  "APPLE_API_KEY_ID",
+  "APPLE_API_ISSUER",
+];
+
+/** @param {NodeJS.ProcessEnv} inherited @param {boolean} [macRelease] */
+export function packagingEnvironment(inherited, macRelease = false) {
   /** @type {NodeJS.ProcessEnv} */
-  const env = { ...inherited, CSC_IDENTITY_AUTO_DISCOVERY: "false" };
+  const env = { ...inherited };
+  for (const key of Object.keys(env)) {
+    if (/^(?:CSC_|WIN_CSC_|APPLE_)/iu.test(key)) delete env[key];
+  }
   for (const key of [
     "ELECTRON_RUN_AS_NODE",
-    "CSC_LINK",
-    "CSC_KEY_PASSWORD",
-    "WIN_CSC_LINK",
-    "WIN_CSC_KEY_PASSWORD",
-    "APPLE_API_KEY",
-    "APPLE_API_KEY_ID",
-    "APPLE_API_ISSUER",
+    "SPI_CODE_MAC_RELEASE",
     "SPI_CODE_STUB_MODEL",
     "CUSTOM_DMGBUILD_PATH",
     "SPI_CODE_DMGBUILD_DETACH_LOG",
   ])
     delete env[key];
+  env.CSC_IDENTITY_AUTO_DISCOVERY = macRelease ? "true" : "false";
+  if (macRelease) {
+    for (const key of macSigningKeys) {
+      const value = inherited[key];
+      assert(value?.trim(), `macOS release packaging requires ${key}`);
+      env[key] = value;
+    }
+  }
   return env;
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @param {(env: NodeJS.ProcessEnv) => unknown} build
+ */
+export async function withMacSigningKey(env, build) {
+  const key = env.APPLE_API_KEY;
+  assert(key, "Missing macOS notarization key");
+  const directory = await mkdtemp(join(tmpdir(), "spi-mac-notary-"));
+  try {
+    const path = join(directory, "AuthKey.p8");
+    await writeFile(path, key, { mode: 0o600, flag: "wx" });
+    await build({ ...env, APPLE_API_KEY: path });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -140,9 +171,11 @@ export function packagedDependencies(desktop, runtime) {
  * @param {{build: Record<string, unknown>}} desktop
  * @param {boolean} windows
  * @param {string} artifacts
+ * @param {boolean} [macRelease]
  */
-export function electronBuilderConfig(desktop, windows, artifacts) {
+export function electronBuilderConfig(desktop, windows, artifacts, macRelease = false) {
   const build = desktop.build;
+  const macEntitlements = fileURLToPath(new URL("./entitlements.mac.plist", import.meta.url));
   return {
     ...build,
     artifactName: `SPI-Code-\${version}-\${arch}.\${ext}`,
@@ -160,8 +193,25 @@ export function electronBuilderConfig(desktop, windows, artifacts) {
       : {
           mac: {
             .../** @type {Record<string, unknown>} */ (build.mac),
-            identity: "-",
+            ...(macRelease
+              ? {
+                  identity: undefined,
+                  type: "distribution",
+                  forceCodeSigning: true,
+                  hardenedRuntime: true,
+                  notarize: true,
+                  entitlements: macEntitlements,
+                  entitlementsInherit: macEntitlements,
+                  signIgnore: [
+                    String.raw`/Contents/Resources/app\.asar\.unpacked/node_modules/@microsoft/copilot-sdk-darwin-arm64/prebuilds/darwin-arm64/copilot-runtime$`,
+                  ],
+                }
+              : { identity: "-", notarize: false }),
           },
+          ...(macRelease && {
+            dmg: { .../** @type {Record<string, unknown>} */ (build.dmg), sign: true },
+            artifactBuildCompleted: fileURLToPath(new URL("./notarize-dmg.mjs", import.meta.url)),
+          }),
         }),
     directories: { output: artifacts },
   };
@@ -717,6 +767,9 @@ export async function packageDesktop(platform = process.platform) {
     "Packaging requires macOS arm64 or Windows x64 on the target OS",
   );
   const windows = platform === "win32";
+  const macRelease = !windows && process.env.SPI_CODE_MAC_RELEASE === "1";
+  const builderEnv = packagingEnvironment(process.env, macRelease);
+  const env = macRelease ? packagingEnvironment(process.env) : builderEnv;
   const root = fileURLToPath(new URL("..", import.meta.url));
   const desktop = /** @type {Manifest} */ (
     await (async () =>
@@ -729,11 +782,10 @@ export async function packageDesktop(platform = process.platform) {
   const stage = await mkdtemp(join(output, "stage-"));
   const extracted = await mkdtemp(join(output, "zip-smoke-"));
   const artifacts = join(output, "artifacts");
-  const env = packagingEnvironment(process.env);
   const detachLog = join(output, "dmgbuild-detach.log");
   if (!windows) {
-    env.CUSTOM_DMGBUILD_PATH = join(root, "scripts", "dmgbuild-launcher.mjs");
-    env.SPI_CODE_DMGBUILD_DETACH_LOG = detachLog;
+    builderEnv.CUSTOM_DMGBUILD_PATH = join(root, "scripts", "dmgbuild-launcher.mjs");
+    builderEnv.SPI_CODE_DMGBUILD_DETACH_LOG = detachLog;
     await rm(detachLog, { force: true });
   }
   /** @param {string[]} args @param {string} [cwd] */
@@ -805,10 +857,10 @@ export async function packageDesktop(platform = process.platform) {
     await stageRuntimeFiles(root, stage);
     await rm(artifacts, { recursive: true, force: true });
     await json(join(stage, "electron-builder.json"), {
-      ...electronBuilderConfig(desktop, windows, artifacts),
+      ...electronBuilderConfig(desktop, windows, artifacts, macRelease),
       electronVersion: desktop.devDependencies.electron,
     });
-    run([
+    const builderArgs = [
       "exec",
       "electron-builder",
       "--projectDir",
@@ -819,7 +871,19 @@ export async function packageDesktop(platform = process.platform) {
       windows ? "--x64" : "--arm64",
       "--publish",
       "never",
-    ]);
+    ];
+    if (macRelease) {
+      console.log("Building the Developer ID signed and notarized macOS packages.");
+      await withMacSigningKey(builderEnv, (env) => {
+        try {
+          pnpm(builderArgs, { cwd: root, env, stdio: "ignore", timeout: 1_200_000 });
+        } catch {
+          throw new Error("macOS release packaging failed during signing or artifact creation");
+        }
+      });
+    } else {
+      run(builderArgs);
+    }
     if (!windows) {
       console.log(`DMG detach path:\n${(await readFile(detachLog, "utf8")).trim()}`);
       await rm(detachLog, { force: true });
@@ -845,6 +909,7 @@ export async function packageDesktop(platform = process.platform) {
       expandWindowsArchive(env, join(artifacts, zip), extracted);
     } else {
       execFileSync("ditto", ["-x", "-k", join(artifacts, zip), extracted], {
+        env,
         stdio: "inherit",
         timeout: 120000,
       });
