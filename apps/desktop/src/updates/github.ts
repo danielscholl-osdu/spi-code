@@ -18,6 +18,14 @@ function code(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
+function errorDetail(error: unknown): string | undefined {
+  if (error instanceof HttpError) return `HTTP ${error.statusCode}`;
+  const errorCode = code(error);
+  if (typeof errorCode === "string" && /^[A-Z][A-Z0-9_]+$/u.test(errorCode)) return errorCode;
+  if (error instanceof Error) return /^net::(ERR_[A-Z0-9_]+)$/u.exec(error.message)?.[1];
+  return undefined;
+}
+
 function stableVersion(tag: string): string | undefined {
   const version = tag.replace(/^v/u, "");
   return semver.valid(version) === version && !semver.prerelease(version) ? version : undefined;
@@ -67,6 +75,7 @@ interface FeedAttempt extends UpdateAttempt {
   releasePath: string;
   completeFeed: boolean;
   latest404: boolean;
+  requestFailure?: string;
   version?: string;
   tag?: string;
   downloading: boolean;
@@ -96,6 +105,7 @@ class ReleaseExecutor extends ElectronHttpExecutor {
         ) {
           attempt.latest404 = true;
         }
+        if (response.statusCode >= 400) attempt.requestFailure = `HTTP ${response.statusCode}`;
         callback(response);
         if (attempt.downloading && response.statusCode >= 200 && response.statusCode < 300)
           response.on("data", (chunk) => {
@@ -103,6 +113,10 @@ class ReleaseExecutor extends ElectronHttpExecutor {
           });
       },
     );
+    request.on("error", (error) => {
+      const detail = errorDetail(error);
+      if (detail) attempt.requestFailure ??= detail;
+    });
     return request;
   }
 
@@ -171,19 +185,22 @@ class ReleaseExecutor extends ElectronHttpExecutor {
   }
 }
 
-function feedFailure(error: unknown): UpdateFailure {
+function feedFailure(error: unknown, requestFailure: string | undefined): UpdateFailure {
   if (error instanceof UpdateFailure) return error;
+  const detail = requestFailure ?? errorDetail(error);
   switch (code(error)) {
     case "ERR_XML_MISSED_ELEMENT":
-      return new UpdateFailure("no release read");
+      return new UpdateFailure("no release read", true, detail);
     case "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND":
     case "ERR_UPDATER_INVALID_UPDATE_INFO":
-      return new UpdateFailure("update metadata could not be read");
+      return new UpdateFailure("update metadata could not be read", true, detail);
     default:
       return new UpdateFailure(
         error instanceof HttpError
           ? `release feed returned HTTP ${error.statusCode}`
           : "release feed could not be read",
+        true,
+        error instanceof HttpError ? undefined : detail,
       );
   }
 }
@@ -202,11 +219,16 @@ export function createGitHubUpdater(
   const internals = updater as unknown as {
     httpExecutor: ReleaseExecutor;
     configOnDisk: { value: Promise<unknown> };
+    stagingUserIdPromise: { value: Promise<string> };
     downloadedUpdateHelper: unknown;
     getUpdateInfoAndProvider(): Promise<UpdateInfoAndProvider>;
     closeServerIfExists?(): void;
   };
   internals.httpExecutor = transport;
+  // One shared bucket accepts full rollouts without reading or creating .updaterId.
+  internals.stagingUserIdPromise = {
+    value: Promise.resolve("ffffffff-ffff-4fff-bfff-fffffffffffe"),
+  };
   const readUpdate = internals.getUpdateInfoAndProvider.bind(updater);
   internals.getUpdateInfoAndProvider = async () => {
     const attempt = transport.attempt;
@@ -290,7 +312,7 @@ export function createGitHubUpdater(
             attempt.latest404
           )
             return { kind: "current" };
-          throw feedFailure(error);
+          throw feedFailure(error, attempt.requestFailure);
         }
         if (!result) throw new UpdateFailure("release feed could not be read");
         const version = result.updateInfo.version;
@@ -310,6 +332,8 @@ export function createGitHubUpdater(
             code(error) === "ERR_CHECKSUM_MISMATCH"
               ? "download checksum mismatch"
               : "download failed",
+            true,
+            attempt.requestFailure ?? errorDetail(error),
           );
         } finally {
           attempt.signal.removeEventListener("abort", cancel);

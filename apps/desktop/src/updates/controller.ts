@@ -32,6 +32,7 @@ export class UpdateFailure extends Error {
   constructor(
     reason: string,
     readonly keepDownloaded = true,
+    readonly detail?: string,
   ) {
     super(reason);
   }
@@ -90,9 +91,9 @@ export function createUpdateController({
     const abort = new AbortController();
     let version: string | undefined;
     let cancelDeadline: (() => void) | undefined;
-    const fail = (reason: string, keepDownloaded = true) => {
+    const fail = (reason: string, keepDownloaded = true, detail?: string) => {
       if (stopped) return;
-      warn(`Updates: ${reason}`);
+      warn(detail ? `Updates: ${reason} (${detail})` : `Updates: ${reason}`);
       if (keepDownloaded && version === undefined && previous.status === "downloaded") return;
       publish({ status: "error", reason });
     };
@@ -141,7 +142,7 @@ export function createUpdateController({
       }
     } catch (error) {
       if (!abort.signal.aborted) {
-        if (error instanceof UpdateFailure) fail(error.message, error.keepDownloaded);
+        if (error instanceof UpdateFailure) fail(error.message, error.keepDownloaded, error.detail);
         else fail("update check failed");
       }
     } finally {

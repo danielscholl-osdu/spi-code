@@ -614,7 +614,7 @@ export interface SmokeReport {
   updates: {
     state: { status: "disabled"; reason: "smoke" };
     updaterFromAsar: boolean;
-    menuCopyPaste: "passed" | "not-applicable";
+    menuRoles: "passed" | "not-applicable";
   };
   mainPid: number;
   hostPid: number;
@@ -653,7 +653,7 @@ export function assertSmokeReport(value: unknown): asserts value is SmokeReport 
   const updates = report.updates as Record<string, unknown>;
   assert.deepEqual(updates.state, { status: "disabled", reason: "smoke" });
   assert(typeof updates.updaterFromAsar === "boolean");
-  assert(updates.menuCopyPaste === "passed" || updates.menuCopyPaste === "not-applicable");
+  assert(updates.menuRoles === "passed" || updates.menuRoles === "not-applicable");
   for (const key of ["mainPid", "hostPid", "restartedHostPid"]) {
     assert(Number.isSafeInteger(report[key]) && Number(report[key]) > 0, `${key} must be a pid`);
   }

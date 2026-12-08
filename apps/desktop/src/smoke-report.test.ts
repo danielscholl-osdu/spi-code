@@ -423,7 +423,7 @@ const report: SmokeReport = {
   updates: {
     state: { status: "disabled", reason: "smoke" },
     updaterFromAsar: true,
-    menuCopyPaste: "passed",
+    menuRoles: "passed",
   },
   mainPid: 101,
   hostPid: 102,

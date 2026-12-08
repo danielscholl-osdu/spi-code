@@ -181,7 +181,7 @@ export async function runSmoke(
   assert("nodeVersion" in probe && typeof probe.nodeVersion === "string");
   const report: SmokeReport = {
     ...buildMetadata(),
-    updates: await smokeUpdates(window, updateState()),
+    updates: smokeUpdates(updateState()),
     mainPid: process.pid,
     hostPid,
     restartedHostPid,
