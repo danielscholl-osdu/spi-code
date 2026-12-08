@@ -114,6 +114,12 @@ For a direct design or process change, push the commit to a fresh `land/` branch
 
 Skill: `stop-the-line`. When `main` breaks, locally or in CI, open a P0 bug labelled `main-broken`. `scripts/land` then refuses everything else. Revert if the cause isn't clear within about 30 minutes; otherwise fix forward. The fix gets a `risk:std` review and lands. If the break got past the checks, the fix adds the missing one.
 
+## Release
+
+The maintainer dispatches the Release workflow on `main` for a version. It builds
+a draft from the CI-passed commit. The maintainer reviews, verifies and publishes
+the draft using the [release runbook](release.md).
+
 ## Not doing
 
 - **Pull requests.** Review is recorded on beads and the maintainer signs off at checkpoints. Revisit when beads are shared with a second engineer.

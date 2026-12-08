@@ -1,13 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { isScalar, parseDocument, visit } from "yaml";
+import { type Document, isScalar, parseDocument, visit } from "yaml";
 
-const smoke = parseDocument(
-  readFileSync(new URL("../.github/workflows/packaged-smoke.yml", import.meta.url), "utf8"),
-);
+const workflows = new URL("../.github/workflows/", import.meta.url);
+const workflow = (name: string) => parseDocument(readFileSync(new URL(name, workflows), "utf8"));
+const smoke = workflow("packaged-smoke.yml");
+const release = workflow("release.yml");
 const mainRuleset = JSON.parse(
   readFileSync(new URL("../.github/rulesets/main.json", import.meta.url), "utf8"),
 ) as {
@@ -117,8 +118,20 @@ it("protects the default branch against force pushes and deletion with no bypass
   expect(required?.parameters?.strict_required_status_checks_policy).toBe(false);
 });
 
+function assertNoSecrets(document: Document) {
+  visit(document, {
+    Scalar(_key, { value }) {
+      const secrets = /\bsecrets\s*(?:\.|\[)|\$\{\{[^}]*\bsecrets\b[^}]*\}\}/i;
+      expect(typeof value === "string" && secrets.test(value), "secrets context reference").toBe(
+        false,
+      );
+    },
+  });
+}
+
 it("keeps secrets and deployment environments out of Packaged smoke", () => {
   expect(smoke.errors).toEqual([]);
+  assertNoSecrets(smoke);
   visit(smoke, {
     Pair(_key, pair) {
       expect(
@@ -126,12 +139,77 @@ it("keeps secrets and deployment environments out of Packaged smoke", () => {
         "deployment environment key",
       ).toBe(false);
     },
-    Scalar(_key, scalar) {
-      const value = scalar.value;
-      const secrets = /\bsecrets\s*(?:\.|\[)|\$\{\{[^}]*\bsecrets\b[^}]*\}\}/i;
-      expect(typeof value === "string" && secrets.test(value), "secrets context reference").toBe(
-        false,
+  });
+});
+
+type ReleasePolicy = {
+  on: unknown;
+  concurrency?: { group?: string; "cancel-in-progress"?: boolean };
+  permissions?: string | Record<string, string>;
+  jobs: Record<
+    string,
+    {
+      environment?: string | { name: string };
+      permissions?: string | Record<string, string>;
+    }
+  >;
+};
+
+it("starts releases by dispatch only, with a single version input", () => {
+  expect(release.errors).toEqual([]);
+  const { on } = release.toJS() as ReleasePolicy;
+  expect(on).toEqual({
+    workflow_dispatch: {
+      inputs: {
+        version: { description: expect.any(String), required: true, type: "string" },
+      },
+    },
+  });
+});
+
+it("serializes releases across refs and versions without cancelling a running release", () => {
+  const { concurrency } = release.toJS() as ReleasePolicy;
+  expect(concurrency).toEqual({ group: "spi-code-release", "cancel-in-progress": false });
+});
+
+it("gives contents write only to the draft job and the release environment only to builds", () => {
+  const { jobs, permissions } = release.toJS() as ReleasePolicy;
+  expect(permissions).toEqual({ contents: "read" });
+  const writers = Object.entries(jobs).filter(([, job]) => {
+    const value = job.permissions;
+    return value === "write-all" || (typeof value === "object" && value.contents === "write");
+  });
+  expect(writers.map(([name]) => name)).toEqual(["draft"]);
+  expect(jobs.draft?.permissions).toEqual({ contents: "write" });
+  expect(Object.entries(jobs).filter(([, job]) => job.environment !== undefined)).toEqual([
+    ["build", expect.objectContaining({ environment: "release" })],
+  ]);
+});
+
+it("keeps the release environment isolated to the release workflow", () => {
+  for (const file of readdirSync(workflows)) {
+    if (file === "release.yml" || !/\.ya?ml$/u.test(file)) continue;
+    const document = workflow(file);
+    expect(document.errors, file).toEqual([]);
+    const { jobs } = document.toJS() as ReleasePolicy;
+    for (const { environment } of Object.values(jobs)) {
+      expect(typeof environment === "string" ? environment : environment?.name, file).not.toBe(
+        "release",
       );
+    }
+  }
+});
+
+it("pins release actions and uses the Packaged smoke Windows confinement setting", () => {
+  assertNoSecrets(release);
+  visit(release, {
+    Pair(_key, { key, value }) {
+      if (isScalar(key) && key.value === "uses") {
+        expect(isScalar(value) && value.value).toMatch(/^[^@]+@[0-9a-f]{40}$/u);
+      }
+    },
+    Scalar(_key, { value }) {
+      if (typeof value === "string") expect(value).not.toContain("SPI_CODE_WINDOWS_CONFINEMENT");
     },
   });
 });
