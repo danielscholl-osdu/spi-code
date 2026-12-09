@@ -107,6 +107,11 @@ export function tabCounts(snapshot: ViewSnapshot, tab: Exclude<TodayTab, "forks"
   const home = TAB_HOME[tab as keyof typeof TAB_HOME];
   const matching: TodayLine[] = [];
   const partial = new Set<CountSection>();
+  const retainedSecurity = new Set(
+    snapshot.security?.unread
+      .filter(({ retained }) => retained)
+      .map(({ repository }) => repository) ?? [],
+  );
   if (home) {
     for (const line of snapshot.briefing.lines ?? []) {
       const homes = new Set(line.members.map(({ home: memberHome }) => memberHome));
@@ -115,8 +120,38 @@ export function tabCounts(snapshot: ViewSnapshot, tab: Exclude<TodayTab, "forks"
         partial.add(line.section);
         continue;
       }
-      matching.push(line);
-      if (line.members.some(({ evidence }) => evidence.notRead.length > 0))
+      let proved = line;
+      if (home === "security") {
+        const members = line.members.filter(
+          ({ fork }) => snapshot.security?.read === true && !retainedSecurity.has(fork),
+        );
+        if (members.length !== line.members.length) partial.add(line.section);
+        if (members.length === 0) continue;
+        if (members.length !== line.members.length) {
+          const operation = line.status
+            ? line.what === "Provider changes" ||
+              (line.what === "Alert" && (line.forks?.length ?? 0) > 1)
+            : line.subject === "Security";
+          proved = {
+            ...line,
+            members,
+            ...(line.forks
+              ? {
+                  forks: line.forks.filter((fork) =>
+                    members.some((member) => member.fork === fork),
+                  ),
+                }
+              : {}),
+            ...(line.status && !operation
+              ? {
+                  status: [{ n: members.length, word: line.status[0]?.word ?? "to do" }],
+                }
+              : {}),
+          };
+        }
+      }
+      matching.push(proved);
+      if (proved.members.some(({ evidence }) => evidence.notRead.length > 0))
         partial.add(line.section);
     }
   }

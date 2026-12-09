@@ -268,31 +268,96 @@ describe("the header and the empty line", () => {
     expect(new Set(todayGaps(body, true).map(({ text }) => text)).size).toBe(3);
   });
 
-  it("keeps one Stack deployment gap while adding its independent program PR list", () => {
+  it("keeps one covered Stack deployment gap while adding its independent program PR list", () => {
     const body = morning("calm");
     const fleet = body.briefing.today?.fleet;
     const github = body.areas.find(({ area }) => area === "github");
-    if (!fleet || !github) throw new Error("calm has its fleet and GitHub source");
+    const causes = body.briefing.today?.causes;
+    if (!fleet || !github || !causes) throw new Error("calm has its fleet and GitHub source");
     fleet.environment = { state: "ready", lanes: 0, notRead: ["partition"] };
     fleet.gaps = [
       {
         id: "partition:deployment",
         fork: "partition",
-        parts: ["deployment"],
-        text: "partition's deployment",
+        parts: ["pulls", "deployment"],
+        text: "partition's pull requests and deployment",
       },
     ];
-    github.envelope = {
-      source: "github",
-      state: "failed",
-      observedAt: body.sweptAt,
-      completeness: { kind: "complete" },
-    };
+    causes.rows.push({
+      id: "issue:Azure/osdu-spi-stack",
+      kind: "issue",
+      headline: "Issues",
+      count: 0,
+      forkCount: 0,
+      repository: "Azure/osdu-spi-stack",
+      home: "environment",
+      forks: [
+        {
+          fork: "osdu-spi-stack",
+          count: 0,
+          group: "program",
+          notRead: true,
+          objects: [],
+        },
+      ],
+    });
     const gaps = todayGaps(body, true);
-    expect(gaps.filter(({ text }) => text === "partition's deployment")).toHaveLength(1);
+    expect(
+      gaps.filter(({ text }) => text === "partition's pull requests and deployment"),
+    ).toHaveLength(1);
+    expect(gaps.filter(({ text }) => text === "partition's deployment")).toHaveLength(0);
     expect(
       gaps.filter(({ id }) => id === "program:osdu-spi-stack:pulls").map(({ text }) => text),
     ).toEqual(["osdu-spi-stack's pull requests and issues not read"]);
+  });
+
+  it("does not add a Stack deployment gap when every unread fork is already covered", () => {
+    const body = morning("calm");
+    const fleet = body.briefing.today?.fleet;
+    if (!fleet) throw new Error("calm has its fleet");
+    const forks = ["a", "b", "c", "d", "e"];
+    fleet.environment = { state: "ready", lanes: 0, notRead: forks };
+    fleet.gaps = forks.map((fork) => ({
+      id: `${fork}:deployment`,
+      fork,
+      parts: ["deployment"],
+      text: `${fork}'s deployment`,
+    }));
+    expect(todayGaps(body, true).map(({ text }) => text)).toEqual(
+      forks.map((fork) => `${fork}'s deployment`),
+    );
+  });
+
+  it("adds only Stack deployment gaps not covered by the flow", () => {
+    const body = morning("calm");
+    const fleet = body.briefing.today?.fleet;
+    if (!fleet) throw new Error("calm has its fleet");
+    fleet.environment = { state: "ready", lanes: 0, notRead: ["a", "b"] };
+    fleet.gaps = [
+      {
+        id: "a:deployment",
+        fork: "a",
+        parts: ["deployment"],
+        text: "a's deployment",
+      },
+    ];
+    expect(todayGaps(body, true).map(({ text }) => text)).toEqual([
+      "a's deployment",
+      "b's deployment",
+    ]);
+  });
+
+  it("does not mark program PR lists unread from a fork's cut GitHub read", () => {
+    const body = morning("calm");
+    const github = body.areas.find(({ area }) => area === "github");
+    if (!github) throw new Error("calm has its GitHub source");
+    github.envelope = {
+      source: "github",
+      state: "incomplete",
+      observedAt: body.sweptAt,
+      completeness: { kind: "cut", read: 1, total: 2, reason: "budget" },
+    };
+    expect(todayGaps(body, true).filter(({ id }) => id?.startsWith("program:"))).toEqual([]);
   });
 
   it("names gaps for every flow triangle whose data was not sent", () => {

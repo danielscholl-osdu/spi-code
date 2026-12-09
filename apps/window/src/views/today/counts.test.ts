@@ -25,7 +25,10 @@ function complete(): ViewSnapshot {
     lanes: 0,
     notRead: [],
   };
-  if (snapshot.security) snapshot.security.read = true;
+  if (snapshot.security) {
+    snapshot.security.read = true;
+    snapshot.security.unread = [];
+  }
   delete snapshot.releases.forming;
   delete snapshot.releases.today;
   snapshot.briefing.lines = [];
@@ -137,6 +140,50 @@ it.each(["template", "stack", "releases", "security"] as const)(
     });
   },
 );
+
+it("counts no retained Security line when no current Security list was read", () => {
+  const snapshot = complete();
+  if (!snapshot.security) throw new Error("The fixture has Security");
+  snapshot.security.read = false;
+  snapshot.security.unread = [{ repository: "partition", retained: true }];
+  const retained = line("waiting", ["security"], [{ n: 1, word: "to fix" }]);
+  const [member] = retained.members;
+  if (!member) throw new Error("The Security line has a member");
+  member.fork = "partition";
+  snapshot.briefing.lines = [retained];
+  expect(countWords(tabCounts(snapshot, "security"))).toEqual([]);
+  expect(tabCounts(snapshot, "security").unknown).toBe(true);
+});
+
+it("counts no Security line before its list is present in the snapshot", () => {
+  const snapshot = complete();
+  const current = line("waiting", ["security"], [{ n: 1, word: "to fix" }]);
+  delete snapshot.security;
+  snapshot.briefing.lines = [current];
+  expect(countWords(tabCounts(snapshot, "security"))).toEqual([]);
+  expect(tabCounts(snapshot, "security").unknown).toBe(true);
+});
+
+it("keeps the current Security count partial when another list is retained", () => {
+  const snapshot = complete();
+  if (!snapshot.security) throw new Error("The fixture has Security");
+  snapshot.security.unread = [{ repository: "partition", retained: true }];
+  const current = line("waiting", ["security"], [{ n: 1, word: "to fix" }]);
+  const retained = line("waiting", ["security"], [{ n: 1, word: "to fix" }]);
+  const [currentMember] = current.members;
+  const [retainedMember] = retained.members;
+  if (!currentMember || !retainedMember) throw new Error("The Security lines have members");
+  current.id = "security:current";
+  currentMember.id = "security:current:member";
+  currentMember.ids = ["security:current:member"];
+  currentMember.fork = "legal";
+  retained.id = "security:retained";
+  retainedMember.id = "security:retained:member";
+  retainedMember.ids = ["security:retained:member"];
+  retainedMember.fork = "partition";
+  snapshot.briefing.lines = [current, retained];
+  expect(countWords(tabCounts(snapshot, "security"))).toEqual([{ tone: "warn", text: "1+ to do" }]);
+});
 
 it("gives a multi-home line no number and marks each tab it touches unknown", () => {
   const snapshot = complete();

@@ -3,7 +3,6 @@
 
 import type { TodayFleet, TodayGap, ViewSnapshot } from "@spi-code/contracts";
 import type { TodayTab } from "../../app/navigation.js";
-import { areaEnvelope } from "../../store/evidence.js";
 import { AREA_NAMES } from "./words.js";
 
 type FigureId = TodayFleet["stations"][number]["id"] | TodayFleet["doors"][number]["id"];
@@ -95,38 +94,17 @@ function namedGaps(snapshot: GapSnapshot): TodayGapMark[] {
   return fleetFlowGaps(fleet);
 }
 
-const unread = ({ envelope }: { envelope?: { state?: string } | undefined }) =>
-  envelope ? ["failed", "incomplete", "unread"].includes(envelope.state ?? "") : false;
-
-function pathsUnread(snapshot: GapSnapshot, prefixes: readonly string[]): boolean {
-  return snapshot.provenance.some(
-    (source) =>
-      prefixes.some(
-        (prefix) =>
-          source.path === prefix ||
-          source.path.startsWith(`${prefix}/`) ||
-          prefix.startsWith(`${source.path}/`),
-      ) &&
-      (unread(source) ||
-        source.areas.some(
-          (area) => area === "github" && unread({ envelope: areaEnvelope(snapshot, area) }),
-        )),
-  );
-}
-
 function programRepositoryGap(
   snapshot: GapSnapshot,
   tab: "template" | "stack",
   repository: string,
 ): TodayTabGap[] {
-  const index =
-    snapshot.briefing.repositories?.rows.findIndex(({ name }) => name === repository) ?? -1;
-  if (index < 0) return [];
-  const prefix = `/briefing/repositories/rows/${index}/cells`;
-  return pathsUnread(
-    snapshot,
-    ["changes", "dependabot", "issues"].map((cell) => `${prefix}/${cell}`),
-  )
+  const unread = (snapshot.briefing.today?.causes?.rows ?? []).some(
+    (row) =>
+      row.repository?.split("/").at(-1) === repository &&
+      (row.retainedFrom !== undefined || row.forks.some((fork) => fork.notRead)),
+  );
+  return unread
     ? [
         {
           tab,
@@ -173,11 +151,16 @@ function stackGaps(snapshot: GapSnapshot): TodayTabGap[] {
       text: "the environment's readiness",
     });
   else if (environment?.notRead?.length) {
-    const text =
-      environment.notRead.length > 4
-        ? `deployments on ${forksWord(environment.notRead.length)}`
-        : `${and(environment.notRead)}'s deployment`;
-    gaps.push({ tab: "stack", text });
+    const uncovered = environment.notRead.filter(
+      (fork) => !fleet?.gaps?.some((gap) => gap.fork === fork && gap.parts.includes("deployment")),
+    );
+    if (uncovered.length) {
+      const text =
+        uncovered.length > 4
+          ? `deployments on ${forksWord(uncovered.length)}`
+          : `${and(uncovered)}'s deployment`;
+      gaps.push({ tab: "stack", text });
+    }
   } else if (
     environment?.state === "ready" &&
     (environment.lanes === undefined || environment.notRead === undefined)
@@ -198,7 +181,10 @@ function releasesGaps(snapshot: GapSnapshot): TodayTabGap[] {
 }
 
 function securityGaps(snapshot: GapSnapshot): TodayTabGap[] {
-  return snapshot.releases && (snapshot.security?.read === false || snapshot.security === undefined)
+  return snapshot.releases &&
+    (snapshot.security === undefined ||
+      snapshot.security.read === false ||
+      snapshot.security.unread.length > 0)
     ? [{ tab: "security", id: "area:security", text: "Security alerts not read" }]
     : [];
 }
