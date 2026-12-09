@@ -33,7 +33,7 @@ import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
 import { plainTitle } from "../../text.js";
 import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
-import { onRepository } from "../../threads/request-ownership.js";
+import { onRepository, type PendingRequest } from "../../threads/request-ownership.js";
 import { clockTime, timedText } from "../../time.js";
 import { CanWait, holdsCauses } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
@@ -409,16 +409,7 @@ export function homeLines(lines: readonly TodayLine[], home: ProgramHome): Today
 }
 
 /** Requests threads opened that no sweep holds yet, not members of any line. */
-function Pending({
-  snapshot,
-  head,
-  home,
-}: {
-  snapshot: ViewSnapshot | null | undefined;
-  head: boolean;
-  home?: ProgramHome | undefined;
-}) {
-  const shown = usePending(snapshot, home);
+export function PendingRows({ shown, head }: { shown: readonly PendingRequest[]; head: boolean }) {
   if (!shown.length) return null;
   return (
     <Section id="pending" head={head}>
@@ -643,7 +634,7 @@ export function TodayTable({
           </Section>
         );
       })}
-      {!station && <Pending snapshot={snapshot} head={first === "pending"} home={home} />}
+      {!station && <PendingRows shown={pending} head={first === "pending"} />}
       {automation.rows.length > 0 && (
         <Section id="moving" label="Automation" head={first === "moving"} live={automation.live}>
           {automation.rows}

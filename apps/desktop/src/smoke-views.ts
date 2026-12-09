@@ -27,6 +27,7 @@ import {
   ENVIRONMENT_OVERLAP,
   ENVIRONMENT_REPOSITORY,
   ENVIRONMENT_RUN,
+  ENVIRONMENT_UPGRADE_NEXT,
   ENVIRONMENT_WEEK,
   ENVIRONMENT_YESTERDAY,
   environmentYesterdayUpgrade,
@@ -1468,7 +1469,8 @@ export async function captureSmokeViews(
               String(coreTodayCount),
             );
           }
-          if (surface.id === "environment") await rendered(window, ENVIRONMENT_HEAD);
+          if (surface.id === "environment")
+            await rendered(window, `${ENVIRONMENT_HEAD} && ${ENVIRONMENT_UPGRADE_NEXT}`);
           const file = `${surface.id}-${viewportWidth}-${appearance}.png`;
           const path = join(output, file);
           writeFileSync(path, (await window.webContents.capturePage()).toPNG());

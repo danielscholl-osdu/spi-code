@@ -23,8 +23,9 @@ import {
 } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
+import { LinkPill } from "../../components/kit/LinkPill.js";
 import { Place, type PlaceProps } from "../../components/place/Place.js";
-import { RepositoryFacts } from "../../components/place/RepositoryFacts.js";
+import { RepositoryFacts, RepositoryFactsLine } from "../../components/place/RepositoryFacts.js";
 import { Popover } from "../../components/popover/Popover.js";
 import { repositoryLinePointer } from "../../panels/selection-rows.js";
 import { watchStore } from "../../store/watch.js";
@@ -32,7 +33,7 @@ import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
 import { ActivityLegend, ActivityRow, ActivitySummary, activityView } from "./activity.js";
 import { BorrowRows, DayCell, ForkDays } from "./borrows.js";
-import { environmentOpening, STACK } from "./opening.js";
+import { environmentOpening, STACK, stackRepository } from "./opening.js";
 import { type Day, dayNames, daysOf, lastOf, missedIn, rangeOf, WEEK, within } from "./range.js";
 import {
   eventKey,
@@ -49,6 +50,7 @@ import {
 } from "./timeline.js";
 import "./environment.css";
 import { ScopeThreads } from "../../threads/ScopeThreads.js";
+import { StackRows, stackGroups, stackRowOf } from "./stack-work.js";
 
 function LineReading({ line, upstream }: { line: RepoLine; upstream: string | undefined }) {
   return (
@@ -116,6 +118,10 @@ export default function Environment({
   const env = body?.briefing.environment.words ? body.briefing.environment : undefined;
   const range = env ? rangeOf(env, routeRange) : undefined;
   const marked = useOpenSelection();
+  const rline = marked?.kind === "rline" ? marked.id : undefined;
+  useEffect(() => {
+    if (body && rline !== undefined) setOpenSelection(stackRowOf(body, rline));
+  }, [body, rline]);
   const opening = env ? environmentOpening(body, marked, range) : undefined;
   const markedKey = marked && keyOf(marked);
   const pane = useRef<HTMLDivElement>(null);
@@ -203,6 +209,7 @@ export default function Environment({
   ) => (
     <Place
       {...extra}
+      groups={body && stackGroups(body, reading, !env)}
       name={words?.place ?? routeLabel({ kind: "environment" })}
       ask="environment"
       reading={
@@ -227,6 +234,7 @@ export default function Environment({
     return (
       <div className="environment" data-view-pane="environment" ref={pane}>
         {placeOf()}
+        {body && <StackRows snapshot={body} />}
         <ScopeThreads scope="environment" />
       </div>
     );
@@ -427,6 +435,14 @@ export default function Environment({
                         {range.week || range.day ? words?.none : words?.noneDay}
                       </span>
                     ))}
+                  {lane.next && !range.day && (
+                    <span className="env-next" data-pointer={`${pointer}/next`}>
+                      <LinkPill
+                        link={{ kind: "pr", label: lane.next.text, url: lane.next.pr.url }}
+                        label={lane.next.text}
+                      />
+                    </span>
+                  )}
                 </div>
               </div>
             );
@@ -499,11 +515,19 @@ export default function Environment({
                 <TimedText text={env.line} hint={false} />
               </p>
             )}
+            {repository && (
+              <RepositoryFactsLine
+                repository={repository}
+                pointer={repositoryPointer}
+                url={stackRepository(body)}
+              />
+            )}
             <SectionEvidence evidence={body} prefixes={["/briefing/environment/line"]} />
           </>
         ),
         belowTiles: timeline || undefined,
       })}
+      <StackRows snapshot={body} />
       <ScopeThreads scope="environment" />
       {opening && marked && popoverAnchor?.isConnected && (
         <Popover

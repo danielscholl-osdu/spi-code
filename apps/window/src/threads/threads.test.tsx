@@ -389,7 +389,7 @@ it("opens the scope picker over the page from ⌘N and the compose icon, in side
   await newKey();
   expect(window.location.hash).toBe("#today");
   expect(pickerRows()).toEqual([
-    "Environment",
+    "Stack",
     "Template",
     "search",
     "legal",
@@ -1615,14 +1615,15 @@ it("opens a draft holding a sentence asked in Find, in the page's scope, and sen
   expect([...host.sent("thread.start"), ...host.sent("thread.send")]).toEqual([]);
 });
 
-it("lands a Template or Environment draft in Asking or the repository's main, and a draft moved to a fork asks", async () => {
+it("lands a Template or Stack draft in Asking or the repository's main, and a draft moved to a fork asks", async () => {
   const places = [
     ["#engineering-system", "Template", "template"],
-    ["#environment", "Environment", "environment"],
+    ["#environment", "Stack", "environment"],
   ] as const;
   for (const [hash, label, scope] of places) {
     await go(hash);
     await click(buttonNamed(`Ask Copilot about ${label}`));
+    expect(heading()).toBe(`Ask in ${label}▾`);
     await click(buttonNamed("Lands in: Asking · changes nothing"));
     expect(all("[aria-label='Lands in'] button").map((button) => button.textContent)).toEqual([
       "Asking · changes nothing",
@@ -1649,6 +1650,15 @@ it("lands a Template or Environment draft in Asking or the repository's main, an
     scope: "partition",
     title: "Only read it.",
   });
+});
+
+it("names the Environment scope Stack on a thread row", async () => {
+  host.addThread("s1", { scope: "environment", title: "Is the weekly reset overdue?" }, "Open");
+  await act(async () => host.relist());
+  const subs = all('#app-sidebar [data-thread-row="s1"] .sidebar-thread-sub').map(
+    (sub) => sub.textContent,
+  );
+  expect(subs).toEqual(["Stack"]);
 });
 
 it("continues a program answer in a scope it names, carrying the finding and its parent", async () => {

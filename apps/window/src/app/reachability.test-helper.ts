@@ -549,6 +549,15 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
             attribute: "data-late",
           });
       }
+      if (lane.next && !range.day && first(`next:${pointer}`)) {
+        const next = `${row} .env-next`;
+        add(`${pointer}/next/text`, lane.next.text, place, next, { contains: true });
+        add(`${pointer}/next/version`, lane.next.version, place, next, { contains: true });
+        add(`${pointer}/next/pr/number`, String(lane.next.pr.number), place, next, {
+          contains: true,
+        });
+        add(`${pointer}/next/pr/url`, lane.next.pr.url, place, `${next} a`, { attribute: "href" });
+      }
       lane.missed?.forEach((slot, index) => {
         if (!within(range, slot, slot, to) || !first(`missed:${pointer}:${slot}`)) return;
         add(`${pointer}/missed/${index}`, slot, place, `${row} [data-missed=${quote(slot)}]`, {

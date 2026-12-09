@@ -226,3 +226,14 @@
 .environment .env-pill-running { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
 .environment .env-now { position: absolute; top: 20px; bottom: 0; right: 0; border-right: 2px solid var(--accent); }
 .environment .env-day-cell[data-narrow] { padding-right: 3px; box-sizing: border-box; }
+.environment .env-next {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+.environment .repository-facts-line {
+  margin: -10px 0 14px; color: var(--text-muted); font-size: var(--text-md);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px;
+}

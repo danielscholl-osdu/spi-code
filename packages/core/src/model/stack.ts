@@ -96,6 +96,8 @@ export interface StackModel {
   retainedFrom?: Partial<Record<LifecycleKind, string | null>>;
   bumpPr?: PrFact;
   releasePr?: PrFact;
+  // The one release PR that proposes a version above the latest published, proved on a whole PR read.
+  next?: { version: string; pr: PrFact };
   // Undefined while the workflow files are unread; a workflow whose file is unread is absent.
   schedules?: Partial<Record<LifecycleKind, Cron[]>>;
   history: {
@@ -507,6 +509,30 @@ function stat(runs: readonly LifecycleRun[], now: Date): LifecycleStat {
   return { green, total: done.length, streak, last: done[0], runs: window };
 }
 
+const isReleasePr = (p: PrFact) =>
+  p.head.startsWith("release-please--") || p.labels.includes("autorelease: pending");
+
+const VERSION = /\brelease v?(\d+\.\d+\.\d+)\b/i;
+
+/**
+ * The next version and the release PR it waits on: only on a whole PR read with the latest release
+ * read, where exactly one PR is a release PR and it names a version above the latest. A PR whose
+ * labels were cut could be a release PR, so it leaves the pairing unproved.
+ */
+export function upgradeNext(
+  prs: readonly PrFact[],
+  latest: string | undefined,
+  read: "complete" | "capped" | "unread" | "retained",
+): StackModel["next"] {
+  if (read !== "complete" || !latest) return undefined;
+  if (prs.some((p) => p.labelsCut && !isReleasePr(p))) return undefined;
+  const releases = prs.filter(isReleasePr);
+  const [pr] = releases;
+  if (!pr || releases.length > 1) return undefined;
+  const version = VERSION.exec(pr.title)?.[1];
+  return version && semverCmp(version, latest) > 0 ? { version, pr } : undefined;
+}
+
 export function semverCmp(a: string, b: string): number {
   const pa = a.replace(/^v/, "").split(".").map(Number);
   const pb = b.replace(/^v/, "").split(".").map(Number);
@@ -703,9 +729,7 @@ export function buildStack(
       sweeper: stat(lifecycle?.sweeper ?? [], now),
     },
     bumpPr: prs.find((p) => p.head.startsWith("env-bump/")),
-    releasePr: prs.find(
-      (p) => p.head.startsWith("release-please--") || p.labels.includes("autorelease: pending"),
-    ),
+    releasePr: prs.find(isReleasePr),
     unread: (["refresh", "reset", "upgrade", "smoke", "sweeper"] as const).filter((kind) =>
       kind === "reset" ? !reset : !lifecycle?.[kind]),
     ...(resetsUnread ? { resetsUnread: true as const } : {}),

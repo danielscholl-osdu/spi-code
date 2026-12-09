@@ -146,6 +146,14 @@ export const EnvLaneSchema = z.strictObject({
     .optional(),
   /** Scheduled slots in the range that no scheduled run answered. */
   missed: z.array(ObservedAtSchema).optional(),
+  /** Upgrade only: the next version and the one release PR it waits on, when a whole read proves it. */
+  next: z
+    .strictObject({
+      version: z.string(),
+      pr: z.strictObject({ number: z.int().positive(), url: z.string() }),
+      text: z.string(),
+    })
+    .optional(),
 });
 const EnvBorrowSchema = z.strictObject({
   id: z.string(),

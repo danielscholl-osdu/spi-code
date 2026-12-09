@@ -178,6 +178,7 @@ export interface EnvLane {
   last?: { text: string; note?: string; late?: true };
   lasts?: { from: string; to: string; text: string; note?: string; late?: true }[];
   missed?: string[];
+  next?: { version: string; pr: { number: number; url: string }; text: string };
 }
 
 export interface Environment {
@@ -1304,6 +1305,14 @@ function runEvent(view: RunView, inspect: string | undefined): EnvEvent {
   };
 }
 
+function upgradeNextOf({ version, pr }: NonNullable<Model["stack"]["next"]>): EnvLane["next"] {
+  return {
+    version,
+    pr: { number: pr.number, url: pr.url },
+    text: `v${version} waits on PR #${pr.number}`,
+  };
+}
+
 function envLanes(model: Model, from: number, now: Date, context?: CoreContext): EnvLane[] {
   const { stack, queue } = model;
   const app = context?.words === "app";
@@ -1338,6 +1347,7 @@ function envLanes(model: Model, from: number, now: Date, context?: CoreContext):
         };
       }),
     ...(app && context ? laneRhythm(model, id, from, now, context) : {}),
+    ...(id === "upgrade" && stack.next ? { next: upgradeNextOf(stack.next) } : {}),
   }));
   const open = item?.id ?? queue.items.find((i) => i.kind === "maintenance")?.id;
   const runs = [

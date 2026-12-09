@@ -18,7 +18,7 @@ import { inFlightReadFresh, programListRead } from "./read-freshness.js";
 import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
-import { buildStack, heldText, type StackModel } from "./stack.js";
+import { buildStack, heldText, type StackModel, upgradeNext } from "./stack.js";
 import { stationSubstateOf } from "./substate.js";
 import { buildTemplate, type TemplateModel } from "./template.js";
 import { buildUpstream, type UpstreamModel } from "./upstream.js";
@@ -88,6 +88,12 @@ export function buildModel(
     }),
     { reset: context.words === "app" },
   );
+  const next = upgradeNext(
+    repos[context.stackRepo]?.prs ?? [],
+    stack.latest,
+    programListRead(context.stackRepo, "pulls", facts, opts.reads).kind,
+  );
+  if (next) stack.next = next;
   const templateRepo = repos[TEMPLATE_REPO];
   const predictions = predictAll(facts.radar.data, context);
   const lines = forks.map((fork) =>

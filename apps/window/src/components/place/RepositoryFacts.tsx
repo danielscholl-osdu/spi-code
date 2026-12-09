@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { RepoEntry } from "@spi-code/contracts";
+import { LinkPill } from "../kit/LinkPill.js";
 
 const COLUMNS = [
   ["issues", "Issues", "human · other"],
@@ -13,6 +14,40 @@ const COLUMNS = [
 
 export const isReadFigure = (value: string) => !/^(?:\?|not read yet)?$/i.test(value.trim());
 
+const readColumns = (repository: RepoEntry) =>
+  COLUMNS.filter(([key]) => isReadFigure(repository.cells[key].text));
+
+/** The same facts on one line: the repository, linked when its URL is known, then each read figure. */
+export function RepositoryFactsLine({
+  repository,
+  pointer,
+  url,
+}: {
+  repository: RepoEntry;
+  pointer: string;
+  url?: string | undefined;
+}) {
+  return (
+    <p className="repository-facts-line" data-pointer={`${pointer}/cells`}>
+      {url ? (
+        <LinkPill link={{ kind: "other", label: repository.name, url }} />
+      ) : (
+        <span>{repository.name}</span>
+      )}
+      {readColumns(repository).map(([key, label]) => {
+        const cell = repository.cells[key];
+        return (
+          <span key={key} data-pointer={`${pointer}/cells/${key}`}>
+            {" · "}
+            {label} <span data-tone={cell.tone}>{cell.text}</span>
+            {cell.rest && <span data-muted={cell.fade || undefined}>{cell.rest}</span>}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
 export function RepositoryFacts({
   repository,
   pointer,
@@ -20,7 +55,7 @@ export function RepositoryFacts({
   repository: RepoEntry;
   pointer: string;
 }) {
-  const columns = COLUMNS.filter(([key]) => isReadFigure(repository.cells[key].text));
+  const columns = readColumns(repository);
   if (columns.length === 0) return null;
   return (
     <section className="card repository-counts" data-pointer={`${pointer}/cells`}>

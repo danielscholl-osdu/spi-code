@@ -284,14 +284,10 @@ it.each([
   [{ kind: "today" }, "Program", null],
   [{ kind: "today", tab: "forks" }, "Program", null],
   [{ kind: "today", tab: "template" }, "Template", "Ask Copilot about Template"],
-  [
-    { kind: "today", tab: "stack", range: "7-days" },
-    "Environment",
-    "Ask Copilot about Environment",
-  ],
+  [{ kind: "today", tab: "stack", range: "7-days" }, "Stack", "Ask Copilot about Stack"],
   [{ kind: "today", tab: "releases" }, "Program", null],
   [{ kind: "today", tab: "security" }, "Program", null],
-  [{ kind: "environment" }, "Environment", "Ask Copilot about Environment"],
+  [{ kind: "environment" }, "Stack", "Ask Copilot about Stack"],
   [{ kind: "engineering-system" }, "Template", "Ask Copilot about Template"],
 ] as const)("asks from %o in the %s scope", async (route, scope, header) => {
   await act(async () => navigate(route));

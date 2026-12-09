@@ -124,6 +124,33 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
     expect(optional.filter((entry) => used.includes(entry))).toEqual([]);
   });
 
+  it("draws the Upgrade lane's next version and the release PR it waits on where core pairs them", async () => {
+    const body = fixture();
+    const upgrade = body.briefing.environment.lanes.findIndex(({ id }) => id === "upgrade");
+    const lane = body.briefing.environment.lanes[upgrade];
+    if (!lane) throw new Error("6 Nov draws the Upgrade lane");
+    lane.next = {
+      version: "2.2.0",
+      pr: { number: 529, url: "https://github.com/Azure/osdu-spi-stack/pull/529" },
+      text: "v2.2.0 waits on PR #529",
+    };
+    const next = `/briefing/environment/lanes/${upgrade}/next/`;
+    const own = reachCases(body).filter(({ pointer }) => pointer.startsWith(next));
+    expect(own.map(({ pointer }) => pointer.slice(next.length)).sort()).toEqual([
+      "pr/number",
+      "pr/url",
+      "text",
+      "version",
+    ]);
+    expect(coverage(body, reachCases(body)).uncovered.filter((p) => p.startsWith(next))).toEqual(
+      [],
+    );
+    for (const [name, home] of new Map(own.map(({ home }) => [home.name, home]))) {
+      await openHome(home, body);
+      for (const row of own.filter((row) => row.home.name === name)) assertReach(row);
+    }
+  });
+
   it("starts every home at a signed-off place, and one name means one home", () => {
     const body = fixture();
     const starts = [

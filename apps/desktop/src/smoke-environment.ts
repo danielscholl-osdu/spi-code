@@ -19,10 +19,25 @@ export const ENVIRONMENT_YESTERDAY =
   '[...document.querySelectorAll(".environment .env-day-heading")].at(-2)';
 export const ENVIRONMENT_BACK = ".environment .env-back";
 export const ENVIRONMENT_REPOSITORY = ".today .place-tab-actions .env-repository-pill";
+export const ENVIRONMENT_FACTS = ".environment .place-reading .repository-facts-line";
+export const ENVIRONMENT_NEXT = '.environment [data-lane="upgrade"] .env-next a';
+const STACK_REPO = "Azure/osdu-spi-stack";
+const STACK_ROWS = [`release:${STACK_REPO}`, `dependabot:${STACK_REPO}`];
 export const ENVIRONMENT_HEAD = `(() => {
   const pill = document.querySelector(${JSON.stringify(ENVIRONMENT_REPOSITORY)});
+  const facts = document.querySelector(${JSON.stringify(ENVIRONMENT_FACTS)});
+  const rows = [...document.querySelectorAll(".environment .stack-rows .yours-row[data-cause]")]
+    .map((row) => row.dataset.row);
   return pill?.offsetWidth > 0 && pill.textContent.trim() === "osdu-spi-stack" &&
+    facts?.offsetWidth > 0 && facts.textContent.startsWith("osdu-spi-stack") &&
+    JSON.stringify(rows) === ${JSON.stringify(JSON.stringify(STACK_ROWS))} &&
     !document.querySelector(".environment :is(details, .place-folded)");
+})()`;
+/** At 24 hours and 7 days the Upgrade lane names the next version and the release PR it waits on. */
+export const ENVIRONMENT_UPGRADE_NEXT = `(() => {
+  const next = document.querySelector(${JSON.stringify(ENVIRONMENT_NEXT)});
+  return next?.offsetWidth > 0 && next.textContent.includes("v2.2.0 waits on PR #529") &&
+    next.getAttribute("href") === "https://github.com/${STACK_REPO}/pull/529";
 })()`;
 
 /** Every day heading and fork pill ends at or before the now line. */
@@ -112,7 +127,63 @@ export function smokeEnvironment(source: ViewSnapshot): ViewSnapshot {
     { kind: "borrowed", start: search.end, end: env.to, title: "indexer" },
   );
   stackLanes(env);
+  stackRows(body);
   return body;
+}
+
+/** osdu-spi-stack's own PRs as core homed them on 8 Dec: release PR #529, Dependabot #522 and #521. */
+function stackRows(body: ViewSnapshot) {
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("The Environment smoke scene needs Today's Backlog causes");
+  const pull = (number: number, since: string, age: string) => ({
+    id: `https://github.com/${STACK_REPO}/pull/${number}`,
+    url: `https://github.com/${STACK_REPO}/pull/${number}`,
+    label: `PR #${number}`,
+    age,
+    count: 1,
+    since,
+  });
+  const own = { repository: STACK_REPO, home: "environment" as const, forkCount: 0 };
+  causes.rows = [
+    ...causes.rows.filter(({ home }) => home !== "environment"),
+    {
+      ...own,
+      id: `release:${STACK_REPO}`,
+      kind: "release",
+      headline: "Release PRs",
+      count: 1,
+      age: "23m",
+      detail: "chore: release 2.2.0",
+      forks: [
+        {
+          fork: "osdu-spi-stack",
+          group: "program",
+          count: 1,
+          objects: [pull(529, "2026-12-08T20:36:04Z", "23m")],
+        },
+      ],
+    },
+    {
+      ...own,
+      id: `dependabot:${STACK_REPO}`,
+      kind: "dependabot",
+      headline: "Dependabot PRs",
+      count: 2,
+      age: "1d 8h",
+      detail: "python-minor-patch group · gh-actions group",
+      forks: [
+        {
+          fork: "osdu-spi-stack",
+          group: "program",
+          count: 2,
+          objects: [
+            pull(522, "2026-12-07T12:11:48Z", "1d 8h"),
+            pull(521, "2026-12-07T12:09:00Z", "1d 8h"),
+          ],
+        },
+      ],
+    },
+  ];
 }
 
 export const ENVIRONMENT_STACK = '.environment [data-lane="reset"] .env-last';
@@ -145,6 +216,11 @@ function stackLanes(env: ViewSnapshot["briefing"]["environment"]) {
   const note = "v0.35.4 not adopted";
   upgrade.last.note = note;
   for (const last of upgrade.lasts ?? []) if (last.to === env.to) last.note = note;
+  upgrade.next = {
+    version: "2.2.0",
+    pr: { number: 529, url: `https://github.com/${STACK_REPO}/pull/529` },
+    text: "v2.2.0 waits on PR #529",
+  };
   const smoke = env.lanes.find(({ id }) => id === "smoke");
   if (!smoke) return;
   smoke.missed = [at(20)];

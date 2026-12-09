@@ -14,7 +14,11 @@ import { useInTodayTab } from "./in-tab.js";
 import { PlaceHead } from "./PlaceHead.js";
 import "./place.css";
 
-type Item = NonNullable<Reading["content"]>["items"][number];
+export type PlaceItem = NonNullable<Reading["content"]>["items"][number];
+type Item = PlaceItem;
+
+/** A group a page draws in place of the reading's own, with the lines it adds under its items. */
+export type PlaceGroup = { label: string; items: readonly Item[]; notes?: ReactNode };
 
 /** An item's due, unless its group heading names the same instant and so already says it. */
 function ownDue(item: Item): Item["due"] {
@@ -46,6 +50,8 @@ export type PlaceProps = {
   belowTiles?: ReactNode;
   /** Drawn after the items. */
   belowItems?: ReactNode;
+  /** The item groups, in place of the reading's first five items by their own group. */
+  groups?: readonly PlaceGroup[] | undefined;
 };
 
 /** A null reading content leaves only the place header, without an empty reading region. */
@@ -63,6 +69,7 @@ export function Place({
   readingLead,
   belowTiles,
   belowItems,
+  groups: drawnGroups,
 }: PlaceProps) {
   const { content } = reading;
   const marked = useOpenSelection();
@@ -79,12 +86,14 @@ export function Place({
   const ItemContent = onSelect ? "button" : "div";
   const lead = tiles ?? content?.tiles;
   const end = ask ? <AskButton scope={ask} /> : undefined;
-  const groups = new Map<string, Item[]>();
+  const byGroup = new Map<string, Item[]>();
   for (const item of content?.items.slice(0, 5) ?? []) {
-    const group = groups.get(item.group);
+    const group = byGroup.get(item.group);
     if (group) group.push(item);
-    else groups.set(item.group, [item]);
+    else byGroup.set(item.group, [item]);
   }
+  const groups: readonly PlaceGroup[] =
+    drawnGroups ?? [...byGroup].map(([label, items]) => ({ label, items }));
   const title = (
     <PaneTitle end={end}>
       <h1 data-place>{name}</h1>
@@ -111,7 +120,7 @@ export function Place({
       data-place-name={inTab ? name : undefined}
     >
       {head}
-      {(content || tiles || readingLead || belowTiles) && (
+      {(content || tiles || readingLead || belowTiles || groups.length > 0) && (
         <section className="place-reading" aria-label={`${name} reading`}>
           {readingLead ??
             (content && (
@@ -135,9 +144,9 @@ export function Place({
             </dl>
           )}
           {belowTiles}
-          {groups.size > 0 && (
+          {groups.length > 0 && (
             <div className="place-groups">
-              {[...groups].map(([label, items]) => (
+              {groups.map(({ label, items, notes }) => (
                 <section
                   className="place-group"
                   aria-label={timedText(label, { hint: false })}
@@ -146,86 +155,89 @@ export function Place({
                   <h3>
                     <TimedText text={label} hint={false} />
                   </h3>
-                  <ul>
-                    {items.map((item) => {
-                      const route =
-                        PLACES.find((place) => routeLabel(place) === item.scope) ??
-                        scopeRoute(item.scope, services);
-                      const due = ownDue(item);
-                      return (
-                        <li
-                          className="place-item"
-                          key={item.id}
-                          data-item-id={item.id}
-                          data-attention={item.attention}
-                          data-owned={item.owned || undefined}
-                          data-selected={
-                            (onSelect && selectedId === item.id) ||
-                            (marked?.kind === "item" && marked.id === item.id) ||
-                            undefined
-                          }
-                        >
-                          <span className="place-rank" data-rung={item.rung}>
-                            P{item.rung}
-                          </span>
-                          <div className="place-item-body">
-                            {route ? (
-                              <button
-                                type="button"
-                                className="place-scope"
-                                title={`Open ${item.scope}`}
-                                onClick={() => onNavigate(route)}
+                  {items.length > 0 && (
+                    <ul>
+                      {items.map((item) => {
+                        const route =
+                          PLACES.find((place) => routeLabel(place) === item.scope) ??
+                          scopeRoute(item.scope, services);
+                        const due = ownDue(item);
+                        return (
+                          <li
+                            className="place-item"
+                            key={item.id}
+                            data-item-id={item.id}
+                            data-attention={item.attention}
+                            data-owned={item.owned || undefined}
+                            data-selected={
+                              (onSelect && selectedId === item.id) ||
+                              (marked?.kind === "item" && marked.id === item.id) ||
+                              undefined
+                            }
+                          >
+                            <span className="place-rank" data-rung={item.rung}>
+                              P{item.rung}
+                            </span>
+                            <div className="place-item-body">
+                              {route ? (
+                                <button
+                                  type="button"
+                                  className="place-scope"
+                                  title={`Open ${item.scope}`}
+                                  onClick={() => onNavigate(route)}
+                                >
+                                  {item.scope}
+                                </button>
+                              ) : (
+                                <span className="place-scope" data-aggregate>
+                                  {item.scope}
+                                </span>
+                              )}
+                              <ItemContent
+                                className="place-item-content"
+                                type={onSelect ? "button" : undefined}
+                                data-selection-id={onSelect ? item.id : undefined}
+                                aria-label={
+                                  onSelect
+                                    ? timedText(`${item.scope}: ${plainTitle(item.title)}`, {
+                                        hint: false,
+                                      })
+                                    : undefined
+                                }
+                                title={
+                                  !due && item.due
+                                    ? timedText(`Before ${item.due.before}`, { hint: false })
+                                    : undefined
+                                }
+                                aria-pressed={onSelect ? selectedId === item.id : undefined}
+                                onClick={onSelect ? () => onSelect(item.id) : undefined}
                               >
-                                {item.scope}
-                              </button>
-                            ) : (
-                              <span className="place-scope" data-aggregate>
-                                {item.scope}
-                              </span>
-                            )}
-                            <ItemContent
-                              className="place-item-content"
-                              type={onSelect ? "button" : undefined}
-                              data-selection-id={onSelect ? item.id : undefined}
-                              aria-label={
-                                onSelect
-                                  ? timedText(`${item.scope}: ${plainTitle(item.title)}`, {
-                                      hint: false,
-                                    })
-                                  : undefined
-                              }
-                              title={
-                                !due && item.due
-                                  ? timedText(`Before ${item.due.before}`, { hint: false })
-                                  : undefined
-                              }
-                              aria-pressed={onSelect ? selectedId === item.id : undefined}
-                              onClick={onSelect ? () => onSelect(item.id) : undefined}
-                            >
-                              <span className="place-item-title">
-                                <TimedText text={plainTitle(item.title)} hint={false} />
-                              </span>
-                              {item.sub && (
-                                <span className="place-item-sub">
-                                  <TimedText text={plainTitle(item.sub)} hint={false} />
+                                <span className="place-item-title">
+                                  <TimedText text={plainTitle(item.title)} hint={false} />
                                 </span>
-                              )}
-                              {(due || item.owned) && (
-                                <span className="place-item-meta">
-                                  {due && <time dateTime={due.at}>Before {due.before}</time>}
-                                  {item.owned && <span className="place-owned">Owned</span>}
-                                </span>
-                              )}
-                              {item.next && (
-                                <span className="place-item-next">{plainTitle(item.next)}</span>
-                              )}
-                            </ItemContent>
-                            {fresh.includes(item.id) && <FreshChip id={item.id} />}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                                {item.sub && (
+                                  <span className="place-item-sub">
+                                    <TimedText text={plainTitle(item.sub)} hint={false} />
+                                  </span>
+                                )}
+                                {(due || item.owned) && (
+                                  <span className="place-item-meta">
+                                    {due && <time dateTime={due.at}>Before {due.before}</time>}
+                                    {item.owned && <span className="place-owned">Owned</span>}
+                                  </span>
+                                )}
+                                {item.next && (
+                                  <span className="place-item-next">{plainTitle(item.next)}</span>
+                                )}
+                              </ItemContent>
+                              {fresh.includes(item.id) && <FreshChip id={item.id} />}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  {notes}
                 </section>
               ))}
             </div>

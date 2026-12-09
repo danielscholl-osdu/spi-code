@@ -572,12 +572,17 @@ it("ends the timeline with the item groups and hides the extra for a short readi
       [...(timeline?.nextElementSibling?.querySelectorAll("h3") ?? [])].map(
         (heading) => heading.textContent,
       ),
-    ).toEqual(["Stopped", "Waiting on you"]);
+    ).toEqual(["To do"]);
+    expect(
+      [...(timeline?.nextElementSibling?.querySelectorAll<HTMLElement>(".place-item") ?? [])].map(
+        (item) => item.dataset.itemId,
+      ),
+    ).toEqual(reading?.items.map(({ id }) => id));
     expect(timeline?.nextElementSibling?.nextElementSibling).toBeNull();
     expect(view.page.querySelector(".place-folded")).toBeNull();
-    expect(view.page.querySelector(".place-in-tab")?.nextElementSibling?.className).toBe(
-      "scope-threads",
-    );
+    const below = view.page.querySelector(".place-in-tab")?.nextElementSibling;
+    expect(below?.className).toBe("today-table stack-rows");
+    expect(below?.nextElementSibling?.className).toBe("scope-threads");
   } finally {
     await view.done();
   }
@@ -601,7 +606,11 @@ it("shows the overflow line for a six-item reading", async () => {
   reading.folded = `1 more item: Environment queued change 6. ${reading.folded}`;
   const view = await renderRecorded(body);
   try {
-    expect(view.page.querySelectorAll(".place-item")).toHaveLength(5);
+    expect(
+      [...view.page.querySelectorAll<HTMLElement>(".place-item")].map(
+        ({ dataset }) => dataset.itemId,
+      ),
+    ).toEqual([...reading.items.map(({ id }) => id), "approvals:Azure/osdu-spi-stack"]);
     expect(view.page.querySelector(".place-folded")?.textContent).toBe(reading.folded);
   } finally {
     await view.done();

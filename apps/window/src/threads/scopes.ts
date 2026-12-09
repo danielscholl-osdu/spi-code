@@ -11,7 +11,7 @@ export const PROGRAM = "program";
 export const PLACE_SCOPES = [
   {
     id: "environment",
-    label: "Environment",
+    label: "Stack",
     icon: "server",
     route: { kind: "today", tab: "stack" },
   },
