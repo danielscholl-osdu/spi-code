@@ -25,7 +25,7 @@ import { homeLines } from "../today/Table.js";
 import { OwnWork } from "./Own.js";
 import { QueueRow } from "./QueueRow.js";
 import { Rollout, rolloutLadder } from "./Rollout.js";
-import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
+import { heldOwnPulls, rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
 import "./template.css";
 import { ScopeThreads } from "../../threads/ScopeThreads.js";
 
@@ -85,20 +85,51 @@ function LineText({ line }: { line: RepoLine }) {
 
 const ENGINEERING = { kind: "engineering-system" } as const;
 
+const OWN_PULLS = "On osdu-spi: ";
+
+/** The reading's folded line without the osdu-spi pull requests a row on this tab already holds. */
+export function foldedWithout(folded: string | null, held: ReadonlySet<string>): string | null {
+  const at = folded?.lastIndexOf(OWN_PULLS) ?? -1;
+  if (!folded || at < 0 || !held.size) return folded;
+  const pulls = folded
+    .slice(at + OWN_PULLS.length)
+    .replace(/\.$/, "")
+    .split(/; (?=PR #\d+ )/);
+  const kept = pulls.filter((pull) => !held.has(/^PR #(\d+) /.exec(pull)?.[1] ?? ""));
+  if (kept.length === pulls.length) return folded;
+  const rest = kept.length ? `${OWN_PULLS}${kept.join("; ")}.` : "";
+  return [folded.slice(0, at).trimEnd(), rest].filter(Boolean).join(" ") || null;
+}
+
 export default function Template({ store = watchStore }: { store?: typeof watchStore }) {
   const snapshot = useStore(store, (state) => state.snapshot?.body);
   const pane = useRef<HTMLDivElement>(null);
   const { marked, anchor, opener, openItem, close } = usePlaceOpening(pane, snapshot);
   const rline = marked?.kind === "rline" ? marked.id : undefined;
   const focusRow = useRef<OpenSelection | null>(null);
+  const focusLine = useRef<string | null>(null);
   useEffect(() => {
     if (!snapshot || rline === undefined) return;
-    const { route, open, pull, keep } = rlineTarget(rline, snapshot);
+    const { route, open, line, pull, keep } = rlineTarget(rline, snapshot);
     if (open && pull) focusForkPull(open.id, pull);
     if (!sameRoute(route, ENGINEERING)) replaceRoute(route);
     else if (open) focusRow.current = open;
+    else if (line) focusLine.current = line;
     if (!keep) setOpenSelection(open ?? null);
   }, [snapshot, rline]);
+  useEffect(() => {
+    const id = focusLine.current;
+    if (id === null) return;
+    const line = [
+      ...(pane.current?.querySelectorAll<HTMLElement>(".template-details li[data-line]") ?? []),
+    ].find(({ dataset }) => dataset.line === id);
+    if (!line) return;
+    focusLine.current = null;
+    const details = line.closest("details");
+    if (details && !details.open) details.open = true;
+    line.focus({ preventScroll: true });
+    line.scrollIntoView?.({ block: "nearest" });
+  });
   useEffect(() => {
     const row = focusRow.current;
     if (row?.kind !== "item") return;
@@ -112,8 +143,18 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
     button.focus({ preventScroll: true });
     head?.scrollIntoView?.({ block: "nearest" });
   });
-  const reading =
+  const recorded =
     snapshot?.readings.find(({ anchor }) => anchor.kind === "engineering") ?? NO_READING;
+  const reading =
+    snapshot && recorded.content
+      ? {
+          ...recorded,
+          content: {
+            ...recorded.content,
+            folded: foldedWithout(recorded.content.folded, heldOwnPulls(snapshot)),
+          },
+        }
+      : recorded;
   const parts = snapshot && templateParts(snapshot);
   const sections =
     parts?.repository && repositorySections(parts.repository.entry, parts.repository.pointer);
@@ -264,6 +305,8 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
                             key={key}
                             data-tone={line.tone}
                             data-upstream={line.upstream || undefined}
+                            data-line={line.id}
+                            tabIndex={line.id ? -1 : undefined}
                           >
                             <LineText line={line} />
                           </li>

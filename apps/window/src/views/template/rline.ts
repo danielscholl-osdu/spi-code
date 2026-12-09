@@ -22,42 +22,69 @@ const pullOf = (url: string) => /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#
 const sameObject = (a: string, b: string) =>
   a.replace(/\/+$/, "").toLowerCase() === b.replace(/\/+$/, "").toLowerCase();
 
+/** The rows on the Template tab that hold osdu-spi's work, Blocked and To do before Backlog. */
+function ownHolders({ briefing }: Pick<ViewSnapshot, "briefing">) {
+  const members = homeLines(briefing.lines ?? [], "engineering")
+    .flatMap(({ members }) => members)
+    .map(({ id, primary, subject }) => ({
+      open: { kind: "item", id } as OpenSelection,
+      urls: [primary?.url, subject].filter((at): at is string => at !== undefined),
+    }));
+  const causes = (drawnCauses(briefing, undefined, "engineering")?.rows ?? []).map(
+    ({ id, forks }) => ({
+      open: { kind: "cause", id } as OpenSelection,
+      urls: forks.flatMap(({ objects }) => objects.map(({ url }) => url)),
+    }),
+  );
+  return [...members, ...causes];
+}
+
 /** The row on the Template tab that holds osdu-spi's pull request or issue, if a row draws it. */
 function ownRow(
   repo: string,
   kind: string,
   number: string,
-  { briefing }: Pick<ViewSnapshot, "briefing">,
+  snapshot: Pick<ViewSnapshot, "briefing">,
 ): OpenSelection | undefined {
   const url = `https://github.com/${repo}/${kind === "pr" ? "pull" : "issues"}/${number}`;
-  const member = homeLines(briefing.lines ?? [], "engineering")
-    .flatMap(({ members }) => members)
-    .find(({ primary, subject }) =>
-      [primary?.url, subject].some((at) => at !== undefined && sameObject(at, url)),
-    );
-  if (member) return { kind: "item", id: member.id };
-  const cause = drawnCauses(briefing, undefined, "engineering")?.rows.find(({ forks }) =>
-    forks.some(({ objects }) => objects.some((object) => sameObject(object.url, url))),
+  return ownHolders(snapshot).find(({ urls }) => urls.some((at) => sameObject(at, url)))?.open;
+}
+
+/** The numbers of osdu-spi's own pull requests that a row on the Template tab holds. */
+export function heldOwnPulls(snapshot: Pick<ViewSnapshot, "briefing">): Set<string> {
+  return new Set(
+    ownHolders(snapshot).flatMap(({ urls }) =>
+      urls.flatMap((url) => {
+        const [, repo, number] = pullOf(url) ?? [];
+        return number && repo?.split("/")[1]?.toLowerCase() === TEMPLATE_REPOSITORY ? [number] : [];
+      }),
+    ),
   );
-  return cause && { kind: "cause", id: cause.id };
 }
 
 /**
  * Where a Repositories-table selection (`rline`) now opens: the fork's Forks row when Forks draws
  * that pull request, else its row on the service page's PRs and issues. osdu-spi's line opens the
- * Template tab at the row that holds it (`open`, focused), or at the top when none does; the
- * stack's line opens its Today tab and keeps the selection (`keep`). One this sweep cannot place
- * opens Template at the top.
+ * Template tab at the row that holds it (`open`, focused), else at its line in Details (`line`,
+ * focused), or at the top when neither draws it; the stack's line opens its Today tab and keeps the
+ * selection (`keep`). One this sweep cannot place opens Template at the top.
  */
 export function rlineTarget(
   id: string,
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
-): { route: Route; open?: OpenSelection; pull?: string; keep?: true } {
+): { route: Route; open?: OpenSelection; line?: string; pull?: string; keep?: true } {
   const repository = id.slice(0, Math.max(0, id.indexOf("|")));
   const [, , kind, repo, number] = LINE.exec(id) ?? [];
   if (repository === TEMPLATE_REPOSITORY) {
-    const open = kind && repo && number ? ownRow(repo, kind, number, snapshot) : undefined;
-    return { route: { kind: "today", tab: "template" }, ...(open ? { open } : {}) };
+    const route = { kind: "today", tab: "template" } as const;
+    if (!kind || !repo || !number) return { route };
+    const open = ownRow(repo, kind, number, snapshot);
+    if (open) return { route, open };
+    const line = `${kind}:${repo}:${number}`;
+    const drawn = snapshot.briefing.repositories.rows
+      .find(({ name }) => name === TEMPLATE_REPOSITORY)
+      ?.sections.some(({ lines }) => lines.some((candidate) => candidate.id === line));
+    return { route, ...(drawn ? { line } : {}) };
   }
   const home = programRepositoryTab(repository);
   if (home) return { route: home, keep: true };

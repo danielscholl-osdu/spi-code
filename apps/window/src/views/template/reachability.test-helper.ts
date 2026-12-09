@@ -26,6 +26,8 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
   if (projection) {
     const position = (service: string) => `.rollout-position [data-fork=${quote(service)}]`;
     const row = (element: Element) => element.closest(".rollout-position");
+    const distance = (element: Element) =>
+      element.closest(".rollout-position-forks")?.getAttribute("data-behind") ?? "";
     projection.forks.forEach((fork, at) => {
       const pointer = `${base}/projection/forks/${at}`;
       const rung = `.rollout-rung [data-rung=${quote(fork.service)}]`;
@@ -38,7 +40,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         });
       if (fork.behind !== undefined)
         add(`${pointer}/behind`, fork.behind, position(fork.service), {
-          read: (element) => row(element)?.getAttribute("data-behind") ?? "",
+          read: distance,
         });
       if (fork.adopted)
         add(`${pointer}/adopted`, fork.adopted.slice(0, 7), position(fork.service), {
@@ -59,7 +61,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         });
       if (group.behind !== undefined && first)
         add(`${pointer}/behind`, group.behind, `${li} [data-fork=${quote(first)}]`, {
-          read: (element) => row(element)?.getAttribute("data-behind") ?? "",
+          read: distance,
         });
     });
     const { batch } = projection;

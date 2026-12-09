@@ -489,6 +489,42 @@ it("says a proved marker's distance is not read when core could not read it now"
   ]);
 });
 
+it.each([
+  ["a fresh fork first", ["search", "workflow", "indexer"], 2],
+  ["the retained fork first", ["indexer", "search", "workflow"], undefined],
+])(
+  "gives each fork in a marker group its own distance, with %s",
+  async (_case, members, groupBehind) => {
+    await mount(
+      projected((projection) => {
+        const indexer = fork(projection, "indexer");
+        indexer.stage = "unread";
+        delete indexer.behind;
+        const group = projection.groups[1];
+        if (!group) throw new Error("No d3ddff5 group");
+        group.services = members;
+        if (groupBehind === undefined) delete group.behind;
+        else group.behind = groupBehind;
+      }),
+    );
+    const rows = [...container.querySelectorAll(".rollout-position")];
+    expect(rows.filter((row) => row.querySelector("code")?.textContent === "d3ddff5")).toHaveLength(
+      1,
+    );
+    const distances = Object.fromEntries(
+      [...(rows[1]?.querySelectorAll("[data-fork]") ?? [])].map((chip) => [
+        chip.textContent,
+        chip.closest(".rollout-position-forks")?.previousElementSibling?.textContent,
+      ]),
+    );
+    expect(distances).toEqual({
+      search: "2 behind",
+      workflow: "2 behind",
+      indexer: "distance not read",
+    });
+  },
+);
+
 const runRows = () =>
   [...container.querySelectorAll<HTMLElement>(".template-runs [data-run]")].map((row) => [
     row.querySelector(".yours-where")?.textContent,

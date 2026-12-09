@@ -178,23 +178,48 @@ it("opens an osdu-spi line a To do row holds at that row, focused", async () => 
   expect(container.querySelectorAll(".popover")).toHaveLength(0);
 });
 
+const viaEvidence = (id: string) =>
+  leaveEvidence(
+    parseRoute(
+      `#evidence?from=engineering-system&open=${encodeURIComponent(`rline~${id}`)}`,
+    ) as EvidenceRoute,
+  );
+
 it.each([
   ["a held selection", false],
   ["an old Evidence link", true],
 ])(
-  "opens %s for an osdu-spi object no row holds at the Template tab's top",
+  "opens %s for an osdu-spi issue only Details draws at its line there, focused",
   async (_case, evidence) => {
     const id = "osdu-spi|issue:Azure/osdu-spi:265";
-    if (evidence)
-      leaveEvidence(
-        parseRoute(
-          `#evidence?from=engineering-system&open=${encodeURIComponent(`rline~${id}`)}`,
-        ) as EvidenceRoute,
-      );
+    if (evidence) viaEvidence(id);
     else setOpenSelection({ kind: "rline", id });
     await mountTemplate(loadFixture("snapshot-1106.json"));
     expect(window.location.hash).toBe("#today/template");
     expect(openSelection()).toBeNull();
+    const line = container.querySelector<HTMLElement>(
+      '.template-details li[data-line="issue:Azure/osdu-spi:265"]',
+    );
+    expect(line?.textContent).toContain("#265");
+    expect(line?.closest("details")?.open).toBe(true);
+    expect(document.activeElement).toBe(line);
+  },
+);
+
+it.each([
+  ["a held selection", false],
+  ["an old Evidence link", true],
+])(
+  "opens %s for an osdu-spi object nothing draws at the Template tab's top",
+  async (_case, evidence) => {
+    const id = "osdu-spi|issue:Azure/osdu-spi:9999";
+    if (evidence) viaEvidence(id);
+    else setOpenSelection({ kind: "rline", id });
+    await mountTemplate(loadFixture("snapshot-1106.json"));
+    expect(window.location.hash).toBe("#today/template");
+    expect(openSelection()).toBeNull();
+    expect(container.querySelector<HTMLDetailsElement>(".template-details")?.open).toBe(false);
+    expect(document.activeElement).toBe(document.body);
   },
 );
 

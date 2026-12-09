@@ -104,7 +104,8 @@ it("renders the engineering reading with verified-on-target, open-PR and rollout
     "Rollout to template 7d269b5",
   );
   expect(container.querySelectorAll(".place-item")).toHaveLength(reading?.items.length ?? 0);
-  expect(container.querySelector(".place-folded")?.textContent).toBe(reading?.folded);
+  expect(reading?.folded).toContain("PR #263");
+  expect(container.querySelector(".place-folded")).toBeNull();
   expect(container.querySelector("details")?.open).toBe(false);
   expect(
     [".place-in-tab", ".template-own", ".template-details", ".scope-threads"].map(
@@ -320,8 +321,17 @@ function with309(body: ViewSnapshot = snapshot()) {
   if (!cause || !object) throw new Error("6 Nov holds osdu-spi's release PR on its own row");
   Object.assign(object, { id: RELEASE_309, url: RELEASE_309, label: "PR #309" });
   cause.detail = "chore: release 2.1.0";
-  return { body, cause };
+  const reading = body.readings.find(({ anchor }) => anchor.kind === "engineering")?.content;
+  if (!reading) throw new Error("6 Nov has the engineering reading");
+  reading.folded = "On osdu-spi: PR #309 chore: release 2.1.0 · review required.";
+  return { body, cause, reading };
 }
+
+/** Every row on the Template tab that draws osdu-spi's #309: its folded line or a row holding it. */
+const drawing309 = () =>
+  [
+    ...container.querySelectorAll<HTMLElement>(".template .place-folded, .template .yours-row"),
+  ].filter((row) => row.textContent?.includes("PR #309") || holding(RELEASE_309).includes(row));
 
 const holding = (url: string) =>
   [...container.querySelectorAll<HTMLElement>(".yours-row")].filter(
@@ -348,6 +358,7 @@ it.each([
     await act(async () => rows[0]?.querySelector<HTMLElement>(".yours-what button")?.click());
     expect(holding(RELEASE_309)).toHaveLength(1);
     expect(container.querySelectorAll(`[href="${RELEASE_309}"]`)).toHaveLength(1);
+    if (tab === "template") expect(drawing309()).toEqual(holding(RELEASE_309));
     if (tab === "template")
       expect(
         [...container.querySelectorAll<HTMLElement>(".template-own .yours-row[data-cause]")].every(
@@ -356,6 +367,21 @@ it.each([
       ).toBe(true);
   },
 );
+
+it("keeps osdu-spi's PRs in the folded line where no row on the tab holds them", async () => {
+  const { body, reading } = with309();
+  reading.folded = `3 more. On osdu-spi: PR #309 chore: release 2.1.0 · review required; PR #300 docs: notes · draft.`;
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("6 Nov has Backlog causes");
+  await mount(body);
+  expect(container.querySelector(".place-folded")?.textContent).toBe(
+    "3 more. On osdu-spi: PR #300 docs: notes · draft.",
+  );
+  causes.rows = causes.rows.filter(({ id }) => id !== "release:Azure/osdu-spi");
+  await mount(ViewSnapshotSchema.parse(body));
+  expect(container.querySelector(".place-folded")?.textContent).toBe(reading.folded);
+  expect(drawing309().map(({ className }) => className)).toEqual(["place-folded"]);
+});
 
 it("draws a request a thread opened on osdu-spi dashed here and on Overview, then hands its marker to the row that holds it", async () => {
   const { body: swept, cause } = with309();

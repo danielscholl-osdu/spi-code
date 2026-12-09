@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { FocusItem, Link, TemplateProjection, ViewSnapshot } from "@spi-code/contracts";
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { setOpenSelection, useOpenSelection } from "../../app/navigation.js";
 import { type OpenedContent, todayContent } from "../../components/opened-body/content.js";
 import { placeMembers } from "../../components/place/members.js";
@@ -176,44 +176,44 @@ function BatchLine({ batch }: { batch: Batch }) {
   );
 }
 
-type Position = {
-  key: string;
-  group: number;
-  marker?: string;
-  behind?: number;
-  services: string[];
-};
+type Distance = { behind?: number; services: string[] };
 
-/** Core's groups by the proved marker; forks with none fall apart by how far behind core read them. */
+type Position = { key: string; group: number; marker?: string; distances: Distance[] };
+
+/** Forks bucketed by how far behind core read each one, nearest first and unread last. */
+function byDistance(services: string[], forks: Projection["forks"]): Distance[] {
+  const by = new Map<number | undefined, string[]>();
+  for (const service of services) {
+    const n = forks.find((fork) => fork.service === service)?.behind;
+    by.set(n, [...(by.get(n) ?? []), service]);
+  }
+  return [...by.entries()]
+    .sort(([a], [b]) => (a ?? Number.POSITIVE_INFINITY) - (b ?? Number.POSITIVE_INFINITY))
+    .map(([n, services]) => ({ ...(n !== undefined ? { behind: n } : {}), services }));
+}
+
+/**
+ * Core's groups by the proved marker, each fork at its own distance; forks with no marker fall
+ * apart by how far behind core read them.
+ */
 export function positions({ groups, forks }: Projection): Position[] {
-  return groups.flatMap(({ adopted, behind, services }, group): Position[] => {
-    if (adopted)
-      return [
-        {
-          key: `marker:${adopted}`,
-          group,
-          marker: adopted,
-          ...(behind !== undefined ? { behind } : {}),
-          services,
-        },
-      ];
-    const by = new Map<number | undefined, string[]>();
-    for (const service of services) {
-      const n = forks.find((fork) => fork.service === service)?.behind;
-      by.set(n, [...(by.get(n) ?? []), service]);
-    }
-    return [...by.entries()]
-      .sort(([a], [b]) => (a ?? Number.POSITIVE_INFINITY) - (b ?? Number.POSITIVE_INFINITY))
-      .map(([n, services]) => ({
-        key: `behind:${n ?? "unread"}`,
-        group,
-        ...(n !== undefined ? { behind: n } : {}),
-        services,
-      }));
+  return groups.flatMap(({ adopted, services }, group): Position[] => {
+    const distances = byDistance(services, forks);
+    if (adopted) return [{ key: `marker:${adopted}`, group, marker: adopted, distances }];
+    return distances.map((distance) => ({
+      key: `behind:${distance.behind ?? "unread"}`,
+      group,
+      distances: [distance],
+    }));
   });
 }
 
 const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+
+function distanceWords(behind: number | undefined, marker: string | undefined) {
+  if (behind === undefined) return marker ? "distance not read" : "";
+  return behind === 0 ? "on the head" : `${behind} behind`;
+}
 
 function Positions({ projection, target }: { projection: Projection; target: string }) {
   const rows = positions(projection);
@@ -222,43 +222,37 @@ function Positions({ projection, target }: { projection: Projection; target: str
     <section className="rollout-positions" aria-label="Where each fork's template is">
       <h3>Where each fork's template is</h3>
       <ul>
-        {rows.map(({ key, group, marker, behind, services }) => (
-          <li
-            key={key}
-            className="rollout-position"
-            data-group={group}
-            data-marker={marker}
-            data-behind={behind}
-            data-tone={behind === 0 ? "ok" : behind !== undefined ? "warn" : undefined}
-          >
+        {rows.map(({ key, group, marker, distances }) => (
+          <li key={key} className="rollout-position" data-group={group} data-marker={marker}>
             <span className="rollout-position-marker">
               {marker ? (
                 <>
                   <code>{marker.slice(0, 7)}</code>
                   {sameCommit(marker, target) && <span> head</span>}
                 </>
-              ) : behind !== undefined ? (
+              ) : distances[0]?.behind !== undefined ? (
                 "marker not read"
               ) : (
                 "not read"
               )}
             </span>
-            <span className="rollout-position-behind">
-              {behind === undefined
-                ? marker
-                  ? "distance not read"
-                  : ""
-                : behind === 0
-                  ? "on the head"
-                  : `${behind} behind`}
-            </span>
-            <span className="rollout-position-forks">
-              {services.map((service) => (
-                <span key={service} data-fork={service}>
-                  {service}
+            {distances.map(({ behind, services }) => (
+              <Fragment key={behind ?? "unread"}>
+                <span
+                  className="rollout-position-behind"
+                  data-tone={behind === 0 ? "ok" : behind !== undefined ? "warn" : undefined}
+                >
+                  {distanceWords(behind, marker)}
                 </span>
-              ))}
-            </span>
+                <span className="rollout-position-forks" data-behind={behind}>
+                  {services.map((service) => (
+                    <span key={service} data-fork={service}>
+                      {service}
+                    </span>
+                  ))}
+                </span>
+              </Fragment>
+            ))}
           </li>
         ))}
       </ul>

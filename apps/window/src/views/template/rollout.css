@@ -199,12 +199,13 @@ button.rollout-commit:hover {
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 .rollout-position-behind {
+  grid-column: 2;
   color: var(--text-muted);
 }
-.rollout-position[data-tone="ok"] .rollout-position-behind {
+.rollout-position-behind[data-tone="ok"] {
   color: var(--success-text);
 }
-.rollout-position[data-tone="warn"] .rollout-position-behind {
+.rollout-position-behind[data-tone="warn"] {
   color: var(--warning-text);
 }
 .rollout-position-forks {
