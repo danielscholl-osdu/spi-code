@@ -14,6 +14,11 @@ export type UpdateState =
 export type BuildInfo = { version: string; commit: string; dev: boolean };
 export type UpdateSnapshot = BuildInfo & UpdateState;
 
+export type RestartUpdateRequest = { confirmed: false } | { confirmed: true; version: string };
+export type RestartUpdateResult =
+  | { status: "refused" | "restarting" }
+  | { status: "needs-confirmation"; version: string; count: number | null };
+
 export function disabledReason(options: {
   smoke: boolean;
   proof: boolean;

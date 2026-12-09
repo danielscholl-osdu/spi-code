@@ -43,7 +43,13 @@ vi.mock("electron", () => ({
 }));
 
 import { readGenerated } from "../../../scripts/watch-generated.mjs";
-import { createSweepTray, dockBadge, interruptions, trayChannel } from "./tray.js";
+import {
+  ACTIVE_COUNT_WAIT_MS,
+  createSweepTray,
+  dockBadge,
+  interruptions,
+  trayChannel,
+} from "./tray.js";
 
 const sweepSchedule = {
   sweepMs: 300_000,
@@ -379,6 +385,119 @@ class Port extends EventEmitter {
   start = vi.fn();
   close = vi.fn();
 }
+
+function countRelay() {
+  const channels: { port1: Port; port2: Port }[] = [];
+  const relay = trayChannel(() => {
+    const channel = { port1: new Port(), port2: new Port() };
+    channels.push(channel);
+    return channel;
+  }, vi.fn());
+  const connect = () => {
+    const offset = channels.length;
+    relay.connect();
+    const host = channels[offset + 1]?.port1;
+    const window = channels[offset]?.port2;
+    if (!host || !window) throw new Error("missing relay ports");
+    return {
+      pendingId: () => host.postMessage.mock.lastCall?.[0].id as string,
+      request: (data: unknown) => window.emit("message", { data, ports: [] }),
+      reply: (data: unknown) => host.emit("message", { data, ports: [] }),
+      host,
+      window,
+    };
+  };
+  return { relay, connect };
+}
+
+const countReply = (id: string, count: unknown = 0) => ({
+  version: PROTOCOL_VERSION,
+  id,
+  kind: "response",
+  type: "threads.active-count.result",
+  payload: { count },
+});
+
+it("reads only correlated counts and keeps main's random request ids off the window relay", async () => {
+  const { relay, connect } = countRelay();
+  await expect(relay.activeTurnCount()).resolves.toBeUndefined();
+  const port = connect();
+  const first = relay.activeTurnCount();
+  const firstId = port.pendingId();
+  const second = relay.activeTurnCount();
+  const secondId = port.pendingId();
+  expect(firstId).toMatch(/[0-9a-f]{8}-[0-9a-f-]{27}$/u);
+  expect(secondId).not.toBe(firstId);
+  port.request({
+    version: PROTOCOL_VERSION,
+    id: firstId,
+    kind: "request",
+    type: "ping",
+    payload: {},
+  });
+  expect(port.host.postMessage).toHaveBeenCalledTimes(2);
+  port.reply(countReply(secondId, 3));
+  port.reply(countReply(firstId));
+  await expect(first).resolves.toBe(0);
+  await expect(second).resolves.toBe(3);
+  expect(port.window.postMessage).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["fractional", countReply("", 0.5)],
+  ["negative", countReply("", -1)],
+  ["non-number", countReply("", "0")],
+  ["unreadable", { type: "threads.active-count.result" }],
+  [
+    "error",
+    {
+      version: PROTOCOL_VERSION,
+      kind: "response",
+      type: "error",
+      payload: { code: "offline", message: "Host offline" },
+    },
+  ],
+])("treats a %s host count reply as unknown", async (_label, response) => {
+  const { relay, connect } = countRelay();
+  const port = connect();
+  const pending = relay.activeTurnCount();
+  port.reply({ ...response, id: port.pendingId() });
+  await expect(pending).resolves.toBeUndefined();
+});
+
+it("ignores a reply to a window-chosen id and bounds the wait for late replies", async () => {
+  vi.useFakeTimers();
+  const { relay, connect } = countRelay();
+  const port = connect();
+  const pending = relay.activeTurnCount();
+  const id = port.pendingId();
+  const wrong = countReply("window-chose-this");
+  port.reply(wrong);
+  expect(port.window.postMessage).toHaveBeenCalledExactlyOnceWith(wrong, []);
+  await vi.advanceTimersByTimeAsync(ACTIVE_COUNT_WAIT_MS);
+  port.reply(countReply(id));
+  await expect(pending).resolves.toBeUndefined();
+});
+
+it("discards counts from the previous host connection even if a reply was already queued", async () => {
+  const { relay, connect } = countRelay();
+  const previous = connect();
+  const queued = relay.activeTurnCount();
+  previous.reply(countReply(previous.pendingId()));
+  const current = connect();
+  await expect(queued).resolves.toBeUndefined();
+  const pending = relay.activeTurnCount();
+  const id = current.pendingId();
+  previous.reply(countReply(id, 9));
+  current.reply(countReply(id, 1));
+  await expect(pending).resolves.toBe(1);
+
+  const disconnected = relay.activeTurnCount();
+  relay.dispose();
+  current.reply(countReply(current.pendingId()));
+  await expect(disconnected).resolves.toBeUndefined();
+  expect(relay.connected()).toBe(false);
+});
 
 it("observes host messages while forwarding both directions and closes old relays on reconnect", () => {
   const channels: { port1: Port; port2: Port }[] = [];

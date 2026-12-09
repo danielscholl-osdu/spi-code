@@ -363,6 +363,14 @@ interface Port<P> {
   close(): void;
 }
 
+const ACTIVE_COUNT_ID = "desktop-active-turns:";
+export const ACTIVE_COUNT_WAIT_MS = 1000;
+
+function messageId(data: unknown): string | undefined {
+  if (data && typeof data === "object" && "id" in data && typeof data.id === "string")
+    return data.id;
+}
+
 export function trayChannel<P extends Port<P>>(
   makeChannel: () => { port1: P; port2: P },
   observe: (message: unknown) => void,
@@ -370,13 +378,17 @@ export function trayChannel<P extends Port<P>>(
 ) {
   let dispose = () => {};
   let host: P | undefined;
+  let generation = 0;
+  const counts = new Map<string, (count?: number) => void>();
   return {
     connect() {
       dispose();
       const window = makeChannel();
       const channel = makeChannel();
+      const connected = ++generation;
       host = channel.port1;
       window.port2.on("message", ({ data, ports }) => {
+        if (generation !== connected || messageId(data)?.startsWith(ACTIVE_COUNT_ID)) return;
         channel.port1.postMessage(data, ports);
         try {
           outgoing(data);
@@ -385,6 +397,20 @@ export function trayChannel<P extends Port<P>>(
         }
       });
       channel.port1.on("message", ({ data, ports }) => {
+        if (generation !== connected) return;
+        const id = messageId(data);
+        if (id?.startsWith(ACTIVE_COUNT_ID)) {
+          const resolve = counts.get(id);
+          if (resolve) {
+            const parsed = parseMessage(data);
+            resolve(
+              parsed.ok && parsed.message.type === "threads.active-count.result"
+                ? parsed.message.payload.count
+                : undefined,
+            );
+          }
+          return;
+        }
         window.port2.postMessage(data, ports);
         try {
           observe(data);
@@ -395,9 +421,12 @@ export function trayChannel<P extends Port<P>>(
       window.port2.start();
       channel.port1.start();
       dispose = () => {
+        ++generation;
+        for (const resolve of counts.values()) resolve();
         window.port2.close();
         channel.port1.close();
         host = undefined;
+        dispose = () => {};
       };
       return { port1: window.port1, port2: channel.port2 };
     },
@@ -409,6 +438,36 @@ export function trayChannel<P extends Port<P>>(
       if (!host) return false;
       host.postMessage(parsed.message, []);
       return true;
+    },
+    async activeTurnCount(): Promise<number | undefined> {
+      const port = host;
+      if (!port) return undefined;
+      const connected = generation;
+      const id = `${ACTIVE_COUNT_ID}${randomUUID()}`;
+      const count = await new Promise<number | undefined>((resolve) => {
+        const finish = (value?: number) => {
+          clearTimeout(timer);
+          counts.delete(id);
+          resolve(value);
+        };
+        const timer = setTimeout(finish, ACTIVE_COUNT_WAIT_MS);
+        counts.set(id, finish);
+        try {
+          port.postMessage(
+            {
+              version: PROTOCOL_VERSION,
+              id,
+              kind: "request",
+              type: "threads.active-count",
+              payload: {},
+            },
+            [],
+          );
+        } catch {
+          finish();
+        }
+      });
+      if (generation === connected) return count;
     },
     /** Whether a host is up on the relay to take the window's requests. */
     connected: () => host !== undefined,

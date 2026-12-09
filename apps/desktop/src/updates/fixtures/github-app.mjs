@@ -530,7 +530,7 @@ const rows = {
     assert(!requests.includes(`${cdn}/asset`));
     assert.deepEqual(pendingFiles(), []);
   },
-  async squirrelSignatureError() {
+  async squirrelHandoffIsDeferred() {
     if (platform !== "darwin") return;
     const setFeedURL = autoUpdater.setFeedURL;
     let errors = 0;
@@ -541,14 +541,25 @@ const rows = {
     try {
       const update = machine();
       await offer(update);
-      assert.equal(errors, 1);
+      assert.equal(errors, 0);
       resetFeed();
       await offer(update);
       assert.equal(atomCount(), 1);
+      assert.equal(errors, 0);
       assert.equal(nativeChecks, 0);
     } finally {
       autoUpdater.setFeedURL = setFeedURL;
     }
+  },
+  async unlistedUpdateCannotInstall() {
+    const update = machine();
+    await offer(update);
+    assert.equal(update.prepareInstall()?.version, "1.1.0");
+    resetFeed({ version: "1.2.0", yaml: "missing" });
+    await update.check();
+    assert.equal(update.state().status, "error");
+    assert.equal(update.prepareInstall(), undefined);
+    assert.equal(nativeChecks, 0);
   },
   async 13() {
     const base = {

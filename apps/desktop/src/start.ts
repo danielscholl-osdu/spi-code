@@ -42,6 +42,7 @@ import { createOutageNotifications } from "./outage.js";
 import { HostSupervisor, hostPortCallbacks } from "./supervisor.js";
 import { createSweepTray, trayChannel } from "./tray.js";
 import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
+import { installFailureReason } from "./updates/install-failure.js";
 import { wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
 import { showDestination } from "./window-navigation.js";
@@ -171,6 +172,7 @@ export function createDesktop({
     host.once("exit", () => {
       if (child === host) {
         child = undefined;
+        relay?.dispose();
         clearPackages();
       }
       tray?.disconnected();
@@ -191,6 +193,8 @@ export function createDesktop({
     let updates: ReturnType<typeof bindDesktopUpdates> | undefined;
     const lifecycle = createLifecycle(app, {
       onQuitStart: () => updates?.stop(),
+      prepareInstall: () => updates?.prepareInstall(),
+      onInstallError: (error) => console.warn(`Updates: ${installFailureReason(error)}`),
       stopHost,
       dispose,
       onError,
@@ -228,7 +232,14 @@ export function createDesktop({
       },
     });
     lifecycle.setWindow(window);
-    const windowUpdates = bindDesktopUpdates(window, { smoke, proof });
+    const windowUpdates = bindDesktopUpdates(window, {
+      smoke,
+      proof,
+      dataDir,
+      countTurns: () => child && relay?.activeTurnCount(),
+      isQuitting: () => lifecycle.ending() !== undefined,
+      restart: lifecycle.restart,
+    });
     updates = windowUpdates;
     addUpdateMenu(() => {
       if (!windowUpdates.check()) return;

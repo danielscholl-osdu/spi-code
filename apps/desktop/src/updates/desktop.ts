@@ -4,14 +4,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { app, type BrowserWindow, ipcMain, Menu, MenuItem, shell } from "electron";
-import { createUpdateController } from "./controller.js";
+import { app, autoUpdater, type BrowserWindow, ipcMain, Menu, MenuItem, shell } from "electron";
+import type { InstallUpdate } from "../lifecycle.js";
+import { createUpdateController, type DownloadedUpdate } from "./controller.js";
 import { createGitHubUpdater } from "./github.js";
+import { installMacUpdate, installWindowsUpdate } from "./install.js";
+import { readInstallFailure, recordInstallFailure } from "./install-failure.js";
+import { createRestartHandler } from "./restart.js";
 import { type BuildInfo, disabledReason, type UpdateSnapshot, type UpdateState } from "./state.js";
 
 const STATE_CHANNEL = "updates:state";
 const CHECK_CHANNEL = "updates:check";
 const NOTICES_CHANNEL = "updates:notices";
+const RESTART_CHANNEL = "updates:restart";
 
 export function updaterModulePath(): string {
   return createRequire(import.meta.url).resolve("electron-updater");
@@ -35,7 +40,21 @@ function buildInfo(): BuildInfo {
 
 export function bindDesktopUpdates(
   window: BrowserWindow,
-  { smoke, proof }: { smoke: boolean; proof: boolean },
+  {
+    smoke,
+    proof,
+    dataDir,
+    countTurns,
+    isQuitting,
+    restart,
+  }: {
+    smoke: boolean;
+    proof: boolean;
+    dataDir: string;
+    countTurns(): Promise<number | undefined> | undefined;
+    isQuitting(): boolean;
+    restart(install: InstallUpdate): boolean;
+  },
 ) {
   const contents = window.webContents;
   const build = buildInfo();
@@ -54,6 +73,10 @@ export function bindDesktopUpdates(
       if (process.platform !== "darwin" && process.platform !== "win32")
         throw new Error("unsupported platform");
       ({ driver } = createGitHubUpdater(process.platform));
+      if (process.platform === "darwin") {
+        const failure = readInstallFailure(dataDir, build.version);
+        if (failure) initial = { status: "error", reason: failure };
+      }
     } catch {
       initial = { status: "error", reason: "updater could not start" };
     }
@@ -68,6 +91,27 @@ export function bindDesktopUpdates(
     }
   };
   const updates = createUpdateController({ initial, ...(driver ? { driver } : {}), send });
+  const install =
+    (update: DownloadedUpdate): InstallUpdate =>
+    async (restart, allowNativeQuit) => {
+      if (process.platform === "win32") return installWindowsUpdate(update, restart);
+      try {
+        return await installMacUpdate(update, restart, allowNativeQuit, autoUpdater, app);
+      } catch (error) {
+        recordInstallFailure(dataDir, update.version, error);
+        throw error;
+      }
+    };
+  ipcMain.handle(
+    RESTART_CHANNEL,
+    createRestartHandler({
+      contents,
+      prepare: updates.prepareInstall,
+      countTurns,
+      isQuitting,
+      restart: (update) => restart(install(update)),
+    }),
+  );
   const ready = () => {
     loaded = true;
     send(updates.state());
@@ -98,12 +142,19 @@ export function bindDesktopUpdates(
     ipcMain.removeHandler(CHECK_CHANNEL);
     ipcMain.removeHandler(NOTICES_CHANNEL);
   }
-  window.once("closed", stop);
+  window.once("closed", () => {
+    stop();
+    ipcMain.removeHandler(RESTART_CHANNEL);
+  });
   return {
     check() {
       if (stopped) return false;
       void updates.check();
       return true;
+    },
+    prepareInstall() {
+      const update = updates.prepareInstall();
+      if (update) return install(update);
     },
     state: updates.state,
     stop,

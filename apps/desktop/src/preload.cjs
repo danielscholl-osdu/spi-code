@@ -145,6 +145,9 @@ contextBridge.exposeInMainWorld("spi", {
   checkForUpdates() {
     return ipcRenderer.invoke("updates:check");
   },
+  restartToUpdate(...args) {
+    return ipcRenderer.invoke("updates:restart", ...args);
+  },
   openThirdPartyNotices() {
     return ipcRenderer.invoke("updates:notices");
   },
