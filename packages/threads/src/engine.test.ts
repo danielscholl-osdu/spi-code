@@ -586,12 +586,15 @@ it("stops by operator request, releases approvals and ignores callbacks from the
     detail: "edit file",
   });
   expect(engine.read(id).status).toBe("Waiting on you");
+  expect(engine.activeTurnCount()).toBe(1);
   const stopped = engine.stop(id);
+  expect(engine.activeTurnCount()).toBe(1);
   expect(running.input.signal.aborted).toBe(true);
   await expect(approval).resolves.toBe(false);
   running.events.delta("late");
   running.finish();
   await stopped;
+  expect(engine.activeTurnCount()).toBe(0);
   await expect(outcome).resolves.toBe("stopped");
   expect(engine.eventsSince(id, 0).at(-1)).toMatchObject({
     type: "turn.finished",

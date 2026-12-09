@@ -9,6 +9,7 @@ import type { UpdateSnapshot } from "./state.js";
 interface Bridge {
   checkForUpdates(...args: unknown[]): Promise<boolean>;
   openThirdPartyNotices(...args: unknown[]): Promise<boolean>;
+  restartToUpdate(...args: unknown[]): Promise<unknown>;
   onUpdateState(listener: (state: UpdateSnapshot) => void): () => void;
 }
 
@@ -84,9 +85,15 @@ it("drops malformed update shapes and extra fields before exposing them", () => 
   expect(listener).toHaveBeenCalledExactlyOnceWith(ready);
 });
 
-it("sends only the check and shipped notices channels even if called with arguments", async () => {
+it("invokes fixed update channels and preserves the restart body for validation in main", async () => {
   const { bridge, invoke } = preload();
   await bridge.checkForUpdates("https://example.com", { channel: "prerelease" });
   await bridge.openThirdPartyNotices("/tmp/other.md");
-  expect(invoke.mock.calls).toEqual([["updates:check"], ["updates:notices"]]);
+  const restart = { confirmed: true, version: "1.1.0" };
+  await bridge.restartToUpdate(restart);
+  expect(invoke.mock.calls).toEqual([
+    ["updates:check"],
+    ["updates:notices"],
+    ["updates:restart", restart],
+  ]);
 });

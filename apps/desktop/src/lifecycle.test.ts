@@ -125,6 +125,119 @@ it("waits for shutdown once before quitting, including repeated OS quit events",
   expect(app.exited).toBe(true);
 });
 
+it.each(["quit", "restart"] as const)(
+  "installs for %s only after leave and the entire host stop",
+  async (mode) => {
+    const app = new FakeApp();
+    const steps: string[] = [];
+    let stopped!: () => void;
+    const stop = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const install = vi.fn(async (restart: boolean) => {
+      steps.push(restart ? "install and relaunch" : "install");
+      return false;
+    });
+    const lifecycle = createLifecycle(app, {
+      leave: async () => {
+        steps.push("leave");
+      },
+      stopHost: async () => {
+        steps.push("host exit observed");
+        await stop;
+        steps.push("host stopped and leases released");
+      },
+      prepareInstall: () => install,
+      dispose: () => {},
+      onError: vi.fn(),
+    });
+    if (!lifecycle) throw new Error("missing lifecycle");
+    expect(install).not.toHaveBeenCalled();
+    if (mode === "restart") expect(lifecycle.restart(install)).toBe(true);
+    else app.quit();
+    await vi.waitFor(() => expect(steps).toEqual(["leave", "host exit observed"]));
+    expect(install).not.toHaveBeenCalled();
+    expect(lifecycle.restart(install)).toBe(false);
+    app.quit();
+    const quitting = lifecycle.quit();
+    expect(app.exited).toBe(false);
+    stopped();
+    await quitting;
+    expect(steps).toEqual([
+      "leave",
+      "host exit observed",
+      "host stopped and leases released",
+      mode === "restart" ? "install and relaunch" : "install",
+    ]);
+    expect(install).toHaveBeenCalledOnce();
+    expect(app.exited).toBe(true);
+  },
+);
+
+it.each(["query-session-end", "session-end"])(
+  "quits from %s without starting the installer",
+  async (event) => {
+    const app = new FakeApp();
+    const window = new FakeWindow();
+    const prepareInstall = vi.fn(() => vi.fn(async () => false));
+    const stopHost = vi.fn(async () => {});
+    const lifecycle = createLifecycle(app, {
+      stopHost,
+      prepareInstall,
+      dispose: vi.fn(),
+      onError: vi.fn(),
+    });
+    lifecycle?.setWindow(window);
+    window.emit(event);
+    app.quit();
+    await lifecycle?.quit();
+    expect(stopHost).toHaveBeenCalledOnce();
+    expect(prepareInstall).not.toHaveBeenCalled();
+    expect(app.exited).toBe(true);
+  },
+);
+
+it.each(["host stop timed out", "Windows lease release failed"])(
+  "never installs when %s",
+  async (message) => {
+    const app = new FakeApp();
+    const error = new Error(message);
+    const onError = vi.fn();
+    const install = vi.fn(async () => false);
+    const lifecycle = createLifecycle(app, {
+      stopHost: async () => {
+        throw error;
+      },
+      dispose: vi.fn(),
+      onError,
+    });
+    expect(lifecycle?.restart(install)).toBe(true);
+    await expect(lifecycle?.quit()).rejects.toThrow(message);
+    expect(onError).toHaveBeenCalledWith(error);
+    expect(install).not.toHaveBeenCalled();
+  },
+);
+
+it("logs an install failure after the host stops and still quits plainly", async () => {
+  const app = new FakeApp();
+  const onInstallError = vi.fn();
+  const error = new Error("installer refused");
+  const lifecycle = createLifecycle(app, {
+    stopHost: async () => {},
+    dispose: vi.fn(),
+    onError: vi.fn(),
+    onInstallError,
+  });
+  expect(
+    lifecycle?.restart(async () => {
+      throw error;
+    }),
+  ).toBe(true);
+  await lifecycle?.quit();
+  expect(onInstallError).toHaveBeenCalledExactlyOnceWith(error);
+  expect(app.exited).toBe(true);
+});
+
 function leaving(leave: () => Promise<void>, stop = vi.fn(async () => {})) {
   const app = new FakeApp();
   const timers: { ms: number; fire: () => void; cancel: ReturnType<typeof vi.fn> }[] = [];

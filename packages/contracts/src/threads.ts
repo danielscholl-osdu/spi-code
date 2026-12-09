@@ -300,6 +300,12 @@ function envelope<
 export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("threads.list", "request", z.strictObject({})),
   envelope("threads.result", "response", z.strictObject({ threads: z.array(summary) })),
+  envelope("threads.active-count", "request", z.strictObject({})),
+  envelope(
+    "threads.active-count.result",
+    "response",
+    z.strictObject({ count: z.int().nonnegative() }),
+  ),
   envelope(
     "thread.start",
     "request",

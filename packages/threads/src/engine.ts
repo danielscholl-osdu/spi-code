@@ -63,6 +63,10 @@ export class ThreadEngine<Tool> {
   private readonly unreadable = new Map<string, ThreadSummary>();
   private closing?: Promise<void>;
 
+  activeTurnCount(): number {
+    return this.running.size;
+  }
+
   constructor(
     db: DatabaseSync,
     private readonly options: ThreadEngineOptions<Tool>,

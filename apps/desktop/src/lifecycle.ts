@@ -49,6 +49,10 @@ interface DesktopWindow {
 /** How long quit waits for the window to acknowledge what Today showed before the host stops. */
 export const LEAVE_WAIT_MS = 500;
 
+type QuitMode = "quit" | "session" | "restart";
+/** True after the native updater takes over quitting. */
+export type InstallUpdate = (restart: boolean, allowNativeQuit: () => void) => Promise<boolean>;
+
 export function createLifecycle(
   app: DesktopApp,
   options: {
@@ -56,6 +60,8 @@ export function createLifecycle(
     dispose(): void;
     onError(error: unknown): void;
     onQuitStart?(): void;
+    prepareInstall?(): InstallUpdate | undefined;
+    onInstallError?(error: unknown): void;
     /** Settles once the window's acknowledgement has reached the host. */
     leave?(): Promise<void>;
     leaveWaitMs?: number;
@@ -68,11 +74,11 @@ export function createLifecycle(
   }
   let window: DesktopWindow | undefined;
   let openRequested = false;
-  let quitting = false;
+  let ending: QuitMode | undefined;
   let stopped = false;
   let shutdown: Promise<void> | undefined;
   const open = () => {
-    if (quitting) return;
+    if (ending) return;
     if (!window || window.isDestroyed()) {
       openRequested = true;
       return;
@@ -102,42 +108,56 @@ export function createLifecycle(
       bound.cancel();
     }
   };
-  const quit = () => {
-    if (!quitting) {
-      quitting = true;
-      options.onQuitStart?.();
-    }
-    shutdown ??= Promise.resolve()
-      .then(() =>
-        options.leave ? leave(options.leave).then(() => options.stopHost()) : options.stopHost(),
-      )
-      .then(() => {
-        options.dispose();
-        stopped = true;
-        app.quit();
-      });
+  const allowNativeQuit = () => {
+    stopped = true;
+  };
+  const quit = (mode: QuitMode, update?: InstallUpdate) => {
+    if (shutdown) return shutdown;
+    ending = mode;
+    const install = mode === "quit" ? options.prepareInstall?.() : update;
+    options.onQuitStart?.();
+    shutdown = Promise.resolve().then(async () => {
+      if (options.leave) await leave(options.leave);
+      await options.stopHost();
+      options.dispose();
+      if (install) {
+        try {
+          if (await install(mode === "restart", allowNativeQuit)) return;
+        } catch (error) {
+          options.onInstallError?.(error);
+        }
+      }
+      stopped = true;
+      app.quit();
+    });
     return shutdown;
   };
   app.on("second-instance", open);
   app.on("activate", open);
-  const quitForOs = () => void quit().catch(options.onError);
+  const quitForSession = () => void quit("session").catch(options.onError);
   app.on("before-quit", (event) => {
     if (stopped) return;
     event.preventDefault();
-    quitForOs();
+    void quit("quit").catch(options.onError);
   });
   return {
     open,
-    quit,
+    quit: () => quit("quit"),
+    ending: () => ending,
+    restart(install: InstallUpdate) {
+      if (ending) return false;
+      void quit("restart", install).catch(options.onError);
+      return true;
+    },
     setWindow(value: DesktopWindow) {
       window = value;
       window.on("close", (event) => {
-        if (quitting) return;
+        if (ending) return;
         event.preventDefault();
         value.hide();
       });
-      window.on("query-session-end", quitForOs);
-      window.on("session-end", quitForOs);
+      window.on("query-session-end", quitForSession);
+      window.on("session-end", quitForSession);
       if (openRequested) {
         openRequested = false;
         open();

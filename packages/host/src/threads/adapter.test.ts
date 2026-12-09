@@ -437,6 +437,18 @@ async function connect(
   };
 }
 
+it("counts unopened threads without opening the journal for recovery", async () => {
+  const { runtime } = recordedRuntime();
+  const port = await connect(runtime, "unused", undefined, undefined, false);
+  const tables = () => database.prepare("SELECT name FROM sqlite_master ORDER BY name").all();
+  const before = tables();
+  await expect(port.response(port.dispatch("threads.active-count", {}))).resolves.toMatchObject({
+    type: "threads.active-count.result",
+    payload: { count: 0 },
+  });
+  expect(tables()).toEqual(before);
+});
+
 it("stops the SDK stream, records partial text as not known and releases before resuming the ID", async () => {
   const {
     runtime,
@@ -453,6 +465,10 @@ it("stops the SDK stream, records partial text as not known and releases before 
   });
 
   await port.waitForSend(first, firstSend);
+  await expect(port.response(port.dispatch("threads.active-count", {}))).resolves.toMatchObject({
+    type: "threads.active-count.result",
+    payload: { count: 1 },
+  });
   expect(first.send).toHaveBeenCalledOnce();
   first.begin("first");
   first.event("assistant.message_start", { messageId: "partial" });
@@ -2721,13 +2737,16 @@ it("publishes an hourly auto-settlement as a thread list update without a subscr
   const { runtime } = recordedRuntime();
   const port = await connect(runtime, undefined, undefined, undefined, false);
   try {
-    await port.response(port.dispatch("threads.list", {}));
+    const publisher = port.dispatch("threads.list", {});
+    await port.response(publisher);
+    await port.response(port.dispatch("threads.active-count", {}));
     const before = port.output.filter(({ type }) => type === "threads.result").length;
     vi.setSystemTime(new Date("2026-11-09T10:00:00Z"));
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(port.output.filter(({ type }) => type === "threads.result")).toHaveLength(before + 1);
     const update = port.output.filter((entry) => entry.type === "threads.result").at(-1);
     expect(update).toMatchObject({
+      id: publisher,
       type: "threads.result",
       payload: {
         threads: [expect.objectContaining({ id: port.threadId, status: "Settled" })],

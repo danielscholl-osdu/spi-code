@@ -21,6 +21,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { accessSync, constants, lstatSync } from "node:fs";
 import type { UpdateState } from "./state.js";
 
 export const FIRST_CHECK_MS = 60_000;
@@ -40,16 +41,27 @@ export class UpdateFailure extends Error {
 
 export interface UpdateAttempt {
   signal: AbortSignal;
+  latest(version: string): void;
   available(version: string): void;
   transfer(receivedBytes?: boolean): void;
   progress(percent: number): void;
 }
 
-export type UpdateResult = { kind: "current" } | { kind: "downloaded"; version: string };
+export type DownloadedUpdate = { version: string; path: string; sha512: string };
+export type UpdateResult = { kind: "current" } | ({ kind: "downloaded" } & DownloadedUpdate);
 
 export interface UpdateDriver {
   check(attempt: UpdateAttempt): Promise<UpdateResult>;
-  stop(): void;
+}
+
+export function requireUpdateFile(path: string): void {
+  try {
+    const file = lstatSync(path);
+    if (!file.isFile() || file.size === 0) throw new Error();
+    accessSync(path, constants.R_OK);
+  } catch {
+    throw new UpdateFailure("downloaded update file is unavailable");
+  }
 }
 
 type Schedule = (ms: number, callback: () => void) => () => void;
@@ -75,6 +87,7 @@ export function createUpdateController({
   schedule?: Schedule;
 }) {
   let state = initial;
+  let downloaded: DownloadedUpdate | undefined;
   let stopped = false;
   let active: Promise<void> | undefined;
   let stopAttempt: (() => void) | undefined;
@@ -94,7 +107,7 @@ export function createUpdateController({
     const fail = (reason: string, keepDownloaded = true, detail?: string) => {
       if (stopped) return;
       warn(detail ? `Updates: ${reason} (${detail})` : `Updates: ${reason}`);
-      if (keepDownloaded && version === undefined && previous.status === "downloaded") return;
+      if (keepDownloaded && version === undefined && state.status === "downloaded") return;
       publish({ status: "error", reason });
     };
     const deadline = (ms: number, reason: string) => {
@@ -114,6 +127,11 @@ export function createUpdateController({
     try {
       const result = await driver.check({
         signal: abort.signal,
+        latest(latestVersion) {
+          if (abort.signal.aborted || !downloaded || latestVersion === downloaded.version) return;
+          downloaded = undefined;
+          publish({ status: "checking" });
+        },
         available(updateVersion) {
           if (abort.signal.aborted) return;
           version = updateVersion;
@@ -136,9 +154,14 @@ export function createUpdateController({
       });
       if (abort.signal.aborted) return;
       if (result.kind === "current") {
+        downloaded = undefined;
         publish({ status: "up-to-date", checkedAt: now().toISOString() });
-      } else if (state.status !== "downloaded" || state.updateVersion !== result.version) {
-        publish({ status: "downloaded", updateVersion: result.version });
+      } else {
+        const { version, path, sha512 } = result;
+        downloaded = { version, path, sha512 };
+        if (state.status !== "downloaded" || state.updateVersion !== result.version) {
+          publish({ status: "downloaded", updateVersion: result.version });
+        }
       }
     } catch (error) {
       if (!abort.signal.aborted) {
@@ -174,6 +197,26 @@ export function createUpdateController({
 
   return {
     state: () => state,
+    prepareInstall(version?: string) {
+      if (
+        stopped ||
+        active ||
+        state.status !== "downloaded" ||
+        !downloaded ||
+        downloaded.version !== state.updateVersion ||
+        (version !== undefined && version !== downloaded.version)
+      )
+        return undefined;
+      try {
+        requireUpdateFile(downloaded.path);
+        return downloaded;
+      } catch (error) {
+        const reason = (error as UpdateFailure).message;
+        warn(`Updates: ${reason}`);
+        publish({ status: "error", reason });
+        return undefined;
+      }
+    },
     check,
     ready,
     stop() {
@@ -181,7 +224,6 @@ export function createUpdateController({
       stopped = true;
       stopSchedule?.();
       stopAttempt?.();
-      driver?.stop();
     },
   };
 }

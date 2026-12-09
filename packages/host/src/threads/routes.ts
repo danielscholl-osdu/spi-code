@@ -93,6 +93,15 @@ export class ThreadRoutes {
   }
 
   readonly routes: HostRoutes = {
+    "threads.active-count": (request, send) => {
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "threads.active-count.result",
+        payload: { count: this.host?.engine.activeTurnCount() ?? 0 },
+      });
+    },
     "threads.list": (request, send) => {
       const publish = () =>
         send({

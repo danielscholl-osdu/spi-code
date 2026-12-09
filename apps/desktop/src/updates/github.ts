@@ -176,6 +176,7 @@ class ReleaseExecutor extends ElectronHttpExecutor {
         if (!version) throw new UpdateFailure("invalid latest release");
         attempt.version = version;
         attempt.tag = release.tag_name;
+        attempt.latest(version);
       }
       return body;
     } finally {
@@ -220,11 +221,18 @@ export function createGitHubUpdater(
     httpExecutor: ReleaseExecutor;
     configOnDisk: { value: Promise<unknown> };
     stagingUserIdPromise: { value: Promise<string> };
-    downloadedUpdateHelper: unknown;
+    downloadedUpdateHelper: { downloadedFileInfo: { sha512: string } | null } | null;
     getUpdateInfoAndProvider(): Promise<UpdateInfoAndProvider>;
-    closeServerIfExists?(): void;
+    updateDownloaded?: (zip: unknown, event: UpdateDownloadedEvent) => Promise<string[]>;
   };
   internals.httpExecutor = transport;
+  if (platform === "darwin") {
+    // Keep MacUpdater's verified disk cache, but leave Squirrel untouched until shutdown.
+    internals.updateDownloaded = async (_zip, event) => {
+      updater.emit("update-downloaded", event);
+      return [event.downloadedFile];
+    };
+  }
   // One shared bucket accepts full rollouts without reading or creating .updaterId.
   internals.stagingUserIdPromise = {
     value: Promise.resolve("ffffffff-ffff-4fff-bfff-fffffffffffe"),
@@ -284,11 +292,6 @@ export function createGitHubUpdater(
     if (attempt) attempt.downloaded = event;
   });
 
-  // MacUpdater starts its loopback server even when Squirrel won't fetch the zip.
-  function closeMacServer() {
-    internals.closeServerIfExists?.();
-  }
-
   const driver: UpdateDriver = {
     async check(callbacks) {
       const attempt: FeedAttempt = {
@@ -310,8 +313,9 @@ export function createGitHubUpdater(
             code(error) === "ERR_UPDATER_INVALID_RELEASE_FEED" &&
             attempt.completeFeed &&
             attempt.latest404
-          )
+          ) {
             return { kind: "current" };
+          }
           throw feedFailure(error, attempt.requestFailure);
         }
         if (!result) throw new UpdateFailure("release feed could not be read");
@@ -324,9 +328,13 @@ export function createGitHubUpdater(
         const cancel = () => result.cancellationToken?.cancel();
         attempt.signal.addEventListener("abort", cancel, { once: true });
         if (attempt.signal.aborted) cancel();
+        let sha512: string;
         try {
           await result.downloadPromise;
           if (attempt.downloaded?.version !== version) throw new Error("missing download receipt");
+          const checksum = internals.downloadedUpdateHelper?.downloadedFileInfo?.sha512;
+          if (!checksum) throw new Error("missing download checksum");
+          sha512 = checksum;
         } catch (error) {
           throw new UpdateFailure(
             code(error) === "ERR_CHECKSUM_MISMATCH"
@@ -337,16 +345,11 @@ export function createGitHubUpdater(
           );
         } finally {
           attempt.signal.removeEventListener("abort", cancel);
-          closeMacServer();
         }
-        return { kind: "downloaded", version };
+        return { kind: "downloaded", version, sha512, path: attempt.downloaded.downloadedFile };
       } finally {
         transport.attempt = undefined;
       }
-    },
-    stop() {
-      // The controller cancels the attempt before it stops the driver.
-      closeMacServer();
     },
   };
   return { driver, updater };
