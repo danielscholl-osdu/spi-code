@@ -719,7 +719,10 @@ it("has six tabs, and Overview holds every section in order", async () => {
 it("shows the 6 Nov complete shape as 13 to do on Template and no other tab chip", async () => {
   const body = loadFixture("snapshot-1106.json");
   for (const area of body.areas) area.envelope.state = "fresh";
-  if (body.security) body.security.read = true;
+  if (body.security) {
+    body.security.read = true;
+    body.security.unread = [];
+  }
   delete body.releases.forming;
   delete body.releases.today;
   await render(body);
@@ -806,20 +809,77 @@ it.each([
   await render(body, "#today/forks");
   const cell = id === "environment" ? station(id) : (station(id) ?? door(id));
   expect(cell?.querySelector(".fleet-hit")?.getAttribute("href")).toBe(expected);
-  if (id === "environment" && state === "unread")
-    expect(cell?.querySelector(".fleet-value .visually-hidden")?.textContent).toBe(" Not read");
+  if (state === "unread") {
+    const name = cell?.querySelector(".fleet-hit")?.getAttribute("aria-label");
+    expect(name).toContain("Not read");
+    expect(name).not.toContain("?");
+  }
   await click(cell);
   expect(window.location.hash).toBe(expected);
 });
 
-it("switches a failing Main cell on Stack to Overview filtered to Main", async () => {
-  const body = whole();
-  const main = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
-  if (!main) throw new Error("The fleet has Main");
-  main.stopped = ["legal"];
-  await render(body, "#today/stack");
-  await click(station("main"));
-  expect(route()).toEqual({ kind: "today", station: "main" });
+describe.each([
+  "#today",
+  "#today/forks",
+  "#today/template",
+  "#today/stack",
+  "#today/releases",
+  "#today/security",
+] as const)("flow filters from %s", (hash) => {
+  it.each([
+    ["sync", "warn", "Sync PR"],
+    ["sync", "bad", "Sync PR"],
+    ["integration", "warn", "Integration"],
+    ["integration", "bad", "Integration"],
+    ["main", "bad", "Main"],
+  ] as const)("opens %s's %s cell in filtered Overview", async (id, tone, label) => {
+    const body = whole();
+    const fleet = body.briefing.today?.fleet;
+    const base = body.briefing.lines?.[0];
+    const member = base?.members[0];
+    const figure = fleet?.stations.find(({ id: stationId }) => stationId === id);
+    if (!fleet || !base || !member || !figure) throw new Error(`The fixture has ${id}`);
+    if (id === "main") {
+      figure.stopped = ["legal"];
+      figure.red = ["legal"];
+    } else {
+      Object.assign(figure, {
+        count: 1,
+        forks: ["legal"],
+        stopped: tone === "bad" ? ["legal"] : [],
+        red: tone === "bad" ? ["legal"] : [],
+        inProgress: [],
+        waitingOnClock: [],
+        waitingOnPerson: [],
+      });
+      body.briefing.lines = [
+        {
+          ...base,
+          id: `${tone}:${id}`,
+          section: tone === "bad" ? "blocked" : "waiting",
+          status: [{ n: 1, word: tone === "bad" ? "failing" : "to do" }],
+          forks: ["legal"],
+          members: [
+            {
+              ...member,
+              id: `${tone}:${id}:legal`,
+              ids: [`${tone}:${id}:legal`],
+              fork: "legal",
+              station: id,
+            },
+          ],
+        },
+      ];
+    }
+    await render(body, hash);
+    const hit = station(id)?.querySelector(".fleet-hit");
+    expect(station(id)?.getAttribute("data-tone")).toBe(tone);
+    expect(hit?.getAttribute("title")).toContain(`Shows ${label} in Overview`);
+    await click(station(id));
+    expect(route()).toEqual({ kind: "today", station: id });
+    await click(station(id));
+    expect(route()).toEqual({ kind: "today" });
+  });
 });
 
 it("counts Yours and each section with the shared count, whole and filtered", async () => {
@@ -2326,18 +2386,15 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(pending()).toEqual([]);
   });
 
-  it("presses a station on Forks and dims all the other reading columns", async () => {
+  it("moves a pressed station from Forks into filtered Overview", async () => {
     const body = whole();
     await render(body, "#today/forks");
     await click(station("sync"));
-    expect(route()).toEqual({ kind: "today", tab: "forks", station: "sync" });
+    expect(route()).toEqual({ kind: "today", station: "sync" });
     expect(station("sync")?.querySelector(".fleet-hit")?.getAttribute("aria-pressed")).toBe("true");
-    const columns = [...(section("forks")?.querySelectorAll<HTMLElement>("[data-column]") ?? [])];
-    expect(columns.length).toBeGreaterThan(8);
-    for (const column of columns)
-      expect(column.hasAttribute("data-dim")).toBe(column.dataset.column !== "sync");
+    expect(section("forks")).toBeNull();
     await click(container.querySelector(".today-filter button"));
-    expect(section("forks")?.querySelector("[data-dim]")).toBeNull();
+    expect(route()).toEqual({ kind: "today" });
   });
 
   const FILE = [

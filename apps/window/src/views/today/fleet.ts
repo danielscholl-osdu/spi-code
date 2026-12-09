@@ -218,7 +218,7 @@ function finish(
             open: () => on.filter(filter),
             title: withTitle(
               cell.title,
-              pressedNow ? "Press again to show all" : `Shows ${cell.label} in Yours`,
+              pressedNow ? "Press again to show all" : `Shows ${cell.label} in Overview`,
             ),
           }
         : {}),
@@ -363,7 +363,10 @@ function mainCell(
       filter: "main",
       pressed: pressedNow,
       open: () => on.filter("main"),
-      title: withTitle(base.title, pressedNow ? "Press again to show all" : "Shows Main in Yours"),
+      title: withTitle(
+        base.title,
+        pressedNow ? "Press again to show all" : "Shows Main in Overview",
+      ),
     };
   }
   const running = figure.inProgress.length;

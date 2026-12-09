@@ -16,7 +16,11 @@ export type BoxCell = Omit<FlowCell, "id"> & { id: string };
 
 function Hit({ cell }: { cell: BoxCell }) {
   if (!cell.open) return null;
-  const name = [cell.label, `${cell.value}${cell.spoken ?? ""}`, cell.more, cell.sub, cell.fresh]
+  const value =
+    cell.unknown && cell.value === "?"
+      ? (cell.unknownWords?.trim() ?? "Not read")
+      : `${cell.value}${cell.spoken ?? ""}`;
+  const name = [cell.label, value, cell.more, cell.sub, cell.fresh]
     .filter(Boolean)
     .join(", ")
     .replace(", · ", ", ");

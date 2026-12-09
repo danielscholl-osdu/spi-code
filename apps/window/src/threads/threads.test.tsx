@@ -1623,7 +1623,7 @@ it("lands a Template or Stack draft in Asking or the repository's main, and a dr
   ] as const;
   for (const [hash, label, scope] of places) {
     await go(hash);
-    await click(buttonNamed(`New thread in ${label === "Environment" ? "Stack" : label}`));
+    await click(buttonNamed(`New thread in ${label}`));
     expect(heading()).toBe(`Ask in ${label}▾`);
     await click(buttonNamed("Lands in: Asking · changes nothing"));
     expect(all("[aria-label='Lands in'] button").map((button) => button.textContent)).toEqual([
