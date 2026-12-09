@@ -367,20 +367,20 @@ it.each([
     "",
   ],
   ["an unknown group", [held("x", { group: "unknown", objects: [NEW] })], 0, 0, ""],
-  ["a program PR", [held("legal"), held(STACK, program)], 1, 0, `and 1 on ${STACK}`],
+  ["a program PR", [held("legal"), held(STACK, program)], 1, 0, ""],
   [
     "two program repositories",
     [held("legal"), held(STACK, program), held("osdu-spi", program)],
     2,
     0,
-    "and 2 on 2 repositories",
+    "",
   ],
   [
     "a program repository not read",
     [held("legal"), held(STACK, { ...program, notRead: true })],
     0,
     0,
-    `${STACK} not read`,
+    "",
   ],
   ["only a program repository", [held(STACK, program)], 1, 0, ""],
 ] as [string, CanWaitCause["forks"], number, number, string][])(
@@ -404,7 +404,8 @@ it.each([
       expect(container.querySelector(".yours-new")?.getAttribute("aria-label") ?? undefined).toBe(
         words(row),
       );
-      expect(container.querySelector("[data-outside]")?.textContent ?? "").toBe(outside);
+      expect(container.textContent).not.toMatch(/ on osdu-spi|Outside the forks/);
+      expect(outside).toBe("");
       expect(flowCells(body)?.doors.map(({ fresh }) => fresh)).toEqual([
         undefined,
         undefined,

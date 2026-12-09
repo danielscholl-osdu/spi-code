@@ -10,7 +10,9 @@ import {
 import { expect, it } from "vitest";
 import {
   onFork,
+  onRepository,
   pendingRequests,
+  repositoryPending,
   requestInSweep,
   requestKey,
   threadOwningRequest,
@@ -348,4 +350,67 @@ it.each<[string, boolean, string, Partial<Request>, object?]>([
   ["an upstream project not read", true, MR, {}, { view: undefined }],
 ])("lands a request on a fork: %s", (_, on, url, more, service = {}) => {
   expect(onFork(sweep({ service }), "search", { ...request(url), ...more })).toBe(on);
+});
+
+const programPr = (repository: string, number: number) =>
+  `https://github.com/${repository}/pull/${number}`;
+const programRow = (repository: string, objects: string[], notRead = false) => ({
+  id: `dependabot:${repository}`,
+  kind: "dependabot",
+  repository,
+  forks: [
+    {
+      fork: repository.split("/")[1],
+      group: "program",
+      ...(notRead ? { notRead: true } : {}),
+      objects: objects.map((url) => ({ id: url, url })),
+    },
+  ],
+});
+
+it.each(["Azure/osdu-spi", "Azure/osdu-spi-stack"])(
+  "a request on %s is pending until its own row draws it, then cleared once, whatever scope opened it",
+  (repository) => {
+    const url = programPr(repository, 522);
+    const other = programPr(repository, 521);
+    const threads = ["template", "environment", "search"].map((scope, at) =>
+      thread(scope, url, { scope, startedOn: "upstream" }, at + 1),
+    );
+    const before = sweep({ causes: [programRow(repository, [other])] });
+    const after = sweep({ causes: [programRow(repository, [other, url])] });
+    expect(pendingRequests(threads, before).map(({ key }) => key)).toEqual([requestKey(url)]);
+    expect(repositoryPending(threads, before, repository)).toHaveLength(1);
+    expect(repositoryPending(threads, before, "Azure/osdu-spi-search")).toEqual([]);
+    expect(pendingRequests(threads, after)).toEqual([]);
+    expect(repositoryPending(threads, after, repository)).toEqual([]);
+    expect(threadOwningRequest(threads, undefined, [url])?.id).toBe("search");
+  },
+);
+
+it.each([
+  ["a row whose list was not read", [programRow("Azure/osdu-spi-stack", [], true)]],
+  [
+    "a capped row that shows others",
+    [programRow("Azure/osdu-spi-stack", [programPr("Azure/osdu-spi-stack", 521)], true)],
+  ],
+  [
+    "the same number on the other program repository",
+    [programRow("Azure/osdu-spi", [programPr("Azure/osdu-spi", 522)])],
+  ],
+])("a program repository's request stays pending past %s", (_, causes) => {
+  const url = programPr("Azure/osdu-spi-stack", 522);
+  expect(pendingRequests([thread("t", url)], sweep({ causes })).map(({ key }) => key)).toEqual([
+    requestKey(url),
+  ]);
+});
+
+it.each<[string, boolean, Partial<Request>]>([
+  ["its repository and number", true, {}],
+  ["its repository in another case", true, { url: programPr("AZURE/OSDU-SPI-STACK", 522) }],
+  ["another program repository", false, { url: programPr("Azure/osdu-spi", 522) }],
+  ["another number", false, { requestNumber: 521 }],
+  ["another forge", false, { forge: "gitlab" }],
+])("matches a program repository's request by %s", (_, on, more) => {
+  const base = request(programPr("Azure/osdu-spi-stack", 522));
+  expect(onRepository("Azure/osdu-spi-stack", { ...base, ...more })).toBe(on);
 });

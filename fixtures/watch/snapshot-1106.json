@@ -1617,7 +1617,20 @@
                     "count": 1
                   }
                 ]
-              },
+              }
+            ]
+          },
+          {
+            "id": "release:Azure/osdu-spi",
+            "kind": "release",
+            "headline": "Release PRs",
+            "count": 1,
+            "forkCount": 0,
+            "age": "16d",
+            "repository": "Azure/osdu-spi",
+            "home": "engineering",
+            "detail": "chore: release 1.5.0",
+            "forks": [
               {
                 "fork": "osdu-spi",
                 "count": 1,
@@ -1628,6 +1641,7 @@
                     "url": "https://github.com/Azure/osdu-spi/pull/263",
                     "label": "PR #263",
                     "age": "16d",
+                    "since": "2026-10-20T14:41:30Z",
                     "count": 1
                   }
                 ]

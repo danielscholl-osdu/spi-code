@@ -103,3 +103,22 @@ export function onFork(
       : view && `${view.upstream}/-/merge_requests/`;
   return !on || requestKey(`${on}${requestNumber}`) === requestKey(url);
 }
+
+/** Whether a program repository holds the request: its repository and number, whichever thread opened it. */
+export function onRepository(
+  repository: string,
+  { forge, requestNumber, url }: PendingRequest["request"],
+): boolean {
+  return (
+    forge === "github" &&
+    requestKey(`https://github.com/${repository}/pull/${requestNumber}`) === requestKey(url)
+  );
+}
+
+/** A program repository's pending requests, for the tab that homes it; Overview draws them all. */
+export const repositoryPending = (
+  threads: readonly ThreadSummary[] | null | undefined,
+  sweep: ViewSnapshot | null | undefined,
+  repository: string,
+): PendingRequest[] =>
+  pendingRequests(threads, sweep).filter(({ request }) => onRepository(repository, request));

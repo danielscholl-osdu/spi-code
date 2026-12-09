@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { Facts, IssueFact, PrFact } from "../facts.js";
 import { workflowEvidence } from "../inspect/item-evidence.js";
@@ -15,7 +16,7 @@ import { securityPane } from "../security/index.js";
 import type { SweepReads } from "../sweep/index.js";
 import { stamp } from "../util.js";
 import type { FocusItem, Tone } from "./index.js";
-import { canWaitCauses, type CauseObject } from "./can-wait-causes.js";
+import { canWaitCauses, type CauseObject, type ProgramObjects } from "./can-wait-causes.js";
 import { type TodayFlight, type TodayLine, type TodayMember, todayInFlight, todaySources } from "./lines.js";
 import { pullsComplete, syncCompanions } from "./repo-today.js";
 import { doorsOf } from "./service-home.js";
@@ -141,22 +142,36 @@ function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sourc
       }
     }
   }
+  const program = new Map<string, Record<PrDoor, PrObject[]>>();
   const releases = new Map(releaseQueue(facts, context).all.map((entry) => [entry.pr.url, entry]));
   for (const { repo, name, pr } of releases.values()) {
     const repository = repos.get(repo) ?? { repo, name, group: "unknown" };
-    if (repository.group !== "fork" && !sources.has(pr.url))
-      objects.release.push(sourceObject(repository, pr, "PR"));
+    if (repository.group === "fork" || sources.has(pr.url)) continue;
+    const held = repository.group === "program" ? program.get(repo) : undefined;
+    const object = sourceObject(repository, pr, "PR");
+    if (held) held.release.push(object);
+    else if (repository.group === "program") program.set(repo, { release: [object], dependabot: [], other: [] });
+    else objects.release.push(object);
   }
   for (const repository of repos.values()) {
     if (repository.group === "fork") continue;
     const available = (pr: PrFact) => !sources.has(pr.url) && !releases.has(pr.url);
-    const unread = pullsComplete(repository.repo, facts, reads) ? {} : { notRead: true as const };
-    objects.dependabot.push(...repository.dependabot.filter(({ pr }) => available(pr))
-      .map(({ pr, package: pkg }) => ({ ...dependencyObject(repository, pr, pkg), ...unread })));
-    objects.other.push(...repository.changes.filter(({ pr }) => available(pr))
-      .map(({ pr }) => ({ ...sourceObject(repository, pr, "PR"), ...unread })));
+    const held = program.get(repository.repo) ?? { release: [], dependabot: [], other: [] };
+    program.set(repository.repo, held);
+    held.dependabot.push(...repository.dependabot.filter(({ pr }) => available(pr))
+      .map(({ pr, package: pkg }) => dependencyObject(repository, pr, pkg)));
+    held.other.push(...repository.changes.filter(({ pr }) => available(pr))
+      .map(({ pr }) => sourceObject(repository, pr, "PR")));
   }
-  return { objects, known, remainders, releases };
+  return { objects, program, known, remainders, releases };
+}
+
+function issuesComplete(repo: string, facts: Pick<Facts, "github">, reads?: SweepReads): boolean {
+  const github = facts.github.data?.repos[repo];
+  return !!github && !github.issuesUnread && !facts.github.error &&
+    (github.openIssues === undefined || github.openIssues === github.issues.length) &&
+    !reads?.github?.some(({ source, object, failure }) =>
+      (source === repo || object === repo) && failure !== undefined);
 }
 
 /** The supplied situation lines own membership, including folded moves, their sources and the sync engine companions of those sources. */
@@ -169,17 +184,31 @@ function canWait(input: Input) {
     if (section) sources.set(issue, section);
   }
   const repos = model.repositories.rows;
-  const { objects, known, remainders, releases } = partitionPulls(
+  const { objects, program, known, remainders, releases } = partitionPulls(
     input, new Map(repos.map((repo) => [repo.repo, repo])), sources,
   );
+  const piled = (kind: PrDoor) => [...objects[kind], ...[...program.values()].flatMap((held) => held[kind])];
   const releaseRefs = (matches: (release: ReleasePr) => boolean) =>
-    objects.release.filter(({ url }) => {
+    piled("release").filter(({ url }) => {
       const release = releases.get(url);
       return release !== undefined && matches(release);
     });
   const unreadPulls = repos.filter((r) => r.group === "fork" && known.get(r.repo) !== true);
-  const issues = repos.flatMap((r) => Object.values(r.issues).flat().filter((i) => needsHuman(i) && !sources.has(i.url))
-    .map((i) => sourceObject(r, i, "Issue")));
+  const issuesOf = (r: RepoRow) => Object.values(r.issues).flat()
+    .filter((i) => needsHuman(i) && !sources.has(i.url)).map((i) => sourceObject(r, i, "Issue"));
+  const issues = repos.flatMap(issuesOf);
+  const programRepos = new Set(repos.filter((r) => r.group === "program").map((r) => r.name));
+  const forksOnly = (names: readonly string[]) =>
+    names.filter((name) => !programRepos.has(name.split(":")[0] ?? name));
+  const programObjects: ProgramObjects[] = repos.filter((r) => r.group === "program").map((r) => {
+    const held = program.get(r.repo);
+    return {
+      repository: r.repo, name: r.name, home: r.repo === TEMPLATE_REPO ? "engineering" : "environment",
+      complete: { pulls: pullsComplete(r.repo, facts, input.reads), issues: issuesComplete(r.repo, facts, input.reads) },
+      objects: { release: held?.release ?? [], dependabot: held?.dependabot ?? [], other: held?.other ?? [],
+        issue: issuesOf(r) },
+    };
+  });
   const alerts = repos.flatMap((r) => r.alerts.filter((a) => a.reach === "shipped" &&
     !ids.has(`alert:${r.repo}:${a.id}`) && !sources.has(groupUrl(r, a)))
     .map((a) => ({
@@ -192,15 +221,15 @@ function canWait(input: Input) {
   const ownAlerts = alerts.filter((a) => a.owner !== "upstream");
   const [release, repositories, security]: [TodayPile, TodayPile, TodayPile] = [
     { id: "releases", label: "Release PRs", place: "releases", counts: [
-      count("open", "open", objects.release),
+      count("open", "open", piled("release")),
       count("ready", "ready to merge", releaseRefs((r) => r.ready), "ok"),
       count("review", "waiting for review", releaseRefs((r) => !r.ready && r.pr.reviewDecision === "REVIEW_REQUIRED")),
       count("failed", "failing", releaseRefs((r) => r.real.length > 0), "bad"),
     ], notRead: repos.filter((r) => !facts.github.data?.repos[r.repo] || known.get(r.repo) === false)
       .map((r) => `${r.name}: release PRs`) },
     { id: "repositories", label: "Repositories", place: "engineering", counts: [
-      count("issues", "human-required issues", issues), count("changes", "chore PRs", objects.other),
-      count("dependabot", "Dependabot bumps", objects.dependabot),
+      count("issues", "human-required issues", issues), count("changes", "chore PRs", piled("other")),
+      count("dependabot", "Dependabot bumps", piled("dependabot")),
     ], notRead: repos.flatMap((r) => [
       ...(!facts.github.data?.repos[r.repo] ? [`${r.name}: issues and PRs`] : []),
       ...(r.unreadIssues ? [`${r.name}: ${r.unreadIssues} issues`] : []),
@@ -217,12 +246,13 @@ function canWait(input: Input) {
   return {
     canWait: [release, repositories, security],
     causes: canWaitCauses(
-      { ...objects, issue: issues, alert: alerts },
-      { release: release.notRead, dependabot: unreadPulls.map(({ name }) => name),
+      { ...objects, issue: issues.filter(({ group }) => group !== "program"), alert: alerts },
+      { release: forksOnly(release.notRead), dependabot: unreadPulls.map(({ name }) => name),
         other: unreadPulls.map(({ name }) => name),
-        issue: repositories.notRead, alert: security.notRead },
+        issue: forksOnly(repositories.notRead), alert: security.notRead },
       remainders,
       now,
+      programObjects,
     ),
   };
 }

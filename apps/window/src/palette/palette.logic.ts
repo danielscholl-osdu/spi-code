@@ -38,7 +38,7 @@ import { statusWord } from "../threads/status.js";
 import type { ThreadSummary } from "../threads/store.js";
 import { TABS, type TabFigures } from "../views/service/tabs.js";
 import { openRequests } from "../views/service/work.logic.js";
-import { causeRow } from "../views/today/CanWait.js";
+import { causeNotRead, causeRow } from "../views/today/CanWait.js";
 import { rowWhere } from "../views/today/parts.js";
 import { drawnCauses } from "../views/today/Table.js";
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from "./search.js";
@@ -217,7 +217,7 @@ function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGro
     value: "can-wait",
     label: "Backlog",
     items: (causes?.rows ?? []).map((cause) => {
-      const { where, what, detail } = causeRow(cause, causes?.notRead[cause.kind] ?? []);
+      const { where, what, detail } = causeRow(cause, causes ? causeNotRead(causes, cause) : []);
       return {
         value: `cause:${cause.id}`,
         label: [where, what, detail].filter(Boolean).join(" · "),

@@ -180,7 +180,8 @@ export function todayFleet(
       return { ...door, target: { kind: "station", station: "template" } as const };
     if (!door.count) return door;
     // Causes are already ordered by descending breadth within the cross-fork rows.
-    const cause = causes.rows.find(({ kind, forkCount }) => kind === door.id && (kind !== "other" || forkCount > 0));
+    const cause = causes.rows.find(({ kind, forkCount, repository }) =>
+      kind === door.id && !repository && (kind !== "other" || forkCount > 0));
     return cause ? { ...door, target: { kind: "cause", row: cause.id } as const } : door;
   });
   const sortedBy = ({ home }: ForkHome) => home?.forks ?? home?.mark.kind;

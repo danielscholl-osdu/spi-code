@@ -19,7 +19,7 @@ import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { forksWord, gapSelection } from "./fleet.js";
 import { newIn, newWords } from "./fresh.js";
-import { figure, forksFigure } from "./Lower.js";
+import { figure, forksFigure, LOWER_PLACES, type LowerPlace } from "./Lower.js";
 import {
   Ago,
   ageInOneUnit,
@@ -55,8 +55,6 @@ const ICONS: Readonly<Record<CanWaitCause["kind"], IconName>> = {
 
 const PR_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["release", "dependabot", "other"]);
 
-const OUTSIDE_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["dependabot", "other"]);
-
 const isCause = (open: { kind: string; id: string } | null, id: string) =>
   open?.kind === "cause" && open.id === id;
 
@@ -68,22 +66,11 @@ export function openCause(row: string) {
 
 type Fork = CanWaitCause["forks"][number];
 
-/** The PRs of a fork row's cause that program repositories hold, which its count leaves out. */
-function outsideWords(cause: CanWaitCause): string | undefined {
-  const program = cause.forks.filter(({ group }) => group === "program");
-  if (!OUTSIDE_KINDS.has(cause.kind) || program.length === cause.forks.length) return undefined;
-  const unread = program.filter(({ notRead }) => notRead);
-  const read = program.filter(({ notRead }) => !notRead);
-  const places = read.length === 1 ? read[0]?.fork : `${read.length} repositories`;
-  return (
-    [
-      read.length && `and ${read.reduce((sum, { count }) => sum + count, 0)} on ${places}`,
-      unread.length && `${unread.map(({ fork }) => fork).join(", ")} not read`,
-    ]
-      .filter(Boolean)
-      .join(", ") || undefined
-  );
-}
+/** What a row's reads missed: a program repository's row its own list, a fork row its kind's forks. */
+export const causeNotRead = (causes: CanWaitCauses, cause: CanWaitCause): readonly string[] =>
+  cause.repository
+    ? cause.forks.filter(({ notRead }) => notRead).map(({ fork }) => fork)
+    : causes.notRead[cause.kind];
 
 export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
   const forks = cause.forks.filter(({ group, notRead }) => group === "fork" && !notRead);
@@ -125,11 +112,15 @@ export function causeRow(cause: CanWaitCause, notRead: readonly string[]) {
   const reading = causeReading(cause, notRead);
   const { subject, forks, one, gap, programOnly } = reading;
   const count = forks.length || programOnly ? cause.count : 0;
+  const single = count === 1 && !gap;
+  const title = plainTitle(cause.headline);
   return {
     ...reading,
     count,
     where: one || programOnly || !forks.length ? subject : forksFigure(forks.length, gap),
-    ...causeWords(cause, count === 1 && !gap),
+    ...(cause.repository
+      ? { what: single ? title.replace(/s$/, "") : title, detail: cause.detail }
+      : causeWords(cause, single)),
   };
 }
 
@@ -163,7 +154,13 @@ function ForkPill({
   const place = cause.place && PLACES[cause.place];
   const [first] = fork.objects;
   if (!home && !place)
-    return first ? <LinkPill link={{ kind: "other", label: words, url: first.url }} /> : null;
+    return first ? (
+      <LinkPill link={{ kind: "other", label: words, url: first.url }} />
+    ) : (
+      <span className="today-cause-fork" data-fork={fork.fork}>
+        {fork.fork}
+      </span>
+    );
   return (
     <button
       type="button"
@@ -221,9 +218,7 @@ function CauseBody({
       </span>
     ),
   }));
-  const forks = entries.filter(({ fork }) => fork.group === "fork");
-  const outside = entries.filter(({ fork }) => fork.group !== "fork");
-  const partial = forks.filter(({ fork }) => fork.notRead);
+  const partial = entries.filter(({ fork }) => fork.notRead);
   const remainder = cause.remainder;
   return (
     <div className="opened-body today-cause-body">
@@ -246,26 +241,19 @@ function CauseBody({
         className={`today-cause-pills ${programOnly ? "today-cause-repositories" : "today-cause-forks"}`}
         aria-label={programOnly ? "Program repositories" : `${plainTitle(cause.headline)} by fork`}
       >
-        {(programOnly ? outside : forks.filter(({ fork }) => !fork.notRead)).map(
-          ({ pill }) => pill,
-        )}
+        {entries.filter(({ fork }) => !fork.notRead).map(({ pill }) => pill)}
       </nav>
       {(notRead.length > 0 || partial.length > 0) && (
         <div className="today-cause-unread">
           <NotRead forks={notRead.length ? notRead : partial.map(({ fork }) => fork.fork)} />
           {partial.length > 0 && (
-            <nav className="today-cause-pills" aria-label="PRs held on forks not fully read">
+            <nav
+              className="today-cause-pills"
+              aria-label={`${programOnly ? "Held on repositories" : "PRs held on forks"} not fully read`}
+            >
               {partial.map(({ pill }) => pill)}
             </nav>
           )}
-        </div>
-      )}
-      {outside.length > 0 && !programOnly && (
-        <div className="today-cause-outside">
-          <p>Outside the forks</p>
-          <nav className="today-cause-pills" aria-label="Outside the forks">
-            {outside.map(({ pill }) => pill)}
-          </nav>
         </div>
       )}
       {!!remainder?.blocked && <p data-remainder="blocked">{remainder.blocked} more in Blocked</p>}
@@ -328,7 +316,9 @@ function causeGap(
 
 const unreadKinds = (causes: CanWaitCauses) =>
   (Object.keys(causes.notRead) as CanWaitCause["kind"][]).filter(
-    (kind) => causes.notRead[kind].length > 0 && !causes.rows.some((row) => row.kind === kind),
+    (kind) =>
+      causes.notRead[kind].length > 0 &&
+      !causes.rows.some((row) => row.kind === kind && !row.repository),
   );
 
 export const holdsCauses = (causes: CanWaitCauses) =>
@@ -357,22 +347,25 @@ export function CanWait({
     head.closest(".yours-row")?.scrollIntoView?.({ block: "nearest" });
   }, [openCauseId]);
   if (!holdsCauses(causes)) return null;
-  const placeLink = (place: CanWaitCause["place"]) => {
-    const { label, destination } = place ? PLACES[place] : { label: "Forks", destination: FORKS };
+  const placeLink = (place: CanWaitCause["place"], home?: CanWaitCause["home"]) => {
+    const { label, destination }: LowerPlace = home
+      ? LOWER_PLACES[home]
+      : place
+        ? PLACES[place]
+        : { label: "Forks", destination: FORKS };
     return <PlaceLink label={label} onOpen={() => navigate(destination)} />;
   };
   return (
     <Section id="can-wait" label="Backlog" head={head}>
       {causes.rows.map((cause) => {
         const opened = isCause(open, cause.id);
-        const notRead = causes.notRead[cause.kind];
+        const notRead = causeNotRead(causes, cause);
         const { where, what, detail, count, forks, one, gap, programOnly } = causeRow(
           cause,
           notRead,
         );
         const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
         const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
-        const outside = outsideWords(cause);
         const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
         const pairs: StatusPair[] = [
           { n: figure(count, gap), word: "open" },
@@ -389,6 +382,7 @@ export function CanWait({
                 "data-row": cause.id,
                 "data-cause": cause.kind,
                 "data-fork-count": String(forks.length),
+                "data-repository": cause.repository,
                 "data-open": opened ? "" : undefined,
               }}
               icon={ICONS[cause.kind]}
@@ -411,17 +405,7 @@ export function CanWait({
                 </button>
               }
               fresh={fresh && <NewDot words={fresh} />}
-              detail={
-                outside ? (
-                  <>
-                    {detail}
-                    {detail && " · "}
-                    <span data-outside="">{outside}</span>
-                  </>
-                ) : (
-                  detail
-                )
-              }
+              detail={detail}
               status={
                 <Status
                   pairs={pairs}
@@ -430,7 +414,7 @@ export function CanWait({
                   tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
                 />
               }
-              open={placeLink(cause.place)}
+              open={placeLink(cause.place, cause.home)}
               when={<Ago age={cause.age} />}
             />
             {opened && (

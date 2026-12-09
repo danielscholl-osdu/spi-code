@@ -2552,7 +2552,7 @@ describe("Can wait by cause", () => {
     const body = causeRow(release.id)?.nextElementSibling;
     const forks = [...(body?.querySelectorAll(".today-cause-forks > *") ?? [])];
     expect(forks).toHaveLength(release.forkCount);
-    expect(body?.querySelectorAll(".today-cause-outside [data-cause-entry]")).toHaveLength(1);
+    expect(release.forks.every(({ group }) => group === "fork")).toBe(true);
     await click(
       causeRow(rows.find(({ kind }) => kind === "other")?.id ?? "")?.querySelector(
         ".yours-what button",
@@ -2563,39 +2563,169 @@ describe("Can wait by cause", () => {
     expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   });
 
-  it.each([
-    { repositories: ["osdu-spi"], subject: "osdu-spi", prs: 2 },
-    { repositories: ["osdu-spi", "osdu-spi-stack"], subject: "2 repositories", prs: 3 },
-  ])(
-    "counts and opens program-only Can wait work for $subject",
-    async ({ repositories, subject, prs }) => {
+  const programRelease = (snapshot: ViewSnapshot) => {
+    const cause = snapshot.briefing.today?.causes?.rows.find(
+      ({ id }) => id === "release:Azure/osdu-spi",
+    );
+    if (!cause) throw new Error("6 Nov holds osdu-spi's release PR #263 on its own row");
+    return cause;
+  };
+
+  it.each([1, 2])(
+    "osdu-spi's own row with %i release PRs names the repository and opens its home",
+    async (prs) => {
       const snapshot = current();
-      const release = snapshot.briefing.today?.causes?.rows.find(({ kind }) => kind === "release");
-      const program = release?.forks.find(({ group }) => group === "program");
-      const pull = program?.objects[0];
-      if (!release || !program || !pull) throw new Error("6 Nov has a program release PR");
-      release.forks = repositories.map((fork, index) => {
-        const objects = [{ ...pull, id: fork }];
-        if (index === 0) objects.push({ ...pull, id: `${fork}:second` });
-        return { ...program, fork, count: objects.length, objects };
-      });
-      release.forkCount = 0;
-      release.count = prs;
+      const cause = programRelease(snapshot);
+      const [fork] = cause.forks;
+      const [pull] = fork?.objects ?? [];
+      if (!fork || !pull) throw new Error("osdu-spi's row holds #263");
+      if (prs === 2) {
+        fork.objects.push({ ...pull, id: "second", url: `${pull.url}0`, label: "PR #2630" });
+        fork.count = cause.count = 2;
+      }
       await render(snapshot);
-      const row = causeRow("release");
-      expect(row?.querySelector(".yours-where")?.textContent).toBe(subject);
-      expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${prs}open`);
+      const row = causeRow(cause.id);
+      expect(row?.dataset.repository).toBe("Azure/osdu-spi");
       expect(row?.dataset.forkCount).toBe("0");
+      expect(row?.querySelector(".yours-where")?.textContent).toBe("osdu-spi");
+      expect(row?.querySelector(".yours-what")?.textContent).toBe(
+        `${prs === 1 ? "Release PR" : "Release PRs"}chore: release 1.5.0`,
+      );
+      expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${prs}open`);
+      expect(row?.querySelector(".yours-gap, .today-gap")).toBeNull();
       await click(row?.querySelector(".yours-what button"));
       const body = row?.nextElementSibling;
-      expect(body?.textContent).not.toContain("Outside the forks");
       expect(
-        [...(body?.querySelectorAll("[data-cause-entry]") ?? [])].map(
-          (entry) => entry.textContent?.split(" ")[0],
+        [...(body?.querySelectorAll(".today-cause-repositories [data-cause-entry]") ?? [])].map(
+          (entry) => entry.textContent,
         ),
-      ).toEqual(repositories);
+      ).toEqual([`osdu-spi ${prs === 1 ? "16d" : 2}↗`]);
+      await click(row?.querySelector(".yours-place"));
+      expect(route()).toEqual({ kind: "engineering-system" });
     },
   );
+
+  it("the fork rows say nothing of the program repositories, in a new snapshot or an old one", async () => {
+    await render(current());
+    expect(container.querySelector("[data-outside], .today-cause-outside")).toBeNull();
+    expect(container.querySelector("[data-section=can-wait]")?.textContent).not.toMatch(
+      /Outside the forks| on osdu-spi/,
+    );
+    await unmount();
+    container.remove();
+    const old = whole();
+    const dependabot = old.briefing.today?.causes?.rows.find(({ kind }) => kind === "dependabot");
+    if (!dependabot?.forks.some(({ fork }) => fork === "osdu-spi"))
+      throw new Error("16 Nov's Dependabot row holds osdu-spi's PR");
+    expect(dependabot.repository).toBeUndefined();
+    await render(old);
+    const row = causeRow(dependabot.id);
+    expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${dependabot.count}open`);
+    expect(row?.textContent).not.toMatch(/ on osdu-spi/);
+    await click(row?.querySelector(".yours-what button"));
+    const body = row?.nextElementSibling;
+    expect(body?.textContent).not.toContain("Outside the forks");
+    expect(
+      [...(body?.querySelectorAll(".today-cause-forks [data-cause-entry]") ?? [])].map(
+        (entry) => entry.textContent?.split(" ")[0],
+      ),
+    ).toEqual(dependabot.forks.map(({ fork }) => fork));
+  });
+
+  it.each([
+    ["fresh and read", "2026-11-06T12:00:00Z", false, true],
+    ["opened before the last look", "2026-11-01T12:00:00Z", false, false],
+    ["fresh on a list not read whole", "2026-11-06T12:00:00Z", true, false],
+  ])(
+    "a program row's release PR %s shows the new dot accordingly",
+    async (_, since, partial, dot) => {
+      const snapshot = current();
+      const today = snapshot.briefing.today;
+      if (!today) throw new Error("6 Nov has Today");
+      today.newFrom = "2026-11-05T12:00:00Z";
+      const cause = programRelease(snapshot);
+      const [fork] = cause.forks;
+      const [pull] = fork?.objects ?? [];
+      if (!fork || !pull) throw new Error("osdu-spi's row holds #263");
+      pull.since = since;
+      if (partial) fork.notRead = true;
+      const forkRelease = today.causes?.rows.find(({ id }) => id === "release");
+      for (const object of forkRelease?.forks.flatMap(({ objects }) => objects) ?? [])
+        expect(object.since).toBeUndefined();
+      await render(snapshot);
+      expect(causeRow(cause.id)?.querySelector(".yours-new") !== null).toBe(dot);
+      expect(causeRow("release")?.querySelector(".yours-new")).toBeNull();
+      expect(door("release")).not.toBeNull();
+      expect(door("release")?.hasAttribute("data-new")).toBe(false);
+      if (partial)
+        expect(causeRow(cause.id)?.querySelector(".yours-n1")?.textContent).toBe("1+open");
+    },
+  );
+
+  it("a program row core could not read says not read, not 0, and names the repository", async () => {
+    const snapshot = current();
+    const causes = snapshot.briefing.today?.causes;
+    if (!causes) throw new Error("6 Nov has causes");
+    causes.rows.push({
+      id: "dependabot:Azure/osdu-spi-stack",
+      kind: "dependabot",
+      headline: "Dependabot PRs",
+      count: 0,
+      forkCount: 0,
+      repository: "Azure/osdu-spi-stack",
+      home: "environment",
+      forks: [{ fork: "osdu-spi-stack", group: "program", count: 0, notRead: true, objects: [] }],
+    });
+    await render(snapshot);
+    const row = causeRow("dependabot:Azure/osdu-spi-stack");
+    expect(row?.querySelector(".yours-where")?.textContent).toBe("osdu-spi-stack");
+    expect(row?.querySelector(".yours-n1")?.textContent).toBe("?open");
+    expect(row?.querySelector(".today-gap")?.getAttribute("data-tip")).toBe(
+      "Not read: Dependabot PRs on osdu-spi-stack",
+    );
+    expect(
+      [...container.querySelectorAll<HTMLElement>(".today-gap")].filter(({ dataset }) =>
+        dataset.tip?.includes("Dependabot PRs"),
+      ),
+    ).toHaveLength(1);
+    await click(row?.querySelector(".yours-place"));
+    expect(route()).toEqual({ kind: "environment" });
+  });
+
+  it("a request a thread opened on osdu-spi is dashed on Overview until its row draws it, then the row holds its marker", async () => {
+    const swept = current();
+    const cause = programRelease(swept);
+    const url = cause.forks[0]?.objects[0]?.url;
+    if (!url) throw new Error("osdu-spi's row holds #263");
+    const unswept: ViewSnapshot = JSON.parse(JSON.stringify(swept), (_key, value) =>
+      value === url ? `${url.slice(0, -3)}1263` : value,
+    );
+    threadStore.setState({
+      threads: [
+        {
+          id: "release-thread",
+          thread: {
+            scope: "template",
+            title: "Cut the template release",
+            request: { forge: "github", repository: "Azure/osdu-spi", requestNumber: 263, url },
+          },
+          ...{ status: "Open", sequence: 1, updatedAt: 1, settledAt: null, done: false },
+        },
+      ],
+    });
+    const marks = (scope: ParentNode | null | undefined) => ({
+      pending: scope?.querySelectorAll(`[data-state="pending"][data-request="${url}"]`).length ?? 0,
+      owned: scope?.querySelectorAll(`[data-state="owned"][data-request="${url}"]`).length ?? 0,
+    });
+    const swap = await render(unswept);
+    expect(marks(section("pending"))).toEqual({ pending: 1, owned: 0 });
+    await click(causeRow(cause.id)?.querySelector(".yours-what button"));
+    expect(marks(container)).toEqual({ pending: 1, owned: 0 });
+    await swap(swept);
+    expect(section("pending")).toBeNull();
+    expect(marks(container)).toEqual({ pending: 0, owned: 1 });
+    expect(marks(causeRow(cause.id)?.nextElementSibling)).toEqual({ pending: 0, owned: 1 });
+  });
 
   it("a fork pill opens its service page with the row holding its object, else the cause's place", async () => {
     await render(current());
@@ -2611,8 +2741,7 @@ describe("Can wait by cause", () => {
     });
     await act(async () => navigate({ kind: "today" }));
     expect(causeRow("release")?.hasAttribute("data-open")).toBe(true);
-    await click(pill("osdu-spi"));
-    expect(route()).toEqual({ kind: "releases" });
+    expect(pill("osdu-spi")).toBeNull();
   });
 
   it.each(["release", "dependabot", "other"])(

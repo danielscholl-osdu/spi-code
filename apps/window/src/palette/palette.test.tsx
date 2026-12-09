@@ -175,10 +175,9 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
     "osdu-spi-stack · 1 outside PR waits for workflow approval",
   ]);
   expect(rows("can-wait")).toEqual([
-    "osdu-spi · Release PR",
+    "osdu-spi · Release PR · chore: release 1.2.1",
     "entitlements · Other PR · Test External Contribution flow",
-    "osdu-spi-stack · Other PR · Feat: onboard Seismic Store V3",
-    "osdu-spi-stack · Other PR · Feat: add RAFS service",
+    "osdu-spi-stack · Other PRs · feat: add RAFS service · feat: onboard Seismic Store V3",
     "5 forks · High alerts",
   ]);
 });
@@ -231,7 +230,7 @@ it.each([
         ...(briefing.today && !causes ? { today: { ...briefing.today, causes: undefined } } : {}),
       },
     });
-    expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(causes ? 5 : 0);
+    expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(causes ? 4 : 0);
     await act(async () => watchStore.setState({ snapshot: { cursor: older.cursor, body: older } }));
     await act(async () => navigate({ kind: "today" }));
     expect(container.querySelectorAll(".yours-row[data-cause]")).toHaveLength(0);
@@ -551,13 +550,15 @@ it("opens a Can wait row in place on Today", async () => {
   await act(async () => navigate({ kind: "today", tab: "forks" }));
   await shortcut({ ctrlKey: true });
   await type("RAFS");
-  expect(rows("can-wait")).toEqual(["osdu-spi-stack · Other PR · Feat: add RAFS service"]);
+  expect(rows("can-wait")).toEqual([
+    "osdu-spi-stack · Other PRs · feat: add RAFS service · feat: onboard Seismic Store V3",
+  ]);
   await key("Enter");
   expect(palettes()).toHaveLength(0);
   expect(window.location.hash).toBe("#today");
   const open = [...container.querySelectorAll<HTMLElement>(".yours-row[data-open]")];
   expect(open).toHaveLength(1);
-  expect(open[0]?.dataset.row).toBe("other:feat%3A%20add%20rafs%20service");
+  expect(open[0]?.dataset.row).toBe("other:Azure/osdu-spi-stack");
 });
 
 it("lands on Today with nothing open when the chosen line has gone", async () => {

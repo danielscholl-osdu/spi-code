@@ -63,7 +63,7 @@ test("Release, Dependabot and Other reconcile by PR URL on every complete fork i
       }
     }
     for (const kind of ["release", "dependabot"] as const) {
-      const cause = causes.rows.find((row) => row.kind === kind);
+      const cause = causes.rows.find((row) => row.kind === kind && !row.repository);
       const chips = cause?.forks.filter(({ group, notRead }) => group === "fork" && !notRead) ?? [];
       const held = { blocked: 0, waiting: 0 };
       let counted = 0;
@@ -88,8 +88,8 @@ test("Release, Dependabot and Other reconcile by PR URL on every complete fork i
         chips.reduce((sum, { count }) => sum + count, 0),
         name,
       ).toBe(counted);
-      if (cause?.forks.some(({ group }) => group !== "program"))
-        expect(cause.count, name).toBe(counted);
+      expect(cause?.forks.some(({ group }) => group === "program") ?? false, name).toBe(false);
+      if (cause) expect(cause.count, name).toBe(counted);
       expect(cause?.remainder ?? { blocked: 0, waiting: 0 }, name).toEqual(held);
     }
     for (const { service, home } of services) {
@@ -273,20 +273,35 @@ test("program-only Can wait causes count their PRs without adding forks or door 
   const model = sweep1116Model(input);
   const projection = { model, facts: input, items: [], lines: [], now };
   const { causes, canWait } = todaySummary({ ...projection, since, context });
-  expect(causes.rows.find(({ kind }) => kind === "release")).toMatchObject({
-    count: 1,
-    forkCount: 0,
-    remainder: { blocked: 0, waiting: 0 },
-    forks: [{ fork: "osdu-spi", group: "program", count: 1, objects: [{ url: release.url }] }],
-  });
-  expect(causes.rows.find(({ kind }) => kind === "other")).toMatchObject({
-    count: 2,
-    forkCount: 0,
-    forks: [
-      { fork: "osdu-spi", group: "program", count: 1, objects: [{ url: templateChore.url }] },
-      { fork: "osdu-spi-stack", group: "program", count: 1, objects: [{ url: stackChore.url }] },
-    ],
-  });
+  expect(causes.rows.filter(({ kind }) => kind !== "alert" && kind !== "issue")).toMatchObject([
+    {
+      id: `release:${TEMPLATE_REPO}`,
+      repository: TEMPLATE_REPO,
+      home: "engineering",
+      count: 1,
+      forkCount: 0,
+      detail: "Release 2.0.0",
+      forks: [{ fork: "osdu-spi", group: "program", count: 1, objects: [{ url: release.url }] }],
+    },
+    {
+      id: `other:${TEMPLATE_REPO}`,
+      home: "engineering",
+      count: 1,
+      forks: [
+        { fork: "osdu-spi", group: "program", count: 1, objects: [{ url: templateChore.url }] },
+      ],
+    },
+    {
+      id: `other:${STACK_REPO}`,
+      repository: STACK_REPO,
+      home: "environment",
+      count: 1,
+      forks: [
+        { fork: "osdu-spi-stack", group: "program", count: 1, objects: [{ url: stackChore.url }] },
+      ],
+    },
+  ]);
+  expect(causes.rows.some(({ kind, repository }) => kind === "release" && !repository)).toBe(false);
   const homes = serviceHome({ ...projection, context, canWait, reads: {}, versions: [] });
   expect(homes.size).toBeGreaterThan(0);
   expect([...homes.values()].flatMap(({ doors }) => doors.flatMap(({ prs }) => prs))).toEqual([]);
@@ -315,9 +330,11 @@ test("a Dependabot or Other object carries when its PR opened, and a program one
     return todaySummary({ model, facts: input, items: [], lines: [], now, since, context }).causes
       .rows;
   };
-  for (const { kind, forks } of read())
+  for (const { kind, forks, repository } of read())
     for (const { since: opened } of forks.flatMap(({ objects }) => objects))
-      expect(opened !== undefined).toBe(kind === "dependabot" || kind === "other");
+      expect(opened !== undefined).toBe(
+        kind === "dependabot" || kind === "other" || (!!repository && kind === "release"),
+      );
   const program = () =>
     read()
       .filter(({ kind }) => kind === "dependabot" || kind === "other")
@@ -409,10 +426,14 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       expect(piles.find((p) => p.id === "releases")?.notRead).toEqual(
         missing.map((r) => `${r.name}: release PRs`),
       );
+      const forksOnly = (names: readonly string[] = []) =>
+        names.filter(
+          (name) => !name.startsWith("osdu-spi:") && !name.startsWith("osdu-spi-stack:"),
+        );
       expect(causes.notRead).toMatchObject({
-        release: piles[0]?.notRead,
+        release: forksOnly(piles[0]?.notRead),
         other: missing.filter(({ group }) => group === "fork").map(({ name }) => name),
-        issue: piles[1]?.notRead,
+        issue: forksOnly(piles[1]?.notRead),
         dependabot: missing.filter(({ group }) => group === "fork").map(({ name }) => name),
         alert: piles[2]?.notRead,
       });
@@ -588,6 +609,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       ["other", 8, 7],
       ["other", 1, 1],
       ["other", 1, 1],
+      ["other", 1, 0],
       ["alert", 11, 3],
     ]);
     expect(rows[0]).toMatchObject({ place: "releases", forks: [{ objects: [{ age: "2d" }] }] });
@@ -598,13 +620,11 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(
       rows[3]?.forks.find(({ fork }) => fork === first)?.objects.map(({ label }) => label),
     ).toEqual(["PR #1", "PR #5"]);
-    expect(rows[3]?.forks).toContainEqual(
-      expect.objectContaining({
-        fork: "osdu-spi-stack",
-        group: "program",
-        objects: [expect.objectContaining({ url: programPr })],
-      }),
-    );
+    expect(rows[3]?.forks.every(({ group }) => group === "fork")).toBe(true);
+    expect(rows[6]).toMatchObject({
+      id: "other:Azure/osdu-spi-stack",
+      forks: [{ fork: "osdu-spi-stack", group: "program", objects: [{ url: programPr }] }],
+    });
     expect(rows.slice(4, 6)).toMatchObject([
       { headline: "Chore: audit manifests", forks: [{ fork: first }] },
       { headline: "Chore: clean tests", forks: [{ fork: first }] },

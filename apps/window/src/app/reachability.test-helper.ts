@@ -1457,13 +1457,20 @@ function causeCases(today: Summary, add: Add) {
     add(`${pointer}/id`, cause.id, TODAY, tr, { attribute: "data-row" });
     add(`${pointer}/kind`, cause.kind, TODAY, tr, { attribute: "data-cause" });
     const title = plainTitle(cause.headline);
+    const ownUnread = cause.repository
+      ? cause.forks.some(({ notRead }) => notRead)
+      : causes.notRead[cause.kind].length > 0;
     add(
       `${pointer}/headline`,
-      cause.kind === "other"
-        ? title.replace(/^chore(?:\([^)]*\))?:\s*/i, "")
-        : cause.count === 1
+      cause.repository
+        ? cause.count === 1 && !ownUnread
           ? title.replace(/s$/, "")
-          : title,
+          : title
+        : cause.kind === "other"
+          ? title.replace(/^chore(?:\([^)]*\))?:\s*/i, "")
+          : cause.count === 1
+            ? title.replace(/s$/, "")
+            : title,
       TODAY,
       `${tr} .yours-what`,
       {
@@ -1489,7 +1496,7 @@ function causeCases(today: Summary, add: Add) {
         );
     const groupUnread = cause.forks.some(({ group }) => group === undefined || group === "unknown");
     const legacy = cause.forks.some(({ group }) => group === undefined);
-    const countUnread = cause.count === 0 && (groupUnread || causes.notRead[cause.kind].length > 0);
+    const countUnread = cause.count === 0 && (groupUnread || ownUnread);
     add(`${pointer}/count`, cause.count, TODAY, `${tr} .yours-n1 b`, {
       read: known,
       blank: legacy || countUnread,
@@ -1497,17 +1504,20 @@ function causeCases(today: Summary, add: Add) {
     add(`${pointer}/forkCount`, legacy ? 0 : cause.forkCount, TODAY, tr, {
       attribute: "data-fork-count",
     });
-    if (cause.place)
+    if (cause.place && !cause.home)
       add(`${pointer}/place`, cause.place, TODAY, `${tr} .yours-place`, { read: placeOf });
+    if (cause.home)
+      add(`${pointer}/home`, cause.home, TODAY, `${tr} .yours-place`, { read: placeOf });
+    if (cause.repository)
+      add(`${pointer}/repository`, cause.repository, TODAY, tr, { attribute: "data-repository" });
+    if (cause.detail) add(`${pointer}/detail`, cause.detail, TODAY, `${tr} .yours-what small`);
     const programOnly = cause.forks.every(({ group }) => group === "program");
     cause.forks.forEach(({ fork, group, notRead }, at) => {
-      const shelf = programOnly
-        ? ".today-cause-repositories"
-        : group !== "fork"
-          ? ".today-cause-outside"
-          : notRead
-            ? ".today-cause-unread"
-            : ".today-cause-forks";
+      const shelf = notRead
+        ? ".today-cause-unread"
+        : programOnly
+          ? ".today-cause-repositories"
+          : ".today-cause-forks";
       const chip = `${body} ${shelf} [data-cause-entry="${at}"]`;
       add(`${pointer}/forks/${at}/fork`, fork, open, chip, {
         read: (element) => (element.textContent ?? "").split(" ")[0] ?? "",
@@ -1551,7 +1561,7 @@ function causeCases(today: Summary, add: Add) {
           );
   });
   for (const [kind, sources] of Object.entries(causes.notRead)) {
-    const row = causes.rows.find((cause) => cause.kind === kind);
+    const row = causes.rows.find((cause) => cause.kind === kind && !cause.repository);
     const gap = `${
       row
         ? `.yours-row[data-cause][data-row=${quote(row.id)}]`

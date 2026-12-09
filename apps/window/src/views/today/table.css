@@ -431,7 +431,6 @@
 .today-cause-fork:hover {
   border-color: var(--text-muted);
 }
-.today-cause-outside > p,
 .today-cause-unread > .today-not-read {
   margin: 0 0 4px;
 }

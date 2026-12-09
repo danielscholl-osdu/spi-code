@@ -28,6 +28,10 @@ const CauseSchema = z.strictObject({
   split: z.strictObject({ spi: Count, upstream: Count }).optional(),
   place: z.enum(["releases", "security"]).optional(),
   remainder: z.strictObject({ blocked: Count, waiting: Count }).optional(),
+  // A program repository's own row: its slug, the place that homes it and what its objects are.
+  repository: z.string().optional(),
+  home: z.enum(["engineering", "environment"]).optional(),
+  detail: z.string().optional(),
   forks: z.array(
     z.strictObject({
       fork: z.string(),
@@ -40,7 +44,7 @@ const CauseSchema = z.strictObject({
           url: z.string(),
           label: z.string(),
           age: z.string().optional(),
-          // Dependabot and Other only: when the PR opened.
+          // Dependabot and Other, and every PR of a program repository's row: when it opened.
           since: ObservedAtSchema.optional(),
           count: z.int().positive(),
         }),
