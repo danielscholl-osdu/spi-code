@@ -7,12 +7,13 @@ import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import briefing from "../../../../fixtures/rib-59d6895/oracle/briefing.json?raw";
 import releases from "../../../../fixtures/rib-59d6895/oracle/releases.json?raw";
+import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { after, midSweep, SWEEP_START, sweepStatus } from "../components/sweep/test-helper.js";
 import { selectionStore } from "../panels/selection.js";
 import { PINS_STORAGE_KEY } from "../store/pins.js";
 import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
-import { installSpi } from "../test-utils/harness.js";
+import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { PANES_STORAGE_KEY } from "./pane-layout.js";
 import { navigate, openEvidence, type Registry, type Route } from "./routes.js";
 import { Shell } from "./Shell.js";
@@ -551,6 +552,36 @@ it.each([900, 1280])(
         expect(window.location.hash).toBe("#today");
         if (id) expect(selectionStore.getState().selected).toBe(id);
       }
+    } finally {
+      await shell.cleanup();
+      watchStore.setState(previous);
+    }
+  },
+);
+
+it.each([
+  ["releases/shared-components", "#today/releases/shared-components", "#shared-components"],
+  ["today/releases/forming-releases", "#today/releases/forming-releases", "#forming-releases"],
+  ["release/2026-10", "#today/releases/2026-10", ".release-month-head h2"],
+  ["today/releases/2026-10", "#today/releases/2026-10", ".release-month-head h2"],
+  ["environment/7-days", "#today/stack/7-days", ".env-section-label"],
+  ["today/stack/7-days", "#today/stack/7-days", ".env-section-label"],
+])(
+  "Evidence Back to %s focuses its target when nothing open takes focus",
+  async (from, hash, target) => {
+    const previous = watchStore.getState();
+    const body = fixtureLoader(readFixture)("snapshot-busy.json");
+    watchStore.setState({ snapshot: { cursor: body.cursor, body } });
+    window.location.hash = `#evidence?from=${encodeURIComponent(from)}`;
+    const shell = await mountShell();
+    try {
+      await act(async () =>
+        shell.container.querySelector<HTMLButtonElement>("[data-evidence-back]")?.click(),
+      );
+      expect(window.location.hash).toBe(hash);
+      const element = shell.container.querySelector(target);
+      expect(element).not.toBeNull();
+      expect(document.activeElement).toBe(element);
     } finally {
       await shell.cleanup();
       watchStore.setState(previous);

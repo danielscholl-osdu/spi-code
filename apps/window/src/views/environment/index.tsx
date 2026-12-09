@@ -18,6 +18,7 @@ import {
   routeHash,
   routeLabel,
   setOpenSelection,
+  takeReturnFocus,
   useOpenSelection,
 } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
@@ -149,7 +150,9 @@ export default function Environment({
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Focus moves once the new range has drawn.
   useEffect(() => {
+    const returned = takeReturnFocus();
     if (pendingFocus) pane.current?.querySelector<HTMLElement>(pendingFocus)?.focus();
+    else if (returned) pane.current?.querySelector<HTMLElement>(".env-section-label")?.focus();
     pendingFocus = undefined;
   }, [routeRange]);
   const openDay = (day: Day) => {
@@ -239,7 +242,7 @@ export default function Environment({
   const timeline = (activity || env.lanes.length > 0 || env.forksNote || env.borrows?.length) && (
     <section className="env-day" aria-labelledby={dayHeading}>
       <div className="env-range-head">
-        <h3 className="env-section-label" id={dayHeading}>
+        <h3 className="env-section-label" id={dayHeading} tabIndex={-1}>
           {range.label}
         </h3>
         <fieldset className="env-range" aria-label={words?.range}>

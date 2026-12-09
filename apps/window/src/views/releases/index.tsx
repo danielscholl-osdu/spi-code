@@ -10,7 +10,7 @@ import {
 } from "@spi-code/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { navigate } from "../../app/navigation.js";
+import { navigate, takeReturnFocus } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
 import { useInTodayTab } from "../../components/place/in-tab.js";
@@ -67,7 +67,10 @@ let returningTo: string | undefined;
 export default function Releases({ section }: { section?: ReleasesSection | undefined } = {}) {
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (section) pane.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" });
+    if (!section) return;
+    const target = pane.current?.querySelector<HTMLElement>(`#${section}`);
+    target?.scrollIntoView?.({ block: "start" });
+    if (takeReturnFocus()) target?.focus();
   }, [section]);
   useEffect(() => {
     if (returningTo)
@@ -274,6 +277,10 @@ export function ReleaseMonth({ month }: { month: string }) {
     ({ anchor }) => anchor.kind === "release-month" && anchor.month === month,
   ) ?? { anchor: { kind: "release-month" as const, month }, content: null };
   const name = line ? `SPI ${line.name}` : `Release ${month}`;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (takeReturnFocus()) heading.current?.focus();
+  }, []);
   return (
     <article className="release-page" data-view-pane="release" data-rel-detail={line?.id}>
       {inTab && (
@@ -288,7 +295,9 @@ export function ReleaseMonth({ month }: { month: string }) {
           >
             ‹ Releases
           </button>
-          <h2>{name}</h2>
+          <h2 ref={heading} tabIndex={-1}>
+            {name}
+          </h2>
         </div>
       )}
       <Place

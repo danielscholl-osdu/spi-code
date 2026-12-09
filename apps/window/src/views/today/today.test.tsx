@@ -367,3 +367,29 @@ it.each(NAMES)(
       ).toHaveLength(members.has(item.id) ? 1 : 0);
   },
 );
+
+it.each(["yours", "forks", "template", "stack", "releases", "security"] as const)(
+  "gives every tab a labelled tabpanel to control before the first sweep on the %s tab",
+  async (tab) => {
+    const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    });
+    await act(async () =>
+      root.render(<Today store={store} tab={tab === "yours" ? undefined : tab} />),
+    );
+    const tabs = [...container.querySelectorAll('[role="tab"]')];
+    expect(tabs).toHaveLength(6);
+    const selected = container.querySelector('[role="tab"][aria-selected="true"]');
+    expect(selected?.getAttribute("data-today-tab")).toBe(tab);
+    for (const each of tabs) {
+      const panel = document.getElementById(each.getAttribute("aria-controls") ?? "");
+      expect(panel?.getAttribute("role")).toBe("tabpanel");
+      expect(panel?.getAttribute("aria-labelledby")).toBe(selected?.id);
+    }
+  },
+);

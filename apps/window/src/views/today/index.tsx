@@ -41,6 +41,7 @@ function FirstSweep({
   nextSweepAt,
   read,
   tabs,
+  panel,
   onOpenSettings,
   onRequestSweep,
 }: {
@@ -48,6 +49,8 @@ function FirstSweep({
   nextSweepAt: string | null | undefined;
   read: ReactNode;
   tabs: ReactNode;
+  /** The tab panel's id and the selected tab's, which labels it. */
+  panel: { id: string; tab: string };
   onOpenSettings: () => void;
   onRequestSweep: () => void | Promise<void>;
 }) {
@@ -56,13 +59,15 @@ function FirstSweep({
     <section className="today" aria-label="Today">
       {read}
       {tabs}
-      <FirstSweepBody
-        progress={progress}
-        now={now}
-        nextSweepAt={nextSweepAt}
-        onOpenSettings={onOpenSettings}
-        onRequestSweep={onRequestSweep}
-      />
+      <div role="tabpanel" id={panel.id} aria-labelledby={panel.tab}>
+        <FirstSweepBody
+          progress={progress}
+          now={now}
+          nextSweepAt={nextSweepAt}
+          onOpenSettings={onOpenSettings}
+          onRequestSweep={onRequestSweep}
+        />
+      </div>
       <p className="visually-hidden" role="status">
         {stage(progress)}
       </p>
@@ -159,6 +164,7 @@ export default function Today({
         nextSweepAt={nextSweepAt}
         read={frame(calm && <Calm line={calm} />)}
         tabs={tabs}
+        panel={{ id: `${ids}-panel`, tab: `${ids}-${tab ?? "yours"}` }}
         onOpenSettings={onOpenSettings}
         onRequestSweep={requestSweep}
       />

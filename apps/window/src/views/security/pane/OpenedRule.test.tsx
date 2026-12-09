@@ -10,7 +10,7 @@ import {
 } from "@spi-code/contracts";
 import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../../scripts/watch-generated.mjs";
 import { watchStore } from "../../../store/watch.js";
 import { stubActEnvironment } from "../../../test-utils/harness.js";
@@ -118,6 +118,33 @@ it("marks the repository a tick or block arrived from and moves focus to its lin
   expect(lines[0]?.querySelector("a")?.getAttribute("aria-label")).toBe(
     "partition: CodeQL #3, high, src/main/Config.java",
   );
+});
+
+it.each([
+  ["osdu-spi", "#today/template"],
+  ["osdu-spi-stack", "#today/stack"],
+  ["partition", "#service/partition/security"],
+])("opens %s from its Where name at %s, not GitHub", async (repository, hash) => {
+  window.location.hash = "";
+  const openExternal = vi.fn(async () => true);
+  vi.stubGlobal("spi", { ...window.spi, openExternal });
+  try {
+    const container = await render({
+      ...rule,
+      opened: { ...rule.opened, where: [line(repository)] },
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-tick]")?.click());
+    const name = container.querySelector<HTMLElement>(
+      ".security-where-repo button, .security-where-repo a",
+    );
+    expect(name?.textContent).toBe(repository);
+    await act(async () => name?.click());
+    expect(window.location.hash).toBe(hash);
+    expect(openExternal).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    window.location.hash = "";
+  }
 });
 
 const OTHER = "spi:dep:org.example:widget";

@@ -11,7 +11,7 @@ import {
   type SecurityWhere,
 } from "@spi-code/contracts";
 import { useEffect, useId, useState } from "react";
-import { navigate, openEvidence } from "../../../app/navigation.js";
+import { navigate, openEvidence, programRepositoryTab } from "../../../app/navigation.js";
 import { LinkPill } from "../../../components/kit/LinkPill.js";
 import { AskAboutThis, useAskAbout } from "../../../threads/AskAboutThis.js";
 import { type AskTarget, threadStore } from "../../../threads/store.js";
@@ -134,14 +134,13 @@ function Pill({ pill, pr }: { pill: SecurityPill; pr?: boolean }) {
 
 function RepositoryName({ name, pane }: { name: string; pane: SecurityPane }) {
   const repository = pane.repositories.find((entry) => entry.name === name);
-  if (repository?.program)
+  const home = repository?.program
+    ? programRepositoryTab(name)
+    : ({ kind: "service", id: name, tab: "security" } as const);
+  if (repository && !home)
     return <LinkPill link={{ label: name, url: repository.url, kind: "other" }} label={name} />;
   return (
-    <button
-      type="button"
-      className="security-where-name"
-      onClick={() => navigate({ kind: "service", id: name, tab: "security" })}
-    >
+    <button type="button" className="security-where-name" onClick={() => home && navigate(home)}>
       {name}
     </button>
   );

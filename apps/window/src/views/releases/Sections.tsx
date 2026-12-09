@@ -64,6 +64,7 @@ export function ReleaseSections({
       {forming && (
         <section
           id={FORMING_RELEASES_ANCHOR}
+          tabIndex={-1}
           className="release-section"
           aria-label="Forming releases"
           data-state={forming.state}
@@ -129,6 +130,7 @@ export function ReleaseSections({
       {today && (
         <section
           id={SHARED_COMPONENTS_ANCHOR}
+          tabIndex={-1}
           className="release-section"
           aria-label="Shared components"
         >

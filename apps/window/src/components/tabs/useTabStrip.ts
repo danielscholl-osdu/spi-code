@@ -5,14 +5,15 @@ import { useEffect, useRef } from "react";
 
 /**
  * A row of tabs that scrolls when it overflows: it marks the edge that has more past it, so the
- * row fades there, and keeps the focused or selected tab in view.
+ * row fades there, and keeps the focused tab in view, or the selected one when the selection moves.
  */
 export function useTabStrip<T extends HTMLElement>(active: string) {
   const bar = useRef<T>(null);
-  const reveal = () => {
+  const reveal = (selected = false) => {
     const strip = bar.current;
     const tab = (
-      strip?.querySelector(':focus[role="tab"]') ?? strip?.querySelector('[aria-selected="true"]')
+      (selected ? null : strip?.querySelector(':focus[role="tab"]')) ??
+      strip?.querySelector('[aria-selected="true"]')
     )?.getBoundingClientRect();
     if (!strip || !tab) return;
     const { left, right } = strip.getBoundingClientRect();
@@ -39,6 +40,6 @@ export function useTabStrip<T extends HTMLElement>(active: string) {
     };
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a newly selected tab scrolls into the bar's view
-  useEffect(reveal, [active]);
+  useEffect(() => reveal(true), [active]);
   return bar;
 }

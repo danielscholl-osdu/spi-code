@@ -598,11 +598,26 @@ export function showWholeSweep(route: EvidenceRoute) {
   navigate(evidenceRoute(route.from, null, route.open ?? route.selection, route.about));
 }
 
+/** A section, month or range Back from Evidence returned to with nothing open, to take focus once drawn. */
+let returnTarget: string | null = null;
+
 /** Back to the page Evidence came from, with what was open there. */
 export function leaveEvidence(route: EvidenceRoute) {
-  navigate(route.from ?? { kind: "today" });
+  const from = canonicalRoute(route.from ?? { kind: "today" });
   const open = route.open ?? (route.selection?.kind === "gap" ? undefined : route.selection);
+  returnTarget =
+    !open && from.kind === "today" && (from.section || from.month || from.range)
+      ? routeHash(from)
+      : null;
+  navigate(from);
   if (open) setOpenSelection(open, route.about);
+}
+
+/** Whether Back from Evidence just returned to the target showing now; answers true once. */
+export function takeReturnFocus(): boolean {
+  const target = returnTarget;
+  returnTarget = null;
+  return target !== null && target === window.location.hash;
 }
 
 const RegistryContext = createContext<Registry | undefined>(undefined);
