@@ -8,7 +8,7 @@
 .centre-bar:has(.service-read) .centre-row { grid-template-columns: minmax(max-content, 1fr) auto; min-height: calc(var(--pane-header-height) - 1px); }
 .service-read { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; padding-block: 4px; }
 .service-home { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.service-tabrow { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.service-tabrow { position: sticky; top: calc(-1 * var(--centre-content-padding-block)); z-index: 5; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .service-tabs { flex: 1 1 0; min-width: 0; display: flex; gap: 2px; overflow-x: auto; }
 .service-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); font: inherit; white-space: nowrap; cursor: pointer; }
 .service-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text-strong); font-weight: 650; }

@@ -24,7 +24,7 @@
 }
 .security-repos-head {
   position: sticky;
-  top: calc(-1 * var(--centre-content-padding-block));
+  top: calc(var(--tabrow-height, 0px) - var(--centre-content-padding-block));
   z-index: 2;
   box-sizing: border-box;
   height: var(--security-head-height);

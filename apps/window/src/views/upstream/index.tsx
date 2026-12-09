@@ -13,6 +13,7 @@ import {
 } from "../../app/navigation.js";
 import { placeLine } from "../../components/sweep/BeforeFirstSweep.js";
 import { openFreshness } from "../../components/sweep/reveal.js";
+import { useStickyRow } from "../../components/tabs/useStickyRow.js";
 import { watchStore } from "../../store/watch.js";
 import { AskButton } from "../../threads/AskButton.js";
 import { PROGRAM } from "../../threads/scopes.js";
@@ -42,8 +43,9 @@ function Tabs({
   panel: string;
   onLens(lens: LensId): void;
 }) {
+  const row = useStickyRow<HTMLDivElement>();
   return (
-    <div className="today-tabrow">
+    <div ref={row} className="today-tabrow">
       <div className="today-tabs" role="tablist" aria-label={stage.label}>
         {LENSES.map(({ id, label }) => (
           <button

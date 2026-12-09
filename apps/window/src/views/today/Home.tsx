@@ -11,6 +11,7 @@ import {
 } from "../../app/navigation.js";
 import { ariaShortcut } from "../../app/shortcuts.js";
 import { Icon } from "../../components/icons/Icon.js";
+import { useStickyRow } from "../../components/tabs/useStickyRow.js";
 import { useTabStrip } from "../../components/tabs/useTabStrip.js";
 import { AskButton } from "../../threads/AskButton.js";
 import { scopeOfRoute } from "../../threads/scopes.js";
@@ -55,8 +56,9 @@ export function TodayTabs({
   children?: ReactNode;
 }) {
   const strip = useTabStrip<HTMLDivElement>(active);
+  const row = useStickyRow<HTMLDivElement>();
   return (
-    <div className="today-tabrow" data-tab={active}>
+    <div ref={row} className="today-tabrow" data-tab={active}>
       <div ref={strip} className="today-tabs" role="tablist" aria-label="Today tabs">
         {TABS.map((id) => (
           <button

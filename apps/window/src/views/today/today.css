@@ -143,9 +143,9 @@
 }
 
 /* Yours can scroll where Forks does not; the reserved gutter keeps the flow's box the same on both. */
-.today { container-name: today; container-type: inline-size; overflow-anchor: none; scrollbar-gutter: stable; }
+.today { container-name: today; container-type: inline-size; overflow-anchor: none; scrollbar-gutter: stable; scroll-padding-top: var(--tabrow-height, 0px); }
 
-.today-tabrow { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 18px 0 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.today-tabrow { position: sticky; top: calc(-1 * var(--centre-content-padding-block)); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 18px 0 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .today-tabs { flex: 1 1 0; display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; }
 .today-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); font: inherit; white-space: nowrap; cursor: pointer; }
 .today-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text-strong); font-weight: 650; }

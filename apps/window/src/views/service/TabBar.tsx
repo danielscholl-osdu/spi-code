@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { Icon } from "../../components/icons/Icon.js";
+import { useStickyRow } from "../../components/tabs/useStickyRow.js";
 import { useTabStrip } from "../../components/tabs/useTabStrip.js";
 import { AskButton } from "../../threads/AskButton.js";
 import { type ServiceTab, TABS, type TabFigures, type TabProps } from "./tabs.js";
@@ -70,8 +71,9 @@ export function TabBar({
   onTab(id: string): void;
 }) {
   const bar = useTabStrip<HTMLDivElement>(active.id);
+  const row = useStickyRow<HTMLDivElement>();
   return (
-    <div className="service-tabrow">
+    <div ref={row} className="service-tabrow">
       <div ref={bar} className="service-tabs" role="tablist" aria-label={`${props.id} tabs`}>
         {TABS.map((tab) => (
           <button
