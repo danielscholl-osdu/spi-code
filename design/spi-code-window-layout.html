@@ -184,7 +184,6 @@ code{font-family:var(--mono);font-size:.9em}
 .budget .sm{font-size:11px;fill:var(--muted)}
 .budget .sbar{fill:var(--sidebar);stroke:var(--border)}
 .budget .cbar{fill:var(--surface);stroke:var(--border)}
-.budget .lbar{fill:var(--warning-surface);stroke:var(--warning)}
 .budget .pbar{fill:var(--accent-surface);stroke:var(--accent)}
 .budget .obar{fill:var(--accent-surface);stroke:var(--accent);stroke-dasharray:4 3}
 .budget .wedge{fill:none;stroke:var(--muted);stroke-width:1}
@@ -586,7 +585,7 @@ svg.i.dash{stroke-dasharray:2.5 2}
   <div class="problem">
     <p>The window used to spend 71 px on two status rows before any work showed, said when it last swept in three places, framed the centre as a floating card, fixed a detail panel at 300 px and stated readiness in five full-width cards. The layout pass merged the rows, drew the panes flush and resizable within a width budget, and turned Setup into the Readiness section of a Settings dialog opened with ⌘,. After it, the top row still read as a sentence of states, dates and counts, both panel toggles sat at the far right from the sidebar they open, and the sidebar held permanent links to places, each with a value Today already shows.</p>
     <p>Each pane owns its part of one 44 px top row. The sidebar toggle sits by the sidebar, and a service declares its pin control at the right end of the centre's part. Appearance offers a Neutral palette beside Warm.</p>
-    <p>The Today and places pass of 2026-11-17 (<a href="spi-code-today-and-places.md">spi-code-today-and-places.md</a>) removed the right panel outside a thread. The window is the sidebar and the centre, plus the Line sheet when docked. A Today row opens under itself, a place opens a popover on what was clicked, and Evidence is a page. The right panel stays as a thread's context pane at M3.</p>
+    <p>The Today and places pass of 2026-11-17 (<a href="spi-code-today-and-places.md">spi-code-today-and-places.md</a>) removed the right panel outside a thread. The window is the sidebar and the centre. The docked Line sheet is gone: Today's Forks tab took its fleet table when the Line was retired the same day. A Today row opens under itself, a place opens a popover on what was clicked, and Evidence is a page. The right panel is a thread's context pane and is drawn only in a thread.</p>
     <p>The Today tabs pass of 2026-12-09 (<a href="spi-code-today-tabs.md">spi-code-today-tabs.md</a>, epic spicode-fs6m) moved Template, Environment (now Stack), Releases and Security into Today's tabs and rebuilt the sidebar on T3 Code's. The sidebar leads with Find or ask and the New thread button, then Today and Upstream, which are never pins, a thin rule and one list of services: the ones you pinned, in your order, then those that hold an unsettled thread, by latest activity. Each of those rows is a group whose threads nest under it and fold. There is no Line row, no place pin and no Pinned header. The marks sit on the row icons as filled badges and take their meanings from Today and the service page: counts when action is needed, an amber alert for an incomplete read, refresh while work runs and a check when it is good. Upstream keeps its count before its near-sync clock. Hover never displaces a group row's mark. The Settled list, an Undo band and the footer with the gear and sweep close the sidebar. Every view's tab row ends in New thread, which names its scope, and a page that is home to one repository opens that repository's menu from its name.</p>
     <p>The sweep-settings pass adds next-sweep feedback, the tray menu, the Today badge and notifications for new Interrupts or a program the app can no longer read. It adds no editable schedule, pause, quiet hours, notifications switch or sweep history. Service-page station cells, a thread panel's editor tabs, the Models section and the GitHub token override stay outside this page.</p>
   </div>
@@ -614,9 +613,9 @@ svg.i.dash{stroke-dasharray:2.5 2}
             <hr class="rule">
             <div class="row"><span class="ic"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg bad">2</span></span>storage</span></div>
             <div class="row on"><span class="ic"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg">2</span></span>indexer</span></div>
-            <div class="th"><span class="tt"><b>Why does sync PR #58 wait?</b><small>Asking</small></span><span class="tm wait"><svg class="i"><use href="#i-hourglass"/></svg></span></div>
+            <div class="th"><span class="tt"><b>Why does sync PR #58 wait?</b><small>Asking</small></span><span class="tm wait" title="Waiting"><svg class="i"><use href="#i-hourglass"/></svg></span></div>
             <div class="row"><span class="ic"><span class="ib"><svg class="i dash"><use href="#i-box"/></svg><span class="bdg g"><svg class="i"><use href="#i-alert"/></svg></span></span>partition</span></div>
-            <div class="th"><span class="tt"><b>Add the schemathesis filter rule</b><small>Fork · main</small></span><span class="tm work"><svg class="i"><use href="#i-loader"/></svg></span></div>
+            <div class="th"><span class="tt"><b>Add the schemathesis filter rule</b><small>Fork · main</small></span><span class="tm work" title="Working"><svg class="i"><use href="#i-loader"/></svg></span></div>
             <div class="settled">Settled<span class="n">3</span><svg class="i"><use href="#i-chevR"/></svg></div>
             <div class="pin-notice">Unpinned partition · <button>Undo</button></div>
             <div class="gear"><span class="gd calm"><svg class="i"><use href="#i-gear"/></svg></span><span class="footer-sweep"><span class="sg sw bad"><svg class="i"><use href="#i-alert"/></svg>08:58</span></span></div>
@@ -693,7 +692,7 @@ svg.i.dash{stroke-dasharray:2.5 2}
         <tbody>
           <tr><td><b>Sidebar</b></td><td>The macOS window controls, then SPI Code in muted ink, then the sidebar toggle at the right end. No rule under it; Find or ask follows.</td></tr>
           <tr><td><b>Centre</b></td><td>The sidebar toggle after the window controls while the sidebar is hidden or off-canvas; the title; at the right end, the amber "n not read" pill when a source was not read, then on a service its pin control. Today and Upstream title themselves with the sweep's date; Today keeps its title on every tab. A service's title is the fork's name with a chevron, which opens its repository menu. In a thread (M3) the right panel's toggle follows the end while that panel is closed.</td></tr>
-          <tr><td><b>A thread's right panel</b> (M3)</td><td>Its tabs, then its toggle at the end, which closes it. Outside a thread there is no right panel.</td></tr>
+          <tr><td><b>A thread's right panel</b></td><td>Its tabs, then its toggle at the end, which closes it. Outside a thread there is no right panel.</td></tr>
         </tbody>
       </table>
     </div>
@@ -858,14 +857,14 @@ svg.i.dash{stroke-dasharray:2.5 2}
           <tr><td><b>Today</b></td><td>The sum of Status over Blocked and To do, red when anything is blocked and amber otherwise; an amber alert when the read is partial; otherwise the check shown exactly when the page says “No action needed”</td><td>A first read</td></tr>
           <tr><td><b>Upstream</b></td><td>Its count, red when forks are stopped; otherwise an upstream-tone clock while the next sync is known and 2 hours away or less</td><td>No count, and the next sync unknown, past or further away</td></tr>
           <tr><td><b>A service</b></td><td>Its page's Blocked and To do summed, red when any is blocked and amber otherwise; else the amber not-read triangle when anything on the page was not read; else blue refresh while its own work runs; else the green check</td><td>A service the sweep gave no home</td></tr>
-          <tr><td><b>A thread</b></td><td>In place of a mark, its state: Waiting an amber hourglass, Working a spinner, Failed a red ✕, Stopped a grey ■, Done a green check, and a thread with no turn yet its age. An unread finished turn sets the title in bold. Under the title, where it lands; under that, its request pill when it has one</td><td>Can't be read, muted, under Other threads; a settled thread is in the Settled list</td></tr>
+          <tr><td><b>A thread</b></td><td>In place of a mark, its state as an icon alone at the row's end, with the word as the icon's hover title: Waiting an amber hourglass, Working a spinner, Failed a red ✕, Stopped a grey ■, Done a green check, and a thread with no turn yet its age. An unread finished turn sets the title in bold. Under the title, where it lands; under that, its request pill when it has one</td><td>Can't be read, muted, under Other threads, with those words as its title; a settled thread is in the Settled list</td></tr>
         </tbody>
       </table>
     </div>
     <p>A badge is a fully rounded disc 16 px tall at the icon's top right, filled in its tone (red for blocked, amber for to do and not read, green for the check, blue for running, the upstream tone for the clock), with a white bold 10 px number or glyph and a 2 px ring in the <code>sidebar</code> colour so it sits clean on the icon and on the raised row. Its digits and glyph pass the contrast rule in both themes, and a dashed icon still reads under it. A count core can only prove as a floor carries "+". The sentence behind a mark is the row's hover and is in its accessible name, so a check is never the only thing said. A partial read uses the higher-precedence mark: the proven count when there is one, otherwise its amber alert. Nothing unread is drawn as a check. On a group row, hover and focus leave the icon, its badge and the label visible in the same boxes; they add only the background and, on pinned rows, the grip. On a thread row the Settle button takes the place of the state on hover and focus. Keyboard focus adds its ring.</p>
 
     <h3>The dot when the sidebar is hidden</h3>
-    <p>While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a status mark is error or the sweep is bad; otherwise warning when a mark is warning or the sweep is warn. Error wins across sources. An unread sweep adds nothing, so with nothing else read there is no dot. Neither the dot nor a folded group is a count. The sidebar's Today count, the dock badge and the tray tooltip are the sum of Status in Blocked and To do; this dot reads Interrupts, as its label "Something needs you now" says (spicode-djg.29), and To do members do not light it.</p>
+    <p>While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a status mark is error or the sweep is bad; otherwise warning when a mark is warning or the sweep is warn. It reads only the marks the sidebar itself shows, on Today, Upstream, services and threads; Environment and Template maintenance never light it, as they never mark the sidebar. Error wins across sources. An unread sweep adds nothing, so with nothing else read there is no dot. Neither the dot nor a folded group is a count. The sidebar's Today count, the dock badge and the tray tooltip are the sum of Status in Blocked and To do; this dot reads Interrupts, as its label "Something needs you now" says (spicode-djg.29), and To do members do not light it.</p>
     <p class="shot-cap">At 740 px, Today with 1 Interrupt · the toggle carries the red dot</p>
     <div class="shot"><div class="rowstudy w740">
           <div class="shellrow"><span class="lights"><i></i><i></i><i></i></span><span class="tdot" title="Show the sidebar · something needs you"><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span></span><span class="nr"><svg class="i"><use href="#i-alert"/></svg>4 not read</span></div>
@@ -891,8 +890,7 @@ svg.i.dash{stroke-dasharray:2.5 2}
         <tbody>
           <tr><td><b>Sidebar</b></td><td><code>sidebar</code></td><td>Window controls and sidebar toggle; Find or ask with the New thread button; Today and Upstream with their threads, a thin rule, then the services with theirs, and Other threads while it holds one; the Settled list, an Undo band, then the 44 px footer with gear and sweep on a soft rule</td></tr>
           <tr><td><b>Centre</b></td><td><code>surface</code> edge to edge</td><td>Its header is its part of the top row: the title, then the not-read pill and, on a service, the pin control at the end. Content below is padded 20 px by 24 px and at most 960 px wide, left-aligned; Today alone uses the full centre width. A view's tab row stays at the top of the content as it scrolls.</td></tr>
-          <tr><td><b>Docked Line sheet</b></td><td><code>chrome</code>, with a left border</td><td>Its toolbar, then the fleet table</td></tr>
-          <tr><td><b>A thread's right panel</b> (M3)</td><td><code>chrome</code></td><td>Its tabs and its toggle, then the thread's context: the Thread tab, the anchor's reading, a docked Line sheet, the lane or a diff. It is never drawn outside a thread.</td></tr>
+          <tr><td><b>A thread's right panel</b></td><td><code>chrome</code></td><td>Its tabs, Thread, Changes with its count, Reading and Evidence, then the open tab. It is never drawn outside a thread.</td></tr>
         </tbody>
       </table>
     </div>
@@ -914,7 +912,7 @@ svg.i.dash{stroke-dasharray:2.5 2}
   <!-- ================= RESIZING ================= -->
   <section>
     <h2>Resizing</h2>
-    <p>The sidebar, a docked Line sheet and, in a thread, the right panel each have a drag edge on the line they share with their neighbour. The edge is an 8 px target straddling the 1 px divider; on hover, focus or drag the divider turns accent and the cursor becomes a column resize. The width a drag ends on is the pane's preferred width, saved and restored on the next launch on the same machine together with whether each pane was open or collapsed.</p>
+    <p>The sidebar and, in a thread, the right panel each have a drag edge on the line they share with their neighbour. The edge is an 8 px target straddling the 1 px divider; on hover, focus or drag the divider turns accent and the cursor becomes a column resize. The width a drag ends on is the pane's preferred width, saved and restored on the next launch on the same machine together with whether each pane was open or collapsed.</p>
     <div class="edge">
       <figure><div class="e"><div class="l"></div><div class="r"></div><span class="hz"></span></div><figcaption>At rest: a 1 px divider. The dashed area is the 8 px drag target and is not drawn in the app.</figcaption></figure>
       <figure><div class="e"><div class="l"></div><div class="r"></div><span class="ln"></span></div><figcaption>Hover, keyboard focus or dragging: the divider turns accent; the centre reflows live while dragging.</figcaption></figure>
@@ -925,7 +923,6 @@ svg.i.dash{stroke-dasharray:2.5 2}
         <tbody>
           <tr><td><b>Sidebar</b></td><td class="num">232 px</td><td class="num">200 px</td><td class="num">320 px</td><td>Back to 232 px</td></tr>
           <tr><td><b>A thread's right panel</b></td><td class="num">360 px</td><td class="num">280 px</td><td>55% of the window</td><td>Back to 360 px</td></tr>
-          <tr><td><b>Docked Line sheet</b></td><td class="num">360 px</td><td class="num">320 px</td><td>55% of the window</td><td>Back to 360 px</td></tr>
         </tbody>
       </table>
     </div>
@@ -935,25 +932,23 @@ svg.i.dash{stroke-dasharray:2.5 2}
   <!-- ================= WIDTH BUDGET ================= -->
   <section>
     <h2>Width budget</h2>
-    <p>Panes fold by the width left for the centre, not by one window breakpoint. The centre keeps at least 520 px. When the panes at their preferred widths do not fit beside it, the window takes these steps in order and stops at the first that fits. Outside a thread there is no right panel and it takes no width, so step 2 cannot apply; step 1 still narrows a docked Line sheet toward 320 px, then steps 3 and 4 follow. Only the panel's narrowing and its sheet need a thread (M3).</p>
+    <p>Panes fold by the width left for the centre, not by one window breakpoint. The centre keeps at least 520 px. When the panes at their preferred widths do not fit beside it, the window takes these steps in order and stops at the first that fits. The sidebar keeps its preferred width while it is inline; only a thread's right panel narrows. Outside a thread there is no right panel and it takes no width, so only step 3 applies.</p>
     <div class="tblwrap">
       <table class="tbl compact">
         <thead><tr><th>Step</th><th>What happens</th></tr></thead>
         <tbody>
-          <tr><td class="num">1</td><td><b>Narrow.</b> A thread's right panel narrows toward 280 px, then the docked Line sheet toward 320 px.</td></tr>
-          <tr><td class="num">2</td><td><b>The thread's panel becomes a sheet.</b> The right panel opens as a sheet over the right edge of the window at its preferred width, at most the window width less 48 px. The panes still inline go back to their preferred widths, then step 1's narrowing applies again to them.</td></tr>
-          <tr><td class="num">3</td><td><b>Line sheet stacks.</b> A docked Line sheet moves under the centre; the two split the height equally.</td></tr>
-          <tr><td class="num">4</td><td><b>Sidebar off-canvas.</b> The sidebar slides away behind ⌘B and its toggle, which stays just after the window controls in the centre's part of the top row.</td></tr>
+          <tr><td class="num">1</td><td><b>Narrow.</b> A thread's right panel narrows toward 280 px, so the centre keeps 520 px.</td></tr>
+          <tr><td class="num">2</td><td><b>The thread's panel becomes a sheet.</b> When the window less the sidebar is under 800 px, so the panel would fall below 280 px, it opens as a sheet over the right edge of the window at its preferred width, at most the window width less 48 px, and the centre takes the width beside the sidebar.</td></tr>
+          <tr><td class="num">3</td><td><b>Sidebar off-canvas.</b> When the centre would still be under 520 px, the sidebar slides away behind ⌘B and its toggle, which stays just after the window controls in the centre's part of the top row.</td></tr>
         </tbody>
       </table>
     </div>
     <div class="budget">
-      <svg viewBox="0 0 1080 532" role="img" aria-label="Pane widths at eight cases in a thread, drawn to one scale. The thread's right panel open at 1600, 1100, 980 and 740 px; Line docked with the panel open at 1440, 1280, 1100 and 900 px.">
+      <svg viewBox="0 0 1080 346" role="img" aria-label="Pane widths at five cases in a thread, drawn to one scale: the right panel inline at 1600, 1100 and 1032 px, a sheet at 980 px, and a sheet with the sidebar off-canvas at 740 px.">
         <rect x="110" y="6" width="14" height="12" class="sbar"/><text x="130" y="16" class="sm">sidebar</text>
         <rect x="190" y="6" width="14" height="12" class="cbar"/><text x="210" y="16" class="sm">centre</text>
-        <rect x="262" y="6" width="14" height="12" class="lbar"/><text x="282" y="16" class="sm">docked Line sheet</text>
-        <rect x="392" y="6" width="14" height="12" class="pbar"/><text x="412" y="16" class="sm">thread panel inline</text>
-        <rect x="502" y="6" width="14" height="12" class="obar"/><text x="522" y="16" class="sm">thread panel as a sheet over the window</text>
+        <rect x="262" y="6" width="14" height="12" class="pbar"/><text x="282" y="16" class="sm">thread panel inline</text>
+        <rect x="392" y="6" width="14" height="12" class="obar"/><text x="412" y="16" class="sm">thread panel as a sheet over the window</text>
 
         <text x="0" y="56" class="w">1600</text><text x="0" y="70" class="sm">panel</text>
         <rect x="110" y="40" width="134.6" height="26" class="sbar"/><text x="118" y="58" class="sm">232</text>
@@ -961,53 +956,31 @@ svg.i.dash{stroke-dasharray:2.5 2}
         <rect x="829.2" y="40" width="208.8" height="26" class="pbar"/><text x="837" y="58">360</text>
         <text x="110" y="82" class="sm">Everything at its preferred width.</text>
 
-        <text x="0" y="118" class="w">1440</text><text x="0" y="132" class="sm">Line + panel</text>
+        <text x="0" y="118" class="w">1100</text><text x="0" y="132" class="sm">panel</text>
         <rect x="110" y="102" width="134.6" height="26" class="sbar"/><text x="118" y="120" class="sm">232</text>
         <rect x="244.6" y="102" width="301.6" height="26" class="cbar"/><text x="252" y="120">centre 520</text>
-        <rect x="546.2" y="102" width="208.8" height="26" class="lbar"/><text x="554" y="120">Line 360</text>
-        <rect x="755" y="102" width="190.2" height="26" class="pbar"/><text x="763" y="120">328</text>
-        <text x="110" y="144" class="sm">Step 1: preferred widths need 1472, so the panel narrows to 328.</text>
+        <rect x="546.2" y="102" width="201.8" height="26" class="pbar"/><text x="554" y="120">348</text>
+        <text x="110" y="144" class="sm">Step 1: the panel narrows from 360 to 348 and stays inline.</text>
 
-        <text x="0" y="180" class="w">1280</text><text x="0" y="194" class="sm">Line + panel</text>
+        <text x="0" y="180" class="w">1032</text><text x="0" y="194" class="sm">panel</text>
         <rect x="110" y="164" width="134.6" height="26" class="sbar"/><text x="118" y="182" class="sm">232</text>
-        <rect x="244.6" y="164" width="399" height="26" class="cbar"/><text x="252" y="182">centre 688</text>
-        <rect x="643.6" y="164" width="208.8" height="26" class="lbar"/><text x="651" y="182">Line 360</text>
-        <rect x="643.6" y="160" width="208.8" height="34" class="obar"/><text x="651" y="182">panel 360 over Line 360</text>
-        <text x="110" y="206" class="sm">Step 2: even at 280 and 320 the panes need 1352, so the panel opens as a sheet over the Line sheet.</text>
+        <rect x="244.6" y="164" width="301.6" height="26" class="cbar"/><text x="252" y="182">centre 520</text>
+        <rect x="546.2" y="164" width="162.4" height="26" class="pbar"/><text x="554" y="182">280</text>
+        <text x="110" y="206" class="sm">Step 1 at its floor: the panel is 280; one pixel narrower and it becomes a sheet.</text>
 
-        <text x="0" y="242" class="w">1100</text><text x="0" y="256" class="sm">panel</text>
+        <text x="0" y="242" class="w">980</text><text x="0" y="256" class="sm">panel</text>
         <rect x="110" y="226" width="134.6" height="26" class="sbar"/><text x="118" y="244" class="sm">232</text>
-        <rect x="244.6" y="226" width="301.6" height="26" class="cbar"/><text x="252" y="244">centre 520</text>
-        <rect x="546.2" y="226" width="201.8" height="26" class="pbar"/><text x="554" y="244">348</text>
-        <text x="110" y="268" class="sm">Step 1: the panel narrows from 360 to 348 and stays inline.</text>
+        <rect x="244.6" y="226" width="433.8" height="26" class="cbar"/><text x="252" y="244">centre 748</text>
+        <rect x="469.6" y="222" width="208.8" height="34" class="obar"/><text x="477" y="244">panel 360</text>
+        <text x="110" y="268" class="sm">Step 2: the window less the sidebar is 748, under 800.</text>
 
-        <text x="0" y="304" class="w">1100</text><text x="0" y="318" class="sm">Line + panel</text>
-        <rect x="110" y="288" width="134.6" height="26" class="sbar"/><text x="118" y="306" class="sm">232</text>
-        <rect x="244.6" y="288" width="301.6" height="26" class="cbar"/><text x="252" y="306">centre 520</text>
-        <rect x="546.2" y="288" width="201.8" height="26" class="lbar"/><text x="554" y="306">Line 348</text>
-        <rect x="539.2" y="284" width="208.8" height="34" class="obar"/><text x="547" y="306">panel 360 over Line 348</text>
-        <text x="110" y="330" class="sm">Steps 2 then 1 again: the panel opens as a sheet over the Line sheet and 12 px of the centre; the Line sheet narrows to 348 to stay beside the centre.</text>
-
-        <text x="0" y="366" class="w">980</text><text x="0" y="380" class="sm">panel</text>
-        <rect x="110" y="350" width="134.6" height="26" class="sbar"/><text x="118" y="368" class="sm">232</text>
-        <rect x="244.6" y="350" width="433.8" height="26" class="cbar"/><text x="252" y="368">centre 748</text>
-        <rect x="469.6" y="346" width="208.8" height="34" class="obar"/><text x="477" y="368">panel 360</text>
-        <text x="110" y="392" class="sm">Step 2: inline at 280 would need 1032.</text>
-
-        <text x="0" y="428" class="w">900</text><text x="0" y="442" class="sm">Line + panel</text>
-        <rect x="110" y="412" width="134.6" height="34" class="sbar"/><text x="118" y="434" class="sm">232</text>
-        <rect x="244.6" y="412" width="387.4" height="17" class="cbar"/><text x="252" y="425" class="sm">centre 668</text>
-        <rect x="244.6" y="429" width="387.4" height="17" class="lbar"/><text x="252" y="442" class="sm">Line 668, under the centre</text>
-        <rect x="423.2" y="408" width="208.8" height="42" class="obar"/><text x="431" y="433">panel 360</text>
-        <text x="110" y="462" class="sm">Steps 2 and 3: the Line sheet beside the centre would need 1072.</text>
-
-        <text x="0" y="498" class="w">740</text><text x="0" y="512" class="sm">panel</text>
-        <rect x="110" y="482" width="429.2" height="26" class="cbar"/><text x="118" y="500">centre 740</text>
-        <rect x="330.4" y="478" width="208.8" height="34" class="obar"/><text x="338" y="500">panel 360</text>
-        <text x="560" y="500" class="sm">Step 4: 232 + 520 is more than 740, so the sidebar goes off-canvas.</text>
+        <text x="0" y="304" class="w">740</text><text x="0" y="318" class="sm">panel</text>
+        <rect x="110" y="288" width="429.2" height="26" class="cbar"/><text x="118" y="306">centre 740</text>
+        <rect x="330.4" y="284" width="208.8" height="34" class="obar"/><text x="338" y="306">panel 360</text>
+        <text x="560" y="306" class="sm">Step 3: 232 + 520 is more than 740, so the sidebar goes off-canvas.</text>
       </svg>
     </div>
-    <p class="note">Bars are drawn to one scale, 0.58. Widths use the default preferred sizes; a pane resized wider moves each threshold by the same amount. The budget is re-decided on window resize, on opening or closing a pane, when a drag ends and on each arrow-key step. The window cannot be made narrower than 740 px, the last case drawn. Sheets open below the top row, close with Escape or their close button, and return focus to the control that opened them. Outside a thread the same function gives the panel zero width: at 1440 px with Line docked the centre keeps 848 px, at 1100 px Line narrows to 348 px inline and the centre keeps 520 px, at 1000 px Line stacks under the centre, and at 740 px the sidebar goes off-canvas.</p>
+    <p class="note">Bars are drawn to one scale, 0.58. Widths use the default preferred sizes; a pane resized wider moves each threshold by the same amount. The budget is re-decided on window resize, on opening or closing a pane, when a drag ends and on each arrow-key step. The window cannot be made narrower than 740 px, the last case drawn. Sheets open below the top row, close with Escape or their close button, and return focus to the control that opened them. Outside a thread the same function gives the panel zero width: the centre takes everything beside the sidebar, and below 752 px the sidebar goes off-canvas.</p>
   </section>
 
   <!-- ================= ROWS AND POPOVERS ================= -->
@@ -1021,7 +994,7 @@ svg.i.dash{stroke-dasharray:2.5 2}
           <tr><td><b>An opened Today row</b></td><td>Under its row, spanning What to When in the same column grid, so the table keeps its alignment. One row is open at a time. Clicking the row again, Esc, or a click elsewhere on Today closes it, and focus returns to the fork or headline that opened it.</td></tr>
           <tr><td><b>A new item on a place</b></td><td>A new item outside the place's capped reading opens inline under its row, not in a popover, with the same body. Clicking it again, Esc or a click outside the list closes it.</td></tr>
           <tr><td><b>A popover on a place</b></td><td>One shared shell for every place. It hangs 6 px under the clicked element, flips above it when only that side fits, and otherwise takes the roomier side with its own scroll. It stays 12 px inside the window: a scroll moves it with its anchor, and an anchor scrolled out of view leaves it waiting at the nearest edge, never closed. Focus moves into it and returns to the opener on close. Esc, its close button or any click outside closes it, except a click on the footer sweep, which keeps it open and opens Evidence for it.</td></tr>
-          <tr><td><b>Evidence</b></td><td>A page in the centre, not a panel. Today's own amber alert target opens its item; other pages keep ⌀. The header pill opens all of Today's gaps. Evidence returns to "‹ Today" or the place and the same open row or popover; the footer sweep's Evidence opens it for what is open, with "Whole sweep ›" on the page, and with nothing open opens the whole sweep. A docked or overlaid Line sheet comes back with its cell open.</td></tr>
+          <tr><td><b>Evidence</b></td><td>A page in the centre, not a panel. Today's own amber alert target opens its item; other pages keep ⌀. The header pill opens all of Today's gaps. Evidence returns to "‹ Today" or the place and the same open row or popover; the footer sweep's Evidence opens it for what is open, with "Whole sweep ›" on the page, and with nothing open opens the whole sweep.</td></tr>
         </tbody>
       </table>
     </div>
@@ -1506,11 +1479,11 @@ svg.i.dash{stroke-dasharray:2.5 2}
   <!-- ================= VALIDATION ================= -->
   <section>
     <h2>Validation</h2>
-    <p>The width budget is a pure function from window width, preferred widths and open panes to displayed widths and presentations, tested in <code>app/width-budget.test.ts</code> at the eight thread cases drawn above and at the thresholds either side of each step, with outside-thread cases where the panel takes no width and the centre keeps 520 px (spicode-djg.14). <code>app/pane-layout.test.tsx</code> proves a saved open panel never draws a panel or toggle outside a thread at 1440, 900 and 740 px without rewriting the saved preference, and keeps sidebar and Line sheet resizing; <code>panels/RightPanelFrame.test.tsx</code> keeps the thread frame's keyboard path and focus return. The separators have component tests for pointer drag, arrow keys, double-click reset and the announced values. Packaged geometry rejects any right panel or panel toggle on every window probe.</p>
+    <p>The width budget is a pure function from window width, preferred widths and open panes to displayed widths and presentations, tested in <code>app/width-budget.test.ts</code> in a thread at 1600, 1112, 1111, 1100, 1032, 1031, 752, 751 and 740 px, either side of the 1032 px fold, with each threshold moved by a wider sidebar, with the sheet capped at the window less 48 px, and outside a thread from 1600 down to 740 px, where the panel takes no width (spicode-djg.14). <code>app/pane-layout.test.tsx</code> proves a saved open panel never draws a panel or separator outside a thread at 1440, 900 and 740 px, and covers sidebar resizing: the dragged width saved, a drag stopped where the centre would fall below 520 px, and the inline sidebar remembered rather than an off-canvas peek at 740 px; <code>panels/RightPanelFrame.test.tsx</code> keeps the thread frame's keyboard path and focus return. The separators have component tests for pointer drag, arrow keys, double-click reset and the announced values. Packaged geometry rejects any right panel or panel toggle on every window probe.</p>
     <p>The popover shell has tests in <code>components/popover/popover.test.tsx</code> (spicode-djg.11): placement under, flipped above, on the roomier side with a height that fits, and clamped at each margin; focus moving in and back to the anchor; Esc closing before any earlier window listener; and any outside click closing it except on the footer sweep. <code>components/opened-body/opened-body.test.tsx</code> (spicode-djg.8) tests the one body for every kind, the row's own pill never repeated, and that no button renders (the Z7 and R1 gate). The Today table's opened rows are tested in <code>views/today/table.test.tsx</code> (spicode-djg.9), and Evidence as a page with its way back in <code>components/evidence/evidence-page.test.tsx</code> and <code>app/navigation.test.tsx</code> (spicode-djg.5); the same file proves a selection's Areas say the whole sweep's phrase with the sentence on hover and in the accessible name, and that no item, group or whole-sweep page keeps the old row wording (spicode-djg.35). The packaged smoke measures a popover's fields, each value beside its label with at least 160 px and inside the popover.</p>
     <p>The status mapping still uses snapshots (spicode-8i9.1): stopped over waiting, failed over pending, the clock at exactly 2 hours, inside, past and unknown, and no check for unread, empty or missing data. Store tests in <code>store/pins.test.ts</code> (spicode-fs6m.10) cover the empty seed, the v3, v2 and legacy migrations to services only, untouched old keys, refused reads and writes, refused place and Line pins, and persisted moves. Sidebar tests in <code>components/sidebar/ProgramSidebar.test.tsx</code> (spicode-fs6m.10, .15, .18) cover Today and Upstream above the rule with no grip or pin, pinned rows in order, unpinned rows dashed until their last thread settles, the temporary row for an open page, activity order, each row kind's menu from a right-click, Shift+F10 or the context-menu key, repository links only when core read them, ⌥⇧↑ and ⌥⇧↓, focus after Unpin, drop boundaries and each mark on its own row; <code>threads/threads.test.tsx</code> (spicode-fs6m.11) covers nesting and what a fold keeps. The packaged hover rule checks that every mark drawn at rest stays visible in the same box, and rows with none still have none. Captures show rest, hover and menu, light and dark.</p>
     <p><code>SweepSegment.test.tsx</code>, Shell, PanelControls, navigation, reachability and settings tests named by spicode-1l9.7 are rewritten for the footer: no route or sheet has a top-row sweep, each tone and spinner opens the same popover actions, progress spans the hidden or off-canvas sidebar, and bad/warn/unread dot cases obey error precedence. Text rules, upstream boundary and reachability move their selectors to the footer. Packaged smoke retires the capsule's end-position rule and drag record; the 740 px one-row and 48 px drag-span rules stay unedited. It captures each footer tone, the popover, the hidden-sidebar running line and its dot and measures contrast at rest and hovered in both palettes and themes.</p>
-    <p>Pin-control, Place, service-place, palette, Line and shortcut tests (spicode-1l9.2) cover state names and titles, pin/unpin, excluded routes, the declared end slot, Find's unchanged query/highlight/focus and no open, ⌘↩ never unpinning, ⌘⇧P and dialog/overlay exclusions, and Dock/Undock. Packaged geometry at 1440, 900 and 740 px checks the end slot within 1 px with the Line sheet docked or not and both pin states, rejecting both under-800 px hiding and beside-title placement. Captures prove pin-off on hover; contrast measures Find, top-row and Line controls. Feedback path tests (spicode-1l9.3) exercise every unpin, Undo and ⌘Z at the old index, pin flash versus hidden/collapsed notice, normal Undo after expiry or another key, the pre-mounted status region, paused 8 s timer and refused writes retaining the words and Undo without a saved claim. Its packaged captures show the band and hidden-sidebar notice in both palettes and themes.</p>
+    <p>Pin tests in <code>app/pin-shortcut.test.tsx</code> (spicode-1l9.2, spicode-fs6m.10) cover ⌘⇧P pinning and unpinning the service open in the centre; no control and no effect on Upstream, Today, its tabs, a release month or an old place; nothing while Settings is open; and Find keeping the shortcut for its highlighted result. The packaged top-row smoke measures the pin control's end slot on a pinned and an unpinned service, and none on Upstream, rejecting both under-800 px hiding and an end out of place; captures show the pinned control hovered, and contrast measures Find and the top-row controls. Feedback path tests (spicode-1l9.3) exercise every unpin, Undo and ⌘Z at the old index, pin flash versus hidden/collapsed notice, normal Undo after expiry or another key, the pre-mounted status region, paused 8 s timer and refused writes retaining the words and Undo without a saved claim. Its packaged captures show the band and hidden-sidebar notice in both palettes and themes.</p>
     <p>spicode-ztze.6's packaged smoke captures About in each drawn state, the update band, the band while Undo holds the slot and both restart warnings, from fixture update states, and its reviewer compares them with these drawings.</p>
     <p>The first-sweep state, copy, retry, hand-over, retained Evidence and tray tests stay, with the sweep target in the footer. Settings keeps its keyboard, focus-return, Watch gate, banner and row-state tests. Packaged smoke on macOS and Windows captures the shell and first-sweep surfaces at 1440, 900 and 740 px; the reviewer compares these figures and the maintainer judges the running window.</p>
     <p>The sweep-settings pass checks ST-07's contract extension and protocol rules, forced all-source reads with the readiness gate and budget floor, timer restart and cooldown joins, resume and unlock, and no persistence of session status. Window tests cover every drawn Sweep now state, expired times, the moved budget and link, and the 740 px column fold. Desktop tests cover tray actions and committed dot tone, the badge and tooltip counting Today's members on the 16 Nov brief and reading "Today not read" without lines (<code>tray.test.ts</code>, spicode-djg.29), coalesced notifications, focus suppression, rung dedupe and relaunch, both outage triggers and reset on commit, click targets and every never-notify case. Its document-only bead renders this page in headless Chrome at 1440 and 740 px in light and dark; it does not run a packaged smoke.</p>
