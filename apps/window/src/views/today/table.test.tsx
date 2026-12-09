@@ -2749,7 +2749,12 @@ describe("Can wait by cause", () => {
             title: "Cut the template release",
             request: { forge: "github", repository: "Azure/osdu-spi", requestNumber: 263, url },
           },
-          ...{ status: "Open", sequence: 1, updatedAt: 1, settledAt: null, done: false },
+          status: "Open",
+          sequence: 1,
+          updatedAt: 1,
+          activeAt: 1,
+          settledAt: null,
+          unread: false,
         },
       ],
     });

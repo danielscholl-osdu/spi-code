@@ -1872,6 +1872,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     patterns: ["/briefing/today/causes/finished/#"],
     reason:
       "spicode-fs6m.3: osdu-spi's merged and closed PRs only clear a thread's pending request; no row draws them",
+    pending: true,
   },
   "today-moving-time": {
     patterns: ["/briefing/today/moving/#/time"],
