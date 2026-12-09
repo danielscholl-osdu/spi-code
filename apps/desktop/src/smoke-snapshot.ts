@@ -7,7 +7,7 @@ import { AREAS, ViewSnapshotSchema } from "@spi-code/contracts";
 import { createLeaseStore, createSnapshotStore, openRunStore } from "@spi-code/host";
 
 const fleet = "Azure/osdu-spi-stack";
-// The service names the smoke pins, so the shell sidebar shows each snapshot on every route.
+// The services the smoke opens: the sidebar draws an open service only while the tree lists it.
 export const initialSmoke = {
   headline: "Persisted Watch smoke snapshot",
   service: "smoke-persisted",

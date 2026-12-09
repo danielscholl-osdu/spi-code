@@ -143,7 +143,7 @@ it.each(["sidebar menu", "top control", "Find control", "Find shortcut"])(
           row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
         );
         const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-          (item) => item.textContent === "Unpin from sidebar",
+          (item) => item.textContent === "Unpin",
         );
         expect(item).toBeDefined();
         await act(async () => item?.click());

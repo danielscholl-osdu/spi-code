@@ -616,12 +616,12 @@ it("settles with Undo, keeps settled threads in the footer, and nests below a pi
     all(`#app-sidebar [aria-label="${name}"] [data-thread-row]`).map(
       (row) => row.dataset.threadRow,
     );
-  expect(group("Other threads")).toEqual(["t1"]);
+  expect(group("Services")).toEqual(["t1"]);
   expect(all("#app-sidebar .sidebar-thread-settle")).toEqual([]);
 
   host.statuses.set("t1", "Open");
   await act(async () => host.relist());
-  expect(group("Other threads")).toEqual(["t1"]);
+  expect(group("Services")).toEqual(["t1"]);
   await click(buttonNamed("Settle"));
   expect(document.querySelector(".settle-toast")?.textContent).toMatch(/^Settled: /);
   expect(group("Settled threads")).toEqual([]);
@@ -634,7 +634,8 @@ it("settles with Undo, keeps settled threads in the footer, and nests below a pi
     restore: true,
   });
   expect(group("Settled threads")).toEqual([]);
-  expect(group("Other threads")).toEqual(["t1"]);
+  expect(group("Services")).toEqual(["t1"]);
+  expect(group("Other threads")).toEqual([]);
   await act(async () => pin("indexer"));
   expect(group("Other threads")).toEqual([]);
   expect(all('#app-sidebar [data-nested] [data-thread-row="t1"]')).toHaveLength(1);
@@ -1749,8 +1750,10 @@ it("counts a service's Waiting threads on its Threads tab, else its Working ones
   await go("#service/partition");
   const tab = () => container.querySelector('[role="tab"][data-tab="threads"]')?.textContent;
   const sidebar = () =>
-    all("#app-sidebar [data-nested] .sidebar-thread").filter(({ dataset }) =>
-      ["Working", "Waiting on you"].includes(dataset.status ?? ""),
+    all("#app-sidebar [data-nested] .sidebar-thread").filter(
+      ({ dataset }) =>
+        ["a", "b", "c", "d"].includes(dataset.threadRow ?? "") &&
+        ["Working", "Waiting on you"].includes(dataset.status ?? ""),
     ).length;
   const tone = () =>
     container

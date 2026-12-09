@@ -97,10 +97,16 @@ export async function exerciseSupervision(options: {
 }): Promise<SupervisionReport> {
   const { window, messages, channels, storePath, firstCursor, clock } = options;
   const key = JSON.stringify(PINS_STORAGE_KEY);
+  const open = (service: string) =>
+    window.webContents.executeJavaScript(
+      `location.hash = ${JSON.stringify(`#service/${service}`)}`,
+    );
+  const hash = await window.webContents.executeJavaScript("location.hash");
   await window.webContents.executeJavaScript(`{
-    localStorage.setItem(${key}, ${JSON.stringify(JSON.stringify([initialSmoke.service, resumedSmoke.service]))});
+    localStorage.setItem(${key}, "[]");
     window.dispatchEvent(new StorageEvent("storage", { key: ${key} }));
   }`);
+  await open(initialSmoke.service);
   await displayed(window, SIDEBAR, initialSmoke.service);
   assert.equal(
     channels.length,
@@ -168,6 +174,7 @@ export async function exerciseSupervision(options: {
   };
   try {
     messages.clear();
+    await open(resumedSmoke.service);
     const resumedCursor = writeSmokeSnapshot(storePath, resumedSmoke);
     await kill();
     const hello = await messages.wait("hello");
@@ -186,6 +193,7 @@ export async function exerciseSupervision(options: {
       [`service:${resumedSmoke.service}`],
     );
     await displayed(window, SIDEBAR, resumedSmoke.service, initialSmoke.service);
+    await window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`);
     assert.equal(window.webContents.id, contentsId);
     assert.equal(window.webContents.getOSProcessId(), rendererPid);
     assert.equal(

@@ -33,7 +33,8 @@
 .section-header-label { flex: 1; }
 .section-header:hover { color: var(--text); }
 .section-header-chevron { width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .12s ease-out; }
-.pin-item { position: relative; }
+.pin-item, .service-item { position: relative; }
+.sidebar-icon-dashed :is(path, rect, line, polyline, polygon, circle) { stroke-dasharray: 2.5 2; }
 .pin-item[data-drop="before"] { box-shadow: 0 -1px 0 0 var(--accent), inset 0 1px 0 var(--accent); border-radius: 2px; }
 .pin-item[data-drop="after"] { box-shadow: 0 1px 0 0 var(--accent), inset 0 -1px 0 var(--accent); border-radius: 2px; }
 .pin-grip { display: none; position: absolute; left: -2px; top: 9px; color: var(--placeholder); pointer-events: none; }

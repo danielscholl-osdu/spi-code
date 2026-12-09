@@ -23,8 +23,10 @@
 
 import { ContextMenu } from "@base-ui/react/context-menu";
 import {
+  type DragEvent,
   Fragment,
   type KeyboardEvent,
+  type ReactElement,
   type ReactNode,
   type Ref,
   useEffect,
@@ -33,7 +35,7 @@ import {
   useState,
 } from "react";
 import { useStore } from "zustand";
-import { treeServices } from "../../app/queue.js";
+import { navigate } from "../../app/navigation.js";
 import {
   isReachable,
   lastTodayRoute,
@@ -41,18 +43,21 @@ import {
   routeLabel,
   useRegistry,
 } from "../../app/routes.js";
-import { ariaShortcut, shortcutLabel } from "../../app/shortcuts.js";
+import { ariaShortcut, isMacPlatform, shortcutLabel } from "../../app/shortcuts.js";
 import { READINESS_DOT_LABEL, readinessDot } from "../../settings/readiness.js";
 import { observePinFeedback, useJustPinned } from "../../store/pin-feedback.js";
-import { movePin, movePinBeside, unpin, usePins } from "../../store/pins.js";
+import { movePin, movePinBeside, pin, unpin, usePins } from "../../store/pins.js";
 import { selectStrip } from "../../store/strip.js";
 import type { createWatchStore } from "../../store/watch.js";
-import { newThread } from "../../threads/start.js";
+import { canStartIn, PROGRAM } from "../../threads/scopes.js";
+import { askIn, newThread } from "../../threads/start.js";
+import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
 import { Icon, type IconName } from "../icons/Icon.js";
 import { isContextMenuKey } from "../pin/PinMenu.js";
 import { PinNotice } from "../pin/PinNotice.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
+import { type ServiceRowKind, serviceEntries } from "./service-rows.js";
 import {
   STATUS_DOT_LABEL,
   type StatusDot,
@@ -83,8 +88,7 @@ function rowFor(route: Route): string {
 }
 
 type Row = {
-  pin: string;
-  /** `upstream` or `service/<id>`. */
+  /** `today`, `upstream` or `service/<id>`. */
   key: string;
   label: string;
   icon: IconName;
@@ -93,6 +97,16 @@ type Row = {
   status?: StatusRow | undefined;
   open(): void;
 };
+
+type MenuEntry =
+  | {
+      label: string;
+      run(): void;
+      disabled?: boolean;
+      /** It moves focus itself, so closing the menu leaves focus where it put it. */
+      handsFocus?: true;
+    }
+  | "separator";
 
 const MARK_ICONS: Readonly<Record<Exclude<StatusMark["kind"], "count">, IconName>> = {
   alert: "alert",
@@ -145,18 +159,23 @@ function openMenuFromKeyboard(event: KeyboardEvent<HTMLElement>): boolean {
 }
 
 /** Icon, label and status at the end; nothing on the row hides, moves or swaps. */
-function RowContent({ row }: { row: Row }) {
+function RowContent({ row, kind }: { row: Row; kind?: ServiceRowKind }) {
+  const dashed = kind !== undefined && kind !== "pinned";
   return (
     <>
-      <Icon name={row.icon} className="sidebar-icon" />
+      <Icon
+        name={row.icon}
+        className={dashed ? "sidebar-icon sidebar-icon-dashed" : "sidebar-icon"}
+      />
       <span className="sidebar-row-label">{row.label}</span>
+      {dashed && <span className="visually-hidden">, not pinned</span>}
       <ServiceMark mark={row.mark} />
       {row.status && <Mark row={row.status} />}
     </>
   );
 }
 
-function rowButtonProps(row: Row, ariaCurrent: "page" | "true" | undefined) {
+function rowButtonProps(row: Row, ariaCurrent: "page" | undefined) {
   return {
     isActive: ariaCurrent !== undefined,
     "data-sidebar-row": row.key,
@@ -170,137 +189,214 @@ function rowButtonProps(row: Row, ariaCurrent: "page" | "true" | undefined) {
   };
 }
 
-/** A row above the rule: no grip, no pin control and no menu. */
-function FixedItem({ row, ariaCurrent }: { row: Row; ariaCurrent: "page" | undefined }) {
+/** A row's right-click menu, which Shift+F10 and the context-menu key also open. */
+function RowMenu({
+  row,
+  menu,
+  pinMenu,
+  trigger,
+  children,
+}: {
+  row: Row;
+  menu: readonly MenuEntry[];
+  /** The service a pinned or unpinned row's menu is for. */
+  pinMenu?: string;
+  trigger: ReactElement;
+  children: ReactNode;
+}) {
+  const handed = useRef(false);
   return (
-    <SidebarMenuItem data-fixed={row.pin}>
-      <SidebarMenuButton {...rowButtonProps(row, ariaCurrent)}>
+    <ContextMenu.Root>
+      <ContextMenu.Trigger render={trigger}>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner>
+          <ContextMenu.Popup
+            className="pin-menu"
+            data-sidebar-menu={row.key}
+            data-pin-menu={pinMenu}
+            finalFocus={() => {
+              const back = !handed.current;
+              handed.current = false;
+              return back;
+            }}
+          >
+            {menu.map((entry, index) =>
+              entry === "separator" ? (
+                // biome-ignore lint/suspicious/noArrayIndexKey: a menu's separators stay in place
+                <ContextMenu.Separator key={index} className="sidebar-menu-separator" />
+              ) : (
+                <ContextMenu.Item
+                  key={entry.label}
+                  className="pin-menu-item"
+                  disabled={entry.disabled}
+                  onClick={() => {
+                    handed.current = entry.handsFocus === true;
+                    entry.run();
+                  }}
+                >
+                  {entry.label}
+                </ContextMenu.Item>
+              ),
+            )}
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}
+
+/** Today or Upstream: no grip and no pin, and a menu of New thread and Open. */
+function FixedItem({
+  row,
+  ariaCurrent,
+  menu,
+  buttonRef,
+}: {
+  row: Row;
+  ariaCurrent: "page" | undefined;
+  menu: readonly MenuEntry[];
+  buttonRef?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <SidebarMenuItem data-fixed={row.key}>
+      <RowMenu
+        row={row}
+        menu={menu}
+        trigger={
+          <SidebarMenuButton
+            ref={buttonRef}
+            {...rowButtonProps(row, ariaCurrent)}
+            onKeyDown={openMenuFromKeyboard}
+          />
+        }
+      >
         <RowContent row={row} />
-      </SidebarMenuButton>
+      </RowMenu>
     </SidebarMenuItem>
   );
 }
 
-function PinItem({
+const MOVE_KEYS = "Alt+Shift+ArrowUp Alt+Shift+ArrowDown";
+const moveKeysSaid = () =>
+  isMacPlatform() ? "⌥⇧↑ and ⌥⇧↓ move it." : "Alt+Shift+Up and Alt+Shift+Down move it.";
+
+function ServiceItem({
+  id,
+  kind,
   row,
   ariaCurrent,
+  menu,
   prev,
   next,
   dragging,
   buttonRef,
   onDrag,
-  onMoved,
-  onUnpinned,
+  onMove,
 }: {
+  id: string;
+  kind: ServiceRowKind;
   row: Row;
-  ariaCurrent: "page" | "true" | undefined;
+  ariaCurrent: "page" | undefined;
+  menu: readonly MenuEntry[];
   prev: string | undefined;
   next: string | undefined;
   dragging: string | null;
   buttonRef: Ref<HTMLButtonElement>;
   onDrag(pin: string | null): void;
-  onMoved(): void;
-  onUnpinned(): void;
+  onMove(target: string): void;
 }) {
   const justPinned = useJustPinned();
   const [over, setOver] = useState<"before" | "after" | null>(null);
-  const move = (target: string | undefined) => {
-    if (!target) return;
-    movePin(row.pin, target);
-    onMoved();
-  };
+  const pinned = kind === "pinned";
   return (
     <SidebarMenuItem
-      className="pin-item"
-      data-pin={row.pin}
-      data-just-pinned={justPinned === row.pin || undefined}
+      className={pinned ? "pin-item" : "service-item"}
+      data-pin={pinned ? id : undefined}
+      data-service={id}
+      data-row-kind={kind}
+      data-just-pinned={(pinned && justPinned === id) || undefined}
       data-drop={over ?? undefined}
-      draggable
-      onDragStart={(event) => {
-        if (event.dataTransfer) {
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("text/plain", row.pin);
-        }
-        onDrag(row.pin);
-      }}
-      onDragEnd={() => onDrag(null)}
-      onDragOver={(event) => {
-        if (!dragging || dragging === row.pin) return;
-        event.preventDefault();
-        const box = event.currentTarget.getBoundingClientRect();
-        setOver(event.clientY < box.top + box.height / 2 ? "before" : "after");
-      }}
-      onDragLeave={() => setOver(null)}
-      onDrop={(event) => {
-        event.preventDefault();
-        if (dragging && over) movePinBeside(dragging, row.pin, over);
-        setOver(null);
-        onDrag(null);
-      }}
-    >
-      <ContextMenu.Root>
-        <ContextMenu.Trigger
-          render={
-            <SidebarMenuButton
-              ref={buttonRef}
-              {...rowButtonProps(row, ariaCurrent)}
-              onKeyDown={(event) => {
-                if (openMenuFromKeyboard(event)) return;
-                if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-                event.preventDefault();
-                move(event.key === "ArrowUp" ? prev : next);
-              }}
-            />
+      draggable={pinned || undefined}
+      {...(pinned
+        ? {
+            onDragStart: (event: DragEvent<HTMLLIElement>) => {
+              if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", id);
+              }
+              onDrag(id);
+            },
+            onDragEnd: () => onDrag(null),
+            onDragOver: (event: DragEvent<HTMLLIElement>) => {
+              if (!dragging || dragging === id) return;
+              event.preventDefault();
+              const box = event.currentTarget.getBoundingClientRect();
+              setOver(event.clientY < box.top + box.height / 2 ? "before" : "after");
+            },
+            onDragLeave: () => setOver(null),
+            onDrop: (event: DragEvent<HTMLLIElement>) => {
+              event.preventDefault();
+              if (dragging && over) movePinBeside(dragging, id, over);
+              setOver(null);
+              onDrag(null);
+            },
           }
-        >
+        : {})}
+    >
+      <RowMenu
+        row={row}
+        menu={menu}
+        pinMenu={id}
+        trigger={
+          <SidebarMenuButton
+            ref={buttonRef}
+            {...rowButtonProps(row, ariaCurrent)}
+            {...(pinned
+              ? { "aria-description": moveKeysSaid(), "aria-keyshortcuts": MOVE_KEYS }
+              : {})}
+            onKeyDown={(event) => {
+              if (openMenuFromKeyboard(event) || !pinned) return;
+              if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey) return;
+              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+              event.preventDefault();
+              const target = event.key === "ArrowUp" ? prev : next;
+              if (target) onMove(target);
+            }}
+          />
+        }
+      >
+        {pinned && (
           <span className="pin-grip" aria-hidden>
             <Icon name="grip" size={12} stroke={2.5} />
           </span>
-          <RowContent row={row} />
-        </ContextMenu.Trigger>
-        <ContextMenu.Portal>
-          <ContextMenu.Positioner>
-            <ContextMenu.Popup className="pin-menu" data-pin-menu={row.pin}>
-              <ContextMenu.Item className="pin-menu-item" onClick={row.open}>
-                Open
-              </ContextMenu.Item>
-              <ContextMenu.Item
-                className="pin-menu-item"
-                disabled={!prev}
-                onClick={() => move(prev)}
-              >
-                Move up
-              </ContextMenu.Item>
-              <ContextMenu.Item
-                className="pin-menu-item"
-                disabled={!next}
-                onClick={() => move(next)}
-              >
-                Move down
-              </ContextMenu.Item>
-              <ContextMenu.Separator className="sidebar-menu-separator" />
-              <ContextMenu.Item
-                className="pin-menu-item"
-                onClick={() => {
-                  unpin(row.pin);
-                  onUnpinned();
-                }}
-              >
-                Unpin from sidebar
-              </ContextMenu.Item>
-            </ContextMenu.Popup>
-          </ContextMenu.Positioner>
-        </ContextMenu.Portal>
-      </ContextMenu.Root>
+        )}
+        <RowContent row={row} kind={kind} />
+      </RowMenu>
     </SidebarMenuItem>
   );
 }
 
+/** A Program thread started on Upstream, whose back link returns there. */
+function startOnUpstream() {
+  const upstream: Route = { kind: "upstream" };
+  threadStore
+    .getState()
+    .startDraft(PROGRAM, null, { label: routeLabel(upstream), route: upstream });
+  navigate({ kind: "thread", id: NEW_THREAD });
+}
+
+/** The last list the host gave: a failed list keeps the rows the last good one drew. */
+function useListedThreads(): readonly ThreadSummary[] {
+  const threads = useStore(threadStore, (state) => state.threads);
+  const last = useRef<readonly ThreadSummary[]>([]);
+  if (threads) last.current = threads;
+  return threads ?? last.current;
+}
+
 /**
- * The sidebar (PS-08): Find or ask; Today and Upstream, which are never pins; a thin rule; the
- * pinned services in the operator's order; and a footer gear that opens Settings, with a dot only
- * when Readiness needs the operator.
+ * The sidebar (PS-08): Find or ask; Today and Upstream, which are never pins; a thin rule; one list
+ * of services, the pinned ones in the operator's order and then those a thread holds; and a footer
+ * gear that opens Settings, with a dot only when Readiness needs the operator.
  */
 export function ProgramSidebar({
   store,
@@ -333,18 +429,33 @@ export function ProgramSidebar({
   useLayoutEffect(() => observePinFeedback(() => shown.current), []);
   const active = rowFor(route);
   const registry = useRegistry();
-  const services = treeServices(tree);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [moved, setMoved] = useState("");
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const todayButton = useRef<HTMLButtonElement>(null);
-  /** The pinned row to focus after the list changes; Today, if it is gone. */
-  const [focusPin, setFocusPin] = useState<{ pin: string | undefined } | null>(null);
+  /** The service row to focus after a pin change, else the next row in the order before it, else Today. */
+  const [focusAfter, setFocusAfter] = useState<{ id: string; order: readonly string[] } | null>(
+    null,
+  );
   useEffect(() => {
-    if (!focusPin) return;
-    setFocusPin(null);
-    const row = focusPin.pin === undefined ? undefined : rowRefs.current.get(focusPin.pin);
-    (row ?? todayButton.current)?.focus();
-  }, [focusPin]);
+    if (!focusAfter) return;
+    setFocusAfter(null);
+    const { id, order } = focusAfter;
+    const target = [id, ...order.slice(order.indexOf(id) + 1)]
+      .map((key) => rowRefs.current.get(key))
+      .find(Boolean);
+    (target ?? todayButton.current)?.focus();
+  }, [focusAfter]);
+  // A row React moves loses focus with it; it gets it back, and nothing else is given focus.
+  const focused = useRef<Element | null>(null);
+  focused.current = typeof document === "undefined" ? null : document.activeElement;
+  useLayoutEffect(() => {
+    const before = focused.current;
+    if (!(before instanceof HTMLElement) || !before.isConnected) return;
+    if (!before.closest("#app-sidebar") || document.activeElement === before) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    before.focus();
+  });
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
   };
@@ -352,11 +463,15 @@ export function ProgramSidebar({
     onNavigate(target);
     closeMobile();
   };
+  const start = (begin: () => void) => () => {
+    begin();
+    closeMobile();
+  };
   const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
+  const threadsOn = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
   const upstream: Route = { kind: "upstream" };
   const upstreamRow: Row | undefined = isReachable(upstream, registry)
     ? {
-        pin: "upstream",
         key: "upstream",
         label: routeLabel(upstream),
         icon: "upstream",
@@ -365,23 +480,68 @@ export function ProgramSidebar({
         open: go(upstream),
       }
     : undefined;
-  const rows = usePins().flatMap((pin): Row[] => {
-    const target: Route = { kind: "service", id: pin };
-    if (!services.includes(pin) || !isReachable(target, registry)) return [];
-    return [
+  const todayItem: Row | undefined = isReachable({ kind: "today" }, registry)
+    ? {
+        key: "today",
+        label: "Today",
+        icon: "sun",
+        status: today,
+        open: () => go(lastTodayRoute())(),
+      }
+    : undefined;
+  const fixedMenu = (row: Row, newLabel: string, begin: () => void): MenuEntry[] => [
+    ...(threadsOn ? [{ label: newLabel, run: start(begin), handsFocus: true as const }] : []),
+    { label: "Open", run: row.open },
+  ];
+
+  const pins = usePins();
+  const listed = useListedThreads();
+  const servicesOn = isReachable({ kind: "service", id: "" }, registry);
+  const entries = servicesOn
+    ? serviceEntries({
+        pins,
+        threads: listed,
+        tree,
+        open: route.kind === "service" ? route.id : undefined,
+      })
+    : [];
+  const order = entries.map(({ id }) => id);
+  const pinnedIds = entries.filter(({ kind }) => kind === "pinned").map(({ id }) => id);
+  const services = entries.map(({ id, kind }) => {
+    const row: Row = {
+      key: `service/${id}`,
+      label: id,
+      icon: "box",
+      mark: serviceMark(body, id),
+      open: go({ kind: "service", id }),
+    };
+    const pinned = kind === "pinned";
+    const menu: MenuEntry[] = [
+      ...(threadsOn
+        ? [
+            {
+              label: `New thread in ${row.label}`,
+              run: start(() => askIn(id)),
+              disabled: !canStartIn(id, tree),
+              handsFocus: true as const,
+            },
+          ]
+        : []),
+      { label: `Open ${row.label}`, run: row.open },
+      "separator",
       {
-        pin,
-        key: `service/${pin}`,
-        label: pin,
-        icon: "box",
-        mark: serviceMark(body, pin),
-        open: go(target),
+        label: pinned ? "Unpin" : "Pin",
+        handsFocus: true,
+        run: () => {
+          if (pinned) unpin(id);
+          else pin(id);
+          setFocusAfter({ id, order });
+        },
       },
     ];
+    const at = pinnedIds.indexOf(id);
+    return { id, kind, row, menu, prev: pinnedIds[at - 1], next: pinnedIds[at + 1] };
   });
-
-  const todayReachable = isReachable({ kind: "today" }, registry);
-  const threadsOn = isReachable({ kind: "thread", id: "new" }, registry);
   const threadRows = useSidebarThreads();
 
   return (
@@ -424,54 +584,53 @@ export function ProgramSidebar({
           )}
         </div>
         <SidebarMenu aria-label="Program" data-group="fixed">
-          {todayReachable && (
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                ref={todayButton}
-                isActive={active === "today"}
-                data-sidebar-row="today"
-                data-status={today.status}
-                data-classification={today.classification}
-                title={today.sentence}
-                aria-current={active === "today" ? "page" : undefined}
-                onClick={() => go(lastTodayRoute())()}
-              >
-                <Icon name="sun" className="sidebar-icon" />
-                <span className="sidebar-row-label">Today</span>
-                <Mark row={today} />
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+          {todayItem && (
+            <FixedItem
+              row={todayItem}
+              ariaCurrent={ariaCurrent(todayItem)}
+              buttonRef={todayButton}
+              menu={fixedMenu(todayItem, "New Program thread", () => askIn(PROGRAM))}
+            />
           )}
-          {upstreamRow && <FixedItem row={upstreamRow} ariaCurrent={ariaCurrent(upstreamRow)} />}
+          {upstreamRow && (
+            <FixedItem
+              row={upstreamRow}
+              ariaCurrent={ariaCurrent(upstreamRow)}
+              menu={fixedMenu(upstreamRow, "New thread", startOnUpstream)}
+            />
+          )}
         </SidebarMenu>
         <hr className="sidebar-rule" />
       </SidebarHeader>
       <SidebarContent>
-        {rows.length > 0 && (
-          <SidebarGroup data-group="pinned">
-            <SidebarMenu aria-label="Pinned">
-              {rows.map((row, index) => (
-                <Fragment key={row.pin}>
-                  <PinItem
+        {services.length > 0 && (
+          <SidebarGroup data-group="services">
+            <SidebarMenu aria-label="Services">
+              {services.map(({ id, kind, row, menu, prev, next }) => (
+                <Fragment key={id}>
+                  <ServiceItem
+                    id={id}
+                    kind={kind}
                     row={row}
                     ariaCurrent={ariaCurrent(row)}
-                    prev={rows[index - 1]?.pin}
-                    next={rows[index + 1]?.pin}
+                    menu={menu}
+                    prev={prev}
+                    next={next}
                     dragging={dragging}
                     buttonRef={(button) => {
-                      if (button) rowRefs.current.set(row.pin, button);
-                      else rowRefs.current.delete(row.pin);
+                      if (button) rowRefs.current.set(id, button);
+                      else rowRefs.current.delete(id);
                     }}
                     onDrag={setDragging}
-                    onMoved={() => setFocusPin({ pin: row.pin })}
-                    onUnpinned={() =>
-                      setFocusPin({ pin: rows[index + 1]?.pin ?? rows[index - 1]?.pin })
-                    }
+                    onMove={(target) => {
+                      movePin(id, target);
+                      setFocusAfter({ id, order });
+                      const to = pinnedIds.indexOf(target);
+                      setMoved(`${row.label} moved to ${to + 1} of ${pinnedIds.length}.`);
+                    }}
                   />
                   {threadRows
-                    .filter(
-                      (thread) => thread.status !== "Settled" && thread.thread.scope === row.pin,
-                    )
+                    .filter((thread) => thread.status !== "Settled" && thread.thread.scope === id)
                     .map((thread) => (
                       <ThreadRow
                         key={thread.id}
@@ -486,10 +645,13 @@ export function ProgramSidebar({
             </SidebarMenu>
           </SidebarGroup>
         )}
+        <p className="visually-hidden" role="status" data-sidebar-moved>
+          {moved}
+        </p>
         {threadsOn && (
           <OtherThreads
             threads={threadRows}
-            nestedScopes={rows.map((row) => row.pin)}
+            nestedScopes={order}
             route={route}
             onNavigate={(target) => go(target)()}
           />

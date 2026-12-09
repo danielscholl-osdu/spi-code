@@ -780,7 +780,7 @@ it.each(["failed", "stale"] as const)(
   },
 );
 
-it("shows each pinned snapshot service in the sidebar on every route, as the packaged smoke reads it", async () => {
+it("shows each pinned service in the sidebar on every route, whatever the tree lists, as the packaged smoke reads it", async () => {
   localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["smoke-persisted", "smoke-resumed"]));
   const previousState = watchStore.getState();
   let receive: Parameters<typeof window.spi.onMessage>[0] | undefined;
@@ -811,7 +811,7 @@ it("shows each pinned snapshot service in the sidebar on every route, as the pac
     await act(async () => root.render(<Shell />));
     const sidebar = () => container.querySelector<HTMLElement>("#app-sidebar");
     expect(sidebar()?.getAttribute("data-state")).toBe("expanded");
-    expect(sidebar()?.textContent).not.toContain("smoke-persisted");
+    expect(sidebar()?.textContent).toContain("smoke-persisted");
     await deliver(1, "smoke-persisted");
     for (const hash of ["#today", "#environment", "#service/smoke-persisted"]) {
       await act(async () => {
@@ -822,7 +822,7 @@ it("shows each pinned snapshot service in the sidebar on every route, as the pac
     }
     await deliver(2, "smoke-resumed");
     expect(sidebar()?.textContent).toContain("smoke-resumed");
-    expect(sidebar()?.textContent).not.toContain("smoke-persisted");
+    expect(sidebar()?.textContent).toContain("smoke-persisted");
   } finally {
     await act(async () => root.unmount());
     container.remove();

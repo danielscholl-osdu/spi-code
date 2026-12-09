@@ -361,9 +361,9 @@ it("opens a service result and pins it on Ctrl+Enter, and keeps it pinned when p
 it("opens Upstream and each of Today's tabs on Ctrl+Enter without a pin", async () => {
   localStorage.setItem(PINS_STORAGE_KEY, "[]");
   const pinned = () =>
-    [...container.querySelectorAll('ul[aria-label="Pinned"] .sidebar-row-label')].map(
-      (label) => label.textContent,
-    );
+    [
+      ...container.querySelectorAll('ul[aria-label="Services"] li[data-pin] .sidebar-row-label'),
+    ].map((label) => label.textContent);
   for (const [name, kind, hash, title] of [
     ["Upstream", "page", "#upstream", "Upstream"],
     ["Template", "Today", "#today/template", "Today"],

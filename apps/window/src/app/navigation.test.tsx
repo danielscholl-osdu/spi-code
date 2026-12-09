@@ -176,7 +176,7 @@ it("lists only registered places in the sidebar and Find, and falls back from th
   expect(rows("Program")).toEqual(["Today"]);
   expect(rows("Inbox")).toEqual([]);
   expect(rows("Places")).toEqual([]);
-  expect(rows("Pinned")).toEqual(["partition", "entitlements", "legal", "schema", "file"]);
+  expect(rows("Services")).toEqual(["partition", "entitlements", "legal", "schema", "file"]);
   expect(nav?.querySelector('ul[aria-label="Lenses"]')).toBeNull();
   expect(nav?.textContent).not.toMatch(/Upstream|Setup|Flow/);
 

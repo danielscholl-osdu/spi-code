@@ -715,7 +715,7 @@ async function measure(
             const label = item.getAttribute("aria-label") || item.textContent.replace(/\\s+/g, " ").trim().slice(0, 40) || item.tagName.toLowerCase();
             return bounds.width > 0 && bounds.height > 0 && bounds.y < 44 ? [{ label, rect: bounds }] : [];
           });
-        return { rule: "drag", services: document.querySelectorAll('ul[aria-label="Pinned"] [data-sidebar-row^="service/"]').length,
+        return { rule: "drag", services: document.querySelectorAll('ul[aria-label="Services"] [data-sidebar-row^="service/"]').length,
           controls, clear, viewport, centre: rect(element(".centre-bar")),
           regions, targets };
       }
@@ -1651,8 +1651,12 @@ export async function captureSmokeViews(
             cursor: scheduledCursor + 300,
             tree: [...snapshot.tree, { id: `service:${UNMARKED_SERVICE}`, status: "incomplete" }],
           });
-          await captureSidebarPins(window, output, appearance, (condition) =>
-            rendered(window, condition),
+          await captureSidebarPins(
+            window,
+            output,
+            appearance,
+            (condition) => rendered(window, condition),
+            (threads) => fixture(window, "threads.result", { threads }),
           );
           const searchWork = serviceSnapshot.services?.find(
             ({ service }) => service === "search",

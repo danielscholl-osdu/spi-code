@@ -23,7 +23,7 @@ export interface SidebarMark {
 
 export interface SidebarRow {
   row: string;
-  group: "fixed" | "pinned";
+  group: "fixed" | "pinned" | "unpinned" | "temporary";
   rest: SidebarMark[];
   hover: SidebarMark[];
 }
@@ -78,7 +78,7 @@ function sidebarMarks(only: string | null) {
     .filter((button) => only === null || button.getAttribute("data-sidebar-row") === only)
     .map((button) => ({
       row: button.getAttribute("data-sidebar-row") ?? "",
-      group: button.closest("[data-group=pinned]") ? "pinned" : "fixed",
+      group: button.closest("li[data-row-kind]")?.getAttribute("data-row-kind") ?? "fixed",
       marks: [...button.querySelectorAll(".sidebar-mark")]
         .filter((mark) => {
           const { width, height } = mark.getBoundingClientRect();
@@ -104,19 +104,40 @@ const HOVERED = "entitlements";
 export const UNMARKED_SERVICE = "smoke-unmarked";
 /** A blocked service, two waiting ones, and one that draws no mark. */
 const PINS = [HOVERED, "legal", "schema", UNMARKED_SERVICE] as const;
+/** A service the tree lists and no pin holds: a thread gives it a dashed row. */
+const THREADED = "partition";
+/** A service the tree lists, no pin and no thread: its open page gives it a temporary row. */
+const OPENED = "file";
 /** The old hover hide, without the unpin button it once made room for. */
 const OLD_HOVER_HIDE = ".pin-item:hover .sidebar-mark { visibility: hidden; }";
 
+/** The one thread the services capture lists: Waiting on you, in THREADED. */
+export function sidebarThread(at: number) {
+  return {
+    id: "smoke-sidebar-thread",
+    thread: { scope: THREADED, title: "Why is the sync behind?" },
+    status: "Waiting on you" as const,
+    sequence: 1,
+    updatedAt: at,
+    settledAt: null,
+    activeAt: at,
+    lastOutcome: "completed" as const,
+    unread: false,
+  };
+}
+
 /**
- * The sidebar with stored pins: the hover rule on Today, Upstream and every pinned row, its
- * broken-rule proof in light, and captures at rest, with a pinned row hovered, and with its menu
- * open. The caller's snapshot names UNMARKED_SERVICE in its tree.
+ * The sidebar with stored pins: the hover rule on Today, Upstream and every service row, its
+ * broken-rule proof in light, and captures at rest, with a pinned row hovered, with its menu open,
+ * and with a service a thread holds and one whose page is open. The caller's snapshot names
+ * UNMARKED_SERVICE, THREADED and OPENED in its tree; `threads` lists threads as the host would.
  */
 export async function captureSidebarPins(
   window: BrowserWindow,
   output: string,
   appearance: "light" | "dark",
   rendered: (condition: string) => Promise<void>,
+  threads: (list: readonly ReturnType<typeof sidebarThread>[]) => void,
 ): Promise<void> {
   const js = <T>(source: string): Promise<T> => window.webContents.executeJavaScript(source);
   const debug = window.webContents.debugger;
@@ -187,7 +208,7 @@ export async function captureSidebarPins(
   await store(JSON.stringify(PINS));
   try {
     await rendered(
-      `${JSON.stringify(PINS.map((pin) => `service/${pin}`))}.every((row) => document.querySelector('#app-sidebar [data-group=pinned] [data-sidebar-row="' + row + '"]')) && document.querySelector('#app-sidebar [data-group=fixed] [data-sidebar-row=upstream]') && document.querySelector('[data-sidebar-row=${hoveredRow}] .sidebar-mark')`,
+      `${JSON.stringify(PINS.map((pin) => `service/${pin}`))}.every((row) => document.querySelector('#app-sidebar [data-group=services] li[data-pin] [data-sidebar-row="' + row + '"]')) && document.querySelector('#app-sidebar [data-group=fixed] [data-sidebar-row=upstream]') && document.querySelector('[data-sidebar-row=${hoveredRow}] .sidebar-mark')`,
     );
     assert.deepEqual(
       await js<string[]>(
@@ -261,9 +282,74 @@ export async function captureSidebarPins(
       `document.querySelector('[data-pin-menu="${HOVERED}"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
     );
     await rendered(`!document.querySelector('[data-pin-menu="${HOVERED}"]')`);
+    const hash = await js<string>("location.hash");
+    threads([sidebarThread(Date.now())]);
+    await js(`location.hash = "#service/${OPENED}"`);
+    await rendered(
+      `document.querySelector('#app-sidebar li[data-row-kind=temporary] [data-sidebar-row="service/${OPENED}"]') && document.querySelector('#app-sidebar li[data-row-kind=unpinned] [data-sidebar-row="service/${THREADED}"]')`,
+    );
+    const listed = await js<{ kind: string; name: string; dashed: boolean }[]>(
+      `[...document.querySelectorAll("#app-sidebar ul[aria-label=Services] > li[data-service]")].map((item) => ({ kind: item.dataset.service + ":" + item.dataset.rowKind, name: item.querySelector("[data-sidebar-row]").textContent, dashed: !!item.querySelector(".sidebar-icon-dashed") }))`,
+    );
+    assert.deepEqual(
+      listed.map(({ kind }) => kind),
+      [...PINS.map((pin) => `${pin}:pinned`), `${THREADED}:unpinned`, `${OPENED}:temporary`],
+      "Sidebar lists pins in order, then the threaded service, then the open one",
+    );
+    for (const { kind, name, dashed } of listed) {
+      const pinned = kind.endsWith(":pinned");
+      assert.equal(dashed, !pinned, `${kind} draws ${pinned ? "a solid" : "a dashed"} icon`);
+      assert.equal(name.includes(", not pinned"), !pinned, `${kind} says whether it is pinned`);
+    }
+    assert(
+      await js<boolean>(
+        `!!document.querySelector('#app-sidebar [data-sidebar-row="service/${OPENED}"][data-active=true]') && document.querySelectorAll("#app-sidebar [data-active=true]").length === 1`,
+      ),
+      "Only the open service draws the raised row",
+    );
+    const services = await measure();
+    assertSidebarHover(services);
+    await rendered("true");
+    await capture(`sidebar-services-${appearance}.png`, sidebar);
+    await js(`{
+      const button = document.querySelector('#app-sidebar [data-sidebar-row="service/${THREADED}"]');
+      button.focus();
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
+    }`);
+    await rendered(`document.querySelector('[data-pin-menu="${THREADED}"]')`);
+    const threadsOn = await js<boolean>(
+      `!!document.querySelector("#app-sidebar .sidebar-compose")`,
+    );
+    assert.deepEqual(
+      await js<string[]>(
+        `[...document.querySelectorAll('[data-pin-menu="${THREADED}"] [role=menuitem]')].map((item) => item.textContent)`,
+      ),
+      [...(threadsOn ? [`New thread in ${THREADED}`] : []), `Open ${THREADED}`, "Pin"],
+      "An unpinned row's menu holds New thread, Open and Pin",
+    );
+    const unpinnedMenu = await js<Box>(`(() => {
+      const sidebar = document.querySelector("#app-sidebar[data-state=expanded]").getBoundingClientRect();
+      const menu = document.querySelector('[data-pin-menu="${THREADED}"]').getBoundingClientRect();
+      const x = Math.floor(Math.min(sidebar.x, menu.x));
+      const y = Math.floor(Math.min(sidebar.y, menu.y));
+      return { x, y, width: Math.ceil(Math.max(sidebar.right, menu.right + 8)) - x, height: Math.ceil(Math.max(sidebar.bottom, menu.bottom + 8)) - y };
+    })()`);
+    await capture(`sidebar-services-menu-${appearance}.png`, unpinnedMenu);
+    await js(
+      `document.querySelector('[data-pin-menu="${THREADED}"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+    );
+    await rendered(`!document.querySelector('[data-pin-menu="${THREADED}"]')`);
+    threads([]);
+    await js(`location.hash = ${JSON.stringify(hash)}`);
+    await rendered(
+      `!document.querySelector('#app-sidebar li[data-row-kind=unpinned], #app-sidebar li[data-row-kind=temporary]')`,
+    );
+    console.log(
+      `Packaged sidebar services ${appearance}: ${listed.length} rows, ${THREADED} held by a thread and ${OPENED} open, each dashed and not pinned`,
+    );
     writeFileSync(
       join(output, `sidebar-pins-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Sidebar pins</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}</style><h1>Sidebar pins / ${appearance}</h1><p>Design: design/spi-code-today-tabs.md decisions 17 and 18 (epic spicode-fs6m). Today and Upstream sit at the top with no pin, then a thin rule, then the pinned services: entitlements (blocked, a filled count), legal and schema (waiting, an outlined count) and ${UNMARKED_SERVICE} (no mark). No Environment or Template row and no Pinned header. Hovering adds only the background and the grip.</p><figure><figcaption>At rest</figcaption><img src="sidebar-pins-rest-${appearance}.png" alt="Sidebar at rest"></figure><figure><figcaption>${HOVERED} hovered</figcaption><img src="sidebar-pins-hover-${appearance}.png" alt="Sidebar with a Pinned row hovered"></figure><figure><figcaption>${HOVERED} menu open</figcaption><img src="sidebar-pins-menu-${appearance}.png" alt="Sidebar with a Pinned row's menu open"></figure>`,
+      `<!doctype html><meta charset="utf-8"><title>Sidebar pins</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}</style><h1>Sidebar services / ${appearance}</h1><p>Design: design/spi-code-today-tabs.md decisions 17 to 23 (epic spicode-fs6m). Today and Upstream sit at the top with no pin, then a thin rule, then one list of services: the pinned ones in order, entitlements (blocked, a filled count), legal and schema (waiting, an outlined count) and ${UNMARKED_SERVICE} (no mark); then ${THREADED}, which a waiting thread holds, and ${OPENED}, whose page is open, both with a dashed icon. No Environment or Template row and no Pinned header. Hovering adds only the background and the grip.</p><figure><figcaption>At rest</figcaption><img src="sidebar-pins-rest-${appearance}.png" alt="Sidebar at rest"></figure><figure><figcaption>${HOVERED} hovered</figcaption><img src="sidebar-pins-hover-${appearance}.png" alt="Sidebar with a Pinned row hovered"></figure><figure><figcaption>${HOVERED} menu open</figcaption><img src="sidebar-pins-menu-${appearance}.png" alt="Sidebar with a Pinned row's menu open"></figure><figure><figcaption>${THREADED} held by a thread, ${OPENED} open</figcaption><img src="sidebar-services-${appearance}.png" alt="Sidebar with an unpinned and a temporary service row"></figure><figure><figcaption>${THREADED} menu open</figcaption><img src="sidebar-services-menu-${appearance}.png" alt="Sidebar with an unpinned row's menu open"></figure>`,
     );
   } finally {
     await unforce();

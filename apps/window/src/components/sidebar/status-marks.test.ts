@@ -98,6 +98,16 @@ const failed =
     held.envelope.state = "failed";
   };
 
+/** An area read in part: the sweep cut its list short. */
+const cut =
+  (area: ViewSnapshot["areas"][number]["area"]): Change =>
+  (body) => {
+    const held = body.areas.find((entry) => entry.area === area);
+    if (!held) throw new Error(`Fixture needs the ${area} area`);
+    held.envelope.state = "incomplete";
+    held.envelope.completeness = { kind: "cut", reason: "page-limit", read: 50, total: 80 };
+  };
+
 const noFleet: Change = (body) => {
   delete body.briefing.today?.fleet;
 };
@@ -147,6 +157,8 @@ const today: [string, Change[], StatusMark | undefined][] = [
   ["a count beside a source no row stands on", [rows("waiting:port"), failed("auth")], amber(1)],
   ["nothing found and a source not read", [failed("radar")], TRIANGLE],
   ["nothing found and no fleet", [noFleet], TRIANGLE],
+  ["a partial read with no action", [cut("github")], TRIANGLE],
+  ["a partial read with no action while work runs", [cut("github"), syncing], TRIANGLE],
   ["no action while work runs", [syncing], CHECK],
   ["no action needed", [], CHECK],
   ["maintenance alone, which is no action", [environment({ state: "maintenance" })], CHECK],
