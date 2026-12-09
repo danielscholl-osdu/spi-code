@@ -76,6 +76,7 @@ const issueFact = z.object({
   association: z.string().optional(),
   bot: z.boolean().optional(),
   labels: strings,
+  labelsCut: z.literal(true).optional(),
   comments: z.number(),
   halt: z.string().optional(),
 });

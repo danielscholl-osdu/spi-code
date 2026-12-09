@@ -59,6 +59,8 @@ export interface IssueFact {
   // Opened by a GitHub App, such as the sync engine.
   bot?: boolean;
   labels: string[];
+  // The label list read is short of the issue's labels, so a label's absence is not proved.
+  labelsCut?: true;
   comments: number;
   halt?: string;
 }

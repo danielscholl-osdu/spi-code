@@ -184,6 +184,7 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
   ["failing", "main", [station("main", { state: "stopped", word: "Red" })], "✕ Failing (bad)"],
   ["building", "main", [station("main", { state: "in-progress" })], "◐ Running (work)"],
   ["not read", "main", [notRead("main")], "⚠ ?"],
+  ["not read, with a human-required issue", "main", [notRead("main"), issues({ human: 1 })], "⚠ ?"],
   ["none", "template", [], "0"],
   ["to approve", "template", [row("template", "to approve")], "To approve (warn)"],
   ["open", "template", [door("template", { count: 1, prs: [PR] })], "1"],
@@ -263,6 +264,7 @@ it.each<[string, Change[], string]>([
   ],
   ["a Dependabot PR", [door("dependabot", { count: 1 })], "holding"],
   ["one human-required issue", [issues({ human: 1 })], "holding"],
+  ["a human-required issue and Main not read", [issues({ human: 1 }), notRead("main")], "holding"],
   [
     "an other issue and a release PR",
     [issues({ other: 1 }), door("release", { count: 1, prs: [PR] }), releasePr("2d")],

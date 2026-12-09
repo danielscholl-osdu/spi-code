@@ -67,7 +67,7 @@ interface RawIssue {
   updatedAt: string;
   author?: { __typename?: string; login?: string } | null;
   authorAssociation?: string;
-  labels?: { nodes?: ({ name: string } | null)[] };
+  labels?: { totalCount?: number; nodes?: ({ name: string } | null)[] };
   comments?: { totalCount?: number };
   body?: string | null;
   closedAt?: string | null;
@@ -208,6 +208,9 @@ export function parseHalt(body: string | null | undefined): string | undefined {
 
 function parseIssue(repo: string, i: RawIssue): IssueFact {
   const labels = (i.labels?.nodes ?? []).flatMap((label) => label ? [label.name] : []);
+  const total = i.labels?.totalCount;
+  const labelsCut = !Array.isArray(i.labels?.nodes) || labels.length !== i.labels.nodes.length ||
+    typeof total !== "number" || total > labels.length;
   return {
     repo,
     number: i.number,
@@ -219,6 +222,7 @@ function parseIssue(repo: string, i: RawIssue): IssueFact {
     association: i.authorAssociation ?? undefined,
     ...(i.author?.__typename === "Bot" ? { bot: true } : {}),
     labels,
+    ...(labelsCut ? { labelsCut: true as const } : {}),
     comments: i.comments?.totalCount ?? 0,
     halt: labels.includes("sync-failed") ? parseHalt(i.body) : undefined,
   };

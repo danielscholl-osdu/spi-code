@@ -13,7 +13,7 @@ import {
   todayMembers,
   type ViewSnapshot,
 } from "@spi-code/contracts";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   navigate,
   openEvidence,
@@ -201,8 +201,9 @@ export function sortForks(
   for (const fork of rest.forks) {
     const home = homes.get(fork);
     const issues = forkIssues(works.get(fork));
-    if (!home || readings.get(fork)?.unread) unread.push(fork);
-    else if (members.has(fork) || holdsWork(home) || issuesHold(issues)) holding.push(fork);
+    if (issuesHold(issues)) holding.push(fork);
+    else if (!home || readings.get(fork)?.unread) unread.push(fork);
+    else if (members.has(fork) || holdsWork(home)) holding.push(fork);
     else if (!issuesQuiet(issues)) unread.push(fork);
     else {
       folded.push(fork);
@@ -476,6 +477,13 @@ function openParts(snapshot: Pick<ViewSnapshot, "briefing">, fork: string) {
   };
 }
 
+/** A pull request routed to its fork's row, focused the next time Forks shows that row open. */
+let pendingPull: { fork: string; url: string } | null = null;
+
+export function focusForkPull(fork: string, url: string) {
+  pendingPull = { fork, url };
+}
+
 /** The links a fork's opened row draws as pills. */
 export function openForkLinks(snapshot: Pick<ViewSnapshot, "briefing">, fork: string) {
   const { yours, causes } = openParts(snapshot, fork);
@@ -603,13 +611,31 @@ export function Forks({
   const id = useId();
   const [unfolded, setUnfolded] = useState(false);
   const selection = useOpenSelection();
+  const section = useRef<HTMLElement>(null);
+  const open = selection?.kind === "fork" ? selection.id : undefined;
+  useEffect(() => {
+    const target = pendingPull;
+    const rows = section.current?.querySelectorAll<HTMLElement>(
+      "tr[data-fork], tr[data-open-fork]",
+    );
+    if (!target || target.fork !== open || !rows) return;
+    const row = [...rows].find(({ dataset }) => dataset.fork === target.fork);
+    if (!row) return;
+    pendingPull = null;
+    const body = [...rows].find(({ dataset }) => dataset.openFork === target.fork);
+    const pull = [...(body?.querySelectorAll<HTMLElement>("[href]") ?? [])].find(
+      (link) => link.getAttribute("href") === target.url,
+    );
+    const control = pull ?? row.querySelector<HTMLElement>(".forks-toggle");
+    control?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    control?.focus({ preventScroll: true });
+  });
   if (!fleet) return <p className="today-not-read">The forks were not read.</p>;
 
   const sorted = sortForks(snapshot, fleet);
   const { homes, readings, yours, holding, unread: unreadForks, folded } = sorted;
   const { rest } = fleet.forks;
   const services = new Set([...yours, ...rest.forks]);
-  const open = selection?.kind === "fork" ? selection.id : undefined;
   const showFolded = unfolded || (open !== undefined && folded.includes(open));
   const headline = foldHeadline(sorted);
   const props = (column: Column) => ({
@@ -664,7 +690,7 @@ export function Forks({
     );
   };
   return (
-    <section data-section="forks" aria-labelledby={id}>
+    <section data-section="forks" aria-labelledby={id} ref={section}>
       <h2 className="forks-head" id={id}>
         {forksWord(services.size)}
         <span className="forks-total">{pullsTotal(snapshot, fleet)} open pull requests</span>

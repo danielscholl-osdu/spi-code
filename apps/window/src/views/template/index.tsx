@@ -19,6 +19,7 @@ import { Popover } from "../../components/popover/Popover.js";
 import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
+import { focusForkPull } from "../today/Forks.js";
 import { QueueRow } from "./QueueRow.js";
 import { Rollout, rolloutLadder } from "./Rollout.js";
 import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
@@ -89,7 +90,8 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
   const rline = marked?.kind === "rline" ? marked.id : undefined;
   useEffect(() => {
     if (!snapshot || rline === undefined) return;
-    const { route, open } = rlineTarget(rline, snapshot);
+    const { route, open, pull } = rlineTarget(rline, snapshot);
+    if (open && pull) focusForkPull(open.id, pull);
     if (route.kind !== "engineering-system") replaceRoute(route);
     setOpenSelection(open ?? null);
   }, [snapshot, rline]);

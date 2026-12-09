@@ -58,17 +58,25 @@ async function mountForks(body: ViewSnapshot) {
   );
 }
 
+const PULL_58 = "https://github.com/Azure/osdu-spi-storage/pull/58";
+
 async function expectForksRowAtDrawnPull(body: ViewSnapshot) {
   expect(window.location.hash).toBe("#today/forks");
   expect(openSelection()).toEqual({ kind: "fork", id: "storage" });
+  const revealed: Element[] = [];
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    revealed.push(this);
+  });
   await mountForks(body);
+  scroll.mockRestore();
   const row = container.querySelector('tr[data-fork="storage"]');
   expect(row?.getAttribute("data-open")).toBe("true");
-  expect(
-    container.querySelector(
-      '[data-open-fork="storage"] [href="https://github.com/Azure/osdu-spi-storage/pull/58"]',
-    ),
-  ).not.toBeNull();
+  const pull = container.querySelector(`[data-open-fork="storage"] [href="${PULL_58}"]`);
+  expect(pull).not.toBeNull();
+  expect(document.activeElement).toBe(pull);
+  expect(revealed).toEqual([pull]);
 }
 
 it("opens a held selection for a storage issue at that issue on storage's PRs and issues tab", async () => {
@@ -126,4 +134,20 @@ it("opens the Evidence URL for a PR Forks draws at the Forks row, expanded", asy
   leave(DRAWN);
   await mountTemplate(body);
   await expectForksRowAtDrawnPull(body);
+});
+
+it("focuses the routed row when it no longer draws the PR", async () => {
+  const body = loadFixture("snapshot-1106.json");
+  setOpenSelection({ kind: "rline", id: DRAWN });
+  await mountTemplate(body);
+  const moved = structuredClone(body);
+  for (const line of moved.briefing.lines ?? [])
+    for (const member of line.members)
+      if (member.primary?.url === PULL_58)
+        member.primary = { ...member.primary, url: `${PULL_58}0` };
+  await mountForks(moved);
+  expect(container.querySelector(`[href="${PULL_58}"]`)).toBeNull();
+  expect(document.activeElement).toBe(
+    container.querySelector('tr[data-fork="storage"] .forks-toggle'),
+  );
 });
