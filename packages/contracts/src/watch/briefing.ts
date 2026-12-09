@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
-import { AreaNameSchema, IdentifierSchema, ObservedAtSchema } from "./evidence.js";
+import {
+  AreaNameSchema,
+  IdentifierSchema,
+  ObservedAtSchema,
+  ReadRecordSchema,
+} from "./evidence.js";
 import {
   CanWaitCausesSchema,
   TodayFleetSchema,
@@ -295,6 +300,63 @@ export const LifecycleLaneSchema = z.strictObject({
   total: z.int().nonnegative(),
   text: z.string(),
 });
+export const TemplateStageSchema = z.enum([
+  "dispatching",
+  "to-dispatch",
+  "pr-open",
+  "checking",
+  "merged-verifying",
+  "failed",
+  "verified",
+  "unread",
+]);
+export const TemplateProjectionSchema = z.strictObject({
+  forks: z.array(
+    z.strictObject({
+      service: IdentifierSchema,
+      stage: TemplateStageSchema,
+      behind: z.int().nonnegative().optional(),
+      adopted: IdentifierSchema.optional(),
+      prTarget: z.enum(["current", "older", "unread"]).optional(),
+      nextBatch: z.boolean(),
+    }),
+  ),
+  groups: z.array(
+    z.strictObject({
+      adopted: IdentifierSchema.optional(),
+      behind: z.int().nonnegative().optional(),
+      services: z.array(IdentifierSchema),
+    }),
+  ),
+  batch: z
+    .strictObject({
+      state: z.enum(["ready", "held", "unavailable"]),
+      verb: z.literal("sync-template"),
+      label: z.string().optional(),
+      count: z.int().nonnegative(),
+      targets: z.array(IdentifierSchema),
+      excludedUnread: z.int().nonnegative(),
+    })
+    .refine(({ count, targets }) => count === targets.length, {
+      message: "Batch count differs from its targets",
+      path: ["count"],
+    }),
+});
+export const TemplateRunsSchema = z.strictObject({
+  state: z.enum(["read", "empty", "partial", "not-read"]),
+  rows: z.array(
+    z.strictObject({
+      id: z.int().positive(),
+      workflow: z.string(),
+      title: z.string().optional(),
+      status: z.string(),
+      result: z.string(),
+      at: ObservedAtSchema,
+      url: z.url({ protocol: /^https$/ }),
+    }),
+  ),
+  read: ReadRecordSchema.optional(),
+});
 export const PlaceVisualSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("pips"),
@@ -315,6 +377,8 @@ export const PlaceVisualSchema = z.discriminatedUnion("kind", [
     kind: z.literal("rollout"),
     target: IdentifierSchema,
     slots: z.array(SlotSchema),
+    projection: TemplateProjectionSchema.optional(),
+    runs: TemplateRunsSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("forkColumns"),
@@ -838,6 +902,8 @@ export type SinceRow = z.infer<typeof SinceRowSchema>;
 export type Since = z.infer<typeof SinceSchema>;
 export type PlaceId = z.infer<typeof PlaceIdSchema>;
 export type PlaceVisual = z.infer<typeof PlaceVisualSchema>;
+export type TemplateProjection = z.infer<typeof TemplateProjectionSchema>;
+export type TemplateRuns = z.infer<typeof TemplateRunsSchema>;
 export type PlaceRow = z.infer<typeof PlaceRowSchema>;
 export type HorizonStage = z.infer<typeof HorizonStageSchema>;
 export type HorizonCard = z.infer<typeof HorizonCardSchema>;

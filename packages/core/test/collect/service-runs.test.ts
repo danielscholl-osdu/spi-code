@@ -3,7 +3,7 @@
 
 import { expect, test } from "vitest";
 import { decideWorkflow, readServiceRuns } from "../../src/collect/service-runs.js";
-import { fleetOf } from "../../src/config.js";
+import { fleetOf, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import {
@@ -55,6 +55,37 @@ const jobs = {
     },
   ],
 };
+
+test.each(["read", "empty", "failed"] as const)(
+  "reads osdu-spi's own run page in the %s state",
+  async (state) => {
+    const paths: string[] = [];
+    const recent =
+      state === "failed"
+        ? new Error("offline")
+        : actionPage(...(state === "read" ? [actionRun(TEMPLATE_REPO, 41)] : []));
+    const gh = actionGh((path) => {
+      if (path.startsWith(`repos/${TEMPLATE_REPO}/actions/runs?per_page=60&created=`))
+        return recent;
+      if (path === `repos/${TEMPLATE_REPO}/actions/workflows?per_page=100`)
+        return { total: 0, workflows: [] };
+      throw new Error(`Unexpected request ${path}`);
+    }, paths);
+    const ctx = createContext({
+      fleet: fleetOf([]),
+      clock: { now: () => new Date(now) },
+    });
+    const result = await readServiceRuns(gh, ctx, {}, {}, [TEMPLATE_REPO]);
+    const fact = result[TEMPLATE_REPO];
+    expect(fact).toBeDefined();
+    expect(paths).toHaveLength(2);
+    expect(fact?.read.source).toBe("runs");
+    expect(fact?.read.object).toContain(`repos/${TEMPLATE_REPO}/actions/runs`);
+    if (state === "failed") expect(fact?.read.failure).toContain("offline");
+    else expect(fact?.read.failure).toBeUndefined();
+    expect(fact?.history?.runs ?? []).toHaveLength(state === "read" ? 1 : 0);
+  },
+);
 
 /** What one repository's history holds: its failures, and each drawn workflow's attempts and result. */
 function seen(fact: ServiceRunsFact | undefined) {

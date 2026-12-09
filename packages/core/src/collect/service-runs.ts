@@ -254,11 +254,12 @@ async function collectWorkflow(input: {
 export async function readServiceRuns(
   gh: Gh, ctx: CoreContext, previous: Record<string, ServiceRunsFact> = {},
   jobCache: LifecycleState["runJobs"] = {},
+  repositories: readonly string[] = ctx.fleet.forks.map(({ repo }) => repo),
 ): Promise<Record<string, ServiceRunsFact>> {
   const now = ctx.clock.now();
   const cutoff = now.getTime() - WINDOW_MS;
   const since = new Date(Math.floor(cutoff / 1000) * 1000).toISOString().replace(".000Z", "Z");
-  const results = await pool(ctx.fleet.forks, 3, async ({ repo }): Promise<[string, ServiceRunsFact]> => {
+  const results = await pool([...new Set(repositories)], 3, async (repo): Promise<[string, ServiceRunsFact]> => {
     const object = `repos/${repo}/actions/runs?per_page=${LIMIT}&created=${encodeURIComponent(`>=${since}`)}`;
     const base = { source: "runs", object, observedAt: now.toISOString(), completeness: complete };
     let read: ReadRecord = base;

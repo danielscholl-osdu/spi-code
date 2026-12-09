@@ -9833,7 +9833,106 @@
               "state": "occupied",
               "text": "crs-conversion: template verification pending on 7d269b57e9b114711a7de9d0052b5ae4fd261e97"
             }
-          ]
+          ],
+          "projection": {
+            "forks": [
+              {
+                "service": "partition",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "entitlements",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "legal",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "schema",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "file",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "storage",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "indexer",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "search",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "workflow",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "indexer-queue",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "unit",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "crs-catalog",
+                "stage": "unread",
+                "nextBatch": false
+              },
+              {
+                "service": "crs-conversion",
+                "stage": "unread",
+                "nextBatch": false
+              }
+            ],
+            "groups": [
+              {
+                "services": [
+                  "partition",
+                  "entitlements",
+                  "legal",
+                  "schema",
+                  "file",
+                  "storage",
+                  "indexer",
+                  "search",
+                  "workflow",
+                  "indexer-queue",
+                  "unit",
+                  "crs-catalog",
+                  "crs-conversion"
+                ]
+              }
+            ],
+            "batch": {
+              "state": "held",
+              "verb": "sync-template",
+              "count": 0,
+              "targets": [],
+              "excludedUnread": 13
+            }
+          },
+          "runs": {
+            "state": "not-read",
+            "rows": []
+          }
         }
       },
       {

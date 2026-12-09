@@ -14,7 +14,14 @@ import { readSecurity } from "../collect/security.js";
 import { readServiceRuns } from "../collect/service-runs.js";
 import { readTemplate } from "../collect/template.js";
 import { readOlderRanges, readUpstream } from "../collect/upstream.js";
-import { fleetOf, GITLAB_EVERY_MS, PAST_PR_PAGE, RELEASES_EVERY_MS, SECURITY_EVERY_MS } from "../config.js";
+import {
+  fleetOf,
+  GITLAB_EVERY_MS,
+  PAST_PR_PAGE,
+  RELEASES_EVERY_MS,
+  SECURITY_EVERY_MS,
+  TEMPLATE_REPO,
+} from "../config.js";
 import { type CoreContext, createContext } from "../context.js";
 import { BudgetPacer, type ReadRecord } from "../evidence/index.js";
 import type { AreaName, Facts, GithubFacts, GithubList, GithubLists, JobDetail } from "../facts.js";
@@ -417,7 +424,8 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       if (securitySources) facts.securitySources = securitySources;
       if (readRunHistory) {
         facts.serviceRuns = await readServiceRuns(new Gh(exec, undefined, account), ctx,
-          facts.serviceRuns, cache.lifecycle.runJobs);
+          facts.serviceRuns, cache.lifecycle.runJobs,
+          [...ctx.fleet.forks.map(({ repo }) => repo), TEMPLATE_REPO]);
       }
       // Deferred entries belong to this sweep, including collectors without a Facts area.
       // A read that failed or was cut by failures is due again before its interval.
