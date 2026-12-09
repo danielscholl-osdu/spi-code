@@ -15,6 +15,7 @@ import {
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   MessageChannelMain,
   type MessagePortMain,
@@ -24,6 +25,7 @@ import {
   type UtilityProcess,
   utilityProcess,
 } from "electron";
+import { clipboardHandler } from "./clipboard.js";
 import { externalLinkHandlers } from "./external-links.js";
 import { hostLaunch } from "./host-launch.js";
 import { QUIT_BUDGET_MS, stopHostTree } from "./host-tree.js";
@@ -281,7 +283,17 @@ export function createDesktop({
       warn: (message) => console.warn(message),
     });
     ipcMain.handle("external:open", externalLinks.openFromRenderer);
-    window.on("closed", () => ipcMain.removeHandler("external:open"));
+    ipcMain.handle(
+      "clipboard:write",
+      clipboardHandler(window.webContents, {
+        writeText: (text) => clipboard.writeText(text),
+        warn: (message) => console.warn(message),
+      }),
+    );
+    window.on("closed", () => {
+      ipcMain.removeHandler("external:open");
+      ipcMain.removeHandler("clipboard:write");
+    });
     bindTitleBarAppearance(ipcMain, window, process.platform);
     window.webContents.setWindowOpenHandler(externalLinks.windowOpen);
     window.webContents.on("will-navigate", (event) => event.preventDefault());

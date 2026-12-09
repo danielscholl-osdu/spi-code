@@ -277,6 +277,23 @@ it.each([
     }
   }
   expect(contents?.querySelector('[data-repository-link="upstream"]')).toBeNull();
+  const order = [
+    ...(contents?.querySelectorAll("[data-repository-link], [role='separator'], .env-repository") ??
+      []),
+  ].map(
+    (node) => node.getAttribute("data-repository-link") ?? (node.getAttribute("role") || "facts"),
+  );
+  expect(order).toEqual([
+    "code",
+    "pulls",
+    "issues",
+    "actions",
+    "security",
+    "separator",
+    "clone",
+    "separator",
+    "facts",
+  ]);
   await act(async () => {
     if (close === "Escape")
       contents?.dispatchEvent(

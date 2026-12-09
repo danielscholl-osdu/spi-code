@@ -1,6 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+/** True only for a call from the window's own top frame, never another window or a subframe. */
+export function fromMainFrame(
+  contents: { mainFrame: unknown },
+  event: { sender: unknown; senderFrame: unknown },
+): boolean {
+  return event.sender === contents && event.senderFrame === contents.mainFrame;
+}
+
 export function externalLinkHandlers(
   contents: { mainFrame: unknown },
   dependencies: {
@@ -40,7 +48,7 @@ export function externalLinkHandlers(
       event: { sender: unknown; senderFrame: unknown },
       input: unknown,
     ): Promise<boolean> {
-      if (event.sender !== contents || event.senderFrame !== contents.mainFrame) {
+      if (!fromMainFrame(contents, event)) {
         dependencies.warn("Refused external link: untrusted sender");
         return Promise.resolve(false);
       }

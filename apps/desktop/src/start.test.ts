@@ -75,6 +75,7 @@ function harness() {
     directory,
     app,
     BrowserWindow,
+    clipboard: { writeText: vi.fn(async () => {}) },
     ipcMain,
     Menu: {
       getApplicationMenu: () => ({ items: [{ submenu: { insert: vi.fn() } }] }),

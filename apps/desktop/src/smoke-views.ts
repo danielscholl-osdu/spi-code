@@ -15,7 +15,7 @@ import {
   type ViewSnapshot,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
-import { type BrowserWindow, ipcMain, nativeImage } from "electron";
+import { type BrowserWindow, clipboard, ipcMain, nativeImage } from "electron";
 import {
   ENVIRONMENT_BACK,
   ENVIRONMENT_BORROW,
@@ -485,6 +485,36 @@ async function captureRepositoryMenu(window: BrowserWindow, trigger: string, pat
     `${menu}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`,
   );
   await rendered(window, `!${menu} && document.activeElement === ${name}`);
+}
+
+/** Clicks Copy clone URL and waits for the host to put the repository's clone URL on the system clipboard. */
+async function copyCloneUrl(window: BrowserWindow, trigger: string) {
+  const name = `document.querySelector(${JSON.stringify(trigger)})`;
+  const menu = 'document.querySelector("[data-repository-menu]")';
+  const clone = `${menu}?.querySelector('[data-repository-link="clone"]')`;
+  const saved = await clipboard.readText();
+  clipboard.clear();
+  try {
+    await window.webContents.executeJavaScript(`${name}.click()`);
+    await rendered(window, `${clone}?.offsetWidth > 0`);
+    const repo: unknown = await window.webContents.executeJavaScript(
+      `${menu}.getAttribute("data-repository-menu")`,
+    );
+    assert(
+      typeof repo === "string" && /^[\w.-]+\/[\w.-]+$/.test(repo),
+      "Menu names its repository",
+    );
+    await window.webContents.executeJavaScript(`${clone}.click()`);
+    await rendered(window, `!${menu} && document.activeElement === ${name}`);
+    const expected = `https://github.com/${repo}.git`;
+    const deadline = Date.now() + 5000;
+    while ((await clipboard.readText()) !== expected) {
+      assert(Date.now() < deadline, `Copy clone URL must put ${expected} on the clipboard`);
+      await delay(20);
+    }
+  } finally {
+    await clipboard.writeText(saved);
+  }
 }
 
 async function captureFindToday(window: BrowserWindow, path: string) {
@@ -1056,6 +1086,7 @@ export async function captureSmokeViews(
       first,
       ...VIEW_SURFACES.filter(({ id }) => id !== first.id),
     ];
+    const copied = new Set<string>();
     for (const viewportWidth of VIEW_WIDTHS) {
       window.setContentSize(viewportWidth, 800);
       for (const appearance of ["light", "dark"] as const) {
@@ -1514,12 +1545,17 @@ export async function captureSmokeViews(
             ...shot,
           });
           const repositoryMenu = REPOSITORY_MENU[surface.id];
-          if (repositoryMenu)
+          if (repositoryMenu) {
             await captureRepositoryMenu(
               window,
               repositoryMenu,
               join(output, `${surface.id}-repository-${viewportWidth}-${appearance}.png`),
             );
+            if (!copied.has(surface.id)) {
+              await copyCloneUrl(window, repositoryMenu);
+              copied.add(surface.id);
+            }
+          }
           if (surface.id === "environment") {
             const live = `document.querySelector(${JSON.stringify(ENVIRONMENT_LIVE)})`;
             const borrow = `document.querySelector(${JSON.stringify(ENVIRONMENT_BORROW)})`;

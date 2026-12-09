@@ -35,7 +35,7 @@ import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
 import { ActivityLegend, ActivityRow, ActivitySummary, activityView } from "./activity.js";
 import { BorrowRows, DayCell, ForkDays } from "./borrows.js";
-import { environmentOpening, STACK, stackRepository } from "./opening.js";
+import { environmentOpening, STACK } from "./opening.js";
 import { type Day, dayNames, daysOf, lastOf, missedIn, rangeOf, WEEK, within } from "./range.js";
 import {
   eventKey,
@@ -587,7 +587,6 @@ export default function Environment({
               <RepositoryFactsLine
                 repository={repository}
                 pointer={repositoryPointer}
-                url={stackRepository(body)}
                 notRead={stackPullsUnread(body) ? STACK_PULLS : undefined}
               />
             )}

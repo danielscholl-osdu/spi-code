@@ -6,13 +6,16 @@ import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { useStore } from "zustand";
 import type { TodayFilter, TodayTab } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
+import { RepositoryMenu } from "../../components/repository/RepositoryMenu.js";
 import { placeLine } from "../../components/sweep/BeforeFirstSweep.js";
 import { FirstSweepBody } from "../../components/sweep/FirstSweepBody.js";
 import { openFreshness } from "../../components/sweep/reveal.js";
 import { failedCount, settled } from "../../components/sweep/words.js";
 import { openReadiness } from "../../settings/readiness.js";
 import { type createWatchStore, watchStore } from "../../store/watch.js";
+import { STACK } from "../environment/opening.js";
 import type { ReleasesSection } from "../releases/anchors.js";
+import { TEMPLATE_REPOSITORY } from "../template/rline.js";
 import { Calm, CalmContext, calmLine } from "./calm.js";
 import { TodayFrame } from "./Frame.js";
 import { PLACE_TABS, TodayHome, TodayTabs } from "./Home.js";
@@ -21,6 +24,12 @@ import { todayRead } from "./read.js";
 import "./today.css";
 
 const HAND_OVER_MS = 150;
+
+/** The repository a tab is the home of; before the first sweep its name is plain text. */
+const REPOSITORY_OF_TAB: Partial<Record<PlaceTabProps["tab"], string>> = {
+  template: TEMPLATE_REPOSITORY,
+  stack: STACK,
+};
 
 function reducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -138,6 +147,7 @@ export default function Today({
   );
   const tabs = <TodayTabs ids={ids} active={tab ?? "yours"} station={station} />;
   if (!snapshot && place) {
+    const repository = REPOSITORY_OF_TAB[place.tab];
     return (
       <section className="today" aria-label="Today" data-tab={tab}>
         {frame(null)}
@@ -148,6 +158,11 @@ export default function Today({
           aria-labelledby={`${ids}-${tab}`}
           data-before-sweep=""
         >
+          {repository && (
+            <div className="place-tab-actions">
+              <RepositoryMenu name={repository} repo={undefined} />
+            </div>
+          )}
           <p className="place-before-sweep">{placeLine(placeOfTab(place), progress)}</p>
         </div>
       </section>

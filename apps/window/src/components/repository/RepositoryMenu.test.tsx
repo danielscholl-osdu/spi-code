@@ -85,15 +85,18 @@ it("opens a menu the keyboard can walk, open, and close back to the name", async
   expect(document.activeElement).toBe(name);
 });
 
-it("copies the clone URL", async () => {
+it("copies the clone URL through the host, not the renderer's clipboard", async () => {
   const writeText = vi.fn(async () => {});
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  const writeClipboard = vi.fn(async (_text: string) => true);
+  window.spi.writeClipboard = writeClipboard;
   try {
     await render(<RepositoryMenu name="osdu-spi" repo="Azure/osdu-spi" />);
     await act(async () => trigger()?.click());
     expect(items().map((item) => item.textContent)).not.toContain("on GitLab");
     await act(async () => items().at(-1)?.click());
-    expect(writeText).toHaveBeenCalledWith("https://github.com/Azure/osdu-spi.git");
+    expect(writeClipboard).toHaveBeenCalledExactlyOnceWith("https://github.com/Azure/osdu-spi.git");
+    expect(writeText).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
   }

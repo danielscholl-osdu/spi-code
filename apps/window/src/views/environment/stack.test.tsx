@@ -14,6 +14,7 @@ import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
 import { threadStore } from "../../threads/store.js";
 import Today from "../today/index.js";
+import { stackRepository } from "./opening.js";
 
 const loadFixture = fixtureLoader(readFixture);
 const STACK_REPO = "Azure/osdu-spi-stack";
@@ -131,18 +132,34 @@ const todo = () => ({
   ),
 });
 
-it("draws the stack pill's popover facts as Stack's header line", async () => {
-  const body = recorded();
-  const repository = body.briefing.repositories.rows.find(({ name }) => name === "osdu-spi-stack");
-  if (!repository) throw new Error("6 Nov reads the stack repository");
-  await render(body);
-  const line = container.querySelector(".place-reading .repository-facts-line");
-  expect(line?.querySelector("a")?.getAttribute("href")).toBe(`https://github.com/${STACK_REPO}`);
-  expect(line?.textContent).toBe(
-    `osdu-spi-stack↗ · Issues ${repository.cells.issues.text}${repository.cells.issues.rest} · Pull Requests ${repository.cells.changes.text} · Dependabot Bumps ${repository.cells.dependabot.text}`,
-  );
-  expect(container.querySelector(".env-line")?.nextElementSibling).toBe(line);
-});
+it.each([
+  ["the menu renders", true],
+  ["the menu is plain text on a sweep saved before repo", false],
+])(
+  "Stack's header line keeps its figures and draws no repository link when %s",
+  async (_, menu) => {
+    const body = recorded();
+    const repository = body.briefing.repositories.rows.find(
+      ({ name }) => name === "osdu-spi-stack",
+    );
+    if (!repository) throw new Error("6 Nov reads the stack repository");
+    expect(stackRepository(body)).toBe(`https://github.com/${STACK_REPO}`);
+    if (!menu) delete repository.repo;
+    await render(body);
+    const line = container.querySelector(".place-reading .repository-facts-line");
+    expect(line?.querySelector("a, button, [role]")).toBeNull();
+    expect(line?.textContent).toBe(
+      `osdu-spi-stack · Issues ${repository.cells.issues.text}${repository.cells.issues.rest} · Pull Requests ${repository.cells.changes.text} · Dependabot Bumps ${repository.cells.dependabot.text}`,
+    );
+    expect(container.querySelector(".env-line")?.nextElementSibling).toBe(line);
+    expect(container.querySelector(".place-tab-actions [aria-haspopup='menu']") !== null).toBe(
+      menu,
+    );
+    expect(
+      container.querySelector(`.environment a[href="https://github.com/${STACK_REPO}"]`),
+    ).toBeNull();
+  },
+);
 
 it.each([
   ["a paired lane", true, undefined, "v2.2.0 waits on PR #529"],

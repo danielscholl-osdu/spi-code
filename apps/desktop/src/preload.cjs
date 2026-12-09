@@ -118,6 +118,9 @@ contextBridge.exposeInMainWorld("spi", {
   openExternal(url) {
     return ipcRenderer.invoke("external:open", url);
   },
+  writeClipboard(text) {
+    return ipcRenderer.invoke("clipboard:write", text);
+  },
   setAppearance(theme) {
     return ipcRenderer.invoke("window:appearance", theme);
   },

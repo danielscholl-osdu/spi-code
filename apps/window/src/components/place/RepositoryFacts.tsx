@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import type { RepoEntry } from "@spi-code/contracts";
-import { LinkPill } from "../kit/LinkPill.js";
 
 const COLUMNS = [
   ["issues", "Issues", "human · other"],
@@ -20,27 +19,21 @@ const readColumns = (repository: RepoEntry) =>
 const isLowerBound = (value: string) => value.trim().endsWith("+");
 
 /**
- * The same facts on one line: the repository, linked when its URL is known, then each read figure.
+ * The same facts on one line: the repository's name, then each read figure.
  * A column whose list was not read says so, unless its figure is a lower bound.
  */
 export function RepositoryFactsLine({
   repository,
   pointer,
-  url,
   notRead = [],
 }: {
   repository: RepoEntry;
   pointer: string;
-  url?: string | undefined;
   notRead?: readonly (keyof RepoEntry["cells"])[] | undefined;
 }) {
   return (
     <p className="repository-facts-line" data-pointer={`${pointer}/cells`}>
-      {url ? (
-        <LinkPill link={{ kind: "other", label: repository.name, url }} />
-      ) : (
-        <span>{repository.name}</span>
-      )}
+      <span>{repository.name}</span>
       {COLUMNS.map(([key, label]) => {
         const cell = repository.cells[key];
         const unread = notRead.includes(key) && !isLowerBound(cell.text);

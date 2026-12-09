@@ -517,3 +517,32 @@ it.each(["yours", "forks", "template", "stack", "releases", "security"] as const
     }
   },
 );
+
+it.each([
+  ["template", "osdu-spi"],
+  ["stack", "osdu-spi-stack"],
+  ["releases", undefined],
+  ["security", undefined],
+] as const)(
+  "before the first sweep the %s tab names its repository as plain text beside the waiting line",
+  async (tab, repository) => {
+    const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    });
+    await act(async () => root.render(<Today store={store} tab={tab} />));
+    const panel = container.querySelector("[data-before-sweep]");
+    const first = panel?.firstElementChild;
+    if (repository) {
+      expect(first?.className).toBe("place-tab-actions");
+      expect(first?.textContent).toBe(repository);
+      expect(first?.nextElementSibling?.className).toBe("place-before-sweep");
+    } else expect(first?.className).toBe("place-before-sweep");
+    expect(panel?.querySelector(".place-before-sweep")?.textContent).not.toBe("");
+    expect(panel?.querySelector("button, a, [aria-haspopup]")).toBeNull();
+  },
+);

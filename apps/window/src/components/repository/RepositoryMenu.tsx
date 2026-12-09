@@ -35,7 +35,7 @@ export type RepositoryMenuProps = {
   triggerRef?: Ref<HTMLButtonElement> | undefined;
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
-  /** Facts drawn under the header, above the links. */
+  /** Facts drawn after the links, under a divider. */
   children?: ReactNode;
 };
 
@@ -129,11 +129,6 @@ export function RepositoryMenu({
             }}
           >
             <div className="repo-menu-head">{targets.repo}</div>
-            {children && (
-              <HandsFocus.Provider value={() => (handed.current = true)}>
-                <div className="repo-menu-facts">{children}</div>
-              </HandsFocus.Provider>
-            )}
             <Menu.Group>
               <Menu.GroupLabel className="repo-menu-label">GitHub</Menu.GroupLabel>
               {targets.github.map(({ id, label, url }) => item(id, label, url))}
@@ -148,11 +143,19 @@ export function RepositoryMenu({
             <Menu.Item
               className="pin-menu-item repo-menu-item"
               data-repository-link="clone"
-              onClick={() => void navigator.clipboard?.writeText(targets.clone)}
+              onClick={() => void window.spi?.writeClipboard?.(targets.clone)}
             >
               <Icon name="copy" size={15} />
               Copy clone URL
             </Menu.Item>
+            {children && (
+              <>
+                <Menu.Separator className="repo-menu-separator" />
+                <HandsFocus.Provider value={() => (handed.current = true)}>
+                  <div className="repo-menu-facts">{children}</div>
+                </HandsFocus.Provider>
+              </>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
