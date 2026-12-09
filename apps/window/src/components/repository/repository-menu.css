@@ -16,4 +16,6 @@
 .repo-menu-item { display: flex; align-items: center; gap: 8px; }
 .repo-menu-item > svg { flex: none; color: var(--text-muted); }
 .repo-menu-item > .repo-menu-external { margin-left: auto; }
+.repo-menu-key { margin-left: auto; font: var(--text-xs) var(--font-sans); color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; background: var(--kbd); }
+.repo-menu-key + .repo-menu-external { margin-left: 0; }
 .repo-menu-separator { height: 1px; margin: 4px 2px; background: var(--border-soft); }

@@ -57,6 +57,13 @@ import { useNow } from "../evidence/useNow.js";
 import { Icon, type IconName } from "../icons/Icon.js";
 import { Octicon } from "../icons/Octicon.js";
 import { PinNotice } from "../pin/PinNotice.js";
+import {
+  codeLink,
+  PROGRAM_REPOSITORIES,
+  programRepository,
+  repositoryName,
+  serviceRepository,
+} from "../repository/homes.js";
 import { useFolds } from "./collapse.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
@@ -113,6 +120,8 @@ type MenuEntry =
       starts?: true;
       /** It moves focus itself, so closing the menu leaves focus where it put it. */
       handsFocus?: true;
+      /** It opens a page outside the app. */
+      external?: true;
     }
   | "separator";
 
@@ -246,6 +255,9 @@ function RowMenu({
                 >
                   {entry.starts && <Octicon name="copilot" size={14} />}
                   {entry.label}
+                  {entry.external && (
+                    <Icon name="external" size={13} className="sidebar-menu-external" />
+                  )}
                 </ContextMenu.Item>
               ),
             )}
@@ -545,6 +557,16 @@ export function ProgramSidebar({
       : []),
     { label: "Open", run: row.open },
   ];
+  const link = (label: string, url: string | undefined): MenuEntry[] =>
+    url ? [{ label, run: () => void window.spi?.openExternal(url), external: true }] : [];
+  const links = (entries: MenuEntry[]): MenuEntry[] =>
+    entries.length > 0 ? ["separator", ...entries] : [];
+  const programLinks = links(
+    PROGRAM_REPOSITORIES.flatMap((name) => {
+      const targets = programRepository(body, name);
+      return targets ? link(`Open ${repositoryName(targets)} on GitHub`, codeLink(targets)) : [];
+    }),
+  );
 
   const pins = usePins();
   const listed = useListedThreads();
@@ -569,6 +591,7 @@ export function ProgramSidebar({
       open: go({ kind: "service", id }),
     };
     const pinned = kind === "pinned";
+    const targets = serviceRepository(body, id);
     const menu: MenuEntry[] = [
       ...(threadsOn
         ? [
@@ -592,6 +615,10 @@ export function ProgramSidebar({
           setFocusAfter({ id, order });
         },
       },
+      ...links([
+        ...link("Open on GitHub", targets && codeLink(targets)),
+        ...link("Open upstream on GitLab", targets?.upstream?.url),
+      ]),
     ];
     const at = pinnedIds.indexOf(id);
     return { id, kind, row, menu, prev: pinnedIds[at - 1], next: pinnedIds[at + 1] };
@@ -652,7 +679,10 @@ export function ProgramSidebar({
                 row={todayItem}
                 ariaCurrent={ariaCurrent(todayItem)}
                 buttonRef={todayButton}
-                menu={fixedMenu(todayItem, "New Program thread", () => askIn(PROGRAM))}
+                menu={[
+                  ...fixedMenu(todayItem, "New Program thread", () => askIn(PROGRAM)),
+                  ...programLinks,
+                ]}
               />
               {nest(todayItem.key)}
             </>

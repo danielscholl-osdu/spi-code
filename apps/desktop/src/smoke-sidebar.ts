@@ -324,8 +324,14 @@ export async function captureSidebarPins(
       await js<string[]>(
         `[...document.querySelectorAll('[data-pin-menu="${THREADED}"] [role=menuitem]')].map((item) => item.textContent)`,
       ),
-      [...(threadsOn ? [`New thread in ${THREADED}`] : []), `Open ${THREADED}`, "Pin"],
-      "An unpinned row's menu holds New thread, Open and Pin",
+      [
+        ...(threadsOn ? [`New thread in ${THREADED}`] : []),
+        `Open ${THREADED}`,
+        "Pin",
+        "Open on GitHub",
+        "Open upstream on GitLab",
+      ],
+      "An unpinned row's menu holds New thread, Open, Pin and its repository's links",
     );
     const unpinnedMenu = await js<Box>(`(() => {
       const sidebar = document.querySelector("#app-sidebar[data-state=expanded]").getBoundingClientRect();

@@ -10,6 +10,7 @@ import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import type { Route } from "../../app/routes.js";
 import { PINS_STORAGE_KEY, pin, readPins, unpin, V3_PINS_STORAGE_KEY } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
+import { installSpi } from "../../test-utils/harness.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { ProgramSidebar } from "./ProgramSidebar.js";
@@ -368,22 +369,57 @@ it("unpins a service from its menu and pins it again at the end, across a reload
 it("offers each row kind its menu, from a right-click, Shift+F10 or the context-menu key", async () => {
   storePins(["schema"]);
   await setThreads([thread("t1", "legal", "Open", 10)]);
-  const { onNavigate } = await render();
-  await openMenu("today");
-  expect(menuItems("today")).toEqual(["New Program thread", "Open"]);
-  await openMenu("upstream");
-  expect(menuItems("upstream")).toEqual(["New thread", "Open"]);
-  await openMenu("service/schema");
-  expect(menuItems("service/schema")).toEqual([
-    "New thread in schema",
-    "Open schema",
-    "—",
-    "Unpin",
-  ]);
-  await openMenu("service/legal");
-  expect(menuItems("service/legal")).toEqual(["New thread in legal", "Open legal", "—", "Pin"]);
-  await act(async () => menuItem("service/legal", "Open legal")?.click());
-  expect(onNavigate).toHaveBeenLastCalledWith({ kind: "service", id: "legal" });
+  const harness = installSpi();
+  try {
+    const { onNavigate } = await render();
+    await openMenu("today");
+    expect(menuItems("today")).toEqual([
+      "New Program thread",
+      "Open",
+      "—",
+      "Open osdu-spi on GitHub",
+      "Open osdu-spi-stack on GitHub",
+    ]);
+    await act(async () => menuItem("today", "Open osdu-spi-stack on GitHub")?.click());
+    expect(harness.spi.openExternal).toHaveBeenLastCalledWith(
+      "https://github.com/Azure/osdu-spi-stack",
+    );
+    await openMenu("upstream");
+    expect(menuItems("upstream")).toEqual(["New thread", "Open"]);
+    await openMenu("service/schema");
+    expect(menuItems("service/schema")).toEqual([
+      "New thread in schema",
+      "Open schema",
+      "—",
+      "Unpin",
+      "—",
+      "Open on GitHub",
+      "Open upstream on GitLab",
+    ]);
+    await act(async () => menuItem("service/schema", "Open upstream on GitLab")?.click());
+    expect(harness.spi.openExternal).toHaveBeenLastCalledWith(
+      "https://community.opengroup.org/osdu/platform/system/schema-service",
+    );
+    await openMenu("service/legal");
+    expect(menuItems("service/legal")).toEqual([
+      "New thread in legal",
+      "Open legal",
+      "—",
+      "Pin",
+      "—",
+      "Open on GitHub",
+      "Open upstream on GitLab",
+    ]);
+    await act(async () => menuItem("service/legal", "Open on GitHub")?.click());
+    expect(harness.spi.openExternal).toHaveBeenLastCalledWith(
+      "https://github.com/Azure/osdu-spi-legal",
+    );
+    await openMenu("service/legal");
+    await act(async () => menuItem("service/legal", "Open legal")?.click());
+    expect(onNavigate).toHaveBeenLastCalledWith({ kind: "service", id: "legal" });
+  } finally {
+    harness.restore();
+  }
   for (const [key, init] of [
     ["service/schema", { key: "F10", shiftKey: true }],
     ["upstream", { key: "ContextMenu" }],
@@ -395,6 +431,33 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
     });
     expect(menuItems(key).length, key).toBeGreaterThan(0);
   }
+});
+
+it("offers no repository link core did not read, and no separator for none", async () => {
+  storePins(["schema", "legal", "file"]);
+  const body = structuredClone(recordedBody);
+  for (const row of body.briefing.repositories.rows)
+    if (row.name !== "osdu-spi-stack") delete row.repo;
+  for (const entry of body.services ?? []) {
+    if (entry.service === "legal" && entry.view) entry.view.upstream = "";
+    if (entry.service === "file") delete entry.home;
+  }
+  await render({ kind: "today" }, vi.fn(), body);
+  await openMenu("today");
+  expect(menuItems("today")).toEqual([
+    "New Program thread",
+    "Open",
+    "—",
+    "Open osdu-spi-stack on GitHub",
+  ]);
+  await openMenu("service/legal");
+  expect(menuItems("service/legal").slice(-3)).toEqual(["Unpin", "—", "Open on GitHub"]);
+  await openMenu("service/file");
+  expect(menuItems("service/file")).toEqual(["New thread in file", "Open file", "—", "Unpin"]);
+  for (const row of body.briefing.repositories.rows) delete row.repo;
+  await render({ kind: "today" }, vi.fn(), body);
+  await openMenu("today");
+  expect(menuItems("today")).toEqual(["New Program thread", "Open"]);
 });
 
 it("starts a thread from each menu in the row's scope, and on Upstream a Program thread started there", async () => {

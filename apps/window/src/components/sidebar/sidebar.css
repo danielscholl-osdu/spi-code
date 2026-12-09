@@ -40,6 +40,7 @@
 .pin-grip { display: none; position: absolute; left: -2px; top: 9px; color: var(--placeholder); pointer-events: none; }
 .pin-item:is(:hover, :has(:focus-visible)) .pin-grip { display: flex; }
 .sidebar-menu-separator { height: 1px; margin: 4px 2px; background: var(--border-soft); }
+.sidebar-menu-external { flex: none; margin-left: auto; color: var(--text-muted); }
 .app-sidebar [data-slot="sidebar-footer"] { flex: none; display: flex; align-items: center; gap: 2px; height: 44px; box-sizing: border-box; padding: 0 10px; border-top: 1px solid var(--border-soft); }
 .sidebar-settings { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: default; }
 .sidebar-settings:hover { background: var(--hover); color: var(--text); }

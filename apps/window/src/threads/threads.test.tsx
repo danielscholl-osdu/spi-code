@@ -2333,6 +2333,8 @@ describe("threads in the sidebar", () => {
     expect(items.map((item) => `${item.textContent}:${copilot(item)}`)).toEqual([
       "New Program thread:copilot",
       "Open:none",
+      "Open osdu-spi on GitHub:none",
+      "Open osdu-spi-stack on GitHub:none",
     ]);
     await act(async () =>
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),

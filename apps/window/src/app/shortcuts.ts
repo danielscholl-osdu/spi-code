@@ -54,6 +54,10 @@ export function shiftShortcutLabel(key: string, mac = isMacPlatform()): string {
   return mac ? `⌘⇧${key.toUpperCase()}` : `Ctrl+Shift+${key.toUpperCase()}`;
 }
 
+export function ariaShiftShortcut(key: string, mac = isMacPlatform()): string {
+  return `${mac ? "Meta" : "Control"}+Shift+${key.toUpperCase()}`;
+}
+
 export function matchesShiftShortcut(
   event: Pick<KeyboardEvent, "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "key">,
   key: string,

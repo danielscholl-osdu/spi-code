@@ -309,7 +309,7 @@ it("moves with the arrows, opens with Enter, and filters as the operator types",
   expect(highlighted()).toBe("OverviewToday");
 
   await type("legal");
-  expect(labels()).toEqual(["Services", "On legal", "To do", "Backlog", "Ask"]);
+  expect(labels()).toEqual(["Services", "On legal", "Repository", "To do", "Backlog", "Ask"]);
   expect(rows("services")).toEqual(["1legal"]);
   expect(rows("waiting")).toEqual(["legal · Sync PR", "2 forks · Provider changes"]);
   expect(highlighted()).toBe("1legal");
@@ -508,6 +508,64 @@ it("finds every place and every service of the Nov 6 fleet", async () => {
   expect(found("services")).toHaveLength(13);
 });
 
+it("finds a repository's GitHub links by its name or its service's or tab's, and opens them through the host", async () => {
+  const next = loadFixture("snapshot-1106.json");
+  await act(async () => watchStore.setState({ snapshot: { cursor: next.cursor, body: next } }));
+  await act(async () => navigate({ kind: "today" }));
+  await shortcut({ ctrlKey: true });
+  expect(labels()).not.toContain("Repository");
+  await type("stack");
+  expect(rows("repository")).toEqual([
+    "Open osdu-spi-stack on GitHubGitHub",
+    "osdu-spi-stack pull requestsGitHub",
+  ]);
+  for (const query of ["spi-search", "search"]) {
+    await type(query);
+    expect(rows("repository"), query).toEqual([
+      "Open osdu-spi-search on GitHubGitHub",
+      "osdu-spi-search pull requestsGitHub",
+    ]);
+  }
+  await type("Template");
+  expect(rows("repository")).toEqual([
+    "Open osdu-spi on GitHubGitHub",
+    "osdu-spi pull requestsGitHub",
+  ]);
+  await type("spi-search");
+  expect(highlighted()).toBe("Open osdu-spi-search on GitHubGitHub");
+  await key("Enter");
+  expect(harness.spi.openExternal).toHaveBeenLastCalledWith(
+    "https://github.com/Azure/osdu-spi-search",
+  );
+  expect(palettes()).toHaveLength(0);
+  await shortcut({ ctrlKey: true });
+  await type("search pull");
+  const pulls = [
+    ...(palette()?.querySelectorAll<HTMLElement>('[data-group="repository"] .palette-row') ?? []),
+  ];
+  await act(async () => pulls.at(-1)?.click());
+  expect(harness.spi.openExternal).toHaveBeenLastCalledWith(
+    "https://github.com/Azure/osdu-spi-search/pulls",
+  );
+  expect(palettes()).toHaveLength(0);
+  expect(window.location.hash).toBe("#today");
+});
+
+it("gives no Repository result for a repository whose name core did not read", async () => {
+  const next = loadFixture("snapshot-1106.json");
+  for (const row of next.briefing.repositories.rows)
+    if (row.name === "osdu-spi-stack") delete row.repo;
+  for (const entry of next.services ?? []) if (entry.service === "search") delete entry.home;
+  await act(async () => watchStore.setState({ snapshot: { cursor: next.cursor, body: next } }));
+  await shortcut({ ctrlKey: true });
+  for (const query of ["stack", "spi-search", "search"]) {
+    await type(query);
+    expect(rows("repository"), query).toEqual([]);
+  }
+  await type("osdu-spi");
+  expect(rows("repository")).toContain("Open osdu-spi on GitHubGitHub");
+});
+
 it("lets Enter confirm an IME composition without choosing a row", async () => {
   await shortcut({ ctrlKey: true });
   await type("legal");
@@ -651,6 +709,7 @@ it("ranks the best match class first and keeps group order on ties", () => {
   expect(filterPaletteGroups(groups, "ENTITLE").map(({ value }) => value)).toEqual([
     "services",
     "on:entitlements",
+    "repository",
     "blocked",
     "can-wait",
     "waiting",

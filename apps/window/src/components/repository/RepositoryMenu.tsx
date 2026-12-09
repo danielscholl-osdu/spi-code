@@ -3,6 +3,7 @@
 
 import { Menu } from "@base-ui/react/menu";
 import { createContext, type ReactNode, type Ref, useContext, useRef } from "react";
+import { ariaShiftShortcut, shiftShortcutLabel } from "../../app/shortcuts.js";
 import { Icon, type IconName } from "../icons/Icon.js";
 import { type RepositoryLinkId, repositoryTargets } from "./targets.js";
 import "../pin/pin-menu.css";
@@ -94,10 +95,12 @@ export function RepositoryMenu({
       key={id}
       className="pin-menu-item repo-menu-item"
       data-repository-link={id}
+      aria-keyshortcuts={id === "code" ? ariaShiftShortcut("g") : undefined}
       onClick={() => void window.spi?.openExternal(url)}
     >
       <Icon name={ICONS[id]} size={15} />
       {label}
+      {id === "code" && <kbd className="repo-menu-key">{shiftShortcutLabel("g")}</kbd>}
       <Icon name="external" size={13} className="repo-menu-external" />
     </Menu.Item>
   );

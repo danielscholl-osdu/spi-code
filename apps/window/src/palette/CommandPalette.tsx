@@ -194,6 +194,7 @@ function PaletteContent({
       onNavigate(value === TODAY_VALUE ? lastTodayRoute() : target.route);
     else if (target.kind === "settings") onSettings();
     else if (target.kind === "ask") onAsk(target.text);
+    else if (target.kind === "link") void window.spi?.openExternal(target.url);
     else if (target.kind === "line") openTodayLine(body?.briefing.lines, target.id);
     else if (body?.briefing.today?.causes?.rows.some(({ id }) => id === target.id))
       openCause(target.id);

@@ -27,12 +27,19 @@ import {
   DEFAULT_REGISTRY,
   isReachable,
   PLACES,
+  programRepositoryTab,
   type Registry,
   type Route,
   routeLabel,
   TODAY_TAB_LABELS,
   type TodayRoute,
 } from "../app/routes.js";
+import {
+  PROGRAM_REPOSITORIES,
+  programRepository,
+  repositoryName,
+  serviceRepository,
+} from "../components/repository/homes.js";
 import { pinOf } from "../store/pins.js";
 import { plainTitle } from "../text.js";
 import { scopeLabel } from "../threads/scopes.js";
@@ -50,6 +57,7 @@ export type PaletteTarget =
   | { kind: "line"; id: string }
   | { kind: "cause"; id: string }
   | { kind: "ask"; text: string }
+  | { kind: "link"; url: string }
   | { kind: "settings" };
 
 export type PaletteItem = {
@@ -73,6 +81,7 @@ export type PaletteGroup = {
   value:
     | "go-to"
     | "services"
+    | "repository"
     | "threads"
     | "blocked"
     | "waiting"
@@ -172,6 +181,43 @@ function serviceChildren(
   return { value: `on:${id}`, label: `On ${id}`, items };
 }
 
+/**
+ * Each repository core read, osdu-spi and osdu-spi-stack then the forks: its Code and Pull
+ * requests pages, found by its name or by its service's or tab's.
+ */
+function repositoryGroup(body: ViewSnapshot, services: readonly string[]): PaletteGroup {
+  const homes = [
+    ...PROGRAM_REPOSITORIES.map((name) => ({
+      targets: programRepository(body, name),
+      also: TODAY_TAB_LABELS[programRepositoryTab(name)?.tab ?? "yours"],
+    })),
+    ...services.map((id) => ({ targets: serviceRepository(body, id), also: id })),
+  ];
+  const items = homes.flatMap(({ targets, also }) => {
+    if (!targets) return [];
+    const name = repositoryName(targets);
+    const pages = [
+      [`Open ${name} on GitHub`, "code"],
+      [`${name} pull requests`, "pulls"],
+    ] as const;
+    return pages.flatMap(([label, page]) => {
+      const url = targets.github.find(({ id }) => id === page)?.url;
+      if (!url) return [];
+      return [
+        {
+          value: `repository:${targets.repo}:${page}`,
+          label,
+          kind: "GitHub",
+          keywords: [targets.repo, also],
+          external: url,
+          target: { kind: "link", url } as const,
+        },
+      ];
+    });
+  });
+  return { value: "repository", label: "Repository", items };
+}
+
 /** Every thread the host lists, by title, with its scope muted at the right. */
 function threadGroup(threads: readonly ThreadSummary[]): PaletteGroup {
   return {
@@ -267,15 +313,15 @@ export function buildPaletteGroups(
   threads: readonly ThreadSummary[] | null = null,
 ): PaletteGroup[] {
   const reachable = (route: Route) => isReachable(route, registry);
-  const services = treeServices(body?.tree)
+  const swept = body && "sweptAt" in body ? body : undefined;
+  const serviceRoutes = treeServices(body?.tree)
     .map((id) => ({ kind: "service", id }) as const)
-    .filter(reachable)
-    .map((route) => {
-      const item = routeItem(route, "service");
-      const children =
-        body && "sweptAt" in body ? serviceChildren(body, route.id, threads) : undefined;
-      return children ? { ...item, children } : item;
-    });
+    .filter(reachable);
+  const services = serviceRoutes.map((route) => {
+    const item = routeItem(route, "service");
+    const children = swept ? serviceChildren(swept, route.id, threads) : undefined;
+    return children ? { ...item, children } : item;
+  });
   const groups: PaletteGroup[] = [
     {
       value: "go-to",
@@ -289,6 +335,14 @@ export function buildPaletteGroups(
       ],
     },
     { value: "services", label: "Services", items: services },
+    ...(swept
+      ? [
+          repositoryGroup(
+            swept,
+            serviceRoutes.map(({ id }) => id),
+          ),
+        ]
+      : []),
     ...(reachable({ kind: "thread", id: "new" }) ? [threadGroup(threads ?? [])] : []),
     ...(reachable(TODAY) ? todayGroups(body?.briefing) : []),
   ];
@@ -301,7 +355,7 @@ export function filterPaletteGroups(
   query: string,
 ): PaletteGroup[] {
   const normalized = foldSearchQuery(query);
-  if (normalized.length === 0) return [...groups];
+  if (normalized.length === 0) return groups.filter(({ value }) => value !== "repository");
   const score = (item: PaletteItem) => {
     if (item.external && /^#\d+$/.test(normalized) && !item.label.includes(` ${normalized} ·`))
       return null;

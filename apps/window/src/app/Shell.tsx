@@ -33,6 +33,7 @@ import { useDocumentTitle } from "./useDocumentTitle.js";
 import { useHostConnection } from "./useHostConnection.js";
 import { usePaneLayout } from "./usePaneLayout.js";
 import { usePinShortcut } from "./usePinShortcut.js";
+import { useRepositoryShortcut } from "./useRepositoryShortcut.js";
 import { useRouteScroll } from "./useRouteScroll.js";
 import { useShellShortcuts } from "./useShellShortcuts.js";
 import { windowControls } from "./window-controls.js";
@@ -82,6 +83,7 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
   const closeFind = useCallback(() => setFindOpen(false), []);
   useShellShortcuts(registry, openSettings, settingsOpen || findOpen || picking, settingsOpen);
   usePinShortcut(route, settingsOpen || findOpen || picking);
+  useRepositoryShortcut(route, settingsOpen || findOpen || picking);
   useDocumentTitle(route);
   const { middle, onScrollCapture } = useRouteScroll(route, snapshot);
   const { theme, pinTheme, error } = useHostConnection({

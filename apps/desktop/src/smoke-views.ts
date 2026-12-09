@@ -388,6 +388,40 @@ async function captureFindPins(
   }
 }
 
+/** Find or ask with "stack" typed: osdu-spi-stack's GitHub links in the Repository group. */
+async function captureFindRepository(
+  window: BrowserWindow,
+  output: string,
+  appearance: string,
+): Promise<void> {
+  const input = 'document.querySelector("[role=dialog].palette input")';
+  await shortcut(window, "k");
+  await rendered(window, input);
+  await window.webContents.executeJavaScript(`{
+    const input = ${input};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "stack");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+  }`);
+  await rendered(
+    window,
+    `JSON.stringify([...document.querySelectorAll('[role=dialog].palette [data-group="repository"] .palette-label')].map((label) => label.textContent)) === ${JSON.stringify(JSON.stringify(["Open osdu-spi-stack on GitHub", "osdu-spi-stack pull requests"]))}`,
+  );
+  const bounds = await window.webContents.executeJavaScript(`(() => {
+    const rect = document.querySelector("[role=dialog].palette").getBoundingClientRect();
+    return { x: Math.floor(rect.x) - 8, y: Math.floor(rect.y) - 8, width: Math.ceil(rect.width) + 16, height: Math.ceil(rect.height) + 16 };
+  })()`);
+  const file = `find-repository-${appearance}.png`;
+  writeFileSync(join(output, file), (await window.webContents.capturePage(bounds)).toPNG());
+  writeFileSync(
+    join(output, `find-repository-${appearance}.html`),
+    `<!doctype html><meta charset="utf-8"><title>Find or ask repository</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask repository / ${appearance}</h1><p>Design: spi-code-today-tabs.md decision 31. "stack" finds osdu-spi-stack's Code and Pull requests pages under Repository, with no count.</p><img src="${file}" alt="Find or ask with stack typed and the Repository group">`,
+  );
+  await window.webContents.executeJavaScript(
+    `${input}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+  );
+  await rendered(window, '!document.querySelector("[role=dialog].palette")');
+}
+
 /** The sweep segment opens a popover; its Evidence opens the sweep's Evidence page. */
 async function openSweepEvidence(window: BrowserWindow): Promise<void> {
   await window.webContents.executeJavaScript('document.querySelector("[data-sweep-line]").click()');
@@ -1712,6 +1746,7 @@ export async function captureSmokeViews(
             scheduledCursor + 200,
           );
           await captureFindPins(window, output, appearance);
+          await captureFindRepository(window, output, appearance);
           fixture(window, "view.snapshot", {
             ...snapshot,
             cursor: scheduledCursor + 300,

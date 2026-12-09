@@ -54,7 +54,7 @@ it("opens a menu the keyboard can walk, open, and close back to the name", async
   expect(menu()?.getAttribute("role")).toBe("menu");
   expect(menu()?.querySelector(".repo-menu-head")?.textContent).toBe("Azure/osdu-spi-search");
   expect(items().map((item) => item.textContent)).toEqual([
-    "Code",
+    "CodeCtrl+Shift+G",
     "Pull requests",
     "Issues",
     "Actions",
@@ -62,6 +62,7 @@ it("opens a menu the keyboard can walk, open, and close back to the name", async
     "search-service on GitLab",
     "Copy clone URL",
   ]);
+  expect(items()[0]?.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+G");
 
   await key(menu(), "ArrowDown");
   const from = items().indexOf(document.activeElement as HTMLElement);
