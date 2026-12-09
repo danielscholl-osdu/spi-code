@@ -291,7 +291,8 @@ it.each([
   [{ kind: "engineering-system" }, "Template", "New thread in Template"],
 ] as const)("asks from %o in the %s scope", async (route, scope, header) => {
   await act(async () => navigate(route));
-  expect(container.querySelector(".centre-end .ask-in")?.getAttribute("aria-label") ?? null).toBe(
+  expect(container.querySelector(".centre-end .ask-in")).toBeNull();
+  expect(container.querySelector(".today-tabrow .ask-in")?.getAttribute("aria-label") ?? null).toBe(
     header,
   );
   await shortcut({ ctrlKey: true });

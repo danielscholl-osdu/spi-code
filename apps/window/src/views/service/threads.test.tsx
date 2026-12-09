@@ -87,8 +87,8 @@ const figures = (threads: readonly ThreadSummary[] | null) => {
     THREADS_TAB.figures?.({ id: "search", home, snapshot: body, threads }) ?? {};
   return [...chips, partial];
 };
-const NEW = "New thread";
-const button = () => text(container, ".scope-threads-new");
+const listButton = () =>
+  all("button").find((button) => /New (Program )?thread/.test(button.textContent ?? "")) ?? null;
 
 it("holds each of the fork's threads in one section under where it lands", async () => {
   const threads = [
@@ -116,7 +116,7 @@ it("holds each of the fork's threads in one section under where it lands", async
     ],
     ["Settled", "2 threads | Thread fand 1 more"],
   ]);
-  expect(button()).toBe(NEW);
+  expect(listButton()).toBeNull();
   await act(async () =>
     container.querySelector<HTMLElement>("[data-thread-fold] .yours-head-button")?.click(),
   );
@@ -148,6 +148,6 @@ it("says a list not read from one with nothing on this fork", async () => {
   await mount([thread("y", "Open", { thread: { scope: "legal" } })]);
   expect(sections()).toEqual([]);
   expect(text(container, ".service-none")).toBe("No threads in search.");
-  expect(button()).toBe(NEW);
+  expect(listButton()).toBeNull();
   expect(figures([])).toEqual([false]);
 });

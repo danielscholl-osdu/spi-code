@@ -112,9 +112,10 @@ it.each([
   expect(shown({ n, atLeast })).toBe(drawn);
 });
 
-it("names and starts its view-header Program draft on Upstream", async () => {
+it("names and starts its tab row's Program draft on Upstream", async () => {
   await render(queued());
-  const control = host.querySelector<HTMLButtonElement>(".place-header .ask-in");
+  expect(host.querySelector(".place-header .ask-in")).toBeNull();
+  const control = host.querySelector<HTMLButtonElement>(".today-tabrow > .ask-in");
   expect(control?.getAttribute("aria-label")).toBe("New Program thread");
   await act(async () => control?.click());
   expect(threadStore.getState().draft).toMatchObject({

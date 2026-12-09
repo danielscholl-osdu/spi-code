@@ -145,8 +145,8 @@
 /* Yours can scroll where Forks does not; the reserved gutter keeps the flow's box the same on both. */
 .today { container-name: today; container-type: inline-size; overflow-anchor: none; scrollbar-gutter: stable; }
 
-.today-tabrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 18px 0 14px; border-bottom: 1px solid var(--border); }
-.today-tabs { display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; }
+.today-tabrow { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 18px 0 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.today-tabs { flex: 1 1 0; display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; }
 .today-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-muted); font: inherit; white-space: nowrap; cursor: pointer; }
 .today-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text-strong); font-weight: 650; }
 .today-tab-count { padding: 0 6px; border-radius: 999px; font-size: var(--text-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -156,7 +156,7 @@
 .today-filter button { padding: 1px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-weight: 400; cursor: pointer; }
 .today-filter button:hover { border-color: var(--text-muted); }
 @container today (width < 640px) {
-  .today-filter { flex-basis: 100%; margin-left: 0; }
+  .today-filter { order: 1; flex-basis: 100%; margin-left: 0; }
 }
 .today-filter-note { margin: -6px 0 12px; color: var(--text-muted); font-size: var(--text-md); }
 .flow-wrap + .today-not-read { margin: 10px 0 0; }

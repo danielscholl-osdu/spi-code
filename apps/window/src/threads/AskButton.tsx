@@ -10,7 +10,7 @@ import { askIn } from "./start.js";
 import { NEW_THREAD } from "./store.js";
 import "./threads.css";
 
-/** Ask at the end of a service's, Template's or Environment's top bar: a draft scoped there. */
+/** New thread at the end of a view's tab row: a draft in the scope the open tab follows, named in words. */
 export function AskButton({ scope }: { scope: string }) {
   const registry = useRegistry();
   const tree = useStore(watchStore, (watch) => watch.snapshot?.body.tree);
@@ -26,7 +26,8 @@ export function AskButton({ scope }: { scope: string }) {
       title={name}
       onClick={() => askIn(scope)}
     >
-      <Octicon name="copilot" size={15} />
+      <Octicon name="copilot" size={14} />
+      <span className="ask-in-name">{name}</span>
     </button>
   );
 }

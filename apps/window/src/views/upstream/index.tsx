@@ -66,6 +66,7 @@ function Tabs({
           </button>
         ))}
       </div>
+      <AskButton scope={PROGRAM} />
     </div>
   );
 }
@@ -131,12 +132,7 @@ export default function Upstream({
   const stage = sheet && place?.stages[sheet.stage];
   return (
     <div className="today upstream-pane">
-      <TodayFrame
-        name="Upstream"
-        end={<AskButton scope={PROGRAM} />}
-        read={read}
-        onOpenEvidence={() => openFreshness(snapshot)}
-      >
+      <TodayFrame name="Upstream" read={read} onOpenEvidence={() => openFreshness(snapshot)}>
         {snapshot && place && stage ? (
           <>
             <Flow

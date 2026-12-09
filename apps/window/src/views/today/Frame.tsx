@@ -7,17 +7,9 @@ import { Icon } from "../../components/icons/Icon.js";
 import { dayLine } from "../../time.js";
 import type { TodayRead } from "./read.js";
 
-/** The title row's end: what was not read, and the place's own control. */
-function ReadEnd({
-  read,
-  onOpenEvidence,
-  children,
-}: {
-  read: TodayRead;
-  onOpenEvidence: () => void;
-  children?: ReactNode;
-}) {
-  if (read.gaps.length === 0) return children;
+/** The title row's end: what was not read. */
+function ReadEnd({ read, onOpenEvidence }: { read: TodayRead; onOpenEvidence: () => void }) {
+  if (read.gaps.length === 0) return null;
   const gaps = `Not read: ${read.gaps.map(({ text }) => text).join(", ")}`;
   return (
     <span className="today-read">
@@ -31,7 +23,6 @@ function ReadEnd({
         <Icon name="alert" size={14} stroke={2} />
         {read.gaps.length} not read
       </button>
-      {children}
     </span>
   );
 }
@@ -39,23 +30,16 @@ function ReadEnd({
 /** A place top to bottom: the title row with the date and what was not read, then its body. */
 export function TodayFrame({
   name = "Today",
-  end: control,
   read,
   onOpenEvidence,
   children,
 }: {
   name?: string;
-  /** The title row's last control: the place's pin. */
-  end?: ReactNode;
   read: TodayRead;
   onOpenEvidence: () => void;
   children: ReactNode;
 }) {
-  const end = (
-    <ReadEnd read={read} onOpenEvidence={onOpenEvidence}>
-      {control}
-    </ReadEnd>
-  );
+  const end = <ReadEnd read={read} onOpenEvidence={onOpenEvidence} />;
   const title = (
     <PaneTitle end={end}>
       <h1 data-place>{name}</h1>

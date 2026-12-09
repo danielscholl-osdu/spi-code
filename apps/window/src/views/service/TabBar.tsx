@@ -3,6 +3,7 @@
 
 import { Icon } from "../../components/icons/Icon.js";
 import { useTabStrip } from "../../components/tabs/useTabStrip.js";
+import { AskButton } from "../../threads/AskButton.js";
 import { type ServiceTab, TABS, type TabFigures, type TabProps } from "./tabs.js";
 
 type ChipProps = Omit<TabProps, "row" | "focus" | "tab">;
@@ -56,7 +57,7 @@ function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
   );
 }
 
-/** The page's tabs; when they overflow the bar fades at that edge and keeps the selected one in view. */
+/** The page's tabs, then New thread in the fork; when the tabs overflow the bar fades at that edge and keeps the selected one in view. */
 export function TabBar({
   ids,
   active,
@@ -70,23 +71,26 @@ export function TabBar({
 }) {
   const bar = useTabStrip<HTMLDivElement>(active.id);
   return (
-    <div ref={bar} className="service-tabs" role="tablist" aria-label={`${props.id} tabs`}>
-      {TABS.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          role="tab"
-          id={`${ids}-${tab.id}`}
-          className="service-tab"
-          data-tab={tab.id}
-          aria-selected={tab === active}
-          aria-controls={`${ids}-panel`}
-          onClick={() => onTab(tab.id)}
-        >
-          {tab.label}
-          <Chips tab={tab} props={props} />
-        </button>
-      ))}
+    <div className="service-tabrow">
+      <div ref={bar} className="service-tabs" role="tablist" aria-label={`${props.id} tabs`}>
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`${ids}-${tab.id}`}
+            className="service-tab"
+            data-tab={tab.id}
+            aria-selected={tab === active}
+            aria-controls={`${ids}-panel`}
+            onClick={() => onTab(tab.id)}
+          >
+            {tab.label}
+            <Chips tab={tab} props={props} />
+          </button>
+        ))}
+      </div>
+      <AskButton scope={props.id} />
     </div>
   );
 }

@@ -61,8 +61,6 @@ export type SmokeGeometry =
       clear: number;
       title: SmokeRect;
       pin: SmokeRect | null;
-      /** A service's Ask, after the pin control. */
-      ask?: SmokeRect | null;
       toggle: SmokeRect | null;
     }
   | {
@@ -401,10 +399,7 @@ export function assertSmokeGeometry(
         "Top-row pin control overlaps the title",
       );
       const after: [string, SmokeRect][] = [];
-      for (const [name, item] of [
-        ["Ask", value.ask],
-        ["right-panel toggle", value.toggle],
-      ] as const) {
+      for (const [name, item] of [["right-panel toggle", value.toggle]] as const) {
         if (item === null || item === undefined) continue;
         const drawn = item as Partial<SmokeRect>;
         assert(Number(drawn.width) > 0 && Number(drawn.height) > 0, `Top-row ${name} is not drawn`);

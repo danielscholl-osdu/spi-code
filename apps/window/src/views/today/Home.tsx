@@ -12,6 +12,8 @@ import {
 import { ariaShortcut } from "../../app/shortcuts.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { useTabStrip } from "../../components/tabs/useTabStrip.js";
+import { AskButton } from "../../threads/AskButton.js";
+import { scopeOfRoute } from "../../threads/scopes.js";
 import { openCause } from "./CanWait.js";
 import { countText, countWords, tabCounts, yoursCounts } from "./counts.js";
 import { FleetFlow } from "./FleetFlow.js";
@@ -37,7 +39,7 @@ export const PLACE_TABS: ReadonlySet<TabId> = new Set([
   "security",
 ]);
 
-/** Today's tab row; a station filter follows a move between Overview and Forks. */
+/** Today's tab row, ending in New thread for the open tab; a station filter follows a move between Overview and Forks. */
 export function TodayTabs({
   ids,
   active,
@@ -83,6 +85,9 @@ export function TodayTabs({
         ))}
       </div>
       {children}
+      <AskButton
+        scope={scopeOfRoute({ kind: "today", ...(active !== "yours" ? { tab: active } : {}) })}
+      />
     </div>
   );
 }

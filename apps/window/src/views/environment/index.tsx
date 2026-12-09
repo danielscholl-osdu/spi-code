@@ -230,7 +230,6 @@ export default function Environment({
       {...extra}
       groups={groups}
       name={words?.place ?? routeLabel({ kind: "environment" })}
-      ask="environment"
       reading={
         reading.content && reading.content.items.length < READING_ITEMS
           ? { ...reading, content: { ...reading.content, folded: null } }

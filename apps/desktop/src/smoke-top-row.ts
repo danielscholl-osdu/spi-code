@@ -36,14 +36,12 @@ export const PIN_END_PROBE = `(() => {
   const bar = document.querySelector(".centre-bar").getBoundingClientRect();
   const end = document.querySelector(".centre-end");
   const pin = end.querySelector(".pin-control");
-  const ask = end.querySelector(":scope > .ask-in");
   const overlay = navigator.windowControlsOverlay;
   const area = document.querySelector(".shell").dataset.windowControls === "overlay" && overlay?.visible ? overlay.getTitlebarAreaRect() : null;
   return { rule: "pin-end", end: bar.right - parseFloat(getComputedStyle(end).paddingRight),
     clear: area ? area.x + area.width : innerWidth,
     title: rect(document.querySelector(".centre-title h1")),
     pin: pin && getComputedStyle(pin).display !== "none" && pin.getBoundingClientRect().width > 0 ? rect(pin) : null,
-    ask: ask && (ask.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ? rect(ask) : { x: 0, y: 0, width: 0, height: 0 }),
     toggle: rect(end.querySelector("[aria-label='Toggle right panel']")) };
 })()`;
 
@@ -89,8 +87,13 @@ export async function captureTopRowPins(
       await rendered(
         `document.querySelector("[data-place]")?.textContent === ${JSON.stringify(place)} && document.querySelector(".centre-end .pin-control[data-pinned=${pinned}]")`,
       );
-      const asks = await js<number>(`document.querySelectorAll(".centre-end > .ask-in").length`);
-      assert.equal(asks, 1, `${place} top row lacks Ask`);
+      const asks = await js<number>(`document.querySelectorAll(".centre-end .ask-in").length`);
+      assert.equal(asks, 0, `${place} top row draws New thread`);
+      assert.equal(
+        await js<number>(`document.querySelectorAll(".service-tabrow > .ask-in").length`),
+        1,
+        `${place} tab row lacks New thread`,
+      );
       assert.equal(
         await js(
           `document.querySelectorAll("#app-right-panel, [aria-controls=app-right-panel]").length`,
@@ -101,7 +104,7 @@ export async function captureTopRowPins(
       await rendered("true");
       const state = `${pinned ? "pinned" : "unpinned"}`;
       const geometry = await measure();
-      assert(geometry.rule === "pin-end" && geometry.ask, `${place} top row measured no Ask`);
+      assert(geometry.rule === "pin-end", `${place} top row measured no pin`);
       measured.push({ state, geometry });
       if (captured) {
         const file = `top-row-${state}-${width}-${appearance}.png`;
@@ -127,7 +130,7 @@ export async function captureTopRowPins(
   if (captured)
     writeFileSync(
       join(output, `top-row-pins-${width}-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Top-row pin control</title><style>body{font:14px system-ui;padding:24px}figure{margin:16px 0}img{max-width:100%;border:1px solid #888}</style><h1>Top-row pin control / ${width} px / ${appearance}</h1><p>Design: epic spicode-1l9, PS-11 and PS-17; design/spi-code-today-tabs.md decision 17 (Upstream has no pin). ${PINNED} pinned (filled) and partition unpinned (hollow), each with Ask after it; the pin control sits 6 px before Ask.</p>${figures.join("")}`,
+      `<!doctype html><meta charset="utf-8"><title>Top-row pin control</title><style>body{font:14px system-ui;padding:24px}figure{margin:16px 0}img{max-width:100%;border:1px solid #888}</style><h1>Top-row pin control / ${width} px / ${appearance}</h1><p>Design: epic spicode-1l9, PS-11 and PS-17; design/spi-code-today-tabs.md decision 17 (Upstream has no pin) and 26 (New thread sits in the tab row, not the top row). ${PINNED} pinned (filled) and partition unpinned (hollow); the pin control ends the row.</p>${figures.join("")}`,
     );
 }
 

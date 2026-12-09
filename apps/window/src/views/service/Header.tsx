@@ -7,7 +7,6 @@ import { PaneTitle } from "../../app/title-row.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { PinControl } from "../../components/pin/PinControl.js";
-import { AskButton } from "../../threads/AskButton.js";
 
 /** The page of the fork's repository a tab is about; the repository itself for the rest. */
 const PAGES: Readonly<Record<string, string>> = {
@@ -56,7 +55,6 @@ export function Header({
             )}
           </span>
           <PinControl pin={id} name={id} />
-          <AskButton scope={id} />
         </>
       }
     >

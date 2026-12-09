@@ -5,10 +5,8 @@ import { useStore } from "zustand";
 import { navigate } from "../app/navigation.js";
 import { isReachable, useRegistry } from "../app/routes.js";
 import { useNow } from "../components/evidence/useNow.js";
-import { Octicon } from "../components/icons/Octicon.js";
 import { age } from "../components/sidebar/ThreadRows.js";
 import { scopeLabel } from "./scopes.js";
-import { askIn } from "./start.js";
 import { statusWord } from "./status.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "./store.js";
 import "./scope-threads.css";
@@ -32,7 +30,7 @@ function Row({ thread, now }: { thread: ThreadSummary; now: number }) {
   );
 }
 
-/** Every thread in one scope, newest first, the done ones under a fold, and New thread. */
+/** Every thread in one scope, newest first, the done ones under a fold. */
 export function ScopeThreads({ scope }: { scope: string }) {
   const threads = useStore(threadStore, (state) => state.threads);
   const now = useNow(60_000);
@@ -46,13 +44,7 @@ export function ScopeThreads({ scope }: { scope: string }) {
   const settled = mine.filter(({ status }) => status === "Settled");
   return (
     <section className="scope-threads" aria-label={`${label} threads`}>
-      <div className="scope-threads-head">
-        <h2>Threads</h2>
-        <button type="button" className="scope-threads-new" onClick={() => askIn(scope)}>
-          <Octicon name="copilot" size={14} />
-          New thread
-        </button>
-      </div>
+      <h2 className="scope-threads-head">Threads</h2>
       {threads === null ? (
         <p className="scope-threads-quiet" data-quiet="not-read">
           ⌀ Threads were not listed.

@@ -39,9 +39,10 @@
 .scope-picker-list .palette-row[aria-current] .scope-picker-label { font-weight: 600; }
 .scope-picker-label { flex: 1; }
 
-.ask-in { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: default; }
-.ask-in:hover { background: var(--hover); color: var(--text); }
+.ask-in { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 3px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text-strong); font: inherit; font-size: var(--text-sm); white-space: nowrap; cursor: pointer; }
+.ask-in:hover { background: var(--hover); }
 .ask-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@container today (width < 640px) { .ask-in { padding-inline: 5px; } .ask-in-name { display: none; } }
 
 .thread-timeline { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 20px 0 0; }
 .thread-context-line { box-sizing: border-box; width: min(var(--thread-column), calc(100% - 44px)); flex: none; margin: 0 auto 16px; padding-bottom: 8px; border-bottom: 1px dashed var(--border); color: var(--text-muted); font-size: var(--text-sm); }

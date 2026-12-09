@@ -3,14 +3,11 @@
 
 import { useId, useState } from "react";
 import { navigate } from "../../app/navigation.js";
-import { isReachable, useRegistry } from "../../app/routes.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { Octicon } from "../../components/icons/Octicon.js";
 import { landsInLabel } from "../../threads/LandsInChip.js";
 import { requestState } from "../../threads/request-ownership.js";
-import { askIn } from "../../threads/start.js";
 import { statusWord } from "../../threads/status.js";
-import { NEW_THREAD, type ThreadSummary } from "../../threads/store.js";
+import type { ThreadSummary } from "../../threads/store.js";
 import { GapMark } from "../today/marks.js";
 import { PlaceLink, Relative, Row, Section, Status } from "../today/parts.js";
 import type { ServiceTab, TabProps } from "./tabs.js";
@@ -85,9 +82,8 @@ function Settled({ threads, head }: { threads: readonly ThreadSummary[]; head: b
   );
 }
 
-/** The fork's threads, each in one section, the newest first, then New thread. */
+/** The fork's threads, each in one section, the newest first. */
 function Threads({ id, snapshot, threads = null }: TabProps) {
-  const startable = isReachable({ kind: "thread", id: NEW_THREAD }, useRegistry());
   const mine = (threads ?? [])
     .filter(({ thread, status }) => thread.scope === id && status !== "Can't be read")
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
@@ -141,12 +137,6 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
         ))}
         <Settled threads={mine.filter(({ status }) => status === "Settled")} head={!shown.length} />
       </div>
-      {startable && (
-        <button type="button" className="scope-threads-new" onClick={() => askIn(id)}>
-          <Octicon name="copilot" size={14} />
-          New thread
-        </button>
-      )}
     </div>
   );
 }

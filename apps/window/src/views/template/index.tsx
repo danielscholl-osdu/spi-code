@@ -185,7 +185,6 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
     <div className="inbox template" data-view-pane="engineering-system" ref={pane}>
       <Place
         name="Template"
-        ask="template"
         reading={reading}
         snapshot={snapshot}
         services={treeServices(snapshot?.tree)}

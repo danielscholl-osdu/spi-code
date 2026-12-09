@@ -92,10 +92,9 @@ A thread starts as a draft in the centre, and nothing is sent until the operator
 | From | How | Scope | Context chip |
 |---|---|---|---|
 | Anywhere | ⌘N, or the compose icon beside Find or ask at the head of the sidebar | Picked in the scope picker, which opens over the page with nothing preselected: Environment and Template, then the pinned services, then the others, in sidebar order. Program is not a row | None |
-| A service, Template or Environment | The Ask icon at the end of the top bar, after the pin ("Ask Copilot about <scope>") | That scope | None |
+| A view with a tab row | New thread at the end of the tab row, named for its scope ("New thread in <scope>", "New Program thread"); see [Today's tabs](spi-code-today-tabs.md#starting-a-thread) | The scope the open tab follows | None |
 | An opened row or a popover | Ask about this, one control at the end of the source pills | The row's fork when it has one; otherwise Program | That row or popover's subject |
 | Find or ask | A sentence typed into ⌘K, then ↵ on Ask Copilot | The open service, Template or Environment; otherwise Program | The open row or popover if one is open; the sentence becomes the draft's text |
-| A scope's thread list | New thread on a service's Threads tab, or under Template's or Environment's reading | That scope | None |
 | A program thread's answer | Continue in, on the scopes the answer names, or Another scope… | The scope chosen | The answer, as a finding; the new thread shows it as lineage |
 
 The draft is one centred block. Its title bar is a muted link back to where it was opened. "Ask in <scope ▾>" is the only place the scope shows, and its control opens the picker. Under the composer sit the Lands in chip and, once a scope is set, up to three of that scope's Today rows that need the operator: one click attaches a row as the chip, and a row a thread already owns opens that thread instead. A draft with a chip and no text sends the chip with a fixed sentence, which the empty composer shows as its placeholder. ⌘N inside a draft moves it to another scope and keeps its text, and Back after a send returns to the page the draft came from.

@@ -7,7 +7,6 @@ import { PLACES, type Route, routeLabel, useOpenSelection } from "../../app/navi
 import { scopeRoute } from "../../app/queue.js";
 import { PaneTitle } from "../../app/title-row.js";
 import { plainTitle } from "../../text.js";
-import { AskButton } from "../../threads/AskButton.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { instantsIn, TimedText, timedText } from "../../time.js";
 import { FreshChip, FreshItems, freshItemIds } from "./FreshItems.js";
@@ -44,8 +43,6 @@ export type PlaceProps = {
   onSelect?: (id: string) => void;
   selectedId?: string;
   actions?: ReactNode;
-  /** The thread scope Ask at the top row's end starts a draft in. */
-  ask?: string;
   /** Lead drawn in place of the reading headline. */
   readingLead?: ReactNode;
   /** Tiles drawn in place of the reading's own. */
@@ -68,7 +65,6 @@ export function Place({
   onSelect,
   selectedId,
   actions,
-  ask,
   tiles,
   readingLead,
   belowTiles,
@@ -89,7 +85,6 @@ export function Place({
   const fresh = place ? freshItemIds(snapshot, place) : [];
   const ItemContent = onSelect ? "button" : "div";
   const lead = tiles ?? content?.tiles;
-  const end = ask ? <AskButton scope={ask} /> : undefined;
   const byGroup = new Map<string, Item[]>();
   for (const item of content?.items.slice(0, 5) ?? []) {
     const group = byGroup.get(item.group);
@@ -99,7 +94,7 @@ export function Place({
   const groups: readonly PlaceGroup[] =
     drawnGroups ?? [...byGroup].map(([label, items]) => ({ label, items }));
   const title = (
-    <PaneTitle end={end}>
+    <PaneTitle>
       <h1 data-place>{name}</h1>
       {actions}
     </PaneTitle>

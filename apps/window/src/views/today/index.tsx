@@ -12,8 +12,6 @@ import { openFreshness } from "../../components/sweep/reveal.js";
 import { failedCount, settled } from "../../components/sweep/words.js";
 import { openReadiness } from "../../settings/readiness.js";
 import { type createWatchStore, watchStore } from "../../store/watch.js";
-import { AskButton } from "../../threads/AskButton.js";
-import { scopeOfRoute } from "../../threads/scopes.js";
 import type { ReleasesSection } from "../releases/anchors.js";
 import { Calm, CalmContext, calmLine } from "./calm.js";
 import { TodayFrame } from "./Frame.js";
@@ -130,11 +128,9 @@ export default function Today({
   const calm = calmLine(snapshot?.body, read);
   const place =
     tab && PLACE_TABS.has(tab) ? ({ tab, store, range, section, month } as PlaceTabProps) : null;
-  const scope = scopeOfRoute({ kind: "today", ...(tab ? { tab } : {}) });
   const frame = (children: ReactNode) => (
     <TodayFrame
       read={read}
-      end={<AskButton scope={scope} />}
       onOpenEvidence={onOpenEvidence ?? (() => openFreshness(snapshot?.body ?? null))}
     >
       {children}

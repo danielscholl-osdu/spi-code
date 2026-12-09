@@ -131,12 +131,17 @@ describe("the header and the empty line", () => {
     ["stack", "New thread in Stack"],
     ["releases", "New Program thread"],
     ["security", "New Program thread"],
-  ] as const)("names the header control on %s", async (tab, label) => {
-    const { container } = await mount(morning("calm"), null, tab);
-    const control = container.querySelector<HTMLButtonElement>(".place-header .ask-in");
-    expect(control?.getAttribute("aria-label")).toBe(label);
-    expect(control?.getAttribute("title")).toBe(label);
-  });
+  ] as const)(
+    "ends the tab row with New thread for %s, and the title row has none",
+    async (tab, label) => {
+      const { container } = await mount(morning("calm"), null, tab);
+      const control = container.querySelector<HTMLButtonElement>(".today-tabrow > .ask-in");
+      expect(control?.getAttribute("aria-label")).toBe(label);
+      expect(control?.textContent).toBe(label);
+      expect(container.querySelectorAll(".ask-in")).toHaveLength(1);
+      expect(container.querySelector(".place-header .ask-in")).toBeNull();
+    },
+  );
 
   it.each([
     ["read complete", "busy", null, false, () => "No action needed"],

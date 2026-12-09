@@ -2319,6 +2319,10 @@ describe("threads in the sidebar", () => {
   it("draws the Copilot mark on every control that starts a thread", async () => {
     const copilot = (element: Element | null | undefined) =>
       element?.querySelector('[data-octicon="copilot"]') ? "copilot" : "none";
+    const inPanel = () =>
+      [...container.querySelectorAll('[role="tabpanel"] button')].filter((button) =>
+        /New (Program )?thread/.test(button.textContent ?? ""),
+      );
     expect(copilot(container.querySelector("#app-sidebar .sidebar-compose"))).toBe("copilot");
     await act(async () =>
       groupRow("today").dispatchEvent(
@@ -2335,11 +2339,11 @@ describe("threads in the sidebar", () => {
     );
 
     await go(routeHash({ kind: "today", tab: "template" }));
-    expect(copilot(container.querySelector(".ask-in"))).toBe("copilot");
-    expect(copilot(container.querySelector(".scope-threads-new"))).toBe("copilot");
+    expect(copilot(container.querySelector(".today-tabrow > .ask-in"))).toBe("copilot");
+    expect(inPanel()).toEqual([]);
 
     await go(routeHash({ kind: "service", id: "partition", tab: "threads" }));
-    expect(copilot(container.querySelector(".ask-in"))).toBe("copilot");
-    expect(copilot(container.querySelector(".scope-threads-new"))).toBe("copilot");
+    expect(copilot(container.querySelector(".service-tabrow > .ask-in"))).toBe("copilot");
+    expect(inPanel()).toEqual([]);
   });
 });
