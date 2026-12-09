@@ -306,6 +306,8 @@ export const TemplateStageSchema = z.enum([
   "pr-open",
   "checking",
   "merged-verifying",
+  "current",
+  "waiting",
   "failed",
   "verified",
   "unread",
@@ -318,6 +320,7 @@ export const TemplateProjectionSchema = z.strictObject({
       behind: z.int().nonnegative().optional(),
       adopted: IdentifierSchema.optional(),
       prTarget: z.enum(["current", "older", "unread"]).optional(),
+      detail: z.string().optional(),
       nextBatch: z.boolean(),
     }),
   ),
@@ -336,6 +339,8 @@ export const TemplateProjectionSchema = z.strictObject({
       count: z.int().nonnegative(),
       targets: z.array(IdentifierSchema),
       excludedUnread: z.int().nonnegative(),
+      unreadTargets: z.int().nonnegative().optional(),
+      reason: z.string().optional(),
     })
     .refine(({ count, targets }) => count === targets.length, {
       message: "Batch count differs from its targets",

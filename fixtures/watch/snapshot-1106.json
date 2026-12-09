@@ -9922,11 +9922,14 @@
               }
             ],
             "batch": {
-              "state": "held",
+              "state": "unavailable",
               "verb": "sync-template",
+              "label": "Sync all forks · 0",
               "count": 0,
               "targets": [],
-              "excludedUnread": 13
+              "excludedUnread": 13,
+              "unreadTargets": 0,
+              "reason": "every fork is on v1.4.0 +80 or its PR carries it"
             }
           },
           "runs": {

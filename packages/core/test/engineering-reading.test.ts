@@ -3,6 +3,7 @@
 
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { bindingSchema } from "../src/act/verbs.js";
 import { buildBriefing } from "../src/brief/index.js";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
 import { builtInFleet, fleetOf, TEMPLATE_REPO } from "../src/config.js";
@@ -10,6 +11,7 @@ import { createContext } from "../src/context.js";
 import type { ReadRecord } from "../src/evidence/index.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { factsSchema } from "../src/facts-schema.js";
+import { rolloutActionItems } from "../src/inspect/actions.js";
 import { buildModel } from "../src/model/index.js";
 import { verifiedForks } from "../src/model/verified.js";
 import { type EngineeringItem, engineeringReading } from "../src/readings/engineering.js";
@@ -32,6 +34,12 @@ function fixture(edit?: (facts: Facts) => void) {
   const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, context);
   const items = [...briefing.focus, ...briefing.rest];
   return { model, items, reads: {} };
+}
+
+function withoutTemplatePrs(f: Facts) {
+  for (const repo of Object.values(f.github.data?.repos ?? {})) {
+    repo.prs = repo.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+  }
 }
 
 // Moves a recorded fork onto the template head through a merged template PR, with one main run
@@ -95,8 +103,9 @@ describe("Template reading", () => {
     };
   }
 
-  it("projects fork positions, stages and only the enabled dispatch batch", () => {
+  it("projects fork positions, stages and the paced Sync all forks batch", () => {
     const f = facts();
+    withoutTemplatePrs(f);
     const rows = buildModel(f, now, {}, context).template.rows;
     const head = f.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
     const samples = rows.slice(0, 5);
@@ -118,15 +127,12 @@ describe("Template reading", () => {
     }
     const repo = f.github.data?.repos[samples[4]?.repo ?? ""];
     if (repo) repo.marker = undefined;
-    const model = buildModel(f, now, {}, context);
-    const rollout = model.rollout;
-    if (!rollout) throw new Error("Missing rollout");
-    rollout.phase = "ready";
-    rollout.next = "start";
-    rollout.mergeNext = [];
-    rollout.dispatchNext = rollout.forks.slice(0, 1);
-    rollout.dispatchWaits = rollout.forks.slice(1);
-    const visual = rolloutVisual({ model, facts: f, reads: currentReads(f) });
+    const built = buildModel(f, now, {}, context);
+    const model = {
+      ...built,
+      lanes: { ...built.lanes, cap: 1, inflight: [] },
+    };
+    const visual = rolloutVisual({ model, facts: f, reads: currentReads(f), context });
     const projection = visual?.projection;
     if (!projection) throw new Error("Missing Template projection");
 
@@ -140,16 +146,66 @@ describe("Template reading", () => {
       state: "ready",
       verb: "sync-template",
       count: 1,
-      targets: [rollout.forks[0]?.service],
+      targets: [samples[1]?.service],
+      excludedUnread: 1,
+      unreadTargets: 0,
     });
+    expect(projection.batch.label).toBe(`Sync all forks · ${samples[1]?.service} · 10 wait`);
     expect(
       projection.forks.filter(({ nextBatch }) => nextBatch).map(({ service }) => service),
-    ).toEqual([rollout.forks[0]?.service]);
-    expect(projection.batch.excludedUnread).toBe(1);
-    rollout.next = "retarget";
-    expect(
-      rolloutVisual({ model, facts: f, reads: currentReads(f) })?.projection.batch,
-    ).toMatchObject({ state: "held", count: 0, targets: [] });
+    ).toEqual([samples[1]?.service]);
+    expect(projection.forks.find(({ service }) => service === samples[2]?.service)?.stage).toBe(
+      "waiting",
+    );
+    const disabled = rolloutVisual({
+      model: { ...model, sweptAt: undefined },
+      facts: f,
+      reads: currentReads(f),
+      context,
+    })?.projection.batch;
+    expect(disabled).toMatchObject({
+      state: "held",
+      label: projection.batch.label,
+      count: 1,
+      targets: [samples[1]?.service],
+      reason: "no sweep has read GitHub yet",
+    });
+  });
+
+  it("keeps the action's unread targets in the enabled batch", () => {
+    const f = facts();
+    withoutTemplatePrs(f);
+    const model = buildModel(f, now, {}, context);
+    const [action] = rolloutActionItems(model, context);
+    const binding = bindingSchema.parse(action?.binding);
+    expect(action?.label).toBe("Sync all forks · 13");
+    expect(action?.disabled).toBeUndefined();
+    expect(binding.targets).toHaveLength(13);
+
+    const retained = currentReads(f);
+    retained.template = retained.template?.map((read) => ({
+      ...read,
+      failure: "offline",
+      retainedFrom: read.observedAt,
+    }));
+    const projection = rolloutVisual({
+      model,
+      facts: f,
+      reads: retained,
+      context,
+    })?.projection;
+    expect(projection?.batch).toMatchObject({
+      state: "ready",
+      verb: "sync-template",
+      label: "Sync all forks · 13",
+      count: 13,
+      targets: model.template.rows.map(({ service }) => service),
+      unreadTargets: 13,
+      excludedUnread: 0,
+    });
+    expect(projection?.forks).toHaveLength(13);
+    expect(projection?.forks.every(({ stage }) => stage === "unread")).toBe(true);
+    expect(projection?.forks.every(({ nextBatch }) => nextBatch)).toBe(true);
   });
 
   it("keeps a retained or failed position unread and only calls older targets proved by a marker", () => {
@@ -168,8 +224,18 @@ describe("Template reading", () => {
       facts: f,
       reads: retained,
     })?.projection?.forks.find((candidate) => candidate.service === row.service);
-    expect(unread).toMatchObject({ stage: "unread", nextBatch: false });
+    expect(unread).toMatchObject({
+      stage: "unread",
+      adopted: row.marker,
+      detail: "template position not read",
+    });
     expect(unread?.behind).toBeUndefined();
+    const retainedGroup = rolloutVisual({
+      model: before,
+      facts: f,
+      reads: retained,
+    })?.projection.groups.find(({ adopted }) => adopted === row.marker);
+    expect(retainedGroup?.services).toContain(row.service);
 
     const capped = currentReads(f);
     capped.template = capped.template?.map((read) =>
@@ -201,6 +267,16 @@ describe("Template reading", () => {
         (candidate) => candidate.service === row.service,
       )?.stage,
     ).toBe("unread");
+    expect(
+      rolloutVisual({ model: before, facts: f, reads: capped })?.projection.forks.find(
+        (candidate) => candidate.service === row.service,
+      ),
+    ).toMatchObject({ adopted: row.marker, detail: "template position not read" });
+    expect(
+      rolloutVisual({ model: before, facts: f, reads: capped })?.projection.groups.find(
+        ({ adopted }) => adopted === row.marker,
+      )?.services,
+    ).toContain(row.service);
 
     const compareHead = f.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
     const pr = f.github.data?.repos[row.repo]?.prs.find(
@@ -266,6 +342,103 @@ describe("Template reading", () => {
     expect(stage("in_progress")).toBe("merged-verifying");
     expect(stage("completed", "failure")).toBe("failed");
     expect(stage("completed", "success")).toBe("verified");
+
+    const verifiedFacts = facts();
+    adopt(verifiedFacts, "Azure/osdu-spi-partition", "completed", "success");
+    const verifiedModel = buildModel(verifiedFacts, now, {}, context);
+    const unreadRuns = currentReads(verifiedFacts);
+    unreadRuns.runs = unreadRuns.runs?.map((read) =>
+      read.source === "Azure/osdu-spi-partition"
+        ? { ...read, failure: "offline", retainedFrom: read.observedAt }
+        : read,
+    );
+    expect(
+      rolloutVisual({
+        model: verifiedModel,
+        facts: verifiedFacts,
+        reads: unreadRuns,
+      })?.projection.forks.find(({ service }) => service === "partition")?.stage,
+    ).not.toBe("verified");
+
+    const unreadHead = currentReads(verifiedFacts);
+    unreadHead.github = unreadHead.github?.map((read) =>
+      read.object === TEMPLATE_REPO
+        ? {
+            ...read,
+            completeness: { kind: "cut", read: 1, total: 2, reason: "head page limit" },
+          }
+        : read,
+    );
+    expect(
+      rolloutVisual({
+        model: verifiedModel,
+        facts: verifiedFacts,
+        reads: unreadHead,
+      })?.projection.forks.find(({ service }) => service === "partition"),
+    ).toMatchObject({
+      stage: "unread",
+      adopted: verifiedModel.template.rows.find(({ service }) => service === "partition")?.marker,
+    });
+  });
+
+  it("reads template-only commits as current and unknown file changes as not read", () => {
+    const currentFacts = facts();
+    withoutTemplatePrs(currentFacts);
+    const head = currentFacts.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
+    if (!head || !currentFacts.template.data?.files)
+      throw new Error("Missing template file fixture");
+    currentFacts.template.data.files[head] = ["docs/template-only.md"];
+    const currentModel = buildModel(currentFacts, now, {}, context);
+    expect(currentModel.rollout).toBeUndefined();
+    const current = rolloutVisual({
+      model: currentModel,
+      facts: currentFacts,
+      reads: currentReads(currentFacts),
+      context,
+    })?.projection;
+    expect(current?.forks.every(({ stage }) => stage === "current")).toBe(true);
+    expect(current?.forks[0]).toMatchObject({
+      behind: 8,
+      detail: "8 commits, none synced",
+      nextBatch: true,
+    });
+    expect(current?.batch).toMatchObject({ state: "ready", count: 13, unreadTargets: 0 });
+
+    const unknownFacts = facts();
+    withoutTemplatePrs(unknownFacts);
+    if (!unknownFacts.template.data?.files || !head)
+      throw new Error("Missing template file fixture");
+    delete unknownFacts.template.data.files[head];
+    const unknownModel = buildModel(unknownFacts, now, {}, context);
+    const unknown = rolloutVisual({
+      model: unknownModel,
+      facts: unknownFacts,
+      reads: currentReads(unknownFacts),
+      context,
+    })?.projection;
+    expect(unknown?.forks.every(({ stage }) => stage === "unread")).toBe(true);
+    expect(unknown?.forks.every(({ detail }) => detail === "synced files not read")).toBe(true);
+    expect(unknown?.batch).toMatchObject({ unreadTargets: 13, excludedUnread: 0 });
+  });
+
+  it("does not claim to dispatch while fork runs are retained", () => {
+    const f = facts();
+    withoutTemplatePrs(f);
+    const model = buildModel(f, now, {}, context);
+    const repo = context.fleet.forks[0]?.repo;
+    const service = context.fleet.forks[0]?.id;
+    if (!repo || !service) throw new Error("Missing fork fixture");
+    const reads = currentReads(f);
+    reads.runs = reads.runs?.map((read) =>
+      read.source === repo ? { ...read, failure: "offline", retainedFrom: read.observedAt } : read,
+    );
+    const projection = rolloutVisual({ model, facts: f, reads, context })?.projection;
+    expect(projection?.forks.find((fork) => fork.service === service)).toMatchObject({
+      stage: "unread",
+      detail: "runs not read",
+      nextBatch: true,
+    });
+    expect(projection?.batch).toMatchObject({ state: "ready", count: 13, unreadTargets: 1 });
   });
 
   it("projects osdu-spi runs only from a current in-scope read", () => {
