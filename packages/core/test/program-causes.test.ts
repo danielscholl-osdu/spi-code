@@ -293,7 +293,7 @@ describe("program repositories' human-required issues", () => {
 const KEPT_AT = "2026-12-08T18:00:00.000Z";
 const listRead = (
   repo: string,
-  list: "pullRequests" | "issues",
+  list: "pullRequests" | "issues" | "pastPrs",
   failure?: string,
   retainedFrom?: string,
 ): ReadRecord => ({
@@ -307,11 +307,11 @@ const listRead = (
 function readsOf(
   facts: Facts,
   repo: string,
-  lists: Partial<Record<"pullRequests" | "issues", ReadRecord>>,
+  lists: Partial<Record<"pullRequests" | "issues" | "pastPrs", ReadRecord>>,
 ) {
   const data = facts.github.data;
   if (!data) throw new Error("16 Nov reads GitHub");
-  data.openReads = { ...data.openReads, [repo]: lists };
+  data.programReads = { ...data.programReads, [repo]: lists };
   return facts;
 }
 const redRelease = (): PrFact => {
@@ -457,7 +457,7 @@ describe("a program repository's PRs no action holds", () => {
 });
 
 describe("a program repository's finished PRs", () => {
-  test("osdu-spi's merged and closed PRs are listed as finished; an open one and the stack's are not", () => {
+  function withPast(pastPrs?: ReadRecord) {
     const facts = facts1208();
     const template = facts.github.data?.repos[TEMPLATE_REPO];
     if (!template) throw new Error("16 Nov reads osdu-spi");
@@ -474,9 +474,32 @@ describe("a program repository's finished PRs", () => {
       past(301, { mergedAt: "2026-12-02T00:00:00Z" }),
       past(302, { closedAt: "2026-12-03T00:00:00Z" }),
     ];
-    expect(project(facts).causes.finished).toEqual([
+    return pastPrs ? readsOf(facts, TEMPLATE_REPO, { pastPrs }) : facts;
+  }
+
+  test("osdu-spi's merged and closed PRs from a fresh past-PR read are listed as finished; an open one and the stack's are not", () => {
+    expect(project(withPast(listRead(TEMPLATE_REPO, "pastPrs"))).causes.finished).toEqual([
       pull(`${TEMPLATE_REPO}/pull/301`),
       pull(`${TEMPLATE_REPO}/pull/302`),
     ]);
+  });
+
+  test.each([
+    [
+      "kept from an earlier read",
+      () => withPast(listRead(TEMPLATE_REPO, "pastPrs", "timeout", KEPT_AT)),
+    ],
+    ["failed with nothing kept", () => withPast(listRead(TEMPLATE_REPO, "pastPrs", "timeout"))],
+    ["with no read of its own", () => withPast()],
+    [
+      "kept when the GitHub area failed",
+      () => {
+        const facts = withPast(listRead(TEMPLATE_REPO, "pastPrs"));
+        facts.github.error = "gh unavailable";
+        return facts;
+      },
+    ],
+  ])("a past-PR read %s finishes nothing", (_, facts) => {
+    expect(project(facts()).causes.finished).toBeUndefined();
   });
 });

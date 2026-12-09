@@ -166,9 +166,10 @@ const githubFacts = z.object({
     pastPrs: githubList(pastPrFact),
     closedIssues: githubList(issueFact.extend({ closedAt: z.string().optional() })),
   })).optional(),
-  openReads: z.record(z.string(), z.object({
+  programReads: z.record(z.string(), z.object({
     pullRequests: readRecordSchema.optional(),
     issues: readRecordSchema.optional(),
+    pastPrs: readRecordSchema.optional(),
   })).optional(),
   repos: z.record(z.string(), repoFact),
   planned: z.record(z.string(), z.boolean()),

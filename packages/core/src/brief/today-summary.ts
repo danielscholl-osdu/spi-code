@@ -259,8 +259,12 @@ function canWait(input: Input) {
       ...(r.codeAlerts === undefined ? [`${r.name}: code scanning`] : []),
     ]) },
   ];
-  const finished = repos.filter((r) => r.group === "program").flatMap((r) =>
-    (facts.github.data?.repos[r.repo]?.pastPrs ?? []).filter((pr) => pr.mergedAt || pr.closedAt).map(({ url }) => url));
+  // A finish counts only from a past-PR read fresh in this sweep; one kept from an earlier read clears nothing.
+  const finished = facts.github.error !== undefined ? [] : repos.filter((r) => r.group === "program").flatMap((r) => {
+    const read = facts.github.data?.programReads?.[r.repo]?.pastPrs;
+    if (!read || read.failure !== undefined) return [];
+    return (facts.github.data?.repos[r.repo]?.pastPrs ?? []).filter((pr) => pr.mergedAt || pr.closedAt).map(({ url }) => url);
+  });
   return {
     canWait: [release, repositories, security],
     causes: { ...canWaitCauses(

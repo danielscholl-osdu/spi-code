@@ -148,10 +148,11 @@ type Cut = Extract<ReadCompleteness, { kind: "cut" }>;
 
 export const GITHUB_LIST_SOURCE = "github-list";
 const LISTS = ["pullRequests", "issues", "pastPrs", "closedIssues"] as const satisfies (keyof GithubLists)[];
-/** The program repositories' open lists, read apart so one failing leaves the other's read standing. */
+/** The program repositories' lists, read apart so one failing leaves the others' reads standing. */
 const OPEN_LISTS = ["pullRequests", "issues"] as const satisfies (keyof GithubLists)[];
 const listsOf = (alias: string): readonly (keyof GithubLists)[] =>
-  alias.startsWith("r_fork") ? LISTS : alias === "r_template" || alias === "r_stack" ? OPEN_LISTS : [];
+  alias.startsWith("r_fork") ? LISTS : alias === "r_template" ? [...OPEN_LISTS, "pastPrs"]
+    : alias === "r_stack" ? OPEN_LISTS : [];
 export const githubListKey = (repo: string, list: keyof GithubLists) => `${repo}@${list}`;
 const complete = Object.freeze({ kind: "complete" } as const);
 

@@ -33,7 +33,7 @@ export function programListRead(
 ): ListRead {
   const github = facts.github.data?.repos[repo];
   if (!github) return { kind: "unread" };
-  const record = facts.github.data?.openReads?.[repo]?.[list === "pulls" ? "pullRequests" : "issues"] ??
+  const record = facts.github.data?.programReads?.[repo]?.[list === "pulls" ? "pullRequests" : "issues"] ??
     reads?.github?.find(({ source, object }) => source === "github" && object === repo);
   if (facts.github.error !== undefined || record?.failure !== undefined) {
     const at = record?.failure === undefined ? record?.observedAt ?? facts.github.at : record.retainedFrom;

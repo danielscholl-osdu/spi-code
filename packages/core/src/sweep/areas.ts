@@ -115,27 +115,28 @@ function retainGithubLists(
   }));
 }
 
-const OPEN_FIELDS = {
+const PROGRAM_FIELDS = {
   pullRequests: ["prs", "openPrs", "prsUnread"],
   issues: ["issues", "openIssues", "issuesUnread"],
+  pastPrs: ["pastPrs"],
 } as const satisfies Partial<Record<keyof GithubLists, readonly (keyof RepoFact)[]>>;
 
-function withList(base: RepoFact, from: RepoFact, list: keyof typeof OPEN_FIELDS): RepoFact {
+function withList(base: RepoFact, from: RepoFact, list: keyof typeof PROGRAM_FIELDS): RepoFact {
   const next: Record<string, unknown> = { ...base };
-  for (const field of OPEN_FIELDS[list]) {
+  for (const field of PROGRAM_FIELDS[list]) {
     if (from[field] === undefined) delete next[field];
     else next[field] = from[field];
   }
   return next as unknown as RepoFact;
 }
 
-/** A program repository's open lists each keep their own read: a fresh list over a retained repository, a retained one over a fresh. */
-function retainOpenLists(
+/** A program repository's lists each keep their own read: a fresh list over a retained repository, a retained one over a fresh. */
+function retainProgramLists(
   data: Record<string, RepoFact>, fresh: Readonly<Record<string, RepoFact>>, previous: Facts["github"]["data"],
   records: readonly ReadRecord[], prior: readonly ReadRecord[], repos: readonly string[],
-): NonNullable<GithubFacts["openReads"]> {
+): NonNullable<GithubFacts["programReads"]> {
   return Object.fromEntries(repos.map((repo) => [repo, Object.fromEntries(
-    (Object.keys(OPEN_FIELDS) as (keyof typeof OPEN_FIELDS)[]).flatMap((list) => {
+    (Object.keys(PROGRAM_FIELDS) as (keyof typeof PROGRAM_FIELDS)[]).flatMap((list) => {
       const read = records.find(({ source, object }) => source === GITHUB_LIST_SOURCE && object === githubListKey(repo, list));
       const kept = data[repo];
       if (!read) return [];
@@ -145,7 +146,7 @@ function retainOpenLists(
         return [[list, read]];
       }
       const old = previous?.repos[repo];
-      const last = previous?.openReads?.[repo]?.[list] ??
+      const last = previous?.programReads?.[repo]?.[list] ??
         prior.find(({ source, object }) => source === "github" && object === repo);
       const retainedFrom = old ? last?.retainedFrom ?? (last?.failure ? undefined : last?.observedAt) : undefined;
       if (old && kept && kept !== old) data[repo] = withList(kept, old, list);
@@ -287,9 +288,9 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
     const retained = retain(result.facts.repos, facts.github.data?.repos,
       result.records.filter((record) => record.source !== GITHUB_LIST_SOURCE),
       reads.github ?? [], (r) => r.object);
-    const openReads = retainOpenLists(retained.data, fresh, facts.github.data, result.records,
+    const programReads = retainProgramLists(retained.data, fresh, facts.github.data, result.records,
       reads.github ?? [], [TEMPLATE_REPO, ctx.stackRepo]);
-    return { data: { ...result.facts, lists, openReads, repos: retained.data }, reads: retained.reads };
+    return { data: { ...result.facts, lists, programReads, repos: retained.data }, reads: retained.reads };
   });
   area("runs", true, 0, 0, async (input, gh) => {
     readRunHistory = true;

@@ -164,8 +164,8 @@ export interface GithubLists {
 
 export interface GithubFacts {
   lists?: Record<string, GithubLists>;
-  // How each program repository's open lists were read, each apart from the other.
-  openReads?: Record<string, Partial<Record<"pullRequests" | "issues", ReadRecord>>>;
+  // How each program repository's lists were read, each apart from the others.
+  programReads?: Record<string, Partial<Record<"pullRequests" | "issues" | "pastPrs", ReadRecord>>>;
   repos: Record<string, RepoFact>;
   planned: Record<string, boolean>;
   // `cost` is what this sweep's query spent, so the rib's own share is visible.

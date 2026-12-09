@@ -2325,3 +2325,90 @@ test("a program repository's PR list that fails keeps its last read while its is
   expect(read("pulls")).toEqual({ kind: "retained", at: START });
   expect(read("issues")).toEqual({ kind: "complete" });
 });
+
+test("osdu-spi's past PRs keep their own read, so a kept finish never clears a PR read open again", async () => {
+  const h = harness();
+  const rate = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };
+  const url = (number: number) => `https://github.com/Azure/osdu-spi/pull/${number}`;
+  const open = (number: number) => ({
+    number,
+    title: `#${number}`,
+    url: url(number),
+    createdAt: START,
+    updatedAt: START,
+    labels: { totalCount: 0, nodes: [] },
+    isDraft: false,
+    headRefName: `feat/${number}`,
+    baseRefName: "main",
+    headRefOid: "a",
+  });
+  const past = (number: number, at: "mergedAt" | "closedAt") => ({
+    number,
+    title: `#${number}`,
+    url: url(number),
+    createdAt: START,
+    updatedAt: START,
+    [at]: START,
+    headRefName: `feat/${number}`,
+    baseRefName: "main",
+  });
+  let sweep: {
+    pulls: number;
+    past: [number, "mergedAt" | "closedAt"];
+    fail?: "issues" | "pastPrs";
+  } = { pulls: 92, past: [91, "closedAt"] };
+  h.setRoute((cmd, args) => {
+    const query = args.find((a) => a.startsWith("query=")) ?? "";
+    if (cmd !== "gh" || !query.includes("r_template:")) return undefined;
+    const {
+      pulls,
+      past: [number, at],
+      fail,
+    } = sweep;
+    return {
+      stdout: JSON.stringify({
+        data: {
+          r_template: {
+            nameWithOwner: "Azure/osdu-spi",
+            url: "https://github.com/Azure/osdu-spi",
+            pullRequests: { totalCount: 1, nodes: [open(pulls)] },
+            issues: fail === "issues" ? null : { totalCount: 0, nodes: [] },
+            pastPrs: fail === "pastPrs" ? null : { nodes: [past(number, at)] },
+          },
+          r_stack: {
+            nameWithOwner: "Azure/osdu-spi-stack",
+            url: "https://github.com/Azure/osdu-spi-stack",
+          },
+          spicodeBudget: rate,
+        },
+        ...(fail ? { errors: [{ path: ["r_template", fail], message: "timeout" }] } : {}),
+      }),
+      stderr: "",
+      exit: 0,
+    };
+  });
+  const sweeper = createSweeper(h.options);
+  const finished = () =>
+    servicePages(sweeper.facts, sweeper.reads, h.options.ctx.clock.now(), h.options.ctx).causes
+      .finished;
+  await sweeper.sweep();
+  expect(finished()).toEqual([url(91)]);
+
+  sweep = { pulls: 91, past: [92, "mergedAt"], fail: "issues" };
+  h.advance(1);
+  await sweeper.sweep({ force: true });
+  const fact = () => sweeper.facts.github.data?.repos["Azure/osdu-spi"];
+  expect(fact()?.prs.map(({ number }) => number)).toEqual([91]);
+  expect(fact()?.pastPrs?.map(({ number }) => number)).toEqual([92]);
+  expect(finished()).toEqual([url(92)]);
+
+  sweep = { pulls: 93, past: [91, "closedAt"], fail: "pastPrs" };
+  h.advance(1);
+  await sweeper.sweep({ force: true });
+  expect(fact()?.pastPrs?.map(({ number }) => number)).toEqual([92]);
+  expect(sweeper.facts.github.data?.programReads?.["Azure/osdu-spi"]?.pastPrs).toMatchObject({
+    failure: "timeout",
+    retainedFrom: expect.any(String),
+  });
+  expect(finished()).toBeUndefined();
+});
