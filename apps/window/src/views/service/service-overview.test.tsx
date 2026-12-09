@@ -41,8 +41,9 @@ async function mount(
       status: "Waiting on you" as const,
       sequence: n,
       updatedAt: 1,
+      activeAt: 1,
       settledAt: null,
-      done: false,
+      unread: false,
     })),
   });
   const request = { id: "r", sweep: null, previousSweep: null, afterCursor: 0, joined: false };

@@ -8,6 +8,7 @@ import { Icon } from "../../components/icons/Icon.js";
 import { LANDS_IN_LABELS } from "../../threads/LandsInChip.js";
 import { requestState } from "../../threads/request-ownership.js";
 import { askIn } from "../../threads/start.js";
+import { statusWord } from "../../threads/status.js";
 import { NEW_THREAD, type ThreadSummary } from "../../threads/store.js";
 import { GapMark } from "../today/marks.js";
 import { PlaceLink, Relative, Row, Section, Status } from "../today/parts.js";
@@ -22,9 +23,9 @@ export const waitingThreads = (threads: TabProps["threads"], id: string): number
   threadsIn(threads, id, "Waiting on you");
 
 const SECTIONS = [
-  { id: "waiting", label: "To do", status: "Waiting on you", word: "waiting", tone: "warn" },
-  { id: "moving", label: "Working", status: "Working", word: "working", tone: "work" },
-  { id: "can-wait", label: "Open", status: "Open", word: undefined, tone: undefined },
+  { id: "waiting", label: "To do", status: "Waiting on you", tone: "warn" },
+  { id: "moving", label: "Working", status: "Working", tone: "work" },
+  { id: "can-wait", label: "Open", status: "Open", tone: undefined },
 ] as const;
 
 /** Where the thread lands; one from before that was recorded changes nothing. */
@@ -42,14 +43,14 @@ const Open = ({ thread }: { thread: ThreadSummary }) => (
 );
 const Age = ({ thread }: { thread: ThreadSummary }) => <Relative at={thread.updatedAt} />;
 
-/** The done threads as one row that opens to each. */
-function Done({ threads, head }: { threads: readonly ThreadSummary[]; head: boolean }) {
+/** The settled threads as one row that opens to each. */
+function Settled({ threads, head }: { threads: readonly ThreadSummary[]; head: boolean }) {
   const [open, setOpen] = useState(false);
   const body = useId();
   const [newest, ...more] = threads;
   if (!newest) return null;
   return (
-    <Section id="history" label="Done" head={head}>
+    <Section id="history" label="Settled" head={head}>
       <Row
         data={{ "data-thread-fold": "", "data-open": open ? "" : undefined }}
         icon="messageCircle"
@@ -115,7 +116,7 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
             </div>
           </div>
         )}
-        {shown.map(({ id: section, label, word, tone, rows }, at) => (
+        {shown.map(({ id: section, label, tone, rows }, at) => (
           <Section
             key={section}
             id={section}
@@ -125,7 +126,7 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
           >
             {rows.map((thread) => {
               const said =
-                word ??
+                statusWord(thread) ??
                 (requestState(threads, thread, snapshot) === "pending" ? "pending" : undefined);
               return (
                 <Row
@@ -144,7 +145,7 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
             })}
           </Section>
         ))}
-        <Done threads={mine.filter(({ status }) => status === "Settled")} head={!shown.length} />
+        <Settled threads={mine.filter(({ status }) => status === "Settled")} head={!shown.length} />
       </div>
       {startable && (
         <button type="button" className="scope-threads-new" onClick={() => askIn(id)}>

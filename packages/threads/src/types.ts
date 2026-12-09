@@ -20,6 +20,7 @@ export interface ThreadDefinition {
   subject?: string;
   /** The thread this one continues. */
   parent?: string;
+  startedOn?: "upstream";
   landsIn?: ThreadLanding;
   request?: ThreadRequest;
   pushedHead?: string;
@@ -290,9 +291,11 @@ export interface ThreadSummary {
   status: ThreadStatus;
   sequence: number;
   updatedAt: number;
+  activeAt: number;
   settledAt: number | null;
   markedDone?: true;
-  done: boolean;
+  lastOutcome?: TurnOutcome;
+  unread: boolean;
 }
 
 export interface ThreadTimeline extends ThreadSummary {

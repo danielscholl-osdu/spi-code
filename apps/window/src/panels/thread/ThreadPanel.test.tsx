@@ -36,8 +36,9 @@ function summary(thread: ThreadSummary["thread"]): ThreadSummary {
     status: "Open",
     sequence: 1,
     updatedAt: 1,
+    activeAt: 1,
     settledAt: null,
-    done: false,
+    unread: false,
   };
 }
 

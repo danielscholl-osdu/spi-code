@@ -3,6 +3,14 @@
 
 import type { ThreadSummary } from "./store.js";
 
-/** The word the operator reads for a thread's status; a settled thread reads Done. */
-export const statusWord = (status: ThreadSummary["status"]): string =>
-  status === "Settled" ? "Done" : status;
+/** The one word the operator reads; unknown outcomes stay wordless. */
+export function statusWord(thread: ThreadSummary): string | undefined {
+  if (thread.status === "Waiting on you") return "Waiting";
+  if (thread.status === "Working") return "Working";
+  if (thread.status === "Settled") return undefined;
+  if (thread.status === "Can't be read") return "Can't be read";
+  if (thread.lastOutcome === "completed") return "Done";
+  if (thread.lastOutcome === "stopped" || thread.lastOutcome === "cancelled") return "Stopped";
+  if (thread.lastOutcome === "failed") return "Failed";
+  return undefined;
+}

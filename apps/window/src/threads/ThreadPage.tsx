@@ -216,26 +216,24 @@ export function ThreadPage({ id }: { id: string }) {
     <>
       <PaneTitle
         end={
-          summary && (
+          summary &&
+          (settled || status === "Open") && (
             <button
               type="button"
               className="thread-settle"
               data-settled={settled || undefined}
-              disabled={status !== "Open" && !settled}
-              title={`${settled ? "Reopen" : "Mark done"} ${shiftShortcutLabel("s")}${
-                status !== "Open" && !settled ? ` · not while ${status}` : ""
-              }`}
+              title={`${settled ? "Reopen" : "Settle"} ${shiftShortcutLabel("s")}`}
               onClick={settle}
             >
               <Icon name={settled ? "refresh" : "check"} size={13} stroke={2} />
-              {settled ? "Reopen" : "Mark done"}
+              {settled ? "Reopen" : "Settle"}
             </button>
           )
         }
       >
         <h1 data-place>{summary?.thread.title ?? "Thread"}</h1>
         <span className="thread-title-status" data-status={status}>
-          {summary ? statusWord(summary.status) : status}
+          {summary ? statusWord(summary) : status}
         </span>
       </PaneTitle>
       <ThreadView

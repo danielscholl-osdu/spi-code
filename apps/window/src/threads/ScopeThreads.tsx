@@ -9,11 +9,9 @@ import { Icon } from "../components/icons/Icon.js";
 import { age } from "../components/sidebar/ThreadRows.js";
 import { scopeLabel } from "./scopes.js";
 import { askIn } from "./start.js";
+import { statusWord } from "./status.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "./store.js";
 import "./scope-threads.css";
-
-const needsAttention = ({ status }: ThreadSummary) =>
-  status === "Waiting on you" || status === "Working";
 
 function Row({ thread, now }: { thread: ThreadSummary; now: number }) {
   return (
@@ -27,9 +25,7 @@ function Row({ thread, now }: { thread: ThreadSummary; now: number }) {
       >
         <span className="scope-thread-title">{thread.thread.title ?? "Untitled thread"}</span>
         <span className="scope-thread-status">
-          {thread.status === "Open" || thread.status === "Settled"
-            ? age(thread.updatedAt, now)
-            : thread.status}
+          {statusWord(thread) ?? age(thread.updatedAt, now)}
         </span>
       </button>
     </li>
@@ -78,7 +74,7 @@ export function ScopeThreads({ scope }: { scope: string }) {
       {settled.length > 0 && (
         <details className="scope-threads-settled">
           <summary>
-            Done <span className="scope-threads-count">{settled.length}</span>
+            Settled <span className="scope-threads-count">{settled.length}</span>
           </summary>
           <ul className="scope-threads-list">
             {settled.map((thread) => (

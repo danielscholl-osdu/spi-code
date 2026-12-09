@@ -24,8 +24,9 @@ function thread(id: string, status: ThreadSummary["status"], over: Over = {}): T
     status,
     sequence: 1,
     updatedAt: Date.parse(body.sweptAt) + clock * 60_000,
+    activeAt: Date.parse(body.sweptAt) + clock * 60_000,
     settledAt: null,
-    done: false,
+    unread: false,
     ...over,
     thread: { id, scope: "search", title: `Thread ${id}`, ...over.thread } as never,
   };
@@ -105,15 +106,15 @@ it("holds each of the fork's threads in one section under where it lands", async
   ];
   await mount(threads);
   expect(sections()).toEqual([
-    ["To do", "Fork · main | Thread a | 1waiting | warn"],
-    ["Working", "Asking | Thread b | 1working | work"],
+    ["To do", "Fork · main | Thread a | 1Waiting | warn"],
+    ["Working", "Asking | Thread b | 1Working | work"],
     [
       "Open",
       "Upstream | Thread c",
       "Fork · fork_integration | Thread d",
       "Merge request #12 | Thread e",
     ],
-    ["Done", "2 threads | Thread fand 1 more"],
+    ["Settled", "2 threads | Thread fand 1 more"],
   ]);
   expect(button()).toBe(NEW);
   await act(async () =>
@@ -131,12 +132,12 @@ it("moves one thread through its sections, pending only where it is Open and its
     return sections();
   };
   expect(await row("Waiting on you", 901)).toEqual([
-    ["To do", "Asking | Thread a | 1waiting | warn"],
+    ["To do", "Asking | Thread a | 1Waiting | warn"],
   ]);
-  expect(await row("Working", 901)).toEqual([["Working", "Asking | Thread a | 1working | work"]]);
+  expect(await row("Working", 901)).toEqual([["Working", "Asking | Thread a | 1Working | work"]]);
   expect(await row("Open", 901)).toEqual([["Open", "Asking | Thread a | 1pending"]]);
   expect(await row("Open", 72)).toEqual([["Open", "Asking | Thread a"]]);
-  expect(await row("Settled", 901)).toEqual([["Done", "1 thread | Thread a"]]);
+  expect(await row("Settled", 901)).toEqual([["Settled", "1 thread | Thread a"]]);
 });
 
 it("says a list not read from one with nothing on this fork", async () => {

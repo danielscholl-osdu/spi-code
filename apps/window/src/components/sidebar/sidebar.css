@@ -76,7 +76,11 @@
 .sidebar-thread-end[data-end="working"] svg { animation: thread-row-spin 1s linear infinite; }
 .sidebar-thread-end[data-end="waiting"] { color: var(--warning-text); }
 .sidebar-thread-end[data-end="done"] { color: var(--success-text); }
+.sidebar-thread-end[data-end="stopped"] { color: var(--text-muted); }
+.sidebar-thread-end[data-end="failed"] { color: var(--error-text); }
+.sidebar-thread-end:is([data-end="waiting"], [data-end="failed"]) svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .sidebar-thread-key { font: var(--text-xs) var(--font-sans); color: var(--text-muted); }
+.thread-item[data-unread] .sidebar-row-label { font-weight: 600; }
 .thread-item[data-state="Settled"] .sidebar-row-label,
 .thread-item[data-state="Can't be read"] .sidebar-row-label { color: var(--text-muted); }
 .thread-item[data-state="Can't be read"] { opacity: 0.75; }

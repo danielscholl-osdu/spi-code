@@ -249,6 +249,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
                 status: "Working",
                 settledAt: null,
                 updatedAt: Math.max(thread.updatedAt, sent.at),
+                activeAt: Math.max(thread.activeAt, sent.at),
+                unread: false,
               }
             : thread;
         }),
@@ -484,6 +486,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           title: threadTitle(chipOnly && draft.subject ? draft.subject.label : text),
           ...(draft.subject && chip ? { subject: draft.subject.id } : {}),
           ...(draft.parent ? { parent: draft.parent } : {}),
+          ...(draft.from?.route.kind === "upstream" ? { startedOn: "upstream" as const } : {}),
           ...(draft.landsIn && draft.landsIn !== "asking"
             ? { landsIn: { target: draft.landsIn } }
             : {}),

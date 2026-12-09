@@ -18,11 +18,13 @@ import { Shell } from "../app/Shell.js";
 import { todayContent } from "../components/opened-body/content.js";
 import { askTarget, OpenedBody } from "../components/opened-body/OpenedBody.js";
 import recorded from "../components/opened-body/sweep-1116.json?raw";
+import { ThreadRow } from "../components/sidebar/ThreadRows.js";
 import { pin, readPins, unpin } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { upstreamSession } from "../views/upstream/session.js";
 import { scopePickerStore } from "./picker.js";
+import { statusWord } from "./status.js";
 import { CHIP_ONLY_PROMPT, type ChipResult, type ThreadSummary, threadStore } from "./store.js";
 
 type Request = Extract<Message, { kind: "request" }>;
@@ -59,6 +61,7 @@ function fakeHost() {
   const posted: Request[] = [];
   const started: { id: string; thread: ThreadSummary["thread"] }[] = [];
   const statuses = new Map<string, Status>();
+  const details = new Map<string, Partial<Omit<ThreadSummary, "id" | "thread">>>();
   const chips = new Map<string, ChipResult>();
   const subscriptions = new Map<string, string>();
   const failing = new Set<Request["type"]>();
@@ -75,8 +78,10 @@ function fakeHost() {
       status: statuses.get(id) ?? "Working",
       sequence: 1,
       updatedAt: 1,
+      activeAt: 1,
       settledAt: statuses.get(id) === "Settled" ? 1 : null,
-      done: false,
+      unread: false,
+      ...details.get(id),
     }));
   const answer = (request: Request) => {
     if (offline) throw new Error("Host port is not connected");
@@ -181,9 +186,15 @@ function fakeHost() {
       return () => {};
     },
     answer,
-    addThread: (id: string, thread: ThreadSummary["thread"], status: Status) => {
+    addThread: (
+      id: string,
+      thread: ThreadSummary["thread"],
+      status: Status,
+      detail: Partial<Omit<ThreadSummary, "id" | "thread">> = {},
+    ) => {
       if (!started.some((entry) => entry.id === id)) started.push({ id, thread });
       statuses.set(id, status);
+      details.set(id, detail);
     },
     replyToLatest: (type: Request["type"], payload: unknown) => {
       const request = [...posted].reverse().find((entry) => entry.type === type);
@@ -211,8 +222,9 @@ const summary = (id: string): ThreadSummary => ({
   status: "Open",
   sequence: 1,
   updatedAt: 1,
+  activeAt: 1,
   settledAt: null,
-  done: false,
+  unread: false,
 });
 
 const loadFixture = fixtureLoader(readFixture);
@@ -610,18 +622,18 @@ it("settles with Undo, keeps settled threads in the footer, and nests below a pi
   host.statuses.set("t1", "Open");
   await act(async () => host.relist());
   expect(group("Other threads")).toEqual(["t1"]);
-  await click(buttonNamed("Mark done"));
-  expect(document.querySelector(".settle-toast")?.textContent).toMatch(/^Done: /);
-  expect(group("Done threads")).toEqual([]);
-  await click(buttonNamed(/^Done 1/));
-  expect(group("Done threads")).toEqual(["t1"]);
+  await click(buttonNamed("Settle"));
+  expect(document.querySelector(".settle-toast")?.textContent).toMatch(/^Settled: /);
+  expect(group("Settled threads")).toEqual([]);
+  await click(buttonNamed(/^Settled 1/));
+  expect(group("Settled threads")).toEqual(["t1"]);
 
   await click(buttonNamed("Undo"));
   expect(host.sent("thread.unsettle").at(-1)?.payload).toEqual({
     threadId: "t1",
     restore: true,
   });
-  expect(group("Done threads")).toEqual([]);
+  expect(group("Settled threads")).toEqual([]);
   expect(group("Other threads")).toEqual(["t1"]);
   await act(async () => pin("indexer"));
   expect(group("Other threads")).toEqual([]);
@@ -679,21 +691,18 @@ describe("deleting a done thread", () => {
       window.location.hash = "#thread/gone";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    await click(buttonNamed(/^Done 2/));
+    await click(buttonNamed(/^Settled 2/));
   });
 
-  it("asks first, sends nothing on Cancel, and is offered on done rows only", async () => {
-    expect((await menu("open")).map(({ textContent }) => textContent)).toEqual([
-      "Open",
-      "Mark done",
-    ]);
+  it("asks first, sends nothing on Cancel, and is offered on settled rows only", async () => {
+    expect((await menu("open")).map(({ textContent }) => textContent)).toEqual(["Open", "Settle"]);
     await ask("gone");
     expect(dialog()?.textContent).toContain("Landed");
     expect(dialog()?.textContent).toContain("spi/landed");
     await answer("Cancel");
     expect(dialog()).toBeNull();
     expect(host.sent("thread.delete")).toEqual([]);
-    expect(rows("Done threads")).toEqual(["gone", "other"]);
+    expect(rows("Settled threads")).toEqual(["gone", "other"]);
   });
 
   it("forgets the thread for good and moves off its page", async () => {
@@ -703,8 +712,8 @@ describe("deleting a done thread", () => {
       { threadId: "gone" },
     ]);
     expect(window.location.hash).toBe("#thread/open");
-    expect(rows("Done threads")).toEqual(["other"]);
-    expect(buttonNamed(/^Done 1/)).toBeTruthy();
+    expect(rows("Settled threads")).toEqual(["other"]);
+    expect(buttonNamed(/^Settled 1/)).toBeTruthy();
 
     // A list and an event the host sent before it deleted the thread.
     await act(async () => {
@@ -714,7 +723,7 @@ describe("deleting a done thread", () => {
         { threadId: "gone", sequence: 9, at: 1, type: "thread.seen", seenSequence: 8 },
       ]);
     });
-    expect(rows("Done threads")).toEqual(["other"]);
+    expect(rows("Settled threads")).toEqual(["other"]);
     expect(Object.keys(threadStore.getState().events)).not.toContain("gone");
 
     const subscribed = host.sent("thread.subscribe").length;
@@ -734,11 +743,11 @@ describe("deleting a done thread", () => {
     host.silent.add("thread.delete");
     await ask("gone");
     await answer("Delete");
-    expect(rows("Done threads")).toEqual(["gone", "other"]);
+    expect(rows("Settled threads")).toEqual(["gone", "other"]);
     await act(async () =>
       host.events("gone", [{ threadId: "gone", sequence: 9, at: 1, type: "thread.deleted" }]),
     );
-    expect(rows("Done threads")).toEqual(["other"]);
+    expect(rows("Settled threads")).toEqual(["other"]);
     await act(async () => {
       window.location.hash = "#today";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -791,7 +800,7 @@ describe("deleting a done thread", () => {
   });
 
   it("leaves an Undo on offer when a delete is refused", async () => {
-    await click(buttonNamed("Mark done"));
+    await click(buttonNamed("Settle"));
     expect(threadStore.getState().undo?.id).toBe("open");
     host.failing.add("thread.delete");
     await ask("other");
@@ -804,7 +813,7 @@ describe("deleting a done thread", () => {
     host.failing.add("thread.delete");
     await ask("other");
     await answer("Delete");
-    expect(rows("Done threads")).toEqual(["gone", "other"]);
+    expect(rows("Settled threads")).toEqual(["gone", "other"]);
     expect(document.querySelector(".settle-toast")?.textContent).toBe(
       "Not deleted: Other. Host request failed",
     );
@@ -844,12 +853,53 @@ it("chooses from the refreshed list after settling and does not override newer n
     ),
   );
   await act(async () => {
+    host.statuses.set("t3", "Settled");
     window.location.hash = "#today";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     host.replyToLatest("thread.settle", { threadId: "t3" });
   });
   expect(window.location.hash).toBe("#today");
+  await act(async () => {
+    window.location.hash = "#thread/t3";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await act(async () =>
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "s",
+        shiftKey: true,
+        metaKey: mac,
+        ctrlKey: !mac,
+        bubbles: true,
+      }),
+    ),
+  );
+  expect(host.sent("thread.unsettle").at(-1)?.payload).toEqual({ threadId: "t3" });
 });
+
+it.each(["Working", "Waiting on you"] as const)(
+  "does not offer Settle on a %s thread",
+  async (status) => {
+    host.addThread("busy", { scope: "program", title: "Busy" }, status);
+    await act(async () => host.relist());
+    const row = container.querySelector<HTMLElement>('[data-thread-row="busy"]');
+    await act(async () =>
+      row?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
+      ),
+    );
+    expect(
+      [
+        ...document.querySelectorAll<HTMLElement>('[data-thread-menu="busy"] [role="menuitem"]'),
+      ].map(({ textContent }) => textContent),
+    ).toEqual(["Open"]);
+    await act(async () => {
+      window.location.hash = "#thread/busy";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(container.querySelector(".thread-settle")).toBeNull();
+  },
+);
 
 it("reports the largest thread sequence already observed by the window", () => {
   const base = { threadId: "t1", at: 1 };
@@ -861,8 +911,9 @@ it("reports the largest thread sequence already observed by the window", () => {
         status: "Open",
         sequence: 3,
         updatedAt: 1,
+        activeAt: 1,
         settledAt: null,
-        done: false,
+        unread: false,
       },
     ],
     events: {
@@ -883,8 +934,9 @@ it("keeps an unreadable thread muted in place and does not open it", async () =>
     status: "Can't be read",
     sequence: 4,
     updatedAt: 1,
+    activeAt: 1,
     settledAt: null,
-    done: true,
+    unread: false,
   };
   await act(async () => threadStore.setState({ threads: [thread] }));
   const row = all('[data-thread-row="damaged"]');
@@ -900,6 +952,157 @@ it("keeps an unreadable thread muted in place and does not open it", async () =>
   expect(muted?.querySelector("button")?.hasAttribute("disabled")).toBe(true);
   await click(muted?.querySelector<HTMLElement>("button") as HTMLElement);
   expect(window.location.hash).toBe("#today");
+
+  await act(async () =>
+    muted
+      ?.querySelector("button")
+      ?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
+      ),
+  );
+  const deleteItem = [
+    ...document.querySelectorAll<HTMLElement>('[data-thread-menu="damaged"] [role="menuitem"]'),
+  ].find(({ textContent }) => textContent === "Delete");
+  expect(deleteItem).toBeTruthy();
+  await click(deleteItem as HTMLElement);
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Delete thread?");
+});
+
+type ClaimRow = {
+  status: ThreadSummary["status"];
+  outcome?: ThreadSummary["lastOutcome"];
+  unread: boolean;
+};
+const finishOutcomes = ["completed", "stopped", "cancelled", "failed"] as const;
+const finishStatuses = ["Waiting on you", "Working", "Open", "Settled"] as const;
+const claimRows: ClaimRow[] = [
+  ...finishStatuses.flatMap((status) =>
+    finishOutcomes.flatMap((outcome) =>
+      [false, true].map((unread) => ({ status, outcome, unread })),
+    ),
+  ),
+  ...finishStatuses.map((status) => ({ status, unread: false })),
+  { status: "Can't be read", unread: false },
+];
+
+function claimWord(row: ClaimRow): string | undefined {
+  if (row.status === "Waiting on you") return "Waiting";
+  if (row.status === "Working") return "Working";
+  if (row.status === "Can't be read") return "Can't be read";
+  if (row.status === "Settled") return undefined;
+  if (row.outcome === "completed") return "Done";
+  if (row.outcome === "stopped" || row.outcome === "cancelled") return "Stopped";
+  if (row.outcome === "failed") return "Failed";
+  return undefined;
+}
+
+function claimEnd(row: ClaimRow): string | undefined {
+  if (row.status === "Waiting on you") return "waiting";
+  if (row.status === "Working") return "working";
+  if (row.status === "Can't be read") return undefined;
+  if (row.status === "Settled" || !row.outcome) return "age";
+  if (row.outcome === "completed") return "done";
+  if (row.outcome === "stopped" || row.outcome === "cancelled") return "stopped";
+  return "failed";
+}
+
+it.each(claimRows)(
+  "draws the reachable thread state $status / $outcome / unread=$unread",
+  async (row) => {
+    const thread: ThreadSummary = {
+      ...summary("claim"),
+      status: row.status,
+      ...(row.outcome ? { lastOutcome: row.outcome } : {}),
+      unread: row.unread,
+    };
+    const node = document.createElement("div");
+    document.body.append(node);
+    const root = createRoot(node);
+    roots.push(root);
+    await act(async () =>
+      root.render(<ThreadRow thread={thread} current={null} onNavigate={() => {}} />),
+    );
+    expect(statusWord(thread)).toBe(claimWord(row));
+    expect(node.querySelector<HTMLElement>(".sidebar-thread-end")?.dataset.end).toBe(claimEnd(row));
+    expect(node.querySelector<HTMLElement>(".thread-item")?.hasAttribute("data-unread")).toBe(
+      row.unread,
+    );
+  },
+);
+
+it.each([
+  [true, "done", true, "completed"],
+  [false, "age", false, undefined],
+] as const)(
+  "normalizes and renders a legacy done=%s thread",
+  async (done, end, unread, outcome) => {
+    await act(async () =>
+      threadStore.getState().receive({
+        version: PROTOCOL_VERSION,
+        id: "legacy",
+        kind: "response",
+        type: "threads.result",
+        payload: {
+          threads: [
+            {
+              id: "legacy",
+              thread: { scope: "program" },
+              status: "Open",
+              sequence: 4,
+              updatedAt: 1,
+              settledAt: null,
+              done,
+            },
+          ],
+        },
+      }),
+    );
+    const thread = threadStore.getState().threads?.[0];
+    expect(thread).toMatchObject({ unread, activeAt: 1 });
+    if (outcome) expect(thread?.lastOutcome).toBe(outcome);
+    else expect(thread).not.toHaveProperty("lastOutcome");
+    expect(container.querySelector<HTMLElement>(".sidebar-thread-end")?.dataset.end).toBe(end);
+  },
+);
+
+it("clears only the displayed unread mark while a send is optimistic", async () => {
+  host.addThread("unread", { scope: "program", title: "Unread answer" }, "Open", {
+    unread: true,
+    lastOutcome: "completed",
+  });
+  await act(async () => host.relist());
+  host.silent.add("thread.send");
+  await act(async () => threadStore.getState().send("unread", "Continue"));
+  expect(threadStore.getState().threads?.[0]).toMatchObject({
+    status: "Working",
+    unread: false,
+    lastOutcome: "completed",
+  });
+  expect(threadStore.getState().listed?.[0]).toMatchObject({
+    status: "Open",
+    unread: true,
+    lastOutcome: "completed",
+  });
+  const send = host.sent("thread.send").at(-1);
+  await act(async () => host.fail(send?.id ?? ""));
+  expect(threadStore.getState().threads?.[0]).toMatchObject({
+    status: "Open",
+    unread: true,
+    lastOutcome: "completed",
+  });
+});
+
+it("persists an Upstream draft's starting place in thread.start", async () => {
+  await act(async () => {
+    threadStore
+      .getState()
+      .startDraft("program", null, { label: "Upstream", route: { kind: "upstream" } });
+    threadStore.getState().sendDraft({ words: "Why?", chipOnly: false }, () => {});
+  });
+  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
+    scope: "program",
+    startedOn: "upstream",
+  });
 });
 
 it("sends a model chosen in a thread to the host route and leaves one line in the timeline", async () => {
@@ -1260,7 +1463,7 @@ it("recognizes a request URL as owned on an opened Today or place row", async ()
   await act(async () => host.relist());
   await openRow(requestRow);
   const owner = container.querySelector<HTMLButtonElement>(".ask-about--owned");
-  expect(owner?.textContent).toContain("Retry the release · Open");
+  expect(owner?.textContent).toContain("Retry the release");
   if (!owner) throw new Error("Missing request owner");
   await click(owner);
   expect(window.location.hash).toBe("#thread/request-thread");
@@ -1628,10 +1831,10 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
   );
   await act(async () => host.relist());
   await upstreamRow(openFork);
-  expect(askAbout()?.textContent).toContain("Read the fork · Done");
+  expect(askAbout()?.textContent).toContain("Read the fork");
   await act(async () => setOpenSelection(null));
   await upstreamRow(openMr, "change");
-  expect(askAbout()?.textContent).toContain("Read the request · Open");
+  expect(askAbout()?.textContent).toContain("Read the request");
 
   const url = threadStore.getState().target?.urls?.[0];
   if (!url) throw new Error("The opened MR has no own request link");
@@ -1656,7 +1859,7 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
       ],
     });
   });
-  expect(askAbout()?.textContent).toContain("Owns the request URL · Open");
+  expect(askAbout()?.textContent).toContain("Owns the request URL");
   const owners = threadStore.getState().threads;
   await act(async () =>
     threadStore.setState({ threads: owners?.filter(({ id }) => id !== "fork-thread") ?? [] }),
@@ -1665,7 +1868,7 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
   await upstreamRow(openFork);
   expect(askAbout()?.classList.contains("ask-about--owned")).toBe(false);
   await act(async () => threadStore.setState({ threads: owners }));
-  expect(askAbout()?.textContent).toContain("Read the fork · Done");
+  expect(askAbout()?.textContent).toContain("Read the fork");
 
   const snapshot = watchStore.getState().snapshot;
   if (!snapshot) throw new Error("No sweep");
@@ -1674,7 +1877,7 @@ it("matches only the MR row's own request and each Upstream row's own subject", 
     tree: snapshot.body.tree.filter(({ id }) => id !== "service:storage"),
   };
   await act(async () => watchStore.setState({ snapshot: { ...snapshot, body } }));
-  expect(askAbout()?.textContent).toContain("Read the fork · Done");
+  expect(askAbout()?.textContent).toContain("Read the fork");
   await act(async () => threadStore.setState({ threads: [] }));
   expect(askAbout()).toBeNull();
   expect(threadStore.getState().target).toBeNull();

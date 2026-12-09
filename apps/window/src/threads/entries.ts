@@ -77,7 +77,7 @@ interface RunningTurn {
 
 /** What a running turn is doing, from its events alone; nothing when they name nothing. */
 function turnPhase(turn: RunningTurn, scope: string | undefined): string | undefined {
-  if (turn.approvals.size > 0) return "Waiting on you";
+  if (turn.approvals.size > 0) return "Waiting";
   const tool = [...turn.tools.values()].at(-1);
   if (tool) return tool;
   if (turn.preparing) return scope ? `Getting ${scopeLabel(scope)} ready` : "Getting ready";

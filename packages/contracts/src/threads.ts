@@ -55,6 +55,7 @@ const identity = {
   subject: id.optional(),
   /** The thread this one continues, whose finding its first message carries. */
   parent: id.optional(),
+  startedOn: z.literal("upstream").optional(),
   accessMode: z.enum(["supervised", "auto-accept-edits"]).optional(),
 };
 const definition = z.strictObject({
@@ -74,7 +75,7 @@ const outcome = z.enum(["completed", "failed", "stopped", "cancelled"]);
 const interruption = z.enum(["restart", "shutdown"]);
 const cancellation = z.enum(["restart", "shutdown", "operator", "turn-ended", "refused-tool"]);
 const unknown = z.literal("not known");
-const summary = z.strictObject({
+const summaryFields = {
   id,
   thread: definition,
   status: z.enum(["Waiting on you", "Working", "Open", "Settled", "Can't be read"]),
@@ -83,8 +84,25 @@ const summary = z.strictObject({
   settledAt: sequence.nullable(),
   /** Settled by the operator; left out for a thread settled by inactivity or not settled. */
   markedDone: z.literal(true).optional(),
-  done: z.boolean(),
+};
+const currentSummary = z.strictObject({
+  ...summaryFields,
+  activeAt: sequence,
+  lastOutcome: outcome.optional(),
+  unread: z.boolean(),
 });
+const legacySummary = z
+  .strictObject({
+    ...summaryFields,
+    done: z.boolean(),
+  })
+  .transform(({ done, ...thread }) => ({
+    ...thread,
+    activeAt: thread.updatedAt,
+    ...(done ? { lastOutcome: "completed" as const } : {}),
+    unread: done,
+  }));
+const summary = z.union([currentSummary, legacySummary]);
 
 const event = { threadId: id, sequence: z.int().positive(), at: sequence };
 const turn = { ...event, turnId: id };

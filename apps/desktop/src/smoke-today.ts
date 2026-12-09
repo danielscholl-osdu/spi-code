@@ -153,8 +153,9 @@ export function pendingThread(snapshot: ViewSnapshot) {
       status: "Open",
       sequence: 1,
       updatedAt: Date.parse(snapshot.sweptAt) - 600_000,
+      activeAt: Date.parse(snapshot.sweptAt) - 600_000,
       settledAt: null,
-      done: false,
+      unread: false,
     },
   ];
 }

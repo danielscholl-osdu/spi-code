@@ -44,6 +44,7 @@ export function NeedsYou({
       <ul>
         {rows.map(({ line, member, target }) => {
           const owner = threadOwningRequest(threads, target.subject, target.urls);
+          const word = owner ? statusWord(owner) : undefined;
           return (
             <li key={target.subject}>
               <button
@@ -58,7 +59,8 @@ export function NeedsYou({
                 <span className="thread-needs-label">{line.headline}</span>
                 {owner ? (
                   <small>
-                    ✦ {owner.thread.title ?? "Untitled thread"} · {statusWord(owner.status)}
+                    ✦ {owner.thread.title ?? "Untitled thread"}
+                    {word ? ` · ${word}` : ""}
                   </small>
                 ) : (
                   member.age && <small>{member.age}</small>

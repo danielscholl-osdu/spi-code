@@ -46,6 +46,71 @@ describe("M0 message contract", () => {
     });
   });
 
+  describe("thread summary compatibility", () => {
+    const result = (done: boolean) => ({
+      ...envelope,
+      kind: "response" as const,
+      type: "threads.result" as const,
+      payload: {
+        threads: [
+          {
+            id: "thread-1",
+            thread: { scope: "program" },
+            status: "Open" as const,
+            sequence: 4,
+            updatedAt: 1700000000000,
+            settledAt: null,
+            done,
+          },
+        ],
+      },
+    });
+
+    it("normalizes a legacy completed unread mark", () => {
+      const parsed = parseMessage(result(true));
+      expect(parsed).toEqual({
+        ok: true,
+        message: {
+          ...result(true),
+          payload: {
+            threads: [
+              {
+                id: "thread-1",
+                thread: { scope: "program" },
+                status: "Open",
+                sequence: 4,
+                updatedAt: 1700000000000,
+                settledAt: null,
+                activeAt: 1700000000000,
+                lastOutcome: "completed",
+                unread: true,
+              },
+            ],
+          },
+        },
+      });
+    });
+
+    it("normalizes a legacy false mark without guessing an outcome", () => {
+      const parsed = parseMessage(result(false));
+      expect(parsed).toMatchObject({
+        ok: true,
+        message: {
+          payload: {
+            threads: [
+              {
+                activeAt: 1700000000000,
+                unread: false,
+              },
+            ],
+          },
+        },
+      });
+      if (parsed.ok && parsed.message.type === "threads.result")
+        expect(parsed.message.payload.threads[0]).not.toHaveProperty("lastOutcome");
+    });
+  });
+
   it.each([
     null,
     [],

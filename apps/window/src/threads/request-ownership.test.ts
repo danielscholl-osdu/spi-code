@@ -104,8 +104,9 @@ const thread = (id: string, url: string | null = PR, more: object = {}, updatedA
     status: "Open",
     sequence: 1,
     updatedAt,
+    activeAt: updatedAt,
     settledAt: null,
-    done: false,
+    unread: false,
   }) as ThreadSummary;
 
 it.each<[string, string, Drawn]>([

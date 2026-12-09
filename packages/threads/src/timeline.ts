@@ -13,6 +13,7 @@ import type {
   TimelineMessage,
   TimelineTurn,
   TurnEnd,
+  TurnOutcome,
 } from "./types.js";
 
 export class Timeline {
@@ -25,18 +26,20 @@ export class Timeline {
   private pushedHead: string | undefined;
   private sequence: number;
   private updatedAt: number;
+  private activeAt: number;
   private settledAt: number | null = null;
   private settledBy: EventOf<"thread.settled">["reason"] | null = null;
   private handUnsettled = false;
   private settledFromHold = false;
   private seenSequence: number | null = null;
-  private lastTurnEnd: { sequence: number; outcome: TimelineTurn["outcome"] } | null = null;
+  private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
   constructor(readonly created: EventOf<"thread.created">) {
     this.request = created.thread.request;
     this.pushedHead = created.thread.pushedHead;
     this.sequence = created.sequence;
     this.updatedAt = created.at;
+    this.activeAt = created.at;
   }
 
   get active(): TimelineTurn | undefined {
@@ -62,12 +65,13 @@ export class Timeline {
             : "Settled",
       sequence: this.sequence,
       updatedAt: this.updatedAt,
+      activeAt: this.activeAt,
       settledAt: this.settledAt,
       ...(this.settledBy === "operator" ? { markedDone: true } : {}),
-      done:
-        this.lastTurnEnd?.outcome === "completed" &&
-        this.seenSequence !== null &&
-        this.lastTurnEnd.sequence > this.seenSequence,
+      ...(this.lastTurnEnd === null ? {} : { lastOutcome: this.lastTurnEnd.outcome }),
+      unread:
+        this.lastTurnEnd !== null &&
+        this.lastTurnEnd.sequence > (this.seenSequence ?? this.created.sequence),
     };
   }
 
@@ -144,6 +148,7 @@ export class Timeline {
       case "thread.sandbox":
         return;
       case "message.sent": {
+        this.activeAt = event.at;
         this.settledAt = null;
         this.settledBy = null;
         this.handUnsettled = false;
@@ -209,6 +214,7 @@ export class Timeline {
       case "turn.finished":
         turn.outcome = event.outcome;
         this.lastTurnEnd = { sequence: event.sequence, outcome: event.outcome };
+        this.activeAt = event.at;
         if (event.outcome === "failed" && event.failure !== undefined) turn.failure = event.failure;
         if (event.outcome === "stopped") turn.stopReason = event.reason;
         if (event.partialTextSeen !== undefined) turn.partialTextSeen = event.partialTextSeen;

@@ -107,7 +107,15 @@ export class ThreadRoutes {
     },
     "thread.start": async (request, send) => {
       if (request.type !== "thread.start") return;
-      const { scope, title, subject, parent, accessMode, landsIn: requested } = request.payload;
+      const {
+        scope,
+        title,
+        subject,
+        parent,
+        startedOn,
+        accessMode,
+        landsIn: requested,
+      } = request.payload;
       if (!this.options.scopes.lookup(scope)?.canStart)
         throw new Error("Thread scope is unavailable.");
       if (parent !== undefined) this.engine().read(parent);
@@ -120,6 +128,7 @@ export class ThreadRoutes {
         ...(title === undefined ? {} : { title }),
         ...(subject === undefined ? {} : { subject }),
         ...(parent === undefined ? {} : { parent }),
+        ...(startedOn === undefined ? {} : { startedOn }),
         ...(accessMode === undefined ? {} : { accessMode }),
       });
       let landsIn: ThreadLanding = { target: "asking" };

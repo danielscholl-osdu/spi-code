@@ -318,8 +318,9 @@ it("draws a thread's PR dashed on the place before a sweep holds it, then solid 
     status: "Open" as const,
     sequence: 1,
     updatedAt: 1,
+    activeAt: 1,
     settledAt: null,
-    done: false,
+    unread: false,
   });
   const mr = "https://gitlab.example.test/fixture/upstream/-/merge_requests/9";
   threadStore.setState({ threads: [request(pr.url, "github"), request(mr, "gitlab")] });
@@ -355,8 +356,9 @@ const requestThread = (
   status: "Open" as const,
   sequence: 1,
   updatedAt: more.updatedAt ?? 1,
+  activeAt: more.updatedAt ?? 1,
   settledAt: null,
-  done: false,
+  unread: false,
 });
 const requestMarks = (url: string) => ({
   pending: container.querySelectorAll(`[data-state="pending"][data-request="${url}"]`).length,

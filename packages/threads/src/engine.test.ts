@@ -124,6 +124,18 @@ it("stores a published request by URL and keeps it across reloads", () => {
   database.close();
 });
 
+it("round-trips where a thread started and loads an older thread without it", () => {
+  const database = new DatabaseSync(":memory:");
+  const initial = harness(database).engine;
+  const upstream = initial.create({ scope: "program", startedOn: "upstream" });
+  const older = initial.create({ scope: "program" });
+
+  const reopened = harness(database).engine;
+  expect(reopened.read(upstream).thread.startedOn).toBe("upstream");
+  expect(reopened.read(older).thread).not.toHaveProperty("startedOn");
+  database.close();
+});
+
 it("passes the host's workspace, context and tools, journals deltas in order and settles", async () => {
   const { engine, turn, database } = harness();
   const id = engine.create({ scope: "partition" });
@@ -149,7 +161,8 @@ it("passes the host's workspace, context and tools, journals deltas in order and
   expect(engine.read(id)).toMatchObject({
     status: "Open",
     settledAt: null,
-    done: false,
+    lastOutcome: "completed",
+    unread: true,
     turns: [{ text: "The sweep.", outcome: "completed" }],
   });
   database.close();
@@ -566,7 +579,7 @@ it("stops by operator request, releases approvals and ignores callbacks from the
   });
   expect(engine.read(id)).toMatchObject({
     status: "Open",
-    done: false,
+    unread: true,
     turns: [{ text: "", approvals: [{ end: { type: "approval.cancelled" } }] }],
   });
   database.close();
@@ -1015,33 +1028,167 @@ it("restores the hand-unsettled state from before an ordinary Undo", () => {
   database.close();
 });
 
-it("marks only completed turns after the thread's seen sequence as Done", async () => {
+it("keeps the last outcome and unread finish across settlement and reopen", async () => {
   const { engine, turn, database } = harness();
   const id = engine.create({ scope: "partition" });
   const first = engine.send(id, { prompt: "First" });
   (await turn()).finish();
   await first;
-  engine.seen(id, 1);
-  expect(engine.read(id).done).toBe(true);
+  expect(engine.read(id)).toMatchObject({
+    status: "Open",
+    lastOutcome: "completed",
+    unread: true,
+  });
+  engine.settle(id);
+  expect(engine.read(id)).toMatchObject({
+    status: "Settled",
+    lastOutcome: "completed",
+    unread: true,
+  });
+  engine.unsettle(id);
+  expect(engine.read(id)).toMatchObject({
+    status: "Open",
+    lastOutcome: "completed",
+    unread: true,
+  });
   engine.seen(id, engine.read(id).sequence);
-  expect(engine.read(id).done).toBe(false);
+  expect(engine.read(id).unread).toBe(false);
 
   const second = engine.send(id, { prompt: "Second" });
   (await turn(1)).finish();
   await second;
-  expect(engine.read(id).done).toBe(true);
+  expect(engine.read(id)).toMatchObject({ lastOutcome: "completed", unread: true });
   const writes = engine.eventsSince(id, 0).length;
   engine.seen(id, 1);
   engine.seen(id, engine.read(id).sequence + 1);
   expect(engine.eventsSince(id, 0)).toHaveLength(writes);
   engine.seen(id, engine.read(id).sequence);
+  expect(engine.read(id).unread).toBe(false);
 
   const stopped = engine.send(id, { prompt: "Third" });
-  const third = await turn(2);
-  await engine.stop(id);
-  third.finish();
+  await turn(2);
+  vi.useFakeTimers();
+  const stopping = engine.stop(id);
+  await vi.advanceTimersByTimeAsync(1500);
+  await stopping;
   await stopped;
-  expect(engine.read(id)).toMatchObject({ status: "Open", done: false });
+  expect(engine.read(id)).toMatchObject({
+    status: "Open",
+    lastOutcome: "stopped",
+    unread: true,
+  });
+  database.close();
+});
+
+it("keeps a new active turn readable as Working or Waiting without inventing an unread finish", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const sent = engine.send(id, { prompt: "Inspect" });
+  const running = await turn();
+  expect(engine.read(id)).toMatchObject({
+    status: "Working",
+    unread: false,
+  });
+  const approval = running.events.requestApproval({
+    approvalId: "read",
+    kind: "read",
+    detail: "Read the tree",
+  });
+  expect(engine.read(id)).toMatchObject({
+    status: "Waiting on you",
+    unread: false,
+  });
+  engine.decideApproval(id, running.input.turnId, "read", true);
+  await approval;
+  running.finish();
+  await sent;
+  database.close();
+});
+
+it("keeps a prior unread finish while the next turn is active", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const first = engine.send(id, { prompt: "First" });
+  (await turn()).finish();
+  await first;
+  const next = engine.send(id, { prompt: "Second" });
+  const running = await turn(1);
+  expect(engine.read(id)).toMatchObject({
+    status: "Working",
+    lastOutcome: "completed",
+    unread: true,
+  });
+  running.finish();
+  await next;
+  database.close();
+});
+
+it.each(["failed", "stopped", "cancelled"] as const)(
+  "records a %s finish as unseen beyond the last seen sequence",
+  async (outcome) => {
+    vi.useFakeTimers();
+    const { engine, runtime, turn, database } = harness();
+    const id = engine.create({ scope: "partition" });
+    engine.seen(id, 1);
+    if (outcome === "failed") runtime.run.mockRejectedValueOnce(new Error("Synthetic failure"));
+    const sent = engine.send(id, { prompt: "Inspect" });
+    if (outcome !== "failed") await turn();
+
+    if (outcome === "stopped") {
+      const stopping = engine.stop(id);
+      await vi.advanceTimersByTimeAsync(1500);
+      await stopping;
+    } else if (outcome === "cancelled") {
+      const closing = engine.shutdown();
+      await vi.advanceTimersByTimeAsync(1500);
+      await closing;
+    }
+    await sent;
+    expect(engine.read(id)).toMatchObject({
+      status: "Open",
+      lastOutcome: outcome,
+      unread: true,
+    });
+    database.close();
+  },
+);
+
+it("moves activeAt only on creation, send and turn finish", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const created = engine.read(id).activeAt;
+
+  vi.setSystemTime(new Date("2026-11-01T11:00:00Z"));
+  const sent = engine.send(id, { prompt: "Inspect" });
+  const sentAt = engine.read(id).activeAt;
+  expect(sentAt).toBeGreaterThan(created);
+  const running = await turn();
+
+  vi.setSystemTime(new Date("2026-11-01T12:00:00Z"));
+  const approval = running.events.requestApproval({
+    approvalId: "read",
+    kind: "read",
+    detail: "Read the repository",
+  });
+  expect(engine.read(id).activeAt).toBe(sentAt);
+  engine.decideApproval(id, running.input.turnId, "read", true);
+  await approval;
+
+  vi.setSystemTime(new Date("2026-11-01T13:00:00Z"));
+  running.finish();
+  await sent;
+  const finished = engine.read(id).activeAt;
+  expect(finished).toBeGreaterThan(sentAt);
+
+  vi.setSystemTime(new Date("2026-11-01T14:00:00Z"));
+  engine.settle(id);
+  expect(engine.read(id).activeAt).toBe(finished);
+  engine.seen(id, engine.read(id).sequence);
+  expect(engine.read(id).activeAt).toBe(finished);
+  engine.unsettle(id);
+  expect(engine.read(id).activeAt).toBe(finished);
   database.close();
 });
 
@@ -1093,8 +1240,9 @@ it("keeps an unreadable journal visible without claiming its state or definition
     status: "Can't be read",
     sequence: 2,
     updatedAt: expect.any(Number),
+    activeAt: expect.any(Number),
     settledAt: null,
-    done: false,
+    unread: false,
   });
   expect(() => reopened.read(id)).toThrow("Unknown thread");
   database.close();
@@ -1156,7 +1304,7 @@ it.each([
   const reopened = harness(database).engine;
   expect(reopened.list().find((thread) => thread.id === id)).toMatchObject({
     status: "Can't be read",
-    done: false,
+    unread: false,
   });
   database.close();
 });

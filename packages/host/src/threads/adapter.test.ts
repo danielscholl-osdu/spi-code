@@ -1582,17 +1582,27 @@ it("returns the new thread's summary from thread.start", async () => {
   const { runtime } = recordedRuntime();
   const port = await connect(runtime, undefined, undefined, undefined, false);
   const started = await port.response(
-    port.dispatch("thread.start", { scope: "program", title: "Why did it stop?" }),
+    port.dispatch("thread.start", {
+      scope: "program",
+      title: "Why did it stop?",
+      startedOn: "upstream",
+    }),
   );
   if (started.type !== "thread.started") throw new Error("Thread did not start");
   expect(started.payload.thread).toEqual({
     id: started.payload.threadId,
-    thread: { scope: "program", title: "Why did it stop?", landsIn: { target: "asking" } },
+    thread: {
+      scope: "program",
+      title: "Why did it stop?",
+      startedOn: "upstream",
+      landsIn: { target: "asking" },
+    },
     status: "Open",
     sequence: 1,
     updatedAt: expect.any(Number),
+    activeAt: expect.any(Number),
     settledAt: null,
-    done: false,
+    unread: false,
   });
 });
 
@@ -2687,7 +2697,7 @@ it("stores settle, un-settle and seen through the thread routes", async () => {
   if (settled.type !== "threads.result") throw new Error("Threads were not listed");
   expect(settled.payload.threads.find(({ id }) => id === port.threadId)).toMatchObject({
     status: "Settled",
-    done: false,
+    unread: false,
   });
 
   await expect(

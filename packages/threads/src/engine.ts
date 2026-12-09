@@ -86,8 +86,9 @@ export class ThreadEngine<Tool> {
         status: "Can't be read",
         sequence,
         updatedAt: at,
+        activeAt: at,
         settledAt: null,
-        done: false,
+        unread: false,
       });
       options.onUnreadableThread?.(id);
     };
@@ -131,6 +132,7 @@ export class ThreadEngine<Tool> {
           ...(thread.title === undefined ? {} : { title: text(thread.title) }),
           ...(thread.subject === undefined ? {} : { subject: text(thread.subject) }),
           ...(thread.parent === undefined ? {} : { parent: text(thread.parent) }),
+          ...(thread.startedOn === undefined ? {} : { startedOn: thread.startedOn }),
           ...(thread.accessMode === undefined ? {} : { accessMode: thread.accessMode }),
         },
       },
@@ -304,7 +306,7 @@ export class ThreadEngine<Tool> {
       if (
         summary.status === "Open" &&
         !timeline.heldByOperator &&
-        now - summary.updatedAt >= 7 * 24 * 60 * 60 * 1000
+        now - summary.activeAt >= 7 * 24 * 60 * 60 * 1000
       ) {
         this.record(id, [
           {

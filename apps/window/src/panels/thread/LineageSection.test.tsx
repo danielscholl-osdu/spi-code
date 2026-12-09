@@ -14,8 +14,9 @@ const thread = (id: string, definition: ThreadSummary["thread"]): ThreadSummary 
   status: "Open",
   sequence: 1,
   updatedAt: 1,
+  activeAt: 1,
   settledAt: null,
-  done: false,
+  unread: false,
 });
 const parent = thread("p1", { scope: "program", title: "Forks on 8.4" });
 const child = thread("c1", { scope: "legal", title: "Bump legal", parent: "p1" });

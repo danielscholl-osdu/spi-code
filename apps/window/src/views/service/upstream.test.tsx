@@ -157,8 +157,9 @@ it("puts a pending merge request after To do and before Open upstream, in no cou
         status: "Open",
         sequence: 1,
         updatedAt: 1,
+        activeAt: 1,
         settledAt: null,
-        done: false,
+        unread: false,
       },
     ],
   });

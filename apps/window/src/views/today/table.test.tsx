@@ -2015,8 +2015,9 @@ describe("Forks on the 16 Nov sweep", () => {
       status: "Open" as const,
       sequence: 1,
       updatedAt: 1,
+      activeAt: 1,
       settledAt: null,
-      done: false,
+      unread: false,
     });
     threadStore.setState({
       threads: [
@@ -2115,8 +2116,9 @@ describe("Forks on the 16 Nov sweep", () => {
           status: "Open",
           sequence: 1,
           updatedAt: 1,
+          activeAt: 1,
           settledAt: null,
-          done: false,
+          unread: false,
         },
       ],
     });
@@ -2177,7 +2179,14 @@ describe("Forks on the 16 Nov sweep", () => {
           title: scope,
           request: { forge: "github", repository: "any", requestNumber: 901, url },
         },
-        ...{ status: "Open", sequence: 1, updatedAt: index + 1, settledAt: null, done: false },
+        ...{
+          status: "Open",
+          sequence: 1,
+          updatedAt: index + 1,
+          activeAt: index + 1,
+          settledAt: null,
+          unread: false,
+        },
       })),
     });
     const pending = () => [...container.querySelectorAll('[data-state="pending"]')];

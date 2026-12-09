@@ -59,19 +59,35 @@ function EndMark({ thread, now }: { thread: ThreadSummary; now: number }) {
     );
   if (thread.status === "Waiting on you")
     return (
-      <span className="sidebar-thread-end" data-end="waiting" title="Waiting on you">
-        <Icon name="alert" size={14} stroke={2} />
+      <span className="sidebar-thread-end" data-end="waiting" title="Waiting">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+          <path d="M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4" />
+        </svg>
       </span>
     );
-  if (thread.done)
+  if (thread.status === "Settled" || thread.lastOutcome === undefined)
     return (
-      <span className="sidebar-thread-end" data-end="done" title="Answered since you last looked">
+      <span className="sidebar-thread-end" data-end="age">
+        {age(thread.updatedAt, now)}
+      </span>
+    );
+  if (thread.lastOutcome === "completed")
+    return (
+      <span className="sidebar-thread-end" data-end="done" title="Done">
         <Icon name="check" size={14} stroke={2} />
       </span>
     );
+  if (thread.lastOutcome === "stopped" || thread.lastOutcome === "cancelled")
+    return (
+      <span className="sidebar-thread-end" data-end="stopped" title="Stopped">
+        <Icon name="square" size={14} stroke={2} filled />
+      </span>
+    );
   return (
-    <span className="sidebar-thread-end" data-end="age">
-      {age(thread.updatedAt, now)}
+    <span className="sidebar-thread-end" data-end="failed" title="Failed">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6 6 18" />
+      </svg>
     </span>
   );
 }
@@ -129,106 +145,124 @@ export function ThreadRow({
       className="thread-item"
       data-nested={nested || undefined}
       data-state={thread.status}
+      data-unread={thread.unread && !unreadable ? "" : undefined}
       title={unreadable ? thread.id : undefined}
     >
       {unreadable ? (
-        <SidebarMenuButton className="sidebar-thread" data-status={thread.status} disabled>
-          {content}
-        </SidebarMenuButton>
+        <ContextMenu.Root>
+          <ContextMenu.Trigger
+            render={
+              <SidebarMenuButton className="sidebar-thread" data-status={thread.status} disabled />
+            }
+          >
+            {content}
+          </ContextMenu.Trigger>
+          <ContextMenu.Portal>
+            <ContextMenu.Positioner>
+              <ContextMenu.Popup className="pin-menu" data-thread-menu={thread.id}>
+                <ContextMenu.Item
+                  className="pin-menu-item"
+                  data-danger
+                  onClick={() => setDeleting(true)}
+                >
+                  Delete
+                </ContextMenu.Item>
+              </ContextMenu.Popup>
+            </ContextMenu.Positioner>
+          </ContextMenu.Portal>
+        </ContextMenu.Root>
       ) : (
-        <>
-          <ContextMenu.Root>
-            <ContextMenu.Trigger
-              render={
-                <SidebarMenuButton
-                  className="sidebar-thread"
-                  isActive={thread.id === current}
-                  aria-current={thread.id === current ? "page" : undefined}
-                  data-thread-row={thread.id}
-                  data-status={thread.status}
-                  onClick={open}
-                />
-              }
-            >
-              {content}
-            </ContextMenu.Trigger>
-            <ContextMenu.Portal>
-              <ContextMenu.Positioner>
-                <ContextMenu.Popup className="pin-menu" data-thread-menu={thread.id}>
-                  <ContextMenu.Item className="pin-menu-item" onClick={open}>
-                    Open
-                  </ContextMenu.Item>
-                  <ContextMenu.Separator className="sidebar-menu-separator" />
-                  {thread.status === "Settled" ? (
-                    <>
-                      <ContextMenu.Item
-                        className="pin-menu-item"
-                        onClick={() => threadStore.getState().unsettle(thread.id)}
-                      >
-                        Reopen
+        <ContextMenu.Root>
+          <ContextMenu.Trigger
+            render={
+              <SidebarMenuButton
+                className="sidebar-thread"
+                isActive={thread.id === current}
+                aria-current={thread.id === current ? "page" : undefined}
+                data-thread-row={thread.id}
+                data-status={thread.status}
+                onClick={open}
+              />
+            }
+          >
+            {content}
+          </ContextMenu.Trigger>
+          <ContextMenu.Portal>
+            <ContextMenu.Positioner>
+              <ContextMenu.Popup className="pin-menu" data-thread-menu={thread.id}>
+                <ContextMenu.Item className="pin-menu-item" onClick={open}>
+                  Open
+                </ContextMenu.Item>
+                {(canSettle || thread.status === "Settled") && (
+                  <>
+                    <ContextMenu.Separator className="sidebar-menu-separator" />
+                    {thread.status === "Settled" ? (
+                      <>
+                        <ContextMenu.Item
+                          className="pin-menu-item"
+                          onClick={() => threadStore.getState().unsettle(thread.id)}
+                        >
+                          Reopen
+                        </ContextMenu.Item>
+                        <ContextMenu.Item
+                          className="pin-menu-item"
+                          data-danger
+                          onClick={() => setDeleting(true)}
+                        >
+                          Delete
+                        </ContextMenu.Item>
+                      </>
+                    ) : (
+                      <ContextMenu.Item className="pin-menu-item" onClick={settle}>
+                        Settle
                       </ContextMenu.Item>
-                      <ContextMenu.Item
-                        className="pin-menu-item"
-                        data-danger
-                        onClick={() => setDeleting(true)}
-                      >
-                        Delete
-                      </ContextMenu.Item>
-                    </>
-                  ) : (
-                    <ContextMenu.Item
-                      className="pin-menu-item"
-                      disabled={!canSettle}
-                      onClick={settle}
-                    >
-                      {canSettle ? "Mark done" : `Mark done (not while ${thread.status})`}
-                    </ContextMenu.Item>
-                  )}
-                </ContextMenu.Popup>
-              </ContextMenu.Positioner>
-            </ContextMenu.Portal>
-          </ContextMenu.Root>
-          {thread.status === "Settled" && (
-            <DeleteThreadDialog
-              thread={thread}
-              open={deleting}
-              onOpenChange={setDeleting}
-              onDelete={remove}
-            />
-          )}
-          {request && (
-            <a
-              className="sidebar-thread-request"
-              data-state={state}
-              href={request.url}
-              title={request.url}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                void window.spi?.openExternal(request.url);
-              }}
-            >
-              {request.forge === "github" ? "PR" : "MR"} {request.forge === "github" ? "#" : "!"}
-              {request.requestNumber}
-              {state && ` · ${state}`}
-              <span aria-hidden="true">↗</span>
-            </a>
-          )}
-          {(canSettle || thread.status === "Settled") && (
-            <button
-              type="button"
-              className="sidebar-thread-settle"
-              data-settled={thread.status === "Settled" || undefined}
-              aria-label={thread.status === "Settled" ? "Reopen" : "Mark done"}
-              title={`${thread.status === "Settled" ? "Reopen" : "Mark done"} ${shiftShortcutLabel("s")}`}
-              onClick={() =>
-                thread.status === "Settled" ? threadStore.getState().unsettle(thread.id) : settle()
-              }
-            >
-              <Icon name={thread.status === "Settled" ? "refresh" : "check"} size={14} stroke={2} />
-            </button>
-          )}
-        </>
+                    )}
+                  </>
+                )}
+              </ContextMenu.Popup>
+            </ContextMenu.Positioner>
+          </ContextMenu.Portal>
+        </ContextMenu.Root>
+      )}
+      {request && !unreadable && (
+        <a
+          className="sidebar-thread-request"
+          data-state={state}
+          href={request.url}
+          title={request.url}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void window.spi?.openExternal(request.url);
+          }}
+        >
+          {request.forge === "github" ? "PR" : "MR"} {request.forge === "github" ? "#" : "!"}
+          {request.requestNumber}
+          {state && ` · ${state}`}
+          <span aria-hidden="true">↗</span>
+        </a>
+      )}
+      {!unreadable && (canSettle || thread.status === "Settled") && (
+        <button
+          type="button"
+          className="sidebar-thread-settle"
+          data-settled={thread.status === "Settled" || undefined}
+          aria-label={thread.status === "Settled" ? "Reopen" : "Settle"}
+          title={`${thread.status === "Settled" ? "Reopen" : "Settle"} ${shiftShortcutLabel("s")}`}
+          onClick={() =>
+            thread.status === "Settled" ? threadStore.getState().unsettle(thread.id) : settle()
+          }
+        >
+          <Icon name={thread.status === "Settled" ? "refresh" : "check"} size={14} stroke={2} />
+        </button>
+      )}
+      {(thread.status === "Settled" || unreadable) && (
+        <DeleteThreadDialog
+          thread={thread}
+          open={deleting}
+          onOpenChange={setDeleting}
+          onDelete={remove}
+        />
       )}
     </SidebarMenuItem>
   );
@@ -287,12 +321,12 @@ export function SettledFooter({
           disabled={settled.length === 0}
           onClick={() => setOpen((value) => !value)}
         >
-          Done <span className="sidebar-thread-count">{settled.length}</span>
+          Settled <span className="sidebar-thread-count">{settled.length}</span>
           <Icon name="chevR" size={13} stroke={2} className="sidebar-settled-chevron" />
         </button>
       </div>
       {open && (
-        <SidebarMenu aria-label="Done threads" className="sidebar-settled-list">
+        <SidebarMenu aria-label="Settled threads" className="sidebar-settled-list">
           {settled.map((thread) => (
             <ThreadRow key={thread.id} thread={thread} current={current} onNavigate={onNavigate} />
           ))}

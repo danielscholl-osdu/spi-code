@@ -31,6 +31,7 @@ export function useAskAbout(target: AskTarget | null): Ask | null {
  */
 export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
   const { scope } = target;
+  const word = owner ? statusWord(owner) : undefined;
   return (
     <button
       type="button"
@@ -44,7 +45,7 @@ export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
         ✦
       </span>
       {owner
-        ? `${owner.thread.title ?? "Untitled thread"} · ${statusWord(owner.status)}`
+        ? `${owner.thread.title ?? "Untitled thread"}${word ? ` · ${word}` : ""}`
         : "Ask about this"}
     </button>
   );

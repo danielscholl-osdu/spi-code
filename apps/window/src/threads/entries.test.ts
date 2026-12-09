@@ -320,7 +320,7 @@ it.each<[string, ThreadWireEvent[], string | undefined]>([
       tool("c1", "bash", "command", { command: "ls" }),
       event("u1", { type: "approval.requested", approvalId: "a1", kind: "shell", detail: "ls" }),
     ],
-    "Waiting on you",
+    "Waiting",
   ],
   [
     "a resolved approval",

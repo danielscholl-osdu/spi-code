@@ -34,6 +34,7 @@ import {
 import { pinOf } from "../store/pins.js";
 import { plainTitle } from "../text.js";
 import { scopeLabel } from "../threads/scopes.js";
+import { statusWord } from "../threads/status.js";
 import type { ThreadSummary } from "../threads/store.js";
 import { TABS, type TabFigures } from "../views/service/tabs.js";
 import { openRequests } from "../views/service/work.logic.js";
@@ -152,13 +153,17 @@ function threadGroup(threads: readonly ThreadSummary[]): PaletteGroup {
     label: "Threads",
     items: threads
       .filter(({ status }) => status !== "Can't be read")
-      .map(({ id, thread, status }) => ({
-        value: `thread:${id}`,
-        label: thread.title ?? "Untitled thread",
-        kind: scopeLabel(thread.scope),
-        keywords: [status],
-        target: { kind: "route", route: { kind: "thread", id } },
-      })),
+      .map((item) => {
+        const { id, thread } = item;
+        const word = statusWord(item);
+        return {
+          value: `thread:${id}`,
+          label: thread.title ?? "Untitled thread",
+          kind: scopeLabel(thread.scope),
+          keywords: word ? [word] : [],
+          target: { kind: "route", route: { kind: "thread", id } },
+        };
+      }),
   };
 }
 

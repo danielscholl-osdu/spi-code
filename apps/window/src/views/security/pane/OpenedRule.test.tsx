@@ -127,8 +127,9 @@ const owned = (subject: string, status: ThreadSummary["status"]): ThreadSummary 
   status,
   sequence: 1,
   updatedAt: 1,
+  activeAt: 1,
   settledAt: status === "Settled" ? 1 : null,
-  done: status === "Settled",
+  unread: false,
 });
 
 async function opened(at: SecurityRuleRow, threads: ThreadSummary[] = []) {
@@ -169,11 +170,13 @@ it("offers Ask about this on a rule in one fork, under its own subject, and none
 it("shows a thread as the owner of its own rule only, settled or not", async () => {
   for (const [status, word] of [
     ["Working", "Working"],
-    ["Settled", "Done"],
+    ["Settled", undefined],
   ] as const) {
     const threads = [owned(`security-rule:${KEY}`, status)];
     const own = await opened(single, threads);
-    expect(own.querySelector(".ask-about--owned")?.textContent).toBe(`✦Why CSRF is off · ${word}`);
+    expect(own.querySelector(".ask-about--owned")?.textContent).toBe(
+      `✦Why CSRF is off${word ? ` · ${word}` : ""}`,
+    );
     const other = { ...single, key: OTHER, title: "org.example:widget" };
     const elsewhere = await opened(other, threads);
     expect(elsewhere.querySelector(".ask-about--owned")).toBeNull();
