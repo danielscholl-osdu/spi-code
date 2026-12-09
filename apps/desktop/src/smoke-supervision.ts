@@ -43,10 +43,34 @@ export interface SupervisionReport {
   canceledNavigationNoReconnect: true;
 }
 
-// The sidebar lists the pinned services the snapshot names on every route; the window is wide
-// enough to show it. The window keeps its pins in this local storage entry.
+// The sidebar draws an open, unpinned service as a temporary row only while the tree lists it; the
+// window is wide enough to show it. The window keeps its pins in this local storage entry.
 const SIDEBAR = "#app-sidebar";
-const PINS_STORAGE_KEY = "spi-code.sidebar.pins";
+const PINS_STORAGE_KEY = "spi-code.sidebar.pins.v4";
+const temporaryRow = (service: string) =>
+  `document.querySelector(${JSON.stringify(`${SIDEBAR} li[data-row-kind="temporary"][data-service="${service}"]`)})`;
+const serviceRow = (service: string) =>
+  `document.querySelector(${JSON.stringify(`${SIDEBAR} li[data-service="${service}"]`)})`;
+const servicePage = (service: string) =>
+  `document.querySelector(${JSON.stringify(`section[data-view-pane="service"][aria-label="${service}"]`)})`;
+
+async function until(window: BrowserWindow, condition: string, want: string): Promise<void> {
+  await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+    const matches = () => Boolean(${condition});
+    if (matches()) return resolve();
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error("Timed out waiting for rendered smoke evidence: " + ${JSON.stringify(want)}));
+    }, 10000);
+    const observer = new MutationObserver(() => {
+      if (!matches()) return;
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve();
+    });
+    observer.observe(document.body, { attributes: true, childList: true, subtree: true });
+  })`);
+}
 
 async function displayed(
   window: BrowserWindow,
@@ -107,7 +131,11 @@ export async function exerciseSupervision(options: {
     window.dispatchEvent(new StorageEvent("storage", { key: ${key} }));
   }`);
   await open(initialSmoke.service);
-  await displayed(window, SIDEBAR, initialSmoke.service);
+  await until(
+    window,
+    temporaryRow(initialSmoke.service),
+    `${initialSmoke.service}'s temporary row`,
+  );
   assert.equal(
     channels.length,
     2,
@@ -193,6 +221,22 @@ export async function exerciseSupervision(options: {
       [`service:${resumedSmoke.service}`],
     );
     await displayed(window, SIDEBAR, resumedSmoke.service, initialSmoke.service);
+    await until(
+      window,
+      temporaryRow(resumedSmoke.service),
+      `${resumedSmoke.service}'s temporary row`,
+    );
+    await open(initialSmoke.service);
+    await until(
+      window,
+      `${servicePage(initialSmoke.service)} && !${temporaryRow(resumedSmoke.service)}`,
+      `${initialSmoke.service}'s page open again`,
+    );
+    assert.equal(
+      await window.webContents.executeJavaScript(`!${serviceRow(initialSmoke.service)}`),
+      true,
+      "The resumed tree no longer lists the old service, so its open page draws no row",
+    );
     await window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`);
     assert.equal(window.webContents.id, contentsId);
     assert.equal(window.webContents.getOSProcessId(), rendererPid);

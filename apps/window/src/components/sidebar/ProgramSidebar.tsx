@@ -31,6 +31,7 @@ import {
   type Ref,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -385,12 +386,21 @@ function startOnUpstream() {
   navigate({ kind: "thread", id: NEW_THREAD });
 }
 
-/** The last list the host gave: a failed list keeps the rows the last good one drew. */
+/** The host's last good list, with threads this window knows sooner laid over it by id. */
 function useListedThreads(): readonly ThreadSummary[] {
   const threads = useStore(threadStore, (state) => state.threads);
+  const listed = useStore(threadStore, (state) => state.listed);
+  const deleted = useStore(threadStore, (state) => state.deleted);
   const last = useRef<readonly ThreadSummary[]>([]);
-  if (threads) last.current = threads;
-  return threads ?? last.current;
+  if (listed) last.current = listed;
+  return useMemo(() => {
+    if (listed) return threads ?? listed;
+    const known = threads ?? [];
+    const kept = last.current.filter(
+      ({ id }) => !deleted[id] && !known.some((thread) => thread.id === id),
+    );
+    return kept.length ? [...known, ...kept] : known;
+  }, [threads, listed, deleted]);
 }
 
 /**

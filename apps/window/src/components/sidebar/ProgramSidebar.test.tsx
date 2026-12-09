@@ -24,7 +24,7 @@ let root: Root;
 
 beforeEach(() => {
   localStorage.clear();
-  threadStore.setState({ threads: null, draft: null });
+  threadStore.setState({ threads: null, listed: null, started: {}, deleted: {}, draft: null });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -131,7 +131,7 @@ const thread = (
   unread: false,
 });
 const setThreads = (threads: readonly ThreadSummary[] | null) =>
-  act(async () => threadStore.setState({ threads }));
+  act(async () => threadStore.setState({ threads, listed: threads }));
 const focused = () => document.activeElement?.getAttribute("data-sidebar-row");
 const services = () => rows("Services");
 
@@ -252,6 +252,17 @@ it("keeps the rows the last good list drew when a thread list fails", async () =
   expect(services()).toEqual(["legal"]);
   await setThreads([]);
   expect(container.querySelector('[data-group="services"]')).toBeNull();
+});
+
+it("lays a thread started here over the last good list when the next list fails", async () => {
+  await setThreads([thread("t1", "legal", "Open", 10), thread("t2", "schema", "Working", 20)]);
+  await render();
+  expect(services()).toEqual(["schema", "legal"]);
+  const started = thread("t3", "file", "Working", 30);
+  await act(async () =>
+    threadStore.setState({ threads: [started], listed: null, started: { t3: started } }),
+  );
+  expect(services()).toEqual(["file", "schema", "legal"]);
 });
 
 it("keeps an unpinned service's row whatever a later tree says", async () => {

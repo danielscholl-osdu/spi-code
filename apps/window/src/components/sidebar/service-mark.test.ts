@@ -47,6 +47,20 @@ const held: Change = (view) => {
   if (!moving) throw new Error("16 Nov has partition's Automation");
   moving.rows = moving.rows.map((row) => ({ ...row, tone: "work", held: true }));
 };
+const after = (view: View, id: "can-wait" | "history") => {
+  const section = view.overview.after?.find((entry) => entry.id === id);
+  if (!section?.rows[0]) throw new Error(`16 Nov has partition's ${id}`);
+  return section;
+};
+const heldBacklog: Change = (view) => {
+  const backlog = after(view, "can-wait");
+  backlog.held = [{ text: "the repository's record", rows: backlog.rows }];
+  backlog.rows = [];
+};
+const heldActivity: Change = (view) => {
+  const activity = after(view, "history");
+  activity.rows = activity.rows.map((row, i) => (i ? row : { ...row, held: true }));
+};
 const calmPartial: Change = (view) => {
   view.overview.calm = "partial";
 };
@@ -81,6 +95,8 @@ it.each([
   ["nothing to do and a total that may hide more", [quiet, counts(0, 0, { todo: true })], TRIANGLE],
   ["nothing to do and rows kept from an older read", [quiet, held], TRIANGLE],
   ["an old row that says running, kept from an older read", [quiet, held, running], TRIANGLE],
+  ["nothing to do and a Backlog entry kept from an older read", [quiet, heldBacklog], TRIANGLE],
+  ["nothing to do and an Activity row kept from an older read", [quiet, heldActivity], TRIANGLE],
   ["nothing to do on a partial read", [quiet, calmPartial], TRIANGLE],
   ["nothing to do and a home not read", [quiet, unread], TRIANGLE],
   ["a gap before running work", [quiet, running, gap], TRIANGLE],

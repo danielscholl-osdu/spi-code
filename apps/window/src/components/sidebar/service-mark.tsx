@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ServiceView, ViewSnapshot } from "@spi-code/contracts";
+import type { ServiceRow, ServiceView, ViewSnapshot } from "@spi-code/contracts";
 import { Icon } from "../icons/Icon.js";
 import "./sidebar.css";
 
@@ -24,6 +24,8 @@ function countMark(count: number, blocked: boolean, atLeast: boolean): ServiceMa
   };
 }
 
+const heldRow = (rows: readonly ServiceRow[]) => rows.some((row) => row.held);
+
 /** What the page read only in part: a source not read, rows kept from an older read, or a total that may hide more. */
 function partial({ chips, gaps, overview }: ServiceView): boolean {
   return (
@@ -31,7 +33,8 @@ function partial({ chips, gaps, overview }: ServiceView): boolean {
     overview.calm === "partial" ||
     chips.blocked.atLeast ||
     chips.todo.atLeast ||
-    overview.sections.some(({ held, rows }) => held !== undefined || rows.some((row) => row.held))
+    overview.sections.some(({ held, rows }) => held !== undefined || heldRow(rows)) ||
+    (overview.after ?? []).some(({ held, rows }) => (held?.length ?? 0) > 0 || heldRow(rows))
   );
 }
 
