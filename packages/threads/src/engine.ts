@@ -306,7 +306,7 @@ export class ThreadEngine<Tool> {
       if (
         summary.status === "Open" &&
         !timeline.heldByOperator &&
-        now - summary.activeAt >= 7 * 24 * 60 * 60 * 1000
+        now - summary.updatedAt >= 7 * 24 * 60 * 60 * 1000
       ) {
         this.record(id, [
           {
@@ -361,7 +361,7 @@ export class ThreadEngine<Tool> {
 
   async transition<T>(id: string, action: () => Promise<T>): Promise<T> {
     this.assertOpen();
-    this.get(id);
+    if (!this.threads.has(id) && !this.unreadable.has(id)) throw new Error("Unknown thread");
     if (this.transitions.has(id)) throw new Error("Thread is busy with another change.");
     if (this.isRunning(id)) throw new Error("Stop the thread before changing or deleting it.");
     this.transitions.add(id);
@@ -376,9 +376,10 @@ export class ThreadEngine<Tool> {
   delete<T>(id: string, transaction: () => T): T;
   delete<T>(id: string, transaction?: () => T): T | undefined {
     this.assertOpen();
-    const timeline = this.get(id);
+    const summary = this.threads.get(id)?.summary() ?? this.unreadable.get(id);
+    if (!summary) throw new Error("Unknown thread");
     if (this.isRunning(id)) throw new Error("Stop the thread before deleting it.");
-    const sequence = timeline.summary().sequence + 1;
+    const sequence = summary.sequence + 1;
     const result = this.journal.remove(id, () => transaction?.());
     const event = {
       type: "thread.deleted",
@@ -387,6 +388,7 @@ export class ThreadEngine<Tool> {
       at: Date.now(),
     } as const;
     this.threads.delete(id);
+    this.unreadable.delete(id);
     const subscriptions = this.subscriptions.get(id);
     if (subscriptions) {
       for (const subscription of [...subscriptions]) subscription.deleted(event);

@@ -387,6 +387,27 @@ it("commits the journal and synchronous host writes before changing memory or de
   database.close();
 });
 
+it("deletes an unreadable thread through the transition boundary", async () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine } = harness(database);
+  const id = engine.create({ scope: "partition" });
+  database.prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 0, '{')").run(id);
+  const reopened = harness(database).engine;
+
+  expect(reopened.list()).toContainEqual(expect.objectContaining({ id, status: "Can't be read" }));
+  await expect(
+    reopened.transition(id, async () => reopened.delete(id, () => "kept")),
+  ).resolves.toBe("kept");
+
+  expect(reopened.list()).not.toContainEqual(expect.objectContaining({ id }));
+  expect(
+    database
+      .prepare("SELECT count(*) AS count FROM thread_engine_journal WHERE thread_id = ?")
+      .get(id),
+  ).toEqual({ count: 0 });
+  database.close();
+});
+
 it("rolls back a failed delete without changing state or emitting an event", async () => {
   const database = new DatabaseSync(":memory:");
   database.exec("CREATE TABLE host_delete (thread_id TEXT PRIMARY KEY)");
@@ -920,6 +941,36 @@ it("stores manual settlement and a hand-unsettled hold, and refuses both running
     type: "thread.settled",
     reason: "inactivity",
   });
+  database.close();
+});
+
+it("auto-settles from the last update instead of an older turn's activity", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const outcome = engine.send(id, { prompt: "Finish the work" });
+  (await turn()).finish();
+  await outcome;
+  const activeAt = engine.read(id).activeAt;
+
+  vi.setSystemTime(new Date("2026-11-10T10:00:00Z"));
+  engine.publish(id, {
+    head: "b".repeat(40),
+    request: {
+      forge: "github",
+      repository: "Azure/osdu-spi-partition",
+      requestNumber: 42,
+      url: "https://github.com/Azure/osdu-spi-partition/pull/42",
+    },
+  });
+  expect(engine.read(id)).toMatchObject({ status: "Open", activeAt });
+  expect(engine.autoSettle()).toBe(0);
+  expect(engine.read(id).status).toBe("Open");
+
+  vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+  expect(engine.autoSettle()).toBe(1);
+  expect(engine.read(id).status).toBe("Settled");
   database.close();
 });
 

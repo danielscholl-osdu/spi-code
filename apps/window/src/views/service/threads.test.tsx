@@ -128,7 +128,7 @@ it("holds each of the fork's threads in one section under where it lands", async
 
 it("moves one thread through its sections, pending only where it is Open and its request is unread", async () => {
   const row = async (status: ThreadSummary["status"], number: number) => {
-    await mount([thread("a", status, { thread: request(number) })]);
+    await mount([thread("a", status, { lastOutcome: "completed", thread: request(number) })]);
     return sections();
   };
   expect(await row("Waiting on you", 901)).toEqual([
@@ -136,7 +136,7 @@ it("moves one thread through its sections, pending only where it is Open and its
   ]);
   expect(await row("Working", 901)).toEqual([["Working", "Asking | Thread a | 1Working | work"]]);
   expect(await row("Open", 901)).toEqual([["Open", "Asking | Thread a | 1pending"]]);
-  expect(await row("Open", 72)).toEqual([["Open", "Asking | Thread a"]]);
+  expect(await row("Open", 72)).toEqual([["Open", "Asking | Thread a | 1Done"]]);
   expect(await row("Settled", 901)).toEqual([["Settled", "1 thread | Thread a"]]);
 });
 

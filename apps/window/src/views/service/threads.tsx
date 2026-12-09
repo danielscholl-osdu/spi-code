@@ -126,8 +126,9 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
           >
             {rows.map((thread) => {
               const said =
-                statusWord(thread) ??
-                (requestState(threads, thread, snapshot) === "pending" ? "pending" : undefined);
+                thread.status === "Open" && requestState(threads, thread, snapshot) === "pending"
+                  ? "pending"
+                  : statusWord(thread);
               return (
                 <Row
                   key={thread.id}
