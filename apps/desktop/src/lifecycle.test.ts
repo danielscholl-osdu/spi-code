@@ -129,7 +129,12 @@ it.each(["quit", "restart"] as const)(
   "installs for %s only after leave and the entire host stop",
   async (mode) => {
     const app = new FakeApp();
+    const window = new FakeWindow();
     const steps: string[] = [];
+    window.hide.mockImplementation(() => {
+      steps.push("window hidden");
+    });
+    let updatesStopped = false;
     let stopped!: () => void;
     const stop = new Promise<void>((resolve) => {
       stopped = resolve;
@@ -147,11 +152,15 @@ it.each(["quit", "restart"] as const)(
         await stop;
         steps.push("host stopped and leases released");
       },
-      prepareInstall: () => install,
+      prepareInstall: () => (updatesStopped ? undefined : install),
+      onQuitStart: () => {
+        updatesStopped = true;
+      },
       dispose: () => {},
       onError: vi.fn(),
     });
     if (!lifecycle) throw new Error("missing lifecycle");
+    lifecycle.setWindow(window);
     expect(install).not.toHaveBeenCalled();
     if (mode === "restart") expect(lifecycle.restart(install)).toBe(true);
     else app.quit();
@@ -167,6 +176,7 @@ it.each(["quit", "restart"] as const)(
       "leave",
       "host exit observed",
       "host stopped and leases released",
+      "window hidden",
       mode === "restart" ? "install and relaunch" : "install",
     ]);
     expect(install).toHaveBeenCalledOnce();
@@ -196,6 +206,39 @@ it.each(["query-session-end", "session-end"])(
     expect(app.exited).toBe(true);
   },
 );
+
+it.each([
+  ["query-session-end", "quit"],
+  ["session-end", "restart"],
+] as const)("skips the installer when %s arrives during a Windows %s", async (event, mode) => {
+  const app = new FakeApp();
+  const window = new FakeWindow();
+  const install = vi.fn(async () => false);
+  let stopped!: () => void;
+  const stop = new Promise<void>((resolve) => {
+    stopped = resolve;
+  });
+  const stopHost = vi.fn(() => stop);
+  const lifecycle = createLifecycle(app, {
+    stopHost,
+    prepareInstall: () => install,
+    dispose: vi.fn(),
+    onError: vi.fn(),
+  });
+  if (!lifecycle) throw new Error("missing lifecycle");
+  lifecycle.setWindow(window);
+  if (mode === "restart") expect(lifecycle.restart(install)).toBe(true);
+  else app.quit();
+  await Promise.resolve();
+  expect(stopHost).toHaveBeenCalledOnce();
+  window.emit(event);
+  stopped();
+  await lifecycle.quit();
+  expect(lifecycle.ending()).toBe("session");
+  expect(stopHost).toHaveBeenCalledOnce();
+  expect(install).not.toHaveBeenCalled();
+  expect(app.exited).toBe(true);
+});
 
 it.each(["host stop timed out", "Windows lease release failed"])(
   "never installs when %s",
