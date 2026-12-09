@@ -177,6 +177,8 @@ export type LifecycleData<T> = {
 export const HISTORY_DAYS = 21;
 /** Rows in each repo's merged-or-closed PR read, newest update first. */
 export const PAST_PR_PAGE = 100;
+/** Labels read on each open issue; an issue holding this many may have more. */
+export const ISSUE_LABEL_PAGE = 15;
 
 export interface Fleet {
   readonly services: readonly ServiceDef[];

@@ -15913,7 +15913,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -19378,7 +19383,12 @@
               "state": "open",
               "labels": ["cascade-blocked", "high-priority", "human-required", "validation-failed"]
             }
-          ]
+          ],
+          "split": {
+            "human": 1,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -22378,7 +22388,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -25397,7 +25412,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -28405,7 +28425,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -32027,7 +32052,12 @@
                 "url": "https://github.com/Azure/osdu-spi-storage/pull/58"
               }
             }
-          ]
+          ],
+          "split": {
+            "human": 1,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -35554,7 +35584,12 @@
                 "url": "https://github.com/Azure/osdu-spi-indexer/pull/58"
               }
             }
-          ]
+          ],
+          "split": {
+            "human": 1,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -38848,7 +38883,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -41676,7 +41716,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -44096,7 +44141,12 @@
                 "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/58"
               }
             }
-          ]
+          ],
+          "split": {
+            "human": 1,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -46684,7 +46734,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -49412,7 +49467,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [
@@ -51811,7 +51871,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-06T14:02:10.929Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "runs": [

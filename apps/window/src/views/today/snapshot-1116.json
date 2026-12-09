@@ -12323,7 +12323,12 @@
               "state": "open",
               "labels": ["upstream-sync", "validated"]
             }
-          ]
+          ],
+          "split": {
+            "human": 0,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -14116,7 +14121,12 @@
               "state": "open",
               "labels": ["upstream-sync", "validated"]
             }
-          ]
+          ],
+          "split": {
+            "human": 0,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -15630,7 +15640,12 @@
               "state": "open",
               "labels": ["upstream-sync", "validated"]
             }
-          ]
+          ],
+          "split": {
+            "human": 0,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -17172,7 +17187,12 @@
               "state": "open",
               "labels": ["upstream-sync", "validated"]
             }
-          ]
+          ],
+          "split": {
+            "human": 0,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -18841,7 +18861,12 @@
           "closedRead": false,
           "read": true,
           "at": "2026-11-17T01:06:35.229Z",
-          "rows": []
+          "rows": [],
+          "split": {
+            "human": 0,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -20377,7 +20402,12 @@
               "state": "open",
               "labels": ["human-required"]
             }
-          ]
+          ],
+          "split": {
+            "human": 1,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -21895,7 +21925,12 @@
               "state": "open",
               "labels": ["upstream-sync", "validated"]
             }
-          ]
+          ],
+          "split": {
+            "human": 2,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -23514,7 +23549,12 @@
               "state": "open",
               "labels": ["human-required"]
             }
-          ]
+          ],
+          "split": {
+            "human": 2,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -25111,7 +25151,12 @@
               "state": "open",
               "labels": ["human-required"]
             }
-          ]
+          ],
+          "split": {
+            "human": 2,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -27194,7 +27239,12 @@
               "state": "open",
               "labels": ["upstream-sync", "validated"]
             }
-          ]
+          ],
+          "split": {
+            "human": 1,
+            "other": 1,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -28640,7 +28690,12 @@
                 "url": "https://github.com/Azure/osdu-spi-unit/pull/50"
               }
             }
-          ]
+          ],
+          "split": {
+            "human": 2,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -30158,7 +30213,12 @@
               "state": "open",
               "labels": ["human-required"]
             }
-          ]
+          ],
+          "split": {
+            "human": 2,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {
@@ -31796,7 +31856,12 @@
               "state": "open",
               "labels": ["human-required"]
             }
-          ]
+          ],
+          "split": {
+            "human": 3,
+            "other": 0,
+            "unclassified": 0
+          }
         }
       },
       "upstreamSecurity": {

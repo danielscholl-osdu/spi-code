@@ -14,7 +14,8 @@ import { type ForkCell, forkCells, pullsTotal, sortForks } from "./Forks.js";
 
 const FORK = "legal";
 
-type State = { body: ViewSnapshot; fleet: TodayFleet; home: ServiceHome };
+type Work = NonNullable<NonNullable<ViewSnapshot["services"]>[number]["work"]>;
+type State = { body: ViewSnapshot; fleet: TodayFleet; home: ServiceHome; work: Work };
 type Change = (state: State) => void;
 
 /** Legal as a fully read fork holding nothing, with no rows on Yours. */
@@ -22,8 +23,16 @@ function quiet(): State {
   const body = ViewSnapshotSchema.parse(JSON.parse(current));
   const fleet = body.briefing.today?.fleet;
   const service = body.services?.find(({ service }) => service === FORK);
-  if (!fleet || !service?.home) throw new Error("6 Nov has legal's home and the fleet");
-  const { home } = service;
+  if (!fleet || !service?.home || !service.work)
+    throw new Error("6 Nov has legal's home, its work and the fleet");
+  const { home, work } = service;
+  work.issues = {
+    ...work.issues,
+    read: true,
+    partial: false,
+    rows: [],
+    split: { human: 0, other: 0, unclassified: 0 },
+  };
   body.briefing.lines = [];
   home.mark = { kind: "check" };
   delete home.releasePr;
@@ -36,7 +45,7 @@ function quiet(): State {
   for (const figure of [...fleet.stations, ...fleet.doors]) figure.notRead = [];
   for (const figure of fleet.stations)
     Object.assign(figure, { inProgress: [], waitingOnClock: [] });
-  return { body, fleet, home };
+  return { body, fleet, home, work };
 }
 
 const station =
@@ -73,6 +82,31 @@ const releasePr =
   ({ home }) => {
     home.releasePr = { number: 9, url: "https://example.test/9", ...(age ? { age } : {}) } as never;
   };
+/** Legal's open issues as core split them, read whole this sweep unless the read says otherwise. */
+const issues =
+  (
+    split: Partial<NonNullable<Work["issues"]["split"]>>,
+    read: Partial<Pick<Work["issues"], "read" | "partial" | "at">> = {},
+  ): Change =>
+  ({ work }) => {
+    Object.assign(work.issues, read);
+    work.issues.split = { human: 0, other: 0, unclassified: 0, ...split };
+  };
+const AT = "2026-11-06T08:15:00.000Z";
+const capped = { partial: true };
+const retained = { read: false, at: AT };
+const issuesNotRead: Change = ({ work }) => {
+  Object.assign(work.issues, { read: false, count: null });
+  delete work.issues.split;
+  delete work.issues.at;
+};
+const oldSnapshot: Change = ({ work }) => {
+  delete work.issues.read;
+  delete work.issues.split;
+};
+const noWork: Change = ({ body }) => {
+  for (const service of body.services ?? []) if (service.service === FORK) delete service.work;
+};
 const noHome: Change = ({ body }) => {
   for (const service of body.services ?? []) if (service.service === FORK) delete service.home;
 };
@@ -181,6 +215,23 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
   ["null count", "dependabot", [door("dependabot", { count: null, prs: [] })], "⚠ ?"],
   ["not read", "other", [notRead("other")], "⚠ ?"],
   ["no home", "other", [noHome], "⚠ ?"],
+  ["none", "issues", [], "·"],
+  ["human and other", "issues", [issues({ human: 2, other: 1 })], "2 · 1"],
+  ["other alone", "issues", [issues({ other: 3 })], "0 · 3"],
+  ["capped, human seen", "issues", [issues({ human: 2 }, capped)], "⚠ 2+ · ?"],
+  ["capped, no human seen", "issues", [issues({ other: 3 }, capped)], "⚠ ? · 3+"],
+  ["one unclassified", "issues", [issues({ other: 2, unclassified: 1 })], "⚠ ? · 2+"],
+  ["retained", "issues", [issues({ human: 1, other: 2 }, retained)], "⚠ 1 · 2"],
+  [
+    "retained from a capped read",
+    "issues",
+    [issues({ human: 1 }, { ...retained, ...capped })],
+    "⚠ 1+ · ?",
+  ],
+  ["retained, none", "issues", [issues({}, retained)], "⚠ ·"],
+  ["not read", "issues", [issuesNotRead], "⚠ ?"],
+  ["an old snapshot's", "issues", [oldSnapshot], "⚠ ?"],
+  ["no work", "issues", [noWork], "⚠ ?"],
 ])("%s: the %s cell", (_case, column, changes, expected) => {
   const state = quiet();
   for (const change of changes) change(state);
@@ -211,6 +262,24 @@ it.each<[string, Change[], string]>([
     "holding",
   ],
   ["a Dependabot PR", [door("dependabot", { count: 1 })], "holding"],
+  ["one human-required issue", [issues({ human: 1 })], "holding"],
+  [
+    "an other issue and a release PR",
+    [issues({ other: 1 }), door("release", { count: 1, prs: [PR] }), releasePr("2d")],
+    "folded",
+  ],
+  ["a human-required issue under a cap", [issues({ human: 1 }, capped)], "holding"],
+  ["capped issues with no human one seen", [issues({ other: 2 }, capped)], "unread"],
+  ["an issue whose labels were cut", [issues({ unclassified: 1 })], "unread"],
+  ["a retained human-required issue", [issues({ human: 1 }, retained)], "unread"],
+  [
+    "retained issues and a Dependabot PR",
+    [issues({ human: 1 }, retained), door("dependabot", { count: 1 })],
+    "holding",
+  ],
+  ["its issues not read", [issuesNotRead], "unread"],
+  ["an old snapshot's issues", [oldSnapshot], "unread"],
+  ["no work", [noWork], "unread"],
   ["a station not read", [notRead("main")], "unread"],
   ["a door not read", [notRead("release")], "unread"],
   ["no home", [noHome], "unread"],

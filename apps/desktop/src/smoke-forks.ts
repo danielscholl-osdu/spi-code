@@ -225,6 +225,13 @@ export async function captureForks(
         right - left > 1000;
     })()`);
     assert.equal(spans, true, "at 1440 the Forks sheet spans the centre");
+    assert.deepEqual(
+      await window.webContents.executeJavaScript(
+        `[...document.querySelectorAll('.forks-scroll thead [data-column="issues"]')].map(cell => cell.textContent)`,
+      ),
+      ["Issueshuman · other"],
+      "the Forks sheet ends with each fork's issues",
+    );
     for (const [state, expected] of [
       ["folded", initial],
       ["unfolded", all],

@@ -3,6 +3,7 @@
 
 import {
   DECLARATION_PATH,
+  ISSUE_LABEL_PAGE,
   LANE_ENVIRONMENT,
   LANE_DEPLOYMENT_PAGE,
   LIFECYCLE_WORKFLOWS,
@@ -34,7 +35,7 @@ const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT
 
 const ISSUES = `issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {
   number title url createdAt updatedAt author { __typename login } authorAssociation
-  labels(first: 15) { totalCount nodes { name } } comments { totalCount } body
+  labels(first: ${ISSUE_LABEL_PAGE}) { totalCount nodes { name } } comments { totalCount } body
 } }`;
 
 const PAST_PULLS = `pastPrs: pullRequests(states: [MERGED, CLOSED], first: ${PAST_PR_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
