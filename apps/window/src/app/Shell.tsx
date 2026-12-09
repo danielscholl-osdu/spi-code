@@ -78,6 +78,7 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
     setSettingsOpen(true);
   }, []);
   const openReadiness = useCallback(() => openSettings("readiness"), [openSettings]);
+  const openAbout = useCallback(() => openSettings("about"), [openSettings]);
   useSetupLanding(openReadiness);
   const picking = useStore(scopePickerStore, (state) => state.picking !== null);
   const closeFind = useCallback(() => setFindOpen(false), []);
@@ -88,6 +89,7 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
   const { middle, onScrollCapture } = useRouteScroll(route, snapshot);
   const { theme, pinTheme, error } = useHostConnection({
     openReadiness,
+    openAbout,
     setSettingsOpen,
     setFindOpen,
   });

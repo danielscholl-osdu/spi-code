@@ -177,12 +177,12 @@ it("does not stage or execute a cached update whose verified bytes changed", asy
 });
 
 it.each([
-  ["1.1.0", "macOS update staging timed out"],
+  ["1.1.0", { version, reason: "macOS update staging timed out" }],
   ["1.2.0", undefined],
   ["2.0.0", undefined],
 ])("reconciles the version of a saved install failure on launch of %s", (running, expected) => {
   const { dir } = downloaded();
   recordInstallFailure(dir, version, new UpdateFailure("macOS update staging timed out"));
-  expect(readInstallFailure(dir, running)).toBe(expected);
+  expect(readInstallFailure(dir, running)).toEqual(expected);
   expect(existsSync(join(dir, "update-install-failure.json"))).toBe(false);
 });

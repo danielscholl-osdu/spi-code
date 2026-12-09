@@ -460,6 +460,7 @@ it.each([740, 759])("folds the section nav into a header picker at %i px", async
       "Readiness",
       "Sweep",
       "Appearance",
+      "About",
     ]);
     await act(async () => {
       if (!picker) return;
@@ -743,7 +744,7 @@ describe("the Sweep section", () => {
         [...(dialog()?.querySelectorAll(".settings-nav button") ?? [])].map(
           (button) => button.textContent,
         ),
-      ).toEqual(["Readiness", "Sweep", "Appearance"]);
+      ).toEqual(["Readiness", "Sweep", "Appearance", "About"]);
       expect(navItem("Sweep")?.getAttribute("aria-current")).toBe("page");
       expect(dialog()?.querySelector(".settings-crumb")?.textContent).toBe("Settings / Sweep");
       expect(dialog()?.querySelector("header .sweep-now > button")?.textContent).toBe("Read again");

@@ -921,6 +921,8 @@ it("closes Settings before View sweep opens the sweep's Evidence, and opens Read
     expect(section()).toBe("sweep");
     await act(async () => route?.({ to: "readiness" }));
     expect(section()).toBe("readiness");
+    await act(async () => route?.({ to: "about" }));
+    expect(section()).toBe("about");
   } finally {
     await act(async () => root.unmount());
     agent.mockRestore();

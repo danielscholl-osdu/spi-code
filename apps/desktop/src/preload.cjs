@@ -62,6 +62,8 @@ function updateSnapshot(input) {
   const { status, version, commit, dev, reason, checkedAt, updateVersion, percent } = input;
   if (typeof status !== "string" || !Object.hasOwn(UPDATE_FIELDS, status)) return undefined;
   const required = ["status", "version", "commit", "dev", ...UPDATE_FIELDS[status]];
+  // An install failure names the version that couldn't be installed.
+  if (status === "error" && Object.hasOwn(input, "updateVersion")) required.push("updateVersion");
   if (
     Object.keys(input).length !== required.length ||
     !required.every((key) => Object.hasOwn(input, key))
@@ -91,11 +93,16 @@ function updateSnapshot(input) {
         : undefined;
     }
     case "error":
-      return typeof reason === "string" &&
-        reason.length > 0 &&
-        reason.length <= 120 &&
-        !/[\p{Cc}]/u.test(reason)
-        ? { ...build, status, reason }
+      if (
+        typeof reason !== "string" ||
+        reason.length === 0 ||
+        reason.length > 120 ||
+        /[\p{Cc}]/u.test(reason)
+      )
+        return undefined;
+      if (updateVersion === undefined) return { ...build, status, reason };
+      return typeof updateVersion === "string" && /^\d+\.\d+\.\d+$/u.test(updateVersion)
+        ? { ...build, status, reason, updateVersion }
         : undefined;
     case "available":
     case "downloading":

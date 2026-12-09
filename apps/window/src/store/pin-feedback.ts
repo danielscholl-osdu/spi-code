@@ -116,5 +116,6 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
   };
 }
+export const subscribePinNotice = subscribe;
 export const usePinNotice = () => useSyncExternalStore(subscribe, readPinNotice, readPinNotice);
 export const useJustPinned = () => useSyncExternalStore(subscribe, readJustPinned, readJustPinned);

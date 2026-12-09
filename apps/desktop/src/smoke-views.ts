@@ -16,6 +16,7 @@ import {
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
 import { type BrowserWindow, clipboard, ipcMain, nativeImage } from "electron";
+import { captureAbout } from "./smoke-about.js";
 import {
   ENVIRONMENT_BACK,
   ENVIRONMENT_BORROW,
@@ -1901,6 +1902,17 @@ export async function captureSmokeViews(
       progress.running,
     );
     section("Upstream");
+    await captureAbout(
+      {
+        window,
+        output,
+        rendered: (condition) => rendered(window, condition),
+        fixture: (type, payload) => fixture(window, type, payload),
+        setupState: ready,
+      },
+      snapshot,
+    );
+    section("About and the update band");
     await historyKeys(window, () => {
       fixture(window, "view.snapshot", snapshot);
       fixture(window, "setup.state", ready);

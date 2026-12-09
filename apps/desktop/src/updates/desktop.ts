@@ -75,7 +75,8 @@ export function bindDesktopUpdates(
       ({ driver } = createGitHubUpdater(process.platform));
       if (process.platform === "darwin") {
         const failure = readInstallFailure(dataDir, build.version);
-        if (failure) initial = { status: "error", reason: failure };
+        if (failure)
+          initial = { status: "error", reason: failure.reason, updateVersion: failure.version };
       }
     } catch {
       initial = { status: "error", reason: "updater could not start" };

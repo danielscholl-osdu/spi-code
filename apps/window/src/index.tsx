@@ -5,12 +5,13 @@ import { type Message, PROTOCOL_VERSION, parseMessage } from "@spi-code/contract
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Shell } from "./app/Shell.js";
+import type { UpdateBridge } from "./settings/updates.js";
 import "./theme/tokens.css";
 import "./style.css";
 
 declare global {
   interface Window {
-    spi: {
+    spi: UpdateBridge & {
       proof: boolean;
       openExternal(url: string): Promise<boolean>;
       writeClipboard?(text: string): Promise<boolean>;

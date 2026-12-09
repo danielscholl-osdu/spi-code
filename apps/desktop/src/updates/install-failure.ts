@@ -21,7 +21,10 @@ export function recordInstallFailure(dataDir: string, version: string, error: un
   }
 }
 
-export function readInstallFailure(dataDir: string, runningVersion: string): string | undefined {
+export function readInstallFailure(
+  dataDir: string,
+  runningVersion: string,
+): { version: string; reason: string } | undefined {
   const path = join(dataDir, FILENAME);
   try {
     const failure: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -38,7 +41,7 @@ export function readInstallFailure(dataDir: string, runningVersion: string): str
       semver.valid(runningVersion) &&
       semver.lt(runningVersion, failure.version)
     )
-      return failure.reason;
+      return { version: failure.version, reason: failure.reason };
   } catch {
     // An unreadable record cannot establish a previous install failure.
   }

@@ -1,0 +1,11 @@
+/* Copyright 2026, Daniel Scholl */
+/* SPDX-License-Identifier: MIT */
+
+.update-band { flex: none; min-width: 0; }
+.update-band:empty { pointer-events: none; }
+.update-band:not(:empty) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; padding: 6px 16px 8px; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.4; }
+.update-band-text { min-width: 0; }
+.update-band-acts { display: inline-flex; gap: 4px; white-space: nowrap; }
+.update-band-acts button { padding: 2px; border: 0; border-radius: 4px; background: transparent; color: var(--accent-text); font: inherit; font-weight: 600; cursor: default; }
+.update-band-acts button:hover:not(:disabled) { text-decoration: underline; }
+.update-band-acts button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

@@ -12,6 +12,7 @@ import { openFreshness } from "../components/sweep/reveal.js";
 import { SweepNow } from "../components/sweep/SweepNow.js";
 import { watchStore } from "../store/watch.js";
 import Setup, { ReadinessCheck } from "../views/setup/index.js";
+import { AboutCheck, AboutSection } from "./AboutSection.js";
 import { READINESS_DOT_LABEL, type ReadinessDot, readinessDot, watchNeeds } from "./readiness.js";
 import { SweepSection } from "./SweepSection.js";
 import "./settings.css";
@@ -19,11 +20,12 @@ import "./settings.css";
 /** Below this window width the section nav folds into a picker in the dialog header. */
 export const SETTINGS_PICKER_MEDIA_QUERY = "(max-width: 759px)";
 
-export type SettingsSection = "readiness" | "sweep" | "appearance";
+export type SettingsSection = "readiness" | "sweep" | "appearance" | "about";
 const SECTIONS: readonly { id: SettingsSection; label: string }[] = [
   { id: "readiness", label: "Readiness" },
   { id: "sweep", label: "Sweep" },
   { id: "appearance", label: "Appearance" },
+  { id: "about", label: "About" },
 ];
 const THEMES: readonly { id: Appearance; label: string }[] = [
   { id: "system", label: "System" },
@@ -103,7 +105,7 @@ function AppearanceSection({
 
 /**
  * Settings (PS-08, Setup): a dialog over the current place with Readiness, which hosts Setup,
- * Sweep and Appearance, on the section its opener chose. Escape or the close button closes it and focus
+ * Sweep, Appearance and About, on the section its opener chose. Escape or the close button closes it and focus
  * returns to where it was.
  */
 export function SettingsDialog({
@@ -205,6 +207,7 @@ export function SettingsDialog({
                   onOpenReadiness={() => setSection("readiness")}
                 />
               )}
+              {section === "about" && <AboutCheck />}
               <Dialog.Close className="settings-close" aria-label="Close settings">
                 <span aria-hidden>✕</span>
               </Dialog.Close>
@@ -235,6 +238,8 @@ export function SettingsDialog({
                 </>
               ) : section === "sweep" ? (
                 <SweepSection />
+              ) : section === "about" ? (
+                <AboutSection />
               ) : (
                 <AppearanceSection theme={theme} onTheme={onTheme} />
               )}

@@ -13,10 +13,12 @@ import { openDestination, parseDestination } from "./destination.js";
 /** The host's messages, tray destinations and appearance, and the line a bad message leaves. */
 export function useHostConnection({
   openReadiness,
+  openAbout,
   setSettingsOpen,
   setFindOpen,
 }: {
   openReadiness: () => void;
+  openAbout: () => void;
   setSettingsOpen: (open: boolean) => void;
   setFindOpen: (open: boolean) => void;
 }) {
@@ -38,15 +40,16 @@ export function useHostConnection({
       if (!destination) return;
       // A tray destination lands on top: close what would cover it before opening it.
       // Readiness is a Settings section: the dialog opens over whatever is showing.
-      if (destination.to === "readiness") {
-        openReadiness();
+      if (destination.to === "readiness" || destination.to === "about") {
+        if (destination.to === "about") openAbout();
+        else openReadiness();
         return;
       }
       setSettingsOpen(false);
       setFindOpen(false);
       openDestination(destination);
     };
-  }, [openReadiness, setSettingsOpen, setFindOpen]);
+  }, [openReadiness, openAbout, setSettingsOpen, setFindOpen]);
   useEffect(() => {
     const controller = createAppearance(undefined, undefined, undefined, (theme) => {
       void window.spi.setAppearance?.(theme);

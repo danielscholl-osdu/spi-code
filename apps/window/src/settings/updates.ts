@@ -1,0 +1,268 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { useSyncExternalStore } from "react";
+import { readPinNotice, subscribePinNotice } from "../store/pin-feedback.js";
+
+/** What desktop main says about this copy and its update, as preload.cjs validates it. */
+export type UpdateSnapshot = { version: string; commit: string; dev: boolean } & (
+  | { status: "disabled"; reason: string }
+  | { status: "idle" | "checking" }
+  | { status: "up-to-date"; checkedAt: string }
+  | { status: "available" | "downloaded"; updateVersion: string }
+  | { status: "downloading"; updateVersion: string; percent: number }
+  | { status: "error"; reason: string; updateVersion?: string }
+);
+
+type RestartRequest = { confirmed: false } | { confirmed: true; version: string };
+
+export interface UpdateBridge {
+  onUpdateState?(listener: (snapshot: UpdateSnapshot) => void): () => void;
+  checkForUpdates?(): Promise<boolean>;
+  restartToUpdate?(request: RestartRequest): Promise<unknown>;
+  openThirdPartyNotices?(): Promise<boolean>;
+}
+
+export type RestartPlace = "band" | "about";
+/** Main's answer to Restart, where it was pressed. The window never counts turns itself. */
+export type RestartAnswer =
+  | { kind: "asking" }
+  | { kind: "restarting" }
+  | { kind: "confirm"; version: string; count: number | null }
+  | { kind: "refused" };
+
+export interface UpdateView {
+  snapshot: UpdateSnapshot | null;
+  /** The downloaded version the band offers, or null when it has nothing to offer. */
+  offer: string | null;
+  /** The offer while the slot is free: Undo keeps the slot and the band waits for it. */
+  band: string | null;
+  answer: { place: RestartPlace; version: string; answer: RestartAnswer } | null;
+}
+
+export const DISMISSED_KEY = "spi-code.update-later";
+export const ANSWER_WAIT_MS = 10_000;
+
+type Answer =
+  | { status: "restarting" | "refused" }
+  | { status: "needs-confirmation"; version: string; count: number | null };
+
+function parseAnswer(input: unknown): Answer | undefined {
+  if (typeof input !== "object" || input === null || !("status" in input)) return undefined;
+  if (input.status === "restarting" || input.status === "refused") return { status: input.status };
+  if (
+    input.status !== "needs-confirmation" ||
+    !("version" in input) ||
+    typeof input.version !== "string" ||
+    !/^\d+\.\d+\.\d+$/u.test(input.version)
+  )
+    return undefined;
+  const count = "count" in input ? input.count : undefined;
+  return {
+    status: "needs-confirmation",
+    version: input.version,
+    count: typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : null,
+  };
+}
+
+export interface Slot {
+  held(): boolean;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createUpdateStore(
+  bridge: UpdateBridge | undefined,
+  storage: () => Pick<Storage, "getItem" | "setItem"> | undefined,
+  slot: Slot,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+) {
+  let dismissed: string | null = null;
+  try {
+    dismissed = storage()?.getItem(DISMISSED_KEY) ?? null;
+  } catch {
+    // Unreadable storage: Later holds for this session only.
+  }
+  let view: UpdateView = { snapshot: null, offer: null, band: null, answer: null };
+  let asking = 0;
+  const listeners = new Set<() => void>();
+  const ready = () =>
+    view.snapshot?.status === "downloaded" ? view.snapshot.updateVersion : undefined;
+  const publish = (next: Partial<UpdateView>) => {
+    const merged = { ...view, ...next };
+    const version = merged.snapshot?.status === "downloaded" ? merged.snapshot.updateVersion : null;
+    const offer = version !== null && version !== dismissed ? version : null;
+    view = {
+      ...merged,
+      offer,
+      band: slot.held() ? null : offer,
+      answer: merged.answer && merged.answer.version === version ? merged.answer : null,
+    };
+    for (const listener of listeners) listener();
+  };
+
+  async function restart(place: RestartPlace, confirmed?: string) {
+    const version = ready();
+    if (!version || view.answer?.answer.kind === "asking") return;
+    const token = ++asking;
+    publish({ answer: { place, version, answer: { kind: "asking" } } });
+    let answer: Answer | undefined;
+    try {
+      const request: RestartRequest = confirmed
+        ? { confirmed: true, version: confirmed }
+        : { confirmed: false };
+      const reply = bridge?.restartToUpdate?.(request);
+      if (reply)
+        answer = parseAnswer(
+          await Promise.race([reply, wait(ANSWER_WAIT_MS).then(() => undefined)]),
+        );
+    } catch {
+      // No answer from main leaves the update ready.
+    }
+    if (token !== asking || view.answer?.version !== version) return;
+    publish({
+      answer: {
+        place,
+        version,
+        answer:
+          answer?.status === "restarting"
+            ? { kind: "restarting" }
+            : answer?.status === "needs-confirmation"
+              ? { kind: "confirm", version: answer.version, count: answer.count }
+              : { kind: "refused" },
+      },
+    });
+  }
+
+  const unsubscribe = bridge?.onUpdateState?.((snapshot) => publish({ snapshot }));
+  const release = slot.subscribe(() => {
+    if (view.band !== (slot.held() ? null : view.offer)) publish({});
+  });
+  return {
+    read: () => view,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    check: () => void bridge?.checkForUpdates?.(),
+    notices: () => void bridge?.openThirdPartyNotices?.(),
+    /** Restart and Restart to update ask main with { confirmed: false }. */
+    ask: (place: RestartPlace) => restart(place),
+    /** Restart now names the version the warning was shown for. */
+    confirm() {
+      const shown = view.answer;
+      if (shown?.answer.kind === "confirm") return restart(shown.place, shown.answer.version);
+      return Promise.resolve();
+    },
+    /** Not yet closes the warning; the update stays ready. */
+    notYet() {
+      if (view.answer?.answer.kind === "asking") return;
+      asking++;
+      publish({ answer: null });
+    },
+    /** Later hides the band for this version; About keeps the offer. */
+    later() {
+      const version = ready();
+      if (!version) return;
+      dismissed = version;
+      try {
+        storage()?.setItem(DISMISSED_KEY, version);
+      } catch {
+        // Kept for this session only.
+      }
+      asking++;
+      publish({ answer: null });
+    },
+    dispose() {
+      unsubscribe?.();
+      release();
+    },
+  };
+}
+
+export type UpdateStore = ReturnType<typeof createUpdateStore>;
+
+let shared: UpdateStore | undefined;
+export function updateStore(): UpdateStore {
+  shared ??= createUpdateStore(
+    typeof window === "undefined" ? undefined : window.spi,
+    () => window.localStorage,
+    { held: () => readPinNotice() !== null, subscribe: subscribePinNotice },
+  );
+  return shared;
+}
+
+export function useUpdates(): UpdateView {
+  const store = updateStore();
+  return useSyncExternalStore(store.subscribe, store.read, store.read);
+}
+
+export const RELEASES = "https://github.com/danielscholl-osdu/spi-code/releases/tag/v";
+
+const OFF: Record<string, string> = {
+  dev: "this is a development build",
+  smoke: "this is a development build",
+  proof: "this is a proof run",
+  unpackaged: "this copy isn't packaged",
+  "missing-config": "this copy has no update feed",
+};
+
+const REASONS: Record<string, string> = {
+  "release feed could not be read": "the release feed couldn't be read",
+  "no release read": "no release could be read from the feed",
+  "update metadata could not be read": "the update's details couldn't be read",
+  "invalid update metadata": "the update's details aren't valid",
+  "check did not answer": "the check didn't answer",
+  "update check failed": "the check failed",
+  "update withheld": "the newer release isn't offered to this copy yet",
+  "updater could not start": "the updater couldn't start",
+  "download failed": "the download failed",
+  "download did not progress": "the download stopped making progress",
+  "download checksum mismatch": "the download's checksum didn't match",
+  "downloaded update file is unavailable": "the downloaded file is gone",
+};
+const DOWNLOAD_REASONS = new Set([
+  "download failed",
+  "download did not progress",
+  "download checksum mismatch",
+  "downloaded update file is unavailable",
+]);
+
+function sentence(reason: string): string {
+  const http = /^release feed returned (HTTP \d+)$/u.exec(reason);
+  if (http) return `the release feed returned ${http[1]}`;
+  return REASONS[reason] ?? reason.replace(/\bcould not\b/gu, "couldn't");
+}
+
+/** The Updates row in words. A switch reason is drawn with its variable name in code. */
+export function updateWords(snapshot: UpdateSnapshot): string {
+  switch (snapshot.status) {
+    case "disabled":
+      return snapshot.reason === "switch"
+        ? "Off · SPI_CODE_DISABLE_AUTO_UPDATE is set"
+        : `Off · ${OFF[snapshot.reason] ?? "updates are off for this copy"}`;
+    case "idle":
+      return "Not checked yet";
+    case "checking":
+      return "Checking for updates";
+    case "up-to-date":
+      return "Up to date";
+    case "available":
+    case "downloading":
+      return `Downloading ${snapshot.updateVersion}`;
+    case "downloaded":
+      return `${snapshot.updateVersion} is ready to install`;
+    case "error":
+      if (snapshot.updateVersion)
+        return `${snapshot.updateVersion} couldn't be installed. You can install it from its release page.`;
+      return DOWNLOAD_REASONS.has(snapshot.reason)
+        ? `Couldn't download the update: ${sentence(snapshot.reason)}. SPI Code tries again at its next check.`
+        : `Couldn't check for updates: ${sentence(snapshot.reason)}. SPI Code tries again at its next check.`;
+  }
+}
+
+export function warningWords(count: number | null): string {
+  if (count === null) return "Turns in progress may be stopped";
+  return `${count} ${count === 1 ? "turn" : "turns"} in progress will be stopped`;
+}

@@ -10,6 +10,7 @@ import { openTodayRow } from "../views/today/Table.js";
 export type WindowDestination =
   | { to: "evidence" }
   | { to: "readiness" }
+  | { to: "about" }
   | { to: "today"; item: string };
 
 export function parseDestination(input: unknown): WindowDestination | undefined {
@@ -40,11 +41,11 @@ export function parseDestination(input: unknown): WindowDestination | undefined 
   }
   if (keys.length !== 1 || keys[0] !== "to") return undefined;
   const to = (input as { to: unknown }).to;
-  return to === "evidence" || to === "readiness" ? { to } : undefined;
+  return to === "evidence" || to === "readiness" || to === "about" ? { to } : undefined;
 }
 
-/** Native tray and notification clicks use the same validated route as the preload. Readiness is
- * Settings, which the shell owns and opens itself. */
+/** Native tray and notification clicks use the same validated route as the preload. Readiness and
+ * About are Settings, which the shell owns and opens itself. */
 export function openDestination(input: unknown) {
   const destination = parseDestination(input);
   if (destination?.to === "evidence") openFreshness(watchStore.getState().snapshot);

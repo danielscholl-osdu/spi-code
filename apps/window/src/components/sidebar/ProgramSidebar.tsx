@@ -64,6 +64,7 @@ import {
   repositoryName,
   serviceRepository,
 } from "../repository/homes.js";
+import { UpdateBand } from "../update/UpdateBand.js";
 import { useFolds } from "./collapse.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
@@ -747,6 +748,7 @@ export function ProgramSidebar({
         <SettledFooter threads={threadRows} route={route} onNavigate={(target) => go(target)()} />
       )}
       <PinNotice placement="sidebar" />
+      <UpdateBand />
       {onSettings && (
         <SidebarFooter>
           <button

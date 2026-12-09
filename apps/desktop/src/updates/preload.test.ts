@@ -47,6 +47,7 @@ it("delivers every valid update state and replays the latest to a late subscribe
     { ...build, status: "available", updateVersion: "1.1.0" },
     { ...build, status: "downloading", updateVersion: "1.1.0", percent: 50 },
     { ...build, status: "error", reason: "download checksum mismatch" },
+    { ...build, status: "error", reason: "macOS update staging timed out", updateVersion: "1.1.0" },
     { ...build, status: "disabled", reason: "smoke", version: "0.0.0", dev: true },
     ready,
   ];
@@ -78,6 +79,8 @@ it("drops malformed update shapes and extra fields before exposing them", () => 
     { ...build, status: "up-to-date", checkedAt: "2026-02-30T00:00:00.000Z" },
     { ...build, status: "disabled", reason: "other" },
     { ...build, status: "error", reason: {} },
+    { ...build, status: "error", reason: "failed", updateVersion: "../1.1.0" },
+    { ...build, status: "error", reason: "failed", updateVersion: 1 },
   ])
     send(input);
   expect(listener).not.toHaveBeenCalled();

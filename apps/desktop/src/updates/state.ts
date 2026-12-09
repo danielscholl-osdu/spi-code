@@ -9,7 +9,7 @@ export type UpdateState =
   | { status: "up-to-date"; checkedAt: string }
   | { status: "available" | "downloaded"; updateVersion: string }
   | { status: "downloading"; updateVersion: string; percent: number }
-  | { status: "error"; reason: string };
+  | { status: "error"; reason: string; updateVersion?: string };
 
 export type BuildInfo = { version: string; commit: string; dev: boolean };
 export type UpdateSnapshot = BuildInfo & UpdateState;
