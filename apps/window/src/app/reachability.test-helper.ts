@@ -1732,15 +1732,22 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   },
   "template-tab-projection": {
     patterns: [
-      ...["service", "stage", "behind", "adopted", "prTarget", "nextBatch"].map(
+      ...["service", "stage", "behind", "adopted", "prTarget", "nextBatch", "detail"].map(
         (field) => `/briefing/places/#/visual/projection/forks/#/${field}`,
       ),
       ...["adopted", "behind", "services/#"].map(
         (field) => `/briefing/places/#/visual/projection/groups/#/${field}`,
       ),
-      ...["state", "verb", "label", "count", "targets/#", "excludedUnread"].map(
-        (field) => `/briefing/places/#/visual/projection/batch/${field}`,
-      ),
+      ...[
+        "state",
+        "verb",
+        "label",
+        "count",
+        "targets/#",
+        "excludedUnread",
+        "unreadTargets",
+        "reason",
+      ].map((field) => `/briefing/places/#/visual/projection/batch/${field}`),
       "/briefing/places/#/visual/runs/state",
       ...["id", "workflow", "title", "status", "result", "at", "url"].map(
         (field) => `/briefing/places/#/visual/runs/rows/#/${field}`,
