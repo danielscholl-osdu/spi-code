@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import type { AttentionTier } from "../attention.js";
+import { flowActions } from "../act/flow.js";
+import { SYNC_FORKS } from "../act/rollout.js";
+import { bindingSchema } from "../act/verbs.js";
+import { TEMPLATE_REPO } from "../config.js";
 import type { Facts } from "../facts.js";
+import type { ReadRecord } from "../evidence/index.js";
 import type { Model } from "../model/index.js";
 import type { AlertGroup } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
@@ -19,6 +24,55 @@ interface Slot {
   origin?: "system" | "upstream";
   text: string;
 }
+type TemplateStage =
+  | "dispatching"
+  | "to-dispatch"
+  | "pr-open"
+  | "checking"
+  | "merged-verifying"
+  | "failed"
+  | "verified"
+  | "unread";
+interface TemplateProjectionFork {
+  service: string;
+  stage: TemplateStage;
+  behind?: number;
+  adopted?: string;
+  prTarget?: "current" | "older" | "unread";
+  nextBatch: boolean;
+}
+interface TemplateProjectionGroup {
+  adopted?: string;
+  behind?: number;
+  services: string[];
+}
+interface TemplateProjectionBatch {
+  state: "ready" | "held" | "unavailable";
+  verb: "sync-template";
+  label?: string;
+  count: number;
+  targets: string[];
+  excludedUnread: number;
+}
+interface TemplateProjection {
+  forks: TemplateProjectionFork[];
+  groups: TemplateProjectionGroup[];
+  batch: TemplateProjectionBatch;
+}
+interface TemplateRunRow {
+  id: number;
+  workflow: string;
+  title?: string;
+  status: string;
+  result: string;
+  at: string;
+  url: string;
+}
+interface TemplateRuns {
+  state: "read" | "empty" | "partial" | "not-read";
+  rows: TemplateRunRow[];
+  read?: ReadRecord;
+}
 export type PlaceVisual =
   | { kind: "pips"; slots: Slot[]; stopped: string[]; horizon?: { count: number; text: string } }
   | {
@@ -32,7 +86,13 @@ export type PlaceVisual =
       }[];
       greenSince?: string;
     }
-  | { kind: "rollout"; target: string; slots: Slot[] }
+  | {
+      kind: "rollout";
+      target: string;
+      slots: Slot[];
+      projection: TemplateProjection;
+      runs: TemplateRuns;
+    }
   | {
       kind: "forkColumns";
       columns: { service: string; count: number | null; rules: string[]; text: string }[];
@@ -156,7 +216,87 @@ function lifecycleVisual({ model, reads }: VisualSource): PlaceVisual {
   };
 }
 
-export function rolloutVisual({ model, facts }: Pick<VisualSource, "model" | "facts">) {
+function current(
+  reads: readonly ReadRecord[] | undefined,
+  source: string,
+  object: string,
+  allowCut = false,
+): boolean {
+  const read = reads?.find((record) => record.source === source && record.object === object);
+  return !!read &&
+    read.failure === undefined &&
+    read.retainedFrom === undefined &&
+    (allowCut || read.completeness.kind === "complete");
+}
+
+function templateBatch(model: Model, facts: Facts): Omit<TemplateProjectionBatch, "excludedUnread"> {
+  const verb = "sync-template" as const;
+  const rollout = model.rollout;
+  if (!rollout) {
+    return {
+      state: "unavailable",
+      verb,
+      count: 0,
+      targets: [],
+    };
+  }
+  const primary = flowActions(rollout, {
+    swept: model.sweptAt ?? facts.sweep?.at ?? "1970-01-01T00:00:00.000Z",
+    item: "engineering",
+    load: model.lanes,
+    now: new Date(model.sweptAt ?? facts.sweep?.at ?? "1970-01-01T00:00:00.000Z"),
+  }).primary;
+  const binding = bindingSchema.safeParse(primary.binding);
+  if (
+    (rollout.next === "start" || rollout.next === "dispatch") &&
+    !primary.disabled &&
+    binding.success &&
+    binding.data.verb === SYNC_FORKS.id
+  ) {
+    return {
+      state: "ready",
+      verb,
+      label: primary.label,
+      count: binding.data.targets.length,
+      targets: binding.data.targets.map(({ label }) => label),
+    };
+  }
+  return {
+    state: "held",
+    verb,
+    count: 0,
+    targets: [],
+  };
+}
+
+function ownTemplateRuns(facts: Facts): TemplateRuns {
+  const fact = facts.serviceRuns?.[TEMPLATE_REPO];
+  const read = fact?.read;
+  if (!fact || !read || read.failure !== undefined || read.retainedFrom !== undefined || !fact.history) {
+    return { state: "not-read", rows: [], ...(read ? { read } : {}) };
+  }
+  const rows = [...fact.history.runs]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map((run) => ({
+      id: run.id,
+      workflow: run.name,
+      ...(run.title ? { title: run.title } : {}),
+      status: run.status,
+      result: (run.conclusion ?? run.status).replaceAll("_", " "),
+      at: run.createdAt,
+      url: run.url,
+    }));
+  return {
+    state: read.completeness.kind === "cut" ? "partial" : rows.length === 0 ? "empty" : "read",
+    rows,
+    read,
+  };
+}
+
+export type RolloutVisualInput = Pick<VisualSource, "model" | "facts"> &
+  Partial<Pick<VisualSource, "reads">>;
+
+export function rolloutVisual({ model, facts, reads = {} }: RolloutVisualInput) {
   const target = model.rollout?.target.sha ?? model.template.head?.sha;
   if (!target) return undefined;
   const slots = model.lines.map((line): Slot => {
@@ -192,7 +332,98 @@ export function rolloutVisual({ model, facts }: Pick<VisualSource, "model" | "fa
     };
     return { service: line.fork.id, state, text: `${line.fork.id}: ${words[state]} ${target}` };
   });
-  return { kind: "rollout" as const, target, slots };
+  const headRead = current(reads.github, "github", TEMPLATE_REPO);
+  const batch = templateBatch(model, facts);
+  const forks: TemplateProjectionFork[] = model.template.rows.map((row) => {
+    const line = model.lines.find((candidate) => candidate.fork.id === row.service);
+    const fork = model.rollout?.forks.find((candidate) => candidate.service === row.service);
+    const repoRead = headRead && current(reads.github, "github", row.repo);
+    const markerRead = repoRead && !!row.marker;
+    const compareRead =
+      markerRead &&
+      current(
+        reads.template,
+        TEMPLATE_REPO,
+        `repos/${TEMPLATE_REPO}/compare/${row.marker}...${target}`,
+        true,
+      );
+    const runRead = current(reads.runs, row.repo, "fork-runs");
+    const behind = compareRead ? row.behind : undefined;
+    const verified =
+      compareRead &&
+      runRead &&
+      !!line &&
+      verifiedForks(
+        [line],
+        model.rollout && fork ? { ...model.rollout, forks: [fork] } : undefined,
+        facts.runs.data,
+      ) > 0;
+    let stage: TemplateStage = "unread";
+    if (behind !== undefined) {
+      if (verified) stage = "verified";
+      else if (row.verdict === "red" || (runRead && fork?.red)) stage = "failed";
+      else if (row.dispatched || (runRead && row.syncing)) stage = "dispatching";
+      else if (row.pr)
+        stage = row.verdict === "pending" ? "checking" : "pr-open";
+      else if (behind === 0) stage = "merged-verifying";
+      else stage = "to-dispatch";
+    }
+    const prTarget = repoRead && row.pr
+      ? row.pr.headMarker
+        ? row.pr.headMarker === target
+          ? "current"
+          : "older"
+        : "unread"
+      : undefined;
+    return {
+      service: row.service,
+      stage,
+      ...(behind !== undefined ? { behind } : {}),
+      ...(markerRead ? { adopted: row.marker } : {}),
+      ...(prTarget ? { prTarget } : {}),
+      nextBatch: false,
+    };
+  });
+  const targetServices = new Set(batch.targets);
+  for (const fork of forks) fork.nextBatch = targetServices.has(fork.service);
+  const unreadTargets = forks
+    .filter(({ stage }) => stage === "unread")
+    .map(({ service }) => service);
+  const enabled = batch.state === "ready" && batch.targets.every((service) => !unreadTargets.includes(service));
+  if (!enabled && batch.state === "ready") {
+    batch.state = "held";
+    batch.count = 0;
+    batch.targets = [];
+    delete batch.label;
+    for (const fork of forks) fork.nextBatch = false;
+  }
+  const groups: TemplateProjectionGroup[] = [];
+  const grouped = new Map<string, TemplateProjectionGroup>();
+  for (const fork of forks) {
+    const key = fork.adopted ? `marker:${fork.adopted}` : "unread";
+    let group = grouped.get(key);
+    if (!group) {
+      group = {
+        ...(fork.adopted ? { adopted: fork.adopted } : {}),
+        ...(fork.behind !== undefined ? { behind: fork.behind } : {}),
+        services: [],
+      };
+      grouped.set(key, group);
+      groups.push(group);
+    }
+    group.services.push(fork.service);
+  }
+  return {
+    kind: "rollout" as const,
+    target,
+    slots,
+    projection: {
+      forks,
+      groups,
+      batch: { ...batch, excludedUnread: unreadTargets.length },
+    },
+    runs: ownTemplateRuns(facts),
+  };
 }
 
 function severeShipped(alert: AlertGroup): boolean {

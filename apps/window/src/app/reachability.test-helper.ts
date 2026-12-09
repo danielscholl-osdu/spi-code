@@ -1730,6 +1730,41 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       snapshot.briefing.places?.[Number(pointer.split("/")[3])]?.place === "line",
     pending: true,
   },
+  "template-tab-projection": {
+    patterns: [
+      ...["service", "stage", "behind", "adopted", "prTarget", "nextBatch"].map(
+        (field) => `/briefing/places/#/visual/projection/forks/#/${field}`,
+      ),
+      ...["adopted", "behind", "services/#"].map(
+        (field) => `/briefing/places/#/visual/projection/groups/#/${field}`,
+      ),
+      ...["state", "verb", "label", "count", "targets/#", "excludedUnread"].map(
+        (field) => `/briefing/places/#/visual/projection/batch/${field}`,
+      ),
+      "/briefing/places/#/visual/runs/state",
+      ...["id", "workflow", "title", "status", "result", "at", "url"].map(
+        (field) => `/briefing/places/#/visual/runs/rows/#/${field}`,
+      ),
+      ...[
+        "source",
+        "object",
+        "observedAt",
+        "completeness/kind",
+        "completeness/reason",
+        "completeness/read",
+        "completeness/total",
+        "failure",
+        "retainedFrom",
+        "inferred",
+        "area",
+      ].map((field) => `/briefing/places/#/visual/runs/read/${field}`),
+    ],
+    reason:
+      "spicode-fs6m.7: the Template tab draws core's rollout stages, position groups, dispatch batch and osdu-spi runs",
+    when: (_value, { pointer, snapshot }) =>
+      snapshot.briefing.places?.[Number(pointer.split("/")[3])]?.place === "engineering",
+    pending: true,
+  },
   "fold-readings": {
     patterns: [`${FOLD_FIGURES}/doors/#/count`, `${FOLD_FIGURES}/stations/#/count`],
     reason:
