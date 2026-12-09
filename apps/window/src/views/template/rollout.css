@@ -29,38 +29,80 @@ button.rollout-commit {
 button.rollout-commit:hover {
   background: var(--hover);
 }
-.rollout-ladder {
+.rollout-stages {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-  gap: 4px;
-  margin: 8px 0 0;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.rollout-stage {
+  --stage: var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--stage);
+  border-radius: 8px;
+}
+.rollout-stage[data-stage="to-dispatch"],
+.rollout-stage[data-stage="waiting"] { --stage: var(--warning-text); }
+.rollout-stage[data-stage="dispatching"],
+.rollout-stage[data-stage="pr-open"],
+.rollout-stage[data-stage="checking"] { --stage: var(--accent-text); }
+.rollout-stage[data-stage="merged-verifying"],
+.rollout-stage[data-stage="verified"] { --stage: var(--success-text); }
+.rollout-stage[data-stage="failed"] { --stage: var(--error-text); }
+.rollout-stage h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.rollout-stage-count {
+  color: var(--text-strong);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.rollout-stage[data-stage="failed"] .rollout-stage-count {
+  color: var(--error-text);
+}
+.rollout-ladder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 .rollout-rung {
-  --rung: transparent;
   position: relative;
+  min-width: 0;
 }
-.rollout-rung[data-stage="verified"] { --rung: var(--success-surface); }
-.rollout-rung[data-stage="pending"] { --rung: var(--work-surface); }
-.rollout-rung[data-stage="failed"] { --rung: var(--error-surface); }
-.rollout-rung[data-stage="unread"] { --rung: var(--surface-raised); }
-.rollout-rung > * {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 54px;
-  padding: 6px 4px;
+.rollout-rung > button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--rung);
+  border-radius: 999px;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-xs);
-  text-align: center;
-}
-.rollout-rung > button {
   cursor: default;
+}
+.rollout-rung > button:hover {
+  background: var(--hover);
+}
+.rollout-rung[data-stage="failed"] > button {
+  border-color: var(--error-text);
+  color: var(--error-text);
 }
 .rollout-rung > [data-member-marked] {
   border-color: var(--accent);
@@ -69,62 +111,46 @@ button.rollout-commit:hover {
   box-shadow: 0 0 0 2px var(--accent);
 }
 .rollout-rung b {
-  display: block;
   overflow: hidden;
-  color: var(--text-strong);
+  color: inherit;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rollout-word {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--text-xs);
-}
-.rollout-rung[data-stage="todo"] .rollout-word,
-.rollout-rung[data-stage="unread"] .rollout-word {
+.rollout-note {
   color: var(--text-muted);
 }
-.rollout-rung[data-stage="failed"] .rollout-word {
-  color: var(--error-text);
-}
-.rollout-rung[data-member]::after {
-  position: absolute;
-  pointer-events: none;
-  top: 5px;
-  right: 5px;
+.rollout-rung[data-member] > button::after {
+  align-self: center;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
   content: "";
 }
-.rollout-key {
+.rollout-batch {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin: 8px 0 0;
-  padding: 0;
+  gap: 2px 8px;
+  margin: auto 0 0;
+  padding-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.rollout > .rollout-batch {
+  margin-top: 8px;
+}
+.rollout-batch strong {
+  color: var(--text-strong);
   font-size: var(--text-sm);
-  list-style: none;
+  font-weight: 600;
 }
-.rollout-key li::before {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 5px;
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  vertical-align: -1px;
-  background: transparent;
-  content: "";
+.rollout-batch span + span::before {
+  margin-right: 8px;
+  content: "·";
 }
-.rollout-key [data-stage="verified"]::before { background: var(--success-surface); }
-.rollout-key [data-stage="pending"]::before { background: var(--work-surface); }
-.rollout-key [data-stage="failed"]::before { background: var(--error-surface); }
-.rollout-key [data-stage="unread"]::before { background: var(--surface-raised); }
 .rollout-member {
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   color: var(--text-muted);
   font-size: var(--text-xs);
 }
@@ -137,4 +163,68 @@ button.rollout-commit:hover {
   vertical-align: 1px;
   background: var(--accent);
   content: "";
+}
+.rollout-positions {
+  margin-top: 16px;
+}
+.rollout-positions h3 {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.rollout-positions ul {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  list-style: none;
+}
+.rollout-position {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) minmax(100px, 140px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px 12px;
+  font-size: var(--text-sm);
+}
+.rollout-position + .rollout-position {
+  border-top: 1px solid var(--border);
+}
+.rollout-position-marker {
+  color: var(--text-muted);
+}
+.rollout-position-marker code {
+  color: var(--text-strong);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.rollout-position-behind {
+  color: var(--text-muted);
+}
+.rollout-position[data-tone="ok"] .rollout-position-behind {
+  color: var(--success-text);
+}
+.rollout-position[data-tone="warn"] .rollout-position-behind {
+  color: var(--warning-text);
+}
+.rollout-position-forks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.rollout-position-forks span {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+@media (max-width: 640px) {
+  .rollout-position {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rollout-position-forks {
+    grid-column: 1 / -1;
+  }
 }

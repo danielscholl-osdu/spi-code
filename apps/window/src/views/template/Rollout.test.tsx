@@ -6,6 +6,8 @@ import { resolve } from "node:path";
 import {
   type FocusItem,
   type Since,
+  type TemplateProjection,
+  type TemplateRuns,
   type ViewSnapshot,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
@@ -26,6 +28,10 @@ const sweep1116: { visual: Engineering["visual"]; since: Since; item: Partial<Fo
 const opened1116 = JSON.parse(
   readFileSync(resolve("apps/window/src/components/opened-body/sweep-1116.json"), "utf8"),
 ) as { lines: NonNullable<ViewSnapshot["briefing"]["lines"]> };
+/** An illustrative mid-rollout projection on the 16 Nov forks: the canvas board's shape. */
+const projection1116 = JSON.parse(
+  readFileSync(resolve("apps/window/src/views/template/projection-1116.json"), "utf8"),
+) as { projection: TemplateProjection; runs: TemplateRuns };
 let harness: ReturnType<typeof installSpi>;
 let container: HTMLDivElement;
 let root: Root;
@@ -85,16 +91,26 @@ const services = (stage: string) =>
   rungs()
     .filter((rung) => rung.stage === stage)
     .map(({ service }) => service);
-const key = () => [...container.querySelectorAll(".rollout-key li")].map((li) => li.textContent);
+const stageBoxes = () =>
+  [...container.querySelectorAll<HTMLElement>(".rollout-stage")].map((box) => [
+    box.querySelector(".rollout-stage-word")?.textContent,
+    Number(box.querySelector(".rollout-stage-count")?.textContent),
+  ]);
 
-it("ladders the 16 Nov rollout: 1 verified, 5 merged pending verification, 7 to dispatch with the dot", async () => {
+it("ladders the 16 Nov rollout from an older sweep's slots: 1 verified, 5 merged and verifying, 7 to dispatch with the dot", async () => {
   await mount(snapshot1116());
   expect(container.querySelector(".rollout-title")?.textContent).toBe(
     "Rollout of osdu-spi commit 1a4730d ↗",
   );
   expect(rungs()).toHaveLength(13);
   expect(services("verified")).toEqual(["file"]);
-  expect(services("pending")).toEqual(["partition", "entitlements", "legal", "schema", "storage"]);
+  expect(services("merged-verifying")).toEqual([
+    "partition",
+    "entitlements",
+    "legal",
+    "schema",
+    "storage",
+  ]);
   const todo = [
     "indexer",
     "search",
@@ -104,19 +120,18 @@ it("ladders the 16 Nov rollout: 1 verified, 5 merged pending verification, 7 to 
     "crs-catalog",
     "crs-conversion",
   ];
-  expect(services("todo")).toEqual(todo);
+  expect(services("to-dispatch")).toEqual(todo);
   expect(
     rungs()
       .filter(({ member }) => member)
       .map(({ service }) => service),
   ).toEqual(todo);
-  expect(key()).toEqual([
-    "1 verified",
-    "5 merged · verification pending",
-    "7 to dispatch",
-    "0 failed",
-    "0 not read",
+  expect(stageBoxes()).toEqual([
+    ["To dispatch", 7],
+    ["Merged · verifying", 5],
+    ["Verified", 1],
   ]);
+  expect(container.querySelector(".rollout-batch, .rollout-positions")).toBeNull();
   expect(container.querySelector(".rollout-member")?.textContent).toBe(
     "on Today: the 7 forks the template hasn't reached",
   );
@@ -130,12 +145,12 @@ it("shows not read, never merged, for an occupied fork whose Sync Template resul
   partition.state = "unknown";
   await mount(unread);
   expect(services("unread")).toEqual(["partition"]);
-  expect(services("pending")).toEqual(["entitlements", "legal", "schema", "storage"]);
+  expect(services("merged-verifying")).toEqual(["entitlements", "legal", "schema", "storage"]);
 
   const noSince = snapshot1116();
   delete noSince.briefing.since;
   await mount(noSince);
-  expect(services("pending")).toEqual([]);
+  expect(services("merged-verifying")).toEqual([]);
   expect(services("unread")).toEqual(["partition", "entitlements", "legal", "schema", "storage"]);
   expect(services("verified")).toEqual(["file"]);
 });
@@ -145,7 +160,7 @@ it("draws no member dot when the dispatch is not the operator's move", async () 
   for (const item of [...body.briefing.focus, ...body.briefing.rest])
     if (item.id === "rollout") delete item.actor;
   await mount(body);
-  expect(services("todo")).toHaveLength(7);
+  expect(services("to-dispatch")).toHaveLength(7);
   expect(rungs().some(({ member }) => member)).toBe(false);
   expect(container.querySelector(".rollout-member")).toBeNull();
 });
@@ -241,5 +256,279 @@ it("reopens a rung from its selection and anchors a stepped dispatch member at a
   expect(dialogs()).toEqual(["item~rollout"]);
   expect(container.querySelector('[data-rung="indexer"]')?.getAttribute("aria-expanded")).toBe(
     "true",
+  );
+});
+
+/** The 16 Nov sweep carrying core's projection and osdu-spi's runs, edited per case. */
+function projected(
+  edit: (projection: TemplateProjection, runs: TemplateRuns) => void = () => {},
+): ViewSnapshot {
+  const body = snapshot1116();
+  const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (visual?.kind !== "rollout") throw new Error("No rollout visual");
+  const { projection, runs } = structuredClone(projection1116);
+  edit(projection, runs);
+  visual.projection = projection;
+  visual.runs = runs;
+  return ViewSnapshotSchema.parse(body);
+}
+
+const fork = (projection: TemplateProjection, service: string) => {
+  const found = projection.forks.find((fork) => fork.service === service);
+  if (!found) throw new Error(`No ${service} in the projection`);
+  return found;
+};
+const positionRows = () =>
+  [...container.querySelectorAll(".rollout-position")].map((li) => [
+    li.querySelector(".rollout-position-marker")?.textContent,
+    li.querySelector(".rollout-position-behind")?.textContent,
+    [...li.querySelectorAll("[data-fork]")].map((chip) => chip.textContent),
+  ]);
+const batchLine = () => {
+  const line = container.querySelector(".rollout-batch");
+  return [
+    line?.querySelector("strong")?.textContent,
+    ...[...(line?.querySelectorAll("span") ?? [])].map((span) => span.textContent),
+  ];
+};
+const notes = (service: string) =>
+  [...container.querySelectorAll(`[data-rung="${service}"] .rollout-note`)].map(
+    (note) => note.textContent,
+  );
+
+it("draws each fork under core's own stage and word, whatever stage core gives it", async () => {
+  const stages = [
+    "to-dispatch",
+    "waiting",
+    "dispatching",
+    "pr-open",
+    "checking",
+    "merged-verifying",
+    "verified",
+    "current",
+    "failed",
+    "unread",
+  ] as const;
+  await mount(
+    projected((projection) => {
+      projection.forks.forEach((fork, at) => {
+        fork.stage = stages[at % stages.length] ?? "unread";
+      });
+    }),
+  );
+  expect(stageBoxes()).toEqual([
+    ["To dispatch", 2],
+    ["Waiting", 2],
+    ["Dispatching", 2],
+    ["PR open", 1],
+    ["Checking", 1],
+    ["Merged · verifying", 1],
+    ["Verified", 1],
+    ["Current", 1],
+    ["Failed", 1],
+    ["Not read", 1],
+  ]);
+  expect(services("unread")).toEqual(["indexer-queue"]);
+  expect(container.querySelector('[data-rung="indexer-queue"]')?.getAttribute("aria-label")).toBe(
+    "indexer-queue: not read",
+  );
+});
+
+it("says not read, never to dispatch, for a fork core could not read", async () => {
+  await mount(
+    projected((projection) => {
+      const indexer = fork(projection, "indexer");
+      indexer.stage = "unread";
+      indexer.nextBatch = false;
+      delete indexer.behind;
+      delete indexer.adopted;
+      indexer.detail = "template position not read";
+      const [, moved] = projection.groups;
+      if (moved) moved.services = ["search", "workflow"];
+      projection.groups.push({ services: ["indexer"] });
+    }),
+  );
+  expect(services("unread")).toEqual(["indexer"]);
+  expect(services("to-dispatch")).toEqual(["search", "workflow"]);
+  expect(notes("indexer")).toEqual(["template position not read"]);
+  expect(positionRows().at(-1)).toEqual(["not read", "", ["indexer"]]);
+});
+
+it("groups forks by the marker core proved, two markers at the same distance on two rows", async () => {
+  await mount(projected());
+  expect(positionRows()).toEqual([
+    [
+      "1a4730d head",
+      "on the head",
+      ["partition", "entitlements", "legal", "schema", "file", "storage"],
+    ],
+    ["d3ddff5", "2 behind", ["indexer", "search", "workflow"]],
+    ["9e21b07", "2 behind", ["indexer-queue", "unit", "crs-catalog", "crs-conversion"]],
+  ]);
+});
+
+it("groups forks by how far behind only where core proved no marker: 0, 2 and 5", async () => {
+  await mount(
+    projected((projection) => {
+      for (const fork of projection.forks) {
+        delete fork.adopted;
+        fork.behind = fork.stage === "to-dispatch" ? 2 : fork.stage === "waiting" ? 5 : 0;
+      }
+      projection.groups = [{ behind: 0, services: projection.forks.map(({ service }) => service) }];
+    }),
+  );
+  expect(positionRows()).toEqual([
+    [
+      "marker not read",
+      "on the head",
+      ["partition", "entitlements", "legal", "schema", "file", "storage"],
+    ],
+    ["marker not read", "2 behind", ["indexer", "search", "workflow"]],
+    ["marker not read", "5 behind", ["indexer-queue", "unit", "crs-catalog", "crs-conversion"]],
+  ]);
+});
+
+it("names the next batch and its size where it is smaller than the forks the template hasn't reached", async () => {
+  await mount(projected());
+  expect(stageBoxes().slice(0, 2)).toEqual([
+    ["To dispatch", 3],
+    ["Waiting", 4],
+  ]);
+  const box = container.querySelector('.rollout-stage[data-stage="to-dispatch"]');
+  expect(box?.querySelector(".rollout-batch")).not.toBeNull();
+  expect(batchLine()).toEqual([
+    "Next batch: 3 forks",
+    "Sync all forks · indexer, search, workflow · 4 wait",
+  ]);
+  expect(container.querySelector(".rollout-batch")?.getAttribute("title")).toBe(
+    "indexer, search, workflow",
+  );
+  expect(
+    container.querySelector(".rollout-batch button, .rollout-stage button.rollout-dispatch"),
+  ).toBeNull();
+});
+
+it.each([
+  [
+    "held, with a target not read",
+    (batch: TemplateProjection["batch"]) => {
+      batch.state = "held";
+      batch.reason = "the environment holds the lanes";
+      batch.unreadTargets = 1;
+    },
+    [
+      "Next batch held: 3 forks",
+      "Sync all forks · indexer, search, workflow · 4 wait",
+      "the environment holds the lanes",
+      "1 not read",
+    ],
+  ],
+  [
+    "unavailable, with unread forks left out",
+    (batch: TemplateProjection["batch"]) => {
+      Object.assign(batch, {
+        state: "unavailable",
+        label: "Sync all forks · 0",
+        count: 0,
+        targets: [],
+        excludedUnread: 13,
+        reason: "every fork is on v1.4.0 +80 or its PR carries it",
+      });
+    },
+    [
+      "No batch to dispatch",
+      "every fork is on v1.4.0 +80 or its PR carries it",
+      "13 forks not read, left out",
+    ],
+  ],
+])("words a batch %s as core gives it", async (_case, edit, words) => {
+  await mount(projected(({ batch }) => edit(batch)));
+  expect(batchLine()).toEqual(words);
+});
+
+it.each([
+  ["an open PR on an older target", { stage: "pr-open", prTarget: "older" }, ["older target"]],
+  [
+    "an open PR whose target was not read",
+    { stage: "pr-open", prTarget: "unread" },
+    ["target not read"],
+  ],
+  ["an open PR on the current target", { stage: "pr-open", prTarget: "current" }, []],
+  [
+    "new commits that change no synced file",
+    { stage: "current", detail: "8 commits, none synced" },
+    ["8 commits, none synced"],
+  ],
+  ["runs not read", { stage: "unread", detail: "runs not read" }, ["runs not read"]],
+] as const)("notes %s on the fork", async (_case, change, words) => {
+  await mount(
+    projected((projection) => {
+      Object.assign(fork(projection, "crs-catalog"), change);
+    }),
+  );
+  expect(services(change.stage)).toContain("crs-catalog");
+  expect(notes("crs-catalog")).toEqual(words);
+});
+
+it("says a proved marker's distance is not read when core could not read it now", async () => {
+  await mount(
+    projected((projection) => {
+      for (const service of ["indexer", "search", "workflow"]) {
+        const found = fork(projection, service);
+        found.stage = "unread";
+        delete found.behind;
+      }
+      const group = projection.groups[1];
+      if (group) delete group.behind;
+    }),
+  );
+  expect(positionRows()[1]).toEqual([
+    "d3ddff5",
+    "distance not read",
+    ["indexer", "search", "workflow"],
+  ]);
+});
+
+const runRows = () =>
+  [...container.querySelectorAll<HTMLElement>(".template-runs [data-run]")].map((row) => [
+    row.querySelector(".yours-where")?.textContent,
+    row.querySelector(".yours-what")?.textContent,
+    row.querySelector(".yours-n1")?.textContent,
+    row.querySelector(".yours-open a")?.getAttribute("href"),
+  ]);
+const runsQuiet = () =>
+  [...container.querySelectorAll(".template-runs-quiet")].map((line) => line.textContent);
+
+it.each([
+  ["read", [], 2],
+  ["partial", ["⌀ Older runs were not read."], 2],
+  ["empty", ["No runs on osdu-spi."], 0],
+  ["not-read", ["⌀ osdu-spi's runs were not read."], 0],
+] as const)("draws osdu-spi's runs %s as core read them", async (state, quiet, rows) => {
+  await mount(
+    projected((_projection, runs) => {
+      runs.state = state;
+      if (!rows) runs.rows = [];
+    }),
+  );
+  expect(container.querySelector(".template-runs")?.getAttribute("data-state")).toBe(state);
+  expect(runsQuiet()).toEqual(quiet);
+  expect(runRows()).toEqual(
+    rows
+      ? [
+          [
+            "Validate",
+            "feat: carry the lane cap into Sync Template",
+            "success",
+            "https://github.com/Azure/osdu-spi/actions/runs/48100000002",
+          ],
+          [
+            "Release",
+            "chore: release 1.5.0",
+            "failure",
+            "https://github.com/Azure/osdu-spi/actions/runs/48100000001",
+          ],
+        ]
+      : [],
   );
 });

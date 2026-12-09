@@ -21,6 +21,8 @@ import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
 import { focusForkPull } from "../today/Forks.js";
+import { homeLines } from "../today/Table.js";
+import { OwnWork } from "./Own.js";
 import { QueueRow } from "./QueueRow.js";
 import { Rollout, rolloutLadder } from "./Rollout.js";
 import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
@@ -88,22 +90,43 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
   const pane = useRef<HTMLDivElement>(null);
   const { marked, anchor, opener, openItem, close } = usePlaceOpening(pane, snapshot);
   const rline = marked?.kind === "rline" ? marked.id : undefined;
+  const focusRow = useRef<OpenSelection | null>(null);
   useEffect(() => {
     if (!snapshot || rline === undefined) return;
     const { route, open, pull, keep } = rlineTarget(rline, snapshot);
     if (open && pull) focusForkPull(open.id, pull);
     if (!sameRoute(route, ENGINEERING)) replaceRoute(route);
+    else if (open) focusRow.current = open;
     if (!keep) setOpenSelection(open ?? null);
   }, [snapshot, rline]);
+  useEffect(() => {
+    const row = focusRow.current;
+    if (row?.kind !== "item") return;
+    const head = [
+      ...(pane.current?.querySelectorAll<HTMLElement>(".template-own .yours-row[data-item-id]") ??
+        []),
+    ].find(({ dataset }) => dataset.itemId === row.id);
+    const button = head?.querySelector<HTMLElement>(".yours-head-button");
+    if (!button) return;
+    focusRow.current = null;
+    button.focus({ preventScroll: true });
+    head?.scrollIntoView?.({ block: "nearest" });
+  });
   const reading =
     snapshot?.readings.find(({ anchor }) => anchor.kind === "engineering") ?? NO_READING;
   const parts = snapshot && templateParts(snapshot);
   const sections =
     parts?.repository && repositorySections(parts.repository.entry, parts.repository.pointer);
   const ladder = snapshot && rolloutLadder(snapshot);
+  const ownRow =
+    marked?.kind === "item" &&
+    homeLines(snapshot?.briefing.lines ?? [], "engineering").some(({ members }) =>
+      members.some(({ id }) => id === marked.id),
+    );
   const opened =
     snapshot &&
     marked?.kind === "item" &&
+    !ownRow &&
     !(marked.id === ROLLOUT && ladder?.rungs.some(({ member }) => member)) &&
     itemContent(snapshot, marked.id, {
       label: "Template",
@@ -129,6 +152,7 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
         onSelect={openItem}
         belowTiles={snapshot && ladder && <Rollout ladder={ladder} snapshot={snapshot} />}
       />
+      {snapshot && <OwnWork snapshot={snapshot} />}
       {snapshot &&
         parts &&
         (fact || parts.rollout || parts.repository || fleetFacts.length > 0) && (

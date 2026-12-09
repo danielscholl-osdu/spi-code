@@ -11,12 +11,14 @@ import { Shell } from "../../app/Shell.js";
 import { createSelectionStore, selectionStore } from "../../panels/selection.js";
 import { createWatchStore, watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
+import { threadStore } from "../../threads/store.js";
 import { timedText } from "../../time.js";
 import Today from "../today/index.js";
 
 const loadFixture = fixtureLoader(readFixture);
 const snapshot = () => loadFixture("snapshot-1106.json");
 const previous = watchStore.getState();
+const threadsBefore = threadStore.getState();
 let harness: ReturnType<typeof installSpi>;
 let container: HTMLDivElement;
 let root: Root;
@@ -35,6 +37,7 @@ afterEach(async () => {
   container.remove();
   selectionStore.getState().clear();
   watchStore.setState(previous);
+  threadStore.setState(threadsBefore, true);
   harness.restore();
   window.location.hash = "";
 });
@@ -43,11 +46,11 @@ async function render(node: ReactNode) {
   await act(async () => root.render(node));
 }
 
-async function mount(body: ViewSnapshot = snapshot()) {
+async function mount(body: ViewSnapshot = snapshot(), tab: "template" | "overview" = "template") {
   const selection = createSelectionStore({ postMessage: vi.fn() });
   const store = createWatchStore(vi.fn(), selection);
   store.setState({ snapshot: { cursor: body.cursor, body } });
-  await render(<Today store={store} tab="template" />);
+  await render(<Today store={store} {...(tab === "template" ? { tab } : {})} />);
   return { store, selection };
 }
 
@@ -103,7 +106,12 @@ it("renders the engineering reading with verified-on-target, open-PR and rollout
   expect(container.querySelectorAll(".place-item")).toHaveLength(reading?.items.length ?? 0);
   expect(container.querySelector(".place-folded")?.textContent).toBe(reading?.folded);
   expect(container.querySelector("details")?.open).toBe(false);
-  expect(container.querySelector(".place-in-tab")?.nextElementSibling?.className).toBe(
+  expect(
+    [".place-in-tab", ".template-own", ".template-details", ".scope-threads"].map(
+      (selector) => !!container.querySelector(`.template > ${selector}`),
+    ),
+  ).toEqual([true, true, true, true]);
+  expect(container.querySelector(".template-own")?.nextElementSibling?.className).toBe(
     "template-details",
   );
 });
@@ -301,4 +309,98 @@ it("opens Details when the open rollout is reachable only inside it", async () =
   expect(details?.querySelector('[data-opens="item~rollout"]')?.getAttribute("aria-expanded")).toBe(
     "true",
   );
+});
+
+const RELEASE_309 = "https://github.com/Azure/osdu-spi/pull/309";
+
+/** osdu-spi's own release row, holding #309 as core read it on 8 Dec. */
+function with309(body: ViewSnapshot = snapshot()) {
+  const cause = body.briefing.today?.causes?.rows.find(({ id }) => id === "release:Azure/osdu-spi");
+  const object = cause?.forks[0]?.objects[0];
+  if (!cause || !object) throw new Error("6 Nov holds osdu-spi's release PR on its own row");
+  Object.assign(object, { id: RELEASE_309, url: RELEASE_309, label: "PR #309" });
+  cause.detail = "chore: release 2.1.0";
+  return { body, cause };
+}
+
+const holding = (url: string) =>
+  [...container.querySelectorAll<HTMLElement>(".yours-row")].filter(
+    (row) =>
+      row.querySelector(`[href="${url}"]`) ||
+      (row.dataset.cause &&
+        row.nextElementSibling?.matches(".yours-body") &&
+        row.nextElementSibling.querySelector(`[href="${url}"]`)),
+  );
+
+it.each([
+  ["the Template tab", "template", ".template-own"],
+  ["Overview", "overview", ".today-table"],
+] as const)(
+  "draws osdu-spi's release PR #309 once, in Backlog where core put it, on %s",
+  async (_name, tab, table) => {
+    const { body, cause } = with309();
+    await mount(body, tab);
+    const rows = [
+      ...container.querySelectorAll<HTMLElement>(`${table} .yours-row[data-cause]`),
+    ].filter(({ dataset }) => dataset.repository === "Azure/osdu-spi");
+    expect(rows.map(({ dataset }) => dataset.row)).toEqual([cause.id]);
+    expect(rows[0]?.closest("[data-section]")?.getAttribute("data-section")).toBe("can-wait");
+    await act(async () => rows[0]?.querySelector<HTMLElement>(".yours-what button")?.click());
+    expect(holding(RELEASE_309)).toHaveLength(1);
+    expect(container.querySelectorAll(`[href="${RELEASE_309}"]`)).toHaveLength(1);
+    if (tab === "template")
+      expect(
+        [...container.querySelectorAll<HTMLElement>(".template-own .yours-row[data-cause]")].every(
+          ({ dataset }) => dataset.repository === "Azure/osdu-spi",
+        ),
+      ).toBe(true);
+  },
+);
+
+it("draws a request a thread opened on osdu-spi dashed here and on Overview, then hands its marker to the row that holds it", async () => {
+  const { body: swept, cause } = with309();
+  const unswept: ViewSnapshot = JSON.parse(JSON.stringify(swept), (_key, value) =>
+    value === RELEASE_309 ? "https://github.com/Azure/osdu-spi/pull/1309" : value,
+  );
+  const thread = (id: string, repository: string, requestNumber: number, url: string) => ({
+    id,
+    thread: {
+      scope: "template",
+      title: `Thread ${id}`,
+      request: { forge: "github" as const, repository, requestNumber, url },
+    },
+    status: "Open" as const,
+    sequence: 1,
+    updatedAt: 1,
+    activeAt: 1,
+    settledAt: null,
+    unread: false,
+  });
+  const stack = "https://github.com/Azure/osdu-spi-stack/pull/9530";
+  threadStore.setState({
+    threads: [
+      thread("release", "Azure/osdu-spi", 309, RELEASE_309),
+      thread("stack", "Azure/osdu-spi-stack", 9530, stack),
+    ],
+  });
+  const marks = (scope: ParentNode | null | undefined, url = RELEASE_309) => ({
+    pending: scope?.querySelectorAll(`[data-state="pending"][data-request="${url}"]`).length ?? 0,
+    owned: scope?.querySelectorAll(`[data-state="owned"][data-request="${url}"]`).length ?? 0,
+  });
+  const own = () => container.querySelector(".template-own");
+  await mount(unswept, "overview");
+  expect(marks(container.querySelector('[data-section="pending"]'))).toEqual({
+    pending: 1,
+    owned: 0,
+  });
+  expect(marks(container, stack)).toEqual({ pending: 1, owned: 0 });
+  const { store } = await mount(unswept);
+  expect(marks(own()?.querySelector('[data-section="pending"]'))).toEqual({ pending: 1, owned: 0 });
+  expect(marks(own(), stack)).toEqual({ pending: 0, owned: 0 });
+  await act(async () => store.setState({ snapshot: { cursor: swept.cursor + 1, body: swept } }));
+  expect(own()?.querySelector('[data-section="pending"]')).toBeNull();
+  const row = own()?.querySelector<HTMLElement>(`.yours-row[data-row="${cause.id}"]`);
+  await act(async () => row?.querySelector<HTMLElement>(".yours-what button")?.click());
+  expect(marks(row?.nextElementSibling)).toEqual({ pending: 0, owned: 1 });
+  expect(marks(container)).toEqual({ pending: 0, owned: 1 });
 });

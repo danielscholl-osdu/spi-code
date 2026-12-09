@@ -1,0 +1,146 @@
+{
+  "projection": {
+    "forks": [
+      {
+        "service": "partition",
+        "stage": "merged-verifying",
+        "behind": 0,
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "nextBatch": false
+      },
+      {
+        "service": "entitlements",
+        "stage": "merged-verifying",
+        "behind": 0,
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "nextBatch": false
+      },
+      {
+        "service": "legal",
+        "stage": "merged-verifying",
+        "behind": 0,
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "nextBatch": false
+      },
+      {
+        "service": "schema",
+        "stage": "merged-verifying",
+        "behind": 0,
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "nextBatch": false
+      },
+      {
+        "service": "file",
+        "stage": "verified",
+        "behind": 0,
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "nextBatch": false
+      },
+      {
+        "service": "storage",
+        "stage": "merged-verifying",
+        "behind": 0,
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "nextBatch": false
+      },
+      {
+        "service": "indexer",
+        "stage": "to-dispatch",
+        "behind": 2,
+        "adopted": "d3ddff562b24cf3b259c8a215fd8b7962df1eb97",
+        "nextBatch": true
+      },
+      {
+        "service": "search",
+        "stage": "to-dispatch",
+        "behind": 2,
+        "adopted": "d3ddff562b24cf3b259c8a215fd8b7962df1eb97",
+        "nextBatch": true
+      },
+      {
+        "service": "workflow",
+        "stage": "to-dispatch",
+        "behind": 2,
+        "adopted": "d3ddff562b24cf3b259c8a215fd8b7962df1eb97",
+        "nextBatch": true
+      },
+      {
+        "service": "indexer-queue",
+        "stage": "waiting",
+        "behind": 2,
+        "adopted": "9e21b07c4d2a8f1e6b3c5d7e9f0a1b2c3d4e5f60",
+        "nextBatch": false
+      },
+      {
+        "service": "unit",
+        "stage": "waiting",
+        "behind": 2,
+        "adopted": "9e21b07c4d2a8f1e6b3c5d7e9f0a1b2c3d4e5f60",
+        "nextBatch": false
+      },
+      {
+        "service": "crs-catalog",
+        "stage": "waiting",
+        "behind": 2,
+        "adopted": "9e21b07c4d2a8f1e6b3c5d7e9f0a1b2c3d4e5f60",
+        "nextBatch": false
+      },
+      {
+        "service": "crs-conversion",
+        "stage": "waiting",
+        "behind": 2,
+        "adopted": "9e21b07c4d2a8f1e6b3c5d7e9f0a1b2c3d4e5f60",
+        "nextBatch": false
+      }
+    ],
+    "groups": [
+      {
+        "adopted": "1a4730d327268b5c2a57257fb7289738d4357b0a",
+        "behind": 0,
+        "services": ["partition", "entitlements", "legal", "schema", "file", "storage"]
+      },
+      {
+        "adopted": "d3ddff562b24cf3b259c8a215fd8b7962df1eb97",
+        "behind": 2,
+        "services": ["indexer", "search", "workflow"]
+      },
+      {
+        "adopted": "9e21b07c4d2a8f1e6b3c5d7e9f0a1b2c3d4e5f60",
+        "behind": 2,
+        "services": ["indexer-queue", "unit", "crs-catalog", "crs-conversion"]
+      }
+    ],
+    "batch": {
+      "state": "ready",
+      "verb": "sync-template",
+      "label": "Sync all forks · indexer, search, workflow · 4 wait",
+      "count": 3,
+      "targets": ["indexer", "search", "workflow"],
+      "excludedUnread": 0,
+      "unreadTargets": 0
+    }
+  },
+  "runs": {
+    "state": "read",
+    "rows": [
+      {
+        "id": 48100000002,
+        "workflow": "Validate",
+        "title": "feat: carry the lane cap into Sync Template",
+        "status": "completed",
+        "result": "success",
+        "at": "2026-11-16T21:10:00Z",
+        "url": "https://github.com/Azure/osdu-spi/actions/runs/48100000002"
+      },
+      {
+        "id": 48100000001,
+        "workflow": "Release",
+        "title": "chore: release 1.5.0",
+        "status": "completed",
+        "result": "failure",
+        "at": "2026-11-16T18:40:00Z",
+        "url": "https://github.com/Azure/osdu-spi/actions/runs/48100000001"
+      }
+    ]
+  }
+}

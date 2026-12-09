@@ -108,22 +108,17 @@ it.each([
   expect(openSelection()).toBeNull();
 });
 
-it.each([
-  ["osdu-spi's issue", "osdu-spi|issue:Azure/osdu-spi:265", "#today/template"],
-  ["osdu-spi-stack's issue", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
-])("keeps a held selection for %s on its Today tab with its id", async (_case, id, hash) => {
+it("keeps a held selection for osdu-spi-stack's issue on its Today tab with its id", async () => {
+  const id = "osdu-spi-stack|issue:Azure/osdu-spi-stack:409";
   setOpenSelection({ kind: "rline", id });
   await mountTemplate(loadFixture("snapshot-1106.json"));
-  expect(window.location.hash).toBe(hash);
-  expect(parseRoute(window.location.hash)).toEqual(parseRoute(hash));
+  expect(window.location.hash).toBe("#today/stack");
   expect(openSelection()).toEqual({ kind: "rline", id });
 });
 
 it.each([
-  ["engineering-system", "osdu-spi|issue:Azure/osdu-spi:265", "#today/template"],
   ["engineering-system", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
   ["environment", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
-  ["template", "osdu-spi|pr:Azure/osdu-spi:271", "#today/template"],
 ])(
   "keeps an old Evidence link from %s for %s on its Today tab with its id",
   async (from, id, hash) => {
@@ -132,6 +127,74 @@ it.each([
     await mountTemplate(loadFixture("snapshot-1106.json"));
     expect(window.location.hash).toBe(hash);
     expect(openSelection()).toEqual({ kind: "rline", id });
+  },
+);
+
+/** osdu-spi's release PR #263, which its own Backlog row holds on the 6 Nov sweep. */
+const RELEASE = "osdu-spi|pr:Azure/osdu-spi:263";
+
+it("opens an osdu-spi line on the Template tab at the row that holds it, focused", async () => {
+  setOpenSelection({ kind: "rline", id: RELEASE });
+  await mountTemplate(loadFixture("snapshot-1106.json"));
+  expect(window.location.hash).toBe("#today/template");
+  expect(openSelection()).toEqual({ kind: "cause", id: "release:Azure/osdu-spi" });
+  const row = container.querySelector(
+    '.template-own .yours-row[data-row="release:Azure/osdu-spi"]',
+  );
+  expect(row?.hasAttribute("data-open")).toBe(true);
+  expect(document.activeElement).toBe(row?.querySelector(".yours-head-button"));
+});
+
+it("opens an osdu-spi line a To do row holds at that row, focused", async () => {
+  const body = loadFixture("snapshot-1106.json");
+  const lines = body.briefing.lines ?? [];
+  const template = lines.find(({ rollout }) => rollout);
+  const [member] = template?.members ?? [];
+  if (!template || !member) throw new Error("6 Nov has the rollout line");
+  const url = "https://github.com/Azure/osdu-spi/pull/271";
+  lines.push({
+    ...structuredClone(template),
+    id: "waiting:template-pr",
+    rollout: undefined,
+    members: [
+      {
+        ...structuredClone(member),
+        id: "template-pr:271",
+        ids: ["template-pr:271"],
+        fork: "osdu-spi",
+        home: "engineering",
+        primary: { kind: "pr", label: "PR #271", url },
+      },
+    ],
+  });
+  delete lines.at(-1)?.rollout;
+  setOpenSelection({ kind: "rline", id: "osdu-spi|pr:Azure/osdu-spi:271" });
+  await mountTemplate(body);
+  expect(openSelection()).toEqual({ kind: "item", id: "template-pr:271" });
+  const row = container.querySelector('.template-own .yours-row[data-item-id="template-pr:271"]');
+  expect(row?.closest("[data-section]")?.getAttribute("data-section")).toBe("waiting");
+  expect(row?.hasAttribute("data-open")).toBe(true);
+  expect(document.activeElement).toBe(row?.querySelector(".yours-head-button"));
+  expect(container.querySelectorAll(".popover")).toHaveLength(0);
+});
+
+it.each([
+  ["a held selection", false],
+  ["an old Evidence link", true],
+])(
+  "opens %s for an osdu-spi object no row holds at the Template tab's top",
+  async (_case, evidence) => {
+    const id = "osdu-spi|issue:Azure/osdu-spi:265";
+    if (evidence)
+      leaveEvidence(
+        parseRoute(
+          `#evidence?from=engineering-system&open=${encodeURIComponent(`rline~${id}`)}`,
+        ) as EvidenceRoute,
+      );
+    else setOpenSelection({ kind: "rline", id });
+    await mountTemplate(loadFixture("snapshot-1106.json"));
+    expect(window.location.hash).toBe("#today/template");
+    expect(openSelection()).toBeNull();
   },
 );
 

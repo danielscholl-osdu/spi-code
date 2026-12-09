@@ -33,6 +33,7 @@ import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
 import { plainTitle } from "../../text.js";
 import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
+import { onRepository } from "../../threads/request-ownership.js";
 import { clockTime, timedText } from "../../time.js";
 import { CanWait, holdsCauses } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
@@ -377,9 +378,47 @@ function LineRow({
   );
 }
 
-/** Requests threads opened that no sweep holds yet, not members of any line. */
-function Pending({ snapshot, head }: { snapshot: ViewSnapshot | null | undefined; head: boolean }) {
+/** A program repository's tab draws its own rows, homed there by core. */
+export type ProgramHome = "engineering" | "environment";
+const HOME_REPOSITORY: Readonly<Record<ProgramHome, string>> = {
+  engineering: "osdu-spi",
+  environment: "osdu-spi-stack",
+};
+
+/** Pending requests, or on a program repository's tab only those on that repository. */
+function usePending(snapshot: ViewSnapshot | null | undefined, home: ProgramHome | undefined) {
   const shown = usePendingRequests(snapshot);
+  if (!home) return shown;
+  return shown.filter(
+    ({ request }) =>
+      request.repository.split("/")[1] === HOME_REPOSITORY[home] &&
+      onRepository(request.repository, request),
+  );
+}
+
+/**
+ * The lines a program repository's tab holds: members core homes there, apart from the rollout,
+ * which the Template tab draws as its own stages.
+ */
+export function homeLines(lines: readonly TodayLine[], home: ProgramHome): TodayLine[] {
+  return lines.flatMap((line) => {
+    if (line.rollout) return [];
+    const members = line.members.filter((member) => member.home === home);
+    return members.length ? [{ ...line, members }] : [];
+  });
+}
+
+/** Requests threads opened that no sweep holds yet, not members of any line. */
+function Pending({
+  snapshot,
+  head,
+  home,
+}: {
+  snapshot: ViewSnapshot | null | undefined;
+  head: boolean;
+  home?: ProgramHome | undefined;
+}) {
+  const shown = usePending(snapshot, home);
   if (!shown.length) return null;
   return (
     <Section id="pending" head={head}>
@@ -413,37 +452,49 @@ function Pending({ snapshot, head }: { snapshot: ViewSnapshot | null | undefined
   );
 }
 
-/** The Backlog causes Yours draws: none under a station filter, nor beside a briefing with no lines. */
+/**
+ * The Backlog causes Yours draws: none under a station filter, nor beside a briefing with no lines.
+ * A program repository's tab draws only that repository's rows.
+ */
 export function drawnCauses(
   briefing: Pick<Briefing, "lines" | "today">,
   station?: TodayFilter,
+  home?: ProgramHome,
 ): CanWaitCauses | undefined {
-  return briefing.lines && !station ? briefing.today?.causes : undefined;
+  const causes = briefing.lines && !station ? briefing.today?.causes : undefined;
+  if (!causes || !home) return causes;
+  return {
+    rows: causes.rows.filter((row) => row.home === home),
+    notRead: { release: [], dependabot: [], other: [], issue: [], alert: [] },
+  };
 }
 
 /**
  * Yours: Blocked and To do as core's situation lines whose rows open in place, one at a time, then
  * pending requests, Automation, Backlog by cause and Activity. A station keeps only its rows and
- * members, and hides every other section.
+ * members, and hides every other section. A program repository's `home` keeps Blocked, To do,
+ * pending and Backlog, each holding only what core homes there.
  */
 export function TodayTable({
   snapshot,
   station,
   calm,
+  home,
 }: {
   snapshot: ViewSnapshot;
   station?: TodayFilter | undefined;
   /** What an empty Yours says; null says nothing, and leaving it out says what the read allows. */
   calm?: string | null;
+  home?: ProgramHome | undefined;
 }) {
   const { briefing } = snapshot;
   const lines = briefing.lines;
-  const pending = usePendingRequests(snapshot);
+  const pending = usePending(snapshot, home);
   const open = useOpenSelection();
   const table = useRef<HTMLDivElement>(null);
   const openers = useRef(new Map<string, HTMLButtonElement | null>());
   const close = useCallback(() => setOpenSelection(null), []);
-  const shown = filterLines(lines ?? [], station);
+  const shown = home ? homeLines(lines ?? [], home) : filterLines(lines ?? [], station);
   const rows = shown.flatMap((line) => {
     const index = lines?.findIndex(({ id }) => id === line.id) ?? -1;
     return rowsOf(line, index, lines?.[index]);
@@ -472,11 +523,12 @@ export function TodayTable({
     }
   }, [openKey]);
 
-  const causes = drawnCauses(briefing, station);
+  const causes = drawnCauses(briefing, station, home);
   const services = new Set(snapshot.stations.map(({ service }) => service));
   const history = briefing.today?.history;
-  const automation = station ? { rows: [], live: false } : automationRows(snapshot, services);
-  const ran = station ? [] : activityRows(snapshot);
+  const automation =
+    station || home ? { rows: [], live: false } : automationRows(snapshot, services);
+  const ran = station || home ? [] : activityRows(snapshot);
   const items: FocusItem[] = [...briefing.focus, ...briefing.rest];
   const originOf = (row: Row) => {
     if (!row.member && row.line.rollout) return items.find(({ id }) => id === "rollout")?.origin;
@@ -591,7 +643,7 @@ export function TodayTable({
           </Section>
         );
       })}
-      {!station && <Pending snapshot={snapshot} head={first === "pending"} />}
+      {!station && <Pending snapshot={snapshot} head={first === "pending"} home={home} />}
       {automation.rows.length > 0 && (
         <Section id="moving" label="Automation" head={first === "moving"} live={automation.live}>
           {automation.rows}
