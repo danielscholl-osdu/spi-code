@@ -70,7 +70,7 @@ Folded, a group still shows each thread that is Waiting, Working, Failed or Can'
 
 ## Thread states and words
 
-28. The words follow T3 Code. The thread summary gains the last turn's outcome, `lastOutcome`: completed, stopped, cancelled, failed or none. Its `done` flag becomes `unread`, true for a finished turn of any outcome you haven't seen. A thread with no record of being seen counts as seen when it was created. A summary from before `lastOutcome`, with `done: true`, reads as Done and unread.
+28. The words follow T3 Code. The thread summary gains the last turn's outcome, `lastOutcome`: completed, stopped, cancelled, failed or none. Its `done` flag becomes `unread`, true for a finished turn of any outcome you haven't seen. A thread with no record of being seen counts as seen when it was created. A summary from before `lastOutcome`, with `done: true`, reads as Done and unread. A sidebar thread row draws the state's icon only, at its right end, and the word is the icon's hover title; a Can't be read row shows those words as its title.
 
     | Shown | Code | In a folded group |
     |---|---|---|
