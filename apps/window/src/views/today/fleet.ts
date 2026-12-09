@@ -122,6 +122,7 @@ export type FlowCell = {
   boxed: boolean;
   value: string;
   unknown?: boolean | undefined;
+  unknownWords?: string | undefined;
   spoken?: string | undefined;
   more?: string | undefined;
   sub?: string | undefined;
@@ -414,7 +415,8 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
   };
   const link = toPlace({ kind: "environment" }, on, "Environment");
   const go = { open: link.open, href: link.href, title: link.says };
-  if (state === "unread") return { ...base, ...go, value: "?", unknown: true };
+  if (state === "unread")
+    return { ...base, ...go, value: "?", unknown: true, unknownWords: " Not read" };
   if (state === "maintenance")
     return {
       ...base,

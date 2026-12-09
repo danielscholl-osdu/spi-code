@@ -806,6 +806,8 @@ it.each([
   await render(body, "#today/forks");
   const cell = id === "environment" ? station(id) : (station(id) ?? door(id));
   expect(cell?.querySelector(".fleet-hit")?.getAttribute("href")).toBe(expected);
+  if (id === "environment" && state === "unread")
+    expect(cell?.querySelector(".fleet-value .visually-hidden")?.textContent).toBe(" Not read");
   await click(cell);
   expect(window.location.hash).toBe(expected);
 });

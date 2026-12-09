@@ -57,7 +57,9 @@ export function Cell({ cell, as }: { cell: BoxCell; as: "station" | "door" }) {
         </span>
         <span className="fleet-value" {...hidden}>
           {value}
-          {cell.unknown && cell.value === "?" && <span className="visually-hidden"> not read</span>}
+          {cell.unknown && cell.value === "?" && (
+            <span className="visually-hidden">{cell.unknownWords ?? " not read"}</span>
+          )}
           {cell.spoken && <span className="visually-hidden">{cell.spoken}</span>}
           {cell.more && " "}
           {cell.more && <span className="fleet-more">{cell.more.replace(/ /g, "\u00a0")}</span>}
