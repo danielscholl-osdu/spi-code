@@ -10,6 +10,7 @@ import { rolloutVisual } from "../src/brief/place-visuals";
 import { forkReads, serviceHome, versionBump } from "../src/brief/service-home";
 import { serviceWork } from "../src/brief/service-work";
 import { todaySummary } from "../src/brief/today-summary";
+import { parseRepo } from "../src/collect/github-parse";
 import { TEMPLATE_REPO } from "../src/config";
 import type { DeploymentFact, Facts, IssueFact, PastPrFact, PrFact, RunFact } from "../src/facts";
 import type { DismissEntry } from "../src/model/dismiss";
@@ -549,11 +550,30 @@ test("service work splits the open issues held by the human-required label", () 
     issue({ number: 3, url: `${url}/issues/3`, labels: full }),
     issue({ number: 4, url: `${url}/issues/4`, labels: [...full.slice(1), "human-required"] }),
     issue({ number: 5, url: `${url}/issues/5`, labels: full.slice(1) }),
+    ...parseRepo({
+      nameWithOwner: repo,
+      url,
+      issues: {
+        totalCount: 3,
+        nodes: [
+          { totalCount: 1, nodes: [null] },
+          { totalCount: 2, nodes: [{ name: "human-required" }, null] },
+          { totalCount: 1, nodes: [{ name: "bug" }] },
+        ].map((labels, index) => ({
+          number: 6 + index,
+          title: "t",
+          url: `${url}/issues/${6 + index}`,
+          createdAt: sweep.toISOString(),
+          updatedAt: sweep.toISOString(),
+          labels,
+        })),
+      },
+    }).issues,
   ];
-  github.openIssues = 6;
+  github.openIssues = 9;
   expect(work()).toMatchObject({
     partial: true,
-    split: { human: 2, other: 2, unclassified: 1 },
+    split: { human: 3, other: 3, unclassified: 2 },
   });
   github.issuesUnread = true;
   expect(work()).not.toHaveProperty("split");

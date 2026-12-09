@@ -31,11 +31,11 @@ function issueRow(issue: IssueFact & { closedAt?: string }, state: ServiceIssue[
 }
 
 /** Open issues by the human-required label; one without it on a possibly cut label list is unclassified. */
-export function issueSplit(issues: readonly Pick<IssueFact, "labels">[]) {
+export function issueSplit(issues: readonly Pick<IssueFact, "labels" | "labelsCut">[]) {
   const split = { human: 0, other: 0, unclassified: 0 };
   for (const issue of issues) {
     if (needsHuman(issue)) split.human++;
-    else if (issue.labels.length >= ISSUE_LABEL_PAGE) split.unclassified++;
+    else if (issue.labelsCut || issue.labels.length >= ISSUE_LABEL_PAGE) split.unclassified++;
     else split.other++;
   }
   return split;

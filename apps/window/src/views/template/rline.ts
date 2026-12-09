@@ -22,7 +22,7 @@ const pullOf = (url: string) => /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#
 export function rlineTarget(
   id: string,
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
-): { route: Route; open?: OpenSelection } {
+): { route: Route; open?: OpenSelection; pull?: string } {
   const repository = id.slice(0, Math.max(0, id.indexOf("|")));
   if (repository === STACK) return { route: { kind: "environment" } };
   const fork = snapshot.services?.some(({ service }) => service === repository);
@@ -31,12 +31,13 @@ export function rlineTarget(
   if (!kind || !repo || !number)
     return { route: { kind: "service", id: repository, tab: "pulls" } };
   const drawn =
-    kind === "pr" &&
-    openForkLinks(snapshot, repository).some((url) => {
-      const pull = pullOf(url);
-      return pull?.[1]?.toLowerCase() === repo.toLowerCase() && pull[2] === number;
-    });
-  if (drawn) return { route: FORKS, open: { kind: "fork", id: repository } };
+    kind === "pr"
+      ? openForkLinks(snapshot, repository).find((url) => {
+          const pull = pullOf(url);
+          return pull?.[1]?.toLowerCase() === repo.toLowerCase() && pull[2] === number;
+        })
+      : undefined;
+  if (drawn) return { route: FORKS, open: { kind: "fork", id: repository }, pull: drawn };
   return {
     route: {
       kind: "service",
