@@ -458,6 +458,97 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .footer-demo .pin-notice{font-size:12px;padding:8px 0}
 .footer-row{height:44px;display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--border-soft)}
 .footer-row .footer-sweep{height:28px;font-size:12.5px}
+/* Today and Upstream, services with their threads, and New thread at the end of a tab row */
+.sb .find-row{display:flex;gap:4px;margin-bottom:6px}
+.sb .find-row .find{flex:1;margin-bottom:0}
+.compose{flex:none;display:grid;place-items:center;width:20px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text)}
+.psb .fa-row{display:flex;gap:6px;margin-bottom:6px}
+.psb .fa-row .fa{flex:1;margin-bottom:0}
+.psb .compose{width:32px;border-radius:8px}
+.psb .compose svg.i{color:var(--text)}
+.sb .rule,.psb .rule{border:0;border-top:1px solid var(--border-soft);margin:4px 6px}
+svg.i.dash{stroke-dasharray:2.5 2}
+.sb .fc{flex:none;display:inline-grid;place-items:center;min-width:12px;height:12px;padding:0 3px;border-radius:6px;background:var(--error-text);color:var(--on-fill);font-size:8px;font-weight:650;line-height:1;font-variant-numeric:tabular-nums}
+.psb .fc{background:var(--error-text);font-weight:650;font-size:10.5px;min-width:17px;height:17px;padding:0 4px}
+.sb .th{display:flex;align-items:center;gap:4px;padding:2px 6px 2px 23px;border-radius:4px}
+.psb .th{display:flex;align-items:center;gap:6px;min-height:38px;padding:3px 8px 3px 33px;border-radius:7px}
+.th .tt{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
+.th .tt b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th.unread .tt b{font-weight:600;color:var(--strong)}
+.th .tt small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .th .tt small{font-size:8.5px} .psb .th .tt small{font-size:11px}
+.th.on{background:var(--surface);box-shadow:0 0 0 1px var(--border);color:var(--strong)}
+.th.cant .tt b{color:var(--muted)}
+.req{display:block;color:var(--accent-text)}
+.sb .req{font-size:8.5px;margin:-2px 6px 2px 23px} .psb .req{font-size:11px;margin:-3px 10px 5px 33px}
+.tm{flex:none;display:inline-grid;place-items:center;min-width:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.sb .tm{font-size:8.5px} .psb .tm{min-width:18px;font-size:11px}
+.psb .tm svg.i{width:14px;height:14px;stroke-width:2;color:inherit} .sb .tm svg.i{color:inherit}
+.tm.wait{color:var(--warning-text)} .tm.work{color:var(--work)} .tm.done{color:var(--success-text)} .tm.fail{color:var(--error-text)}
+.tm.stop i{display:block;width:8px;height:8px;border-radius:1.5px;background:var(--muted)}
+.sb .tm.stop i{width:6px;height:6px}
+.og{color:var(--muted);font-weight:500}
+.sb .og{font-size:9px;padding:8px 6px 2px} .psb .og{font-size:11.5px;padding:12px 8px 4px}
+.settled{display:flex;align-items:center;gap:4px;color:var(--muted);border-top:1px solid var(--border-soft)}
+.settled .n{margin-left:auto;font-variant-numeric:tabular-nums}
+.sb .settled{margin-top:auto;padding:5px 6px;font-size:9.5px}
+.sb .settled + .pin-notice,.sb .settled + .gear{margin-top:0}
+.psb .settled{margin-top:14px;padding:9px 8px 4px;font-size:12px}
+.psb .settled svg.i{width:12px;height:12px}
+.repo{display:inline-flex;align-items:center;gap:3px}
+.repo svg.i{color:var(--muted)}
+.nr{display:inline-flex;align-items:center;gap:3px;padding:0 6px;border-radius:999px;background:var(--warning-surface);color:var(--warning-text);font-weight:600;font-size:9.5px;white-space:nowrap}
+.nr svg.i{color:inherit}
+.rowstudy .nr{font-size:12px;padding:1px 9px;gap:5px}
+.rowstudy .repo svg.i{width:12px;height:12px}
+.fmini{display:flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:7px;padding:6px;margin-bottom:2px;color:var(--muted)}
+.fmini .fc2{flex:1;min-width:0;border:1px solid var(--border);border-radius:5px;padding:2px 6px;background:var(--surface);color:var(--muted);font-size:9px;line-height:1.3}
+.fmini .fc2 b{display:block;color:var(--strong);font-size:10.5px}
+.fmini .fc2.warn{border-color:var(--warning)} .fmini .fc2.warn b{color:var(--warning-text)}
+.trow{display:flex;align-items:center;gap:8px;margin:8px 0 6px;border-bottom:1px solid var(--border)}
+.trow .tb{flex:1;min-width:0;display:flex;gap:2px;overflow:hidden;white-space:nowrap}
+.trow .tb span{display:inline-flex;align-items:center;gap:4px;padding:4px 6px;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--muted)}
+.trow .tb span.on{color:var(--strong);font-weight:650;border-bottom-color:var(--accent)}
+.tc{padding:0 4px;border-radius:999px;font-size:8.5px;font-weight:500;color:var(--muted)}
+.tc.bad{background:var(--error-surface);color:var(--error-text)} .tc.warn{background:var(--warning-surface);color:var(--warning-text)}
+.newt{flex:none;display:inline-flex;align-items:center;gap:4px;margin-bottom:3px;padding:1px 6px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text);font-size:9.5px;white-space:nowrap}
+.newt svg.i{color:var(--text)}
+.rowstudy .newt{font-size:12px;padding:2px 8px;gap:6px}
+.sec{display:flex;align-items:center;gap:5px;margin:6px 0 3px;color:var(--muted);font-size:9px;font-weight:600}
+.sec::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--warning)}
+.sec.auto::before{background:var(--muted)}
+.trw{display:grid;grid-template-columns:84px minmax(0,1fr) 74px 54px 38px;gap:6px;align-items:baseline;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+.trw b{color:var(--strong)}
+.trw .lk{color:var(--accent-text);white-space:nowrap}
+.trw .pill{justify-self:start;white-space:nowrap;padding:0 5px;border:1px solid var(--accent);border-radius:999px;color:var(--accent-text);font-size:8.5px}
+.trw .w{text-align:right;color:var(--muted)}
+.rmenu{position:absolute;z-index:4;width:196px;padding:4px;border:1px solid var(--border);border-radius:7px;background:var(--surface);box-shadow:0 6px 18px #0000001f;font-size:9.5px;line-height:1.4}
+.rmenu .rh{padding:3px 6px 5px;border-bottom:1px solid var(--border-soft);font-family:var(--mono);font-weight:600;color:var(--strong)}
+.rmenu .rg{padding:5px 6px 1px;color:var(--muted);font-size:8px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.rmenu .ri{display:flex;align-items:center;gap:5px;padding:2px 6px;border-radius:4px;color:var(--text)}
+.rmenu .ri .k{margin-left:auto;color:var(--muted)}
+.rmenu .ri.on{box-shadow:0 0 0 1px var(--border)}
+.rmenu hr{border:0;border-top:1px solid var(--border-soft);margin:3px 0}
+.today-tabrow{display:flex;align-items:center;gap:8px;font:12.5px/1.4 var(--app);color:var(--muted);border-bottom:1px solid var(--border);background:var(--surface);padding:0 10px}
+.today-tabrow .tb{flex:1;min-width:0;display:flex;gap:2px;overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(to left,transparent,#000 24px);mask-image:linear-gradient(to left,transparent,#000 24px)}
+.today-tabrow .tb span{display:inline-flex;align-items:center;gap:5px;padding:8px 8px 7px;margin-bottom:-1px;border-bottom:2px solid transparent}
+.today-tabrow .tb span.on{color:var(--strong);font-weight:650;border-bottom-color:var(--accent)}
+.today-tabrow .tc{font-size:11px;padding:0 6px}
+.today-tabrow .newt{font-size:12px;padding:2px 8px;gap:6px;margin:0}
+.today-tabrow.narrow{width:520px;box-sizing:border-box}
+/* a group row's mark: a filled badge on its icon's top right */
+:root{--b-warn:#80622e;--b-bad:#ac4428;--b-ok:#356c2f;--b-work:#24688c;--b-up:#a33182}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){--b-warn:#8f6416;--b-bad:#b0442a;--b-ok:#3b7534;--b-work:#2a6a90;--b-up:#9c2f7c} }
+:root[data-theme="dark"]{--b-warn:#8f6416;--b-bad:#b0442a;--b-ok:#3b7534;--b-work:#2a6a90;--b-up:#9c2f7c}
+.ib{position:relative;display:inline-flex;flex:none;margin-right:5px}
+.sb .ib{margin-right:4px}
+.bdg{position:absolute;top:-6px;right:-9px;display:grid;place-items:center;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:999px;background:var(--b-warn);color:#fff;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px var(--sidebar)}
+.bdg.bad{background:var(--b-bad)} .bdg.ok{background:var(--b-ok)} .bdg.work{background:var(--b-work)} .bdg.up{background:var(--b-up)}
+.bdg svg.i,.psb .bdg svg.i,.sb .row .bdg svg.i{width:10px;height:10px;stroke-width:2.75;color:#fff}
+.bdg.g{padding:0}
+.sb .bdg{top:-4px;right:-6px;min-width:11px;height:11px;padding:0 3px;font-size:7px;box-shadow:0 0 0 1.5px var(--sidebar)}
+.sb .bdg.g{padding:0}
+.sb .row .bdg svg.i{width:7px;height:7px}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7l1-1V2H8v4l1 1z"/></symbol>
@@ -480,19 +571,23 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
   <symbol id="i-chevD" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-chevR" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+  <symbol id="i-copilot" viewBox="0 0 24 24"><path d="M4.5 12.5V10c0-4 3.4-6.5 7.5-6.5s7.5 2.5 7.5 6.5v2.5 M3 12.5h18V16c0 2.5-3.5 4.5-9 4.5S3 18.5 3 16z M7.5 8.5h3.5v3H7.5z M13 8.5h3.5v3H13z M10 15.5v1.5 M14 15.5v1.5"/></symbol>
+  <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/></symbol>
 </svg>
 
 <div class="wrap">
   <p class="eyebrow">spi-code · window shell · design</p>
   <h1>SPI Code Window Layout</h1>
-  <p class="lead">What the window looks like after the M2 layout, sweep-settings and shell passes: one top row that each pane owns its part of, holding the title and a pin control at the centre's right end, flush panes that resize, a fixed status block above removable pins and a sweep beside the footer gear, rows and popovers that open in place instead of a side panel, and Settings for Readiness, Sweep, Appearance and About behind a gear.</p>
+  <p class="lead">What the window looks like after the M2 layout, sweep-settings and shell passes: one top row that each pane owns its part of, holding the title and, on a service, a pin control at the centre's right end, flush panes that resize, Today and Upstream above the services you pinned or have threads in and a sweep beside the footer gear, a tab row that ends in New thread, rows and popovers that open in place instead of a side panel, and Settings for Readiness, Sweep, Appearance and About behind a gear.</p>
 
   <div class="problem">
     <p>The window used to spend 71 px on two status rows before any work showed, said when it last swept in three places, framed the centre as a floating card, fixed a detail panel at 300 px and stated readiness in five full-width cards. The layout pass merged the rows, drew the panes flush and resizable within a width budget, and turned Setup into the Readiness section of a Settings dialog opened with ⌘,. After it, the top row still read as a sentence of states, dates and counts, both panel toggles sat at the far right from the sidebar they open, and the sidebar held permanent links to places, each with a value Today already shows.</p>
-    <p>Each pane owns its part of one 44 px top row. The sidebar toggle sits by the sidebar, and a place or service declares its pin control at the right end of the centre's part. Appearance offers a Neutral palette beside Warm.</p>
+    <p>Each pane owns its part of one 44 px top row. The sidebar toggle sits by the sidebar, and a service declares its pin control at the right end of the centre's part. Appearance offers a Neutral palette beside Warm.</p>
     <p>The Today and places pass of 2026-11-17 (<a href="spi-code-today-and-places.md">spi-code-today-and-places.md</a>) removed the right panel outside a thread. The window is the sidebar and the centre, plus the Line sheet when docked. A Today row opens under itself, a place opens a popover on what was clicked, and Evidence is a page. The right panel stays as a thread's context pane at M3.</p>
-    <p>The sidebar leads with Find or ask and a fixed block: Today, Line, Environment and Template. Pinned follows with only removable pins. The status marks take their meanings from Today: counts when action is needed, a wrench for maintenance, an amber alert for an incomplete read, refresh while a place runs, a check when it is good, and no mark on a first read. Upstream keeps its stopped-fork count before its near-sync clock. Hover never displaces a mark. The footer holds the gear and sweep; an Undo band sits just above it.</p>
+    <p>The Today tabs pass of 2026-12-09 (<a href="spi-code-today-tabs.md">spi-code-today-tabs.md</a>, epic spicode-fs6m) moved Template, Environment (now Stack), Releases and Security into Today's tabs and rebuilt the sidebar on T3 Code's. The sidebar leads with Find or ask and the New thread button, then Today and Upstream, which are never pins, a thin rule and one list of services: the ones you pinned, in your order, then those that hold an unsettled thread, by latest activity. Each of those rows is a group whose threads nest under it and fold. There is no Line row, no place pin and no Pinned header. The marks sit on the row icons as filled badges and take their meanings from Today and the service page: counts when action is needed, an amber alert for an incomplete read, refresh while work runs and a check when it is good. Upstream keeps its count before its near-sync clock. Hover never displaces a group row's mark. The Settled list, an Undo band and the footer with the gear and sweep close the sidebar. Every view's tab row ends in New thread, which names its scope, and a page that is home to one repository opens that repository's menu from its name.</p>
     <p>The sweep-settings pass adds next-sweep feedback, the tray menu, the Today badge and notifications for new Interrupts or a program the app can no longer read. It adds no editable schedule, pause, quiet hours, notifications switch or sweep history. Service-page station cells, a thread panel's editor tabs, the Models section and the GitHub token override stay outside this page.</p>
   </div>
 
@@ -506,68 +601,66 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <!-- ================= WINDOW ================= -->
   <section>
     <h2>The window at 1440 px</h2>
-    <p>The drawing shows the indexer place with a popover open on one of its items, at 69% scale. There is no right panel: outside a thread the window is the sidebar and the centre. The numbered marks are keyed to the table under it. The centre's 960 px reading width is not visible at this size; the Panes table covers it.</p>
+    <p>The drawing shows the indexer service page with its repository menu open, at 69% scale. There is no right panel: outside a thread the window is the sidebar and the centre. The numbered marks are keyed to the table under it. The centre's 960 px reading width is not visible at this size; the Panes table covers it.</p>
 
     <div class="shot">
       <div class="winwrap">
-        <div class="win shell nodetail" role="img" aria-label="The window at 1440 px: Find or ask, then the fixed block Today, Line with a red outlined 2, Environment with a green check, Template with an amber outlined 1; Pinned holds Upstream, Releases, Security, storage marked stopped and indexer open. Unpinned partition and Undo sit above the footer, whose gear is at its start and sweep 08:58 with a red alert at its end. The centre's title is indexer with its chip; a filled pin control ends its part of the top row, which is also the window's end. Under the item Sync PR #58 waits for review, a popover gives On Today, Waiting on you, a title, the cause, the effect and a PR #58 pill.">
+        <div class="win shell nodetail" role="img" aria-label="The window at 1440 px: Find or ask with the New thread button beside it; Today with a red 4 badge on its icon and Upstream with an amber 3 badge, then a thin rule; storage, pinned, with a red 2 badge on its icon; indexer, pinned and open, with an amber 2 badge and its thread Why does sync PR #58 wait, Waiting; partition, not pinned so its icon is dashed, with an amber not-read badge and its thread Add the schemathesis filter rule, Working. Settled 3, then Unpinned partition and Undo sit above the footer, whose gear is at its start and sweep 08:58 with a red alert at its end. The centre's title is indexer with a chevron; 1 not read and a filled pin control end its part of the top row, which is also the window's end. The repository menu hangs under the name: Azure/osdu-spi-indexer, GitHub's Code with ⌘⇧G, Pull requests, Issues, Actions and Security, indexer on GitLab, then Copy clone URL. Under the flow, the tab row reads Overview 2 to do, Upstream 1, PRs and issues, Runs, Security, Threads 1, and ends in New thread in indexer.">
           <div class="sb">
             <div class="sbtop"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg></div>
-            <div class="find"><span><svg class="i"><use href="#i-search"/></svg>Find or ask</span><span>⌘K</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-sun"/></svg>Today</span><span class="badge">1</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-rows"/></svg>Line</span><span class="oc bad">2</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-server"/></svg>Environment</span><span class="smk ok"><svg class="i"><use href="#i-check"/></svg></span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-layers"/></svg>Template</span><span class="oc warn">1</span></div>
-            <div class="pgrp"><span>Pinned</span><span>⌄</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-upstream"/></svg>Upstream</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-tag"/></svg>Releases</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-shield"/></svg>Security</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-box"/></svg>storage</span><span class="word bad">stopped</span></div>
-            <div class="row on"><span class="ic"><svg class="i"><use href="#i-box"/></svg>indexer</span></div>
+            <div class="find-row"><div class="find"><span><svg class="i"><use href="#i-search"/></svg>Find or ask</span><span>⌘K</span></div><span class="compose" title="New thread ⌘N"><svg class="i"><use href="#i-copilot"/></svg></span></div>
+            <div class="row"><span class="ic"><span class="ib"><svg class="i"><use href="#i-sun"/></svg><span class="bdg bad">4</span></span>Today</span></div>
+            <div class="row"><span class="ic"><span class="ib"><svg class="i"><use href="#i-upstream"/></svg><span class="bdg">3</span></span>Upstream</span></div>
+            <hr class="rule">
+            <div class="row"><span class="ic"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg bad">2</span></span>storage</span></div>
+            <div class="row on"><span class="ic"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg">2</span></span>indexer</span></div>
+            <div class="th"><span class="tt"><b>Why does sync PR #58 wait?</b><small>Asking</small></span><span class="tm wait"><svg class="i"><use href="#i-hourglass"/></svg></span></div>
+            <div class="row"><span class="ic"><span class="ib"><svg class="i dash"><use href="#i-box"/></svg><span class="bdg g"><svg class="i"><use href="#i-alert"/></svg></span></span>partition</span></div>
+            <div class="th"><span class="tt"><b>Add the schemathesis filter rule</b><small>Fork · main</small></span><span class="tm work"><svg class="i"><use href="#i-loader"/></svg></span></div>
+            <div class="settled">Settled<span class="n">3</span><svg class="i"><use href="#i-chevR"/></svg></div>
             <div class="pin-notice">Unpinned partition · <button>Undo</button></div>
             <div class="gear"><span class="gd calm"><svg class="i"><use href="#i-gear"/></svg></span><span class="footer-sweep"><span class="sg sw bad"><svg class="i"><use href="#i-alert"/></svg>08:58</span></span></div>
           </div>
           <div class="ctop">
-            <div class="grow"><span class="nm">indexer</span><span class="chip">Upstream sync · toolchain move · pilot decides</span></div>
-
-            <div class="end"><button class="pin-control filled" title="Unpin indexer from sidebar (⌘⇧P)" aria-label="Unpin indexer from sidebar (⌘⇧P)"><svg class="i"><use href="#i-pin"/></svg></button></div>
+            <div class="grow"><span class="nm repo">indexer<svg class="i"><use href="#i-chevD"/></svg></span></div>
+            <div class="end" style="gap:8px;align-items:center"><span class="nr"><svg class="i"><use href="#i-alert"/></svg>1 not read</span><button class="pin-control filled" title="Unpin indexer from sidebar (⌘⇧P)" aria-label="Unpin indexer from sidebar (⌘⇧P)"><svg class="i"><use href="#i-pin"/></svg></button></div>
           </div>
           <div class="mid">
+            <div class="rmenu" style="left:8px;top:2px">
+              <div class="rh">Azure/osdu-spi-indexer</div>
+              <div class="rg">GitHub</div>
+              <div class="ri on">Code<span class="k">⌘⇧G ↗</span></div>
+              <div class="ri">Pull requests<span class="k">↗</span></div>
+              <div class="ri">Issues<span class="k">↗</span></div>
+              <div class="ri">Actions<span class="k">↗</span></div>
+              <div class="ri">Security<span class="k">↗</span></div>
+              <div class="rg">Upstream</div>
+              <div class="ri">indexer on GitLab<span class="k">↗</span></div>
+              <hr>
+              <div class="ri">Copy clone URL</div>
+            </div>
             <div class="body">
-              <div class="hl">Sync PR #58 waits for review.</div>
-              <div class="tiles"><div class="tile"><div class="k">UPSTREAM</div><div class="v">29</div><div class="s">commits behind · port owed</div></div><div class="tile"><div class="k">LINE</div><div class="v">Waiting</div><div class="s">PR #58 waits for review</div></div><div class="tile"><div class="k">RELEASE REVIEW</div><div class="v">PR #33</div><div class="s">checks pass · open 16d</div></div></div>
-              <div class="lbl">Waiting on you</div>
-              <div class="item"><span class="svc">indexer</span><span class="t">Sync PR #58 waits for review</span></div>
-              <div style="position:relative;height:0;z-index:3"><div style="position:absolute;top:4px;left:60px;width:300px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);box-shadow:0 6px 18px #0000001f">
-                <div style="font-size:9px;color:var(--accent-text)">On Today · Waiting on you ›</div>
-                <div style="font-size:11px;font-weight:600;color:var(--strong);margin:3px 0">indexer sync PR #58 waits for review</div>
-                <div style="color:var(--strong)">29 upstream commits and os-core-common 8.5.0 wait in it.</div>
-                <div style="color:var(--muted)">Wave 1 starts once partition's cascade is green.</div>
-                <div style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:9px"><span style="border:1px solid var(--border);border-radius:4px;padding:0 5px;color:var(--strong)">PR #58 ↗</span></div>
-              </div></div>
-              <div class="item"><span class="svc">indexer</span><span class="t">Next sync carries os-core-common 8.5.0</span></div>
-              <div class="lbl">Security</div>
-              <div class="item"><span class="svc">indexer</span><span class="t">2 SPI-owned CodeQL findings · 3 dependency findings</span></div>
-              <div style="height:10px"></div>
-              <div class="disc styled open">Attention<span class="n">3</span></div>
-              <div class="kid">storage is stopped: the last deploy failed its smoke test</div>
-              <div class="kid">indexer-queue is stopped: cascade blocked on partition</div>
-              <div class="disc styled">Repository<span class="n" style="color:var(--error-text)">1 needs a person</span></div>
-              <div class="disc styled">Release<span class="n">2</span></div>
-              <div class="disc styled">Runs<span class="n">25</span></div>
+              <div class="fmini"><span class="fc2 warn">Upstream<b>29 behind</b></span>→<span class="fc2 warn">Sync PR<b>1</b></span>→<span class="fc2">Integration<b>0</b></span>→<span class="fc2">Main<b>Passing</b></span>→<span class="fc2">Environment<b>v0.35.3</b></span></div>
+              <div class="trow"><div class="tb"><span class="on">Overview<span class="tc warn">2 to do</span></span><span>Upstream<span class="tc">1</span></span><span>PRs and issues</span><span>Runs</span><span>Security</span><span>Threads<span class="tc">1</span></span></div><span class="newt"><svg class="i"><use href="#i-copilot"/></svg>New thread in indexer</span></div>
+              <div class="sec">To do</div>
+              <div class="trw"><b>Sync PR</b><span>Sync PR #58 waits for review</span><span>1 to review</span><span class="pill">PR #58 ↗</span><span class="w">2d ago</span></div>
+              <div class="trw" style="margin-top:-1px"><b>Upstream sync</b><span>Next sync carries os-core-common 8.5.0</span><span>1 to upgrade</span><span></span><span class="w">in 8h</span></div>
+              <div class="sec auto">Automation</div>
+              <div class="trw"><b>Upstream sync</b><span>nightly at 18:00</span><span>29 behind</span><span class="lk">Upstream ›</span><span class="w">in 8h</span></div>
+              <div class="trw" style="margin-top:-1px"><b>Template sync</b><span>nightly at 02:00</span><span>0 to dispatch</span><span class="lk">Template ›</span><span class="w">in 16h</span></div>
             </div>
           </div>
         </div>
         <span class="mk k-prd" style="left:300px;top:0">1</span>
         <span class="mk k-prd" style="left:155px;top:559px">2</span>
-        <span class="mk k-prd" style="left:155px;top:131px">3</span>
+        <span class="mk k-prd" style="left:70px;top:79px">3</span>
         <span class="mk k-fix" style="left:975px;top:500px">4</span>
         <span class="mk k-lay" style="left:62px;top:0">5</span>
         <span class="mk k-prd" style="left:152px;top:300px">6</span>
-        <span class="mk k-prd" style="left:530px;top:226px">7</span>
-        <span class="mk k-lay" style="left:560px;top:354px">8</span>
-        <span class="mk k-prd" style="left:110px;top:118px">9</span>
-        <span class="mk k-prd" style="left:30px;top:552px">10</span>
+        <span class="mk k-prd" style="left:372px;top:80px">7</span>
+        <span class="mk k-prd" style="left:792px;top:114px">8</span>
+        <span class="mk k-prd" style="left:100px;top:120px">9</span>
+        <span class="mk k-prd" style="left:136px;top:519px">10</span>
       </div>
     </div>
 
@@ -575,16 +668,16 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl">
         <thead><tr><th>#</th><th>What it shows</th><th>Kind</th></tr></thead>
         <tbody>
-          <tr><td class="num">1</td><td><b>One top row, each pane's own.</b> The sidebar, centre and docked Line sheet, and a thread's right panel at M3, each start at the window's top and draw their own part of one 44 px row with one bottom rule. The centre's part holds the title and chips, with the pin control at its right end. The OS title keeps "SPI Code · indexer".</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">1</td><td><b>One top row, each pane's own.</b> The sidebar, the centre and a thread's right panel at M3 each start at the window's top and draw their own part of one 44 px row with one bottom rule. The centre's part holds the title; on a service the title is the fork's name with a chevron, and its end holds the "1 not read" pill and the pin control. The OS title keeps "SPI Code · indexer".</td><td><span class="tag kind k-prd">Design change</span></td></tr>
           <tr><td class="num">2</td><td><b>The sweep beside the gear.</b> A plain 28 px button at the footer's end holds a toned icon and time, or a spinner while running, and opens its sources upward. The 2 px progress line stays under the top row across the whole window.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">3</td><td><b>Status marks on the sidebar rows.</b> Today, Environment and Template use count, wrench, not-read triangle, running and check in that precedence. Today keeps its check while unrelated work runs. Upstream keeps its count, red when forks are stopped, then its near-sync clock. The Status on the sidebar rows section has every mark.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">4</td><td><b>Flush panes.</b> The centre is no longer a bordered card. It fills its column on <code>surface</code> to the window's edge, a docked Line sheet sits on <code>chrome</code> as the visual design's token table assigns it, and panes meet at 1 px <code>border</code> lines.</td><td><span class="tag kind k-fix">Defect fix</span></td></tr>
+          <tr><td class="num">3</td><td><b>Status marks on the sidebar rows.</b> Each is a filled badge on the row's icon. Today's count, red when anything is blocked; Upstream's count, red when forks are stopped, then its near-sync clock. A service's mark is its red blocked count, else its amber to-do count, else the not-read triangle, else running, else the check. The Status on the sidebar rows section has every mark.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">4</td><td><b>Flush panes.</b> The centre is no longer a bordered card. It fills its column on <code>surface</code> to the window's edge, and panes meet at 1 px <code>border</code> lines.</td><td><span class="tag kind k-fix">Defect fix</span></td></tr>
           <tr><td class="num">5</td><td><b>The toggle by what it controls.</b> The sidebar toggle sits at the right end of the sidebar's part of the top row, and just after the window controls while the sidebar is hidden or off-canvas. Outside a thread there is no right panel and no panel toggle; its shortcut does nothing there. In a thread (M3) the panel's toggle sits at the end of the centre's part while the panel is closed and at the end of its tabs while it is open.</td><td><span class="tag kind k-lay">Layout change</span></td></tr>
           <tr><td class="num">6</td><td><b>Sidebar resizes.</b> A drag edge on the sidebar's right border, 200 to 320 px.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">7</td><td><b>A popover on what was clicked.</b> A place's item, cell, rung, run or line opens the shared popover under it: "On Today · Waiting on you ›" when the subject is on Today, a title, the cause, a muted effect and the source pills. Nothing opens to the side. See <a href="#opened">Rows and popovers</a>.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">8</td><td><b>Section headers.</b> Attention, Repository, Release and Runs get the sidebar's chevron, label and right-aligned count in place of the browser's disclosure triangle. Attention opens by default when it has items.</td><td><span class="tag kind k-lay">Layout change</span></td></tr>
-          <tr><td class="num">9</td><td><b>A fixed block, then Pinned.</b> Today, Line, Environment and Template stay in that order with no header, grip, menu or pin control. Pinned is seeded with Upstream, Releases and Security, then holds the operator's removable pins in their order. A row's mark or word stays in place on hover; only Pinned rows gain a grip. Unpin is in the row menu and offers Undo.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">10</td><td><b>Footer and Undo.</b> The 44 px footer's gear opens Settings, with its Readiness dot unchanged, and the sweep sits at the other end. Every unpin offers an 8 s Undo band just above the row, or a notice at the window's bottom left while the sidebar is out of sight. The Done shelf waits for M3.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">7</td><td><b>The repository's menu from its name.</b> On a page that is home to one repository, the name opens a menu: owner/name as core read it, GitHub's Code (⌘⇧G), Pull requests, Issues, Actions and Security, the upstream project on GitLab when core read it, then Copy clone URL. It has no counts and no local items. The service header's GitHub pill is gone. See <a href="#repository-menu">The repository menu</a>.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">8</td><td><b>New thread ends the tab row.</b> Under the flow, the tab row ends in the Copilot button, which names the scope it starts in: "New thread in indexer" on every tab of a service. The row stays at the top of the pane while the tab's page scrolls under it. The title row holds no New thread.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">9</td><td><b>Today and Upstream, then services.</b> Today and Upstream sit at the top with no pin, then a thin rule with no label. Pinned services follow in the operator's order with a grip on hover, then services that hold an unsettled thread, by latest activity, with a dashed icon. Each row is a group: its threads nest under it, and a click on the open row folds them. Find or ask has the New thread button beside it.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">10</td><td><b>Settled, Undo and the footer.</b> The Settled list and its count sit above the footer. Every unpin offers an 8 s Undo band just above the footer, or a notice at the window's bottom left while the sidebar is out of sight. The 44 px footer's gear opens Settings, with its Readiness dot unchanged, and the sweep sits at the other end.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -599,32 +692,31 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <thead><tr><th>Pane</th><th>Its part of the top row</th></tr></thead>
         <tbody>
           <tr><td><b>Sidebar</b></td><td>The macOS window controls, then SPI Code in muted ink, then the sidebar toggle at the right end. No rule under it; Find or ask follows.</td></tr>
-          <tr><td><b>Centre</b></td><td>The sidebar toggle after the window controls while the sidebar is hidden or off-canvas; title and chips; a pinnable place's or service's icon control at the right end. In a thread (M3) the right panel's toggle follows it while that panel is closed.</td></tr>
-          <tr><td><b>Docked Line sheet</b></td><td>Its toolbar, with a panel icon and Dock or Undock. Line lives in the fixed block, with no sidebar pin control.</td></tr>
+          <tr><td><b>Centre</b></td><td>The sidebar toggle after the window controls while the sidebar is hidden or off-canvas; the title; at the right end, the amber "n not read" pill when a source was not read, then on a service its pin control. Today and Upstream title themselves with the sweep's date; Today keeps its title on every tab. A service's title is the fork's name with a chevron, which opens its repository menu. In a thread (M3) the right panel's toggle follows the end while that panel is closed.</td></tr>
           <tr><td><b>A thread's right panel</b> (M3)</td><td>Its tabs, then its toggle at the end, which closes it. Outside a thread there is no right panel.</td></tr>
         </tbody>
       </table>
     </div>
-    <p>The sweep lives beside the footer gear (PS-18, EV-03). The program's states sit on the sidebar rows that explain them (see <a href="#pins">Status on the sidebar rows</a>). Appearance is in Settings; the stopped names are in the fixed Line row's hover and on the Line sheet. The lane's holder and waiting-card count wait for spicode-cp0.1.</p>
+    <p>The sweep lives beside the footer gear (PS-18, EV-03). The program's states sit on the sidebar rows that explain them (see <a href="#pins">Status on the sidebar rows</a>). Appearance is in Settings. The title row holds no New thread: it ends each view's tab row instead (see <a href="#tab-row">The tab row and New thread</a>).</p>
 
-    <p class="shot-cap">At 1280 px, Today on a calm morning · title and date take the room to the end; Today has no pin control</p>
+    <p class="shot-cap">At 1280 px, Today on a calm morning · title and date take the room to the end; Today has no pin control, and every source was read</p>
     <div class="shot"><div class="rowstudy">
       <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Wednesday 11 Nov</span></span></div>
     </div></div>
 
-    <p class="shot-cap">At 1280 px with the Line sheet docked · the centre is under 800 px; chips hide, but storage's pin control stays at its end against the sheet</p>
+    <p class="shot-cap">At 1280 px on a pinned service · the name and its chevron open the repository menu; the not-read pill and the filled pin control end the row</p>
     <div class="shot"><div class="rowstudy">
-      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">storage</span></span><button class="pin-control filled" title="Unpin storage from sidebar (⌘⇧P)" aria-label="Unpin storage from sidebar (⌘⇧P)"><svg class="i"><use href="#i-pin"/></svg></button><span class="rppart"><b style="color:var(--strong)">Line</b><span>· 13 forks</span><span style="flex:1"></span><span>Undock</span><span>✕</span></span></div>
+      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm repo">entitlements<svg class="i"><use href="#i-chevD"/></svg></span></span><span class="nr"><svg class="i"><use href="#i-alert"/></svg>2 not read</span><button class="pin-control filled" title="Unpin entitlements from sidebar (⌘⇧P)" aria-label="Unpin entitlements from sidebar (⌘⇧P)"><svg class="i"><use href="#i-pin"/></svg></button></div>
     </div></div>
 
-    <p class="shot-cap">At 1280 px on Environment, a later sweep running · the fixed place has no pin control; the progress line spans the whole row</p>
+    <p class="shot-cap">At 1280 px on Today's Stack tab, a later sweep running · the title stays Today and has no pin control; the progress line spans the whole row</p>
     <div class="shot"><div class="rowstudy">
-      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Environment</span></span><span class="prog"><i style="width:60%"></i></span></div>
+      <div class="shellrow"><span class="sbpart"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1;font-weight:500">SPI Code</span><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Monday 16 Nov</span></span><span class="nr"><svg class="i"><use href="#i-alert"/></svg>3 not read</span><span class="prog"><i style="width:60%"></i></span></div>
     </div></div>
 
-    <p class="shot-cap">At 740 px on Windows · the off-canvas sidebar's toggle carries the urgent dot; Upstream's pin control stays at the end, clear of the caption buttons</p>
+    <p class="shot-cap">At 740 px on Windows · the off-canvas sidebar's toggle carries the urgent dot; partition's pill and hollow pin control stay at the end, clear of the caption buttons</p>
     <div class="shot"><div class="rowstudy w740">
-      <div class="shellrow" style="padding-left:14px"><span class="tdot" title="Show the sidebar · something needs you"><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Upstream</span></span><button class="pin-control" title="Pin Upstream to sidebar (Ctrl+Shift+P)" aria-label="Pin Upstream to sidebar (Ctrl+Shift+P)"><svg class="i"><use href="#i-pin"/></svg></button><span class="caps"><i>—</i><i>▢</i><i>✕</i></span></div>
+      <div class="shellrow" style="padding-left:14px"><span class="tdot" title="Show the sidebar · something needs you"><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm repo">partition<svg class="i"><use href="#i-chevD"/></svg></span></span><span class="nr"><svg class="i"><use href="#i-alert"/></svg>2 not read</span><button class="pin-control" title="Pin partition to sidebar (Ctrl+Shift+P)" aria-label="Pin partition to sidebar (Ctrl+Shift+P)"><svg class="i"><use href="#i-pin"/></svg></button><span class="caps"><i>—</i><i>▢</i><i>✕</i></span></div>
     </div></div>
 
     <h3>Where the pin control sits</h3>
@@ -632,13 +724,31 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl compact">
         <thead><tr><th>When the centre's part is</th><th>What gives</th></tr></thead>
         <tbody>
-          <tr><td>Any width</td><td>The view declares an end slot beside its title. Its 24 px pin control sits last in the centre's part, clear of Windows caption buttons. In a thread it sits 6 px before the right panel's toggle while that panel is closed. Title and chips take the room before it.</td></tr>
-          <tr><td>Under 800 px</td><td>The title's chips hide and its text ellipsizes; the pin control stays.</td></tr>
+          <tr><td>Any width</td><td>A service declares an end slot beside its title. Its 24 px pin control sits last in the centre's part, clear of Windows caption buttons, with the not-read pill before it. Today, its tabs and Upstream have no pin control; their end holds only the pill. In a thread it sits 6 px before the right panel's toggle while that panel is closed. The title takes the room before them.</td></tr>
+          <tr><td>Under 800 px</td><td>What follows the title, such as Today's date, hides and the title ellipsizes; the pill and the pin control stay.</td></tr>
           <tr><td>At 740 px, the narrowest window</td><td>Everything stays on one row with at least 48 px of it left free as a window drag area. The end controls never wrap.</td></tr>
         </tbody>
       </table>
     </div>
     <p>The row never grows a second row, so a refresh never changes its height.</p>
+
+    <h3 id="tab-row">The tab row and New thread</h3>
+    <p>Today, a service and Upstream each draw a tab row under their flow, and every one ends in New thread: the Copilot mark and the scope it starts in, in words. On Today it follows the open tab: "New thread in Template" on Template, "New thread in Stack" on Stack, and "New Program thread" on Overview, Forks, Releases and Security. A service's row says "New thread in partition" on every tab, and Upstream's By fork and By change say "New Program thread", started on Upstream. The row sits flush at the top of the pane while the tab's page scrolls under it, so the button stays in reach and anchors land below it. A scope's own thread list (Template's, Stack's, a service's Threads tab) keeps its heading and rows and has no button of its own.</p>
+    <p class="shot-cap">Today at full width · the tab chips count Blocked and To do; the button follows Overview</p>
+    <div class="shot"><div class="rowstudy" style="width:960px"><div class="today-tabrow">
+      <div class="tb"><span class="on">Overview<span class="tc bad">1 blocked</span><span class="tc warn">26+ to do</span></span><span>Forks<span class="tc bad">1 stopped</span></span><span>Template<span class="tc warn">13 to do</span></span><span>Stack</span><span>Releases<svg class="i" style="color:var(--warning-text)"><use href="#i-alert"/></svg></span><span>Security</span></div>
+      <span class="newt"><svg class="i"><use href="#i-copilot"/></svg>New Program thread</span>
+    </div></div></div>
+    <p class="shot-cap">Today at a 520 px centre · the tabs tighten and scroll under a faded edge with the open one in view; the button keeps only its mark</p>
+    <div class="shot"><div class="rowstudy" style="width:520px"><div class="today-tabrow narrow" style="font-size:11.5px">
+      <div class="tb"><span class="on" style="padding-inline:4px">Overview<span class="tc bad">3 blocked</span><span class="tc warn">22 to do</span></span><span style="padding-inline:4px">Forks<span class="tc bad">8 stopped</span></span><span style="padding-inline:4px">Template<span class="tc warn">7 to do</span></span></div>
+      <span class="newt" title="New Program thread" style="padding:3px 6px"><svg class="i"><use href="#i-copilot"/></svg></span>
+    </div></div></div>
+    <p>Below a 640 px centre the words drop and stay the button's accessible name, and a service's grey counts and chip words drop with them; red and amber counts and the not-read triangle stay. A source not read puts the triangle in a tab's chip in place of its count. Before the first sweep the tab row is already there, with no chips. Find or ask's Ask follows the open tab the same way, and the sidebar's New thread button and ⌘N open the scope picker.</p>
+
+    <h3 id="repository-menu">The repository menu</h3>
+    <p>A page that is home to one repository names it once, and the name opens that repository's menu. On a service page the name is the title, the fork's name with a chevron. On Today's Template and Stack tabs the title stays Today, and the name starts the first line under the tab row: osdu-spi, or osdu-spi-stack, whose tone dot shows only when the repository is warn or bad. The menu hangs under the name: owner/name as core read it, then GitHub's Code, Pull requests, Issues, Actions and Security, then on a service its upstream project on GitLab when core read that URL, then Copy clone URL. On Stack the repository's facts follow under a divider, after the links, so a long read never pushes them below the window. The menu has no counts and no local items; every link goes through the app's link opener. Until core reads which repository it is, the name is plain text with no menu.</p>
+    <p>The same links reach the operator without the page. A service row's right-click menu adds Open on GitHub and, when core read it, Open upstream on GitLab; Today's adds Open osdu-spi on GitHub and Open osdu-spi-stack on GitHub. ⌘⇧G (Ctrl+Shift+G) opens Code for the repository the open page is home to, and Find lists a repository's links under Repository for anyone who types its name.</p>
 
     <h3>The footer sweep</h3>
     <p>A plain 28 px button at the end of the 44 px footer row, opposite the gear. It takes the hover background, with no capsule border or fill. Its tip, on hover and focus, and its accessible name are the sweep's full sentence. The gear keeps its separate Readiness dot.</p>
@@ -678,60 +788,67 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div>
 
     <h3>Targets</h3>
-    <p>The footer sweep opens its popover. The status rows open what explains their marks: Line the Line sheet, carrying ⌘L as its shortcut and the sheet as what it controls; Upstream, Environment and Template their places. A service's pin and its other actions are on its Line sheet row, which is also the keyboard path.</p>
+    <p>The footer sweep opens its popover. Today's row opens the Today tab you last had open, Upstream's opens Upstream, and a service's opens its page; each also unfolds its threads, and a click on the open row folds them. A service's pin is on its title row, in Find and in its sidebar row's right-click menu, which Shift+F10 and the context-menu key also open; that menu is the keyboard path.</p>
 
     <h3>Windows</h3>
-    <p>On Windows the row is the 44 px <code>titleBarOverlay</code> height and there are no window controls on the left, so SPI Code starts the row, or the sidebar toggle while the sidebar is hidden or off-canvas. The caption buttons take about 140 px at the right of whichever part ends the row: a docked Line sheet's toolbar, else the centre's part, or in a thread the right panel's tabs when that panel is inline. That part pads clear of them, so its end controls sit to their left. When the docked Line sheet ends the row, its Undock and Close stay whole and clear of the caption buttons; as room runs short the "· 13 forks" count drops first, then the "Line" title truncates with an ellipsis. The fold steps measure the centre's part, so they need no separate threshold.</p>
+    <p>On Windows the row is the 44 px <code>titleBarOverlay</code> height and there are no window controls on the left, so SPI Code starts the row, or the sidebar toggle while the sidebar is hidden or off-canvas. The caption buttons take about 140 px at the right of whichever part ends the row: the centre's part, or in a thread the right panel's tabs when that panel is inline. That part pads clear of them, so its end controls sit to their left. The fold steps measure the centre's part, so they need no separate threshold.</p>
   </section>
 
   <!-- ================= STATUS ON THE PINS ================= -->
   <section id="pins">
     <h2>Status on the sidebar rows</h2>
-    <p>The program's state sits at the ends of the rows that open what explains it. Today, Line, Environment and Template keep their marks in the fixed block; Upstream keeps its mark wherever the operator moves its removable pin, and an unpinned Upstream draws it nowhere. A mark is a count or icon. Count beats wrench, then not-read triangle, then running, then check. Today keeps its check while work runs. Nothing carries a mark on a first read.</p>
+    <p>The program's state sits on the rows that open what explains it, as a filled badge on the row's icon at its top right. Today and Upstream keep their marks at the top; each service row carries its page's mark, pinned or not. A mark is a count or a glyph, it is the only number on a row, and a group row's right edge holds nothing. Count beats not-read triangle, then running, then check. Today keeps its check while work runs. Nothing carries a mark on a first read. Maintenance and a lifecycle run show on the Environment flow cell and on Stack, not in the sidebar. A thread row ends in its state instead of a mark.</p>
     <div class="pinset">
       <figure>
-        <figcaption><b>A busy morning</b>Environment ready · 13 forks pending the template · 1 fork stopped · sync at 18:00, 1 h 40 min away</figcaption>
-        <div class="psb" role="img" aria-label="Sidebar on a busy morning: Today with a filled count of 1; the fixed block holds Line with an outlined 1 in red, Environment with a green check and Template with an outlined 13 in amber; Pinned holds Upstream with its clock, Releases and Security.">
-          <div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div>
-          <div class="it on"><svg class="i"><use href="#i-sun"/></svg><span class="pn">Today</span><span class="fc">1</span></div>
-          <div class="it" title="Forks: 1 stopped. Stopped: entitlements."><svg class="i"><use href="#i-rows"/></svg><span class="pn">Line</span><span class="oc bad">1</span></div>
-          <div class="it" title="Environment: v0.35.5 is ready."><svg class="i"><use href="#i-server"/></svg><span class="pn">Environment</span><span class="smk ok"><svg class="i"><use href="#i-check"/></svg></span></div>
-          <div class="it" title="Templates: 13 pending. Template 7d269b5 is pending on all 13 forks."><svg class="i"><use href="#i-layers"/></svg><span class="pn">Template</span><span class="oc warn">13</span></div>
-          <div class="gh"><span class="gl">Pinned</span><svg class="i"><use href="#i-chevD"/></svg></div>
-          <div class="it" title="Next upstream sync at 18:00, in 1h 40m."><svg class="i"><use href="#i-upstream"/></svg><span class="pn">Upstream</span><span class="smk up"><svg class="i"><use href="#i-clock"/></svg></span></div>
-          <div class="it"><svg class="i"><use href="#i-tag"/></svg><span class="pn">Releases</span></div>
-          <div class="it"><svg class="i"><use href="#i-shield"/></svg><span class="pn">Security</span></div>
+        <figcaption><b>Pins and an open page</b>Three services pinned · one waits on a thread · file's page is open but not pinned</figcaption>
+        <div class="psb" role="img" aria-label="Sidebar with three pins and an open page: Find or ask with the New thread button beside it; Today with a red 4 badge on its icon and Upstream with an amber 3 badge, then a thin rule; entitlements with a red 3 badge on its icon, legal with an amber 2 badge, partition with an amber 2 badge and its thread Why is the sync behind?, Asking, Waiting; file, not pinned so its icon is dashed, open in the centre, with an amber 2 badge. Settled 0 closes the list.">
+          <div class="fa-row"><div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div><span class="compose" title="New thread ⌘N"><svg class="i"><use href="#i-copilot"/></svg></span></div>
+          <div class="it" title="4 blocked or waiting on you"><span class="ib"><svg class="i"><use href="#i-sun"/></svg><span class="bdg bad">4</span></span><span class="pn">Today</span></div>
+          <div class="it" title="Forks: 3 waiting on the upstream sync."><span class="ib"><svg class="i"><use href="#i-upstream"/></svg><span class="bdg">3</span></span><span class="pn">Upstream</span></div>
+          <hr class="rule">
+          <div class="it" title="3 blocked or waiting on you"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg bad">3</span></span><span class="pn">entitlements</span></div>
+          <div class="it" title="2 waiting on you"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg">2</span></span><span class="pn">legal</span></div>
+          <div class="it" title="2 waiting on you"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg">2</span></span><span class="pn">partition</span></div>
+          <div class="th"><span class="tt"><b>Why is the sync behind?</b><small>Asking</small></span><span class="tm wait" title="Waiting"><svg class="i"><use href="#i-hourglass"/></svg></span></div>
+          <div class="it on" title="2 waiting on you"><span class="ib"><svg class="i dash"><use href="#i-box"/></svg><span class="bdg">2</span></span><span class="pn">file</span></div>
+          <div class="settled">Settled<span class="n">0</span><svg class="i"><use href="#i-chevR"/></svg></div>
         </div>
       </figure>
       <figure>
-        <figcaption><b>A maintenance morning</b>Environment held 2 d with nothing running · templates current · 2 forks waiting · no sync near</figcaption>
-        <div class="psb" role="img" aria-label="Sidebar on a maintenance morning: Today with no count; Line with an outlined 2 in amber, Environment with an amber wrench, and no mark on Upstream, Template, Releases or Security.">
-          <div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div>
-          <div class="it on"><svg class="i"><use href="#i-sun"/></svg><span class="pn">Today</span></div>
-          <div class="it" title="Forks: 2 waiting. Waiting on a person: search, legal."><svg class="i"><use href="#i-rows"/></svg><span class="pn">Line</span><span class="oc warn">2</span></div>
-          <div class="it" title="Environment: v0.35.5 has been in maintenance for 2d, and nothing is running to clear it."><svg class="i"><use href="#i-server"/></svg><span class="pn">Environment</span><span class="smk warn"><svg class="i"><use href="#i-wrench"/></svg></span></div>
-          <div class="it" title="Templates: current. Every fork is on template 7d269b5."><svg class="i"><use href="#i-layers"/></svg><span class="pn">Template</span></div>
-          <div class="gh"><span class="gl">Pinned</span><svg class="i"><use href="#i-chevD"/></svg></div>
-          <div class="it"><svg class="i"><use href="#i-upstream"/></svg><span class="pn">Upstream</span></div>
-          <div class="it"><svg class="i"><use href="#i-tag"/></svg><span class="pn">Releases</span></div>
-          <div class="it"><svg class="i"><use href="#i-shield"/></svg><span class="pn">Security</span></div>
+        <figcaption><b>A quiet morning</b>Nothing needs you · sync at 18:00, 1 h 40 min away · threads by state</figcaption>
+        <div class="psb" role="img" aria-label="Sidebar on a quiet morning: Today with a green check badge and its Program thread Draft the M28 release note with no turn yet, shown by its age 2h; Upstream with its clock badge; then a thin rule; storage, pinned, with a green check badge; indexer, pinned, with a blue refresh badge while work runs, and its thread Bump os-core-common, Stopped; partition, not pinned, with an amber not-read badge and its thread Add the schemathesis filter rule, Done and unread so its title is bold, with its pull request pill. Settled 2.">
+          <div class="fa-row"><div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div><span class="compose" title="New thread ⌘N"><svg class="i"><use href="#i-copilot"/></svg></span></div>
+          <div class="it on" title="No action needed"><span class="ib"><svg class="i"><use href="#i-sun"/></svg><span class="bdg g ok"><svg class="i"><use href="#i-tick"/></svg></span></span><span class="pn">Today</span></div>
+          <div class="th"><span class="tt"><b>Draft the M28 release note</b><small>Asking</small></span><span class="tm">2h</span></div>
+          <div class="it" title="Next upstream sync at 18:00, in 1h 40m."><span class="ib"><svg class="i"><use href="#i-upstream"/></svg><span class="bdg g up"><svg class="i"><use href="#i-clock"/></svg></span></span><span class="pn">Upstream</span></div>
+          <hr class="rule">
+          <div class="it" title="Nothing waiting on you"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg g ok"><svg class="i"><use href="#i-tick"/></svg></span></span><span class="pn">storage</span></div>
+          <div class="it" title="Work is running"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg g work"><svg class="i"><use href="#i-refresh"/></svg></span></span><span class="pn">indexer</span></div>
+          <div class="th"><span class="tt"><b>Bump os-core-common</b><small>Fork · main</small></span><span class="tm stop" title="Stopped"><i></i></span></div>
+          <div class="it" title="Not read"><span class="ib"><svg class="i dash"><use href="#i-box"/></svg><span class="bdg g"><svg class="i"><use href="#i-alert"/></svg></span></span><span class="pn">partition</span></div>
+          <div class="th unread"><span class="tt"><b>Add the schemathesis filter rule</b><small>Pull request #221</small></span><span class="tm done" title="Done"><svg class="i"><use href="#i-check"/></svg></span></div>
+          <span class="req">PR #221 · owned ↗</span>
+          <div class="settled">Settled<span class="n">2</span><svg class="i"><use href="#i-chevR"/></svg></div>
         </div>
       </figure>
       <figure>
-        <figcaption><b>The operator's order, Upstream unpinned</b>A refresh running · the template failed on 1 fork · forks flowing</figcaption>
-        <div class="psb" role="img" aria-label="Sidebar in the operator's order with Upstream unpinned: Today with a filled count of 1; the fixed block holds Line with no mark, Environment with the refresh icon and Template with an outlined 1 in red; Pinned holds Releases and indexer.">
-          <div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div>
-          <div class="it on"><svg class="i"><use href="#i-sun"/></svg><span class="pn">Today</span><span class="fc">1</span></div>
-          <div class="it" title="Forks: flowing. All 13 forks are flowing."><svg class="i"><use href="#i-rows"/></svg><span class="pn">Line</span></div>
-          <div class="it" title="Environment: v0.35.5 is in maintenance; refresh run 4412 is clearing it."><svg class="i"><use href="#i-server"/></svg><span class="pn">Environment</span><span class="smk work"><svg class="i"><use href="#i-refresh"/></svg></span></div>
-          <div class="it" title="Templates: 1 failed. Template 7d269b5 failed on crs-catalog."><svg class="i"><use href="#i-layers"/></svg><span class="pn">Template</span><span class="oc bad">1</span></div>
-          <div class="gh"><span class="gl">Pinned</span><svg class="i"><use href="#i-chevD"/></svg></div>
-          <div class="it"><svg class="i"><use href="#i-tag"/></svg><span class="pn">Releases</span></div>
-          <div class="it"><svg class="i"><use href="#i-box"/></svg><span class="pn">indexer</span></div>
+        <figcaption><b>Folded groups</b>Today and legal folded · a fold keeps what needs you · a thread core can't read</figcaption>
+        <div class="psb" role="img" aria-label="Sidebar with groups folded: Today, folded, with a red 2 badge on its icon and only its Failed thread Summarise the failing cascades still showing; Upstream with an amber 3 badge; then a thin rule; legal, pinned and folded, with an amber 2 badge and no threads showing because both are read and Done; partition, not pinned, with its Working thread Add the schemathesis filter rule. Other threads holds one row, Can't be read. Settled 4.">
+          <div class="fa-row"><div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div><span class="compose" title="New thread ⌘N"><svg class="i"><use href="#i-copilot"/></svg></span></div>
+          <div class="it on" title="2 blocked or waiting on you"><span class="ib"><svg class="i"><use href="#i-sun"/></svg><span class="bdg bad">2</span></span><span class="pn">Today</span></div>
+          <div class="th"><span class="tt"><b>Summarise the failing cascades</b><small>Asking</small></span><span class="tm fail" title="Failed"><svg class="i"><use href="#i-x"/></svg></span></div>
+          <div class="it"><span class="ib"><svg class="i"><use href="#i-upstream"/></svg><span class="bdg">3</span></span><span class="pn">Upstream</span></div>
+          <hr class="rule">
+          <div class="it" title="2 waiting on you"><span class="ib"><svg class="i"><use href="#i-box"/></svg><span class="bdg">2</span></span><span class="pn">legal</span></div>
+          <div class="it"><span class="ib"><svg class="i dash"><use href="#i-box"/></svg><span class="bdg g"><svg class="i"><use href="#i-alert"/></svg></span></span><span class="pn">partition</span></div>
+          <div class="th"><span class="tt"><b>Add the schemathesis filter rule</b><small>Fork · main</small></span><span class="tm work" title="Working"><svg class="i"><use href="#i-loader"/></svg></span></div>
+          <div class="og">Other threads</div>
+          <div class="th cant" style="padding-left:8px"><span class="tt"><b>Can't be read</b></span></div>
+          <div class="settled">Settled<span class="n">4</span><svg class="i"><use href="#i-chevR"/></svg></div>
         </div>
       </figure>
     </div>
-    <p class="note">Example values; each mark's sentence is its row's hover in these drawings. The figures draw the window's sidebar at full size.</p>
+    <p class="note">Example values; each mark's sentence is its row's hover in these drawings. The figures draw the window's sidebar at full size, with the footer left out.</p>
 
     <h3>The marks, row by row</h3>
     <div class="tblwrap">
@@ -739,41 +856,29 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <thead><tr><th>Row</th><th>Its mark, worst first</th><th>No mark</th></tr></thead>
         <tbody>
           <tr><td><b>Today</b></td><td>The sum of Status over Blocked and To do, red when anything is blocked and amber otherwise; an amber alert when the read is partial; otherwise the check shown exactly when the page says “No action needed”</td><td>A first read</td></tr>
-          <tr><td><b>Line</b></td><td>An outlined count of forks stopped, in red; otherwise of forks waiting on a person, in amber</td><td>Every fork flowing, or the forks' stations unread, empty or missing</td></tr>
-          <tr><td><b>Template</b></td><td>The flow's count in red or amber; an amber not-read alert before a refresh while checking; then a green check once every fork read and merged the target, with nothing to dispatch or review, nothing checking and no open template PR</td><td>A first read</td></tr>
-          <tr><td><b>Environment</b></td><td>A count when it needs action, an amber wrench in maintenance, an amber alert when it is not fully read, blue refresh while a lifecycle run clears it, then a green check when it is ready</td><td>A first read. There is no red Environment state.</td></tr>
           <tr><td><b>Upstream</b></td><td>Its count, red when forks are stopped; otherwise an upstream-tone clock while the next sync is known and 2 hours away or less</td><td>No count, and the next sync unknown, past or further away</td></tr>
+          <tr><td><b>A service</b></td><td>Its page's Blocked and To do summed, red when any is blocked and amber otherwise; else the amber not-read triangle when anything on the page was not read; else blue refresh while its own work runs; else the green check</td><td>A service the sweep gave no home</td></tr>
+          <tr><td><b>A thread</b></td><td>In place of a mark, its state: Waiting an amber hourglass, Working a spinner, Failed a red ✕, Stopped a grey ■, Done a green check, and a thread with no turn yet its age. An unread finished turn sets the title in bold. Under the title, where it lands; under that, its request pill when it has one</td><td>Can't be read, muted, under Other threads; a settled thread is in the Settled list</td></tr>
         </tbody>
       </table>
     </div>
-    <p>An outlined count is the number in its tone's text colour inside a 1.75 px ring in <code>error</code> or <code>warning</code>, 17 px tall, as tall as the 15 px icons, and its digits pass the contrast rule on <code>sidebar</code>, <code>hover</code> and <code>active</code>. The sentence behind a mark is the row's hover and is in its accessible name, a fine Environment's included, so a check is never the only thing said. It names the forks behind a count ("Forks: 2 stopped. Stopped: storage, indexer-queue."), the target revision for Template and the open hold's length for maintenance. A snapshot that read some forks and not others keeps the count it can prove and names the forks not read. A partial read uses the higher-precedence mark: the proven count when there is one, otherwise its amber alert. Nothing unread is drawn as a check. Hover and focus leave the icon, label and mark visible in the same boxes; they add only the background and, on Pinned rows, the grip. Keyboard focus adds its ring. Unpin is a menu action. Releases and Security carry nothing.</p>
+    <p>A badge is a fully rounded disc 16 px tall at the icon's top right, filled in its tone (red for blocked, amber for to do and not read, green for the check, blue for running, the upstream tone for the clock), with a white bold 10 px number or glyph and a 2 px ring in the <code>sidebar</code> colour so it sits clean on the icon and on the raised row. Its digits and glyph pass the contrast rule in both themes, and a dashed icon still reads under it. A count core can only prove as a floor carries "+". The sentence behind a mark is the row's hover and is in its accessible name, so a check is never the only thing said. A partial read uses the higher-precedence mark: the proven count when there is one, otherwise its amber alert. Nothing unread is drawn as a check. On a group row, hover and focus leave the icon, its badge and the label visible in the same boxes; they add only the background and, on pinned rows, the grip. On a thread row the Settle button takes the place of the state on hover and focus. Keyboard focus adds its ring.</p>
 
     <h3>The dot when the sidebar is hidden</h3>
-    <p>While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a status mark is error or the sweep is bad; otherwise warning when a mark is warning or the sweep is warn. Error wins across sources. An unread sweep adds nothing, so with nothing else read there is no dot. The collapsed Pinned header reads its own rows' marks: a service's red count is error, its amber count and its triangle warning, a check or the refresh icon none (<a href="spi-code-service-views.md#sidebar-and-find">the service page</a>). It does not read the fixed block. Neither dot is a count. The sidebar's Today count, the dock badge and the tray tooltip are the sum of Status in Blocked and To do; this dot reads Interrupts, as its label "Something needs you now" says (spicode-djg.29), and To do members do not light it.</p>
+    <p>While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a status mark is error or the sweep is bad; otherwise warning when a mark is warning or the sweep is warn. Error wins across sources. An unread sweep adds nothing, so with nothing else read there is no dot. Neither the dot nor a folded group is a count. The sidebar's Today count, the dock badge and the tray tooltip are the sum of Status in Blocked and To do; this dot reads Interrupts, as its label "Something needs you now" says (spicode-djg.29), and To do members do not light it.</p>
     <p class="shot-cap">At 740 px, Today with 1 Interrupt · the toggle carries the red dot</p>
     <div class="shot"><div class="rowstudy w740">
-          <div class="shellrow"><span class="lights"><i></i><i></i><i></i></span><span class="tdot" title="Show the sidebar · something needs you"><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span><span>Friday 6 Nov</span></span></div>
+          <div class="shellrow"><span class="lights"><i></i><i></i><i></i></span><span class="tdot" title="Show the sidebar · something needs you"><svg class="i"><use href="#i-panelLeft"/></svg></span><span class="grow"><span class="nm">Today</span></span><span class="nr"><svg class="i"><use href="#i-alert"/></svg>4 not read</span></div>
         </div></div>
-    <div class="pinset">
-      <figure>
-        <figcaption><b>Pinned collapsed</b>A pinned service waiting · the header carries the amber dot</figcaption>
-        <div class="psb" role="img" aria-label="Sidebar with the Pinned group collapsed: the fixed block stays visible, and its header carries an amber dot because a pinned service is waiting.">
-          <div class="fa"><svg class="i"><use href="#i-search"/></svg>Find or ask<span class="kbd">⌘K</span></div>
-          <div class="it on"><svg class="i"><use href="#i-sun"/></svg><span class="pn">Today</span></div>
-          <div class="it"><svg class="i"><use href="#i-rows"/></svg><span class="pn">Line</span></div>
-          <div class="it"><svg class="i"><use href="#i-server"/></svg><span class="pn">Environment</span></div>
-          <div class="it"><svg class="i"><use href="#i-layers"/></svg><span class="pn">Template</span></div>
-          <div class="gh"><span class="gl">Pinned</span><span class="gdot warn" title="Something in Pinned waits on a person"></span><svg class="i"><use href="#i-chevR"/></svg></div>
-        </div>
-      </figure>
-    </div>
 
-    <h3>The fixed block and Pinned</h3>
-    <p>Today, Line, Environment and Template form one block with no header. They have no grip, context menu or pin control anywhere, including Find, and never reorder. Pinned follows, collapsible and hidden when empty, with Upstream, Releases and Security on first run and then the operator's removable pins. Right click, long press, Shift-F10 or Menu key on a Pinned row opens Open, Move up, Move down, a separator and Unpin from sidebar. Alt+Up and Alt+Down move a focused pin. Drag inserts only within Pinned; dropping on the fixed block or outside the list does nothing. After Unpin, focus goes to the next row, else the previous, else the Pinned header, else the fixed block's last row, without a timed page query.</p>
-    <p>The stored list uses <code>spi-code.sidebar.pins.v3</code>. A readable v3 list wins; a corrupt v3 gives the seed and never falls back. With no v3, migrate v2 by removing <code>sheet:line</code>, <code>place:environment</code> and <code>place:engineering-system</code>, retaining the operator's other pins and order, including removed seed places. Otherwise read legacy services after the seed; corrupt older entries give seed. Migration writes v3 once and leaves the old keys untouched. Refused reads give seed with window-only writes; a refused migration write keeps the migrated list here and retries next launch.</p>
+    <h3>Today, Upstream and services</h3>
+    <p>Today and Upstream sit at the top, then a thin rule with no label, then one list of services. Neither top row has a pin, a grip or a pin control anywhere, Find included, and neither moves. The list holds the pinned services first, in the operator's order, then each unpinned service that holds an unsettled thread, by its latest activity: a thread created, a message sent or a turn ended. An unpinned row draws its icon dashed and says ", not pinned" in its accessible name; it leaves when its last thread settles, and a sweep that stops naming the service does not take it away before then. A service whose page is open has a row while it is open, a temporary one if it had none. The default set of pins is empty: services appear by pin or by thread. Only the item open in the centre gets the raised row.</p>
+    <p>Right click, Shift+F10 or the context-menu key on a row opens its menu. A service's holds New thread in it, Open, a separator, Pin or Unpin, then Open on GitHub and, when core read it, Open upstream on GitLab. Today's holds New Program thread and Open, then Open osdu-spi on GitHub and Open osdu-spi-stack on GitHub. Upstream's holds New thread, which starts a Program thread on Upstream, and Open. A thread's holds Open and Settle (⌘⇧S), with Settle not offered while it is Working or Waiting; a settled thread's holds Reopen and Delete, and a thread that can't be read holds Delete. There is no Pin pill, no Move up or Move down, and no hover button on a group row. Pinned services reorder by drag, or by ⌥⇧↑ and ⌥⇧↓ (Alt+Shift+Up and Down on Windows) on a focused row, which its accessible description names and a status line announces; a drop on Upstream, an unpinned row or outside the list changes nothing, and unpinned rows can't be dragged. After Unpin, focus stays on the service while it has a row, else goes to the next row, else to Today; a row that moves because a turn ended keeps keyboard focus.</p>
+    <p>Today, Upstream, each service and Other threads are groups. A thread nests under its service when its scope is one; a Program, Template or Environment thread nests under Today, unless it began on Upstream, and one whose scope can't be read nests under Other threads, at the foot of the list, shown only while it holds one. Where a thread nests never changes its scope or what it may land. Clicking a group's row opens its page and unfolds it; clicking the open group's row again folds it, and → and ← do the same from the keyboard. There is no chevron. Folded, a group still shows each thread that is Waiting, Working, Failed or Can't be read, Stopped or Done while unread, and the thread open in the centre or focused by the keyboard; it hides read Done and Stopped threads and threads with no turn yet. A thread's sub-line is where it lands, after its scope where the group doesn't already say it; under Upstream it doesn't repeat "Upstream".</p>
+    <p>The stored list uses <code>spi-code.sidebar.pins.v4</code> and holds services only. A readable v4 list wins, dropping any place or Line pin in it; a corrupt v4 gives the empty seed and never falls back. With no v4, the newest of v3, v2 and the legacy key is read once into v4 as its services, in order, and the old keys are left untouched. Refused reads give the seed with window-only writes; a refused migration write keeps the migrated list here and retries next launch. Folds are kept per group in <code>spi-code.sidebar.collapsed</code>.</p>
     <h3>One control and its feedback</h3>
-    <p>The top row's 24 px control, Find's result-end control and the Line sheet's after-name control share the same hollow, filled and pin-off states (22 px in lists, 14 px glyph). Its action name and title include the item: "Pin partition to sidebar (⌘⇧P)" or "Unpin partition from sidebar (⌘⇧P)", with Ctrl+Shift+P on Windows; no <code>aria-pressed</code> with a changing name. A click keeps the new glyph until pointer or focus leaves. None on Today, a release month or the fixed places. Find toggles in place, ⌘↩ opens and pins without unpinning, and ⌘⇧P toggles the highlighted result. Outside Find the shortcut toggles the open centre place or service, except under another dialog or the overlay Line sheet; shell state decides the exclusion.</p>
-    <p>Every unpin offers "Unpinned partition · Undo" for 8 s. Undo or ⌘Z (Ctrl+Z) returns the pin to its old index. A pin appends and flashes the new row's accent background for about 1 s when Pinned is visible and open; otherwise "Pinned partition · Undo" offers to unpin. The newest notice replaces the last. The sidebar band sits immediately above the footer; with the sidebar hidden or off-canvas it becomes a notice at the window's bottom left. Its status region is mounted empty before filling, Undo is a keyboard button, and hover or focus pauses the timer. The shown notice owns ⌘Z, inside Find too, until another key; elsewhere normal Undo remains. Sidebar-owned state tracks whether Pinned is visible. Changes and Undo update this window immediately even if best-effort storage writes fail; the words name the change and make no saved claim, and reload uses the last list storage accepted.</p>
+    <p>The service title row's 24 px control and Find's result-end control share the same hollow, filled and pin-off states (22 px in lists, 14 px glyph). Its action name and title include the item: "Pin partition to sidebar (⌘⇧P)" or "Unpin partition from sidebar (⌘⇧P)", with Ctrl+Shift+P on Windows; no <code>aria-pressed</code> with a changing name. A click keeps the new glyph until pointer or focus leaves. None on Today, its tabs, Upstream or a release month. Find toggles in place, ⌘↩ opens and pins without unpinning, and ⌘⇧P toggles the highlighted result. Outside Find the shortcut toggles the open service, except under another dialog; shell state decides the exclusion.</p>
+    <p>Every unpin offers "Unpinned partition · Undo" for 8 s. Undo or ⌘Z (Ctrl+Z) returns the pin to its old index. A pin appends and flashes the new row's accent background for about 1 s when the sidebar is visible; otherwise "Pinned partition · Undo" offers to unpin. The newest notice replaces the last. The sidebar band sits immediately above the footer, under the Settled list; with the sidebar hidden or off-canvas it becomes a notice at the window's bottom left. Its status region is mounted empty before filling, Undo is a keyboard button, and hover or focus pauses the timer. The shown notice owns ⌘Z, inside Find too, until another key; elsewhere normal Undo remains. Sidebar-owned state tracks whether the sidebar is visible. Changes and Undo update this window immediately even if best-effort storage writes fail; the words name the change and make no saved claim, and reload uses the last list storage accepted.</p>
   </section>
 
   <!-- ================= PANES ================= -->
@@ -784,8 +889,8 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl compact">
         <thead><tr><th>Pane</th><th>Surface</th><th>Its part of the top row, and what follows</th></tr></thead>
         <tbody>
-          <tr><td><b>Sidebar</b></td><td><code>sidebar</code></td><td>Window controls and sidebar toggle; Find or ask, the fixed block, then Pinned; an Undo band above the 44 px footer with gear and sweep on a soft rule</td></tr>
-          <tr><td><b>Centre</b></td><td><code>surface</code> edge to edge</td><td>Its header is its part of the top row: title and chips, and the pin control at the end. Content below is padded 20 px by 24 px and at most 960 px wide, left-aligned; Today alone uses the full centre width.</td></tr>
+          <tr><td><b>Sidebar</b></td><td><code>sidebar</code></td><td>Window controls and sidebar toggle; Find or ask with the New thread button; Today and Upstream with their threads, a thin rule, then the services with theirs, and Other threads while it holds one; the Settled list, an Undo band, then the 44 px footer with gear and sweep on a soft rule</td></tr>
+          <tr><td><b>Centre</b></td><td><code>surface</code> edge to edge</td><td>Its header is its part of the top row: the title, then the not-read pill and, on a service, the pin control at the end. Content below is padded 20 px by 24 px and at most 960 px wide, left-aligned; Today alone uses the full centre width. A view's tab row stays at the top of the content as it scrolls.</td></tr>
           <tr><td><b>Docked Line sheet</b></td><td><code>chrome</code>, with a left border</td><td>Its toolbar, then the fleet table</td></tr>
           <tr><td><b>A thread's right panel</b> (M3)</td><td><code>chrome</code></td><td>Its tabs and its toggle, then the thread's context: the Thread tab, the anchor's reading, a docked Line sheet, the lane or a diff. It is never drawn outside a thread.</td></tr>
         </tbody>
@@ -798,9 +903,9 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl compact">
         <thead><tr><th>Centre</th><th>Today</th></tr></thead>
         <tbody>
-          <tr><td><b>945 px and wider</b></td><td>The fleet flow keeps one shape. The table uses its full columns, and an opened row spans What to When under its row.</td></tr>
-          <tr><td><b>840 px</b></td><td>The flow has folded. A second Status pair aligns under its number; a fork name still stays on one line.</td></tr>
-          <tr><td><b>520 px</b></td><td>The flow keeps its rail. Status sits under Where, and a second pair wraps below it. Rows use two lines: fork and headline, then Open and When, and the tab row wraps its filter scope and “Show all”.</td></tr>
+          <tr><td><b>945 px and wider</b></td><td>The fleet flow keeps one shape. The tab row shows all six tabs with their chips and ends in New thread with its words. The table uses its full columns, and an opened row spans What to When under its row.</td></tr>
+          <tr><td><b>840 px</b></td><td>The flow has folded. The tabs tighten and the row scrolls under a faded edge when they don't fit. A second Status pair aligns under its number; a fork name still stays on one line.</td></tr>
+          <tr><td><b>520 px</b></td><td>The flow keeps its rail. Status sits under Where, and a second pair wraps below it. Rows use two lines: fork and headline, then Open and When. The tab row scrolls with the open tab in view, New thread keeps only its Copilot mark, and the filter scope and “Show all” wrap to their own line.</td></tr>
         </tbody>
       </table>
     </div>
@@ -1243,23 +1348,21 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
     <p class="shot-cap">In a 1440 px window, mid-sweep · nine of twelve settled, one partly failed, one failed on sign-in</p>
     <div class="shot">
       <div class="winwrap">
-        <div class="win shell nodetail fsw" role="img" aria-label="First launch at 1440 px: the footer sweep shows First sweep with a spinner, with the progress line under the top row. The sidebar's fixed block and pins keep their order, carry no marks because nothing has been read, and stay clickable, and the gear carries a dot. Today lists twelve sources in sweep order with their marks, what each reads and its outcome; Template read but 2 reads failed and names unit and crs-catalog on its own line; Upstream GitLab failed because glab is not signed in and offers Open Settings; Upstream radar is reading; two sources wait.">
+        <div class="win shell nodetail fsw" role="img" aria-label="First launch at 1440 px: the footer sweep shows First sweep with a spinner, with the progress line under the top row. The sidebar holds Find or ask with New thread, Today and Upstream with no marks because nothing has been read, a thin rule and Settled 0, and the gear carries a dot. Under Reading the fleet., Today's tab row shows its six tabs with no chips and ends in New Program thread. Today lists twelve sources in sweep order with their marks, what each reads and its outcome; Template read but 2 reads failed and names unit and crs-catalog on its own line; Upstream GitLab failed because glab is not signed in and offers Open Settings; Upstream radar is reading; two sources wait.">
           <div class="sb">
             <div class="sbtop"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg></div>
-            <div class="find"><span><svg class="i"><use href="#i-search"/></svg>Find or ask</span><span>⌘K</span></div>
+            <div class="find-row"><div class="find"><span><svg class="i"><use href="#i-search"/></svg>Find or ask</span><span>⌘K</span></div><span class="compose" title="New thread ⌘N"><svg class="i"><use href="#i-copilot"/></svg></span></div>
             <div class="row on"><span class="ic"><svg class="i"><use href="#i-sun"/></svg>Today</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-rows"/></svg>Line</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-server"/></svg>Environment</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-layers"/></svg>Template</span></div>
-            <div class="pgrp"><span>Pinned</span><span>⌄</span></div>
             <div class="row"><span class="ic"><svg class="i"><use href="#i-upstream"/></svg>Upstream</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-tag"/></svg>Releases</span></div>
-            <div class="row"><span class="ic"><svg class="i"><use href="#i-shield"/></svg>Security</span></div>
+            <hr class="rule">
+            <div class="settled">Settled<span class="n">0</span><svg class="i"><use href="#i-chevR"/></svg></div>
             <div class="gear"><span class="gd"><svg class="i"><use href="#i-gear"/></svg></span><span class="footer-sweep"><span class="sg sw run"><svg class="i"><use href="#i-loader"/></svg>First sweep</span></span></div>
           </div>
-          <div class="ctop"><div class="grow"><span class="nm">Today</span></div><span class="prog" style="left:-161px"><i style="width:80%"></i></span></div>
+          <div class="ctop"><div class="grow"><span class="nm">Today</span><span>Friday 6 Nov</span></div><span class="prog" style="left:-161px"><i style="width:80%"></i></span></div>
           <div class="mid">
                         <div class="body">
+              <div class="fs-sub" style="color:var(--strong);margin:4px 0 0">Reading the fleet.</div>
+              <div class="trow"><div class="tb"><span class="on">Overview</span><span>Forks</span><span>Template</span><span>Stack</span><span>Releases</span><span>Security</span></div><span class="newt"><svg class="i"><use href="#i-copilot"/></svg>New Program thread</span></div>
               <div class="fs-lead">First sweep is reading the program.</div>
               <div class="fs-sub">A first sweep takes a few minutes. Today opens here when it's done.</div>
               <div class="fs-meta">2 min 10 s so far · 1 source failed</div>
@@ -1285,9 +1388,9 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
         </div>
         <span class="mk k-prd" style="left:880px;top:0">1</span>
         <span class="mk k-prd" style="left:110px;top:150px">2</span>
-        <span class="mk k-prd" style="left:796px;top:155px">3</span>
-        <span class="mk k-prd" style="left:796px;top:200px">4</span>
-        <span class="mk k-prd" style="left:796px;top:364px">5</span>
+        <span class="mk k-prd" style="left:796px;top:172px">3</span>
+        <span class="mk k-prd" style="left:796px;top:205px">4</span>
+        <span class="mk k-prd" style="left:796px;top:400px">5</span>
       </div>
     </div>
 
@@ -1295,8 +1398,8 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <table class="tbl">
         <thead><tr><th>#</th><th>What it shows</th><th>Kind</th></tr></thead>
         <tbody>
-          <tr><td class="num">1</td><td><b>The footer carries the sweep.</b> Before the first snapshot nothing is read, so the pins carry no marks, and the footer sweep shows a spinner and "First sweep" over the progress line; the hover counts the sources settled so far. Its popover's Evidence scrolls Today's list into view.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
-          <tr><td class="num">2</td><td><b>Places stay reachable.</b> The fixed block and pins keep their order and stay clickable. Upstream says "Reading the fleet." Each other place opens one line, such as "Security opens after the first sweep. It is read 11th of 12."; the Line sheet says "Service rows appear after the first sweep." The gear, Find and the panel toggles stay live.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">1</td><td><b>The footer carries the sweep.</b> Before the first snapshot nothing is read, so the sidebar rows carry no marks, and the footer sweep shows a spinner and "First sweep" over the progress line; the hover counts the sources settled so far. Its popover's Evidence scrolls Today's list into view.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
+          <tr><td class="num">2</td><td><b>Tabs and places stay reachable.</b> Today, Upstream and any pinned services keep their order and stay clickable. Upstream says "Reading the fleet." Today's tab row is already drawn, with no chips, and ends in New Program thread; each tab past Overview opens one line, such as "Security opens after the first sweep. It is read 11th of 12." The gear, Find and the panel toggles stay live.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
           <tr><td class="num">3</td><td><b>One segment per source.</b> The bar has twelve segments toned like their rows. No percentage and no countdown: sources take from 1 s to 80 s, so either would mislead.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
           <tr><td class="num">4</td><td><b>Twelve rows in sweep order.</b> Mark, the Evidence page's name, a fixed line saying what the source reads, and its outcome. Rows never reorder; a source put off for budget keeps its place.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
           <tr><td class="num">5</td><td><b>Failures say why.</b> A failed source puts its plain reason on the next line. A sign-in failure adds Open Settings, which opens Readiness.</td><td><span class="tag kind k-prd">Design change</span></td></tr>
@@ -1313,6 +1416,8 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <div class="ctop"><span class="lights"><i></i><i></i><i></i></span><svg class="i"><use href="#i-panelLeft"/></svg><div class="grow"><span class="nm">Today</span></div><span class="prog"><i style="width:75%"></i></span></div>
               <div class="mid">
                                 <div class="body">
+                  <div class="fs-sub" style="color:var(--strong);margin:4px 0 0">Reading the fleet.</div>
+                  <div class="trow"><div class="tb"><span class="on">Overview</span><span>Forks</span><span>Template</span><span>Stack</span><span>Releases</span><span>Security</span></div><span class="newt"><svg class="i"><use href="#i-copilot"/></svg>New Program thread</span></div>
                   <div class="fs-lead">First sweep is reading the program.</div>
                   <div class="fs-sub">Usually about 2 min.</div>
                   <div class="fs-meta">2 min 10 s so far · 1 source failed</div>
@@ -1347,6 +1452,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <div class="ctop"><span class="lights"><i></i><i></i><i></i></span><span class="tdot"><svg class="i"><use href="#i-panelLeft"/></svg></span><div class="grow"><span class="nm">Today</span></div></div>
               <div class="mid">
                                 <div class="body">
+                  <div class="trow"><div class="tb"><span class="on">Overview</span><span>Forks</span><span>Template</span><span>Stack</span><span>Releases</span><span>Security</span></div><span class="newt"><svg class="i"><use href="#i-copilot"/></svg>New Program thread</span></div>
                   <div class="fs-lead">The first sweep stopped.</div>
                   <div class="fs-sub" style="margin-bottom:8px">It stopped while reading Workflow runs: GitHub did not answer in time. SPI Code tries again at 08:07.</div>
                   <div class="fs-acts"><span class="btn pri">Try again</span></div>
@@ -1380,12 +1486,12 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
     <div class="tblwrap">
       <table class="tbl compact">
-        <thead><tr><th>State</th><th>Today shows</th><th>Top row, pins and tray</th></tr></thead>
+        <thead><tr><th>State</th><th>Today shows</th><th>Top row, sidebar and tray</th></tr></thead>
         <tbody>
-          <tr><td><b>First sweep running</b></td><td>"First sweep is reading the program." · "A first sweep takes a few minutes. Today opens here when it's done.", or "Usually about 2 min." once a usual duration is known · "{elapsed} so far · {n} source(s) failed" · the bar and twelve rows, with no closing line under them</td><td>No status marks before the first snapshot; a bad or warn sweep can still light the hidden-sidebar toggle; a spinner and "First sweep" in the footer, and the progress line under the row. The popover's Evidence scrolls the list into view.</td></tr>
+          <tr><td><b>First sweep running</b></td><td>"First sweep is reading the program." · "A first sweep takes a few minutes. Today opens here when it's done.", or "Usually about 2 min." once a usual duration is known · "{elapsed} so far · {n} source(s) failed" · the bar and twelve rows, with no closing line under them</td><td>No sidebar marks before the first snapshot; a bad or warn sweep can still light the hidden-sidebar toggle; a spinner and "First sweep" in the footer, and the progress line under the row. The popover's Evidence scrolls the list into view.</td></tr>
           <tr><td><b>A source</b></td><td>○ waiting · ◐ "reading · 22 s", "still reading · 1 min 10 s" past a minute · ✓ "read · 31 s" · ⚠ "read · 52 s · 6 run lists cut short; rest read", or "read · 12 s · 1 job log cut short; rest read", with the complete-read count and the cut's reason and read/total on hover and in its accessible description · ⚠ "read · 6 s · 2 reads failed", or "read · 12 s · 14 diffs cut short; 3 reads failed", when some reads failed and the rest read, with the failed services on the next line ("Reads failed for 2 services: unit, crs-catalog.") · – "waits for GitHub budget · after 09:10", or "not due" · ✕ "failed" when nothing read or the source named its cause, with its reason on the next line, and Open Settings for a sign-in failure. The filled dot and the diamond are not used, because Today's slots use them for occupied and broken.</td><td>The hover's count and the progress line rise as each source settles: read, cut, put off or failed</td></tr>
           <tr><td><b>Throttled</b></td><td>"GitHub asked SPI Code to slow down. Resumes at 08:04." under the meta line</td><td>Unchanged</td></tr>
-          <tr><td><b>Hand-over</b></td><td>Today's table replaces the list in place when <code>view.snapshot</code> lands. If some sources failed it still hands over, and the caveat band names each failed or cut area, its name a link to Evidence.</td><td>The pins take their marks and the footer sweep becomes the sweep time; its popover's Evidence opens the completed list, kept with each source's final state. The tray tooltip reads "Today is ready"; if the window is hidden, one notification says "Today is ready", with Today's member count ("18 need you.") when there is one.</td></tr>
+          <tr><td><b>Hand-over</b></td><td>Today's table replaces the list in place when <code>view.snapshot</code> lands. If some sources failed it still hands over, and the caveat band names each failed or cut area, its name a link to Evidence.</td><td>The sidebar rows take their marks and the footer sweep becomes the sweep time; its popover's Evidence opens the completed list, kept with each source's final state. The tray tooltip reads "Today is ready"; if the window is hidden, one notification says "Today is ready", with Today's member count ("18 need you.") when there is one.</td></tr>
           <tr><td><b>Stopped</b></td><td>"The first sweep stopped." over the rows, each keeping its state · "It stopped while reading {source}: {reason}. SPI Code tries again at {time}." · Try again sends <code>sweep.request</code> through the non-forced path and the readiness gate. The panel and each stopped source offer Open Settings only when their reason code points to a Readiness fix; in the current contract that set is <code>signin</code>. Readiness checks Copilot, git, gh and glab, not fleet configuration; there is no separate missing-tool or fleet stop code. Network, unavailable-forge, timeout, save and host errors offer Try again only, with their plain reason, never Settings inferred from prose.</td><td>The footer shows a red alert and "First sweep stopped"; the hidden-sidebar toggle takes the error dot. The popover's Evidence scrolls Today to the stopped panel, including its reason and actions. A retry that starts reading returns the segment to "First sweep". The tray shows failed.</td></tr>
           <tr><td><b>Later sweeps</b></td><td>Today's table, unchanged until the sweep commits; rows then change in place</td><td>A spinner and "Sweeping", with the time in the hover and the popover; the popover's Evidence opens the live list beside each source's last good read</td></tr>
         </tbody>
@@ -1402,7 +1508,7 @@ svg.i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-widt
     <h2>Validation</h2>
     <p>The width budget is a pure function from window width, preferred widths and open panes to displayed widths and presentations, tested in <code>app/width-budget.test.ts</code> at the eight thread cases drawn above and at the thresholds either side of each step, with outside-thread cases where the panel takes no width and the centre keeps 520 px (spicode-djg.14). <code>app/pane-layout.test.tsx</code> proves a saved open panel never draws a panel or toggle outside a thread at 1440, 900 and 740 px without rewriting the saved preference, and keeps sidebar and Line sheet resizing; <code>panels/RightPanelFrame.test.tsx</code> keeps the thread frame's keyboard path and focus return. The separators have component tests for pointer drag, arrow keys, double-click reset and the announced values. Packaged geometry rejects any right panel or panel toggle on every window probe.</p>
     <p>The popover shell has tests in <code>components/popover/popover.test.tsx</code> (spicode-djg.11): placement under, flipped above, on the roomier side with a height that fits, and clamped at each margin; focus moving in and back to the anchor; Esc closing before any earlier window listener; and any outside click closing it except on the footer sweep. <code>components/opened-body/opened-body.test.tsx</code> (spicode-djg.8) tests the one body for every kind, the row's own pill never repeated, and that no button renders (the Z7 and R1 gate). The Today table's opened rows are tested in <code>views/today/table.test.tsx</code> (spicode-djg.9), and Evidence as a page with its way back in <code>components/evidence/evidence-page.test.tsx</code> and <code>app/navigation.test.tsx</code> (spicode-djg.5); the same file proves a selection's Areas say the whole sweep's phrase with the sentence on hover and in the accessible name, and that no item, group or whole-sweep page keeps the old row wording (spicode-djg.35). The packaged smoke measures a popover's fields, each value beside its label with at least 160 px and inside the popover.</p>
-    <p>The status mapping still uses snapshots (spicode-8i9.1): stopped over waiting, failed over pending, the clock at exactly 2 hours, inside, past and unknown, and no check for unread, empty or missing data. Store tests in <code>store/pins.test.ts</code> (spicode-1l9.1) cover every v3, v2 and legacy storage ruling, corrupt values, untouched old keys, refused reads and writes, fixed-id no-ops and persisted moves. Sidebar tests in <code>components/sidebar/ProgramSidebar.test.tsx</code> (spicode-1l9.1) cover fixed order and no affordances, empty Pinned hidden, row menu, Alt+Up/Down, focus after Unpin, drop boundaries and service-word dots; the named compatibility tests are rewritten, never deleted. The packaged hover rule checks that every mark or word drawn at rest stays visible in the same box, and rows with none still have none; it rejects the old hover-hide proof. Captures show rest, hover and menu, light and dark.</p>
+    <p>The status mapping still uses snapshots (spicode-8i9.1): stopped over waiting, failed over pending, the clock at exactly 2 hours, inside, past and unknown, and no check for unread, empty or missing data. Store tests in <code>store/pins.test.ts</code> (spicode-fs6m.10) cover the empty seed, the v3, v2 and legacy migrations to services only, untouched old keys, refused reads and writes, refused place and Line pins, and persisted moves. Sidebar tests in <code>components/sidebar/ProgramSidebar.test.tsx</code> (spicode-fs6m.10, .15, .18) cover Today and Upstream above the rule with no grip or pin, pinned rows in order, unpinned rows dashed until their last thread settles, the temporary row for an open page, activity order, each row kind's menu from a right-click, Shift+F10 or the context-menu key, repository links only when core read them, ⌥⇧↑ and ⌥⇧↓, focus after Unpin, drop boundaries and each mark on its own row; <code>threads/threads.test.tsx</code> (spicode-fs6m.11) covers nesting and what a fold keeps. The packaged hover rule checks that every mark drawn at rest stays visible in the same box, and rows with none still have none. Captures show rest, hover and menu, light and dark.</p>
     <p><code>SweepSegment.test.tsx</code>, Shell, PanelControls, navigation, reachability and settings tests named by spicode-1l9.7 are rewritten for the footer: no route or sheet has a top-row sweep, each tone and spinner opens the same popover actions, progress spans the hidden or off-canvas sidebar, and bad/warn/unread dot cases obey error precedence. Text rules, upstream boundary and reachability move their selectors to the footer. Packaged smoke retires the capsule's end-position rule and drag record; the 740 px one-row and 48 px drag-span rules stay unedited. It captures each footer tone, the popover, the hidden-sidebar running line and its dot and measures contrast at rest and hovered in both palettes and themes.</p>
     <p>Pin-control, Place, service-place, palette, Line and shortcut tests (spicode-1l9.2) cover state names and titles, pin/unpin, excluded routes, the declared end slot, Find's unchanged query/highlight/focus and no open, ⌘↩ never unpinning, ⌘⇧P and dialog/overlay exclusions, and Dock/Undock. Packaged geometry at 1440, 900 and 740 px checks the end slot within 1 px with the Line sheet docked or not and both pin states, rejecting both under-800 px hiding and beside-title placement. Captures prove pin-off on hover; contrast measures Find, top-row and Line controls. Feedback path tests (spicode-1l9.3) exercise every unpin, Undo and ⌘Z at the old index, pin flash versus hidden/collapsed notice, normal Undo after expiry or another key, the pre-mounted status region, paused 8 s timer and refused writes retaining the words and Undo without a saved claim. Its packaged captures show the band and hidden-sidebar notice in both palettes and themes.</p>
     <p>spicode-ztze.6's packaged smoke captures About in each drawn state, the update band, the band while Undo holds the slot and both restart warnings, from fixture update states, and its reviewer compares them with these drawings.</p>
