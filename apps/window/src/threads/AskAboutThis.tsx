@@ -5,6 +5,7 @@ import { useStore } from "zustand";
 import { navigate } from "../app/navigation.js";
 import { treeServices } from "../app/queue.js";
 import { useRegistry } from "../app/routes.js";
+import { Octicon } from "../components/icons/Octicon.js";
 import { watchStore } from "../store/watch.js";
 import { threadOwningRequest } from "./request-ownership.js";
 import { askAbout } from "./start.js";
@@ -42,7 +43,7 @@ export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
       }
     >
       <span className="ask-about-mark" aria-hidden="true">
-        ✦
+        {owner ? "✦" : <Octicon name="copilot" size={13} />}
       </span>
       {owner
         ? `${owner.thread.title ?? "Untitled thread"}${word ? ` · ${word}` : ""}`

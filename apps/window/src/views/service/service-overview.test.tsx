@@ -208,9 +208,7 @@ it("opens a sync PR on what it needs, then its own facts", async () => {
     ["Labels", "upstream-sync, human-required"],
     ["Issue #78 ↗", "Tracking issue"],
   ]);
-  expect(text(".opened-body-sources")).toBe(
-    "Commit 3e8b537↗Checks↗Files↗Upstream ›✦Ask about this",
-  );
+  expect(text(".opened-body-sources")).toBe("Commit 3e8b537↗Checks↗Files↗Upstream ›Ask about this");
 });
 
 const COMMIT = "https://community.opengroup.org/osdu/platform/system/search-service/-/commit";
@@ -246,7 +244,7 @@ it("opens a red main on its failed job and its environment, and leads to Runs", 
     "ThenIf it fails again, diagnose.",
   ]);
   expect($('.upstream-opened h3[data-tone="bad"]')?.textContent).toBe("Failed job 1");
-  expect(text(".opened-body-sources")).toBe("Deployments↗Runs ›✦Ask about this");
+  expect(text(".opened-body-sources")).toBe("Deployments↗Runs ›Ask about this");
   await click(".upstream-opened .yours-place");
   expect(window.location.hash).toBe("#service/search/runs");
 });

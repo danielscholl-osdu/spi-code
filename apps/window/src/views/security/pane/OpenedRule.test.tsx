@@ -188,7 +188,7 @@ it("offers Ask about this on a rule in one fork, under its own subject, and none
   });
   const offered = await opened(single);
   expect(offered.querySelector(".security-opened-acts .ask-about")?.textContent).toBe(
-    "✦Ask about this",
+    "Ask about this",
   );
   const none = await opened(rule);
   expect(none.querySelector(".ask-about")).toBeNull();
@@ -207,7 +207,7 @@ it("shows a thread as the owner of its own rule only, settled or not", async () 
     const other = { ...single, key: OTHER, title: "org.example:widget" };
     const elsewhere = await opened(other, threads);
     expect(elsewhere.querySelector(".ask-about--owned")).toBeNull();
-    expect(elsewhere.querySelector(".ask-about")?.textContent).toBe("✦Ask about this");
+    expect(elsewhere.querySelector(".ask-about")?.textContent).toBe("Ask about this");
   }
 });
 

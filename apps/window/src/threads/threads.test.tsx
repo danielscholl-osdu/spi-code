@@ -951,7 +951,7 @@ it("keeps an unreadable thread muted in place and does not open it", async () =>
   ).toBeUndefined();
   expect(muted?.textContent).toContain("Can't be read");
   expect(muted?.getAttribute("title")).toBe("damaged");
-  expect(muted?.querySelector("button")?.hasAttribute("disabled")).toBe(true);
+  expect(muted?.querySelector("button")?.getAttribute("aria-disabled")).toBe("true");
   await click(muted?.querySelector<HTMLElement>("button") as HTMLElement);
   expect(window.location.hash).toBe("#today");
 
@@ -1400,7 +1400,7 @@ it("offers Ask about this on a service Overview fork row, scoped to that fork", 
   const ask = container.querySelector<HTMLElement>(
     `[data-row="${row}"] + .upstream-opened .ask-about`,
   );
-  expect(ask?.textContent).toBe("✦Ask about this");
+  expect(ask?.textContent).toBe("Ask about this");
 
   await click(ask as HTMLElement);
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: row }]);
@@ -2228,6 +2228,67 @@ describe("threads in the sidebar", () => {
 
     await act(async () => groupRow("today").focus());
     expect(under("service/partition")).toEqual([]);
+  });
+
+  it("keeps a thread whose request pill has keyboard focus in a folded group as it becomes read Done", async () => {
+    const thread = {
+      scope: "partition",
+      title: "W",
+      request: {
+        forge: "github",
+        repository: "fixture/repository",
+        requestNumber: 7,
+        url: "https://github.com/fixture/repository/pull/7",
+      },
+    } as const;
+    host.addThread("w", thread, "Working");
+    await act(async () => host.relist());
+    await key(groupRow("service/partition"), { key: "ArrowLeft" });
+    const pill = () =>
+      container
+        .querySelector('#app-sidebar [data-thread-row="w"]')
+        ?.closest("li")
+        ?.querySelector<HTMLElement>(".sidebar-thread-request");
+    await act(async () =>
+      container.querySelector<HTMLElement>('#app-sidebar [data-thread-row="w"]')?.focus(),
+    );
+    await act(async () => pill()?.focus());
+    expect(document.activeElement).toBe(pill());
+
+    host.addThread("w", thread, "Open", { lastOutcome: "completed" });
+    await act(async () => host.relist());
+    expect(window.location.hash).toBe("#today");
+    expect(under("service/partition")).toEqual(["w"]);
+    expect(document.activeElement).toBe(pill());
+
+    await act(async () => groupRow("today").focus());
+    expect(under("service/partition")).toEqual([]);
+  });
+
+  it("opens a Can't-be-read row's Delete menu from the keyboard without opening the thread", async () => {
+    host.addThread("x", { scope: "partition" }, "Can't be read");
+    await act(async () => host.relist());
+    const button = () =>
+      container.querySelector<HTMLElement>(
+        '#app-sidebar [aria-label="Other threads"] .thread-item button',
+      ) as HTMLElement;
+    for (const init of [{ key: "F10", shiftKey: true }, { key: "ContextMenu" }]) {
+      await act(async () => button().focus());
+      expect(document.activeElement).toBe(button());
+      await key(button(), init);
+      expect(
+        [...document.querySelectorAll('[data-thread-menu="x"] [role="menuitem"]')].map(
+          ({ textContent }) => textContent,
+        ),
+      ).toEqual(["Delete"]);
+      await act(async () =>
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+      );
+      expect(document.querySelector('[data-thread-menu="x"]')).toBeNull();
+    }
+    await key(button(), { key: "Enter" });
+    await act(async () => button().click());
+    expect(window.location.hash).toBe("#today");
   });
 
   it("folds with ← and unfolds with → on a group, opens it with Enter, and opens a thread's menu with Shift+F10", async () => {

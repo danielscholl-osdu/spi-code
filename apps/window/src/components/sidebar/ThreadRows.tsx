@@ -108,7 +108,7 @@ export function ThreadRow({
   /** The sub-line; without it, the thread's scope. */
   sub?: string;
   onNavigate(route: Route): void;
-  /** Told when keyboard focus reaches the row and when it leaves for anything but the row's menu. */
+  /** Told when keyboard focus enters the row and when it leaves for anything but the row's own controls or menu. */
   onFocusChange?(id: string, focused: boolean): void;
 }) {
   const now = useNow(60_000);
@@ -153,12 +153,24 @@ export function ThreadRow({
       data-state={thread.status}
       data-unread={thread.unread && !unreadable ? "" : undefined}
       title={unreadable ? thread.id : undefined}
+      onFocus={() => onFocusChange?.(thread.id, true)}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        if (next instanceof Element && next.closest("[data-thread-menu]")) return;
+        onFocusChange?.(thread.id, false);
+      }}
     >
       {unreadable ? (
         <ContextMenu.Root>
           <ContextMenu.Trigger
             render={
-              <SidebarMenuButton className="sidebar-thread" data-status={thread.status} disabled />
+              <SidebarMenuButton
+                className="sidebar-thread"
+                data-status={thread.status}
+                aria-disabled
+                onKeyDown={openMenuFromKeyboard}
+              />
             }
           >
             {content}
@@ -189,12 +201,6 @@ export function ThreadRow({
                 data-status={thread.status}
                 onClick={open}
                 onKeyDown={openMenuFromKeyboard}
-                onFocus={() => onFocusChange?.(thread.id, true)}
-                onBlur={(event) => {
-                  const next = event.relatedTarget;
-                  if (next instanceof Element && next.closest("[data-thread-menu]")) return;
-                  onFocusChange?.(thread.id, false);
-                }}
               />
             }
           >
