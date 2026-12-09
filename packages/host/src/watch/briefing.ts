@@ -143,6 +143,7 @@ export function settleBriefing(
       model,
       facts: input.facts,
       reads: input.envelopeReads ?? input.reads,
+      context: input.context,
       cards: horizon.cards,
     },
   });
