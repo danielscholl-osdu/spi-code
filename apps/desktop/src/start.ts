@@ -202,6 +202,7 @@ export function createDesktop({
     });
     if (!lifecycle) return;
     await app.whenReady();
+    if (process.platform === "darwin") powerMonitor.on("shutdown", lifecycle.markSessionEnd);
     if (!app.isPackaged && process.platform === "darwin") {
       try {
         app.dock?.setIcon(dockIcon);

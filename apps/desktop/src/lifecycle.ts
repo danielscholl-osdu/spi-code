@@ -111,16 +111,21 @@ export function createLifecycle(
   const allowNativeQuit = () => {
     stopped = true;
   };
+  const markSessionEnd = () => {
+    ending = "session";
+  };
   const quit = (mode: QuitMode, update?: InstallUpdate) => {
+    if (mode === "session") markSessionEnd();
     if (shutdown) return shutdown;
-    ending = mode;
-    const install = mode === "quit" ? options.prepareInstall?.() : update;
+    ending ??= mode;
+    const install = ending === "quit" ? options.prepareInstall?.() : update;
     options.onQuitStart?.();
     shutdown = Promise.resolve().then(async () => {
       if (options.leave) await leave(options.leave);
       await options.stopHost();
       options.dispose();
-      if (install) {
+      if (install && window && !window.isDestroyed()) window.hide();
+      if (install && ending !== "session") {
         try {
           if (await install(mode === "restart", allowNativeQuit)) return;
         } catch (error) {
@@ -144,6 +149,7 @@ export function createLifecycle(
     open,
     quit: () => quit("quit"),
     ending: () => ending,
+    markSessionEnd,
     restart(install: InstallUpdate) {
       if (ending) return false;
       void quit("restart", install).catch(options.onError);

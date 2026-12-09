@@ -113,6 +113,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.doUnmock("./updates/desktop.js");
   for (const module of smokeModules) vi.doUnmock(module);
   if (electron.current) await rm(electron.current.directory, { recursive: true, force: true });
 });
@@ -323,6 +324,42 @@ function treeSpy(during: (pid: number | undefined) => Promise<void> = async () =
   hostTree.stop = tree;
   return tree;
 }
+
+it.each([
+  ["before", false],
+  ["during", true],
+] as const)("skips the installer when macOS signals shutdown %s quit", async (_when, quitting) => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  const install = vi.fn(async () => false);
+  const prepareInstall = vi.fn(() => install);
+  vi.doMock("./updates/desktop.js", () => ({
+    bindDesktopUpdates: () => ({ prepareInstall, stop: vi.fn() }),
+    addUpdateMenu: vi.fn(),
+  }));
+  let stopped!: () => void;
+  const stop = new Promise<void>((resolve) => {
+    stopped = resolve;
+  });
+  const tree = treeSpy(() => stop);
+  const onError = vi.fn();
+  const { createDesktop } = await import("./start.js");
+  await createDesktop({ smoke: false, proof: false, onError }).start();
+  const quit = () => current.app.emit("before-quit", { preventDefault: vi.fn() });
+  if (quitting) {
+    quit();
+    await vi.waitFor(() => expect(tree).toHaveBeenCalledOnce());
+  }
+  current.powerMonitor.emit("shutdown");
+  if (!quitting) quit();
+  stopped();
+  await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+  expect(tree).toHaveBeenCalledOnce();
+  expect(prepareInstall).toHaveBeenCalledTimes(quitting ? 1 : 0);
+  expect(install).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+});
 
 async function makePackagesJunction(directory: string) {
   const local = join(directory, "thread-runtime", "copilot", "home", "AppData", "Local");
