@@ -82,11 +82,6 @@ const quote = (value: string) => JSON.stringify(value);
 const lastWord = (value: string) => value.trim().split(/\s+/).pop() ?? "";
 const nextSync = (value: string) => value.replace(/^Next sync /, "");
 const subText = (value: string) => timedText(plainTitle(value), { hint: false });
-const pinDeployable = (element: Element) => {
-  const state = element.getAttribute("title")?.split(": ")[1]?.split(". ")[0] ?? "";
-  if (state === "Ready") return "yes";
-  return state.startsWith("Maintenance") ? "no" : "unknown";
-};
 const NOTES_STATE: Readonly<Record<string, string>> = {
   Approved: "approved",
   Draft: "draft",
@@ -142,7 +137,6 @@ function home(name: string, from: Start, step?: Selector): Home {
 
 const TODAY = home("Today", STARTS.today);
 const EVIDENCE = home("Evidence", STARTS.evidence);
-const PINS = home("Pinned", STARTS.today);
 const FORKS = home("Today, Forks", STARTS.forks);
 const UNFOLDED = home("Today, Forks unfolded", STARTS.forks, ".forks-fold");
 
@@ -210,18 +204,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         `${templateFact} ${selector}`,
         { ...(key === "label" ? { canon: lastWord } : {}) },
       );
-  const running = briefing.environment.facts.findIndex(({ label }) => label === "Running");
-  const runningFact = briefing.environment.facts[running];
-  if (runningFact && runningFact.figure !== "?") {
-    const environment = '[data-sidebar-row="environment"]';
-    add(`/briefing/environment/facts/${running}/figure`, runningFact.figure, PINS, environment, {
-      attribute: "title",
-      contains: true,
-    });
-    add("/briefing/environment/deployable", briefing.environment.deployable, PINS, environment, {
-      read: pinDeployable,
-    });
-  }
   add(
     "/briefing/sweptAt",
     briefing.sweptAt,
@@ -2212,12 +2194,12 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       "/briefing/environment/facts/#/sub",
     ],
     reason:
-      "The default briefing keeps the legacy tile fields. The app draws the facts line and the sidebar uses the running version.",
-    when: (_value, { pointer, snapshot }) => {
-      const [, index, field] = /facts\/(\d+)\/(\w+)/.exec(pointer) ?? [];
-      const fact = snapshot.briefing.environment.facts[Number(index)];
-      return field !== "figure" || fact?.label !== "Running" || fact.figure === "?";
-    },
+      "The default briefing keeps the legacy tile fields. Stack and the Environment flow cell draw the running version from environment.status and the fleet.",
+  },
+  "environment-legacy-deployable": {
+    patterns: ["/briefing/environment/deployable"],
+    reason:
+      "Legacy: Stack and the Environment flow cell draw the environment's state from environment.status and the fleet; no sidebar row draws it.",
   },
   "environment-retired-folds": {
     patterns: [

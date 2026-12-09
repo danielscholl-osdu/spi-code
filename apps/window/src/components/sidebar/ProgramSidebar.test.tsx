@@ -8,17 +8,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import type { Route } from "../../app/routes.js";
-import { movePin, PINS_STORAGE_KEY, pin, readPins, SEED_PINS, unpin } from "../../store/pins.js";
+import { PINS_STORAGE_KEY, pin, readPins, unpin, V3_PINS_STORAGE_KEY } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
-import { COLLAPSE_STORAGE_KEY } from "./collapse.js";
 import { ProgramSidebar } from "./ProgramSidebar.js";
 import { serviceMark } from "./service-mark.js";
 import { SidebarProvider } from "./ui-sidebar.js";
 
 const recorded = watchFixtureText("snapshot-59d6895.json", readFixture);
 const acknowledgedText = watchFixtureText("snapshot-1106-acknowledged.json", readFixture);
-const unreadText = watchFixtureText("snapshot-1106-unread.json", readFixture);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -38,8 +36,7 @@ afterEach(async () => {
 
 const recordedBody = ViewSnapshotSchema.parse(JSON.parse(recorded));
 const currentBody = ViewSnapshotSchema.parse(JSON.parse(current));
-const FIXED_LABELS = ["Today", "Environment", "Template"];
-const SEED_LABELS = ["Upstream", "Releases", "Security"];
+const FIXED_LABELS = ["Today", "Upstream"];
 const storePins = (pins: readonly string[]) =>
   localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(pins));
 
@@ -66,10 +63,6 @@ async function render(
   return { store, onNavigate };
 }
 
-const header = (label: string) =>
-  [...container.querySelectorAll<HTMLButtonElement>('[data-slot="section-header"]')].find(
-    (button) => button.textContent?.startsWith(label),
-  );
 const rows = (label: string) =>
   [...container.querySelectorAll(`ul[aria-label="${label}"] [data-sidebar-row]`)].map(
     (button) => button.querySelector(".sidebar-row-label")?.textContent,
@@ -110,38 +103,50 @@ const altKey = (key: string, arrow: "ArrowUp" | "ArrowDown") =>
   });
 const focused = () => document.activeElement?.getAttribute("data-sidebar-row");
 
-it("leads with Find or ask, then a headerless fixed block, then Pinned seeded with Upstream, Releases and Security", async () => {
+it("leads with Find or ask, then Today and Upstream, a thin rule and no pins by default", async () => {
   await render({ kind: "service", id: "legal" }, vi.fn(), recordedBody);
   const nav = container.querySelector('nav[aria-label="Sidebar"]');
   expect(nav?.querySelector("button")?.textContent).toContain("Find or ask");
   expect(rows("Program")).toEqual(FIXED_LABELS);
   expect(row("today")?.querySelector(".sidebar-mark")?.textContent).toBe("4+");
-  expect(rows("Pinned")).toEqual(SEED_LABELS);
-  expect(container.querySelector('ul[aria-label="Places"]')).toBeNull();
-  expect(
-    [...container.querySelectorAll('[data-slot="section-header"]')].map((h) => h.textContent),
-  ).toEqual(["Pinned"]);
+  expect(container.querySelector('ul[aria-label="Program"] + hr.sidebar-rule')).not.toBeNull();
+  expect(container.querySelector('[data-group="pinned"]')).toBeNull();
+  expect(container.querySelector('[data-slot="section-header"]')).toBeNull();
+  for (const gone of ["environment", "engineering-system", "releases", "security"])
+    expect(row(gone), gone).toBeNull();
   expect(container.querySelector('[data-group="settled"]')).toBeNull();
   expect(container.querySelector('[data-sidebar-row="setup"]')).toBeNull();
   expect(nav?.textContent).not.toContain("Setup");
   expect(container.querySelector('[aria-current="page"]')).toBeNull();
-  await render();
-  expect(rows("Program")).toEqual(["Today", "Environment", "Template"]);
+  await render({ kind: "upstream" });
+  expect(row("upstream")?.getAttribute("aria-current")).toBe("page");
 });
 
-it("draws the fixed block with no grip, menu or pin control, and no row with an unpin button", async () => {
-  storePins([...SEED_PINS, "entitlements"]);
+it("draws the stored v3 pins' services under the rule and none of its places, with no Pinned header", async () => {
+  localStorage.setItem(
+    V3_PINS_STORAGE_KEY,
+    JSON.stringify(["place:upstream", "schema", "place:releases", "place:security", "legal"]),
+  );
+  await render();
+  expect(rows("Program")).toEqual(FIXED_LABELS);
+  expect(rows("Pinned")).toEqual(["schema", "legal"]);
+  expect(container.querySelector('[data-slot="section-header"]')).toBeNull();
+  expect(container.querySelectorAll('[data-sidebar-row="upstream"]')).toHaveLength(1);
+});
+
+it("draws Today and Upstream with no grip, menu or pin control, and no row with an unpin button", async () => {
+  storePins(["entitlements"]);
   await render(undefined, undefined, undefined);
   const fixed = container.querySelector('ul[aria-label="Program"]');
   expect(fixed?.querySelectorAll("button")).toHaveLength(FIXED_LABELS.length);
   expect(fixed?.querySelector(".pin-grip, [draggable]")).toBeNull();
-  for (const key of ["today", "environment", "engineering-system"]) {
+  for (const key of ["today", "upstream"]) {
     await openMenu(key);
     expect(document.querySelector("[data-pin-menu]"), key).toBeNull();
   }
   expect(container.querySelector('[aria-label^="Unpin"], .pin-unpin')).toBeNull();
   const pinned = [...container.querySelectorAll('ul[aria-label="Pinned"] > li')];
-  expect(pinned.map((item) => item.querySelectorAll("button").length)).toEqual([1, 1, 1, 1]);
+  expect(pinned.map((item) => item.querySelectorAll("button").length)).toEqual([1]);
 });
 it("counts core line members independently of focus, rest, tier and acknowledgement", async () => {
   const { store } = await render(undefined, undefined, currentBody);
@@ -162,25 +167,22 @@ it("counts core line members independently of focus, rest, tier and acknowledgem
 });
 
 it("draws a service pin only while the sweep names it, in pin order, lights the open one, and hides Pinned when empty", async () => {
-  storePins(["gone", "schema", "place:releases", "entitlements"]);
-  await render({ kind: "release", month: "2026-10" });
-  expect(rows("Pinned")).toEqual(["schema", "Releases", "entitlements"]);
-  expect(row("releases")?.getAttribute("aria-current")).toBe("true");
+  storePins(["gone", "schema", "entitlements"]);
   const { onNavigate } = await render({ kind: "service", id: "schema" });
+  expect(rows("Pinned")).toEqual(["schema", "entitlements"]);
   expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("schema");
   await act(async () => row("service/entitlements")?.click());
   expect(onNavigate).toHaveBeenCalledWith({ kind: "service", id: "entitlements" });
-  await act(async () => row("releases")?.click());
-  expect(onNavigate).toHaveBeenLastCalledWith({ kind: "releases" });
-  for (const id of ["schema", "place:releases", "entitlements"]) await act(async () => unpin(id));
+  await act(async () => row("upstream")?.click());
+  expect(onNavigate).toHaveBeenLastCalledWith({ kind: "upstream" });
+  for (const id of ["schema", "entitlements"]) await act(async () => unpin(id));
   expect(container.querySelector('[data-group="pinned"]')).toBeNull();
-  expect(header("Pinned")).toBeUndefined();
-  expect(rows("Program")).toEqual(["Today", "Environment", "Template"]);
+  expect(rows("Program")).toEqual(FIXED_LABELS);
   expect(readPins()).toEqual(["gone"]);
 });
-it("marks each pinned service as its home's mark reads, and never a place", async () => {
+it("marks each pinned service as its home's mark reads", async () => {
   const services = (currentBody.services ?? []).map(({ service }) => service);
-  storePins(["place:environment", ...services]);
+  storePins(services);
   await render(undefined, undefined, currentBody);
   expect(serviceMarks()).toEqual(
     services.map((service) => [
@@ -191,17 +193,15 @@ it("marks each pinned service as its home's mark reads, and never a place", asyn
   expect(serviceMarks().map(([, label]) => label)).toEqual(
     expect.arrayContaining(["3 blocked or waiting on you", "1 waiting on you", "2 waiting on you"]),
   );
-  expect(row("environment")?.querySelector(".sidebar-mark")?.getAttribute("data-mark")).toBe(
-    "check",
-  );
 });
 
-it("unpins Upstream from its menu and pins it again at the end, across a reload", async () => {
+it("unpins a service from its menu and pins it again at the end, across a reload", async () => {
+  storePins(["legal", "schema", "entitlements"]);
   await render(undefined, undefined, undefined);
-  await unpinFromMenu("upstream", "place:upstream");
-  expect(rows("Pinned")).toEqual(["Releases", "Security"]);
-  expect(readPins()).not.toContain("place:upstream");
-  await act(async () => pin("place:upstream"));
+  await unpinFromMenu("service/legal", "legal");
+  expect(rows("Pinned")).toEqual(["schema", "entitlements"]);
+  expect(readPins()).not.toContain("legal");
+  await act(async () => pin("legal"));
   await act(async () => root.unmount());
   vi.resetModules();
   const pins = await import("../../store/pins.js");
@@ -220,62 +220,59 @@ it("unpins Upstream from its menu and pins it again at the end, across a reload"
     ),
   );
   expect(rows("Program")).toEqual(FIXED_LABELS);
-  expect(rows("Pinned")).toEqual(["Releases", "Security", "Upstream"]);
+  expect(rows("Pinned")).toEqual(["schema", "entitlements", "legal"]);
 });
 it("offers Open, Move up, Move down and Unpin from sidebar on each Pinned row, and Unpin removes it", async () => {
-  storePins([...SEED_PINS, "entitlements"]);
+  storePins(["legal", "schema", "entitlements"]);
   const { onNavigate } = await render(undefined, undefined, undefined);
-  for (const [key, pinId] of [
-    ["upstream", "place:upstream"],
-    ["releases", "place:releases"],
-    ["security", "place:security"],
-    ["service/entitlements", "entitlements"],
-  ] as const) {
-    await openMenu(key);
-    expect(menuItems(pinId)).toEqual(["Open", "Move up", "Move down", "—", "Unpin from sidebar"]);
-    await act(async () => menuItem(pinId, "Open")?.click());
+  for (const id of ["legal", "schema", "entitlements"]) {
+    await openMenu(`service/${id}`);
+    expect(menuItems(id)).toEqual(["Open", "Move up", "Move down", "—", "Unpin from sidebar"]);
+    await act(async () => menuItem(id, "Open")?.click());
   }
   expect(onNavigate).toHaveBeenLastCalledWith({ kind: "service", id: "entitlements" });
-  await unpinFromMenu("releases", "place:releases");
-  expect(rows("Pinned")).toEqual(["Upstream", "Security", "entitlements"]);
-  expect(readPins()).toEqual(["place:upstream", "place:security", "entitlements"]);
+  await unpinFromMenu("service/schema", "schema");
+  expect(rows("Pinned")).toEqual(["legal", "entitlements"]);
+  expect(readPins()).toEqual(["legal", "entitlements"]);
 });
 
 it("moves a pin from its menu and with Alt+Up and Alt+Down, past a pin the sweep does not name, and keeps the order", async () => {
-  storePins(["place:security", "gone", "place:upstream", "place:releases"]);
+  storePins(["schema", "gone", "legal", "entitlements"]);
   await render(undefined, undefined, undefined);
-  await openMenu("security");
-  expect(menuItem("place:security", "Move up")?.hasAttribute("data-disabled")).toBe(true);
-  await act(async () => menuItem("place:security", "Move down")?.click());
-  expect(rows("Pinned")).toEqual(["Upstream", "Security", "Releases"]);
-  await openMenu("releases");
-  expect(menuItem("place:releases", "Move down")?.hasAttribute("data-disabled")).toBe(true);
-  await act(async () => menuItem("place:releases", "Move up")?.click());
-  expect(rows("Pinned")).toEqual(["Upstream", "Releases", "Security"]);
-  await altKey("upstream", "ArrowDown");
-  expect(rows("Pinned")).toEqual(["Releases", "Upstream", "Security"]);
-  expect(focused()).toBe("upstream");
-  await altKey("security", "ArrowUp");
-  expect(rows("Pinned")).toEqual(["Releases", "Security", "Upstream"]);
-  expect(focused()).toBe("security");
-  await altKey("releases", "ArrowUp");
-  expect(readPins()).toEqual(["gone", "place:releases", "place:security", "place:upstream"]);
+  await openMenu("service/schema");
+  expect(menuItem("schema", "Move up")?.hasAttribute("data-disabled")).toBe(true);
+  await act(async () => menuItem("schema", "Move down")?.click());
+  expect(rows("Pinned")).toEqual(["legal", "schema", "entitlements"]);
+  await openMenu("service/entitlements");
+  expect(menuItem("entitlements", "Move down")?.hasAttribute("data-disabled")).toBe(true);
+  await act(async () => menuItem("entitlements", "Move up")?.click());
+  expect(rows("Pinned")).toEqual(["legal", "entitlements", "schema"]);
+  await altKey("service/legal", "ArrowDown");
+  expect(rows("Pinned")).toEqual(["entitlements", "legal", "schema"]);
+  expect(focused()).toBe("service/legal");
+  await altKey("service/schema", "ArrowUp");
+  expect(rows("Pinned")).toEqual(["entitlements", "schema", "legal"]);
+  expect(focused()).toBe("service/schema");
+  await altKey("service/entitlements", "ArrowUp");
+  expect(readPins()).toEqual(["gone", "entitlements", "schema", "legal"]);
   vi.resetModules();
   expect((await import("../../store/pins.js")).readPins()).toEqual(readPins());
 });
 
-it("moves focus after Unpin to the next Pinned row, else the previous, else the fixed block's last row", async () => {
+it("moves focus after Unpin to the next Pinned row, else the previous, else Today", async () => {
+  storePins(["legal", "schema", "entitlements"]);
   await render(undefined, undefined, undefined);
-  await unpinFromMenu("releases", "place:releases");
-  expect(focused()).toBe("security");
-  await unpinFromMenu("security", "place:security");
-  expect(focused()).toBe("upstream");
-  await unpinFromMenu("upstream", "place:upstream");
-  expect(header("Pinned")).toBeUndefined();
-  expect(focused()).toBe("engineering-system");
+  await unpinFromMenu("service/schema", "schema");
+  expect(focused()).toBe("service/entitlements");
+  await unpinFromMenu("service/entitlements", "entitlements");
+  expect(focused()).toBe("service/legal");
+  await unpinFromMenu("service/legal", "legal");
+  expect(container.querySelector('[data-group="pinned"]')).toBeNull();
+  expect(focused()).toBe("today");
 });
 
-it("reorders by dragging within Pinned, and a drop on the fixed block or outside the list changes nothing", async () => {
+it("reorders by dragging within Pinned, and a drop on Upstream or outside the list changes nothing", async () => {
+  storePins(["legal", "schema", "entitlements"]);
   await render(undefined, undefined, undefined);
   const pinItem = (id: string) => container.querySelector<HTMLElement>(`li[data-pin="${id}"]`);
   const drag = (target: Element | null | undefined, type: string, clientY = 0) =>
@@ -283,20 +280,20 @@ it("reorders by dragging within Pinned, and a drop on the fixed block or outside
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY });
       target?.dispatchEvent(event);
     });
-  expect(pinItem("place:security")?.getAttribute("draggable")).toBe("true");
-  await drag(pinItem("place:security"), "dragstart");
-  for (const target of [row("engineering-system")?.closest("li"), container, document.body]) {
+  expect(pinItem("entitlements")?.getAttribute("draggable")).toBe("true");
+  await drag(pinItem("entitlements"), "dragstart");
+  for (const target of [row("upstream")?.closest("li"), container, document.body]) {
     await drag(target, "dragover");
     await drag(target, "drop");
   }
-  await drag(pinItem("place:security"), "dragend");
-  expect(readPins()).toEqual(SEED_PINS);
-  await drag(pinItem("place:security"), "dragstart");
-  await drag(pinItem("place:upstream"), "dragover", -1);
-  expect(pinItem("place:upstream")?.getAttribute("data-drop")).toBe("before");
-  await drag(pinItem("place:upstream"), "drop");
-  expect(readPins()).toEqual(["place:security", "place:upstream", "place:releases"]);
-  expect(rows("Pinned")).toEqual(["Security", "Upstream", "Releases"]);
+  await drag(pinItem("entitlements"), "dragend");
+  expect(readPins()).toEqual(["legal", "schema", "entitlements"]);
+  await drag(pinItem("entitlements"), "dragstart");
+  await drag(pinItem("legal"), "dragover", -1);
+  expect(pinItem("legal")?.getAttribute("data-drop")).toBe("before");
+  await drag(pinItem("legal"), "drop");
+  expect(readPins()).toEqual(["entitlements", "legal", "schema"]);
+  expect(rows("Pinned")).toEqual(["entitlements", "legal", "schema"]);
 });
 it("ends with a gear that opens Settings, and no sweep time", async () => {
   const onSettings = vi.fn();
@@ -347,21 +344,6 @@ it("dots the gear only when Readiness needs the operator, not when ready or unch
   expect(dot()).toBeNull();
 });
 
-it("keeps a folded Pinned list folded across a fresh render, from local storage", async () => {
-  await render();
-  expect(header("Pinned")?.getAttribute("aria-expanded")).toBe("true");
-  await act(async () => header("Pinned")?.click());
-  expect(header("Pinned")?.getAttribute("aria-expanded")).toBe("false");
-  expect(container.querySelector('ul[aria-label="Pinned"]')).toBeNull();
-  expect(JSON.parse(localStorage.getItem(COLLAPSE_STORAGE_KEY) ?? "{}")).toEqual({
-    pinned: true,
-  });
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await render();
-  expect(header("Pinned")?.getAttribute("aria-expanded")).toBe("false");
-});
-
 const marks = () =>
   [...container.querySelectorAll(".sidebar-mark")].map((mark) => [
     mark.closest("[data-sidebar-row]")?.getAttribute("data-sidebar-row"),
@@ -379,51 +361,25 @@ async function nov6Evening(run: () => Promise<void>) {
   }
 }
 
-it("draws each status mark on its own row, the fixed block's and a Pinned place's wherever it sits, and nowhere else", () =>
+it("draws each status mark on its own row, Today's and Upstream's above the rule, and nowhere else", () =>
   nov6Evening(async () => {
-    storePins(["place:releases", "entitlements", "place:security", "place:upstream"]);
+    storePins(["entitlements", "schema"]);
     await render(undefined, undefined, currentBody);
     expect(marks()).toEqual([
       ["today", "count", "error", "27+"],
-      ["environment", "check", "success", ""],
-      ["engineering-system", "count", "warning", "13"],
-      ["service/entitlements", "count", "error", "3"],
       ["upstream", "count", "warning", "3+"],
-    ]);
-    await act(async () => movePin("place:upstream", "place:releases"));
-    expect(marks()[3]).toEqual(["upstream", "count", "warning", "3+"]);
-    expect(rows("Pinned")[0]).toBe("Upstream");
-  }));
-it("draws an unpinned status pin's mark nowhere", () =>
-  nov6Evening(async () => {
-    await render(undefined, undefined, currentBody);
-    for (const id of ["place:environment", "place:upstream", "place:engineering-system"])
-      await act(async () => unpin(id));
-    expect(marks()).toEqual([
-      ["today", "count", "error", "27+"],
-      ["environment", "check", "success", ""],
-      ["engineering-system", "count", "warning", "13"],
+      ["service/entitlements", "count", "error", "3"],
+      ["service/schema", "count", "warning", "2"],
     ]);
   }));
 
-it("puts each status field's sentence in its row's hover and description, a fine Environment's included", () =>
+it("puts Upstream's status sentence in its row's hover and description", () =>
   nov6Evening(async () => {
     await render(undefined, undefined, currentBody);
-    const sentence = (key: string) => {
-      const element = row(key);
-      const named =
-        element?.querySelector(".sidebar-mark")?.getAttribute("aria-label") ??
-        element?.getAttribute("aria-description") ??
-        null;
-      expect(element?.getAttribute("title")).toBe(named);
-      return named;
-    };
-    expect(sentence("environment")).toBe("Environment: Ready. v0.35.3 is ready.");
-    expect(sentence("engineering-system")).toMatch(
-      /^Template: 13 to review\. Open: partition, entitlements, /,
-    );
-    expect(sentence("upstream")).toBe("3+ rows on Upstream.");
-    expect(sentence("releases")).toBeNull();
+    const element = row("upstream");
+    const named = element?.querySelector(".sidebar-mark")?.getAttribute("aria-label");
+    expect(named).toBe("3+ rows on Upstream.");
+    expect(element?.getAttribute("title")).toBe(named);
   }));
 
 it("keeps Today's count once the Interrupt is acknowledged", () =>
@@ -442,17 +398,3 @@ it("keeps Today's count once the Interrupt is acknowledged", () =>
     );
     expect(pip()).toBe("27+");
   }));
-
-it("dots a collapsed Pinned header by its services' marks: error for Blocked, warning for Waiting, none for a check or not read", async () => {
-  storePins(["place:releases", "crs-catalog"]);
-  await render(undefined, undefined, ViewSnapshotSchema.parse(JSON.parse(unreadText)));
-  const dot = () => header("Pinned")?.querySelector(".sidebar-status-dot");
-  await act(async () => header("Pinned")?.click());
-  expect(dot()).toBeNull();
-  await act(async () => pin("legal"));
-  expect(dot()?.getAttribute("data-tone")).toBe("warning");
-  await act(async () => pin("entitlements"));
-  expect(dot()?.getAttribute("data-tone")).toBe("error");
-  await act(async () => header("Pinned")?.click());
-  expect(dot()).toBeNull();
-});

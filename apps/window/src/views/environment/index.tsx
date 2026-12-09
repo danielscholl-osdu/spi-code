@@ -48,7 +48,6 @@ import {
   TRACK_MIN_PX,
 } from "./timeline.js";
 import "./environment.css";
-import { placePin } from "../../store/pins.js";
 import { ScopeThreads } from "../../threads/ScopeThreads.js";
 
 function LineReading({ line, upstream }: { line: RepoLine; upstream: string | undefined }) {
@@ -205,7 +204,6 @@ export default function Environment({
     <Place
       {...extra}
       name={words?.place ?? routeLabel({ kind: "environment" })}
-      pin={placePin("environment")}
       ask="environment"
       reading={
         reading.content && reading.content.items.length < READING_ITEMS

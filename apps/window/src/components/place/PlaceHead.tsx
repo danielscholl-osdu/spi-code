@@ -10,7 +10,7 @@ import { statusRows } from "../sidebar/status-marks.js";
 import type { MemberPlace } from "./members.js";
 import "./place.css";
 
-const pins = {
+const STATUS_ROW = {
   environment: "place:environment",
   engineering: "place:engineering-system",
   upstream: "place:upstream",
@@ -31,7 +31,9 @@ export function PlaceHead({
   const now = useNow(30_000);
   const fields = snapshot && selectStrip(snapshot);
   const status =
-    place === "security" || place === "line" ? undefined : statusRows(snapshot, now)[pins[place]];
+    place === "security" || place === "line"
+      ? undefined
+      : statusRows(snapshot, now)[STATUS_ROW[place]];
   const field =
     place === "engineering"
       ? fields?.template

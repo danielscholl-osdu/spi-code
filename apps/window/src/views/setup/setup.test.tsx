@@ -1093,14 +1093,7 @@ it("opens Settings on Readiness when the first host state is not ready and gates
   const watchRoutes = [
     ...container.querySelectorAll<HTMLButtonElement>("nav ul button[data-sidebar-row]"),
   ].filter((button) => !["line", "settings"].includes(button.dataset.sidebarRow ?? ""));
-  expect(watchRoutes.map((button) => button.textContent)).toEqual([
-    "Today",
-    "Environment",
-    "Template",
-    "Upstream",
-    "Releases",
-    "Security",
-  ]);
+  expect(watchRoutes.map((button) => button.textContent)).toEqual(["Today", "Upstream"]);
   for (const button of watchRoutes) {
     await act(async () => button.click());
     expect(container.querySelector("main h1")?.textContent).toBe(
@@ -1112,8 +1105,8 @@ it("opens Settings on Readiness when the first host state is not ready and gates
   }
   await receive("setup.state", state());
   expect(dialog()).toBeNull();
-  expect(window.location.hash).toBe("#today/security");
-  expect(container.querySelector("main h1")?.textContent).toBe("Today");
+  expect(window.location.hash).toBe("#upstream");
+  expect(container.querySelector("main h1")?.textContent).toBe("Upstream");
   await receive("setup.state", { ...state(), watchReady: true, disabledReason: null });
   expect(container.textContent).not.toContain("Watch unavailable");
 });

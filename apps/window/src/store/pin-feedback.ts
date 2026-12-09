@@ -22,8 +22,7 @@
 // SOFTWARE.
 
 import { useSyncExternalStore } from "react";
-import { routeLabel } from "../app/navigation.js";
-import { type PinChange, pinnedPlace, restorePin, subscribePinChanges, unpin } from "./pins.js";
+import { type PinChange, restorePin, subscribePinChanges, unpin } from "./pins.js";
 
 export type PinNotice = PinChange & { serial: number; label: string };
 let notice: PinNotice | null = null;
@@ -81,12 +80,7 @@ export function observePinFeedback(listShown: () => boolean) {
         emit();
       }, 1_000);
     } else {
-      const place = pinnedPlace(change.pin);
-      notice = {
-        ...change,
-        serial: ++serial,
-        label: place ? routeLabel({ kind: place }) : change.pin,
-      };
+      notice = { ...change, serial: ++serial, label: change.pin };
       claimed = true;
       remaining = 8_000;
       schedule();

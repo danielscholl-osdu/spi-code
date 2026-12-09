@@ -137,7 +137,7 @@ it("shows the tip when focus comes back after a press elsewhere closed the popov
   await mount();
   await openPopover();
   await act(() => new Promise((done) => setTimeout(done, 50)));
-  const elsewhere = container.querySelector<HTMLElement>('[data-sidebar-row="security"]');
+  const elsewhere = container.querySelector<HTMLElement>('[data-sidebar-row="upstream"]');
   expect(elsewhere).not.toBeNull();
   await act(async () => {
     for (const type of ["pointerdown", "mousedown"])

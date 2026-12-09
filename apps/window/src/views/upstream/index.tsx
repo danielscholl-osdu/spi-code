@@ -11,10 +11,8 @@ import {
   setOpenSelection,
   useOpenSelection,
 } from "../../app/navigation.js";
-import { PinControl } from "../../components/pin/PinControl.js";
 import { placeLine } from "../../components/sweep/BeforeFirstSweep.js";
 import { openFreshness } from "../../components/sweep/reveal.js";
-import { placePin } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
 import { CALM_PARTIAL, Calm } from "../today/calm.js";
 import { countWords } from "../today/counts.js";
@@ -131,12 +129,7 @@ export default function Upstream({
   const stage = sheet && place?.stages[sheet.stage];
   return (
     <div className="today upstream-pane">
-      <TodayFrame
-        name="Upstream"
-        read={read}
-        onOpenEvidence={() => openFreshness(snapshot)}
-        end={<PinControl name="Upstream" pin={placePin("upstream")} />}
-      >
+      <TodayFrame name="Upstream" read={read} onOpenEvidence={() => openFreshness(snapshot)}>
         {snapshot && place && stage ? (
           <>
             <Flow

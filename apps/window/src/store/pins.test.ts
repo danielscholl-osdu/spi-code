@@ -3,7 +3,6 @@
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  FIXED_PINS,
   LEGACY_PINS_STORAGE_KEY,
   movePin,
   movePinBeside,
@@ -14,11 +13,17 @@ import {
   SEED_PINS,
   unpin,
   V2_PINS_STORAGE_KEY,
+  V3_PINS_STORAGE_KEY,
 } from "./pins.js";
 
 const LINE_PIN = "sheet:line";
-const FIXED = ["place:environment", "place:engineering-system"];
-const SEED = ["place:upstream", "place:releases", "place:security"];
+const PLACES = [
+  "place:upstream",
+  "place:releases",
+  "place:security",
+  "place:environment",
+  "place:engineering-system",
+];
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -52,20 +57,49 @@ function watchWrites() {
 
 const stored = (key = PINS_STORAGE_KEY) => JSON.parse(localStorage.getItem(key) ?? "null");
 
-it("seeds Upstream, Releases and Security when nothing is stored, and writes nothing", async () => {
-  expect(SEED_PINS).toEqual(SEED);
-  expect(FIXED_PINS).toEqual(FIXED);
-  expect(readPins()).toEqual(SEED);
-  expect(await restart()).toEqual(SEED);
+it("starts empty when nothing is stored, and writes nothing", async () => {
+  expect(SEED_PINS).toEqual([]);
+  expect(readPins()).toEqual([]);
+  expect(await restart()).toEqual([]);
   expect(localStorage.length).toBe(0);
 });
 
-it("reads a readable v3 list over v2 and the legacy key, dropping the retired Line pin", async () => {
+it("migrates a v3 list of places and services to the services alone, in order", async () => {
+  const v3 = JSON.stringify([
+    "place:upstream",
+    "schema",
+    "place:releases",
+    "place:security",
+    "place:environment",
+    "legal",
+    "place:engineering-system",
+  ]);
+  localStorage.setItem(V3_PINS_STORAGE_KEY, v3);
+  localStorage.setItem(V2_PINS_STORAGE_KEY, JSON.stringify(["file"]));
+  expect(readPins()).toEqual(["schema", "legal"]);
+  expect(stored()).toEqual(["schema", "legal"]);
+  expect(localStorage.getItem(V3_PINS_STORAGE_KEY)).toBe(v3);
+  expect(await restart()).toEqual(["schema", "legal"]);
+});
+
+it("changes nothing when the migration runs again", async () => {
+  localStorage.setItem(V3_PINS_STORAGE_KEY, JSON.stringify([...PLACES, "schema", "legal"]));
+  readPins();
+  const once = localStorage.getItem(PINS_STORAGE_KEY);
+  const storage = watchWrites();
+  expect(await restart()).toEqual(["schema", "legal"]);
+  vi.resetModules();
+  expect((await import("./pins.js")).readPins()).toEqual(["schema", "legal"]);
+  expect(storage.writes).toEqual([]);
+  expect(localStorage.getItem(PINS_STORAGE_KEY)).toBe(once);
+});
+
+it("reads a readable v4 list over the older keys, dropping any place or Line pin in it", async () => {
   localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["legal", LINE_PIN, "place:releases"]));
-  localStorage.setItem(V2_PINS_STORAGE_KEY, JSON.stringify(["schema"]));
+  localStorage.setItem(V3_PINS_STORAGE_KEY, JSON.stringify(["schema"]));
   localStorage.setItem(LEGACY_PINS_STORAGE_KEY, JSON.stringify(["file"]));
-  expect(readPins()).toEqual(["legal", "place:releases"]);
-  expect(await restart()).toEqual(["legal", "place:releases"]);
+  expect(readPins()).toEqual(["legal"]);
+  expect(await restart()).toEqual(["legal"]);
 });
 
 it.each([
@@ -74,37 +108,38 @@ it.each([
   ["not a list", '"legal"'],
   ["a list with a non-name", '["legal", 3]'],
   ["a list with an empty name", '["legal", ""]'],
-])("gives the seed, never v2, from a corrupt v3 entry: %s", async (_, raw) => {
-  localStorage.setItem(PINS_STORAGE_KEY, raw);
-  localStorage.setItem(V2_PINS_STORAGE_KEY, JSON.stringify(["schema"]));
-  expect(readPins()).toEqual(SEED);
-  expect(await restart()).toEqual(SEED);
+])("gives the empty seed, never an older key, from a damaged store: %s", async (_, raw) => {
+  for (const key of [PINS_STORAGE_KEY, V3_PINS_STORAGE_KEY]) {
+    localStorage.clear();
+    localStorage.setItem(key, raw);
+    localStorage.setItem(V2_PINS_STORAGE_KEY, JSON.stringify(["schema"]));
+    expect(await restart()).toEqual([]);
+  }
 });
 
-it("migrates v2 without the fixed block, keeping the other pins in order and an unpinned place unpinned", async () => {
+it("migrates v2 to its services, in order", async () => {
   const v2 = JSON.stringify([
     "place:security",
     LINE_PIN,
     "legal",
     "place:environment",
-    "place:upstream",
+    "schema",
     "place:engineering-system",
   ]);
   localStorage.setItem(V2_PINS_STORAGE_KEY, v2);
   localStorage.setItem(LEGACY_PINS_STORAGE_KEY, JSON.stringify(["file"]));
-  const migrated = ["place:security", "legal", "place:upstream"];
-  expect(readPins()).toEqual(migrated);
-  expect(stored()).toEqual(migrated);
+  expect(readPins()).toEqual(["legal", "schema"]);
+  expect(stored()).toEqual(["legal", "schema"]);
   expect(localStorage.getItem(V2_PINS_STORAGE_KEY)).toBe(v2);
-  expect(await restart()).toEqual(migrated);
+  expect(await restart()).toEqual(["legal", "schema"]);
 });
 
-it("migrates the legacy services after the seed, once", async () => {
+it("migrates the legacy services, once", async () => {
   localStorage.setItem(LEGACY_PINS_STORAGE_KEY, JSON.stringify(["legal", "schema", "legal"]));
-  expect(readPins()).toEqual([...SEED, "legal", "schema"]);
+  expect(readPins()).toEqual(["legal", "schema"]);
   pin("file");
   localStorage.setItem(LEGACY_PINS_STORAGE_KEY, JSON.stringify(["storage"]));
-  expect(await restart()).toEqual([...SEED, "legal", "schema", "file"]);
+  expect(await restart()).toEqual(["legal", "schema", "file"]);
 });
 
 it.each([
@@ -113,41 +148,41 @@ it.each([
   [V2_PINS_STORAGE_KEY, "a list with an empty name", '["legal", ""]'],
   [LEGACY_PINS_STORAGE_KEY, "not JSON", "{"],
   [LEGACY_PINS_STORAGE_KEY, "a list with a non-name", '["legal", 3]'],
-])("gives the seed from a corrupt %s entry: %s", (key, _, raw) => {
+])("gives the empty seed from a corrupt %s entry: %s", (key, _, raw) => {
   localStorage.setItem(key, raw);
-  expect(readPins()).toEqual(SEED);
+  expect(readPins()).toEqual([]);
 });
 
-it("writes v3 once on migration and leaves v2 and the legacy key as they were", async () => {
-  const v2 = JSON.stringify(["legal", LINE_PIN]);
+it("writes v4 once on migration and leaves the older keys as they were", async () => {
+  const v3 = JSON.stringify(["place:upstream", "legal", LINE_PIN]);
   const legacy = JSON.stringify(["schema"]);
-  localStorage.setItem(V2_PINS_STORAGE_KEY, v2);
+  localStorage.setItem(V3_PINS_STORAGE_KEY, v3);
   localStorage.setItem(LEGACY_PINS_STORAGE_KEY, legacy);
   const storage = watchWrites();
   readPins();
   readPins();
   expect(await restart()).toEqual(["legal"]);
   expect(storage.writes).toEqual([[PINS_STORAGE_KEY, '["legal"]']]);
-  expect(localStorage.getItem(V2_PINS_STORAGE_KEY)).toBe(v2);
+  expect(localStorage.getItem(V3_PINS_STORAGE_KEY)).toBe(v3);
   expect(localStorage.getItem(LEGACY_PINS_STORAGE_KEY)).toBe(legacy);
 });
 
-it.each([PINS_STORAGE_KEY, V2_PINS_STORAGE_KEY, LEGACY_PINS_STORAGE_KEY])(
-  "gives the seed when storage refuses the read of %s, and holds writes in the window though it would take them",
+it.each([PINS_STORAGE_KEY, V3_PINS_STORAGE_KEY, V2_PINS_STORAGE_KEY, LEGACY_PINS_STORAGE_KEY])(
+  "gives the empty seed when storage refuses the read of %s, and holds writes in the window though it would take them",
   async (key) => {
     const storage = watchWrites();
     storage.refuseRead = key;
     vi.resetModules();
     const pins = await import("./pins.js");
-    expect(pins.readPins()).toEqual(SEED);
-    pins.unpin("place:security");
+    expect(pins.readPins()).toEqual([]);
+    pins.pin("schema");
     pins.pin("legal");
-    pins.movePin("legal", "place:upstream");
-    expect(pins.readPins()).toEqual(["legal", "place:upstream", "place:releases"]);
+    pins.movePin("legal", "schema");
+    expect(pins.readPins()).toEqual(["legal", "schema"]);
     expect(storage.writes).toEqual([]);
     storage.refuseRead = undefined;
-    expect(pins.readPins()).toEqual(["legal", "place:upstream", "place:releases"]);
-    expect(await restart()).toEqual(SEED);
+    expect(pins.readPins()).toEqual(["legal", "schema"]);
+    expect(await restart()).toEqual([]);
   },
 );
 
@@ -164,7 +199,7 @@ it("holds a change in the window when storage refuses its write, and reads the s
 });
 
 it("holds the migrated list when storage refuses its write, and migrates again on the next launch", async () => {
-  localStorage.setItem(V2_PINS_STORAGE_KEY, JSON.stringify([LINE_PIN, "legal"]));
+  localStorage.setItem(V3_PINS_STORAGE_KEY, JSON.stringify(["place:upstream", "legal"]));
   const storage = watchWrites();
   storage.refuse = true;
   expect(readPins()).toEqual(["legal"]);
@@ -176,20 +211,22 @@ it("holds the migrated list when storage refuses its write, and migrates again o
   expect(stored()).toEqual(["legal"]);
 });
 
-it("refuses to pin or unpin Line, Environment and Template, and writes nothing", async () => {
+it("refuses to pin, unpin or restore a place or Line, and writes nothing", async () => {
   const storage = watchWrites();
-  const tryFixed = () => {
-    for (const id of [LINE_PIN, ...FIXED]) {
-      pin(id);
-      unpin(id);
+  const tryPlaces = async () => {
+    const pins = await import("./pins.js");
+    for (const id of [LINE_PIN, ...PLACES]) {
+      pins.pin(id);
+      pins.unpin(id);
+      pins.restorePin(id, 0);
     }
   };
-  tryFixed();
-  expect(readPins()).toEqual(SEED);
+  await tryPlaces();
+  expect(readPins()).toEqual([]);
   expect(storage.writes).toEqual([]);
   localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["legal"]));
   storage.writes.length = 0;
-  tryFixed();
+  await tryPlaces();
   expect(readPins()).toEqual(["legal"]);
   expect(storage.writes).toEqual([]);
   expect(await restart()).toEqual(["legal"]);
@@ -198,27 +235,28 @@ it("refuses to pin or unpin Line, Environment and Template, and writes nothing",
 it("adds a pin once when it is pinned again", () => {
   pin("legal");
   pin("legal");
-  expect(stored()).toEqual([...SEED, "legal"]);
+  expect(stored()).toEqual(["legal"]);
 });
 
 it("persists an unpin, a pin again and moves across a restart", async () => {
-  unpin("place:releases");
+  for (const id of ["schema", "legal", "file"]) pin(id);
+  unpin("legal");
+  movePin("file", "schema");
   pin("legal");
-  movePin("legal", "place:upstream");
-  pin("place:releases");
-  movePinBeside("place:security", "place:releases", "after");
-  expect(await restart()).toEqual(["legal", "place:upstream", "place:releases", "place:security"]);
+  movePinBeside("legal", "file", "after");
+  expect(await restart()).toEqual(["file", "legal", "schema"]);
   const pins = await import("./pins.js");
-  pins.movePinBeside("place:security", "legal", "before");
-  pins.movePin("place:releases", "place:upstream");
-  expect(await restart()).toEqual(["place:security", "legal", "place:releases", "place:upstream"]);
+  pins.movePinBeside("schema", "file", "before");
+  pins.movePin("legal", "file");
+  expect(await restart()).toEqual(["schema", "legal", "file"]);
 });
 
-it("names pins for the places and services, and none for Today tabs or a month", () => {
-  expect(pinOf({ kind: "today", tab: "forks" })).toBeUndefined();
-  expect(pinOf({ kind: "releases", section: "forming-releases" })).toBe("place:releases");
-  expect(pinOf({ kind: "engineering-system" })).toBe("place:engineering-system");
+it("names a pin for a service only: none for Upstream, Today's tabs, the old places or a month", () => {
   expect(pinOf({ kind: "service", id: "line" })).toBe("line");
+  expect(pinOf({ kind: "upstream" })).toBeUndefined();
+  expect(pinOf({ kind: "today", tab: "forks" })).toBeUndefined();
+  expect(pinOf({ kind: "releases", section: "forming-releases" })).toBeUndefined();
+  expect(pinOf({ kind: "engineering-system" })).toBeUndefined();
   expect(pinOf({ kind: "today" })).toBeUndefined();
   expect(pinOf({ kind: "release", month: "2026-10" })).toBeUndefined();
 });

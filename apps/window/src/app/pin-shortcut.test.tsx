@@ -21,7 +21,7 @@ let root: Root;
 
 beforeEach(async () => {
   window.location.hash = "";
-  localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["place:upstream"]));
+  localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["partition"]));
   harness = installSpi();
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   container = document.createElement("div");
@@ -56,12 +56,12 @@ const go = (route: Route) => act(async () => navigate(route));
 const control = () => container.querySelector<HTMLButtonElement>(".centre-end .pin-control");
 const stored = () => localStorage.getItem(PINS_STORAGE_KEY);
 
-it("pins and unpins the place or service open in the centre", async () => {
-  await go({ kind: "upstream" });
-  expect(control()?.getAttribute("aria-label")).toBe("Unpin Upstream from sidebar (Ctrl+Shift+P)");
+it("pins and unpins the service open in the centre", async () => {
+  await go({ kind: "service", id: "partition" });
+  expect(control()?.getAttribute("aria-label")).toBe("Unpin partition from sidebar (Ctrl+Shift+P)");
   await press("P");
   expect(readPins()).toEqual([]);
-  expect(control()?.getAttribute("aria-label")).toBe("Pin Upstream to sidebar (Ctrl+Shift+P)");
+  expect(control()?.getAttribute("aria-label")).toBe("Pin partition to sidebar (Ctrl+Shift+P)");
   await go({ kind: "service", id: "legal" });
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
   await press("P");
@@ -71,13 +71,17 @@ it("pins and unpins the place or service open in the centre", async () => {
   expect(control()?.getAttribute("aria-label")).toBe("Unpin legal from sidebar (⌘⇧P)");
 });
 
-it("draws no control and does nothing on Today, a release month or a fixed place", async () => {
+it("draws no control and does nothing on Upstream, Today, its tabs, a release month or an old place", async () => {
   const before = stored();
   for (const route of [
+    { kind: "upstream" },
     { kind: "today" },
+    { kind: "today", tab: "releases" },
     { kind: "release", month: "2026-11" },
     { kind: "environment" },
     { kind: "engineering-system" },
+    { kind: "releases" },
+    { kind: "security" },
   ] as const) {
     await go(route);
     expect(control()).toBeNull();
@@ -87,17 +91,17 @@ it("draws no control and does nothing on Today, a release month or a fixed place
 });
 
 it("does nothing while Settings is open", async () => {
-  await go({ kind: "releases" });
+  await go({ kind: "service", id: "legal" });
   await press(",", { ctrlKey: true });
   expect(document.querySelector("[role=dialog]")).not.toBeNull();
   await press("P");
-  expect(readPins()).toEqual(["place:upstream"]);
+  expect(readPins()).toEqual(["partition"]);
   await press("Escape", {});
   expect(document.querySelector("[role=dialog]")).toBeNull();
 });
 
-it("leaves the open place alone while Find takes the shortcut for its highlighted result", async () => {
-  await go({ kind: "upstream" });
+it("leaves the open service alone while Find takes the shortcut for its highlighted result", async () => {
+  await go({ kind: "service", id: "legal" });
   await press("k", { ctrlKey: true });
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
   await act(async () => {
@@ -106,19 +110,16 @@ it("leaves the open place alone while Find takes the shortcut for its highlighte
     input?.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
   });
   await press("P");
-  expect(readPins()).toEqual(["place:upstream", "schema"]);
+  expect(readPins()).toEqual(["partition", "schema"]);
 });
 
 const notice = () => document.querySelector<HTMLElement>(".pin-notice:not(:empty)");
 const undo = () => notice()?.querySelector<HTMLButtonElement>("button");
-async function findUpstream() {
+async function findLegal() {
   await press("k", { ctrlKey: true });
   const input = document.querySelector<HTMLInputElement>('[role="dialog"].palette input');
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-      input,
-      "Upstream",
-    );
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "legal");
     input?.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
   });
 }
@@ -126,18 +127,18 @@ async function findUpstream() {
 it.each(["sidebar menu", "top control", "Find control", "Find shortcut"])(
   "%s offers Undo and keyboard Undo at the old index, persisted each time",
   async (path) => {
-    const original = ["place:releases", "place:upstream", "legal", "place:security"];
+    const original = ["schema", "legal", "partition", "file"];
     await act(async () => {
       localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(original));
       window.dispatchEvent(new StorageEvent("storage", { key: PINS_STORAGE_KEY }));
     });
-    const id = "place:upstream";
-    const label = "Upstream";
-    await go({ kind: "upstream" });
-    if (path.startsWith("Find")) await findUpstream();
+    const id = "legal";
+    const label = "legal";
+    await go({ kind: "service", id });
+    if (path.startsWith("Find")) await findLegal();
     const remove = async () => {
       if (path === "sidebar menu") {
-        const row = container.querySelector<HTMLElement>('[data-sidebar-row="upstream"]');
+        const row = container.querySelector<HTMLElement>('[data-sidebar-row="service/legal"]');
         await act(async () =>
           row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
         );
@@ -170,23 +171,17 @@ it.each(["sidebar menu", "top control", "Find control", "Find shortcut"])(
   },
 );
 
-it("flashes a pin when Pinned is shown, but offers an undoable pin notice when collapsed or hidden", async () => {
+it("flashes a pin while the sidebar is shown, but offers an undoable notice for an unpin or while hidden", async () => {
   await go({ kind: "service", id: "legal" });
   await act(async () => control()?.click());
   expect(notice()).toBeNull();
   expect(container.querySelector('[data-pin="legal"][data-just-pinned]')).not.toBeNull();
   await act(async () => control()?.click());
-  await act(async () => undo()?.click());
-  const header = [
-    ...container.querySelectorAll<HTMLButtonElement>('[data-slot="section-header"]'),
-  ].find((button) => button.textContent === "Pinned");
-  await act(async () => header?.click());
-  await go({ kind: "service", id: "schema" });
-  await act(async () => control()?.click());
-  expect(notice()?.textContent).toBe("Pinned schema·Undo");
+  expect(notice()?.textContent).toBe("Unpinned legal·Undo");
   expect(notice()?.dataset.placement).toBe("sidebar");
   await act(async () => undo()?.click());
-  expect(readPins()).not.toContain("schema");
+  expect(readPins()).toEqual(["partition", "legal"]);
+  await go({ kind: "service", id: "schema" });
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')?.click(),
   );
@@ -204,7 +199,7 @@ it("mounts empty status regions, pauses expiry under hover and focus, and preser
   const region = document.querySelector('.pin-notice[data-placement="sidebar"]');
   expect(region?.getAttribute("role")).toBe("status");
   expect(region?.textContent).toBe("");
-  await go({ kind: "upstream" });
+  await go({ kind: "service", id: "partition" });
   await act(async () => control()?.click());
   expect(notice()).toBe(region);
   await act(async () => {
@@ -245,7 +240,7 @@ it("does not pause a later notice for focus that arrived while the region was em
   const region = document.querySelector('.pin-notice[data-placement="sidebar"]');
   expect(region?.textContent).toBe("");
   await act(async () => region?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
-  await go({ kind: "upstream" });
+  await go({ kind: "service", id: "partition" });
   await act(async () => control()?.click());
   expect(notice()).toBe(region);
   await act(async () => {
@@ -265,15 +260,15 @@ it.each(["Macintosh", "Windows"])(
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         input,
-        "Upstream",
+        "partition",
       );
       input?.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
     });
     await press("p", { ...modifier, shiftKey: true });
-    expect(notice()?.textContent).toBe("Unpinned Upstream·Undo");
+    expect(notice()?.textContent).toBe("Unpinned partition·Undo");
     await press(platform === "Macintosh" ? "Meta" : "Control", modifier);
     await press("z", modifier);
-    expect(readPins()).toEqual(["place:upstream"]);
+    expect(readPins()).toEqual(["partition"]);
     await press("p", { ...modifier, shiftKey: true });
     await press("a", {});
     const event = new KeyboardEvent("keydown", {
@@ -287,17 +282,17 @@ it.each(["Macintosh", "Windows"])(
     expect(readPins()).toEqual([]);
     expect(notice()).not.toBeNull();
     await act(async () => undo()?.click());
-    expect(readPins()).toEqual(["place:upstream"]);
+    expect(readPins()).toEqual(["partition"]);
   },
 );
 
 it("keeps the refused-write notice's words and Undo, restores this window, and reloads the accepted list", async () => {
-  const original = ["place:releases", "place:upstream", "place:security"];
+  const original = ["schema", "partition", "file"];
   await act(async () => {
     localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(original));
     window.dispatchEvent(new StorageEvent("storage", { key: PINS_STORAGE_KEY }));
   });
-  await go({ kind: "upstream" });
+  await go({ kind: "service", id: "partition" });
   const real = localStorage;
   const refused = vi.fn(() => {
     throw new Error("quota");
@@ -307,10 +302,10 @@ it("keeps the refused-write notice's words and Undo, restores this window, and r
     setItem: refused,
   });
   await act(async () => control()?.click());
-  expect(readPins()).toEqual(["place:releases", "place:security"]);
+  expect(readPins()).toEqual(["schema", "file"]);
   expect(refused).toHaveBeenCalled();
   expect(stored()).toBe(JSON.stringify(original));
-  expect(notice()?.textContent).toBe("Unpinned Upstream·Undo");
+  expect(notice()?.textContent).toBe("Unpinned partition·Undo");
   expect(undo()?.textContent).toBe("Undo");
   await act(async () => undo()?.click());
   expect(readPins()).toEqual(original);

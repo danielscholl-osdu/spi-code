@@ -60,7 +60,7 @@ import { captureSecurity, securitySnapshots } from "./smoke-security.js";
 import { captureService } from "./smoke-service.js";
 import { SECURITY_GROUP, withServiceLists } from "./smoke-service-lists.js";
 import { withSmokeServiceRuns } from "./smoke-service-runs.js";
-import { captureSidebarPins } from "./smoke-sidebar.js";
+import { captureSidebarPins, UNMARKED_SERVICE } from "./smoke-sidebar.js";
 import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
 import { captureMornings, loadMornings, type TodayCaptureContext } from "./smoke-today.js";
 import {
@@ -168,65 +168,22 @@ async function captureStatusStates(
   now: number,
   cursor: number,
 ): Promise<void> {
-  const scenes = [
-    "fine",
-    "template-review",
-    "upstream-work",
-    "maintenance",
-    "refreshing",
-    "unread",
-    "sync",
-  ] as const;
+  const scenes = ["fine", "upstream-work", "sync"] as const;
   const images: string[] = [];
   await window.webContents.executeJavaScript(`void (Date.now = () => ${now})`);
   for (const scene of scenes) {
     const body = structuredClone(snapshot);
     body.cursor = cursor++;
     delete body.briefing.nextSyncAt;
-    const environment = body.briefing.environment.facts.find(({ label }) => label === "Running");
-    assert(environment);
-    environment.tone = "ok";
-    environment.sub = "ready";
-    body.briefing.environment.deployable = "yes";
-    const holds = body.briefing.environment.lanes.find(({ id }) => id === "holds");
-    if (holds) holds.events = [];
-    const template = templateFigure(body);
-    if (scene !== "template-review") mergeTemplate(body);
-    const place = body.briefing.today?.fleet?.environment;
-    assert(place, "Status captures need the flow's environment");
+    mergeTemplate(body);
     if (scene !== "upstream-work") clearUpstreamMark(body);
-    if (scene === "maintenance" || scene === "refreshing") {
-      body.briefing.environment.deployable = "no";
-      place.state = "maintenance";
-      environment.tone = scene === "maintenance" ? "bad" : "warn";
-      environment.sub = scene === "maintenance" ? "held" : "refresh running · at deploy";
-      assert(holds);
-      holds.events.push({
-        id: "status-hold",
-        start: new Date(now - 2 * 86_400_000).toISOString(),
-        state: "held",
-        label: "2 d",
-        detail: "in maintenance for 2 d so far",
-      });
-    }
-    if (scene === "unread") {
-      environment.figure = "?";
-      body.briefing.environment.deployable = "unknown";
-      place.state = "unread";
-      delete place.version;
-      template.notRead = ["file"];
-    }
     if (scene === "sync") body.briefing.nextSyncAt = new Date(now + 6_000_000).toISOString();
     fixture(window, "view.snapshot", ViewSnapshotSchema.parse(body));
     const pin = (status: string, classification: string) =>
       `document.querySelector('[data-status=${status}][data-classification=${classification}]')`;
     const ready = {
-      fine: `${pin("environment", "fine")} && ${pin("template", "fine")}`,
-      "template-review": `${pin("template", "pending")}?.title.includes("to review")`,
+      fine: `${pin("next-sync", "unread")} && !document.querySelector("[data-sidebar-row=upstream] .sidebar-mark")`,
       "upstream-work": `${pin("upstream", "pending")}?.title.includes("on Upstream")`,
-      maintenance: `${pin("environment", "maintenance")}?.title.includes("Maintenance 2 d")`,
-      refreshing: `${pin("environment", "maintenance")}?.title.includes("refresh running")`,
-      unread: `${pin("environment", "unread")} && ${pin("template", "unread")}`,
       sync: `${pin("next-sync", "soon")}?.title.startsWith("Next upstream sync")`,
     }[scene];
     await rendered(window, ready);
@@ -367,11 +324,11 @@ async function captureSweepStates(
   );
 }
 
-const PINS_KEY = "spi-code.sidebar.pins.v3";
+const PINS_KEY = "spi-code.sidebar.pins.v4";
 
 /**
- * Find or ask with Today's tabs as results that draw no pin control, Upstream
- * and entitlements pinned, and the unpinned partition highlighted, so its hollow pin shows.
+ * Find or ask with Upstream and Today's tabs as results that draw no pin control, entitlements
+ * pinned, and the unpinned partition highlighted, so its hollow pin shows.
  */
 async function captureFindPins(
   window: BrowserWindow,
@@ -382,7 +339,7 @@ async function captureFindPins(
   const saved: string | null = await window.webContents.executeJavaScript(
     `localStorage.getItem(${key})`,
   );
-  const pins = ["place:upstream", "entitlements"];
+  const pins = ["entitlements"];
   const store = (value: string | null) =>
     window.webContents.executeJavaScript(`{
       const value = ${JSON.stringify(value)};
@@ -410,7 +367,7 @@ async function captureFindPins(
     })()`);
     await rendered(
       window,
-      'document.querySelector(".palette-row[data-highlighted][data-pin-state=unpinned] .palette-label")?.textContent === "partition" && document.querySelector(".palette-row[data-pin-state=pinned]") && [...document.querySelectorAll(".palette-row:not([data-pin-state]) .palette-label")].some((label) => label.textContent === "Template")',
+      'document.querySelector(".palette-row[data-highlighted][data-pin-state=unpinned] .palette-label")?.textContent === "partition" && document.querySelector(".palette-row[data-pin-state=pinned]") && ["Upstream", "Template"].every((name) => [...document.querySelectorAll(".palette-row:not([data-pin-state]) .palette-label")].some((label) => label.textContent === name))',
     );
     const bounds = await window.webContents.executeJavaScript(`(() => {
       const rect = document.querySelector("[role=dialog].palette").getBoundingClientRect();
@@ -420,7 +377,7 @@ async function captureFindPins(
     writeFileSync(join(output, file), (await window.webContents.capturePage(bounds)).toPNG());
     writeFileSync(
       join(output, `find-pins-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Find or ask pins</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask pins / ${appearance}</h1><p>Design: epic spicode-1l9 and its rulings. Template and Stack are Today results and draw no pin control; Upstream and entitlements are pinned (filled); partition is highlighted and unpinned (hollow).</p><img src="${file}" alt="Find or ask with pinned and unpinned results and Today's tabs">`,
+      `<!doctype html><meta charset="utf-8"><title>Find or ask pins</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask pins / ${appearance}</h1><p>Design: epic spicode-1l9 and its rulings. Upstream, Template and Stack draw no pin control; entitlements is pinned (filled); partition is highlighted and unpinned (hollow).</p><img src="${file}" alt="Find or ask with pinned and unpinned results and Today's tabs">`,
     );
     await window.webContents.executeJavaScript(
       'document.querySelector("[role=dialog].palette input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))',
@@ -1385,7 +1342,7 @@ export async function captureSmokeViews(
                 status: "incomplete",
               });
             await window.webContents.executeJavaScript(`{
-              const key = "spi-code.sidebar.pins.v3";
+              const key = "spi-code.sidebar.pins.v4";
               localStorage.setItem(key, ${JSON.stringify(JSON.stringify(services.map(({ id }) => id.slice(8))))});
               window.dispatchEvent(new StorageEvent("storage", { key }));
             }`);
@@ -1619,7 +1576,7 @@ export async function captureSmokeViews(
           }
           if (surface.id === "strip-20")
             await window.webContents.executeJavaScript(`{
-              const key = "spi-code.sidebar.pins.v3";
+              const key = "spi-code.sidebar.pins.v4";
               localStorage.removeItem(key);
               window.dispatchEvent(new StorageEvent("storage", { key }));
             }`);
@@ -1687,7 +1644,11 @@ export async function captureSmokeViews(
             scheduledCursor + 200,
           );
           await captureFindPins(window, output, appearance);
-          fixture(window, "view.snapshot", { ...snapshot, cursor: scheduledCursor + 300 });
+          fixture(window, "view.snapshot", {
+            ...snapshot,
+            cursor: scheduledCursor + 300,
+            tree: [...snapshot.tree, { id: `service:${UNMARKED_SERVICE}`, status: "incomplete" }],
+          });
           await captureSidebarPins(window, output, appearance, (condition) =>
             rendered(window, condition),
           );

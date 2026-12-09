@@ -5,9 +5,7 @@ import { type SecurityPane as Pane, SECURITY_NOT_READ } from "@spi-code/contract
 import { useRef } from "react";
 import { useStore } from "zustand";
 import { PaneTitle } from "../../../app/title-row.js";
-import { PinControl } from "../../../components/pin/PinControl.js";
 import { useInTodayTab } from "../../../components/place/in-tab.js";
-import { placePin } from "../../../store/pins.js";
 import { type createWatchStore, watchStore } from "../../../store/watch.js";
 import { ByRepository } from "./ByRepository.js";
 import { ByRule } from "./ByRule.js";
@@ -92,7 +90,7 @@ export function SecurityPane({
 
 function Title() {
   return (
-    <PaneTitle end={<PinControl pin={placePin("security")} name="Security" />}>
+    <PaneTitle>
       <h1 data-place>Security</h1>
     </PaneTitle>
   );

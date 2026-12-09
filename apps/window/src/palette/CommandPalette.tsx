@@ -36,7 +36,7 @@ import {
 import { isMacPlatform, matchesShiftShortcut, shiftShortcutLabel } from "../app/shortcuts.js";
 import { PinControl } from "../components/pin/PinControl.js";
 import { ServiceMark, serviceMark } from "../components/sidebar/service-mark.js";
-import { isFixedPin, pin, togglePin, usePins } from "../store/pins.js";
+import { pin, togglePin, usePins } from "../store/pins.js";
 import type { createWatchStore } from "../store/watch.js";
 import { scopeOfRoute } from "../threads/scopes.js";
 import { askFromFind } from "../threads/start.js";
@@ -52,12 +52,11 @@ import {
 } from "./palette.logic.js";
 import "./palette.css";
 
-type PinState = "unpinned" | "pinned" | "always";
+type PinState = "unpinned" | "pinned";
 
 const PIN_STATE_NAME: Readonly<Record<PinState, string>> = {
   unpinned: "not pinned",
   pinned: "pinned",
-  always: "always in the sidebar",
 };
 
 const TODAY = { kind: "today" } as const;
@@ -65,15 +64,14 @@ const TODAY = { kind: "today" } as const;
 const TODAY_VALUE = "route:today";
 
 function pinStateOf(id: string, pins: readonly string[]): PinState {
-  if (isFixedPin(id)) return "always";
   return pins.includes(id) ? "pinned" : "unpinned";
 }
 
 /**
  * Find (PS-12): Go to, Services, and Today's Blocked, To do and Backlog rows. The shell
  * opens it from ⌘K or Ctrl+K (through PanelControls' shortcuts) and from the sidebar's field. ⏎
- * opens a result; ⌘↩ (Ctrl+Enter) opens a place or a service and pins it, leaving a pin where it
- * is; the sidebar's fixed block opens unpinned. ⌘⇧P (Ctrl+Shift+P) pins or unpins the highlighted result in place, as its pointer-only
+ * opens a result; ⌘↩ (Ctrl+Enter) opens a service and pins it, leaving a pin where it is; any
+ * other result opens unpinned. ⌘⇧P (Ctrl+Shift+P) pins or unpins the highlighted result in place, as its pointer-only
  * pin control does. Esc closes it and focus returns to the opener.
  */
 export function CommandPalette({
@@ -248,7 +246,7 @@ function PaletteContent({
           if (matchesShiftShortcut(event, "p")) {
             event.preventDefault();
             const id = highlightedItem?.pin;
-            if (id && !isFixedPin(id)) togglePin(id);
+            if (id) togglePin(id);
           }
         }}
       />

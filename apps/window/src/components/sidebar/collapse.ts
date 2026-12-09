@@ -3,15 +3,12 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-export const SIDEBAR_GROUPS = ["pinned", "settled"] as const;
+export const SIDEBAR_GROUPS = ["settled"] as const;
 export type SidebarGroupId = (typeof SIDEBAR_GROUPS)[number];
 type CollapseChoices = Partial<Record<SidebarGroupId, boolean>>;
 
 export const COLLAPSE_STORAGE_KEY = "spi-code.sidebar.collapsed";
-const DEFAULT_COLLAPSED: Record<SidebarGroupId, boolean> = {
-  pinned: false,
-  settled: true,
-};
+const DEFAULT_COLLAPSED: Record<SidebarGroupId, boolean> = { settled: true };
 
 const listeners = new Set<() => void>();
 let cached: { raw: string | null; choices: CollapseChoices } | undefined;

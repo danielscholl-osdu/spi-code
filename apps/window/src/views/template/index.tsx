@@ -25,7 +25,6 @@ import { QueueRow } from "./QueueRow.js";
 import { Rollout, rolloutLadder } from "./Rollout.js";
 import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
 import "./template.css";
-import { placePin } from "../../store/pins.js";
 import { ScopeThreads } from "../../threads/ScopeThreads.js";
 
 const ROLLOUT = "rollout";
@@ -122,7 +121,6 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
     <div className="inbox template" data-view-pane="engineering-system" ref={pane}>
       <Place
         name="Template"
-        pin={placePin("engineering-system")}
         ask="template"
         reading={reading}
         snapshot={snapshot}

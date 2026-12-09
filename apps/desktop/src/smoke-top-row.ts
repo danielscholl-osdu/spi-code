@@ -7,10 +7,11 @@ import { join } from "node:path";
 import type { BrowserWindow } from "electron";
 import type { SmokeGeometry } from "./smoke-geometry.js";
 
-const PINS_KEY = "spi-code.sidebar.pins.v3";
+const PINS_KEY = "spi-code.sidebar.pins.v4";
+const PINNED = "entitlements";
 const STATES = [
-  { route: "upstream", place: "Upstream", pinned: true, ask: false },
-  { route: "service/partition", place: "partition", pinned: false, ask: true },
+  { route: `service/${PINNED}`, place: PINNED, pinned: true },
+  { route: "service/partition", place: "partition", pinned: false },
 ] as const;
 
 /** Each broken rule the pin-end geometry must reject, and the width it is shown at. */
@@ -47,9 +48,9 @@ export const PIN_END_PROBE = `(() => {
 })()`;
 
 /**
- * The top row's pin control on a pinned place and an unpinned service: the pin-end geometry
- * at each width, captures at 1440 and 740 px (and the pinned control
- * hovered), and the two broken rules rejected in light.
+ * The top row's pin control on a pinned and an unpinned service, and none on Upstream: the
+ * pin-end geometry at each width, captures at 1440 and 740 px (and the pinned control hovered),
+ * and the two broken rules rejected in light.
  */
 export async function captureTopRowPins(
   window: BrowserWindow,
@@ -72,15 +73,24 @@ export async function captureTopRowPins(
   const measured: { state: string; geometry: SmokeGeometry }[] = [];
   const figures: string[] = [];
   let rejected: string[] = [];
-  await store(JSON.stringify(["place:upstream"]));
+  await store(JSON.stringify([PINNED]));
   try {
-    for (const { route, place, pinned, ask } of STATES) {
+    await js(`location.hash = "#upstream"`);
+    await rendered(
+      `document.querySelector("[data-place]")?.textContent === "Upstream" && document.querySelector(".upstream-pane")`,
+    );
+    assert.equal(
+      await js<number>(`document.querySelectorAll(".pin-control").length`),
+      0,
+      "Upstream draws a pin control",
+    );
+    for (const { route, place, pinned } of STATES) {
       await js(`location.hash = ${JSON.stringify(`#${route}`)}`);
       await rendered(
         `document.querySelector("[data-place]")?.textContent === ${JSON.stringify(place)} && document.querySelector(".centre-end .pin-control[data-pinned=${pinned}]")`,
       );
       const asks = await js<number>(`document.querySelectorAll(".centre-end > .ask-in").length`);
-      assert.equal(asks, ask ? 1 : 0, `${place} top row ${ask ? "lacks" : "has"} Ask`);
+      assert.equal(asks, 1, `${place} top row lacks Ask`);
       assert.equal(
         await js(
           `document.querySelectorAll("#app-right-panel, [aria-controls=app-right-panel]").length`,
@@ -91,10 +101,7 @@ export async function captureTopRowPins(
       await rendered("true");
       const state = `${pinned ? "pinned" : "unpinned"}`;
       const geometry = await measure();
-      assert(
-        !ask || (geometry.rule === "pin-end" && geometry.ask),
-        `${place} top row measured no Ask`,
-      );
+      assert(geometry.rule === "pin-end" && geometry.ask, `${place} top row measured no Ask`);
       measured.push({ state, geometry });
       if (captured) {
         const file = `top-row-${state}-${width}-${appearance}.png`;
@@ -120,7 +127,7 @@ export async function captureTopRowPins(
   if (captured)
     writeFileSync(
       join(output, `top-row-pins-${width}-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Top-row pin control</title><style>body{font:14px system-ui;padding:24px}figure{margin:16px 0}img{max-width:100%;border:1px solid #888}</style><h1>Top-row pin control / ${width} px / ${appearance}</h1><p>Design: epic spicode-1l9, PS-11 and PS-17. Upstream pinned (filled), partition unpinned (hollow) with Ask after it; the pin control sits at the end of the top row, or 6 px before Ask.</p>${figures.join("")}`,
+      `<!doctype html><meta charset="utf-8"><title>Top-row pin control</title><style>body{font:14px system-ui;padding:24px}figure{margin:16px 0}img{max-width:100%;border:1px solid #888}</style><h1>Top-row pin control / ${width} px / ${appearance}</h1><p>Design: epic spicode-1l9, PS-11 and PS-17; design/spi-code-today-tabs.md decision 17 (Upstream has no pin). ${PINNED} pinned (filled) and partition unpinned (hollow), each with Ask after it; the pin control sits 6 px before Ask.</p>${figures.join("")}`,
     );
 }
 

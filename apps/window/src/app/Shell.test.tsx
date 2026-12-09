@@ -209,13 +209,19 @@ it("names every navigated place in the centre header and keeps it in the documen
     const line = () => container.querySelector("main .place-before-sweep")?.textContent;
     const today = () =>
       container.querySelector('[data-sidebar-row="today"]')?.getAttribute("aria-current");
-    for (const [label, hash, opens] of [
-      ["Today", "#today", undefined],
-      ["Template", "#today/template", "Template"],
-      ["Environment", "#today/stack", "Environment"],
-      ["Releases", "#today/releases", "Releases"],
+    for (const [hash, opens] of [
+      ["#today", undefined],
+      ["#today/template", "Template"],
+      ["#today/stack", "Environment"],
+      ["#today/releases", "Releases"],
     ] as const) {
-      await act(async () => button(label)?.click());
+      await act(async () => {
+        if (hash === "#today") button("Today")?.click();
+        else {
+          window.location.hash = hash;
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        }
+      });
       expect(window.location.hash).toBe(hash);
       expect(container.querySelector("main h1")?.textContent).toBe("Today");
       expect(place()).toBe("Today");

@@ -795,9 +795,9 @@ export const measures = (
   item.selector.includes(selector) &&
   (timed ? item.text.startsWith(`${text} `) : item.text === text);
 
-const PINS_KEY = "spi-code.sidebar.pins.v3";
+const PINS_KEY = "spi-code.sidebar.pins.v4";
 const PINNED_STOPPED = "entitlements";
-const PINS = ["place:upstream", "place:releases", "place:security", PINNED_STOPPED];
+const PINS = [PINNED_STOPPED];
 const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: "3" };
 const PINNED: Required = {
   rest: [BLOCKED_MARK],
@@ -805,7 +805,6 @@ const PINNED: Required = {
     { selector: "sidebar-row-label", text: PINNED_STOPPED },
     BLOCKED_MARK,
     { selector: "sidebar-mark[data-tone=warning]", text: "3+" },
-    { selector: "sidebar-mark[data-tone=warning]", text: "13" },
   ],
 };
 const UPSTREAM_STAGES = [
@@ -821,14 +820,13 @@ const pinControl = (name: string, pinned: boolean) => ({
 });
 const FIND_ROWS = [
   { selector: "palette-label", text: "Stack" },
-  { selector: "[data-pin-state=pinned]", text: "Upstream" },
+  { selector: "palette-label", text: "Upstream" },
   { selector: "[data-pin-state=pinned]", text: PINNED_STOPPED },
   { selector: "[data-pin-state=unpinned]", text: FIND_UNPINNED },
-  pinControl("Upstream", true),
+  pinControl(PINNED_STOPPED, true),
   pinControl(FIND_UNPINNED, false),
 ];
 const FIND: Required = { rest: FIND_ROWS, hover: FIND_ROWS };
-const TOP_PINNED = pinControl("Upstream", true);
 const TOP_UNPINNED = pinControl(FIND_UNPINNED, false);
 const BLOCKED_ROW = "conflict:entitlements:121";
 const SERVICE_BLOCKED = [
@@ -1183,7 +1181,7 @@ export async function assertRenderedContrast(
     fixture(window, "view.snapshot", { ...nov6, cursor: cursor++ });
     await js('location.hash = "#upstream"');
     await rendered(window, 'document.querySelector(".upstream-pane .fleet")');
-    await everyShade("upstream", ".upstream-pane", { rest: [TOP_PINNED], hover: [TOP_PINNED] });
+    await everyShade("upstream", ".upstream-pane");
     await js('document.querySelector(".upstream-pane .yours-head-button").click()');
     await rendered(window, 'document.querySelector(".upstream-pane .upstream-opened")');
     const upstreamAsk = [{ selector: ".ask-about", text: "Ask about this" }];

@@ -3,13 +3,13 @@
 
 import { useState } from "react";
 import { shiftShortcutLabel } from "../../app/shortcuts.js";
-import { isFixedPin, togglePin, usePins } from "../../store/pins.js";
+import { isPinnable, togglePin, usePins } from "../../store/pins.js";
 import { Icon } from "../icons/Icon.js";
 import "./pin-control.css";
 
 /**
  * The one pin control (PS-17): a hollow pin while unpinned, a filled pin while pinned that turns
- * to pin-off on hover or focus. None for the sidebar's fixed block.
+ * to pin-off on hover or focus. None for anything but a service.
  */
 export function PinControl({
   pin,
@@ -29,7 +29,7 @@ export function PinControl({
 }) {
   const pinned = usePins().includes(pin);
   const [fresh, setFresh] = useState(false);
-  if (isFixedPin(pin)) return null;
+  if (!isPinnable(pin)) return null;
   const label = `${pinned ? `Unpin ${name} from sidebar` : `Pin ${name} to sidebar`}${
     shortcut ? ` (${shiftShortcutLabel("p")})` : ""
   }`;

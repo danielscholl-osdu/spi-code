@@ -266,8 +266,8 @@ it.each([
   expect(parseRoute(window.location.hash)).toEqual({ kind: "upstream" });
 });
 
-it("opens from its pinned row on the stage last chosen", async () => {
-  localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["place:upstream"]));
+it("opens from its row under Today, with no pin stored, on the stage last chosen", async () => {
+  localStorage.setItem(PINS_STORAGE_KEY, "[]");
   window.location.hash = "#today";
   upstreamSession.setState({ stage: "synced" });
   await render(homes(), false, <Shell />);

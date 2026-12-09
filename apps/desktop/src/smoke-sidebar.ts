@@ -98,23 +98,19 @@ function sidebarMarks(only: string | null) {
 
 type Measured = { row: string; group: SidebarRow["group"]; marks: SidebarMark[] }[];
 
-const PINS_KEY = "spi-code.sidebar.pins.v3";
+const PINS_KEY = "spi-code.sidebar.pins.v4";
 const HOVERED = "entitlements";
-/** A blocked service, two waiting ones, Upstream, and Releases and Security. */
-const PINS = [
-  "place:upstream",
-  HOVERED,
-  "legal",
-  "schema",
-  "place:releases",
-  "place:security",
-] as const;
+/** A service the snapshot's tree names without a home, so its row draws no mark. */
+export const UNMARKED_SERVICE = "smoke-unmarked";
+/** A blocked service, two waiting ones, and one that draws no mark. */
+const PINS = [HOVERED, "legal", "schema", UNMARKED_SERVICE] as const;
 /** The old hover hide, without the unpin button it once made room for. */
 const OLD_HOVER_HIDE = ".pin-item:hover .sidebar-mark { visibility: hidden; }";
 
 /**
- * The sidebar with stored pins: the hover rule on every fixed and Pinned row, its broken-rule
- * proof in light, and captures at rest, with a Pinned row hovered, and with its menu open.
+ * The sidebar with stored pins: the hover rule on Today, Upstream and every pinned row, its
+ * broken-rule proof in light, and captures at rest, with a pinned row hovered, and with its menu
+ * open. The caller's snapshot names UNMARKED_SERVICE in its tree.
  */
 export async function captureSidebarPins(
   window: BrowserWindow,
@@ -191,7 +187,20 @@ export async function captureSidebarPins(
   await store(JSON.stringify(PINS));
   try {
     await rendered(
-      `${JSON.stringify(PINS.map((pin) => (pin.startsWith("place:") ? pin.slice(6) : `service/${pin}`)))}.every((row) => document.querySelector('#app-sidebar [data-group=pinned] [data-sidebar-row="' + row + '"]')) && document.querySelector('[data-sidebar-row=${hoveredRow}] .sidebar-mark')`,
+      `${JSON.stringify(PINS.map((pin) => `service/${pin}`))}.every((row) => document.querySelector('#app-sidebar [data-group=pinned] [data-sidebar-row="' + row + '"]')) && document.querySelector('#app-sidebar [data-group=fixed] [data-sidebar-row=upstream]') && document.querySelector('[data-sidebar-row=${hoveredRow}] .sidebar-mark')`,
+    );
+    assert.deepEqual(
+      await js<string[]>(
+        `[...document.querySelectorAll("#app-sidebar [data-group=fixed] [data-sidebar-row]")].map((row) => row.getAttribute("data-sidebar-row"))`,
+      ),
+      ["today", "upstream"],
+      "Sidebar top holds Today and Upstream only",
+    );
+    assert(
+      await js<boolean>(
+        `!!document.querySelector("#app-sidebar ul[aria-label=Program] + hr.sidebar-rule") && ![...document.querySelectorAll("#app-sidebar [data-slot=section-header]")].some((header) => header.textContent.startsWith("Pinned"))`,
+      ),
+      "Sidebar draws a rule under Upstream and no Pinned header",
     );
     const rows = await measure();
     assertSidebarHover(rows);
@@ -254,7 +263,7 @@ export async function captureSidebarPins(
     await rendered(`!document.querySelector('[data-pin-menu="${HOVERED}"]')`);
     writeFileSync(
       join(output, `sidebar-pins-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Sidebar pins</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}</style><h1>Sidebar pins / ${appearance}</h1><p>Design: epic spicode-1l9 and prototype spicode-e2z (proto-pins-sidebar.png). Today, Environment and Template are the fixed block; Pinned holds Upstream, entitlements (blocked, a filled count), legal and schema (waiting, an outlined count), Releases and Security. Hovering adds only the background and the grip.</p><figure><figcaption>At rest</figcaption><img src="sidebar-pins-rest-${appearance}.png" alt="Sidebar at rest"></figure><figure><figcaption>${HOVERED} hovered</figcaption><img src="sidebar-pins-hover-${appearance}.png" alt="Sidebar with a Pinned row hovered"></figure><figure><figcaption>${HOVERED} menu open</figcaption><img src="sidebar-pins-menu-${appearance}.png" alt="Sidebar with a Pinned row's menu open"></figure>`,
+      `<!doctype html><meta charset="utf-8"><title>Sidebar pins</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}</style><h1>Sidebar pins / ${appearance}</h1><p>Design: design/spi-code-today-tabs.md decisions 17 and 18 (epic spicode-fs6m). Today and Upstream sit at the top with no pin, then a thin rule, then the pinned services: entitlements (blocked, a filled count), legal and schema (waiting, an outlined count) and ${UNMARKED_SERVICE} (no mark). No Environment or Template row and no Pinned header. Hovering adds only the background and the grip.</p><figure><figcaption>At rest</figcaption><img src="sidebar-pins-rest-${appearance}.png" alt="Sidebar at rest"></figure><figure><figcaption>${HOVERED} hovered</figcaption><img src="sidebar-pins-hover-${appearance}.png" alt="Sidebar with a Pinned row hovered"></figure><figure><figcaption>${HOVERED} menu open</figcaption><img src="sidebar-pins-menu-${appearance}.png" alt="Sidebar with a Pinned row's menu open"></figure>`,
     );
   } finally {
     await unforce();

@@ -16,9 +16,9 @@ const same = (row: string, group: SidebarRow["group"], marks: SidebarMark[]): Si
   hover: marks,
 });
 const rows: SidebarRow[] = [
-  same("line", "fixed", [mark("sidebar-mark", "1", 170), mark("sidebar-mark", "13")]),
+  same("upstream", "fixed", [mark("sidebar-mark", "1", 170), mark("sidebar-mark", "13")]),
   same("service/entitlements", "pinned", [mark("sidebar-mark", "2")]),
-  same("releases", "pinned", []),
+  same("service/smoke-unmarked", "pinned", []),
 ];
 const hovered = (row: string, hover: SidebarMark[]) =>
   rows.map((item) => (item.row === row ? { ...item, hover } : item));
@@ -33,12 +33,12 @@ it("rejects the old hover hide, a mark that moves, and a mark drawn only on hove
   );
   expect(() =>
     assertSidebarHover(
-      hovered("line", [mark("sidebar-mark", "1", 170), mark("sidebar-mark", "13", 166)]),
+      hovered("upstream", [mark("sidebar-mark", "1", 170), mark("sidebar-mark", "13", 166)]),
     ),
-  ).toThrow('line moves sidebar-mark "13" from 190,120 40x17 to 166,120 40x17');
-  expect(() => assertSidebarHover(hovered("releases", [mark("sidebar-mark", "check")]))).toThrow(
-    'releases draws sidebar-mark "check" only on hover',
-  );
+  ).toThrow('upstream moves sidebar-mark "13" from 190,120 40x17 to 166,120 40x17');
+  expect(() =>
+    assertSidebarHover(hovered("service/smoke-unmarked", [mark("sidebar-mark", "check")])),
+  ).toThrow('service/smoke-unmarked draws sidebar-mark "check" only on hover');
 });
 
 it("needs fixed rows and Pinned rows with and without a mark to prove anything", () => {
@@ -48,7 +48,7 @@ it("needs fixed rows and Pinned rows with and without a mark to prove anything",
   expect(() =>
     assertSidebarHover(rows.filter(({ row }) => row !== "service/entitlements")),
   ).toThrow("needs a Pinned row that draws a mark or word");
-  expect(() => assertSidebarHover(rows.filter(({ row }) => row !== "releases"))).toThrow(
-    "needs a Pinned row that draws none",
-  );
+  expect(() =>
+    assertSidebarHover(rows.filter(({ row }) => row !== "service/smoke-unmarked")),
+  ).toThrow("needs a Pinned row that draws none");
 });

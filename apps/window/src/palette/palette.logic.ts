@@ -65,7 +65,7 @@ export type PaletteItem = {
   figures?: TabFigures;
   children?: PaletteGroup;
   target: PaletteTarget;
-  /** What ⌘↩ pins besides opening it; Today, Settings and Today's rows pin nothing. */
+  /** The service ⌘↩ pins besides opening it; no other result pins anything. */
   pin?: string;
 };
 

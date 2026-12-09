@@ -5,60 +5,28 @@ import { useSyncExternalStore } from "react";
 import type { Destination } from "../app/navigation.js";
 
 /**
- * Pins (PS-08): the sidebar's Pinned list, in the operator's order. A pin is a place or a service by
- * its id. Environment and Template sit in the sidebar's fixed block and are never in
- * the list. A service pin stays in storage when the snapshot stops naming that service; the sidebar
- * draws only the pins it can open.
+ * Pins (PS-08): the services the sidebar always keeps, in the operator's order. Today and Upstream
+ * sit above them and are never pins. A service pin stays in storage when the snapshot stops naming
+ * that service; the sidebar draws only the pins it can open.
  */
-export const PINS_STORAGE_KEY = "spi-code.sidebar.pins.v3";
-/** The list before the fixed block, migrated once into PINS_STORAGE_KEY. */
+export const PINS_STORAGE_KEY = "spi-code.sidebar.pins.v4";
+/** Places and services, migrated once into PINS_STORAGE_KEY without the places. */
+export const V3_PINS_STORAGE_KEY = "spi-code.sidebar.pins.v3";
+/** The list before the fixed block, read only when V3_PINS_STORAGE_KEY is absent. */
 export const V2_PINS_STORAGE_KEY = "spi-code.sidebar.pins.v2";
 /** Services only, from before V2_PINS_STORAGE_KEY. */
 export const LEGACY_PINS_STORAGE_KEY = "spi-code.sidebar.pins";
 
-const RETIRED_LINE_PIN = "sheet:line";
-const PLACE_KINDS = [
-  "upstream",
-  "environment",
-  "engineering-system",
-  "releases",
-  "security",
-] as const;
-export type PinnedPlace = (typeof PLACE_KINDS)[number];
-export const placePin = (kind: PinnedPlace) => `place:${kind}`;
-export const SEED_PINS: readonly string[] = [
-  placePin("upstream"),
-  placePin("releases"),
-  placePin("security"),
-];
-/** The sidebar's fixed block below Today: never pinned, unpinned or stored. */
-export const FIXED_PINS: readonly string[] = [
-  placePin("environment"),
-  placePin("engineering-system"),
-];
+export const SEED_PINS: readonly string[] = [];
 
-export function isFixedPin(id: string) {
-  return FIXED_PINS.includes(id);
+/** A service's id; the retired place and sheet pins (`place:upstream`, `sheet:line`) are not. */
+export function isPinnable(id: string) {
+  return !id.startsWith("place:") && !id.startsWith("sheet:");
 }
 
-/** The pin a destination is kept under; Today and a release month have none. */
+/** The pin a destination is kept under: only a service has one. */
 export function pinOf(destination: Destination): string | undefined {
-  switch (destination.kind) {
-    case "service":
-      return destination.id;
-    case "today":
-    case "release":
-    case "evidence":
-    case "thread":
-      return undefined;
-    default:
-      return placePin(destination.kind);
-  }
-}
-
-/** The place a pin opens, if it names one. */
-export function pinnedPlace(id: string): PinnedPlace | undefined {
-  return PLACE_KINDS.find((kind) => placePin(kind) === id);
+  return destination.kind === "service" ? destination.id : undefined;
 }
 
 /** `undefined` when storage refuses the read. */
@@ -80,33 +48,39 @@ function parse(raw: string): string[] | undefined {
   return undefined;
 }
 
-const unavailable = (id: string) => id === RETIRED_LINE_PIN || isFixedPin(id);
-
-function withoutFixed(pins: readonly string[]): readonly string[] {
-  return pins.some(unavailable) ? pins.filter((id) => !unavailable(id)) : pins;
+function servicesOnly(pins: readonly string[]): readonly string[] {
+  return pins.every(isPinnable) ? pins : pins.filter(isPinnable);
 }
 
-/** What each key held at a read; `undefined` when storage refused it, `null` when absent. */
-type Raw = { current: Read; v2: Read; legacy: Read };
+/** What each key held at a read, newest first; `undefined` when storage refused it, `null` when absent. */
+type Raw = readonly Read[];
 type Read = string | null | undefined;
+const KEYS = [
+  PINS_STORAGE_KEY,
+  V3_PINS_STORAGE_KEY,
+  V2_PINS_STORAGE_KEY,
+  LEGACY_PINS_STORAGE_KEY,
+] as const;
 
-function resolve({ current, v2, legacy }: Raw): readonly string[] {
-  if (typeof current === "string") return withoutFixed(parse(current) ?? SEED_PINS);
-  if (typeof v2 === "string") return withoutFixed(parse(v2) ?? SEED_PINS);
-  if (typeof legacy !== "string") return SEED_PINS;
-  const services = parse(legacy);
-  return services ? withoutFixed([...new Set([...SEED_PINS, ...services])]) : SEED_PINS;
+/** The newest key that holds anything decides; a corrupt one gives the seed, never an older key. */
+function resolve(raw: Raw): readonly string[] {
+  const found = raw.find((value) => typeof value === "string");
+  return typeof found === "string" ? servicesOnly(parse(found) ?? SEED_PINS) : SEED_PINS;
 }
 
+/** Reads each key until one is present or refused. */
 function readRaw(): Raw {
-  const current = read(PINS_STORAGE_KEY);
-  const v2 = current === null ? read(V2_PINS_STORAGE_KEY) : null;
-  const legacy = current === null && v2 === null ? read(LEGACY_PINS_STORAGE_KEY) : null;
-  return { current, v2, legacy };
+  const raw: Read[] = [];
+  for (const key of KEYS) {
+    const value = read(key);
+    raw.push(value);
+    if (value !== null) break;
+  }
+  return raw;
 }
 
 const sameRaw = (a: Raw, b: Raw) =>
-  a.current === b.current && a.v2 === b.v2 && a.legacy === b.legacy;
+  a.length === b.length && a.every((value, index) => value === b[index]);
 
 const listeners = new Set<() => void>();
 /** The list last read or written, with the storage it came from; a refused write holds it here. */
@@ -128,14 +102,14 @@ function store(pins: readonly string[]): boolean {
     cached = { raw: readRaw(), pins };
     return false;
   }
-  cached = { raw: { current: value, v2: null, legacy: null }, pins };
+  cached = { raw: [value], pins };
   return true;
 }
 
 export function readPins(): readonly string[] {
   if (held) return held;
   const raw = readRaw();
-  if (raw.current === undefined || raw.v2 === undefined || raw.legacy === undefined) {
+  if (raw.includes(undefined)) {
     held = cached?.pins ?? resolve(raw);
     return held;
   }
@@ -143,8 +117,7 @@ export function readPins(): readonly string[] {
   const pins = resolve(raw);
   cached = { raw, pins };
   // Migration: an older key is read once into the new one and left as it was.
-  if (raw.current === null && (typeof raw.v2 === "string" || typeof raw.legacy === "string"))
-    store(pins);
+  if (raw[0] === null && raw.some((value) => typeof value === "string")) store(pins);
   return pins;
 }
 
@@ -157,9 +130,9 @@ export function isPinned(id: string, pins: readonly string[] = readPins()) {
   return pins.includes(id);
 }
 
-/** Appends a pin; the fixed block's ids are refused. */
+/** Appends a service pin; anything else is refused. */
 export function pin(id: string) {
-  if (unavailable(id)) return;
+  if (!isPinnable(id)) return;
   const pins = readPins();
   if (pins.includes(id)) return;
   writePins([...pins, id]);
@@ -167,7 +140,7 @@ export function pin(id: string) {
 }
 
 export function unpin(id: string) {
-  if (unavailable(id)) return;
+  if (!isPinnable(id)) return;
   const pins = readPins();
   const index = pins.indexOf(id);
   if (index < 0) return;
@@ -190,7 +163,7 @@ export function subscribePinChanges(listener: (change: PinChange) => void) {
 
 /** Restores a removed pin at its old index, bounded by the current list. */
 export function restorePin(id: string, index: number) {
-  if (unavailable(id) || isPinned(id)) return;
+  if (!isPinnable(id) || isPinned(id)) return;
   const pins = [...readPins()];
   pins.splice(Math.max(0, Math.min(index, pins.length)), 0, id);
   writePins(pins);
@@ -225,13 +198,7 @@ export function movePinBeside(id: string, target: string, side: "before" | "afte
 function subscribe(listener: () => void) {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (
-      event.key === null ||
-      event.key === PINS_STORAGE_KEY ||
-      event.key === V2_PINS_STORAGE_KEY ||
-      event.key === LEGACY_PINS_STORAGE_KEY
-    )
-      listener();
+    if (event.key === null || (KEYS as readonly string[]).includes(event.key)) listener();
   };
   window.addEventListener("storage", onStorage);
   return () => {

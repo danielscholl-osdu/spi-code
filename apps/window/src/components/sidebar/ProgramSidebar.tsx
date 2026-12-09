@@ -28,7 +28,6 @@ import {
   type ReactNode,
   type Ref,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -45,15 +44,7 @@ import {
 import { ariaShortcut, shortcutLabel } from "../../app/shortcuts.js";
 import { READINESS_DOT_LABEL, readinessDot } from "../../settings/readiness.js";
 import { observePinFeedback, useJustPinned } from "../../store/pin-feedback.js";
-import {
-  movePin,
-  movePinBeside,
-  type PinnedPlace,
-  pinnedPlace,
-  placePin,
-  unpin,
-  usePins,
-} from "../../store/pins.js";
+import { movePin, movePinBeside, unpin, usePins } from "../../store/pins.js";
 import { selectStrip } from "../../store/strip.js";
 import type { createWatchStore } from "../../store/watch.js";
 import { newThread } from "../../threads/start.js";
@@ -61,21 +52,18 @@ import { useNow } from "../evidence/useNow.js";
 import { Icon, type IconName } from "../icons/Icon.js";
 import { isContextMenuKey } from "../pin/PinMenu.js";
 import { PinNotice } from "../pin/PinNotice.js";
-import { useGroupCollapse } from "./collapse.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
 import {
   STATUS_DOT_LABEL,
   type StatusDot,
   type StatusMark,
   type StatusRow,
-  statusDot,
   statusRows,
   syncDeadline,
   todayRow,
 } from "./status-marks.js";
 import { OtherThreads, SettledFooter, ThreadRow, useSidebarThreads } from "./ThreadRows.js";
 import {
-  CollapsibleSectionHeader,
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -89,29 +77,14 @@ import {
 import "../pin/pin-menu.css";
 import "./sidebar.css";
 
-/** The route whose sidebar row stays lit: a month lights Releases. */
+/** The route whose sidebar row stays lit. */
 function rowFor(route: Route): string {
-  switch (route.kind) {
-    case "release":
-      return "releases";
-    case "service":
-      return `service/${route.id}`;
-    default:
-      return route.kind;
-  }
+  return route.kind === "service" ? `service/${route.id}` : route.kind;
 }
-
-const PLACE_ICONS: Readonly<Record<PinnedPlace, IconName>> = {
-  upstream: "upstream",
-  environment: "server",
-  "engineering-system": "layers",
-  releases: "tag",
-  security: "shield",
-};
 
 type Row = {
   pin: string;
-  /** A place's route kind or `service/<id>`. */
+  /** `upstream` or `service/<id>`. */
   key: string;
   label: string;
   icon: IconName;
@@ -197,19 +170,11 @@ function rowButtonProps(row: Row, ariaCurrent: "page" | "true" | undefined) {
   };
 }
 
-/** A row of the fixed block: no grip, no pin control and no menu. */
-function FixedItem({
-  row,
-  ariaCurrent,
-  buttonRef,
-}: {
-  row: Row;
-  ariaCurrent: "page" | "true" | undefined;
-  buttonRef: Ref<HTMLButtonElement> | undefined;
-}) {
+/** A row above the rule: no grip, no pin control and no menu. */
+function FixedItem({ row, ariaCurrent }: { row: Row; ariaCurrent: "page" | undefined }) {
   return (
     <SidebarMenuItem data-fixed={row.pin}>
-      <SidebarMenuButton ref={buttonRef} {...rowButtonProps(row, ariaCurrent)}>
+      <SidebarMenuButton {...rowButtonProps(row, ariaCurrent)}>
         <RowContent row={row} />
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -333,8 +298,9 @@ function PinItem({
 }
 
 /**
- * The sidebar (PS-08): Find or ask; Today with its count, Environment and Template
- * as one fixed block; one Pinned list in the operator's order; and a footer gear that opens Settings, with a dot only when Readiness needs the operator.
+ * The sidebar (PS-08): Find or ask; Today and Upstream, which are never pins; a thin rule; the
+ * pinned services in the operator's order; and a footer gear that opens Settings, with a dot only
+ * when Readiness needs the operator.
  */
 export function ProgramSidebar({
   store,
@@ -360,30 +326,24 @@ export function ProgramSidebar({
   const status = statusRows(body, now);
   const today = todayRow(body);
   const { isMobile, setOpenMobile, visible } = useSidebar();
-  const { collapsed, toggle } = useGroupCollapse();
-  const presentation = useRef({ visible, expanded: !collapsed("pinned") });
+  const shown = useRef(visible);
   useLayoutEffect(() => {
-    presentation.current = { visible, expanded: !collapsed("pinned") };
+    shown.current = visible;
   });
-  useLayoutEffect(
-    () => observePinFeedback(() => presentation.current.visible && presentation.current.expanded),
-    [],
-  );
-  const pinnedId = useId();
+  useLayoutEffect(() => observePinFeedback(() => shown.current), []);
   const active = rowFor(route);
   const registry = useRegistry();
   const services = treeServices(tree);
   const [dragging, setDragging] = useState<string | null>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
-  const pinnedHeader = useRef<HTMLButtonElement>(null);
-  const fixedEnd = useRef<HTMLButtonElement>(null);
-  /** The Pinned row to focus after the list changes; the header, then the fixed block, if it is gone. */
+  const todayButton = useRef<HTMLButtonElement>(null);
+  /** The pinned row to focus after the list changes; Today, if it is gone. */
   const [focusPin, setFocusPin] = useState<{ pin: string | undefined } | null>(null);
   useEffect(() => {
     if (!focusPin) return;
     setFocusPin(null);
     const row = focusPin.pin === undefined ? undefined : rowRefs.current.get(focusPin.pin);
-    (row ?? pinnedHeader.current ?? fixedEnd.current)?.focus();
+    (row ?? todayButton.current)?.focus();
   }, [focusPin]);
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
@@ -392,31 +352,20 @@ export function ProgramSidebar({
     onNavigate(target);
     closeMobile();
   };
-  const ariaCurrent = (row: Row) =>
-    active === row.key ? (route.kind === "release" ? "true" : "page") : undefined;
-  const placeRow = (pin: string): Row[] => {
-    const place = pinnedPlace(pin);
-    if (!place) return [];
-    const target: Route = { kind: place };
-    if (!isReachable(target, registry)) return [];
-    return [
-      {
-        pin,
-        key: place,
-        label: routeLabel(target),
-        icon: PLACE_ICONS[place],
+  const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
+  const upstream: Route = { kind: "upstream" };
+  const upstreamRow: Row | undefined = isReachable(upstream, registry)
+    ? {
+        pin: "upstream",
+        key: "upstream",
+        label: routeLabel(upstream),
+        icon: "upstream",
         beforeSweep: !body,
-        status: (status as Readonly<Partial<Record<string, StatusRow>>>)[pin],
-        open: go(target),
-      },
-    ];
-  };
-  const fixed: Row[] = [
-    ...placeRow(placePin("environment")),
-    ...placeRow(placePin("engineering-system")),
-  ];
+        status: status["place:upstream"],
+        open: go(upstream),
+      }
+    : undefined;
   const rows = usePins().flatMap((pin): Row[] => {
-    if (pinnedPlace(pin)) return placeRow(pin);
     const target: Route = { kind: "service", id: pin };
     if (!services.includes(pin) || !isReachable(target, registry)) return [];
     return [
@@ -431,10 +380,6 @@ export function ProgramSidebar({
     ];
   });
 
-  const pinnedDot = statusDot(
-    0,
-    rows.flatMap((row) => [row.status?.mark, row.mark?.kind === "count" ? row.mark : undefined]),
-  );
   const todayReachable = isReachable({ kind: "today" }, registry);
   const threadsOn = isReachable({ kind: "thread", id: "new" }, registry);
   const threadRows = useSidebarThreads();
@@ -482,7 +427,7 @@ export function ProgramSidebar({
           {todayReachable && (
             <SidebarMenuItem>
               <SidebarMenuButton
-                ref={fixed.length === 0 ? fixedEnd : undefined}
+                ref={todayButton}
                 isActive={active === "today"}
                 data-sidebar-row="today"
                 data-status={today.status}
@@ -497,81 +442,54 @@ export function ProgramSidebar({
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}
-          {fixed.map((row, index) => (
-            <FixedItem
-              key={row.pin}
-              row={row}
-              ariaCurrent={ariaCurrent(row)}
-              buttonRef={index === fixed.length - 1 ? fixedEnd : undefined}
-            />
-          ))}
+          {upstreamRow && <FixedItem row={upstreamRow} ariaCurrent={ariaCurrent(upstreamRow)} />}
         </SidebarMenu>
+        <hr className="sidebar-rule" />
       </SidebarHeader>
       <SidebarContent>
         {rows.length > 0 && (
           <SidebarGroup data-group="pinned">
-            <CollapsibleSectionHeader
-              ref={pinnedHeader}
-              expanded={!collapsed("pinned")}
-              aria-controls={pinnedId}
-              onClick={() => toggle("pinned")}
-              dot={
-                collapsed("pinned") && pinnedDot ? (
-                  <StatusDotMark dot={pinnedDot} className="sidebar-status-dot" />
-                ) : undefined
-              }
-            >
-              Pinned
-            </CollapsibleSectionHeader>
-            {!collapsed("pinned") && (
-              <SidebarMenu id={pinnedId} aria-label="Pinned">
-                {rows.map((row, index) => (
-                  <Fragment key={row.pin}>
-                    <PinItem
-                      row={row}
-                      ariaCurrent={ariaCurrent(row)}
-                      prev={rows[index - 1]?.pin}
-                      next={rows[index + 1]?.pin}
-                      dragging={dragging}
-                      buttonRef={(button) => {
-                        if (button) rowRefs.current.set(row.pin, button);
-                        else rowRefs.current.delete(row.pin);
-                      }}
-                      onDrag={setDragging}
-                      onMoved={() => setFocusPin({ pin: row.pin })}
-                      onUnpinned={() =>
-                        setFocusPin({ pin: rows[index + 1]?.pin ?? rows[index - 1]?.pin })
-                      }
-                    />
-                    {row.key.startsWith("service/") &&
-                      threadRows
-                        .filter(
-                          (thread) =>
-                            thread.status !== "Settled" && thread.thread.scope === row.pin,
-                        )
-                        .map((thread) => (
-                          <ThreadRow
-                            key={thread.id}
-                            thread={thread}
-                            nested
-                            current={route.kind === "thread" ? route.id : null}
-                            onNavigate={(target) => go(target)()}
-                          />
-                        ))}
-                  </Fragment>
-                ))}
-              </SidebarMenu>
-            )}
+            <SidebarMenu aria-label="Pinned">
+              {rows.map((row, index) => (
+                <Fragment key={row.pin}>
+                  <PinItem
+                    row={row}
+                    ariaCurrent={ariaCurrent(row)}
+                    prev={rows[index - 1]?.pin}
+                    next={rows[index + 1]?.pin}
+                    dragging={dragging}
+                    buttonRef={(button) => {
+                      if (button) rowRefs.current.set(row.pin, button);
+                      else rowRefs.current.delete(row.pin);
+                    }}
+                    onDrag={setDragging}
+                    onMoved={() => setFocusPin({ pin: row.pin })}
+                    onUnpinned={() =>
+                      setFocusPin({ pin: rows[index + 1]?.pin ?? rows[index - 1]?.pin })
+                    }
+                  />
+                  {threadRows
+                    .filter(
+                      (thread) => thread.status !== "Settled" && thread.thread.scope === row.pin,
+                    )
+                    .map((thread) => (
+                      <ThreadRow
+                        key={thread.id}
+                        thread={thread}
+                        nested
+                        current={route.kind === "thread" ? route.id : null}
+                        onNavigate={(target) => go(target)()}
+                      />
+                    ))}
+                </Fragment>
+              ))}
+            </SidebarMenu>
           </SidebarGroup>
         )}
         {threadsOn && (
           <OtherThreads
             threads={threadRows}
-            nestedScopes={
-              collapsed("pinned")
-                ? []
-                : rows.filter((row) => row.key.startsWith("service/")).map((row) => row.pin)
-            }
+            nestedScopes={rows.map((row) => row.pin)}
             route={route}
             onNavigate={(target) => go(target)()}
           />

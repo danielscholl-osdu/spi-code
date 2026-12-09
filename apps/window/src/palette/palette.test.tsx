@@ -362,7 +362,7 @@ it("opens a service result and pins it on Ctrl+Enter, and keeps it pinned when p
   expect(readPins()).toEqual(["legal", "schema"]);
 });
 
-it("opens Upstream and pins it on Ctrl+Enter, and opens each of Today's tabs without a pin", async () => {
+it("opens Upstream and each of Today's tabs on Ctrl+Enter without a pin", async () => {
   localStorage.setItem(PINS_STORAGE_KEY, "[]");
   const pinned = () =>
     [...container.querySelectorAll('ul[aria-label="Pinned"] .sidebar-row-label')].map(
@@ -385,9 +385,9 @@ it("opens Upstream and pins it on Ctrl+Enter, and opens each of Today's tabs wit
     expect(window.location.hash).toBe(hash);
     expect(container.querySelector("main h1")?.textContent).toBe(title);
   }
-  expect(readPins()).toEqual(["place:upstream"]);
-  expect(JSON.parse(localStorage.getItem(PINS_STORAGE_KEY) ?? "null")).toEqual(readPins());
-  expect(pinned()).toEqual(["Upstream"]);
+  expect(readPins()).toEqual([]);
+  expect(localStorage.getItem(PINS_STORAGE_KEY)).toBe("[]");
+  expect(pinned()).toEqual([]);
 });
 
 it("offers no Line result in Find", async () => {
@@ -404,61 +404,51 @@ const pinControl = (text: string) => option(text)?.querySelector<HTMLButtonEleme
 
 it("pins and unpins a result in place from its pin control, leaving Find as it was", async () => {
   await shortcut({ ctrlKey: true });
-  await type("Upstream");
-  expect(highlighted()).toBe("Upstreampage");
-  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, not pinned");
-  const control = pinControl("Upstreampage");
+  await type("legal");
+  expect(highlighted()).toBe("1legal");
+  expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, pinned");
+  const control = pinControl("1legal");
   expect(control?.tabIndex).toBe(-1);
   const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
   control?.dispatchEvent(press);
   expect(press.defaultPrevented).toBe(true);
-  expect(control?.getAttribute("aria-label")).toBe("Pin Upstream to sidebar (Ctrl+Shift+P)");
+  expect(control?.getAttribute("aria-label")).toBe("Unpin legal from sidebar (Ctrl+Shift+P)");
   await act(async () => control?.click());
-  expect(readPins()).toContain("place:upstream");
-  expect(container.querySelector('[data-sidebar-row="upstream"]')).not.toBeNull();
-  expect(palettes()).toHaveLength(1);
-  expect(input()?.value).toBe("Upstream");
-  expect(highlighted()).toBe("Upstreampage");
-  expect(document.activeElement).toBe(input());
-  expect(window.location.hash).toBe("");
-  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, pinned");
-
-  await act(async () => pinControl("Upstreampage")?.click());
-  expect(readPins()).not.toContain("place:upstream");
-  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, not pinned");
-  await act(async () => pinControl("Upstreampage")?.click());
-  await key("Enter", { ctrlKey: true });
-  expect(window.location.hash).toBe("#upstream");
-  expect(readPins().filter((id) => id === "place:upstream")).toHaveLength(1);
-
-  await shortcut({ ctrlKey: true });
-  await type("legal");
-  expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, pinned");
-  await act(async () => pinControl("1legal")?.click());
   expect(readPins()).not.toContain("legal");
   expect(container.querySelector('[data-sidebar-row="service/legal"]')).toBeNull();
-  expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, not pinned");
   expect(palettes()).toHaveLength(1);
-  expect(window.location.hash).toBe("#upstream");
+  expect(input()?.value).toBe("legal");
+  expect(highlighted()).toBe("1legal");
+  expect(document.activeElement).toBe(input());
+  expect(window.location.hash).toBe("");
+  expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, not pinned");
+
+  await act(async () => pinControl("1legal")?.click());
+  expect(readPins()).toContain("legal");
+  expect(container.querySelector('[data-sidebar-row="service/legal"]')).not.toBeNull();
+  expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, pinned");
+  await key("Enter", { ctrlKey: true });
+  expect(window.location.hash).toBe("#service/legal");
+  expect(readPins().filter((id) => id === "legal")).toHaveLength(1);
 });
 
-it("draws no pin control on Today's tabs, and none on Today's rows", async () => {
+it("draws no pin control or pin state on Upstream, Today's tabs or Today's rows", async () => {
   await shortcut({ ctrlKey: true });
   for (const [query, label] of [
-    ["Overview", "Overview"],
-    ["Forks", "Forks"],
-    ["Template", "Template"],
-    ["Environment", "Stack"],
-    ["Releases", "Releases"],
-    ["Security", "Security"],
+    ["Upstream", "Upstreampage"],
+    ["Overview", "OverviewToday"],
+    ["Forks", "ForksToday"],
+    ["Template", "TemplateToday"],
+    ["Environment", "StackToday"],
+    ["Releases", "ReleasesToday"],
+    ["Security", "SecurityToday"],
   ] as const) {
     await type(query);
-    expect(option(`${label}Today`)).toBeDefined();
-    expect(option(`${label}Today`)?.hasAttribute("aria-label")).toBe(false);
-    expect(pinControl(`${label}Today`)).toBeNull();
+    expect(option(label)).toBeDefined();
+    expect(option(label)?.hasAttribute("aria-label")).toBe(false);
+    expect(option(label)?.hasAttribute("data-pin-state")).toBe(false);
+    expect(pinControl(label)).toBeNull();
   }
-  await type("Upstream");
-  expect(pinControl("Upstreampage")).not.toBeNull();
   await type("schemathesis");
   const line = palette()?.querySelector<HTMLElement>('[data-group="blocked"] .palette-row');
   expect(line).toBeTruthy();
@@ -466,24 +456,26 @@ it("draws no pin control on Today's tabs, and none on Today's rows", async () =>
   expect(line?.hasAttribute("aria-label")).toBe(false);
 });
 
-it("pins and unpins the highlighted result in place on Ctrl+Shift+P, and nothing on a tab", async () => {
+it("pins and unpins the highlighted service in place on Ctrl+Shift+P, and nothing on Upstream or a tab", async () => {
   await shortcut({ ctrlKey: true });
-  await type("Upstream");
+  await type("legal");
   expect(hint()).toContain("Ctrl+Shift+P pin");
   await key("P", { ctrlKey: true, shiftKey: true });
-  expect(readPins()).toContain("place:upstream");
-  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, pinned");
+  expect(readPins()).not.toContain("legal");
+  expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, not pinned");
   expect(palettes()).toHaveLength(1);
-  expect(input()?.value).toBe("Upstream");
-  expect(highlighted()).toBe("Upstreampage");
+  expect(input()?.value).toBe("legal");
+  expect(highlighted()).toBe("1legal");
   expect(document.activeElement).toBe(input());
   expect(window.location.hash).toBe("");
   await key("P", { ctrlKey: true, shiftKey: true });
-  expect(readPins()).not.toContain("place:upstream");
-  await type("Stack");
+  expect(readPins()).toContain("legal");
   const before = localStorage.getItem(PINS_STORAGE_KEY);
-  await key("P", { ctrlKey: true, shiftKey: true });
-  expect(localStorage.getItem(PINS_STORAGE_KEY)).toBe(before);
+  for (const query of ["Upstream", "Stack"]) {
+    await type(query);
+    await key("P", { ctrlKey: true, shiftKey: true });
+    expect(localStorage.getItem(PINS_STORAGE_KEY), query).toBe(before);
+  }
   expect(window.location.hash).toBe("");
 
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(

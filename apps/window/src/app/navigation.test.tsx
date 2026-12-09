@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
-import { PINS_STORAGE_KEY, SEED_PINS } from "../store/pins.js";
+import { PINS_STORAGE_KEY } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import {
@@ -165,7 +165,7 @@ it("lists only registered places in the sidebar and Find, and falls back from th
   const { upstream: _u, ...views } = every;
   localStorage.setItem(
     PINS_STORAGE_KEY,
-    JSON.stringify([...SEED_PINS, ...body.stations.map(({ service }) => service)]),
+    JSON.stringify(body.stations.map(({ service }) => service)),
   );
   await mount({ views, fallback: { kind: "today" } });
   const nav = container.querySelector('nav[aria-label="Sidebar"]');
@@ -173,18 +173,10 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     [...(nav?.querySelectorAll(`ul[aria-label="${group}"] .sidebar-row-label`) ?? [])].map(
       (row) => row.textContent,
     );
-  expect(rows("Program")).toEqual(["Today", "Environment", "Template"]);
+  expect(rows("Program")).toEqual(["Today"]);
   expect(rows("Inbox")).toEqual([]);
   expect(rows("Places")).toEqual([]);
-  expect(rows("Pinned")).toEqual([
-    "Releases",
-    "Security",
-    "partition",
-    "entitlements",
-    "legal",
-    "schema",
-    "file",
-  ]);
+  expect(rows("Pinned")).toEqual(["partition", "entitlements", "legal", "schema", "file"]);
   expect(nav?.querySelector('ul[aria-label="Lenses"]')).toBeNull();
   expect(nav?.textContent).not.toMatch(/Upstream|Setup|Flow/);
 
@@ -497,19 +489,14 @@ it("leaves ⌘L alone when Today is unavailable", async () => {
   expect(event.defaultPrevented).toBe(false);
 });
 
-it("opens the status pins' places", async () => {
+it("opens Upstream from its row under Today", async () => {
   const body = loadFixture("snapshot-1106.json");
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   await mount({ views: every, fallback: { kind: "today" } });
-  for (const [key, tab] of [
-    ["environment", "#today/stack"],
-    ["engineering-system", "#today/template"],
-  ]) {
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>(`[data-sidebar-row="${key}"]`)?.click(),
-    );
-    expect(shown()).toBe(tab);
-  }
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-sidebar-row="upstream"]')?.click(),
+  );
+  expect(shown()).toBe("#upstream");
 });
 
 describe("back and forward", () => {
