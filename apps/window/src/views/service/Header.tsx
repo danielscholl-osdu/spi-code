@@ -5,31 +5,20 @@ import type { ServiceHome, ServiceView } from "@spi-code/contracts";
 import { openEvidence } from "../../app/navigation.js";
 import { PaneTitle } from "../../app/title-row.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { LinkPill } from "../../components/kit/LinkPill.js";
 import { PinControl } from "../../components/pin/PinControl.js";
-
-/** The page of the fork's repository a tab is about; the repository itself for the rest. */
-const PAGES: Readonly<Record<string, string>> = {
-  pulls: "/pulls",
-  runs: "/actions",
-  security: "/security",
-};
+import { RepositoryMenu } from "../../components/repository/RepositoryMenu.js";
 
 export function Header({
   id,
   home,
   view,
-  tab,
 }: {
   id: string;
   home: ServiceHome | undefined;
   view: ServiceView | undefined;
-  tab: string;
 }) {
   const gaps = view?.gaps ?? [];
   const words = `Not read: ${gaps.map(({ text }) => text).join(", ")}`;
-  const upstream = tab === "upstream" ? view?.upstream : undefined;
-  const url = upstream ?? (home && `https://github.com/${home.repo}${PAGES[tab] ?? ""}`);
   return (
     <PaneTitle
       end={
@@ -47,18 +36,14 @@ export function Header({
                 {gaps.length} not read
               </button>
             )}
-            {url && (
-              <LinkPill
-                link={{ kind: "other", label: upstream ? "GitLab" : "GitHub", url }}
-                title={url}
-              />
-            )}
           </span>
           <PinControl pin={id} name={id} />
         </>
       }
     >
-      <h1 data-place>{id}</h1>
+      <h1 data-place>
+        <RepositoryMenu name={id} repo={home?.repo} upstream={view?.upstream} />
+      </h1>
       {home?.released && (
         <span className="service-version" data-version="">
           {home.released}

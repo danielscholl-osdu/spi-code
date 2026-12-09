@@ -155,13 +155,16 @@ describe("Watch projection", () => {
       flow: { headline: string; sub: string };
       themes: { id: string; next: string }[];
     };
-    // The deployable state and the template fact are SPI's, not the rib's.
+    // The deployable state, the template fact and each row's owner/name are SPI's, not the rib's.
     const { deployable: _deployable, ...environment } = legacy.briefing.environment;
     const { template: _template, ...repositories } = legacy.briefing.repositories;
     const frozenFields = {
       ...legacy.briefing,
       environment,
-      repositories,
+      repositories: {
+        ...repositories,
+        rows: repositories.rows.map(({ repo: _repo, ...row }) => row),
+      },
       horizon: { headline: legacy.briefing.horizon.headline },
       focus: legacy.briefing.focus.map(ribItem),
       rest: legacy.briefing.rest.map(ribItem),

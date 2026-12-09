@@ -41,6 +41,8 @@ export const RepoSectionSchema = z.strictObject({
 export const RepoEntrySchema = z.strictObject({
   id: z.string(),
   name: z.string(),
+  /** The repository on GitHub, owner/name. Absent on a sweep saved before core gave it. */
+  repo: z.string().optional(),
   group: z.enum(["program", "fork"]),
   cells: z.strictObject({
     changes: RepoCellSchema,

@@ -118,14 +118,30 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
       repo.name === "osdu-spi" || repo.name === "osdu-spi-stack"
         ? {}
         : { exempt: RETIRED_SERVICE_REPOSITORY };
-    for (const [key, value] of [
-      ["name", repo.name],
-      ["group", repo.group === "program" ? "Program" : "Forks"],
-    ] as const)
-      add("Repositories", `${pointer}/${key}`, value, home, `${at(`${pointer}/cells`)} h3`, {
+    const stack = repo.name === "osdu-spi-stack";
+    // The menu has no counts: the Stack page's facts line under its status draws them.
+    const counts = stack ? "Environment" : home;
+    add(
+      "Repositories",
+      `${pointer}/name`,
+      repo.name,
+      counts,
+      stack ? at(`${pointer}/cells`) : `${at(`${pointer}/cells`)} h3`,
+      { contains: true, ...retired },
+    );
+    add(
+      "Repositories",
+      `${pointer}/group`,
+      repo.group === "program" ? "Program" : "Forks",
+      home,
+      `${at(`${pointer}/cells`)} h3`,
+      {
         contains: true,
-        ...retired,
-      });
+        ...(stack
+          ? { exempt: "The Stack page's facts line names the repository, not its group" }
+          : retired),
+      },
+    );
     const title =
       repo.name === "osdu-spi"
         ? ".template-repo-title"
@@ -140,12 +156,13 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
         : unread
           ? { exempt: "Unread figure: draws nothing" }
           : {};
+      const cellAt = at(`${pointer}/cells/${key}`);
       add(
         "Repositories",
         `${pointer}/cells/${key}/text`,
         cell.text,
-        home,
-        `${at(`${pointer}/cells/${key}`)} dd > span:first-child`,
+        counts,
+        stack ? `${cellAt} > span:first-of-type` : `${cellAt} dd > span:first-child`,
         extra,
       );
       if (cell.rest)
@@ -153,8 +170,8 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
           "Repositories",
           `${pointer}/cells/${key}/rest`,
           cell.rest,
-          home,
-          `${at(`${pointer}/cells/${key}`)} dd > span:nth-child(2)`,
+          counts,
+          stack ? `${cellAt} > span:nth-of-type(2)` : `${cellAt} dd > span:nth-child(2)`,
           extra,
         );
     }

@@ -143,6 +143,11 @@ const TODAY = home("Today", STARTS.today);
 const EVIDENCE = home("Evidence", STARTS.evidence);
 const FORKS = home("Today, Forks", STARTS.forks);
 const UNFOLDED = home("Today, Forks unfolded", STARTS.forks, ".forks-fold");
+const TEMPLATE_MENU = home(
+  "Template · Repository menu",
+  STARTS.engineering,
+  '[data-view-pane="engineering-system"] .repo-menu-trigger',
+);
 
 /** The lens-field homes t1k.189 ruled, opened the way lens-retirement.test.tsx opens them. */
 function lensHome(name: string): Home {
@@ -158,7 +163,7 @@ function lensHome(name: string): Home {
           : STARTS.upstream;
   const step =
     target === "Stack repository"
-      ? ".env-repository-pill"
+      ? ".env-repository-name"
       : target === "Details"
         ? ".template-details > summary"
         : target === "Repository"
@@ -369,7 +374,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   const words = environment.words;
   if (words) {
     if (briefing.repositories.rows.some(({ name }) => name === "osdu-spi-stack"))
-      add(`${base}/words/repository`, words.repository, environmentHome, ".env-repository-pill", {
+      add(`${base}/words/repository`, words.repository, environmentHome, ".env-repository-name", {
         attribute: "title",
       });
     if (environment.lanes.length || environment.activity) {
@@ -846,6 +851,13 @@ function repositoryCases(
       upstream: () => ({ selector: ".service-row-body", attribute: "data-upstream" }),
     };
   }
+  if (repo.repo)
+    add(
+      `${pointer}/repo`,
+      repo.repo,
+      repo.name === "osdu-spi" ? TEMPLATE_MENU : where,
+      ".repo-menu-head",
+    );
   if (repo.sub) add(`${pointer}/sub`, plainTitle(repo.sub), where, sub);
   if (repo.note) add(`${pointer}/note`, repo.note, where, note);
   drawn.forEach(({ section: entry, index }) => {

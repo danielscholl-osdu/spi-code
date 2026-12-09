@@ -94,8 +94,14 @@ export function shellHooks(read: Read) {
   });
 }
 
-const find = (selector: Selector) =>
-  (typeof selector === "string" ? container.querySelector(selector) : selector(container)) ?? null;
+const findIn = (root: ParentNode, selector: Selector) =>
+  (typeof selector === "string" ? root.querySelector(selector) : selector(root)) ?? null;
+
+/** The page, then a repository menu it opened, which draws outside it. */
+const find = (selector: Selector) => {
+  const menu = document.querySelector("[data-repository-menu]");
+  return findIn(container, selector) ?? (menu && findIn(menu, selector));
+};
 
 /** Fails unless a person could see the element: no closed details, hidden or undisplayed ancestor. */
 function visible(element: Element | null, where: string) {

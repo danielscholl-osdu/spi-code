@@ -26,7 +26,7 @@ The page has no ⌀, ≥, legend, banner or popovers. Nothing is washed red, bec
 
 ## Header
 
-The fork's name and released version, then “⚠ 2 not read” when the read is partial, the repository's pill, the pin and Ask. The not-read pill opens Evidence on the fork's gaps. The repository's pill is “GitHub ↗”. On PRs and issues, Runs and Security it opens that page of the repository, and on Upstream it is “GitLab ↗”. The header wraps when narrow, as Today's does.
+The fork's name and released version, then “⚠ 2 not read” when the read is partial, the pin and Ask. The not-read pill opens Evidence on the fork's gaps. The fork's name opens the repository menu, the same on every tab: its GitHub pages, its upstream project on GitLab, and Copy clone URL ([today's tabs](spi-code-today-tabs.md#the-repository-menu), decision 30). The header has no GitHub or GitLab pill. The header wraps when narrow, as Today's does.
 
 The header has no release PR, next version or template mark. The Release and Template cells and the Release PR row hold them.
 

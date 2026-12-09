@@ -58,7 +58,7 @@ async function openHome(home: string, body = fixture()) {
   });
   const selector =
     target === "Stack repository"
-      ? ".env-repository-pill"
+      ? ".env-repository-name"
       : target === "Details"
         ? ".template-details > summary"
         : target === "Repository"
@@ -74,7 +74,9 @@ async function openHome(home: string, body = fixture()) {
 }
 
 function assertField(row: LensField) {
-  const element = container.querySelector(row.selector);
+  const element =
+    container.querySelector(row.selector) ??
+    document.querySelector("[data-repository-menu]")?.querySelector(row.selector);
   expect(element, row.pointer).not.toBeNull();
   for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
     if (ancestor instanceof HTMLDetailsElement) expect(ancestor.open, row.pointer).toBe(true);

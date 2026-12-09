@@ -8795,6 +8795,7 @@
         {
           "id": "repo:osdu-spi",
           "name": "osdu-spi",
+          "repo": "Azure/osdu-spi",
           "group": "program",
           "cells": {
             "changes": {
@@ -8860,6 +8861,7 @@
         {
           "id": "repo:osdu-spi-stack",
           "name": "osdu-spi-stack",
+          "repo": "Azure/osdu-spi-stack",
           "group": "program",
           "cells": {
             "changes": {
@@ -8916,6 +8918,7 @@
         {
           "id": "repo:partition",
           "name": "partition",
+          "repo": "Azure/osdu-spi-partition",
           "group": "fork",
           "cells": {
             "changes": {
@@ -8965,6 +8968,7 @@
         {
           "id": "repo:entitlements",
           "name": "entitlements",
+          "repo": "Azure/osdu-spi-entitlements",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9019,6 +9023,7 @@
         {
           "id": "repo:legal",
           "name": "legal",
+          "repo": "Azure/osdu-spi-legal",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9053,6 +9058,7 @@
         {
           "id": "repo:schema",
           "name": "schema",
+          "repo": "Azure/osdu-spi-schema",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9087,6 +9093,7 @@
         {
           "id": "repo:file",
           "name": "file",
+          "repo": "Azure/osdu-spi-file",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9121,6 +9128,7 @@
         {
           "id": "repo:storage",
           "name": "storage",
+          "repo": "Azure/osdu-spi-storage",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9175,6 +9183,7 @@
         {
           "id": "repo:indexer",
           "name": "indexer",
+          "repo": "Azure/osdu-spi-indexer",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9229,6 +9238,7 @@
         {
           "id": "repo:search",
           "name": "search",
+          "repo": "Azure/osdu-spi-search",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9263,6 +9273,7 @@
         {
           "id": "repo:workflow",
           "name": "workflow",
+          "repo": "Azure/osdu-spi-workflow",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9297,6 +9308,7 @@
         {
           "id": "repo:indexer-queue",
           "name": "indexer-queue",
+          "repo": "Azure/osdu-spi-indexer-queue",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9351,6 +9363,7 @@
         {
           "id": "repo:unit",
           "name": "unit",
+          "repo": "Azure/osdu-spi-unit",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9385,6 +9398,7 @@
         {
           "id": "repo:crs-catalog",
           "name": "crs-catalog",
+          "repo": "Azure/osdu-spi-crs-catalog",
           "group": "fork",
           "cells": {
             "changes": {
@@ -9419,6 +9433,7 @@
         {
           "id": "repo:crs-conversion",
           "name": "crs-conversion",
+          "repo": "Azure/osdu-spi-crs-conversion",
           "group": "fork",
           "cells": {
             "changes": {

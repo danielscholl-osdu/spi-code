@@ -322,23 +322,6 @@ export function environmentOpening(
     }
     case "item":
       return itemOpening(snapshot, open.id);
-    case "repository": {
-      const title = snapshot.briefing.environment.words?.repository;
-      if (
-        !title ||
-        open.id !== STACK ||
-        !snapshot.briefing.repositories.rows.some(({ name }) => name === open.id)
-      )
-        return undefined;
-      return {
-        content: {
-          title,
-          place: { label: trail(snapshot, title), destination: routeOf(range), selection: open },
-          subject: null,
-        },
-        during: [],
-      };
-    }
     case "repository-line":
       return repositoryLineOpening(snapshot, open.id);
     default:

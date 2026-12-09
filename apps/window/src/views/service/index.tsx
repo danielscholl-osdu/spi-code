@@ -35,10 +35,9 @@ export default function ServicePage({
   const service = snapshot?.services?.find((entry) => entry.service === id);
   const { home, view } = service ?? {};
   const read = todayRead(snapshot ?? null, progress, requested);
-  const active = tabOf(tab);
   return (
     <section className="service-page today" data-view-pane="service" aria-label={id}>
-      <Header id={id} home={home} view={view} tab={active?.id ?? ""} />
+      <Header id={id} home={home} view={view} />
       {snapshot && home ? (
         <Home
           id={id}

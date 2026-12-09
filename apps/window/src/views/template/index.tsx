@@ -17,6 +17,7 @@ import { itemContent, usePlaceOpening } from "../../components/place/opening.js"
 import { Place } from "../../components/place/Place.js";
 import { isReadFigure, RepositoryFacts } from "../../components/place/RepositoryFacts.js";
 import { Popover } from "../../components/popover/Popover.js";
+import { RepositoryMenu } from "../../components/repository/RepositoryMenu.js";
 import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
@@ -185,6 +186,7 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
     <div className="inbox template" data-view-pane="engineering-system" ref={pane}>
       <Place
         name="Template"
+        actions={<RepositoryMenu name={TEMPLATE_REPOSITORY} repo={parts?.repository?.entry.repo} />}
         reading={reading}
         snapshot={snapshot}
         services={treeServices(snapshot?.tree)}

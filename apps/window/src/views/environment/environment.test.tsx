@@ -323,9 +323,9 @@ it.each([
         return;
       }
       await act(async () =>
-        container.querySelector<HTMLButtonElement>(".env-repository-pill")?.click(),
+        container.querySelector<HTMLButtonElement>(".env-repository-name")?.click(),
       );
-      expectEvidenceMarks(container, body, {
+      expectEvidenceMarks(document.body, body, {
         sections: [
           ...(body.briefing.environment.line ? [["/briefing/environment/line"]] : []),
           ["/briefing/environment/lanes"],
@@ -365,10 +365,10 @@ it.each(["identified", "unidentified"])(
     try {
       await act(async () => root.render(<Today store={store} tab="stack" />));
       await act(async () =>
-        container.querySelector<HTMLButtonElement>(".env-repository-pill")?.click(),
+        container.querySelector<HTMLButtonElement>(".env-repository-name")?.click(),
       );
       expect(
-        [...container.querySelectorAll(".env-repo-line")].filter((element) =>
+        [...document.querySelectorAll(".env-repo-line")].filter((element) =>
           element.textContent?.includes(line.text),
         ),
       ).toHaveLength(2);
@@ -400,15 +400,15 @@ it("omits absent snapshot parts and leaves unidentifiable lines as text, not fak
   try {
     await act(async () => root.render(<Today store={store} tab="stack" />));
     await act(async () =>
-      container.querySelector<HTMLButtonElement>(".env-repository-pill")?.click(),
+      container.querySelector<HTMLButtonElement>(".env-repository-name")?.click(),
     );
-    const textLine = [...container.querySelectorAll(".env-repo-line")].find((element) =>
+    const textLine = [...document.querySelectorAll(".env-repo-line")].find((element) =>
       element.textContent?.includes(line.text),
     );
     expect(textLine).toBeDefined();
     expect(textLine?.hasAttribute("data-opens")).toBe(false);
-    expect(textLine?.tagName).not.toBe("BUTTON");
-    expect(container.textContent).toContain(repo.note);
+    expect(textLine?.getAttribute("role")).toBeNull();
+    expect(document.body.textContent).toContain(repo.note);
     const bare = structuredClone(body);
     bare.briefing.environment.facts = [];
     bare.briefing.environment.lanes = [];
@@ -420,8 +420,11 @@ it("omits absent snapshot parts and leaves unidentifiable lines as text, not fak
     );
     await act(async () => store.setState({ snapshot: { cursor: 2, body: bare } }));
     expect(container.querySelector(".env-day")).toBeNull();
-    expect(container.querySelector(".env-repository-pill, .popover")).toBeNull();
-    expect(container.textContent).not.toContain(repo.note);
+    const name = container.querySelector(".env-repository-name");
+    expect(name?.textContent).toBe("osdu-spi-stack");
+    expect(name?.tagName).toBe("SPAN");
+    expect(document.querySelector("[data-repository-menu], .popover")).toBeNull();
+    expect(document.body.textContent).not.toContain(repo.note);
   } finally {
     await act(async () => setOpenSelection(null));
     await act(async () => root.unmount());
@@ -629,7 +632,7 @@ it.each([
   repository.tone = tone;
   const view = await renderRecorded(body);
   try {
-    const pill = view.page.querySelector(".env-repository-pill");
+    const pill = view.page.querySelector(".env-repository-name");
     expect(pill?.textContent).toBe(repository.name);
     expect(pill?.querySelector(".env-repository-dot")?.getAttribute("data-tone")).toBe(dot);
   } finally {

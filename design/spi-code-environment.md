@@ -13,7 +13,7 @@ The sidebar does not change: it shows green or in maintenance, never in use.
 
 ## Place title
 
-The place title carries the stack repository as a pill: its name (`osdu-spi-stack`) in neutral ink, with a small dot in the repository's tone only when it is not fine. The pill opens a popover with the repository's facts, its line, its sections and their lines, and its note; a line opens its own popover in place of it.
+The stack repository's name (`osdu-spi-stack`) starts Stack's first line, with a small dot in the repository's tone only when it is not fine. It opens the repository menu, whose facts block holds the repository's line, its sections and their lines, and its note; a line opens its own popover in place of the menu. [Today's tabs](spi-code-today-tabs.md#the-repository-menu), decision 30, owns the menu.
 
 ## Status line
 

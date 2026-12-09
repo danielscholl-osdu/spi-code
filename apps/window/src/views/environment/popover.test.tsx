@@ -226,7 +226,7 @@ it("opens every Environment selection in a popover, never in the panel", async (
     ...container.querySelectorAll<HTMLElement>("[data-opens], .place [data-selection-id]"),
   ];
   expect(openers.length).toBe(
-    body.briefing.environment.lanes.flatMap(({ events }) => events).length + 2,
+    body.briefing.environment.lanes.flatMap(({ events }) => events).length + 1,
   );
   for (const opener of openers) {
     await act(async () => opener.click());
@@ -241,37 +241,29 @@ it("opens every Environment selection in a popover, never in the panel", async (
 it.each([
   ["Close", "ok"],
   ["Escape", "warn"],
-] as const)("opens the stack repository and restores focus via %s", async (close, tone) => {
+] as const)("opens the stack repository's menu and restores focus via %s", async (close, tone) => {
   const body = november16();
   const repository = body.briefing.repositories.rows.find(({ name }) => name === "osdu-spi-stack");
   const line = repository?.sections[0]?.lines[0];
   if (!repository || !line?.id) throw new Error("16 Nov needs an identified stack repository line");
   repository.tone = tone;
+  repository.repo = "Azure/osdu-spi-stack";
   await render(body);
-  const pill = container.querySelector<HTMLButtonElement>(".env-repository-pill");
-  if (!pill) throw new Error("Missing repository pill");
+  const pill = container.querySelector<HTMLButtonElement>(".env-repository-name");
+  if (!pill) throw new Error("Missing repository name");
   expect(pill.textContent).toBe(repository.name);
+  expect(pill.getAttribute("aria-haspopup")).toBe("menu");
   expect(pill.querySelector(".env-repository-dot")?.getAttribute("data-tone")).toBe(
     tone === "ok" ? undefined : tone,
   );
-  const dismiss = async () => {
-    await act(async () => {
-      if (close === "Escape") {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-      } else {
-        popover()?.querySelector<HTMLButtonElement>(".popover-close")?.click();
-      }
-    });
-    expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(pill);
-  };
+  const menu = () => document.querySelector<HTMLElement>("[data-repository-menu]");
 
   await act(async () => pill.click());
-  const contents = popover();
-  expect(contents?.getAttribute("aria-label")).toBe(body.briefing.environment.words?.repository);
-  expect(contents?.querySelector(".repository-counts")?.textContent).toContain(
-    repository.cells.issues.text,
-  );
+  expect(openSelection()).toEqual({ kind: "repository", id: repository.name });
+  expect(popover()).toBeNull();
+  const contents = menu();
+  expect(contents?.getAttribute("data-repository-menu")).toBe("Azure/osdu-spi-stack");
+  expect(contents?.querySelector(".repository-counts")).toBeNull();
   for (const text of [repository.title, repository.sub, repository.note ?? ""]) {
     expect(text).toBeTruthy();
     expect(contents?.querySelector(".env-repository")?.textContent).toContain(plainTitle(text));
@@ -284,21 +276,37 @@ it.each([
       expect(contents?.textContent).toContain(plainTitle(entry.sub));
     }
   }
-  await dismiss();
+  expect(contents?.querySelector('[data-repository-link="upstream"]')).toBeNull();
+  await act(async () => {
+    if (close === "Escape")
+      contents?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    else pill.click();
+  });
+  expect(menu()).toBeNull();
+  expect(openSelection()).toBeNull();
+  expect(document.activeElement).toBe(pill);
 
   await act(async () => pill.click());
-  const row = popover()?.querySelector<HTMLButtonElement>(
-    `button[data-opens="repository-line~${line.id}"]`,
-  );
+  const row = menu()?.querySelector<HTMLElement>(`[data-opens="repository-line~${line.id}"]`);
   if (!row) throw new Error("Missing repository line");
-  row.focus();
+  expect(row.getAttribute("role")).toBe("menuitem");
   await act(async () => row.click());
   expect(openSelection()).toEqual({ kind: "repository-line", id: line.id });
+  expect(menu()).toBeNull();
   expect(container.querySelectorAll(".popover")).toHaveLength(1);
-  expect(popover()?.querySelector(".env-repository")).toBeNull();
   expect(read().title).toBe(plainTitle(line.text));
   expect(document.activeElement).toBe(popover());
-  await dismiss();
+  await act(async () => {
+    if (close === "Escape") {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    } else {
+      popover()?.querySelector<HTMLButtonElement>(".popover-close")?.click();
+    }
+  });
+  expect(popover()).toBeNull();
+  expect(document.activeElement).toBe(pill);
 });
 
 it.each(["Escape", "Close"])(

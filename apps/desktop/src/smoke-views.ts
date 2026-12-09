@@ -463,6 +463,30 @@ async function captureSettled(window: BrowserWindow, condition: string, path: st
   writeFileSync(path, frame.toPNG());
 }
 
+/** Where each surface's repository name sits; it opens the repository's menu. */
+const REPOSITORY_MENU: Readonly<Record<string, string>> = {
+  service: "h1[data-place] .repo-menu-trigger",
+  "engineering-system": ".today .place-tab-actions .repo-menu-trigger",
+  environment: ENVIRONMENT_REPOSITORY,
+};
+
+/** Opens the repository's menu from its name, captures it, and closes it back to the name. */
+async function captureRepositoryMenu(window: BrowserWindow, trigger: string, path: string) {
+  const name = `document.querySelector(${JSON.stringify(trigger)})`;
+  const menu = 'document.querySelector("[data-repository-menu]")';
+  await rendered(window, `${name}?.getAttribute("aria-haspopup") === "menu"`);
+  await window.webContents.executeJavaScript(`${name}.click()`);
+  await captureSettled(
+    window,
+    `${menu}?.querySelector('[data-repository-link="code"]')?.offsetWidth > 0 && ${name}.getAttribute("aria-expanded") === "true"`,
+    path,
+  );
+  await window.webContents.executeJavaScript(
+    `${menu}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`,
+  );
+  await rendered(window, `!${menu} && document.activeElement === ${name}`);
+}
+
 async function captureFindToday(window: BrowserWindow, path: string) {
   const list = 'document.querySelector(".palette-results")';
   const blocked = `${list}?.querySelector('[data-group="blocked"] .palette-group')`;
@@ -1489,6 +1513,13 @@ export async function captureSmokeViews(
             ...(rejectedGeometry ? { rejectedGeometry } : {}),
             ...shot,
           });
+          const repositoryMenu = REPOSITORY_MENU[surface.id];
+          if (repositoryMenu)
+            await captureRepositoryMenu(
+              window,
+              repositoryMenu,
+              join(output, `${surface.id}-repository-${viewportWidth}-${appearance}.png`),
+            );
           if (surface.id === "environment") {
             const live = `document.querySelector(${JSON.stringify(ENVIRONMENT_LIVE)})`;
             const borrow = `document.querySelector(${JSON.stringify(ENVIRONMENT_BORROW)})`;
@@ -1507,7 +1538,6 @@ export async function captureSmokeViews(
               ["hold", ENVIRONMENT_HOLD, ""],
               ["overlap", ENVIRONMENT_OVERLAP, ""],
               ["run", ENVIRONMENT_RUN, ".env-trigger"],
-              ["repository", ENVIRONMENT_REPOSITORY, ".env-repository .repository-counts"],
             ]) {
               const anchor = `[...document.querySelectorAll(${JSON.stringify(selector)})].at(-1)`;
               const popover = 'document.querySelector(".environment .popover")';

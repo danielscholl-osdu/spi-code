@@ -109,9 +109,10 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
       expect(text).toBeTruthy();
       expect(page?.textContent).not.toContain(text);
     }
-    await openHome({ ...where, step: ".env-repository-pill" }, body);
-    expect(container.querySelector(".popover .env-repository")?.textContent).toContain("#463");
-    expect(container.querySelector(".popover .env-repository")?.textContent).not.toContain(extra);
+    await openHome({ ...where, step: ".env-repository-name" }, body);
+    const facts = document.querySelector("[data-repository-menu] .env-repository");
+    expect(facts?.textContent).toContain("#463");
+    expect(facts?.textContent).not.toContain(extra);
   });
 
   it("counts an exemption used when a varied sweep uses it", () => {

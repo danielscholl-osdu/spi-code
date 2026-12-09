@@ -15,6 +15,7 @@ import { useStore } from "zustand";
 import {
   navigate,
   type OpenSelection,
+  openSelection,
   routeHash,
   routeLabel,
   setOpenSelection,
@@ -25,8 +26,9 @@ import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { Place, type PlaceProps } from "../../components/place/Place.js";
-import { RepositoryFacts, RepositoryFactsLine } from "../../components/place/RepositoryFacts.js";
+import { RepositoryFactsLine } from "../../components/place/RepositoryFacts.js";
 import { Popover } from "../../components/popover/Popover.js";
+import { RepositoryMenu, RepositoryMenuLine } from "../../components/repository/RepositoryMenu.js";
 import { repositoryLinePointer } from "../../panels/selection-rows.js";
 import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
@@ -135,7 +137,8 @@ export default function Environment({
   const clicked = useRef<{ key: string; element: HTMLElement } | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [repositoryAnchor, setRepositoryAnchor] = useState<HTMLButtonElement | null>(null);
-  const repositoryOpen = marked?.kind === "repository" || marked?.kind === "repository-line";
+  const menuOpen = marked?.kind === "repository";
+  const repositoryOpen = menuOpen || marked?.kind === "repository-line";
   const popoverAnchor = repositoryOpen ? repositoryAnchor : anchor;
   const opened = opening !== undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new snapshot redraws the anchors.
@@ -218,6 +221,67 @@ export default function Environment({
         pointer: repositoryLinePointer(repositoryIndex, sectionIndex, lineIndex),
       })),
     })) ?? [];
+  const repositoryMenu = (
+    <RepositoryMenu
+      name={repository?.name ?? STACK}
+      repo={repository?.repo}
+      className="env-repository-name"
+      title={words?.repository}
+      triggerRef={setRepositoryAnchor}
+      open={menuOpen}
+      onOpenChange={(open) => {
+        if (open && repository) setOpenSelection({ kind: "repository", id: repository.name });
+        else if (!open && openSelection()?.kind === "repository") setOpenSelection(null);
+      }}
+      mark={
+        (repository?.tone === "warn" || repository?.tone === "bad") && (
+          <span className="env-repository-dot" data-tone={repository.tone} aria-hidden="true" />
+        )
+      }
+    >
+      {repository && (
+        <div className="env-repository">
+          {body && <SectionEvidence evidence={body} prefixes={[repositoryPointer]} />}
+          {repository.title && (
+            <p data-tone={repository.tone} data-pointer={`${repositoryPointer}/title`}>
+              {plainTitle(repository.title)}
+            </p>
+          )}
+          {repository.sub && <p className="env-muted">{plainTitle(repository.sub)}</p>}
+          {sections.map((section) => (
+            <div className="env-repo-section" key={section.title} data-weight={section.weight}>
+              <h3>
+                {section.title}{" "}
+                <small>
+                  {section.count}
+                  {section.rest}
+                </small>
+              </h3>
+              {section.lines.map(({ line, pointer }) => {
+                const id = line.id;
+                return id ? (
+                  <RepositoryMenuLine
+                    className="env-repo-line"
+                    key={pointer}
+                    data-pointer={pointer}
+                    data-opens={keyOf({ kind: "repository-line", id })}
+                    onOpen={() => setOpenSelection({ kind: "repository-line", id })}
+                  >
+                    <LineReading line={line} upstream={words?.upstream} />
+                  </RepositoryMenuLine>
+                ) : (
+                  <div className="env-repo-line" key={pointer} data-pointer={pointer}>
+                    <LineReading line={line} upstream={words?.upstream} />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+          {repository.note && <p className="env-muted">{repository.note}</p>}
+        </div>
+      )}
+    </RepositoryMenu>
+  );
   const groups = body && stackGroups(body, reading, !env);
   const request =
     marked?.kind === "item"
@@ -251,7 +315,7 @@ export default function Environment({
   if (!body || !env || !range)
     return (
       <div className="environment" data-view-pane="environment" ref={pane}>
-        {placeOf()}
+        {placeOf({ actions: repositoryMenu })}
         {body && <StackRows snapshot={body} />}
         <ScopeThreads scope="environment" />
       </div>
@@ -485,21 +549,7 @@ export default function Environment({
   return (
     <div className="environment" data-view-pane="environment" ref={pane}>
       {placeOf({
-        actions: repository && (
-          <button
-            ref={setRepositoryAnchor}
-            className="env-repository-pill"
-            type="button"
-            title={words?.repository}
-            {...opener({ kind: "repository", id: repository.name })}
-            aria-expanded={repositoryOpen && opened}
-          >
-            {repository.name}
-            {(repository.tone === "warn" || repository.tone === "bad") && (
-              <span className="env-repository-dot" data-tone={repository.tone} aria-hidden="true" />
-            )}
-          </button>
-        ),
+        actions: repositoryMenu,
         tiles: [],
         readingLead: status && (
           <>
@@ -557,49 +607,6 @@ export default function Environment({
           onClose={close}
           within={pane.current?.closest<HTMLElement>("main")}
         >
-          {marked.kind === "repository" && repository && (
-            <div className="env-repository">
-              <SectionEvidence evidence={body} prefixes={[repositoryPointer]} />
-              <RepositoryFacts repository={repository} pointer={repositoryPointer} />
-              {repository.title && (
-                <p data-tone={repository.tone} data-pointer={`${repositoryPointer}/title`}>
-                  {plainTitle(repository.title)}
-                </p>
-              )}
-              {repository.sub && <p className="env-muted">{plainTitle(repository.sub)}</p>}
-              {sections.map((section) => (
-                <div className="env-repo-section" key={section.title} data-weight={section.weight}>
-                  <h3>
-                    {section.title}{" "}
-                    <small>
-                      {section.count}
-                      {section.rest}
-                    </small>
-                  </h3>
-                  {section.lines.map(({ line, pointer }) => {
-                    const id = line.id;
-                    return id ? (
-                      <button
-                        className="env-repo-line"
-                        type="button"
-                        key={pointer}
-                        data-pointer={pointer}
-                        data-opens={keyOf({ kind: "repository-line", id })}
-                        onClick={() => setOpenSelection({ kind: "repository-line", id })}
-                      >
-                        <LineReading line={line} upstream={words?.upstream} />
-                      </button>
-                    ) : (
-                      <div className="env-repo-line" key={pointer} data-pointer={pointer}>
-                        <LineReading line={line} upstream={words?.upstream} />
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-              {repository.note && <p className="env-muted">{repository.note}</p>}
-            </div>
-          )}
           {request && <RequestOwner url={request} compact />}
           {opening.trigger && <p className="env-trigger">{opening.trigger}</p>}
           {opening.fork && (

@@ -215,15 +215,17 @@ it("strips injected emoji from an environment repository line", async () => {
   line.sub = "🚨 Check the build";
   await open(body, { kind: "environment" });
   await act(async () =>
-    container.querySelector<HTMLButtonElement>(".env-repository-pill")?.click(),
+    container.querySelector<HTMLButtonElement>(".env-repository-name")?.click(),
   );
-  expect(container.querySelector(".env-repo-line-text")?.textContent).toBe("Fix the stack");
-  expect(container.querySelector(".env-repo-line small")?.textContent).toBe("Check the build");
+  const menu = document.querySelector("[data-repository-menu]");
+  expect(menu?.querySelector(".env-repo-line-text")?.textContent).toBe("Fix the stack");
+  expect(menu?.querySelector(".env-repo-line small")?.textContent).toBe("Check the build");
   assertRules("Environment repository line with emoji");
 });
 
 it.each([
   ["internal", "fork_upstream stopped"],
+  ["internal", "Reading the shared clone, then the clone URL"],
   ["headline", "One two three four five six seven eight nine ten eleven twelve thirteen"],
   ["placeholder", "Run logs are not available yet."],
   ["unstated", "Not stated"],

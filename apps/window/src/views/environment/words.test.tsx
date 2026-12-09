@@ -28,6 +28,7 @@ const KEEP = new Set([
   "tone",
   "weight",
   "name",
+  "repo",
   "section",
   "home",
   "station",
@@ -130,8 +131,12 @@ function branchOf(body: ViewSnapshot, key: string): string {
   return kind;
 }
 
-/** The parts of the place the Environment view draws itself, without the shared kit inside them. */
-const OWN = "h1[data-place], .env-status, .env-line, .env-day, .env-repository-pill, .popover";
+/**
+ * The parts of the place the Environment view draws itself, without the shared kit inside them:
+ * in the repository menu, only its facts block, not the menu's links.
+ */
+const OWN =
+  "h1[data-place], .env-status, .env-line, .env-day, .env-repository-name, .env-repository, .popover";
 const SHARED = [
   ".section-evidence",
   ".repository-counts",
@@ -139,6 +144,8 @@ const SHARED = [
   ".opened-body-sources",
   ".opened-body-evidence",
 ].join(", ");
+
+const repositoryMenu = () => document.querySelector<HTMLElement>("[data-repository-menu]");
 
 function drawnText(page: HTMLElement): string[] {
   const copy = page.cloneNode(true) as HTMLElement;
@@ -197,6 +204,32 @@ it("draws no word of its own: every word on the place is core's, apart from leng
       const branch = branchOf(body, `item~${opener.dataset.selectionId}`);
       if (!openers.has(branch)) openers.set(branch, opener);
     }
+    const name = page.querySelector<HTMLButtonElement>("button.env-repository-name");
+    if (name && !branches.has("repository")) {
+      await act(async () => name.click());
+      const menu = repositoryMenu();
+      if (!menu) throw new Error("repository opened no menu");
+      branches.add("repository");
+      texts.push(...drawnText(menu));
+      const lines = new Map<string, string>();
+      for (const line of menu.querySelectorAll<HTMLElement>("[data-opens]")) {
+        const key = line.dataset.opens ?? "";
+        const lineBranch = branchOf(body, key);
+        if (!lines.has(lineBranch)) lines.set(lineBranch, key);
+      }
+      await act(async () => setOpenSelection(null));
+      for (const [lineBranch, key] of lines) {
+        await act(async () => name.click());
+        const row = repositoryMenu()?.querySelector<HTMLElement>(`[data-opens="${key}"]`);
+        if (!row) throw new Error(`Missing ${lineBranch} opener`);
+        await act(async () => row.click());
+        if (!page.querySelector('.popover[data-selection^="repository-line~"]'))
+          throw new Error(`${lineBranch} opened no popover`);
+        branches.add(lineBranch);
+        texts.push(...drawnText(page).map((text) => text.replaceAll(CAN_WAIT, " ")));
+        await act(async () => setOpenSelection(null));
+      }
+    }
     for (const [branch, opener] of openers) {
       await act(async () => opener.click());
       const popover = page.querySelector(".popover");
@@ -204,24 +237,6 @@ it("draws no word of its own: every word on the place is core's, apart from leng
       if (popover.querySelector(".env-trigger")) triggers += 1;
       branches.add(branch);
       texts.push(...drawnText(page).map((text) => text.replaceAll(CAN_WAIT, " ")));
-      if (branch === "repository") {
-        const lines = new Map<string, string>();
-        for (const line of popover.querySelectorAll<HTMLElement>("[data-opens]")) {
-          const key = line.dataset.opens ?? "";
-          const lineBranch = branchOf(body, key);
-          if (!lines.has(lineBranch)) lines.set(lineBranch, key);
-        }
-        for (const [lineBranch, key] of lines) {
-          const row = page.querySelector<HTMLButtonElement>(`[data-opens="${key}"]`);
-          if (!row) throw new Error(`Missing ${lineBranch} opener`);
-          await act(async () => row.click());
-          if (!page.querySelector('.popover[data-selection^="repository-line~"]'))
-            throw new Error(`${lineBranch} opened no popover`);
-          branches.add(lineBranch);
-          texts.push(...drawnText(page).map((text) => text.replaceAll(CAN_WAIT, " ")));
-          await act(async () => opener.click());
-        }
-      }
       await act(async () => setOpenSelection(null));
     }
   }

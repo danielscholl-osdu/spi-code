@@ -49,6 +49,7 @@ export interface RepoSection {
 export interface RepoEntry {
   id: string;
   name: string;
+  repo: string;
   group: RepoRow["group"];
   cells: {
     changes: RepoCell;
@@ -474,6 +475,7 @@ function entryOf(r: RepoRow, now: Date): RepoEntry {
   return {
     id: `${REPO_PREFIX}${r.name}`,
     name: r.name,
+    repo: r.repo,
     group: r.group,
     cells: {
       changes: countCell(r.changes.length, r.unreadPrs),

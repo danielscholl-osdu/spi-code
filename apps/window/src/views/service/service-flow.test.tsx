@@ -208,22 +208,22 @@ it("says what was not read beside the read state, and opens the fork's gaps", as
   expect($(".centre-end .today-read-gap")).toBeNull();
 });
 
-it.each([
-  [undefined, ["https://github.com/Azure/osdu-spi-search"]],
-  ["pulls", ["https://github.com/Azure/osdu-spi-search/pulls"]],
-  ["issues", ["https://github.com/Azure/osdu-spi-search/pulls"]],
-  ["runs", ["https://github.com/Azure/osdu-spi-search/actions"]],
-  ["security", ["https://github.com/Azure/osdu-spi-search/security"]],
-  ["upstream", ["https://community.opengroup.org/osdu/platform/system/search-service"]],
-  ["threads", ["https://github.com/Azure/osdu-spi-search"]],
-])("the header's one pill is the page %s is about", async (tab, urls) => {
-  await mount(sixteenth(), "search", tab);
-  expect(
-    [...container.querySelectorAll(".centre-end .kit-link")].map((link) =>
-      link.getAttribute("title"),
-    ),
-  ).toEqual(urls);
-});
+it.each([undefined, "pulls", "runs", "security", "upstream", "threads"])(
+  "on %s the title opens core's repository and the header has no link pill",
+  async (tab) => {
+    await mount(sixteenth(), "search", tab);
+    expect(container.querySelector(".centre-title .kit-link, .centre-end .kit-link")).toBeNull();
+    const name = $("h1[data-place] button");
+    expect(name?.textContent).toBe("search");
+    await act(async () => name?.click());
+    const menu = document.querySelector("[data-repository-menu]");
+    expect(menu?.getAttribute("data-repository-menu")).toBe("Azure/osdu-spi-search");
+    expect(menu?.querySelector('[data-repository-link="upstream"]')?.textContent).toBe(
+      "search-service on GitLab",
+    );
+    await act(async () => name?.click());
+  },
+);
 
 it.each([
   ["busy", "search", ["1 blocked", "3 to do"], null],

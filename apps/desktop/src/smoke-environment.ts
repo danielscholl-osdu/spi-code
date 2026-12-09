@@ -18,7 +18,7 @@ export const ENVIRONMENT_WEEK = ".environment .env-range button:last-child";
 export const ENVIRONMENT_YESTERDAY =
   '[...document.querySelectorAll(".environment .env-day-heading")].at(-2)';
 export const ENVIRONMENT_BACK = ".environment .env-back";
-export const ENVIRONMENT_REPOSITORY = ".today .place-tab-actions .env-repository-pill";
+export const ENVIRONMENT_REPOSITORY = ".today .place-tab-actions .env-repository-name";
 export const ENVIRONMENT_FACTS = ".environment .place-reading .repository-facts-line";
 export const ENVIRONMENT_NEXT = '.environment [data-lane="upgrade"] .env-next a';
 const STACK_REPO = "Azure/osdu-spi-stack";
