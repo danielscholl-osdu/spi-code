@@ -70,9 +70,11 @@ function GapList({
           <li
             key={gap.id ?? gap.text}
             id={gap.id ? `today-gap-${encodeURIComponent(gap.id)}` : undefined}
-            ref={gap.id === selected ? target : undefined}
-            tabIndex={gap.id === selected ? -1 : undefined}
-            {...(gap.id === selected ? { "aria-current": "true" as const } : {})}
+            ref={selected !== undefined && gap.id === selected ? target : undefined}
+            tabIndex={selected !== undefined && gap.id === selected ? -1 : undefined}
+            {...(selected !== undefined && gap.id === selected
+              ? { "aria-current": "true" as const }
+              : {})}
           >
             ⌀ {gap.text}
           </li>
@@ -256,7 +258,8 @@ export function EvidencePage({
       : undefined;
   const ofUpstream = asked ? upstream?.some(({ id }) => id === asked) : from.kind === "upstream";
   const ofService = !!own?.length && (!asked || own.some(({ id }) => id === asked));
-  const gaps = (ofService ? own : ofUpstream && upstream) || (snapshot ? todayGaps(snapshot) : []);
+  const gaps =
+    (ofService ? own : ofUpstream && upstream) || (snapshot ? todayGaps(snapshot, true) : []);
   const gapSelected = gaps.find(({ id }) => id !== undefined && id === asked)?.id;
   return (
     <div className="evidence evidence-page" data-evidence-page="">

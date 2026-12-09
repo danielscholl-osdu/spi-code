@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { type AreaName, type TodayLine, todayCounts, type ViewSnapshot } from "@spi-code/contracts";
-import type { TodayFilter } from "../../app/navigation.js";
-import { caveatAreas } from "../../components/evidence/today-gaps.js";
+import type { TodayFilter, TodayTab } from "../../app/navigation.js";
+import { caveatAreas, tabGaps } from "../../components/evidence/today-gaps.js";
 import { type FigureId, filterLines } from "./fleet.js";
 
 type PresentedCount = { n: number; atLeast: boolean };
@@ -92,4 +92,43 @@ export function countWords({
     ...(blocked.n ? [{ tone: "bad" as const, text: `${countText(blocked)} blocked` }] : []),
     ...(todo.n ? [{ tone: "warn" as const, text: `${countText(todo)} to do` }] : []),
   ];
+}
+
+const TAB_HOME = {
+  template: "engineering",
+  stack: "environment",
+  security: "security",
+} as const satisfies Partial<Record<TodayTab, TodayLine["members"][number]["home"]>>;
+
+type ChipCounts = ReturnType<typeof yoursCounts> & { unknown: boolean };
+
+/** Counts proven line members at one tab's home, without assigning a multi-home line a number. */
+export function tabCounts(snapshot: ViewSnapshot, tab: Exclude<TodayTab, "forks">): ChipCounts {
+  const home = TAB_HOME[tab as keyof typeof TAB_HOME];
+  const matching: TodayLine[] = [];
+  const partial = new Set<CountSection>();
+  if (home) {
+    for (const line of snapshot.briefing.lines ?? []) {
+      const homes = new Set(line.members.map(({ home: memberHome }) => memberHome));
+      if (!homes.has(home)) continue;
+      if (homes.size !== 1) {
+        partial.add(line.section);
+        continue;
+      }
+      matching.push(line);
+      if (line.members.some(({ evidence }) => evidence.notRead.length > 0))
+        partial.add(line.section);
+    }
+  }
+  const counts = todayCounts({ lines: matching });
+  const unread = tabGaps(snapshot, tab).length > 0;
+  const shown = (section: CountSection): PresentedCount => {
+    const n = counts[section];
+    return { n, atLeast: n > 0 && (unread || partial.has(section)) };
+  };
+  return {
+    blocked: shown("blocked"),
+    todo: shown("waiting"),
+    unknown: (unread || partial.size > 0) && (counts.blocked === 0 || counts.waiting === 0),
+  };
 }

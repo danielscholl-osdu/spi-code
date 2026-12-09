@@ -1,0 +1,157 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { type TodayLine, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import { expect, it } from "vitest";
+import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
+import { countWords, tabCounts } from "./counts.js";
+
+const SOURCE = ViewSnapshotSchema.parse(JSON.parse(recorded));
+
+function complete(): ViewSnapshot {
+  const snapshot = structuredClone(SOURCE);
+  for (const area of snapshot.areas) area.envelope.state = "fresh";
+  const fleet = snapshot.briefing.today?.fleet;
+  if (!fleet) throw new Error("The tab fixture has its fleet");
+  for (const figure of [...fleet.stations, ...fleet.doors]) figure.notRead = [];
+  const template = fleet.doors.find(({ id }) => id === "template");
+  if (template?.coverage) {
+    template.coverage.read = true;
+    template.coverage.complete = true;
+  }
+  fleet.environment = {
+    state: "ready",
+    version: "v1.0.0",
+    lanes: 0,
+    notRead: [],
+  };
+  if (snapshot.security) snapshot.security.read = true;
+  delete snapshot.releases.forming;
+  delete snapshot.releases.today;
+  snapshot.briefing.lines = [];
+  return snapshot;
+}
+
+function line(
+  section: TodayLine["section"],
+  homes: readonly TodayLine["members"][number]["home"][],
+  status: TodayLine["status"],
+  notRead = false,
+): TodayLine {
+  const [base] = SOURCE.briefing.lines ?? [];
+  const member = base?.members[0];
+  if (!base || !member) throw new Error("The fixture has a Today line");
+  return {
+    ...base,
+    id: `${section}:tab-count`,
+    section,
+    subject: "Tab work",
+    headline: "Tab work",
+    what: "Tab work",
+    status,
+    forks: undefined,
+    rollout: undefined,
+    members: homes.map((home, index) => ({
+      ...member,
+      fork: `tab-fork-${index}`,
+      id: `tab-member-${index}`,
+      ids: [`tab-member-${index}`],
+      home,
+      evidence: { areas: [], attributed: "item", notRead: notRead ? ["list"] : [] },
+    })),
+  };
+}
+
+const homeOf = {
+  template: "engineering",
+  stack: "environment",
+  security: "security",
+} as const;
+
+it.each(["template", "stack"] as const)("sums a %s tab's Blocked Status pairs once", (tab) => {
+  const snapshot = complete();
+  snapshot.briefing.lines = [
+    line(
+      "blocked",
+      [homeOf[tab], homeOf[tab]],
+      [
+        { n: 1, word: "stopped" },
+        { n: 2, word: "failing" },
+      ],
+    ),
+  ];
+  expect(countWords(tabCounts(snapshot, tab))).toEqual([{ tone: "bad", text: "3 blocked" }]);
+});
+
+it.each(["template", "stack", "security"] as const)(
+  "sums a %s tab's differently worded To do Status pairs once",
+  (tab) => {
+    const snapshot = complete();
+    snapshot.briefing.lines = [
+      line(
+        "waiting",
+        [homeOf[tab], homeOf[tab]],
+        [
+          { n: 1, word: "to review" },
+          { n: 2, word: "to dispatch" },
+        ],
+      ),
+    ];
+    expect(countWords(tabCounts(snapshot, tab))).toEqual([{ tone: "warn", text: "3 to do" }]);
+  },
+);
+
+it.each(["template", "stack", "security"] as const)("marks a partial %s count with +", (tab) => {
+  const snapshot = complete();
+  snapshot.briefing.lines = [line("waiting", [homeOf[tab]], [{ n: 1, word: "to do" }], true)];
+  expect(countWords(tabCounts(snapshot, tab))).toEqual([{ tone: "warn", text: "1+ to do" }]);
+});
+
+it.each(["template", "stack", "releases", "security"] as const)(
+  "uses the not-read state on %s when no current count is proved",
+  (tab) => {
+    const snapshot = complete();
+    if (tab === "template") {
+      const door = snapshot.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+      if (door) door.notRead = ["osdu-spi"];
+    } else if (tab === "stack") {
+      const fleet = snapshot.briefing.today?.fleet;
+      if (fleet) fleet.environment = { state: "unread" };
+    } else if (tab === "releases") {
+      snapshot.releases.forming = { state: "not-read", prs: [], notable: [], text: "Not read" };
+    } else if (snapshot.security) {
+      snapshot.security.read = false;
+    }
+    expect(countWords(tabCounts(snapshot, tab))).toEqual([]);
+    expect(tabCounts(snapshot, tab).unknown).toBe(true);
+  },
+);
+
+it.each(["template", "stack", "releases", "security"] as const)(
+  "draws no chip on a complete %s tab with no members",
+  (tab) => {
+    expect(tabCounts(complete(), tab)).toMatchObject({
+      blocked: { n: 0, atLeast: false },
+      todo: { n: 0, atLeast: false },
+      unknown: false,
+    });
+  },
+);
+
+it("gives a multi-home line no number and marks each tab it touches unknown", () => {
+  const snapshot = complete();
+  snapshot.briefing.lines = [
+    line("waiting", ["engineering", "environment"], [{ n: 2, word: "to do" }]),
+  ];
+  for (const tab of ["template", "stack"] as const) {
+    expect(countWords(tabCounts(snapshot, tab))).toEqual([]);
+    expect(tabCounts(snapshot, tab).unknown).toBe(true);
+  }
+});
+
+it("keeps a member without a home on Overview and not on a tab", () => {
+  const snapshot = complete();
+  snapshot.briefing.lines = [line("waiting", [undefined], [{ n: 1, word: "to do" }])];
+  expect(tabCounts(snapshot, "template").unknown).toBe(false);
+  expect(countWords(tabCounts(snapshot, "template"))).toEqual([]);
+});

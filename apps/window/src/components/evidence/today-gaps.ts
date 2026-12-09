@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { TodayFleet, TodayGap, ViewSnapshot } from "@spi-code/contracts";
+import type { TodayTab } from "../../app/navigation.js";
+import { areaEnvelope } from "../../store/evidence.js";
 import { AREA_NAMES } from "./words.js";
 
 type FigureId = TodayFleet["stations"][number]["id"] | TodayFleet["doors"][number]["id"];
@@ -78,8 +80,14 @@ export function caveatAreas(snapshot: Pick<ViewSnapshot, "areas">) {
 
 export type TodayGapMark = TodayGap | { id?: string; text: string };
 type GapSnapshot = Pick<ViewSnapshot, "areas"> & {
-  briefing: Pick<ViewSnapshot["briefing"], "today">;
+  briefing: Pick<ViewSnapshot["briefing"], "today"> &
+    Partial<Pick<ViewSnapshot["briefing"], "repositories">>;
+  provenance: ViewSnapshot["provenance"];
+  releases?: ViewSnapshot["releases"] | undefined;
+  security?: ViewSnapshot["security"] | undefined;
 };
+export type CountedTab = Exclude<TodayTab, "forks">;
+export type TodayTabGap = TodayGapMark & { tab: CountedTab };
 
 function namedGaps(snapshot: GapSnapshot): TodayGapMark[] {
   const fleet = snapshot.briefing.today?.fleet;
@@ -87,8 +95,127 @@ function namedGaps(snapshot: GapSnapshot): TodayGapMark[] {
   return fleetFlowGaps(fleet);
 }
 
+const unread = ({ envelope }: { envelope?: { state?: string } | undefined }) =>
+  envelope ? ["failed", "incomplete", "unread"].includes(envelope.state ?? "") : false;
+
+function pathsUnread(snapshot: GapSnapshot, prefixes: readonly string[]): boolean {
+  return snapshot.provenance.some(
+    (source) =>
+      prefixes.some(
+        (prefix) =>
+          source.path === prefix ||
+          source.path.startsWith(`${prefix}/`) ||
+          prefix.startsWith(`${source.path}/`),
+      ) &&
+      (unread(source) ||
+        source.areas.some(
+          (area) => area === "github" && unread({ envelope: areaEnvelope(snapshot, area) }),
+        )),
+  );
+}
+
+function programRepositoryGap(
+  snapshot: GapSnapshot,
+  tab: "template" | "stack",
+  repository: string,
+): TodayTabGap[] {
+  const index =
+    snapshot.briefing.repositories?.rows.findIndex(({ name }) => name === repository) ?? -1;
+  if (index < 0) return [];
+  const prefix = `/briefing/repositories/rows/${index}/cells`;
+  return pathsUnread(
+    snapshot,
+    ["changes", "dependabot", "issues"].map((cell) => `${prefix}/${cell}`),
+  )
+    ? [
+        {
+          tab,
+          id: `program:${repository}:pulls`,
+          text: `${repository}'s pull requests and issues not read`,
+        },
+      ]
+    : [];
+}
+
+function templateGaps(snapshot: GapSnapshot): TodayTabGap[] {
+  const fleet = snapshot.briefing.today?.fleet;
+  const template = fleet?.doors.find(({ id }) => id === "template");
+  const gaps: TodayTabGap[] = [];
+  if (template?.notRead.length)
+    gaps.push({
+      tab: "template",
+      id: "tab:template:pulls",
+      text: gapNames("template", template.notRead),
+    });
+  if (template?.coverage?.read === false)
+    gaps.push({
+      tab: "template",
+      id: "template:coverage",
+      text: "Template coverage not read",
+    });
+  return [...gaps, ...programRepositoryGap(snapshot, "template", "osdu-spi")];
+}
+
+function stackGaps(snapshot: GapSnapshot): TodayTabGap[] {
+  const fleet = snapshot.briefing.today?.fleet;
+  const gaps: TodayTabGap[] = [];
+  const environment = fleet?.environment;
+  if (environment?.resetsNotRead)
+    gaps.push({
+      tab: "stack",
+      id: "environment:resets",
+      text: "the environment's resets",
+    });
+  else if (environment?.state === "unread")
+    gaps.push({
+      tab: "stack",
+      id: "environment:readiness",
+      text: "the environment's readiness",
+    });
+  else if (environment?.notRead?.length) {
+    const text =
+      environment.notRead.length > 4
+        ? `deployments on ${forksWord(environment.notRead.length)}`
+        : `${and(environment.notRead)}'s deployment`;
+    gaps.push({ tab: "stack", text });
+  } else if (
+    environment?.state === "ready" &&
+    (environment.lanes === undefined || environment.notRead === undefined)
+  )
+    gaps.push({
+      tab: "stack",
+      id: "environment:use",
+      text: "the environment's use",
+    });
+  return [...gaps, ...programRepositoryGap(snapshot, "stack", "osdu-spi-stack")];
+}
+
+function releasesGaps(snapshot: GapSnapshot): TodayTabGap[] {
+  const { releases } = snapshot;
+  return releases?.forming?.state === "not-read" || releases?.today?.unread
+    ? [{ tab: "releases", id: "tab:releases", text: "Releases not read" }]
+    : [];
+}
+
+function securityGaps(snapshot: GapSnapshot): TodayTabGap[] {
+  return snapshot.releases && (snapshot.security?.read === false || snapshot.security === undefined)
+    ? [{ tab: "security", id: "area:security", text: "Security alerts not read" }]
+    : [];
+}
+
+/** Unread sources owned by one Today tab, including ones Today deduplicates against its flow. */
+export function tabGaps(snapshot: GapSnapshot, tab?: CountedTab): TodayTabGap[] {
+  const all = [
+    ...templateGaps(snapshot),
+    ...stackGaps(snapshot),
+    ...releasesGaps(snapshot),
+    ...securityGaps(snapshot),
+  ];
+  return tab ? all.filter((gap) => gap.tab === tab) : all;
+}
+
 /** Everything Today did not read, in the flow's order and then the remaining areas. */
-export function todayGaps(snapshot: GapSnapshot): TodayGapMark[] {
+export function todayGaps(snapshot: GapSnapshot, includeTabs = false): TodayGapMark[] {
   const flow = namedGaps(snapshot);
   const parts = new Set(flow.flatMap((gap) => ("parts" in gap ? gap.parts : [])));
   const sourceOf = { github: "pulls", runs: "runs", upstream: "upstream" } as const;
@@ -103,11 +230,21 @@ export function todayGaps(snapshot: GapSnapshot): TodayGapMark[] {
           : "not read";
     return [{ id: `area:${area}`, text: `${AREA_NAMES[area]} ${word}` }];
   });
+  const template = snapshot.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
+  const coveredTemplatePulls = template?.notRead.length
+    ? template.notRead.every((fork) =>
+        flow.some(
+          (gap) =>
+            "fork" in gap && gap.fork === fork && "parts" in gap && gap.parts?.includes("pulls"),
+        ),
+      )
+    : false;
   const seen = new Set<string>();
-  return [...flow, ...areas].filter(({ id, text }) => {
-    const key = id ?? text;
-    if (seen.has(key)) return false;
-    seen.add(key);
+  return [...flow, ...areas, ...(includeTabs ? tabGaps(snapshot) : [])].filter(({ id, text }) => {
+    if (id === "tab:template:pulls" && coveredTemplatePulls) return false;
+    if ((id && seen.has(id)) || seen.has(text)) return false;
+    if (id) seen.add(id);
+    seen.add(text);
     return true;
   });
 }

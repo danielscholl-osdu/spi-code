@@ -19,12 +19,14 @@ import { Shell } from "../../app/Shell.js";
 import { PINS_STORAGE_KEY } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
+import { threadStore } from "../../threads/store.js";
 import Upstream from "./index.js";
 import { upstreamSession } from "./session.js";
 import { shown } from "./words.js";
 
 const loadFixture = fixtureLoader(readFixture);
 const initial = watchStore.getState();
+const initialThreads = threadStore.getState();
 let host: HTMLDivElement;
 let unmount: () => Promise<void>;
 
@@ -51,6 +53,7 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount();
   watchStore.setState(initial, true);
+  threadStore.setState(initialThreads, true);
   upstreamSession.setState({ lens: "fork" }, true);
   setOpenSelection(null);
   relaunch();
@@ -107,6 +110,30 @@ it.each([
   [12, true, "12+"],
 ])("draws %d, at least %s, as %s", (n, atLeast, drawn) => {
   expect(shown({ n, atLeast })).toBe(drawn);
+});
+
+it("names and starts its view-header Program draft on Upstream", async () => {
+  await render(queued());
+  const control = host.querySelector<HTMLButtonElement>(".place-header .ask-in");
+  expect(control?.getAttribute("aria-label")).toBe("New Program thread");
+  await act(async () => control?.click());
+  expect(threadStore.getState().draft).toMatchObject({
+    scope: "program",
+    from: { label: "Upstream", route: { kind: "upstream" } },
+  });
+  await act(async () =>
+    threadStore.getState().sendDraft({ words: "Why is it queued?", chipOnly: false }, () => {}),
+  );
+  expect(vi.mocked(window.spi.postMessage).mock.calls.map(([message]) => message)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.start",
+      payload: expect.objectContaining({
+        scope: "program",
+        title: "Why is it queued?",
+        startedOn: "upstream",
+      }),
+    }),
+  );
 });
 
 it("opens on the place's stage and draws another stage's sheet when its cell is chosen", async () => {

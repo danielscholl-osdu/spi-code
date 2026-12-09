@@ -10,9 +10,10 @@ import {
   type TodayTab,
 } from "../../app/navigation.js";
 import { ariaShortcut } from "../../app/shortcuts.js";
+import { Icon } from "../../components/icons/Icon.js";
 import { useTabStrip } from "../../components/tabs/useTabStrip.js";
 import { openCause } from "./CanWait.js";
-import { countText, countWords, yoursCounts } from "./counts.js";
+import { countText, countWords, tabCounts, yoursCounts } from "./counts.js";
 import { FleetFlow } from "./FleetFlow.js";
 import { Forks } from "./Forks.js";
 import { FILTER_NAMES, filterFigure, fleetCells } from "./fleet.js";
@@ -142,20 +143,42 @@ export function TodayHome({
         ids={ids}
         active={active}
         station={station}
-        chips={(id) =>
-          id === "forks" && stopped.length > 0 ? (
-            <span className="today-tab-count" data-tone="bad" title={stopped.join(", ")}>
-              {stoppedText} stopped
-            </span>
-          ) : (
-            id === "yours" &&
-            yours.map(({ tone, text }) => (
+        chips={(id) => {
+          if (id === "forks" && stopped.length > 0)
+            return (
+              <span className="today-tab-count" data-tone="bad" title={stopped.join(", ")}>
+                {stoppedText} stopped
+              </span>
+            );
+          if (id === "forks") return null;
+          if (id === "yours")
+            return yours.map(({ tone, text }) => (
               <span key={tone} className="today-tab-count" data-tone={tone}>
                 {text}
               </span>
-            ))
-          )
-        }
+            ));
+          const counts = tabCounts(snapshot, id);
+          return (
+            <>
+              {countWords(counts).map(({ tone, text }) => (
+                <span key={tone} className="today-tab-count" data-tone={tone}>
+                  {text}
+                </span>
+              ))}
+              {counts.unknown && (
+                <span
+                  className="today-tab-count"
+                  data-tone="warn"
+                  role="img"
+                  aria-label="Not read"
+                  title="Not read"
+                >
+                  <Icon name="alert" size={12} stroke={2} />
+                </span>
+              )}
+            </>
+          );
+        }}
       >
         {station && (
           <div className="today-filter" data-station={station}>

@@ -13,7 +13,7 @@ import { failedCount, settled } from "../../components/sweep/words.js";
 import { openReadiness } from "../../settings/readiness.js";
 import { type createWatchStore, watchStore } from "../../store/watch.js";
 import { AskButton } from "../../threads/AskButton.js";
-import { PROGRAM, scopeOfRoute } from "../../threads/scopes.js";
+import { scopeOfRoute } from "../../threads/scopes.js";
 import type { ReleasesSection } from "../releases/anchors.js";
 import { Calm, CalmContext, calmLine } from "./calm.js";
 import { TodayFrame } from "./Frame.js";
@@ -126,7 +126,7 @@ export default function Today({
   const requestSweep = useStore(store, (state) => state.requestSweep);
   const sweepRequested = useStore(store, (state) => state.sweepRequest !== null);
   const [leaving, settle] = useHandOver(Boolean(snapshot), progress);
-  const read = todayRead(snapshot?.body ?? null, progress, sweepRequested);
+  const read = todayRead(snapshot?.body ?? null, progress, sweepRequested, true);
   const calm = calmLine(snapshot?.body, read);
   const place =
     tab && PLACE_TABS.has(tab) ? ({ tab, store, range, section, month } as PlaceTabProps) : null;
@@ -134,7 +134,7 @@ export default function Today({
   const frame = (children: ReactNode) => (
     <TodayFrame
       read={read}
-      end={scope !== PROGRAM && <AskButton scope={scope} />}
+      end={<AskButton scope={scope} />}
       onOpenEvidence={onOpenEvidence ?? (() => openFreshness(snapshot?.body ?? null))}
     >
       {children}

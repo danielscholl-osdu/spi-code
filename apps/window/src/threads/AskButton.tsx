@@ -5,7 +5,7 @@ import { useStore } from "zustand";
 import { isReachable, useRegistry } from "../app/routes.js";
 import { Icon } from "../components/icons/Icon.js";
 import { watchStore } from "../store/watch.js";
-import { canStartIn, scopeLabel } from "./scopes.js";
+import { canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
 import { askIn } from "./start.js";
 import { NEW_THREAD } from "./store.js";
 import "./threads.css";
@@ -16,7 +16,8 @@ export function AskButton({ scope }: { scope: string }) {
   const tree = useStore(watchStore, (watch) => watch.snapshot?.body.tree);
   if (!isReachable({ kind: "thread", id: NEW_THREAD }, registry)) return null;
   if (!canStartIn(scope, tree)) return null;
-  const name = `Ask Copilot about ${scopeLabel(scope)}`;
+  const label = scope === "environment" ? "Stack" : scopeLabel(scope);
+  const name = scope === PROGRAM ? "New Program thread" : `New thread in ${label}`;
   return (
     <button
       type="button"

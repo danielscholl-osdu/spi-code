@@ -193,13 +193,14 @@ function finish(
   pressed: TodayFilter | undefined,
   link: Link | undefined,
   on: Open,
+  fixed = false,
 ): FlowCell {
   const tone = cell.tone === "bad" ? "bad" : heldTone(held);
   if (tone && held.length > 0) {
     const pressedNow = pressed === filter;
     const members = new Set(held.flatMap(({ members }) => members.map(({ id }) => id))).size;
     const empty = /^(0( |$)|\?)/.test(cell.value);
-    return {
+    const reading = {
       ...cell,
       ...(empty
         ? {
@@ -209,16 +210,28 @@ function finish(
           }
         : {}),
       tone,
-      filter,
-      pressed: pressedNow,
-      open: () => on.filter(filter),
-      title: withTitle(
-        cell.title,
-        pressedNow ? "Press again to show all" : `Shows ${cell.label} in Yours`,
-      ),
+      ...(!fixed
+        ? {
+            filter,
+            pressed: pressedNow,
+            open: () => on.filter(filter),
+            title: withTitle(
+              cell.title,
+              pressedNow ? "Press again to show all" : `Shows ${cell.label} in Yours`,
+            ),
+          }
+        : {}),
     };
+    if (fixed && link)
+      return {
+        ...reading,
+        open: link.open,
+        href: link.href,
+        title: withTitle(cell.title, link.says),
+      };
+    return reading;
   }
-  if (cell.unknown || !link) return cell;
+  if ((!fixed && cell.unknown) || !link) return cell;
   return { ...cell, open: link.open, href: link.href, title: withTitle(cell.title, link.says) };
 }
 
@@ -308,8 +321,9 @@ function stationCell(
     held,
     id,
     pressed,
-    read.tone === "ok" ? undefined : link,
+    read.tone === "ok" && id !== "upstream" ? undefined : link,
     on,
+    id === "upstream",
   );
 }
 
@@ -398,9 +412,9 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
     boxed: true,
     ...(gap ? { gap } : {}),
   };
-  if (state === "unread") return { ...base, value: "Not read", unknown: true };
   const link = toPlace({ kind: "environment" }, on, "Environment");
   const go = { open: link.open, href: link.href, title: link.says };
+  if (state === "unread") return { ...base, ...go, value: "?", unknown: true };
   if (state === "maintenance")
     return {
       ...base,
@@ -423,6 +437,7 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
 
 function doorLink(figure: DoorFigure, on: Open): Link | undefined {
   const { target } = figure;
+  if (figure.id === "template") return toPlace({ kind: "engineering-system" }, on, "Template");
   if (!target) return undefined;
   if (target.kind === "cause")
     return {
@@ -516,8 +531,9 @@ function doorCell(
     held,
     "template",
     pressed,
-    read.value === "0" && read.tone === "ok" ? undefined : link,
+    read.value === "0" && read.tone === "ok" && id !== "template" ? undefined : link,
     on,
+    true,
   );
 }
 

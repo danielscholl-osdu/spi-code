@@ -446,8 +446,8 @@ it("closes the scope picker when Find opens, and Find when the picker opens", as
 it("starts from a service's Ask, and ⌘N in the draft moves its scope and keeps the words", async () => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  const ask = buttonNamed("Ask Copilot about partition");
-  expect(ask.getAttribute("title")).toBe("Ask Copilot about partition");
+  const ask = buttonNamed("New thread in partition");
+  expect(ask.getAttribute("title")).toBe("New thread in partition");
   await click(ask);
   expect(window.location.hash).toBe("#thread/new");
   expect(heading()).toBe("Ask in partition▾");
@@ -482,7 +482,7 @@ it("keeps the current scope in view when the picker's list scrolls", async () =>
   try {
     window.location.hash = "#service/crs-conversion";
     await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-    await click(buttonNamed("Ask Copilot about crs-conversion"));
+    await click(buttonNamed("New thread in crs-conversion"));
     await click(buttonNamed("Ask in crs-conversion, change"));
     expect(seen.at(-1)).toBe("crs-conversion");
   } finally {
@@ -493,7 +493,7 @@ it("keeps the current scope in view when the picker's list scrolls", async () =>
 it("goes Back from a sent draft to the page it started on, with no picker", async () => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about partition"));
+  await click(buttonNamed("New thread in partition"));
   await type("Why did the last sync stop?");
   await click(buttonNamed("Send"));
   expect(window.location.hash).toBe("#thread/t1");
@@ -512,7 +512,7 @@ it("keeps the page an operator left the draft for when the thread starts late", 
   host.silent.add("thread.start");
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about partition"));
+  await click(buttonNamed("New thread in partition"));
   await type("Why did the last sync stop?");
   await click(buttonNamed("Send"));
   window.location.hash = "#upstream";
@@ -539,12 +539,12 @@ it("sends a late-started thread its words, and leaves a newer draft and its word
   host.silent.add("thread.start");
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about partition"));
+  await click(buttonNamed("New thread in partition"));
   await type("Why did the last sync stop?");
   await click(buttonNamed("Send"));
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about entitlements"));
+  await click(buttonNamed("New thread in entitlements"));
   await type("A second question");
   const [start] = host.sent("thread.start");
   await act(async () =>
@@ -1141,7 +1141,7 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
   host.silent.add("thread.send");
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about partition"));
+  await click(buttonNamed("New thread in partition"));
   await type("Why did the last sync stop?");
   await click(buttonNamed("Send"));
   expect(all(".thread-user p").map((row) => row.textContent)).toEqual([
@@ -1208,7 +1208,7 @@ it.each([
 ])("keeps an early Stop across %s that replays the held start", async (_, unavailable) => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about partition"));
+  await click(buttonNamed("New thread in partition"));
   await type("Why did the last sync stop?");
   host.disconnect();
   await click(buttonNamed("Send"));
@@ -1496,7 +1496,7 @@ it("lists up to three of the scope's rows that need the operator, attaches one a
   });
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about entitlements"));
+  await click(buttonNamed("New thread in entitlements"));
   expect(needs()).toEqual([
     ["Sync has a merge conflict", "21h"],
     ["Release PR #89 fails 📊 Code Coverage", "16d"],
@@ -1522,7 +1522,7 @@ it("lists up to three of the scope's rows that need the operator, attaches one a
 
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about entitlements"));
+  await click(buttonNamed("New thread in entitlements"));
   expect(needs()[0]).toEqual(["Sync has a merge conflict", "✦ What now? · Working"]);
   await click(all('[aria-label="Needs you"] button')[0] as HTMLElement);
   expect(window.location.hash).toBe("#thread/t1");
@@ -1533,7 +1533,7 @@ it("replaces an attached chip, and a late pack for an earlier choice changes not
   host.silent.add("thread.chip");
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  await click(buttonNamed("Ask Copilot about entitlements"));
+  await click(buttonNamed("New thread in entitlements"));
   const firstId = "conflict:entitlements:121";
   const lateId = "release-red:Azure/osdu-spi-entitlements#89";
   for (let n = 0; n < 3; n += 1)
@@ -1623,7 +1623,7 @@ it("lands a Template or Stack draft in Asking or the repository's main, and a dr
   ] as const;
   for (const [hash, label, scope] of places) {
     await go(hash);
-    await click(buttonNamed(`Ask Copilot about ${label}`));
+    await click(buttonNamed(`New thread in ${label === "Environment" ? "Stack" : label}`));
     expect(heading()).toBe(`Ask in ${label}▾`);
     await click(buttonNamed("Lands in: Asking · changes nothing"));
     expect(all("[aria-label='Lands in'] button").map((button) => button.textContent)).toEqual([
@@ -1640,7 +1640,7 @@ it("lands a Template or Stack draft in Asking or the repository's main, and a dr
   }
 
   await go("#engineering-system");
-  await click(buttonNamed("Ask Copilot about Template"));
+  await click(buttonNamed("New thread in Template"));
   await click(buttonNamed("Lands in: Asking · changes nothing"));
   await click(buttonNamed("Fork · main"));
   await act(async () => threadStore.getState().setDraftScope("partition"));

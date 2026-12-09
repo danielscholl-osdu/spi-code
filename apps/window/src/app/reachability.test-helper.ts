@@ -1348,7 +1348,10 @@ function fleetCases(today: Summary, add: Add) {
     if (!target) return;
     add(`${pointer}/target/kind`, target.kind, TODAY, door, {
       read: (element) =>
-        element.querySelector(".fleet-hit")?.hasAttribute("aria-pressed") ? "station" : "cause",
+        element.querySelector(".fleet-hit")?.hasAttribute("aria-pressed") ||
+        element.getAttribute("data-door") === "template"
+          ? "station"
+          : "cause",
     });
     if (target.kind === "station")
       add(`${pointer}/target/station`, target.station, TODAY, door, { attribute: "data-door" });

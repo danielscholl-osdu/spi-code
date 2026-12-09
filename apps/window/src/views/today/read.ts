@@ -18,10 +18,11 @@ export function todayRead(
   snapshot: ViewSnapshot | null,
   progress: SweepProgress | null,
   requested: boolean,
+  includeTabs = false,
 ): TodayRead {
   return {
     sweptAt: snapshot?.sweptAt ?? null,
     reading: requested || progress?.outcome === "running",
-    gaps: snapshot ? todayGaps(snapshot) : [],
+    gaps: snapshot ? todayGaps(snapshot, includeTabs) : [],
   };
 }

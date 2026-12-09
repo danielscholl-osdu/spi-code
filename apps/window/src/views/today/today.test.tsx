@@ -32,18 +32,24 @@ const morning = (name: Morning) => structuredClone(MORNINGS[name]);
 const NAMES = Object.keys(MORNINGS) as Morning[];
 const BAD_GAP_TIP =
   "Not read: partition's pull requests, entitlements's pull requests, legal's pull requests, schema's pull requests, file's pull requests, storage's pull requests, indexer's pull requests, search's pull requests, workflow's pull requests, indexer-queue's pull requests, unit's pull requests, crs-catalog's pull requests, crs-conversion's pull requests";
+const BAD_PROGRAM_GAPS =
+  "osdu-spi's pull requests and issues not read, osdu-spi-stack's pull requests and issues not read";
 const GAP_EXPECTATIONS = {
   calm: null,
   busy: null,
   "snapshot-1106": {
-    count: 3,
-    tip: "Not read: Run approvals not read, Upstream radar read failed, Security alerts not read",
+    count: 4,
+    tip: "Not read: Run approvals not read, Upstream radar read failed, Security alerts not read, Releases not read",
   },
-  bad: { count: 13, tip: BAD_GAP_TIP },
+  bad: { count: 15, tip: `${BAD_GAP_TIP}, ${BAD_PROGRAM_GAPS}` },
 } as const;
 const cleanups: (() => Promise<void>)[] = [];
 
-async function mount(body: ViewSnapshot, completed: SweepProgress | null = null) {
+async function mount(
+  body: ViewSnapshot,
+  completed: SweepProgress | null = null,
+  tab?: "forks" | "template" | "stack" | "releases" | "security",
+) {
   const port = { postMessage: vi.fn() };
   const send = vi.fn();
   const store = createWatchStore(send, createSelectionStore(port));
@@ -55,7 +61,12 @@ async function mount(body: ViewSnapshot, completed: SweepProgress | null = null)
   const onOpenEvidence = vi.fn();
   await act(async () =>
     root.render(
-      <Today store={store} onOpenSettings={onOpenSettings} onOpenEvidence={onOpenEvidence} />,
+      <Today
+        store={store}
+        tab={tab}
+        onOpenSettings={onOpenSettings}
+        onOpenEvidence={onOpenEvidence}
+      />,
     ),
   );
   cleanups.push(async () => {
@@ -113,6 +124,20 @@ const REQUEST = {
 } as const;
 
 describe("the header and the empty line", () => {
+  it.each([
+    [undefined, "New Program thread"],
+    ["forks", "New Program thread"],
+    ["template", "New thread in Template"],
+    ["stack", "New thread in Stack"],
+    ["releases", "New Program thread"],
+    ["security", "New Program thread"],
+  ] as const)("names the header control on %s", async (tab, label) => {
+    const { container } = await mount(morning("calm"), null, tab);
+    const control = container.querySelector<HTMLButtonElement>(".place-header .ask-in");
+    expect(control?.getAttribute("aria-label")).toBe(label);
+    expect(control?.getAttribute("title")).toBe(label);
+  });
+
   it.each([
     ["read complete", "busy", null, false, () => "No action needed"],
     [
@@ -175,19 +200,19 @@ describe("the header and the empty line", () => {
     security.envelope = { source: "security", state: "unread" };
     const { container, onOpenEvidence } = await mount(body);
     const gap = chip(container);
-    expect(gap?.textContent).toBe("15 not read");
+    expect(gap?.textContent).toBe("17 not read");
     expect(gap?.getAttribute("data-tip")).toBe(
-      `${BAD_GAP_TIP}, Upstream radar read only in part, Security alerts not read`,
+      `${BAD_GAP_TIP}, Upstream radar read only in part, Security alerts not read, ${BAD_PROGRAM_GAPS}`,
     );
     expect(gap?.getAttribute("aria-label")).toContain("Opens Evidence for the whole sweep");
     await act(async () => gap?.click());
     expect(onOpenEvidence).toHaveBeenCalledOnce();
   });
 
-  it("counts the bad fixture's 13 gaps once in the pill and once in Evidence's Not read rows", async () => {
+  it("counts the bad fixture's 15 merged gaps once in the pill and Evidence", async () => {
     const body = morning("bad");
     const { container } = await mount(body);
-    expect(chip(container)?.textContent).toBe("13 not read");
+    expect(chip(container)?.textContent).toBe("15 not read");
     const evidence = document.createElement("div");
     document.body.append(evidence);
     const root = createRoot(evidence);
@@ -201,10 +226,12 @@ describe("the header and the empty line", () => {
       evidence.remove();
     });
     const rows = [...evidence.querySelectorAll(".evidence-not-read li")];
-    expect(rows).toHaveLength(13);
-    expect(rows.map(({ textContent }) => textContent?.trim())).toEqual(
-      body.briefing.today?.fleet?.notRead?.map((text) => `⌀ ${text}`),
-    );
+    expect(rows).toHaveLength(15);
+    expect(rows.map(({ textContent }) => textContent?.trim())).toEqual([
+      ...(body.briefing.today?.fleet?.notRead?.map((text) => `⌀ ${text}`) ?? []),
+      "⌀ osdu-spi's pull requests and issues not read",
+      "⌀ osdu-spi-stack's pull requests and issues not read",
+    ]);
   });
 
   it("counts one pull-request fork, an independent runs failure and one deployment as three distinct gaps", () => {
@@ -233,12 +260,39 @@ describe("the header and the empty line", () => {
       observedAt: body.sweptAt,
       completeness: { kind: "complete" },
     };
-    expect(todayGaps(body).map(({ text }) => text)).toEqual([
+    expect(todayGaps(body, true).map(({ text }) => text)).toEqual([
       "search's pull requests",
       "partition's deployment",
       "Workflow runs read failed",
     ]);
-    expect(new Set(todayGaps(body).map(({ text }) => text)).size).toBe(3);
+    expect(new Set(todayGaps(body, true).map(({ text }) => text)).size).toBe(3);
+  });
+
+  it("keeps one Stack deployment gap while adding its independent program PR list", () => {
+    const body = morning("calm");
+    const fleet = body.briefing.today?.fleet;
+    const github = body.areas.find(({ area }) => area === "github");
+    if (!fleet || !github) throw new Error("calm has its fleet and GitHub source");
+    fleet.environment = { state: "ready", lanes: 0, notRead: ["partition"] };
+    fleet.gaps = [
+      {
+        id: "partition:deployment",
+        fork: "partition",
+        parts: ["deployment"],
+        text: "partition's deployment",
+      },
+    ];
+    github.envelope = {
+      source: "github",
+      state: "failed",
+      observedAt: body.sweptAt,
+      completeness: { kind: "complete" },
+    };
+    const gaps = todayGaps(body, true);
+    expect(gaps.filter(({ text }) => text === "partition's deployment")).toHaveLength(1);
+    expect(
+      gaps.filter(({ id }) => id === "program:osdu-spi-stack:pulls").map(({ text }) => text),
+    ).toEqual(["osdu-spi-stack's pull requests and issues not read"]);
   });
 
   it("names gaps for every flow triangle whose data was not sent", () => {
@@ -255,7 +309,7 @@ describe("the header and the empty line", () => {
     delete fleet.environment.lanes;
     delete fleet.environment.notRead;
     expect(
-      todayGaps(body).filter(({ id }) =>
+      todayGaps(body, true).filter(({ id }) =>
         ["upstream:behind", "template:coverage", "environment:use"].includes(id ?? ""),
       ),
     ).toEqual([

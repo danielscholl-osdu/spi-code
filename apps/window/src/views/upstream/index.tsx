@@ -14,6 +14,8 @@ import {
 import { placeLine } from "../../components/sweep/BeforeFirstSweep.js";
 import { openFreshness } from "../../components/sweep/reveal.js";
 import { watchStore } from "../../store/watch.js";
+import { AskButton } from "../../threads/AskButton.js";
+import { PROGRAM } from "../../threads/scopes.js";
 import { CALM_PARTIAL, Calm } from "../today/calm.js";
 import { countWords } from "../today/counts.js";
 import { TodayFrame } from "../today/Frame.js";
@@ -129,7 +131,12 @@ export default function Upstream({
   const stage = sheet && place?.stages[sheet.stage];
   return (
     <div className="today upstream-pane">
-      <TodayFrame name="Upstream" read={read} onOpenEvidence={() => openFreshness(snapshot)}>
+      <TodayFrame
+        name="Upstream"
+        end={<AskButton scope={PROGRAM} />}
+        read={read}
+        onOpenEvidence={() => openFreshness(snapshot)}
+      >
         {snapshot && place && stage ? (
           <>
             <Flow
