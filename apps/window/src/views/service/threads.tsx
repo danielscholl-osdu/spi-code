@@ -5,7 +5,8 @@ import { useId, useState } from "react";
 import { navigate } from "../../app/navigation.js";
 import { isReachable, useRegistry } from "../../app/routes.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { LANDS_IN_LABELS } from "../../threads/LandsInChip.js";
+import { Octicon } from "../../components/icons/Octicon.js";
+import { landsInLabel } from "../../threads/LandsInChip.js";
 import { requestState } from "../../threads/request-ownership.js";
 import { askIn } from "../../threads/start.js";
 import { statusWord } from "../../threads/status.js";
@@ -27,14 +28,6 @@ const SECTIONS = [
   { id: "moving", label: "Working", status: "Working", tone: "work" },
   { id: "can-wait", label: "Open", status: "Open", tone: undefined },
 ] as const;
-
-/** Where the thread lands; one from before that was recorded changes nothing. */
-function landsIn({ thread: { landsIn } }: ThreadSummary): string {
-  if (!landsIn || landsIn.target === "asking") return "Asking";
-  if (landsIn.target !== "request") return LANDS_IN_LABELS[landsIn.target];
-  const kind = landsIn.forge === "github" ? "Pull request" : "Merge request";
-  return `${kind} #${landsIn.requestNumber}`;
-}
 
 const titleOf = ({ thread }: ThreadSummary) => thread.title ?? "Untitled thread";
 
@@ -136,7 +129,7 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
                   icon="messageCircle"
                   tone={tone}
                   strong
-                  where={landsIn(thread)}
+                  where={landsInLabel(thread)}
                   what={titleOf(thread)}
                   {...(said ? { status: <Status pairs={[{ n: 1, word: said }]} /> } : {})}
                   open={<Open thread={thread} />}
@@ -150,7 +143,7 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
       </div>
       {startable && (
         <button type="button" className="scope-threads-new" onClick={() => askIn(id)}>
-          <Icon name="squarePen" size={14} />
+          <Octicon name="copilot" size={14} />
           New thread
         </button>
       )}

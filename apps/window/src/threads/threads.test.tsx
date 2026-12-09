@@ -18,6 +18,7 @@ import { Shell } from "../app/Shell.js";
 import { todayContent } from "../components/opened-body/content.js";
 import { askTarget, OpenedBody } from "../components/opened-body/OpenedBody.js";
 import recorded from "../components/opened-body/sweep-1116.json?raw";
+import { COLLAPSE_STORAGE_KEY } from "../components/sidebar/collapse.js";
 import { ThreadRow } from "../components/sidebar/ThreadRows.js";
 import { pin, readPins, unpin } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
@@ -1659,7 +1660,7 @@ it("names the Environment scope Stack on a thread row", async () => {
   const subs = all('#app-sidebar [data-thread-row="s1"] .sidebar-thread-sub').map(
     (sub) => sub.textContent,
   );
-  expect(subs).toEqual(["Stack"]);
+  expect(subs).toEqual(["Stack · Asking"]);
 });
 
 it("continues a program answer in a scope it names, carrying the finding and its parent", async () => {
@@ -2063,3 +2064,221 @@ it.each(["theme:port", "mr:osdu/platform/system/storage!1248"])(
     expect(host.sent("thread.chip")).toEqual([]);
   },
 );
+
+describe("threads in the sidebar", () => {
+  /** The threads drawn under a group's row, up to the next group's row. */
+  const under = (key: string) => {
+    const ids: string[] = [];
+    let item = container
+      .querySelector(`#app-sidebar [data-sidebar-row="${key}"]`)
+      ?.closest("li")?.nextElementSibling;
+    for (; item?.classList.contains("thread-item"); item = item.nextElementSibling) {
+      const row = item.querySelector<HTMLElement>("[data-thread-row]");
+      ids.push(row?.dataset.threadRow ?? item.getAttribute("title") ?? "");
+    }
+    return ids;
+  };
+  const other = () =>
+    all('#app-sidebar [aria-label="Other threads"] .thread-item').map(
+      (item) =>
+        item.querySelector<HTMLElement>("[data-thread-row]")?.dataset.threadRow ??
+        item.getAttribute("title"),
+    );
+  const sub = (id: string) =>
+    container.querySelector(`#app-sidebar [data-thread-row="${id}"] .sidebar-thread-sub`)
+      ?.textContent;
+  const groupRow = (key: string) =>
+    container.querySelector<HTMLElement>(`#app-sidebar [data-sidebar-row="${key}"]`) as HTMLElement;
+  const key = (target: HTMLElement, init: KeyboardEventInit) =>
+    act(async () => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }),
+      );
+    });
+
+  beforeEach(() => {
+    localStorage.removeItem(COLLAPSE_STORAGE_KEY);
+    for (const id of readPins()) unpin(id);
+  });
+
+  it("nests a service thread under its service, even one begun on Upstream, and before the first sweep", async () => {
+    host.addThread("s1", { scope: "partition", title: "Sync?", startedOn: "upstream" }, "Open");
+    await act(async () => host.relist());
+    expect(under("service/partition")).toEqual(["s1"]);
+    expect(under("upstream")).toEqual([]);
+    expect(sub("s1")).toBe("Asking");
+
+    await act(async () => watchStore.setState({ snapshot: null }));
+    expect(under("service/partition")).toEqual(["s1"]);
+    expect(other()).toEqual([]);
+  });
+
+  it("nests Program, Template and Stack threads under Today, and one started on Upstream under Upstream after a reload", async () => {
+    host.addThread("p", { scope: "program", title: "P" }, "Open", { updatedAt: 4 });
+    host.addThread("t", { scope: "template", title: "T" }, "Open", { updatedAt: 3 });
+    host.addThread("e", { scope: "environment", title: "E" }, "Open", { updatedAt: 2 });
+    host.addThread("u", { scope: "program", title: "U", startedOn: "upstream" }, "Open");
+    await act(async () => host.relist());
+    for (const root of roots) await act(async () => root.unmount());
+    threadStore.setState(initialThreads, true);
+    roots = [createRoot(container)];
+    await act(async () => roots[0]?.render(<Shell />));
+    await act(async () => host.relist());
+
+    expect(under("today")).toEqual(["p", "t", "e"]);
+    expect(under("upstream")).toEqual(["u"]);
+    expect(["p", "t", "e", "u"].map(sub)).toEqual([
+      "Asking",
+      "Template · Asking",
+      "Stack · Asking",
+      "Asking",
+    ]);
+    expect(other()).toEqual([]);
+  });
+
+  it("puts a thread that can't be read under Other threads, shown only while it holds one", async () => {
+    host.addThread("s1", { scope: "partition", title: "Sync?" }, "Open");
+    await act(async () => host.relist());
+    expect(container.querySelector('#app-sidebar [aria-label="Other threads"]')).toBeNull();
+
+    host.addThread("x", { scope: "partition" }, "Can't be read");
+    await act(async () => host.relist());
+    expect(other()).toEqual(["x"]);
+    expect(under("service/partition")).toEqual(["s1"]);
+
+    host.statuses.set("s1", "Settled");
+    await act(async () => host.relist());
+    expect(other()).toEqual(["x"]);
+    expect(groupRow("service/partition")).toBeNull();
+  });
+
+  it("folds the open group's row on a second click, keeping only the threads that need the operator", async () => {
+    await act(async () => pin("partition"));
+    const states: [string, Status, Partial<ThreadSummary>][] = [
+      ["waiting", "Waiting on you", {}],
+      ["working", "Working", {}],
+      ["done-unread", "Open", { lastOutcome: "completed", unread: true }],
+      ["done-read", "Open", { lastOutcome: "completed" }],
+      ["stopped-unread", "Open", { lastOutcome: "stopped", unread: true }],
+      ["stopped-read", "Open", { lastOutcome: "stopped" }],
+      ["cancelled-read", "Open", { lastOutcome: "cancelled" }],
+      ["failed", "Open", { lastOutcome: "failed" }],
+      ["no-turn", "Open", {}],
+      ["unreadable", "Can't be read", {}],
+      ["settled", "Settled", { lastOutcome: "completed" }],
+    ];
+    for (const [at, [id, status, detail]] of states.entries())
+      host.addThread(id, { scope: "partition", title: id }, status, {
+        updatedAt: 100 - at,
+        ...detail,
+      });
+    await act(async () => host.relist());
+    const open = states.slice(0, 9).map(([id]) => id);
+    expect(under("service/partition")).toEqual(open);
+
+    await click(groupRow("service/partition"));
+    expect(window.location.hash).toBe("#service/partition");
+    expect(groupRow("service/partition").getAttribute("aria-expanded")).toBe("true");
+    expect(under("service/partition")).toEqual(open);
+
+    await click(groupRow("service/partition"));
+    expect(groupRow("service/partition").getAttribute("aria-expanded")).toBe("false");
+    expect(under("service/partition")).toEqual([
+      "waiting",
+      "working",
+      "done-unread",
+      "stopped-unread",
+      "failed",
+    ]);
+    expect(other()).toEqual(["unreadable"]);
+
+    await click(groupRow("today"));
+    expect(under("service/partition")).toHaveLength(5);
+    await click(groupRow("service/partition"));
+    expect(under("service/partition")).toEqual(open);
+  });
+
+  it("keeps the thread open in the centre in a folded group when its turn finishes", async () => {
+    host.addThread("w", { scope: "partition", title: "W" }, "Working");
+    await act(async () => host.relist());
+    await go("#thread/w");
+    await key(groupRow("service/partition"), { key: "ArrowLeft" });
+    expect(groupRow("service/partition").getAttribute("aria-expanded")).toBe("false");
+
+    host.addThread("w", { scope: "partition", title: "W" }, "Open", { lastOutcome: "completed" });
+    await act(async () => host.relist());
+    expect(under("service/partition")).toEqual(["w"]);
+
+    await go("#today");
+    expect(under("service/partition")).toEqual([]);
+  });
+
+  it("keeps a keyboard-focused thread in a folded group while it has focus, apart from what is open", async () => {
+    host.addThread("w", { scope: "partition", title: "W" }, "Working");
+    await act(async () => host.relist());
+    await key(groupRow("service/partition"), { key: "ArrowLeft" });
+    const row = () => container.querySelector<HTMLElement>('#app-sidebar [data-thread-row="w"]');
+    await act(async () => row()?.focus());
+
+    host.addThread("w", { scope: "partition", title: "W" }, "Open", { lastOutcome: "completed" });
+    await act(async () => host.relist());
+    expect(window.location.hash).toBe("#today");
+    expect(under("service/partition")).toEqual(["w"]);
+    expect(document.activeElement).toBe(row());
+
+    await act(async () => groupRow("today").focus());
+    expect(under("service/partition")).toEqual([]);
+  });
+
+  it("folds with ← and unfolds with → on a group, opens it with Enter, and opens a thread's menu with Shift+F10", async () => {
+    host.addThread("p", { scope: "program", title: "P" }, "Open", { lastOutcome: "completed" });
+    await act(async () => host.relist());
+    await go("#service/partition");
+    const today = groupRow("today");
+    expect(today.getAttribute("aria-expanded")).toBe("true");
+    await key(today, { key: "ArrowLeft" });
+    expect(today.getAttribute("aria-expanded")).toBe("false");
+    expect(under("today")).toEqual([]);
+    await key(today, { key: "ArrowRight" });
+    expect(under("today")).toEqual(["p"]);
+    await key(today, { key: "ArrowLeft" });
+    await key(today, { key: "Enter" });
+    expect(window.location.hash).toMatch(/^#today/);
+    expect(under("today")).toEqual(["p"]);
+
+    const thread = container.querySelector<HTMLElement>('#app-sidebar [data-thread-row="p"]');
+    await key(thread as HTMLElement, { key: "F10", shiftKey: true });
+    expect(
+      [...document.querySelectorAll('[data-thread-menu="p"] [role="menuitem"]')].map(
+        ({ textContent }) => textContent,
+      ),
+    ).toEqual(["Open", "Settle"]);
+  });
+
+  it("draws the Copilot mark on every control that starts a thread", async () => {
+    const copilot = (element: Element | null | undefined) =>
+      element?.querySelector('[data-octicon="copilot"]') ? "copilot" : "none";
+    expect(copilot(container.querySelector("#app-sidebar .sidebar-compose"))).toBe("copilot");
+    await act(async () =>
+      groupRow("today").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
+      ),
+    );
+    const items = [...document.querySelectorAll('[data-sidebar-menu="today"] [role="menuitem"]')];
+    expect(items.map((item) => `${item.textContent}:${copilot(item)}`)).toEqual([
+      "New Program thread:copilot",
+      "Open:none",
+    ]);
+    await act(async () =>
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+
+    await go(routeHash({ kind: "today", tab: "template" }));
+    expect(copilot(container.querySelector(".ask-in"))).toBe("copilot");
+    expect(copilot(container.querySelector(".scope-threads-new"))).toBe("copilot");
+
+    await go(routeHash({ kind: "service", id: "partition", tab: "threads" }));
+    expect(copilot(container.querySelector(".ask-in"))).toBe("copilot");
+    expect(copilot(container.querySelector(".scope-threads-new"))).toBe("copilot");
+  });
+});

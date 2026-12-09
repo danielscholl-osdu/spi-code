@@ -3,7 +3,7 @@
 
 import { useStore } from "zustand";
 import { isReachable, useRegistry } from "../app/routes.js";
-import { Icon } from "../components/icons/Icon.js";
+import { Octicon } from "../components/icons/Octicon.js";
 import { watchStore } from "../store/watch.js";
 import { canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
 import { askIn } from "./start.js";
@@ -26,7 +26,7 @@ export function AskButton({ scope }: { scope: string }) {
       title={name}
       onClick={() => askIn(scope)}
     >
-      <Icon name="messageCircle" size={15} />
+      <Octicon name="copilot" size={15} />
     </button>
   );
 }

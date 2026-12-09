@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useRef, useState } from "react";
+import type { ThreadSummary } from "./store.js";
 
 export type LandsInChoice = "asking" | "fork-main" | "fork-integration" | "upstream";
 
@@ -11,6 +12,14 @@ export const LANDS_IN_LABELS: Readonly<Record<LandsInChoice, string>> = {
   "fork-integration": "Fork · fork_integration",
   upstream: "Upstream",
 };
+
+/** Where the thread lands; one from before that was recorded changes nothing. */
+export function landsInLabel({ thread: { landsIn } }: ThreadSummary): string {
+  if (!landsIn || landsIn.target === "asking") return "Asking";
+  if (landsIn.target !== "request") return LANDS_IN_LABELS[landsIn.target];
+  const kind = landsIn.forge === "github" ? "Pull request" : "Merge request";
+  return `${kind} #${landsIn.requestNumber}`;
+}
 
 export interface LandsInChipProps {
   value: LandsInChoice;

@@ -55,8 +55,10 @@ import { askIn, newThread } from "../../threads/start.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
 import { Icon, type IconName } from "../icons/Icon.js";
-import { isContextMenuKey } from "../pin/PinMenu.js";
+import { Octicon } from "../icons/Octicon.js";
 import { PinNotice } from "../pin/PinNotice.js";
+import { useFolds } from "./collapse.js";
+import { openMenuFromKeyboard } from "./menu-key.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
 import { type ServiceRowKind, serviceEntries } from "./service-rows.js";
 import {
@@ -68,7 +70,8 @@ import {
   syncDeadline,
   todayRow,
 } from "./status-marks.js";
-import { OtherThreads, SettledFooter, ThreadRow, useSidebarThreads } from "./ThreadRows.js";
+import { GroupThreads, OtherThreads, SettledFooter, useSidebarThreads } from "./ThreadRows.js";
+import { OTHER_THREADS, threadGroup } from "./thread-groups.js";
 import {
   Sidebar,
   SidebarContent,
@@ -96,6 +99,8 @@ type Row = {
   beforeSweep?: boolean;
   mark?: ServiceMarkView | undefined;
   status?: StatusRow | undefined;
+  /** The row is a group: whether its threads are folded, and whether it holds any. */
+  fold?: { folded: boolean; holds: boolean; set(folded: boolean): void } | undefined;
   open(): void;
 };
 
@@ -104,6 +109,8 @@ type MenuEntry =
       label: string;
       run(): void;
       disabled?: boolean;
+      /** It starts a thread, and draws Copilot's mark. */
+      starts?: true;
       /** It moves focus itself, so closing the menu leaves focus where it put it. */
       handsFocus?: true;
     }
@@ -144,21 +151,6 @@ export function StatusDotMark({ dot, className }: { dot: StatusDot; className: s
   );
 }
 
-function openMenuFromKeyboard(event: KeyboardEvent<HTMLElement>): boolean {
-  if (!isContextMenuKey(event)) return false;
-  event.preventDefault();
-  const box = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.dispatchEvent(
-    new MouseEvent("contextmenu", {
-      bubbles: true,
-      cancelable: true,
-      clientX: box.left,
-      clientY: box.bottom,
-    }),
-  );
-  return true;
-}
-
 /** Icon, label and status at the end; nothing on the row hides, moves or swaps. */
 function RowContent({ row, kind }: { row: Row; kind?: ServiceRowKind }) {
   const dashed = kind !== undefined && kind !== "pinned";
@@ -176,9 +168,23 @@ function RowContent({ row, kind }: { row: Row; kind?: ServiceRowKind }) {
   );
 }
 
+/** → unfolds a group, ← folds it, and Enter opens its page as a click on it would. */
+function groupKeys(event: KeyboardEvent<HTMLElement>, row: Row): boolean {
+  const { fold } = row;
+  if (!fold || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return false;
+  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Enter")
+    return false;
+  event.preventDefault();
+  fold.set(event.key === "ArrowLeft");
+  if (event.key === "Enter") row.open();
+  return true;
+}
+
 function rowButtonProps(row: Row, ariaCurrent: "page" | undefined) {
+  const { fold } = row;
   return {
     isActive: ariaCurrent !== undefined,
+    "aria-expanded": fold?.holds ? !fold.folded : undefined,
     "data-sidebar-row": row.key,
     "data-before-sweep": row.beforeSweep ? "" : undefined,
     "data-status": row.status?.status,
@@ -186,7 +192,10 @@ function rowButtonProps(row: Row, ariaCurrent: "page" | undefined) {
     title: row.status?.sentence,
     "aria-description": row.status?.mark ? undefined : row.status?.sentence,
     "aria-current": ariaCurrent,
-    onClick: row.open,
+    onClick: () => {
+      fold?.set(ariaCurrent ? !fold.folded : false);
+      row.open();
+    },
   };
 }
 
@@ -235,6 +244,7 @@ function RowMenu({
                     entry.run();
                   }}
                 >
+                  {entry.starts && <Octicon name="copilot" size={14} />}
                   {entry.label}
                 </ContextMenu.Item>
               ),
@@ -267,7 +277,7 @@ function FixedItem({
           <SidebarMenuButton
             ref={buttonRef}
             {...rowButtonProps(row, ariaCurrent)}
-            onKeyDown={openMenuFromKeyboard}
+            onKeyDown={(event) => openMenuFromKeyboard(event) || groupKeys(event, row)}
           />
         }
       >
@@ -356,7 +366,7 @@ function ServiceItem({
               ? { "aria-description": moveKeysSaid(), "aria-keyshortcuts": MOVE_KEYS }
               : {})}
             onKeyDown={(event) => {
-              if (openMenuFromKeyboard(event) || !pinned) return;
+              if (openMenuFromKeyboard(event) || groupKeys(event, row) || !pinned) return;
               if (!event.altKey || !event.shiftKey || event.metaKey || event.ctrlKey) return;
               if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
               event.preventDefault();
@@ -479,6 +489,34 @@ export function ProgramSidebar({
   };
   const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
   const threadsOn = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
+  const threadRows = useSidebarThreads();
+  const grouped = new Map<string, ThreadSummary[]>();
+  for (const thread of threadRows) {
+    const group = threadGroup(thread);
+    if (group) grouped.set(group, [...(grouped.get(group) ?? []), thread]);
+  }
+  const { folded, setFolded } = useFolds();
+  const foldOf = (key: string): Row["fold"] => ({
+    folded: folded(key),
+    holds: grouped.has(key),
+    set: (value) => setFolded(key, value),
+  });
+  const current = route.kind === "thread" ? route.id : null;
+  const [focusedThread, setFocusedThread] = useState<string | null>(null);
+  const kept = new Set([current, focusedThread].filter((id): id is string => id !== null));
+  const onThreadFocus = (id: string, focus: boolean) =>
+    setFocusedThread((was) => (focus ? id : was === id ? null : was));
+  const nest = (key: string) => (
+    <GroupThreads
+      group={key}
+      threads={grouped.get(key) ?? []}
+      folded={folded(key)}
+      kept={kept}
+      current={current}
+      onNavigate={(target) => go(target)()}
+      onFocusChange={onThreadFocus}
+    />
+  );
   const upstream: Route = { kind: "upstream" };
   const upstreamRow: Row | undefined = isReachable(upstream, registry)
     ? {
@@ -487,6 +525,7 @@ export function ProgramSidebar({
         icon: "upstream",
         beforeSweep: !body,
         status: status["place:upstream"],
+        fold: foldOf("upstream"),
         open: go(upstream),
       }
     : undefined;
@@ -496,11 +535,14 @@ export function ProgramSidebar({
         label: "Today",
         icon: "sun",
         status: today,
+        fold: foldOf("today"),
         open: () => go(lastTodayRoute())(),
       }
     : undefined;
   const fixedMenu = (row: Row, newLabel: string, begin: () => void): MenuEntry[] => [
-    ...(threadsOn ? [{ label: newLabel, run: start(begin), handsFocus: true as const }] : []),
+    ...(threadsOn
+      ? [{ label: newLabel, run: start(begin), handsFocus: true as const, starts: true as const }]
+      : []),
     { label: "Open", run: row.open },
   ];
 
@@ -523,6 +565,7 @@ export function ProgramSidebar({
       label: id,
       icon: "box",
       mark: serviceMark(body, id),
+      fold: foldOf(`service/${id}`),
       open: go({ kind: "service", id }),
     };
     const pinned = kind === "pinned";
@@ -534,6 +577,7 @@ export function ProgramSidebar({
               run: start(() => askIn(id)),
               disabled: !canStartIn(id, tree),
               handsFocus: true as const,
+              starts: true as const,
             },
           ]
         : []),
@@ -552,7 +596,13 @@ export function ProgramSidebar({
     const at = pinnedIds.indexOf(id);
     return { id, kind, row, menu, prev: pinnedIds[at - 1], next: pinnedIds[at + 1] };
   });
-  const threadRows = useSidebarThreads();
+  const rowKeys = new Set<string>(services.map(({ row }) => row.key));
+  if (todayItem) rowKeys.add(todayItem.key);
+  if (upstreamRow) rowKeys.add(upstreamRow.key);
+  const others = threadRows.filter((thread) => {
+    const group = threadGroup(thread);
+    return group !== null && (group === OTHER_THREADS || !rowKeys.has(group));
+  });
 
   return (
     <Sidebar id="app-sidebar" aria-label="Sidebar" className="app-sidebar">
@@ -589,30 +639,36 @@ export function ProgramSidebar({
                 newThread();
               }}
             >
-              <Icon name="squarePen" size={15} />
+              <Octicon name="copilot" size={15} />
             </button>
           )}
         </div>
+      </SidebarHeader>
+      <SidebarContent>
         <SidebarMenu aria-label="Program" data-group="fixed">
           {todayItem && (
-            <FixedItem
-              row={todayItem}
-              ariaCurrent={ariaCurrent(todayItem)}
-              buttonRef={todayButton}
-              menu={fixedMenu(todayItem, "New Program thread", () => askIn(PROGRAM))}
-            />
+            <>
+              <FixedItem
+                row={todayItem}
+                ariaCurrent={ariaCurrent(todayItem)}
+                buttonRef={todayButton}
+                menu={fixedMenu(todayItem, "New Program thread", () => askIn(PROGRAM))}
+              />
+              {nest(todayItem.key)}
+            </>
           )}
           {upstreamRow && (
-            <FixedItem
-              row={upstreamRow}
-              ariaCurrent={ariaCurrent(upstreamRow)}
-              menu={fixedMenu(upstreamRow, "New thread", startOnUpstream)}
-            />
+            <>
+              <FixedItem
+                row={upstreamRow}
+                ariaCurrent={ariaCurrent(upstreamRow)}
+                menu={fixedMenu(upstreamRow, "New thread", startOnUpstream)}
+              />
+              {nest(upstreamRow.key)}
+            </>
           )}
         </SidebarMenu>
         <hr className="sidebar-rule" />
-      </SidebarHeader>
-      <SidebarContent>
         {services.length > 0 && (
           <SidebarGroup data-group="services">
             <SidebarMenu aria-label="Services">
@@ -639,17 +695,7 @@ export function ProgramSidebar({
                       setMoved(`${row.label} moved to ${to + 1} of ${pinnedIds.length}.`);
                     }}
                   />
-                  {threadRows
-                    .filter((thread) => thread.status !== "Settled" && thread.thread.scope === id)
-                    .map((thread) => (
-                      <ThreadRow
-                        key={thread.id}
-                        thread={thread}
-                        nested
-                        current={route.kind === "thread" ? route.id : null}
-                        onNavigate={(target) => go(target)()}
-                      />
-                    ))}
+                  {nest(row.key)}
                 </Fragment>
               ))}
             </SidebarMenu>
@@ -660,10 +706,10 @@ export function ProgramSidebar({
         </p>
         {threadsOn && (
           <OtherThreads
-            threads={threadRows}
-            nestedScopes={order}
+            threads={others}
             route={route}
             onNavigate={(target) => go(target)()}
+            onFocusChange={onThreadFocus}
           />
         )}
       </SidebarContent>

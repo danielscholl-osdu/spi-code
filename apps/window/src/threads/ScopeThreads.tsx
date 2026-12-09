@@ -5,7 +5,7 @@ import { useStore } from "zustand";
 import { navigate } from "../app/navigation.js";
 import { isReachable, useRegistry } from "../app/routes.js";
 import { useNow } from "../components/evidence/useNow.js";
-import { Icon } from "../components/icons/Icon.js";
+import { Octicon } from "../components/icons/Octicon.js";
 import { age } from "../components/sidebar/ThreadRows.js";
 import { scopeLabel } from "./scopes.js";
 import { askIn } from "./start.js";
@@ -49,7 +49,7 @@ export function ScopeThreads({ scope }: { scope: string }) {
       <div className="scope-threads-head">
         <h2>Threads</h2>
         <button type="button" className="scope-threads-new" onClick={() => askIn(scope)}>
-          <Icon name="squarePen" size={14} />
+          <Octicon name="copilot" size={14} />
           New thread
         </button>
       </div>

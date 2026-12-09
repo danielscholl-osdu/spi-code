@@ -3,15 +3,13 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-export const SIDEBAR_GROUPS = ["settled"] as const;
-export type SidebarGroupId = (typeof SIDEBAR_GROUPS)[number];
-type CollapseChoices = Partial<Record<SidebarGroupId, boolean>>;
+/** The groups the operator folded, by sidebar row key; a group is open until folded. */
+type FoldChoices = Readonly<Record<string, boolean>>;
 
 export const COLLAPSE_STORAGE_KEY = "spi-code.sidebar.collapsed";
-const DEFAULT_COLLAPSED: Record<SidebarGroupId, boolean> = { settled: true };
 
 const listeners = new Set<() => void>();
-let cached: { raw: string | null; choices: CollapseChoices } | undefined;
+let cached: { raw: string | null; choices: FoldChoices } | undefined;
 
 function readRaw(): string | null {
   try {
@@ -21,16 +19,15 @@ function readRaw(): string | null {
   }
 }
 
-export function readCollapseChoices(): CollapseChoices {
+export function readFoldChoices(): FoldChoices {
   const raw = readRaw();
   if (cached?.raw === raw) return cached.choices;
-  const choices: CollapseChoices = {};
+  const choices: Record<string, boolean> = {};
   try {
     const parsed: unknown = raw ? JSON.parse(raw) : {};
     if (typeof parsed === "object" && parsed !== null) {
-      for (const group of SIDEBAR_GROUPS) {
-        const value = (parsed as Record<string, unknown>)[group];
-        if (typeof value === "boolean") choices[group] = value;
+      for (const [group, value] of Object.entries(parsed)) {
+        if (value === true) choices[group] = true;
       }
     }
   } catch {
@@ -40,8 +37,9 @@ export function readCollapseChoices(): CollapseChoices {
   return choices;
 }
 
-function writeCollapseChoice(group: SidebarGroupId, collapsed: boolean) {
-  const next = { ...readCollapseChoices(), [group]: collapsed };
+export function setFolded(group: string, folded: boolean) {
+  const { [group]: _, ...rest } = readFoldChoices();
+  const next: FoldChoices = folded ? { ...rest, [group]: true } : rest;
   try {
     window.localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next));
   } catch {
@@ -49,11 +47,6 @@ function writeCollapseChoice(group: SidebarGroupId, collapsed: boolean) {
     cached = { raw: readRaw(), choices: next };
   }
   for (const listener of listeners) listener();
-}
-
-/** Whether a group is folded: the operator's choice, else its default. */
-export function isCollapsed(group: SidebarGroupId, choices: CollapseChoices) {
-  return choices[group] ?? DEFAULT_COLLAPSED[group];
 }
 
 function subscribe(listener: () => void) {
@@ -68,12 +61,8 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function useGroupCollapse() {
-  const choices = useSyncExternalStore(subscribe, readCollapseChoices, readCollapseChoices);
-  const collapsed = useCallback((group: SidebarGroupId) => isCollapsed(group, choices), [choices]);
-  const toggle = useCallback(
-    (group: SidebarGroupId) => writeCollapseChoice(group, !isCollapsed(group, choices)),
-    [choices],
-  );
-  return { collapsed, toggle };
+export function useFolds() {
+  const choices = useSyncExternalStore(subscribe, readFoldChoices, readFoldChoices);
+  const folded = useCallback((group: string) => choices[group] === true, [choices]);
+  return { folded, setFolded };
 }

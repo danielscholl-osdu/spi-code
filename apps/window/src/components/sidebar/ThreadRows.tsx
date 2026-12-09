@@ -13,6 +13,8 @@ import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
 import { Icon } from "../icons/Icon.js";
 import { DeleteThreadDialog } from "./DeleteThreadDialog.js";
+import { openMenuFromKeyboard } from "./menu-key.js";
+import { showsFolded, type ThreadGroup, threadSub } from "./thread-groups.js";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui-sidebar.js";
 
 export function age(at: number, now: number): string {
@@ -96,12 +98,18 @@ export function ThreadRow({
   thread,
   current,
   nested,
+  sub,
   onNavigate,
+  onFocusChange,
 }: {
   thread: ThreadSummary;
   current: string | null;
   nested?: boolean;
+  /** The sub-line; without it, the thread's scope. */
+  sub?: string;
   onNavigate(route: Route): void;
+  /** Told when keyboard focus reaches the row and when it leaves for anything but the row's menu. */
+  onFocusChange?(id: string, focused: boolean): void;
 }) {
   const now = useNow(60_000);
   const [deleting, setDeleting] = useState(false);
@@ -132,9 +140,7 @@ export function ThreadRow({
           {unreadable ? "Can't be read" : (thread.thread.title ?? "Untitled thread")}
         </span>
         {!unreadable && (
-          <span className="sidebar-thread-sub">
-            {nested ? "Asking" : scopeLabel(thread.thread.scope)}
-          </span>
+          <span className="sidebar-thread-sub">{sub ?? scopeLabel(thread.thread.scope)}</span>
         )}
       </span>
       <EndMark thread={thread} now={now} />
@@ -182,6 +188,13 @@ export function ThreadRow({
                 data-thread-row={thread.id}
                 data-status={thread.status}
                 onClick={open}
+                onKeyDown={openMenuFromKeyboard}
+                onFocus={() => onFocusChange?.(thread.id, true)}
+                onBlur={(event) => {
+                  const next = event.relatedTarget;
+                  if (next instanceof Element && next.closest("[data-thread-menu]")) return;
+                  onFocusChange?.(thread.id, false);
+                }}
               />
             }
           >
@@ -268,28 +281,67 @@ export function ThreadRow({
   );
 }
 
+/** A group's threads under its row; folded, only those that need the operator or are kept. */
+export function GroupThreads({
+  group,
+  threads,
+  folded,
+  kept,
+  current,
+  onNavigate,
+  onFocusChange,
+}: {
+  group: ThreadGroup;
+  threads: readonly ThreadSummary[];
+  folded: boolean;
+  /** The thread open in the centre and the one keyboard focus is on. */
+  kept: ReadonlySet<string>;
+  current: string | null;
+  onNavigate(route: Route): void;
+  onFocusChange(id: string, focused: boolean): void;
+}) {
+  return threads
+    .filter((thread) => !folded || showsFolded(thread, kept))
+    .map((thread) => (
+      <ThreadRow
+        key={thread.id}
+        thread={thread}
+        nested
+        sub={threadSub(thread, group)}
+        current={current}
+        onNavigate={onNavigate}
+        onFocusChange={onFocusChange}
+      />
+    ));
+}
+
+/** Threads whose scope is not known, and any whose group has no row; shown only while it holds one. */
 export function OtherThreads({
   threads,
-  nestedScopes,
   route,
   onNavigate,
+  onFocusChange,
 }: {
   threads: readonly ThreadSummary[];
-  nestedScopes: readonly string[];
   route: Route;
   onNavigate(route: Route): void;
+  onFocusChange(id: string, focused: boolean): void;
 }) {
   const current = route.kind === "thread" ? route.id : null;
-  const rows = threads.filter(
-    (thread) => thread.status !== "Settled" && !nestedScopes.includes(thread.thread.scope),
-  );
-  if (rows.length === 0) return null;
+  if (threads.length === 0) return null;
   return (
     <SidebarGroup data-group="threads">
       <p className="section-header">Other threads</p>
       <SidebarMenu aria-label="Other threads">
-        {rows.map((thread) => (
-          <ThreadRow key={thread.id} thread={thread} current={current} onNavigate={onNavigate} />
+        {threads.map((thread) => (
+          <ThreadRow
+            key={thread.id}
+            thread={thread}
+            sub={threadSub(thread, "other")}
+            current={current}
+            onNavigate={onNavigate}
+            onFocusChange={onFocusChange}
+          />
         ))}
       </SidebarMenu>
     </SidebarGroup>
