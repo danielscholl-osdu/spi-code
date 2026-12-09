@@ -10,7 +10,7 @@ import { setOpenSelection } from "../../app/navigation.js";
 import { mixedSnapshot } from "../../store/test-snapshot.js";
 import { createWatchStore } from "../../store/watch.js";
 import { dateNames } from "../../time.js";
-import Environment from "./index.js";
+import Today from "../today/index.js";
 import { WEEK } from "./range.js";
 
 /** Fields that carry no words: ids, states and links the window reads, not draws. Instants keep by shape. */
@@ -178,7 +178,7 @@ it("draws no word of its own: every word on the place is core's, apart from leng
   let triggers = 0;
   const branches = new Set<string>();
   for (const range of [undefined, WEEK, opened]) {
-    await act(async () => root.render(<Environment store={store} range={range} />));
+    await act(async () => root.render(<Today store={store} tab="stack" range={range} />));
     const page = container.querySelector<HTMLElement>(".environment");
     if (!page) throw new Error("Missing Environment place");
     texts.push(...drawnText(page));
@@ -193,7 +193,7 @@ it("draws no word of its own: every word on the place is core's, apart from leng
       const branch = branchOf(body, opener.dataset.opens ?? "");
       if (!openers.has(branch)) openers.set(branch, opener);
     }
-    for (const opener of page.querySelectorAll<HTMLElement>(".place [data-selection-id]")) {
+    for (const opener of page.querySelectorAll<HTMLElement>(".place-in-tab [data-selection-id]")) {
       const branch = branchOf(body, `item~${opener.dataset.selectionId}`);
       if (!openers.has(branch)) openers.set(branch, opener);
     }

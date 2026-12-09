@@ -1103,14 +1103,17 @@ it("opens Settings on Readiness when the first host state is not ready and gates
   ]);
   for (const button of watchRoutes) {
     await act(async () => button.click());
-    expect(container.querySelector("main h1")?.textContent).toBe(button.textContent);
+    expect(container.querySelector("main h1")?.textContent).toBe(
+      button.textContent === "Upstream" ? "Upstream" : "Today",
+    );
     expect(container.querySelector("main [role='status']")?.textContent).toContain(
       state().disabledReason,
     );
   }
   await receive("setup.state", state());
   expect(dialog()).toBeNull();
-  expect(container.querySelector("main h1")?.textContent).toBe("Security");
+  expect(window.location.hash).toBe("#today/security");
+  expect(container.querySelector("main h1")?.textContent).toBe("Today");
   await receive("setup.state", { ...state(), watchReady: true, disabledReason: null });
   expect(container.textContent).not.toContain("Watch unavailable");
 });

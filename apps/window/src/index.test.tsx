@@ -129,14 +129,22 @@ it.each([false, true])(
         payload: snapshot,
       });
       const routes: Record<Route["kind"], Route[]> = {
-        today: [{ kind: "today" }],
+        today: [
+          { kind: "today" },
+          ...(["forks", "template", "stack", "releases", "security"] as const).map(
+            (tab): Route => ({ kind: "today", tab }),
+          ),
+          ...snapshot.releases.lines.map(
+            ({ month }): Route => ({ kind: "today", tab: "releases", month }),
+          ),
+        ],
         upstream: [{ kind: "upstream" }],
-        environment: [{ kind: "environment" }],
-        "engineering-system": [{ kind: "engineering-system" }],
-        releases: [{ kind: "releases" }],
-        security: [{ kind: "security" }],
+        environment: [],
+        "engineering-system": [],
+        releases: [],
+        security: [],
         service: snapshot.stations.map(({ service }) => ({ kind: "service", id: service })),
-        release: snapshot.releases.lines.map(({ month }) => ({ kind: "release", month })),
+        release: [],
         evidence: [{ kind: "evidence" }],
         thread: [],
       };

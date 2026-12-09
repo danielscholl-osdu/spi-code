@@ -18,9 +18,12 @@ import { RouteView } from "../../app/routes.js";
 import { selectionStore } from "../../panels/selection.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi, type SnapshotName } from "../../test-utils/harness.js";
+import Today from "../today/index.js";
 import { FORMING_RELEASES_ANCHOR, SHARED_COMPONENTS_ANCHOR } from "./anchors.js";
-import Releases from "./index.js";
 import { releaseSectionCases } from "./reachability.test-helper.js";
+
+/** Releases, drawn as Today's Releases tab draws it. */
+const Releases = () => <Today tab="releases" />;
 
 const loadFixture = fixtureLoader(readFixture);
 
@@ -149,7 +152,7 @@ it.each([FORMING_RELEASES_ANCHOR, SHARED_COMPONENTS_ANCHOR] as const)(
     });
     const route = { kind: "releases", section } as const;
     navigate(route);
-    expect(parseRoute(window.location.hash)).toEqual(route);
+    expect(parseRoute(window.location.hash)).toEqual({ kind: "today", tab: "releases", section });
     expect(window.location.hash).toBe(routeHash(route));
     await act(async () =>
       root.render(<RouteView route={must(parseRoute(window.location.hash))} />),
@@ -205,7 +208,7 @@ it("opens a PR's item in a popover, else its source, reports failed browser open
   await act(async () => container.querySelector<HTMLButtonElement>(".release-held")?.click());
   expect(parseRoute(window.location.hash)).toMatchObject({
     kind: "evidence",
-    from: { kind: "releases" },
+    from: { kind: "today", tab: "releases" },
   });
   expect(parseRoute(window.location.hash)).not.toHaveProperty("selection");
 });

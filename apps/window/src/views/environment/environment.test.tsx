@@ -21,7 +21,7 @@ import {
 import { mixedSnapshot, testSnapshot } from "../../store/test-snapshot.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
-import Environment from "./index.js";
+import Today from "../today/index.js";
 import { eventWhen, hourTicks, place } from "./timeline.js";
 
 const mixed = watchFixtureText("snapshot-mixed-59d6895.json", readFixture);
@@ -195,7 +195,7 @@ it("keeps timeline affordances, and the empty lane's words clear of the sticky l
   style.textContent = environmentStyles;
   document.head.append(style);
   try {
-    await act(async () => root.render(<Environment store={store} />));
+    await act(async () => root.render(<Today store={store} tab="stack" />));
     const bar = container.querySelector(".env-event");
     const empty = container.querySelector(".env-none");
     if (!bar || !empty) throw new Error("Missing environment elements");
@@ -231,8 +231,13 @@ it("renders oracle lane order, labels and bars; a bar opens its popover", async 
   document.body.append(container);
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<Environment store={store} />));
-    expect(container.querySelector(".place h1")?.textContent).toBe("Environment");
+    await act(async () => root.render(<Today store={store} tab="stack" />));
+    expect(
+      container.querySelector('[data-today-tab="stack"][aria-selected="true"]'),
+    ).not.toBeNull();
+    expect(container.querySelector(".place-before-sweep")?.textContent).toBe(
+      "Environment opens after the first sweep.",
+    );
     expect(container.querySelector(".place-reading")).toBeNull();
     expect(container.querySelector("details")).toBeNull();
     await act(async () => receive(snapshot));
@@ -312,7 +317,7 @@ it.each([
     document.body.append(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<Environment store={store} />));
+      await act(async () => root.render(<Today store={store} tab="stack" />));
       if (name === "plain") {
         expectNoEvidenceMarks(container);
         return;
@@ -358,7 +363,7 @@ it.each(["identified", "unidentified"])(
     document.body.append(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<Environment store={store} />));
+      await act(async () => root.render(<Today store={store} tab="stack" />));
       await act(async () =>
         container.querySelector<HTMLButtonElement>(".env-repository-pill")?.click(),
       );
@@ -393,7 +398,7 @@ it("omits absent snapshot parts and leaves unidentifiable lines as text, not fak
   document.body.append(container);
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<Environment store={store} />));
+    await act(async () => root.render(<Today store={store} tab="stack" />));
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".env-repository-pill")?.click(),
     );
@@ -430,7 +435,7 @@ async function renderRecorded(body = mixedSnapshot(recorded)) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<Environment store={store} />));
+  await act(async () => root.render(<Today store={store} tab="stack" />));
   const page = container.querySelector<HTMLElement>(".environment");
   if (!page) throw new Error("Missing Environment place");
   return {
@@ -461,13 +466,19 @@ it("leaves a snapshot saved before core sent the place's words not read, never w
   document.body.append(container);
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<Environment store={store} />));
-    expect(container.querySelector("h1")?.textContent).toBe("Environment");
-    expect(container.querySelector(".place-reading, .env-day, [data-opens]")).toBeNull();
+    await act(async () => root.render(<Today store={store} tab="stack" />));
+    expect(
+      container.querySelector('[data-today-tab="stack"][aria-selected="true"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(".environment :is(.place-reading, .env-day, [data-opens])"),
+    ).toBeNull();
     const current = mixedSnapshot(recorded);
     await act(async () => store.setState({ snapshot: { cursor: current.cursor, body: current } }));
     const words = current.briefing.environment.words;
-    expect(container.querySelector("h1")?.textContent).toBe(words?.place);
+    expect(container.querySelector(".place-in-tab")?.getAttribute("data-place-name")).toBe(
+      words?.place,
+    );
     expect(
       [...container.querySelectorAll(".env-range button")].map((button) => button.textContent),
     ).toEqual([words?.daySwitch, words?.weekSwitch]);
@@ -529,7 +540,7 @@ it.each([
   async (_, raw) => {
     const view = await renderRecorded(mixedSnapshot(raw));
     try {
-      const place = view.page.querySelector<HTMLElement>("section.place");
+      const place = view.page.querySelector<HTMLElement>(".place-in-tab");
       if (!place) throw new Error("Missing the Environment place");
       const labels = [
         ...[...place.querySelectorAll("dt, h2, h3, .env-lane-label")].map(
@@ -564,7 +575,7 @@ it("ends the timeline with the item groups and hides the extra for a short readi
     ).toEqual(["Stopped", "Waiting on you"]);
     expect(timeline?.nextElementSibling?.nextElementSibling).toBeNull();
     expect(view.page.querySelector(".place-folded")).toBeNull();
-    expect(view.page.querySelector("section.place")?.nextElementSibling?.className).toBe(
+    expect(view.page.querySelector(".place-in-tab")?.nextElementSibling?.className).toBe(
       "scope-threads",
     );
   } finally {

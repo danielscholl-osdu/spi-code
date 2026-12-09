@@ -9,12 +9,8 @@ import { BeforeFirstSweep } from "../components/sweep/BeforeFirstSweep.js";
 import { OPEN_READINESS_EVENT, openReadiness } from "../settings/readiness.js";
 import { watchStore } from "../store/watch.js";
 import { ThreadPage } from "../threads/ThreadPage.js";
-import Environment from "../views/environment/index.js";
-import Releases, { ReleaseMonth } from "../views/releases/index.js";
-import Security from "../views/security/index.js";
 import ServicePage from "../views/service/index.js";
 import { WatchGate } from "../views/setup/WatchGate.js";
-import Template from "../views/template/index.js";
 import Today from "../views/today/index.js";
 import Upstream from "../views/upstream/index.js";
 import {
@@ -30,8 +26,8 @@ import {
 export * from "./navigation.js";
 
 /**
- * Watch pages wait behind the Watch gate, which names the place while it holds them; a place
- * other than Today and Upstream opens one line until the first snapshot.
+ * Watch pages wait behind the Watch gate, which names the place while it holds them; a service
+ * page opens one line until the first snapshot, and Today draws its own for each tab.
  */
 function gated(route: Exclude<Route, EvidenceRoute | ThreadRoute>, page: ReactNode) {
   return (
@@ -59,17 +55,22 @@ function Evidence({ route }: { route: EvidenceRoute }) {
   );
 }
 
-/** The window's views by route. */
+/** The window's views by route; the places that moved into Today open through its tabs. */
 export const DEFAULT_REGISTRY: Registry = {
   views: {
-    today: (route) => gated(route, <Today tab={route.tab} station={route.station} />),
+    today: (route) =>
+      gated(
+        route,
+        <Today
+          tab={route.tab}
+          station={route.station}
+          range={route.range}
+          section={route.section}
+          month={route.month}
+        />,
+      ),
     upstream: (route) => gated(route, <Upstream stage={route.stage} />),
-    environment: (route) => gated(route, <Environment range={route.range} />),
-    "engineering-system": (route) => gated(route, <Template />),
-    releases: (route) => gated(route, <Releases section={route.section} />),
-    security: (route) => gated(route, <Security />),
     service: (route) => gated(route, <ServicePage id={route.id} tab={route.tab} row={route.row} />),
-    release: (route) => gated(route, <ReleaseMonth month={route.month} />),
     evidence: (route) => <Evidence route={route} />,
     thread: (route) => <ThreadPage key={route.id} id={route.id} />,
   },

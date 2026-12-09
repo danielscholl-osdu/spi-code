@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import type { ViewSnapshot } from "@spi-code/contracts";
-import { useId } from "react";
-import { navigate, type TodayFilter, type TodayTab } from "../../app/navigation.js";
+import { type ReactNode, useId } from "react";
+import {
+  navigate,
+  TODAY_TAB_LABELS,
+  type TodayFilter,
+  type TodayTab,
+} from "../../app/navigation.js";
 import { ariaShortcut } from "../../app/shortcuts.js";
+import { useTabStrip } from "../../components/tabs/useTabStrip.js";
 import { openCause } from "./CanWait.js";
 import { countText, countWords, yoursCounts } from "./counts.js";
 import { FleetFlow } from "./FleetFlow.js";
@@ -12,20 +18,85 @@ import { Forks } from "./Forks.js";
 import { FILTER_NAMES, filterFigure, fleetCells } from "./fleet.js";
 import { TodayTable } from "./Table.js";
 
+type TabId = "yours" | TodayTab;
 const TABS = [
-  { id: "yours", label: "Yours" },
-  { id: "forks", label: "Forks" },
-] as const satisfies readonly { id: "yours" | TodayTab; label: string }[];
+  "yours",
+  "forks",
+  "template",
+  "stack",
+  "releases",
+  "security",
+] as const satisfies readonly TabId[];
 
-/** Today across the forks: the fleet flow, then Yours or Forks. */
+/** The tabs that carry a place whole. */
+export const PLACE_TABS: ReadonlySet<TabId> = new Set([
+  "template",
+  "stack",
+  "releases",
+  "security",
+]);
+
+/** Today's tab row; a station filter follows a move between Overview and Forks. */
+export function TodayTabs({
+  ids,
+  active,
+  station,
+  chips,
+  children,
+}: {
+  ids: string;
+  active: TabId;
+  station: TodayFilter | undefined;
+  chips?: (id: TabId) => ReactNode;
+  /** Drawn at the row's end. */
+  children?: ReactNode;
+}) {
+  const strip = useTabStrip<HTMLDivElement>(active);
+  return (
+    <div className="today-tabrow" data-tab={active}>
+      <div ref={strip} className="today-tabs" role="tablist" aria-label="Today tabs">
+        {TABS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`${ids}-${id}`}
+            className="today-tab"
+            data-today-tab={id}
+            aria-selected={id === active}
+            aria-controls={`${ids}-panel`}
+            aria-keyshortcuts={id === "forks" ? ariaShortcut("l") : undefined}
+            onClick={() =>
+              navigate({
+                kind: "today",
+                ...(id !== "yours" ? { tab: id } : {}),
+                ...(station && (id === "yours" || (id === "forks" && station !== "main"))
+                  ? { station }
+                  : {}),
+              })
+            }
+          >
+            {TODAY_TAB_LABELS[id]}
+            {chips?.(id)}
+          </button>
+        ))}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Today across the forks: the fleet flow, then the open tab, which `place` draws when it carries a place. */
 export function TodayHome({
   snapshot,
   tab,
   station,
+  place,
 }: {
   snapshot: ViewSnapshot;
   tab: TodayTab | undefined;
   station: TodayFilter | undefined;
+  place?: ReactNode;
 }) {
   const ids = useId();
   const { briefing } = snapshot;
@@ -67,42 +138,25 @@ export function TodayHome({
   return (
     <>
       {flow && <FleetFlow cells={flow} />}
-      <div className="today-tabrow" data-tab={active}>
-        <div className="today-tabs" role="tablist" aria-label="Today tabs">
-          {TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              id={`${ids}-${id}`}
-              className="today-tab"
-              data-today-tab={id}
-              aria-selected={id === active}
-              aria-controls={`${ids}-panel`}
-              aria-keyshortcuts={id === "forks" ? ariaShortcut("l") : undefined}
-              onClick={() =>
-                navigate({
-                  kind: "today",
-                  ...(id !== "yours" ? { tab: id } : {}),
-                  ...(station && !(id === "forks" && station === "main") ? { station } : {}),
-                })
-              }
-            >
-              {label}
-              {id === "forks" && stopped.length > 0 && (
-                <span className="today-tab-count" data-tone="bad" title={stopped.join(", ")}>
-                  {stoppedText} stopped
-                </span>
-              )}
-              {id === "yours" &&
-                yours.map(({ tone, text }) => (
-                  <span key={tone} className="today-tab-count" data-tone={tone}>
-                    {text}
-                  </span>
-                ))}
-            </button>
-          ))}
-        </div>
+      <TodayTabs
+        ids={ids}
+        active={active}
+        station={station}
+        chips={(id) =>
+          id === "forks" && stopped.length > 0 ? (
+            <span className="today-tab-count" data-tone="bad" title={stopped.join(", ")}>
+              {stoppedText} stopped
+            </span>
+          ) : (
+            id === "yours" &&
+            yours.map(({ tone, text }) => (
+              <span key={tone} className="today-tab-count" data-tone={tone}>
+                {text}
+              </span>
+            ))
+          )
+        }
+      >
         {station && (
           <div className="today-filter" data-station={station}>
             <span className="today-filter-scope">{scope}</span>
@@ -111,9 +165,11 @@ export function TodayHome({
             </button>
           </div>
         )}
-      </div>
+      </TodayTabs>
       <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${active}`}>
-        {active === "forks" ? (
+        {PLACE_TABS.has(active) ? (
+          place
+        ) : active === "forks" ? (
           <Forks
             snapshot={snapshot}
             fleet={fleet}

@@ -248,3 +248,4 @@
 .place-status-word[data-tone="warn"] { color: var(--warning-text); }
 .place-status-word[data-tone="ok"] { color: var(--success-text); }
 .place-fresh-body { grid-column: 2; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.place-tab-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }

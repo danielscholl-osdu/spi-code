@@ -132,6 +132,9 @@ const PLACE_STARTS: Record<string, (id?: string) => Start> = {
 const SELECTABLE_PLACES = new Set(["environment", "engineering"]);
 /** A place's own heading, which differs from its start's name only for a service. */
 const placeLabel = (from: Start) => (from.route.kind === "service" ? from.route.id : from.name);
+/** A place by name: its own section, or its body inside the Today tab that carries it. */
+const placeBody = (name: string) =>
+  `:is(section.place[aria-label=${quote(name)}], .place-in-tab[data-place-name=${quote(name)}])`;
 
 function home(name: string, from: Start, step?: Selector): Home {
   return { name, start: from, ...(step ? { step } : {}) };
@@ -262,7 +265,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     const id = quote(item.id);
     for (const reading of readings.filter(({ ids }) => ids.has(item.id))) {
       const where = home(reading.from.name, reading.from);
-      const li = `section.place[aria-label=${quote(reading.name)}] li.place-item[data-item-id=${id}]`;
+      const li = `${placeBody(reading.name)} li.place-item[data-item-id=${id}]`;
       add(`${pointer}/title`, title, where, `${li} .place-item-title`, { canon: nextSync });
       add(`${pointer}/rung`, `P${item.rung}`, where, `${li} .place-rank`);
       add(`${pointer}/scope`, item.scope, where, `${li} .place-scope`);
@@ -314,7 +317,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     );
     const opener = reading && {
       from: reading.from,
-      step: `section.place[aria-label=${quote(reading.name)}] [data-selection-id=${id}]`,
+      step: `${placeBody(reading.name)} [data-selection-id=${id}]`,
     };
     if (!opener) continue;
     const opened = home(`${opener.from.name} · Popover ${item.id}`, opener.from, opener.step);
@@ -378,7 +381,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     add(`${base}/forksNote`, environment.forksNote, environmentHome, ".env-forks-note");
   const words = environment.words;
   if (words) {
-    add(`${base}/words/place`, words.place, environmentHome, "h1[data-place]");
     if (briefing.repositories.rows.some(({ name }) => name === "osdu-spi-stack"))
       add(`${base}/words/repository`, words.repository, environmentHome, ".env-repository-pill", {
         attribute: "title",
@@ -693,9 +695,9 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     });
     add(`${pointer}/headline`, line.headline, releasesPlace, `${row} td:nth-child(3)`);
     add(`${pointer}/stateText`, line.stateText, releasesPlace, `${row} td:nth-child(4)`);
-    const place = ".release-page > section.place";
+    const place = ".release-page > :is(section.place, .place-in-tab)";
     const notesTile = `${place} .place-tile:nth-child(1)`;
-    add(`${pointer}/name`, line.name, month, "main header h1", { read: ofName });
+    add(`${pointer}/name`, line.name, month, ".release-month-head h2", { read: ofName });
     add(`${pointer}/headline`, line.headline, month, `${place} .place-headline`);
     add(`${pointer}/notes`, line.notes, month, `${notesTile} .place-tile-value`, {
       read: (element) => NOTES_STATE[element.textContent ?? ""] ?? "",
@@ -1727,6 +1729,11 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     ],
     reason:
       "spicode-mknz.6: Activity names each workflow's job and outcome in Today's words, and opens Upstream or Template",
+  },
+  "environment-place-name": {
+    patterns: ["/briefing/environment/words/place"],
+    reason:
+      "spicode-fs6m.4: Environment opens whole as Today's Stack tab, whose tab names the page; inside Today a place has no title row of its own",
   },
   "security-fresh": {
     patterns: ["/briefing/places/#/fresh/itemIds/#"],

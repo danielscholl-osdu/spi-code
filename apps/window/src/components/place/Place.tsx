@@ -11,6 +11,7 @@ import { AskButton } from "../../threads/AskButton.js";
 import { instantsIn, TimedText, timedText } from "../../time.js";
 import { PinControl } from "../pin/PinControl.js";
 import { FreshChip, FreshItems, freshItemIds } from "./FreshItems.js";
+import { useInTodayTab } from "./in-tab.js";
 import { PlaceHead } from "./PlaceHead.js";
 import "./place.css";
 
@@ -69,6 +70,7 @@ export function Place({
 }: PlaceProps) {
   const { content } = reading;
   const marked = useOpenSelection();
+  const inTab = useInTodayTab();
   const place = (
     {
       program: "line",
@@ -92,26 +94,32 @@ export function Place({
     if (group) group.push(item);
     else groups.set(item.group, [item]);
   }
-  return (
-    <section className="place" aria-label={name}>
-      {place && readingLead === undefined ? (
-        <PlaceHead
-          name={name}
-          place={place}
-          snapshot={snapshot}
-          heading={
-            <PaneTitle end={end}>
-              <h1 data-place>{name}</h1>
-              {actions}
-            </PaneTitle>
-          }
-        />
-      ) : (
-        <PaneTitle end={end}>
-          <h1 data-place>{name}</h1>
-          {actions}
-        </PaneTitle>
+  const title = (
+    <PaneTitle end={end}>
+      <h1 data-place>{name}</h1>
+      {actions}
+    </PaneTitle>
+  );
+  const head = inTab ? (
+    <>
+      {actions && <div className="place-tab-actions">{actions}</div>}
+      {place && readingLead === undefined && (
+        <PlaceHead name={name} place={place} snapshot={snapshot} heading={null} />
       )}
+    </>
+  ) : place && readingLead === undefined ? (
+    <PlaceHead name={name} place={place} snapshot={snapshot} heading={title} />
+  ) : (
+    title
+  );
+  const Frame = inTab ? "div" : "section";
+  return (
+    <Frame
+      className={inTab ? "place-in-tab" : "place"}
+      aria-label={inTab ? undefined : name}
+      data-place-name={inTab ? name : undefined}
+    >
+      {head}
       {(content || tiles || readingLead || belowTiles) && (
         <section className="place-reading" aria-label={`${name} reading`}>
           {readingLead ??
@@ -238,6 +246,6 @@ export function Place({
       {place && (
         <FreshItems snapshot={snapshot} place={place} shown={content?.items.map(({ id }) => id)} />
       )}
-    </section>
+    </Frame>
   );
 }

@@ -4,19 +4,33 @@
 import { expect, it } from "vitest";
 import {
   DEFAULT_REGISTRY,
+  type EvidenceRoute,
+  leaveEvidence,
+  openSelection,
   parseRoute,
   type Route,
   resolveRoute,
   routeHash,
   routeLabel,
+  setOpenSelection,
 } from "./routes.js";
 
 it.each<[string, Route, string]>([
   ["#today", { kind: "today" }, "Today"],
   ["#today/yours/sync", { kind: "today", station: "sync" }, "Today"],
   ["#upstream", { kind: "upstream" }, "Upstream"],
-  ["#engineering-system", { kind: "engineering-system" }, "Template"],
-  ["#security", { kind: "security" }, "Security"],
+  ["#today/template", { kind: "today", tab: "template" }, "Today"],
+  ["#today/stack", { kind: "today", tab: "stack" }, "Today"],
+  ["#today/stack/7-days", { kind: "today", tab: "stack", range: "7-days" }, "Today"],
+  ["#today/stack/2026-11-05", { kind: "today", tab: "stack", range: "2026-11-05" }, "Today"],
+  ["#today/releases", { kind: "today", tab: "releases" }, "Today"],
+  [
+    "#today/releases/shared-components",
+    { kind: "today", tab: "releases", section: "shared-components" },
+    "Today",
+  ],
+  ["#today/releases/2026-10", { kind: "today", tab: "releases", month: "2026-10" }, "Today"],
+  ["#today/security", { kind: "today", tab: "security" }, "Today"],
   ["#service/legal", { kind: "service", id: "legal" }, "legal"],
   ["#service/crs-catalog", { kind: "service", id: "crs-catalog" }, "crs-catalog"],
   ["#service/legal/overview", { kind: "service", id: "legal", tab: "overview" }, "legal"],
@@ -30,9 +44,6 @@ it.each<[string, Route, string]>([
     },
     "search",
   ],
-  ["#environment", { kind: "environment" }, "Environment"],
-  ["#releases", { kind: "releases" }, "Releases"],
-  ["#release/2026-10", { kind: "release", month: "2026-10" }, "Release 2026-10"],
   ["#evidence", { kind: "evidence" }, "Evidence"],
   [
     "#evidence?from=service%2Flegal&sel=item%7Egate2%3Astorage",
@@ -87,10 +98,67 @@ it("decodes an encoded service id", () => {
   expect(parseRoute("#service/crs%2Dcatalog")).toEqual({ kind: "service", id: "crs-catalog" });
 });
 
-it("still reads the old #template hash as the engineering system", () => {
-  expect(parseRoute("#template")).toEqual({ kind: "engineering-system" });
-  expect(parseRoute("#template/extra")).toBeUndefined();
+it.each<[string, Route, Route]>([
+  ["#environment", { kind: "environment" }, { kind: "today", tab: "stack" }],
+  [
+    "#environment/7-days",
+    { kind: "environment", range: "7-days" },
+    { kind: "today", tab: "stack", range: "7-days" },
+  ],
+  [
+    "#environment/2026-11-05",
+    { kind: "environment", range: "2026-11-05" },
+    { kind: "today", tab: "stack", range: "2026-11-05" },
+  ],
+  ["#template", { kind: "engineering-system" }, { kind: "today", tab: "template" }],
+  ["#engineering-system", { kind: "engineering-system" }, { kind: "today", tab: "template" }],
+  ["#releases", { kind: "releases" }, { kind: "today", tab: "releases" }],
+  [
+    "#releases/forming-releases",
+    { kind: "releases", section: "forming-releases" },
+    { kind: "today", tab: "releases", section: "forming-releases" },
+  ],
+  [
+    "#release/2026-10",
+    { kind: "release", month: "2026-10" },
+    { kind: "today", tab: "releases", month: "2026-10" },
+  ],
+  ["#security", { kind: "security" }, { kind: "today", tab: "security" }],
+])("opens the old link %s on its Today tab at the same target", (hash, place, tab) => {
+  expect(parseRoute(hash)).toEqual(tab);
+  expect(resolveRoute(hash, DEFAULT_REGISTRY)).toEqual(tab);
+  expect(routeHash(place)).toBe(routeHash(tab));
+  expect(parseRoute(`#evidence?from=${encodeURIComponent(hash.slice(1))}`)).toEqual({
+    kind: "evidence",
+    from: tab,
+  });
 });
+
+it.each<[string, Route]>([
+  ["environment/7-days", { kind: "today", tab: "stack", range: "7-days" }],
+  ["engineering-system", { kind: "today", tab: "template" }],
+  ["releases/shared-components", { kind: "today", tab: "releases", section: "shared-components" }],
+  ["release/2026-10", { kind: "today", tab: "releases", month: "2026-10" }],
+  ["security", { kind: "today", tab: "security" }],
+])(
+  "returns from an old Evidence link from %s to its tab, with what was open there",
+  (from, tab) => {
+    const route = parseRoute(
+      `#evidence?from=${encodeURIComponent(from)}&sel=item~gate2:storage&open=cell~storage:sync`,
+    ) as EvidenceRoute;
+    expect(route).toEqual({
+      kind: "evidence",
+      from: tab,
+      selection: { kind: "item", id: "gate2:storage" },
+      open: { kind: "cell", id: "storage:sync" },
+    });
+    expect(routeHash(route)).toContain(`from=${encodeURIComponent(routeHash(tab).slice(1))}`);
+    leaveEvidence(route);
+    expect(window.location.hash).toBe(routeHash(tab));
+    expect(openSelection()).toEqual({ kind: "cell", id: "storage:sync" });
+    setOpenSelection(null);
+  },
+);
 
 it("retires Inbox and falls back to Today for a fresh launch or an old saved Inbox", () => {
   expect(Object.keys(DEFAULT_REGISTRY.views)).not.toContain("inbox");
@@ -130,6 +198,14 @@ it.each([
   "#today/activity/sync",
   "#today/yours/lane",
   "#today/yours/sync/extra",
+  "#today/overview",
+  "#today/template/extra",
+  "#today/security/sync",
+  "#today/stack/yesterday",
+  "#today/stack/7-days/extra",
+  "#today/releases/2026-13",
+  "#today/releases/latest",
+  "#today/forks/7-days",
   "#line",
   "#constructor",
 ])("names no route for %j", (hash) => {

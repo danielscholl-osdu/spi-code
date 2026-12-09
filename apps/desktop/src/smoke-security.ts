@@ -20,7 +20,7 @@ import type { TodayCaptureContext } from "./smoke-today.js";
 export const SECURITY_SCENARIOS = ["1116", "partial", "clean"] as const;
 export type SecurityScenario = (typeof SECURITY_SCENARIOS)[number];
 
-const PANE = ".centre-body .security-pane";
+const PANE = ".centre-body .today .security-pane";
 const LANE = (id: string) => `${PANE} .security-fig-row[data-lane="${id}"] .security-fig-name`;
 const VIEW = (index: number) => `${PANE} .security-views button:nth-child(${index})`;
 const FIRST_RULE = `${PANE} .security-rule .security-rule-title`;
@@ -203,7 +203,7 @@ async function show(
     'document.querySelector(".today") && !document.querySelector(".security-pane")',
   );
   fixture("view.snapshot", { ...snapshot, cursor });
-  await window.webContents.executeJavaScript('location.hash = "#security"');
+  await window.webContents.executeJavaScript('location.hash = "#today/security"');
   await settle(
     context,
     `document.querySelector("${PANE} .security-totals")?.textContent === ${JSON.stringify(text(pane.page.totals))} &&
@@ -226,7 +226,7 @@ async function doorsOpenSecurity(
     `document.querySelector(${JSON.stringify(backlog)}).click()`,
   );
   await context.rendered(
-    `location.hash === "#security" && document.querySelector("${PANE} .security-figure")`,
+    `location.hash === "#today/security" && document.querySelector("${PANE} .security-figure")`,
   );
 }
 

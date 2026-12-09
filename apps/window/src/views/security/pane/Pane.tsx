@@ -6,6 +6,7 @@ import { useRef } from "react";
 import { useStore } from "zustand";
 import { PaneTitle } from "../../../app/title-row.js";
 import { PinControl } from "../../../components/pin/PinControl.js";
+import { useInTodayTab } from "../../../components/place/in-tab.js";
 import { placePin } from "../../../store/pins.js";
 import { type createWatchStore, watchStore } from "../../../store/watch.js";
 import { ByRepository } from "./ByRepository.js";
@@ -32,10 +33,14 @@ export function SecurityPane({
   const pane = given ?? security;
   const root = useRef<HTMLElement>(null);
   const { state, actions } = useSecurityState(root);
+  const inTab = useInTodayTab();
+  const frame = inTab
+    ? { className: "security-pane" }
+    : { className: "place security-pane", "aria-label": "Security" };
   if (!pane?.read)
     return (
-      <section className="place security-pane" aria-label="Security">
-        <Title />
+      <section {...frame}>
+        {!inTab && <Title />}
         {pane ? (
           <div className="security-top">
             <Lead page={pane.page} />
@@ -54,8 +59,8 @@ export function SecurityPane({
   const lane = pane.lanes.find(({ id }) => id === (state.lane ?? pane.page.opens));
   const props: SectionProps | undefined = lane && { pane, lane, state, actions };
   return (
-    <section ref={root} className="place security-pane" aria-label="Security">
-      <Title />
+    <section ref={root} {...frame}>
+      {!inTab && <Title />}
       {props && (
         <>
           <Top {...props} />

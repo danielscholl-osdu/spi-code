@@ -92,7 +92,7 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
   }
   for (const { name, shot, drawn } of PLACE) {
     await showToday(context, read(name), "#today", "light", 1440);
-    await window.webContents.executeJavaScript('location.hash = "#environment"');
+    await window.webContents.executeJavaScript('location.hash = "#today/stack"');
     const place = `/Reset running since .*, at teardown/.test(document.querySelector(".environment .env-status")?.textContent ?? "") && ${drawn}`;
     await rendered(place);
     await window.webContents.executeJavaScript(

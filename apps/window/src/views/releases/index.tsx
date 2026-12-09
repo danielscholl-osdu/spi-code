@@ -13,6 +13,7 @@ import { useStore } from "zustand";
 import { navigate } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
+import { useInTodayTab } from "../../components/place/in-tab.js";
 import { usePlaceOpening } from "../../components/place/opening.js";
 import { Place } from "../../components/place/Place.js";
 import { Popover } from "../../components/popover/Popover.js";
@@ -60,11 +61,21 @@ function keyedStats(stats: ReleaseLine["stats"]) {
   });
 }
 
+/** The month a way back from its full view returns focus to on the Releases tab. */
+let returningTo: string | undefined;
+
 export default function Releases({ section }: { section?: ReleasesSection | undefined } = {}) {
   const pane = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (section) pane.current?.querySelector(`#${section}`)?.scrollIntoView?.({ block: "start" });
   }, [section]);
+  useEffect(() => {
+    if (returningTo)
+      pane.current
+        ?.querySelector<HTMLElement>(`[data-rel="${CSS.escape(returningTo)}"] .release-name`)
+        ?.focus();
+    returningTo = undefined;
+  }, []);
   const evidence = useStore(watchStore, (state) => state.snapshot?.body);
   const reading = evidence?.readings.find(({ anchor }) => anchor.kind === "releases") ?? {
     anchor: { kind: "releases" },
@@ -255,16 +266,33 @@ function ReleaseDocument({ id, cursor }: { id: string; cursor: number }) {
 }
 
 export function ReleaseMonth({ month }: { month: string }) {
+  const inTab = useInTodayTab();
   const evidence = useStore(watchStore, (state) => state.snapshot?.body);
   const index = evidence?.releases.lines.findIndex((line) => line.month === month) ?? -1;
   const line = evidence?.releases.lines[index];
   const reading = evidence?.readings.find(
     ({ anchor }) => anchor.kind === "release-month" && anchor.month === month,
   ) ?? { anchor: { kind: "release-month" as const, month }, content: null };
+  const name = line ? `SPI ${line.name}` : `Release ${month}`;
   return (
     <article className="release-page" data-view-pane="release" data-rel-detail={line?.id}>
+      {inTab && (
+        <div className="release-month-head">
+          <button
+            type="button"
+            className="release-back"
+            onClick={() => {
+              returningTo = line?.id;
+              navigate({ kind: "today", tab: "releases" });
+            }}
+          >
+            ‹ Releases
+          </button>
+          <h2>{name}</h2>
+        </div>
+      )}
       <Place
-        name={line ? `SPI ${line.name}` : `Release ${month}`}
+        name={name}
         reading={reading}
         services={treeServices(evidence?.tree)}
         onNavigate={navigate}

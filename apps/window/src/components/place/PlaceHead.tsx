@@ -25,6 +25,7 @@ export function PlaceHead({
   name: string;
   place: MemberPlace;
   snapshot: ViewSnapshot | undefined;
+  /** The title row; null draws none, as inside a Today tab. */
   heading?: ReactNode;
 }) {
   const now = useNow(30_000);
@@ -41,10 +42,11 @@ export function PlaceHead({
     (row) => row.place === place && (row.unread?.areas.length ?? 0) > 0,
   );
   const statusWord = field?.text || status?.sentence || (unread ? "not read yet" : undefined);
-  if (!snapshot) return heading ?? <h1 data-place>{name}</h1>;
+  const title = heading === undefined ? <h1 data-place>{name}</h1> : heading;
+  if (!snapshot) return title;
   return (
     <>
-      {heading ?? <h1 data-place>{name}</h1>}
+      {title}
       <div className="place-status" data-place-head={place} title={status?.sentence}>
         {statusWord && (
           <span className="place-status-word" data-tone={field?.tone}>

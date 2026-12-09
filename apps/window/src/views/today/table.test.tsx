@@ -236,7 +236,7 @@ it("counts the 6 Nov rollout PRs in Yours and opens the group and each PR separa
     ),
   ).toEqual(group.members.map(({ id }) => id));
   const body = bodyAfter(row(group.id));
-  expect(body?.querySelector("a[href='#engineering-system']")).not.toBeNull();
+  expect(body?.querySelector("a[href='#today/template']")).not.toBeNull();
   expect(body?.querySelector("a[href^='#evidence']")).not.toBeNull();
 });
 
@@ -677,11 +677,18 @@ it("keeps the shared calm line with no actionable rows, then draws lower section
   expect(container.querySelector("[role=tabpanel]")?.textContent).toBe("");
 });
 
-it("has two tabs, and Yours holds every section in order", async () => {
+it("has six tabs, and Overview holds every section in order", async () => {
   await render();
   expect(
     [...container.querySelectorAll<HTMLElement>("[data-today-tab]")].map((t) => t.textContent),
-  ).toEqual(["Yours3 blocked22 to do", "Forks8 stopped"]);
+  ).toEqual([
+    "Overview3 blocked22 to do",
+    "Forks8 stopped",
+    "Template",
+    "Stack",
+    "Releases",
+    "Security",
+  ]);
   expect(tab("activity")).toBeNull();
   expect(sections()).toEqual(["blocked", "waiting", "moving", "can-wait", "history"]);
   expect(
@@ -987,15 +994,15 @@ it("a calm morning says nothing is yours, then shows what moves, Can wait and th
 });
 
 it.each([
-  ["moving", "lane:partition", "environment"],
-  ["moving", "template", "engineering-system"],
-  ["moving", "sync", "upstream"],
-  ["history", "history:sync", "upstream"],
-  ["history", "history:template", "engineering-system"],
-])("the %s row %s opens its place, %s", async (section, id, place) => {
+  ["moving", "lane:partition", { kind: "today", tab: "stack" }],
+  ["moving", "template", { kind: "today", tab: "template" }],
+  ["moving", "sync", { kind: "upstream" }],
+  ["history", "history:sync", { kind: "upstream" }],
+  ["history", "history:template", { kind: "today", tab: "template" }],
+])("the %s row %s opens its place, %o", async (section, id, place) => {
   await render(nov16());
   await click(lowerRow(section, id).querySelector(".yours-place"));
-  expect(route()).toEqual({ kind: place });
+  expect(route()).toEqual(place);
   expect(opened()).toHaveLength(0);
 });
 
@@ -1673,7 +1680,7 @@ describe("the fleet flow's read states", () => {
     };
     expect(await opens("upstream")).toEqual({ kind: "upstream", stage: "queued" });
     expect(await opens("sync")).toEqual({ kind: "today", tab: "forks" });
-    expect(await opens("environment")).toEqual({ kind: "environment" });
+    expect(await opens("environment")).toEqual({ kind: "today", tab: "stack" });
     for (const id of ["release", "dependabot", "other"]) {
       expect(await opens(id)).toEqual({ kind: "today" });
       const target = fleet.doors.find((figure) => figure.id === id)?.target;
@@ -1871,7 +1878,7 @@ describe("the fleet flow's read states", () => {
       gap ? `Not read: ${gap.replace(/ · opens Evidence$/, "")}` : gap,
     );
     await click(station("environment"));
-    expect(route()).toEqual({ kind: "environment" });
+    expect(route()).toEqual({ kind: "today", tab: "stack" });
   });
 });
 
@@ -2516,7 +2523,7 @@ describe("Forks on the 16 Nov sweep", () => {
     for (const cell of cells)
       expect(cell.querySelector("button") !== null).toBe(cell.textContent?.endsWith("›"));
     await click(going[0]?.querySelector("button"));
-    expect(route()).toEqual({ kind: "releases" });
+    expect(route()).toEqual({ kind: "today", tab: "releases" });
   });
 
   it.each([true, false])("shows the open PR total when one is held (%s)", async (held) => {
@@ -2602,7 +2609,7 @@ describe("Can wait by cause", () => {
         ),
       ).toEqual([`osdu-spi ${prs === 1 ? "16d" : 2}↗`]);
       await click(row?.querySelector(".yours-place"));
-      expect(route()).toEqual({ kind: "engineering-system" });
+      expect(route()).toEqual({ kind: "today", tab: "template" });
     },
   );
 
@@ -2690,7 +2697,7 @@ describe("Can wait by cause", () => {
       ),
     ).toHaveLength(1);
     await click(row?.querySelector(".yours-place"));
-    expect(route()).toEqual({ kind: "environment" });
+    expect(route()).toEqual({ kind: "today", tab: "stack" });
   });
 
   it("a program row kept from an earlier read says ? open with what it held as last known and when, never a count now", async () => {

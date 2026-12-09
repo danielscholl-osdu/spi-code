@@ -453,12 +453,12 @@ describe("the suite's own guards", () => {
   });
 
   it("fails a field whose value no surface shows", async () => {
-    const row = drawn.find(({ pointer }) => pointer === "/briefing/environment/words/place");
+    const row = drawn.find(({ pointer }) => pointer === "/briefing/environment/words/day");
     expect(row).toBeDefined();
     if (!row) return;
     const body = fixture();
     if (!body.briefing.environment.words) throw new Error("Missing Environment words");
-    body.briefing.environment.words.place = "Changed Environment name";
+    body.briefing.environment.words.day = "Changed day heading";
     await openHome(row.home, body);
     expect(() => assertReach(row)).toThrow();
   });

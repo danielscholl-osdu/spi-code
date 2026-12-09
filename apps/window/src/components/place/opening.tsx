@@ -27,9 +27,9 @@ function anchorOf(
   if (!root) return null;
   if (clicked?.key === key && clicked.element.isConnected) return clicked.element;
   const item = key.startsWith("item~")
-    ? [...root.querySelectorAll<HTMLElement>(".place [data-selection-id]")].find(
-        (element) => element.dataset.selectionId === key.slice(5),
-      )
+    ? [
+        ...root.querySelectorAll<HTMLElement>(":is(.place, .place-in-tab) [data-selection-id]"),
+      ].find((element) => element.dataset.selectionId === key.slice(5))
     : undefined;
   return item ?? marking(root, key) ?? marking(root.ownerDocument, key) ?? null;
 }
@@ -65,7 +65,9 @@ export function usePlaceOpening(root: RefObject<HTMLElement | null>, redraw: unk
   /** For a place item, which the Place draws with its own button and reports by id. */
   const openItem = (id: string) => {
     const element = [
-      ...(root.current?.querySelectorAll<HTMLElement>(".place [data-selection-id]") ?? []),
+      ...(root.current?.querySelectorAll<HTMLElement>(
+        ":is(.place, .place-in-tab) [data-selection-id]",
+      ) ?? []),
     ].find((element) => element.dataset.selectionId === id);
     if (element) toggle({ kind: "item", id }, element);
   };

@@ -39,11 +39,16 @@ it("draws the Security page from the pane once a list was read, and none of the 
   const body = parse(recorded);
   if (!body.security?.read) throw new Error("The recorded snapshot read no security list");
   await route(body);
-  expect(container.querySelector(".security-pane h1")?.textContent).toBe("Security");
+  expect(
+    container.querySelector('[data-today-tab="security"][aria-selected="true"]'),
+  ).not.toBeNull();
+  expect(container.querySelector(".security-pane h1")).toBeNull();
   expect(container.querySelector(".security-headline")?.textContent).toBe(
     `${wordsText(body.security.page.totals)}${wordsText(body.security.page.headline)}`,
   );
-  expect(container.querySelector(".place-reading, .place-tile, .place-item")).toBeNull();
+  expect(
+    container.querySelector(".security-pane :is(.place-reading, .place-tile, .place-item)"),
+  ).toBeNull();
 });
 
 it("says Security not read from the pane before any list was read, and the title alone with no snapshot", async () => {
@@ -51,14 +56,26 @@ it("says Security not read from the pane before any list was read, and the title
   if (!body.security || body.security.read)
     throw new Error("The 1106 snapshot read a security list");
   await route(body);
-  expect(container.querySelector(".security-pane h1")?.textContent).toBe("Security");
-  expect(container.querySelector(".security-headline")?.textContent).toBe("Security not read.");
+  expect(
+    container.querySelector('[data-today-tab="security"][aria-selected="true"]'),
+  ).not.toBeNull();
+  expect(container.querySelector(".security-pane h1")).toBeNull();
+  const first = '[role="tabpanel"] > .security-pane:first-child > .security-top:first-child';
+  expect(container.querySelector(`${first} > .security-headline:first-child`)?.textContent).toBe(
+    "Security not read.",
+  );
   expect(container.querySelector(".security-banner span")?.textContent).toBe(
     wordsText(body.security.page.banner),
   );
-  expect(container.querySelector(".place-reading, .security-figure, [data-fresh-item]")).toBeNull();
+  expect(
+    container.querySelector(
+      ".security-pane :is(.place-reading, .security-figure, [data-fresh-item])",
+    ),
+  ).toBeNull();
   await route(undefined);
-  expect(container.querySelector("h1")?.textContent).toBe("Security");
+  expect(container.querySelector(".place-before-sweep")?.textContent).toBe(
+    "Security opens after the first sweep.",
+  );
   expect(
     container.querySelector(".place-reading, .security-headline, .security-figure"),
   ).toBeNull();

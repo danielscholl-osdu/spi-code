@@ -42,7 +42,7 @@ export async function captureRollout(
   );
   fixture(ViewSnapshotSchema.parse(body));
   try {
-    await window.webContents.executeJavaScript('location.hash = "#engineering-system"');
+    await window.webContents.executeJavaScript('location.hash = "#today/template"');
     await rendered('document.querySelector("[data-rung=indexer]")');
     await window.webContents.executeJavaScript(
       'document.querySelector("[data-rung=indexer]").click()',

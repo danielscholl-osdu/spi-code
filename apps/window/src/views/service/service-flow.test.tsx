@@ -157,7 +157,7 @@ it("opens Environment from its cell, and nothing from a 0", async () => {
   await mount(sixteenth(), "file");
   expect($('[data-station="sync"] .fleet-hit')).toBeNull();
   await click('[data-station="environment"] .fleet-hit');
-  expect(parseRoute(window.location.hash)).toEqual({ kind: "environment" });
+  expect(parseRoute(window.location.hash)).toEqual({ kind: "today", tab: "stack" });
 });
 
 it("marks each cell its unread lists hide", async () => {

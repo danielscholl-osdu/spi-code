@@ -6,13 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
-import {
-  navigate,
-  openSelection,
-  PLACES,
-  routeLabel,
-  setOpenSelection,
-} from "../app/navigation.js";
+import { navigate, openSelection, setOpenSelection } from "../app/navigation.js";
 import { Shell } from "../app/Shell.js";
 import { serviceMark } from "../components/sidebar/service-mark.js";
 import { selectionStore } from "../panels/selection.js";
@@ -158,11 +152,13 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
   expect(palette()?.textContent).not.toMatch(/Actions/);
   expect(rows("go-to")).toEqual([
     "Todaypage",
+    "OverviewToday",
+    "ForksToday",
+    "TemplateToday",
+    "StackToday",
+    "ReleasesToday",
+    "SecurityToday",
     "Upstreampage",
-    "Environmentpage",
-    "Templatepage",
-    "Releasespage",
-    "Securitypage",
     "SettingsReadiness",
   ]);
   expect(rows("services")).toEqual(["partition", "1entitlements", "1legal", "schema", "file"]);
@@ -240,7 +236,7 @@ it.each([
     await type("legal");
     expect(rows("services")).toEqual(["1legal"]);
     await type("Releases");
-    expect(rows("go-to")).toEqual(["Releasespage"]);
+    expect(rows("go-to")).toEqual(["ReleasesToday"]);
   },
 );
 
@@ -284,13 +280,36 @@ it("ends a typed query with Ask Copilot in the page's scope, and never lands on 
   }
 });
 
+it.each([
+  [{ kind: "today" }, "Program", null],
+  [{ kind: "today", tab: "forks" }, "Program", null],
+  [{ kind: "today", tab: "template" }, "Template", "Ask Copilot about Template"],
+  [
+    { kind: "today", tab: "stack", range: "7-days" },
+    "Environment",
+    "Ask Copilot about Environment",
+  ],
+  [{ kind: "today", tab: "releases" }, "Program", null],
+  [{ kind: "today", tab: "security" }, "Program", null],
+  [{ kind: "environment" }, "Environment", "Ask Copilot about Environment"],
+  [{ kind: "engineering-system" }, "Template", "Ask Copilot about Template"],
+] as const)("asks from %o in the %s scope", async (route, scope, header) => {
+  await act(async () => navigate(route));
+  expect(container.querySelector(".centre-end .ask-in")?.getAttribute("aria-label") ?? null).toBe(
+    header,
+  );
+  await shortcut({ ctrlKey: true });
+  await type("why");
+  expect(rows("ask")).toEqual([`Ask Copilot${scope}`]);
+});
+
 it("moves with the arrows, opens with Enter, and filters as the operator types", async () => {
   await shortcut({ ctrlKey: true });
   expect(highlighted()).toBe("Todaypage");
   await key("ArrowDown");
   await key("ArrowDown");
   await key("ArrowUp");
-  expect(highlighted()).toBe("Upstreampage");
+  expect(highlighted()).toBe("OverviewToday");
 
   await type("legal");
   expect(labels()).toEqual(["Services", "On legal", "To do", "Backlog", "Ask"]);
@@ -343,23 +362,32 @@ it("opens a service result and pins it on Ctrl+Enter, and keeps it pinned when p
   expect(readPins()).toEqual(["legal", "schema"]);
 });
 
-it("opens each place on Ctrl+Enter, pinning only those outside the fixed block, in the order pinned", async () => {
+it("opens Upstream and pins it on Ctrl+Enter, and opens each of Today's tabs without a pin", async () => {
   localStorage.setItem(PINS_STORAGE_KEY, "[]");
   const pinned = () =>
     [...container.querySelectorAll('ul[aria-label="Pinned"] .sidebar-row-label')].map(
       (label) => label.textContent,
     );
-  for (const name of ["Releases", ...PLACES.map(routeLabel)]) {
+  for (const [name, kind, hash, title] of [
+    ["Upstream", "page", "#upstream", "Upstream"],
+    ["Template", "Today", "#today/template", "Today"],
+    ["Stack", "Today", "#today/stack", "Today"],
+    ["Releases", "Today", "#today/releases", "Today"],
+    ["Security", "Today", "#today/security", "Today"],
+    ["Forks", "Today", "#today/forks", "Today"],
+    ["Overview", "Today", "#today", "Today"],
+  ] as const) {
     await shortcut({ ctrlKey: true });
     await type(name);
-    expect(highlighted()).toBe(`${name}page`);
+    expect(highlighted()).toBe(`${name}${kind}`);
     await key("Enter", { ctrlKey: true });
     expect(palettes()).toHaveLength(0);
-    expect(container.querySelector("main h1")?.textContent).toBe(name);
+    expect(window.location.hash).toBe(hash);
+    expect(container.querySelector("main h1")?.textContent).toBe(title);
   }
-  expect(readPins()).toEqual(["place:releases", "place:upstream", "place:security"]);
+  expect(readPins()).toEqual(["place:upstream"]);
   expect(JSON.parse(localStorage.getItem(PINS_STORAGE_KEY) ?? "null")).toEqual(readPins());
-  expect(pinned()).toEqual(["Releases", "Upstream", "Security"]);
+  expect(pinned()).toEqual(["Upstream"]);
 });
 
 it("offers no Line result in Find", async () => {
@@ -376,32 +404,32 @@ const pinControl = (text: string) => option(text)?.querySelector<HTMLButtonEleme
 
 it("pins and unpins a result in place from its pin control, leaving Find as it was", async () => {
   await shortcut({ ctrlKey: true });
-  await type("Releases");
-  expect(highlighted()).toBe("Releasespage");
-  expect(option("Releasespage")?.getAttribute("aria-label")).toBe("Releases, page, not pinned");
-  const control = pinControl("Releasespage");
+  await type("Upstream");
+  expect(highlighted()).toBe("Upstreampage");
+  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, not pinned");
+  const control = pinControl("Upstreampage");
   expect(control?.tabIndex).toBe(-1);
   const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
   control?.dispatchEvent(press);
   expect(press.defaultPrevented).toBe(true);
-  expect(control?.getAttribute("aria-label")).toBe("Pin Releases to sidebar (Ctrl+Shift+P)");
+  expect(control?.getAttribute("aria-label")).toBe("Pin Upstream to sidebar (Ctrl+Shift+P)");
   await act(async () => control?.click());
-  expect(readPins()).toContain("place:releases");
-  expect(container.querySelector('[data-sidebar-row="releases"]')).not.toBeNull();
+  expect(readPins()).toContain("place:upstream");
+  expect(container.querySelector('[data-sidebar-row="upstream"]')).not.toBeNull();
   expect(palettes()).toHaveLength(1);
-  expect(input()?.value).toBe("Releases");
-  expect(highlighted()).toBe("Releasespage");
+  expect(input()?.value).toBe("Upstream");
+  expect(highlighted()).toBe("Upstreampage");
   expect(document.activeElement).toBe(input());
   expect(window.location.hash).toBe("");
-  expect(option("Releasespage")?.getAttribute("aria-label")).toBe("Releases, page, pinned");
+  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, pinned");
 
-  await act(async () => pinControl("Releasespage")?.click());
-  expect(readPins()).not.toContain("place:releases");
-  expect(option("Releasespage")?.getAttribute("aria-label")).toBe("Releases, page, not pinned");
-  await act(async () => pinControl("Releasespage")?.click());
+  await act(async () => pinControl("Upstreampage")?.click());
+  expect(readPins()).not.toContain("place:upstream");
+  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, not pinned");
+  await act(async () => pinControl("Upstreampage")?.click());
   await key("Enter", { ctrlKey: true });
-  expect(window.location.hash).toBe("#releases");
-  expect(readPins().filter((id) => id === "place:releases")).toHaveLength(1);
+  expect(window.location.hash).toBe("#upstream");
+  expect(readPins().filter((id) => id === "place:upstream")).toHaveLength(1);
 
   await shortcut({ ctrlKey: true });
   await type("legal");
@@ -411,21 +439,26 @@ it("pins and unpins a result in place from its pin control, leaving Find as it w
   expect(container.querySelector('[data-sidebar-row="service/legal"]')).toBeNull();
   expect(option("1legal")?.getAttribute("aria-label")).toBe("legal, 1 waiting on you, not pinned");
   expect(palettes()).toHaveLength(1);
-  expect(window.location.hash).toBe("#releases");
+  expect(window.location.hash).toBe("#upstream");
 });
 
-it("draws no pin control on Environment or Template, and none on Today's rows", async () => {
+it("draws no pin control on Today's tabs, and none on Today's rows", async () => {
   await shortcut({ ctrlKey: true });
-  for (const [query, text, name] of [
-    ["Environment", "Environmentpage", "Environment"],
-    ["Template", "Templatepage", "Template"],
+  for (const [query, label] of [
+    ["Overview", "Overview"],
+    ["Forks", "Forks"],
+    ["Template", "Template"],
+    ["Environment", "Stack"],
+    ["Releases", "Releases"],
+    ["Security", "Security"],
   ] as const) {
     await type(query);
-    expect(option(text)?.getAttribute("aria-label")).toBe(`${name}, page, always in the sidebar`);
-    expect(pinControl(text)).toBeNull();
+    expect(option(`${label}Today`)).toBeDefined();
+    expect(option(`${label}Today`)?.hasAttribute("aria-label")).toBe(false);
+    expect(pinControl(`${label}Today`)).toBeNull();
   }
-  await type("Releases");
-  expect(pinControl("Releasespage")).not.toBeNull();
+  await type("Upstream");
+  expect(pinControl("Upstreampage")).not.toBeNull();
   await type("schemathesis");
   const line = palette()?.querySelector<HTMLElement>('[data-group="blocked"] .palette-row');
   expect(line).toBeTruthy();
@@ -433,21 +466,21 @@ it("draws no pin control on Environment or Template, and none on Today's rows", 
   expect(line?.hasAttribute("aria-label")).toBe(false);
 });
 
-it("pins and unpins the highlighted result in place on Ctrl+Shift+P, and nothing on a fixed one", async () => {
+it("pins and unpins the highlighted result in place on Ctrl+Shift+P, and nothing on a tab", async () => {
   await shortcut({ ctrlKey: true });
-  await type("Releases");
+  await type("Upstream");
   expect(hint()).toContain("Ctrl+Shift+P pin");
   await key("P", { ctrlKey: true, shiftKey: true });
-  expect(readPins()).toContain("place:releases");
-  expect(option("Releasespage")?.getAttribute("aria-label")).toBe("Releases, page, pinned");
+  expect(readPins()).toContain("place:upstream");
+  expect(option("Upstreampage")?.getAttribute("aria-label")).toBe("Upstream, page, pinned");
   expect(palettes()).toHaveLength(1);
-  expect(input()?.value).toBe("Releases");
-  expect(highlighted()).toBe("Releasespage");
+  expect(input()?.value).toBe("Upstream");
+  expect(highlighted()).toBe("Upstreampage");
   expect(document.activeElement).toBe(input());
   expect(window.location.hash).toBe("");
   await key("P", { ctrlKey: true, shiftKey: true });
-  expect(readPins()).not.toContain("place:releases");
-  await type("Environment");
+  expect(readPins()).not.toContain("place:upstream");
+  await type("Stack");
   const before = localStorage.getItem(PINS_STORAGE_KEY);
   await key("P", { ctrlKey: true, shiftKey: true });
   expect(localStorage.getItem(PINS_STORAGE_KEY)).toBe(before);
@@ -471,7 +504,17 @@ it("finds every place and every service of the Nov 6 fleet", async () => {
     [...(palette()?.querySelectorAll(`[data-group="${group}"] .palette-label`) ?? [])].map(
       (row) => row.textContent,
     );
-  expect(found("go-to")).toEqual(expect.arrayContaining(PLACES.map(routeLabel)));
+  expect(found("go-to")).toEqual(
+    expect.arrayContaining([
+      "Upstream",
+      "Overview",
+      "Forks",
+      "Template",
+      "Stack",
+      "Releases",
+      "Security",
+    ]),
+  );
   expect(found("services")).toEqual(next.stations.map(({ service }) => service));
   expect(found("services")).toHaveLength(13);
 });

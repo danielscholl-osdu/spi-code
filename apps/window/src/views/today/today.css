@@ -160,3 +160,15 @@
 }
 .today-filter-note { margin: -6px 0 12px; color: var(--text-muted); font-size: var(--text-md); }
 .flow-wrap + .today-not-read { margin: 10px 0 0; }
+.today-tabs { min-width: 0; max-width: 100%; }
+.today-tabs[data-more-after] { mask-image: linear-gradient(to left, transparent, black 20px); }
+.today-tabs[data-more-before] { mask-image: linear-gradient(to right, transparent, black 20px); }
+.today-tabs[data-more-before][data-more-after] { mask-image: linear-gradient(to right, transparent, black 20px, black calc(100% - 20px), transparent); }
+@container today (640px <= width < 900px) {
+  .today-tabs { gap: 0; }
+  .today-tab { gap: 5px; padding-inline: 7px; font-size: var(--text-sm); }
+}
+@container today (width < 640px) {
+  .today-tabs { gap: 0; scrollbar-width: none; }
+  .today-tab { gap: 3px; padding-inline: 4px; font-size: var(--text-sm); }
+}

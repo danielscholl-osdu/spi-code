@@ -92,7 +92,7 @@ function anchorOf(
   if (!key.startsWith("item~")) return null;
   const id = key.slice(5);
   return (
-    [...root.querySelectorAll<HTMLElement>(".place [data-selection-id]")].find(
+    [...root.querySelectorAll<HTMLElement>(":is(.place, .place-in-tab) [data-selection-id]")].find(
       (element) => element.dataset.selectionId === id,
     ) ??
     [...root.querySelectorAll<HTMLElement>("[data-inspect]")].find(
@@ -214,7 +214,9 @@ export default function Environment({
       onNavigate={navigate}
       onSelect={(id) => {
         const element = [
-          ...(pane.current?.querySelectorAll<HTMLElement>(".place [data-selection-id]") ?? []),
+          ...(pane.current?.querySelectorAll<HTMLElement>(
+            ":is(.place, .place-in-tab) [data-selection-id]",
+          ) ?? []),
         ].find((element) => element.dataset.selectionId === id);
         if (element) toggle({ kind: "item", id }, element);
       }}

@@ -102,11 +102,11 @@ it("leaves the open place alone while Find takes the shortcut for its highlighte
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(input, "Security");
+    setter?.call(input, "schema");
     input?.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
   });
   await press("P");
-  expect(readPins()).toEqual(["place:upstream", "place:security"]);
+  expect(readPins()).toEqual(["place:upstream", "schema"]);
 });
 
 const notice = () => document.querySelector<HTMLElement>(".pin-notice:not(:empty)");
@@ -171,22 +171,22 @@ it.each(["sidebar menu", "top control", "Find control", "Find shortcut"])(
 );
 
 it("flashes a pin when Pinned is shown, but offers an undoable pin notice when collapsed or hidden", async () => {
-  await go({ kind: "security" });
+  await go({ kind: "service", id: "legal" });
   await act(async () => control()?.click());
   expect(notice()).toBeNull();
-  expect(container.querySelector('[data-pin="place:security"][data-just-pinned]')).not.toBeNull();
+  expect(container.querySelector('[data-pin="legal"][data-just-pinned]')).not.toBeNull();
   await act(async () => control()?.click());
   await act(async () => undo()?.click());
   const header = [
     ...container.querySelectorAll<HTMLButtonElement>('[data-slot="section-header"]'),
   ].find((button) => button.textContent === "Pinned");
   await act(async () => header?.click());
-  await go({ kind: "releases" });
+  await go({ kind: "service", id: "schema" });
   await act(async () => control()?.click());
-  expect(notice()?.textContent).toBe("Pinned Releases·Undo");
+  expect(notice()?.textContent).toBe("Pinned schema·Undo");
   expect(notice()?.dataset.placement).toBe("sidebar");
   await act(async () => undo()?.click());
-  expect(readPins()).not.toContain("place:releases");
+  expect(readPins()).not.toContain("schema");
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')?.click(),
   );
@@ -194,9 +194,9 @@ it("flashes a pin when Pinned is shown, but offers an undoable pin notice when c
   expect(empty?.textContent).toBe("");
   await act(async () => control()?.click());
   expect(notice()).toBe(empty);
-  expect(notice()?.textContent).toBe("Pinned Releases·Undo");
+  expect(notice()?.textContent).toBe("Pinned schema·Undo");
   await act(async () => undo()?.click());
-  expect(readPins()).not.toContain("place:releases");
+  expect(readPins()).not.toContain("schema");
 });
 
 it("mounts empty status regions, pauses expiry under hover and focus, and preserves normal Undo after expiry", async () => {

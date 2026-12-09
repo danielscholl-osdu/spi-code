@@ -12,7 +12,7 @@ import { createSelectionStore, selectionStore } from "../../panels/selection.js"
 import { createWatchStore, watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { timedText } from "../../time.js";
-import Template from "./index.js";
+import Today from "../today/index.js";
 
 const loadFixture = fixtureLoader(readFixture);
 const snapshot = () => loadFixture("snapshot-1106.json");
@@ -47,7 +47,7 @@ async function mount(body: ViewSnapshot = snapshot()) {
   const selection = createSelectionStore({ postMessage: vi.fn() });
   const store = createWatchStore(vi.fn(), selection);
   store.setState({ snapshot: { cursor: body.cursor, body } });
-  await render(<Template store={store} />);
+  await render(<Today store={store} tab="template" />);
   return { store, selection };
 }
 
@@ -76,8 +76,12 @@ it("renders the engineering reading with verified-on-target, open-PR and rollout
   const template = body.briefing.repositories.template;
   if (template) template.figure = "13 of 13";
   await mount(body);
-  expect(container.querySelector(".place h1")?.textContent).toBe("Template");
-  expect(container.querySelector(".place")?.getAttribute("aria-label")).toBe("Template");
+  expect(
+    container.querySelector('[data-today-tab="template"][aria-selected="true"]'),
+  ).not.toBeNull();
+  expect(container.querySelector(".place-in-tab")?.getAttribute("data-place-name")).toBe(
+    "Template",
+  );
   expect(container.querySelector(".place-headline")?.textContent).toBe(reading?.headline);
   expect(
     container.querySelector(".place-headline")?.textContent?.split(/\s+/).length,
@@ -99,7 +103,9 @@ it("renders the engineering reading with verified-on-target, open-PR and rollout
   expect(container.querySelectorAll(".place-item")).toHaveLength(reading?.items.length ?? 0);
   expect(container.querySelector(".place-folded")?.textContent).toBe(reading?.folded);
   expect(container.querySelector("details")?.open).toBe(false);
-  expect(container.querySelector(".place")?.nextElementSibling?.className).toBe("template-details");
+  expect(container.querySelector(".place-in-tab")?.nextElementSibling?.className).toBe(
+    "template-details",
+  );
 });
 
 it("opens a reading item in the shared popover, leaving the panel closed", async () => {
@@ -184,8 +190,10 @@ it.each([
 );
 
 it("omits empty and unshipped parts, including before the first sweep", async () => {
-  await render(<Template store={createWatchStore(vi.fn())} />);
-  expect(container.querySelector("h1")?.textContent).toBe("Template");
+  await render(<Today store={createWatchStore(vi.fn())} tab="template" />);
+  expect(container.querySelector(".place-before-sweep")?.textContent).toBe(
+    "Template opens after the first sweep.",
+  );
   expect(container.querySelector(".place-reading, details, [data-part]")).toBeNull();
   const empty = snapshot();
   empty.readings = [];
@@ -196,7 +204,7 @@ it("omits empty and unshipped parts, including before the first sweep", async ()
   empty.briefing.repositories.facts = [];
   for (const place of empty.briefing.places ?? []) delete place.visual;
   await mount(empty);
-  expect(container.querySelector(".place-reading, details, [data-part]")).toBeNull();
+  expect(container.querySelector(".template :is(.place-reading, details, [data-part])")).toBeNull();
   expect(container.querySelector(".template")?.textContent).not.toMatch(
     /composer|not available yet|gate 3/,
   );
@@ -232,7 +240,10 @@ it("opens Template through its existing route and its repository's popover", asy
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   window.location.hash = "#template";
   await render(<Shell />);
-  expect(container.querySelector("main h1")?.textContent).toBe("Template");
+  expect(container.querySelector("main h1")?.textContent).toBe("Today");
+  expect(
+    container.querySelector('main [data-today-tab="template"]')?.getAttribute("aria-selected"),
+  ).toBe("true");
   await openDetails();
   await click('[data-part="repository"] .template-repo-lead');
   expect(container.querySelectorAll(".popover")).toHaveLength(1);
@@ -285,7 +296,7 @@ it("opens Details when the open rollout is reachable only inside it", async () =
   await mount(ViewSnapshotSchema.parse(body));
   await act(async () => setOpenSelection({ kind: "item", id: "rollout" }));
   const details = container.querySelector<HTMLDetailsElement>(".template-details");
-  expect(container.querySelector('.place [data-selection-id="rollout"]')).toBeNull();
+  expect(container.querySelector('.place-in-tab [data-selection-id="rollout"]')).toBeNull();
   expect(details?.open).toBe(true);
   expect(details?.querySelector('[data-opens="item~rollout"]')?.getAttribute("aria-expanded")).toBe(
     "true",

@@ -6,12 +6,16 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
-import { setOpenSelection } from "../../app/navigation.js";
+import { parseRoute, setOpenSelection } from "../../app/navigation.js";
 import { RouteView } from "../../app/routes.js";
 import { selectionStore } from "../../panels/selection.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
-import Releases, { ReleaseMonth } from "./index.js";
+import Today from "../today/index.js";
+
+/** Releases and a release month, drawn as Today's Releases tab draws them. */
+const Releases = () => <Today tab="releases" />;
+const ReleaseMonth = ({ month }: { month: string }) => <Today tab="releases" month={month} />;
 
 const loadFixture = fixtureLoader(readFixture);
 
@@ -117,11 +121,11 @@ it("keeps every former Releases field one click away through its recorded month 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(".popover .popover-rows button")?.click(),
     );
-    expect(window.location.hash).toBe(`#release/${line.month}`);
+    expect(window.location.hash).toBe(`#today/releases/${line.month}`);
     await act(async () =>
       root.render(<RouteView route={{ kind: "release", month: line.month }} />),
     );
-    expect(container.querySelector("h1")?.textContent).toBe(`SPI ${line.name}`);
+    expect(container.querySelector(".release-month-head h2")?.textContent).toBe(`SPI ${line.name}`);
     expect(container.querySelector(".place-headline")?.textContent).toBe(line.headline);
     expect(container.querySelector(".place-tile-counts")?.textContent).toBe(line.stateText);
     expect(
@@ -201,9 +205,8 @@ it("renders November's month as a place: its reading first, then its figures and
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   await act(async () => root.render(<RouteView route={{ kind: "release", month: line.month }} />));
   const page = container.querySelector(`[data-rel-detail="${line.id}"]`);
-  const place = page?.firstElementChild;
-  expect(place?.matches("section.place")).toBe(true);
-  expect(place?.querySelector("h1")?.textContent).toBe("SPI 2026.11");
+  expect(page?.querySelector(".release-month-head h2")?.textContent).toBe("SPI 2026.11");
+  const place = page?.querySelector(".place-in-tab");
   const section = place?.querySelector('[aria-label="SPI 2026.11 reading"]');
   expect(section?.querySelector(".place-headline")?.textContent).toBe(line.headline);
   expect([...(section?.querySelectorAll(".place-tile") ?? [])].map((t) => t.textContent)).toEqual([
@@ -233,5 +236,29 @@ it("renders November's month as a place: its reading first, then its figures and
   expect(container.querySelector('[aria-label="SPI 2026.11 reading"]')).toBeNull();
   expect(container.querySelectorAll('[aria-label="Figures"] .pane-fact')).toHaveLength(
     line.stats.length,
+  );
+});
+
+it("opens a release month whole inside the Releases tab, and its way back returns to the month's row", async () => {
+  const body = snapshot();
+  const [line] = body.releases.lines;
+  if (!line) throw new Error("Missing recorded November month");
+  watchStore.setState({ snapshot: { cursor: body.cursor, body } });
+  const routed = () =>
+    root.render(<RouteView route={parseRoute(window.location.hash) ?? { kind: "today" }} />);
+  window.location.hash = `#release/${line.month}`;
+  await act(async () => routed());
+  expect(
+    container.querySelector('[data-today-tab="releases"]')?.getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(
+    container.querySelector(`[role="tabpanel"] [data-rel-detail="${line.id}"]`),
+  ).not.toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>(".release-back")?.click());
+  expect(window.location.hash).toBe("#today/releases");
+  await act(async () => routed());
+  expect(container.querySelector("[data-rel-detail]")).toBeNull();
+  expect(document.activeElement).toBe(
+    container.querySelector(`[data-rel="${line.id}"] .release-name`),
   );
 });

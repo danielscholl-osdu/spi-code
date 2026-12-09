@@ -30,7 +30,6 @@ import {
   type Destination,
   isReachable,
   lastTodayRoute,
-  sameRoute,
   setOpenSelection,
   useRegistry,
 } from "../app/routes.js";
@@ -62,6 +61,8 @@ const PIN_STATE_NAME: Readonly<Record<PinState, string>> = {
 };
 
 const TODAY = { kind: "today" } as const;
+/** Find's Today result, which returns to the tab last shown; its Overview result opens Overview. */
+const TODAY_VALUE = "route:today";
 
 function pinStateOf(id: string, pins: readonly string[]): PinState {
   if (isFixedPin(id)) return "always";
@@ -190,9 +191,9 @@ function PaletteContent({
     () => shown.flatMap(({ items }) => items.map(({ value }) => value)),
     [shown],
   );
-  const run = ({ target }: PaletteItem) => {
+  const run = ({ value, target }: PaletteItem) => {
     if (target.kind === "route")
-      onNavigate(sameRoute(target.route, TODAY) ? lastTodayRoute() : target.route);
+      onNavigate(value === TODAY_VALUE ? lastTodayRoute() : target.route);
     else if (target.kind === "settings") onSettings();
     else if (target.kind === "ask") onAsk(target.text);
     else if (target.kind === "line") openTodayLine(body?.briefing.lines, target.id);

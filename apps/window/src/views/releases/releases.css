@@ -31,3 +31,6 @@
 .release-library-versions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 4px 24px; list-style: none; margin: 0; padding: 0; }
 .release-library-versions li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .release-library-version { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.release-month-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 8px; }
+.release-month-head h2 { margin: 0; font-size: var(--text-lg); }
+.release-back { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: var(--text-sm); }

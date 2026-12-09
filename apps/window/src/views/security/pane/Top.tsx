@@ -11,7 +11,7 @@ import "./Top.css";
 /** The room every bar leaves for the not-read stub and the gap before it, so the bars keep one scale. */
 const STUB_ROOM = 40;
 
-const EVIDENCE = { kind: "evidence", from: { kind: "security" } } as const;
+const EVIDENCE = { kind: "evidence", from: { kind: "today", tab: "security" } } as const;
 
 /** The line above the headline, the headline and the not-read banner. */
 export function Lead({ page }: { page: SecurityPage }) {

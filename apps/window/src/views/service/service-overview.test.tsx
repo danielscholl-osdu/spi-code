@@ -257,7 +257,7 @@ it("opens nothing on a row core has no item for, and leads it to Template", asyn
   expect($('[data-row="rollout:search"] .yours-chevron')).toBeNull();
   expect($(".upstream-opened")).toBeNull();
   await click('[data-row="rollout:search"] .yours-place');
-  expect(window.location.hash).toBe("#engineering-system");
+  expect(window.location.hash).toBe("#today/template");
 });
 
 it("says the rows were not read on a sweep saved before core gave a view", async () => {

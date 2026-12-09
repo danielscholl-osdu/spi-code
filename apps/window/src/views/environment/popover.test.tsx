@@ -10,8 +10,8 @@ import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { selectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
+import Today from "../today/index.js";
 import sweep from "../today/snapshot-1116.json?raw";
-import Environment from "./index.js";
 
 const SMOKE = "smoke:43831504653";
 const RUN = "https://github.com/Azure/osdu-spi-stack/actions/runs/43831504653";
@@ -67,7 +67,7 @@ afterEach(async () => {
 async function render(body = november16()) {
   const store = createWatchStore(vi.fn());
   store.setState({ snapshot: { cursor: body.cursor, body } });
-  await act(async () => root.render(<Environment store={store} />));
+  await act(async () => root.render(<Today store={store} tab="stack" />));
   return body;
 }
 

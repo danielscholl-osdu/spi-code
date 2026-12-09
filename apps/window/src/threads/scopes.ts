@@ -1,16 +1,21 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Route } from "../app/navigation.js";
+import { canonicalRoute, type Route } from "../app/navigation.js";
 import { treeServices } from "../app/queue.js";
 import type { IconName } from "../components/icons/Icon.js";
 
 export const PROGRAM = "program";
 
-/** The scopes that are a place rather than a fork, in sidebar order, with the place they read. */
+/** The scopes that are a place rather than a fork, in sidebar order, with the Today tab they read. */
 export const PLACE_SCOPES = [
-  { id: "environment", label: "Environment", icon: "server", route: { kind: "environment" } },
-  { id: "template", label: "Template", icon: "layers", route: { kind: "engineering-system" } },
+  {
+    id: "environment",
+    label: "Environment",
+    icon: "server",
+    route: { kind: "today", tab: "stack" },
+  },
+  { id: "template", label: "Template", icon: "layers", route: { kind: "today", tab: "template" } },
 ] as const satisfies readonly { id: string; label: string; icon: IconName; route: Route }[];
 
 const place = (scope: string) => PLACE_SCOPES.find(({ id }) => id === scope);
@@ -26,8 +31,10 @@ export function canStartIn(scope: string, tree: readonly { id: string }[] | unde
   return scope === PROGRAM || place(scope) !== undefined || treeServices(tree).includes(scope);
 }
 
-/** Find's ask scope for a page: the open service, Template or Environment; otherwise Program. */
-export function scopeOfRoute(route: Route | undefined): string {
+/** Find's ask scope for a page: the open service, Template on its tab, Environment on Stack; otherwise Program. */
+export function scopeOfRoute(destination: Route | undefined): string {
+  const route = destination && canonicalRoute(destination);
   if (route?.kind === "service") return route.id;
-  return PLACE_SCOPES.find((entry) => entry.route.kind === route?.kind)?.id ?? PROGRAM;
+  if (route?.kind !== "today") return PROGRAM;
+  return PLACE_SCOPES.find((entry) => entry.route.tab === route.tab)?.id ?? PROGRAM;
 }

@@ -17,7 +17,7 @@ import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
-import Template from "./index.js";
+import Today from "../today/index.js";
 
 const loadFixture = fixtureLoader(readFixture);
 type Engineering = NonNullable<ViewSnapshot["briefing"]["places"]>[number];
@@ -71,7 +71,7 @@ async function mount(body: ViewSnapshot) {
   const selection = createSelectionStore({ postMessage: vi.fn() });
   const store = createWatchStore(vi.fn(), selection);
   store.setState({ snapshot: { cursor: body.cursor, body } });
-  await act(async () => root.render(<Template store={store} />));
+  await act(async () => root.render(<Today store={store} tab="template" />));
   return selection;
 }
 

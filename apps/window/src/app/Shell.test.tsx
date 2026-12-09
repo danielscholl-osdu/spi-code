@@ -109,6 +109,43 @@ it.each(["failed", "cancelled"] as const)(
   },
 );
 
+it("keeps the title Today on every tab, and draws no place section inside Today's", async () => {
+  const previous = watchStore.getState();
+  const body = testSnapshot(briefing, releases);
+  watchStore.setState({ snapshot: { cursor: body.cursor, body } });
+  const shell = await mountShell();
+  const { container } = shell;
+  try {
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>("main [data-today-tab]")];
+    expect(tabs.map((tab) => tab.dataset.todayTab)).toEqual([
+      "yours",
+      "forks",
+      "template",
+      "stack",
+      "releases",
+      "security",
+    ]);
+    for (const id of ["yours", "forks", "template", "stack", "releases", "security"]) {
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>(`main [data-today-tab="${id}"]`)?.click(),
+      );
+      expect(
+        container.querySelector('main [aria-selected="true"]')?.getAttribute("data-today-tab"),
+      ).toBe(id);
+      expect(container.querySelector("main header [data-place]")?.textContent).toBe("Today");
+      expect(document.title).toBe("SPI Code · Today");
+      expect(container.querySelectorAll("[data-place]")).toHaveLength(1);
+      expect(container.querySelectorAll("main section.place")).toHaveLength(1);
+      expect(container.querySelector("main .place .place, main [role=tabpanel] h1")).toBeNull();
+    }
+    expect(window.location.hash).toBe("#today/security");
+    expect(container.querySelector("main .security-pane")).not.toBeNull();
+  } finally {
+    await shell.cleanup();
+    watchStore.setState(previous, true);
+  }
+});
+
 it("re-decides the pane presentations and widths on resize", async () => {
   const shell = await mountShell();
   const layout = shell.container.querySelector<HTMLElement>(".shell");
@@ -168,22 +205,26 @@ it("names every navigated place in the centre header and keeps it in the documen
     expect(container.querySelector("main")?.textContent).toContain(
       "First sweep is reading the program.",
     );
-    for (const [label, hash, heading = label] of [
-      ["Today", "#today"],
-      ["Template", "#engineering-system"],
-      ["Environment", "#environment"],
-      ["Releases", "#releases"],
+    const line = () => container.querySelector("main .place-before-sweep")?.textContent;
+    const today = () =>
+      container.querySelector('[data-sidebar-row="today"]')?.getAttribute("aria-current");
+    for (const [label, hash, opens] of [
+      ["Today", "#today", undefined],
+      ["Template", "#today/template", "Template"],
+      ["Environment", "#today/stack", "Environment"],
+      ["Releases", "#today/releases", "Releases"],
     ] as const) {
       await act(async () => button(label)?.click());
       expect(window.location.hash).toBe(hash);
-      expect(container.querySelector("main h1")?.textContent).toBe(heading);
-      expect(place()).toBe(label);
-      expect(document.title).toBe(`SPI Code · ${label}`);
-      expect(button(label)?.getAttribute("aria-current")).toBe("page");
+      expect(container.querySelector("main h1")?.textContent).toBe("Today");
+      expect(place()).toBe("Today");
+      expect(document.title).toBe("SPI Code · Today");
+      expect(today()).toBe("page");
+      expect(line()).toBe(opens && `${opens} opens after the first sweep.`);
     }
-    for (const [hash, label] of [
-      ["#service/legal", "legal"],
-      ["#release/2026-10", "Release 2026-10"],
+    for (const [hash, label, opens] of [
+      ["#service/legal", "legal", "legal opens after the first sweep."],
+      ["#release/2026-10", "Today", "Release 2026-10 opens after the first sweep."],
     ] as const) {
       await act(async () => {
         window.location.hash = hash;
@@ -192,8 +233,8 @@ it("names every navigated place in the centre header and keeps it in the documen
       expect(container.querySelector("main h1")?.textContent).toBe(label);
       expect(place()).toBe(label);
       expect(document.title).toBe(`SPI Code · ${label}`);
+      expect(line()).toBe(opens);
     }
-    expect(button("Releases")?.getAttribute("aria-current")).toBe("true");
     expect(container.querySelectorAll("[data-place]")).toHaveLength(1);
     expect(container.querySelector("#app-right-panel")).toBeNull();
   } finally {

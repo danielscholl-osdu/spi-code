@@ -17,7 +17,7 @@ import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { Forks } from "../today/Forks.js";
-import Template from "./index.js";
+import Today from "../today/index.js";
 
 const loadFixture = fixtureLoader(readFixture);
 let harness: ReturnType<typeof installSpi>;
@@ -25,7 +25,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  window.location.hash = "#engineering-system";
+  window.location.hash = "#today/template";
   setOpenSelection(null);
   harness = installSpi();
   container = document.createElement("div");
@@ -48,7 +48,7 @@ const DRAWN = "storage|pr:Azure/osdu-spi-storage:58";
 async function mountTemplate(body: ViewSnapshot) {
   const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
   store.setState({ snapshot: { cursor: body.cursor, body } });
-  await act(async () => root.render(<Template store={store} />));
+  await act(async () => root.render(<Today store={store} tab="template" />));
 }
 
 /** Shows Forks as Today would after the selection moved there. */
@@ -100,19 +100,40 @@ it.each([
     "storage|/briefing/repositories/rows/6/lines/2",
     "#service/storage/pulls",
   ],
-  ["osdu-spi's issue", "osdu-spi|issue:Azure/osdu-spi:265", "#engineering-system"],
-  ["osdu-spi-stack's issue", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#environment"],
-  [
-    "a repository the sweep does not list",
-    "gone|issue:Azure/osdu-spi-gone:1",
-    "#engineering-system",
-  ],
+  ["a repository the sweep does not list", "gone|issue:Azure/osdu-spi-gone:1", "#today/template"],
 ])("opens a held selection for %s without an error", async (_case, id, hash) => {
   setOpenSelection({ kind: "rline", id });
   await mountTemplate(loadFixture("snapshot-1106.json"));
   expect(window.location.hash).toBe(hash);
   expect(openSelection()).toBeNull();
 });
+
+it.each([
+  ["osdu-spi's issue", "osdu-spi|issue:Azure/osdu-spi:265", "#today/template"],
+  ["osdu-spi-stack's issue", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
+])("keeps a held selection for %s on its Today tab with its id", async (_case, id, hash) => {
+  setOpenSelection({ kind: "rline", id });
+  await mountTemplate(loadFixture("snapshot-1106.json"));
+  expect(window.location.hash).toBe(hash);
+  expect(parseRoute(window.location.hash)).toEqual(parseRoute(hash));
+  expect(openSelection()).toEqual({ kind: "rline", id });
+});
+
+it.each([
+  ["engineering-system", "osdu-spi|issue:Azure/osdu-spi:265", "#today/template"],
+  ["engineering-system", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
+  ["environment", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
+  ["template", "osdu-spi|pr:Azure/osdu-spi:271", "#today/template"],
+])(
+  "keeps an old Evidence link from %s for %s on its Today tab with its id",
+  async (from, id, hash) => {
+    const route = parseRoute(`#evidence?from=${from}&open=${encodeURIComponent(`rline~${id}`)}`);
+    leaveEvidence(route as EvidenceRoute);
+    await mountTemplate(loadFixture("snapshot-1106.json"));
+    expect(window.location.hash).toBe(hash);
+    expect(openSelection()).toEqual({ kind: "rline", id });
+  },
+);
 
 /** Back from Evidence, by the URL a Repositories popover's Evidence link wrote. */
 function leave(id: string) {

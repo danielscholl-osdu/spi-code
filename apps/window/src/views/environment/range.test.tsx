@@ -8,8 +8,8 @@ import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { navigate, parseRoute, setOpenSelection, useOpenSelection } from "../../app/navigation.js";
 import { mixedSnapshot } from "../../store/test-snapshot.js";
 import { createWatchStore } from "../../store/watch.js";
+import Today from "../today/index.js";
 import { activityView } from "./activity.js";
-import Environment from "./index.js";
 import { missedIn, rangeOf, within } from "./range.js";
 import { fixed, pctOf } from "./timeline.js";
 
@@ -27,7 +27,11 @@ function Routed({ store }: { store: ReturnType<typeof createWatchStore> }) {
   useOpenSelection();
   const route = parseRoute(window.location.hash);
   return (
-    <Environment store={store} range={route?.kind === "environment" ? route.range : undefined} />
+    <Today
+      store={store}
+      tab="stack"
+      range={route?.kind === "today" && route.tab === "stack" ? route.range : undefined}
+    />
   );
 }
 
@@ -36,7 +40,7 @@ let root: ReturnType<typeof createRoot>;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: to });
-  window.location.hash = "#environment";
+  window.location.hash = "#today/stack";
   const store = createWatchStore(vi.fn());
   store.setState({ snapshot: { cursor: body.cursor, body } });
   container = document.createElement("div");

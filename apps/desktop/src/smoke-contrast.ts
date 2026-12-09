@@ -820,7 +820,7 @@ const pinControl = (name: string, pinned: boolean) => ({
   text: `${pinned ? `Unpin ${name} from sidebar` : `Pin ${name} to sidebar`} (${SHORTCUT})`,
 });
 const FIND_ROWS = [
-  { selector: "[data-pin-state=always]", text: "Environment" },
+  { selector: "palette-label", text: "Stack" },
   { selector: "[data-pin-state=pinned]", text: "Upstream" },
   { selector: "[data-pin-state=pinned]", text: PINNED_STOPPED },
   { selector: "[data-pin-state=unpinned]", text: FIND_UNPINNED },
@@ -1120,7 +1120,7 @@ export async function assertRenderedContrast(
     await push(smokeEnvironment(recordedChicagoSnapshot(fixturePath)));
     const liveBorrow = `document.querySelector(${JSON.stringify(ENVIRONMENT_LIVE)})`;
     const borrowPopover = `document.querySelector(${JSON.stringify(ENVIRONMENT_BORROW)})`;
-    await js('location.hash = "#environment"');
+    await js('location.hash = "#today/stack"');
     await rendered(window, liveBorrow);
     await everyShade("environment", ".environment .env-status");
     await everyShade("environment-activity", ENVIRONMENT_ACTIVITY);
@@ -1146,7 +1146,7 @@ export async function assertRenderedContrast(
     const security = securitySnapshots(fixturePath);
     const securityPage = ".centre-body .security-pane";
     fixture(window, "view.snapshot", { ...security["1116"].snapshot, cursor: cursor++ });
-    await js('location.hash = "#security"');
+    await js('location.hash = "#today/security"');
     await rendered(window, `document.querySelector("${securityPage} .security-figure")`);
     await everyShade("security", securityPage);
     await js(

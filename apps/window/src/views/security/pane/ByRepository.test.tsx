@@ -88,3 +88,26 @@ it("draws the whole line of repositories with nothing once its disclosure is cho
   await click(line?.querySelector("button"));
   expect(line?.textContent).toMatch(/: entitlements, .*, osdu-spi, osdu-spi-stack$/);
 });
+
+it.each([
+  ["osdu-spi", "#today/template"],
+  ["osdu-spi-stack", "#today/stack"],
+])("opens %s's Today tab from its name, not GitHub", async (repository, hash) => {
+  const pane = fixture("1116");
+  const lane = pane.lanes.find(({ id }) => id === "spi");
+  const program = lane?.byRepository.rows.find((row) => row.program);
+  if (!lane || !program) throw new Error("The 16 Nov pane has no program repository row");
+  lane.byRepository.rows = [{ ...program, repository }];
+  window.location.hash = "";
+  const openExternal = vi.fn(async () => true);
+  vi.stubGlobal("spi", { ...window.spi, openExternal });
+  const { container } = await mount(pane, "spi", null);
+  const name = container.querySelector<HTMLAnchorElement>(".security-repo-link");
+  expect(name?.textContent).toBe(repository);
+  expect(name?.getAttribute("href")).toBe(hash);
+  await click(name);
+  expect(window.location.hash).toBe(hash);
+  expect(openExternal).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+  window.location.hash = "";
+});

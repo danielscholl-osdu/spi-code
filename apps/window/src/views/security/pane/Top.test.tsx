@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { readGenerated } from "../../../../../../scripts/watch-generated.mjs";
+import { InTodayTab } from "../../../components/place/in-tab.js";
 import { stubActEnvironment } from "../../../test-utils/harness.js";
 import { SecurityPane } from "./Pane.js";
 
@@ -17,7 +18,13 @@ async function mount(pane: Pane) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<SecurityPane pane={pane} />));
+  await act(async () =>
+    root.render(
+      <InTodayTab.Provider value={true}>
+        <SecurityPane pane={pane} />
+      </InTodayTab.Provider>,
+    ),
+  );
   cleanups.push(async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -87,7 +94,7 @@ it("ends every bar in a stub and links the banner to Evidence while a list was n
   const container = await mount(fixture("partial"));
   expect(container.querySelectorAll(".security-fig-stub")).toHaveLength(3);
   expect(container.querySelector(".security-banner a")?.getAttribute("href")).toBe(
-    "#evidence?from=security",
+    "#evidence?from=today%2Fsecurity",
   );
   expect(container.querySelector(".security-fig-legend")?.textContent).toContain("Not read");
 

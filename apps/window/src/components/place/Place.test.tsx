@@ -416,9 +416,9 @@ it("uses the landed navigation interface for named places and repository scopes"
     expect(buttons).toHaveLength(4);
     for (const [index, hash] of [
       "#upstream",
-      "#engineering-system",
-      "#environment",
-      "#security",
+      "#today/template",
+      "#today/stack",
+      "#today/security",
     ].entries()) {
       await act(async () => buttons[index]?.click());
       expect(window.location.hash).toBe(hash);

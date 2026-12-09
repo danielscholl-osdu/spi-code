@@ -18,7 +18,7 @@ export const ENVIRONMENT_WEEK = ".environment .env-range button:last-child";
 export const ENVIRONMENT_YESTERDAY =
   '[...document.querySelectorAll(".environment .env-day-heading")].at(-2)';
 export const ENVIRONMENT_BACK = ".environment .env-back";
-export const ENVIRONMENT_REPOSITORY = ".centre-title .env-repository-pill";
+export const ENVIRONMENT_REPOSITORY = ".today .place-tab-actions .env-repository-pill";
 export const ENVIRONMENT_HEAD = `(() => {
   const pill = document.querySelector(${JSON.stringify(ENVIRONMENT_REPOSITORY)});
   return pill?.offsetWidth > 0 && pill.textContent.trim() === "osdu-spi-stack" &&

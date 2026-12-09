@@ -3,14 +3,14 @@
 
 import type { SecurityPill, SecurityRepoRow, SecurityRepoRule } from "@spi-code/contracts";
 import { type MouseEvent, useId, useState } from "react";
-import { navigate, routeHash } from "../../../app/navigation.js";
+import { navigate, programRepositoryTab, routeHash } from "../../../app/navigation.js";
 import { LinkPill } from "../../../components/kit/LinkPill.js";
 import { REPOSITORY_ATTR, type SectionProps, type SecurityActions } from "./state.js";
 import { Words, wordsText } from "./Words.js";
 import "./ByRepository.css";
 
 const BAR_SHARE = 78;
-const EVIDENCE = { kind: "evidence", from: { kind: "security" } } as const;
+const EVIDENCE = { kind: "evidence", from: { kind: "today", tab: "security" } } as const;
 
 /** A scanner's title, with its backticked words drawn as code. */
 function Title({ title }: { title: string }) {
@@ -32,9 +32,15 @@ function Pill({ pill }: { pill: SecurityPill }) {
   );
 }
 
-/** A fork's name opens its service page; a program repository's opens on GitHub. */
+/**
+ * A fork's name opens its service page and osdu-spi's or osdu-spi-stack's its Today tab; another
+ * program repository's opens on GitHub.
+ */
 function RepoName({ row, id }: { row: SecurityRepoRow; id: string }) {
-  if (row.program)
+  const home = row.program
+    ? programRepositoryTab(row.repository)
+    : ({ kind: "service", id: row.repository } as const);
+  if (!home)
     return (
       <a
         id={id}
@@ -51,16 +57,15 @@ function RepoName({ row, id }: { row: SecurityRepoRow; id: string }) {
         <span aria-hidden="true"> ↗</span>
       </a>
     );
-  const service = { kind: "service", id: row.repository } as const;
   return (
     <a
       id={id}
       className="security-repo-link"
-      href={routeHash(service)}
+      href={routeHash(home)}
       onClick={(event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
-        navigate(service);
+        navigate(home);
       }}
     >
       {row.repository}

@@ -1,8 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useRef } from "react";
 import { Icon } from "../../components/icons/Icon.js";
+import { useTabStrip } from "../../components/tabs/useTabStrip.js";
 import { type ServiceTab, TABS, type TabFigures, type TabProps } from "./tabs.js";
 
 type ChipProps = Omit<TabProps, "row" | "focus" | "tab">;
@@ -68,38 +68,7 @@ export function TabBar({
   props: ChipProps;
   onTab(id: string): void;
 }) {
-  const bar = useRef<HTMLDivElement>(null);
-  const reveal = () => {
-    const strip = bar.current;
-    const tab = (
-      strip?.querySelector(':focus[role="tab"]') ?? strip?.querySelector('[aria-selected="true"]')
-    )?.getBoundingClientRect();
-    if (!strip || !tab) return;
-    const { left, right } = strip.getBoundingClientRect();
-    strip.scrollLeft += Math.min(0, tab.left - left) + Math.max(0, tab.right - right);
-  };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reveal reads only the strip
-  useEffect(() => {
-    const strip = bar.current;
-    if (!strip || typeof ResizeObserver === "undefined") return;
-    const mark = () => {
-      const left = strip.scrollWidth - strip.clientWidth - strip.scrollLeft;
-      strip.toggleAttribute("data-more-before", strip.scrollLeft > 1);
-      strip.toggleAttribute("data-more-after", left > 1);
-    };
-    const observer = new ResizeObserver(() => {
-      reveal();
-      mark();
-    });
-    observer.observe(strip);
-    strip.addEventListener("scroll", mark, { passive: true });
-    return () => {
-      observer.disconnect();
-      strip.removeEventListener("scroll", mark);
-    };
-  }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a newly selected tab scrolls into the bar's view
-  useEffect(reveal, [active.id]);
+  const bar = useTabStrip<HTMLDivElement>(active.id);
   return (
     <div ref={bar} className="service-tabs" role="tablist" aria-label={`${props.id} tabs`}>
       {TABS.map((tab) => (

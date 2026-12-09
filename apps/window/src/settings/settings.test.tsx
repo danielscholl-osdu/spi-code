@@ -107,7 +107,7 @@ afterEach(() => {
 
 it("opens once on the first not-ready state over the gate, names only Watch blockers and reopens from the gate", async () => {
   watchStore.setState({ setup: null });
-  window.location.hash = "#security";
+  window.location.hash = "#today/security";
   const shell = await mountShell();
   const banner = () => dialog()?.querySelector<HTMLElement>(".settings-readiness-banner");
   try {
@@ -121,7 +121,7 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
     expect(shell.container.querySelector("main [role='status']")?.textContent).toContain(
       "Watch unavailable",
     );
-    expect(shell.container.querySelector("main h1")?.textContent).toBe("Security");
+    expect(shell.container.querySelector("main h1")?.textContent).toBe("Today");
     await act(async () =>
       watchStore.setState({ setup: tools(["no-seat", "missing", "needs-update", "missing"]) }),
     );
@@ -129,7 +129,7 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
     await act(async () => navItem("Appearance")?.click());
     await close();
     expect(dialog()).toBeNull();
-    expect(window.location.hash).toBe("#security");
+    expect(window.location.hash).toBe("#today/security");
     await act(async () =>
       watchStore.setState({ setup: tools(["signed-out", "ready", "signed-out", "missing"]) }),
     );
@@ -191,7 +191,7 @@ it.each(["Go to Today", "close", "Escape", "close from Appearance"])(
   "keeps Settings open when Watch becomes ready, then lands on Today with %s",
   async (action) => {
     watchStore.setState({ setup: tools(["ready", "ready", "signed-out", "missing"]) });
-    window.location.hash = "#environment";
+    window.location.hash = "#today/stack";
     const shell = await mountShell();
     try {
       expect(dialog()).not.toBeNull();
@@ -205,7 +205,7 @@ it.each(["Go to Today", "close", "Escape", "close from Appearance"])(
       expect(banner?.querySelector("[role='status']")?.textContent).toBe("Watch is ready");
       expect(banner?.querySelector("button")?.textContent).toBe("Go to Today");
       expect(shell.container.querySelector("main")?.textContent).not.toContain("Watch unavailable");
-      expect(window.location.hash).toBe("#environment");
+      expect(window.location.hash).toBe("#today/stack");
       if (action === "Go to Today") {
         await act(async () => banner?.querySelector<HTMLButtonElement>("button")?.click());
       } else if (action === "Escape") {
@@ -218,16 +218,16 @@ it.each(["Go to Today", "close", "Escape", "close from Appearance"])(
       expect(dialog()).toBeNull();
       expect(window.location.hash).toBe("#today");
       expect(shell.container.querySelector("header [data-place]")?.textContent).toBe("Today");
-      await act(async () => navigate({ kind: "security" }));
+      await act(async () => navigate({ kind: "today", tab: "security" }));
       await press(",");
       expect(dialog()?.querySelector(".settings-readiness-banner")).toBeNull();
       await close();
-      expect(window.location.hash).toBe("#security");
+      expect(window.location.hash).toBe("#today/security");
       await act(async () =>
         watchStore.setState({ setup: tools(["ready", "ready", "failed", "ready"]) }),
       );
       expect(dialog()).toBeNull();
-      expect(window.location.hash).toBe("#security");
+      expect(window.location.hash).toBe("#today/security");
     } finally {
       await shell.cleanup();
     }

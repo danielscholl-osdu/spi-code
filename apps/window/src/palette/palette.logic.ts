@@ -30,6 +30,8 @@ import {
   type Registry,
   type Route,
   routeLabel,
+  TODAY_TAB_LABELS,
+  type TodayRoute,
 } from "../app/routes.js";
 import { pinOf } from "../store/pins.js";
 import { plainTitle } from "../text.js";
@@ -82,6 +84,30 @@ export type PaletteGroup = {
 };
 
 const TODAY: Route = { kind: "today" };
+
+/** Words besides a tab's name that find it: the place or repository it carries. */
+const TAB_KEYWORDS: Readonly<Record<keyof typeof TODAY_TAB_LABELS, readonly string[]>> = {
+  yours: ["Yours"],
+  forks: [],
+  template: ["osdu-spi", "Engineering system"],
+  stack: ["Environment", "osdu-spi-stack"],
+  releases: ["Release months"],
+  security: ["Alerts"],
+};
+
+/** Each of Today's tabs, as a Today result with no pin. */
+function todayTabItems(): PaletteItem[] {
+  return (Object.keys(TODAY_TAB_LABELS) as (keyof typeof TODAY_TAB_LABELS)[]).map((tab) => {
+    const route: TodayRoute = { kind: "today", ...(tab === "yours" ? {} : { tab }) };
+    return {
+      value: `route:today:${tab}`,
+      label: TODAY_TAB_LABELS[tab],
+      kind: "Today",
+      keywords: TAB_KEYWORDS[tab],
+      target: { kind: "route", route },
+    };
+  });
+}
 /** Settings is a dialog, not a place: Find opens it on Readiness, where Setup now lives. */
 const SETTINGS: PaletteItem = {
   value: "settings",
@@ -255,8 +281,10 @@ export function buildPaletteGroups(
       value: "go-to",
       label: "Go to",
       items: [
-        ...(reachable(TODAY) ? [routeItem(TODAY, "page")] : []),
-        ...PLACES.filter(reachable).map((route) => routeItem(route, "page")),
+        ...(reachable(TODAY) ? [routeItem(TODAY, "page"), ...todayTabItems()] : []),
+        ...PLACES.filter((route) => route.kind === "upstream" && reachable(route)).map((route) =>
+          routeItem(route, "page"),
+        ),
         SETTINGS,
       ],
     },

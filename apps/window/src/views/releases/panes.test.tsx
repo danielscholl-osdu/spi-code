@@ -13,7 +13,11 @@ import { mixedSnapshot, testSnapshot } from "../../store/test-snapshot.js";
 import { watchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
-import Releases, { ReleaseMonth } from "./index.js";
+import Today from "../today/index.js";
+
+/** Releases and a release month, drawn as Today's Releases tab draws them. */
+const Releases = () => <Today tab="releases" />;
+const ReleaseMonth = ({ month }: { month: string }) => <Today tab="releases" month={month} />;
 
 const mixed = watchFixtureText("snapshot-mixed-59d6895.json", readFixture);
 
@@ -140,7 +144,9 @@ it.each([true, false])("distinguishes reading=%s with no release lines", async (
 it("shows explicit unread messages before any snapshot arrives", async () => {
   await render(<Releases />);
   await act(async () => watchStore.setState({ snapshot: null }));
-  expect(container.textContent).toContain("No releases read yet.");
+  expect(container.querySelector(".place-before-sweep")?.textContent).toBe(
+    "Releases opens after the first sweep.",
+  );
 });
 
 it.each(["failed", "stale"] as const)(

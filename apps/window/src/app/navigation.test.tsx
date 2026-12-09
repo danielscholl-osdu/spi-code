@@ -111,12 +111,7 @@ it("renders the registered component for every route id, with its service id and
   const routes: Route[] = [
     { kind: "today" },
     { kind: "upstream" },
-    { kind: "environment" },
-    { kind: "engineering-system" },
-    { kind: "releases" },
-    { kind: "security" },
     { kind: "service", id: "legal" },
-    { kind: "release", month: "2026-10" },
   ];
   for (const route of routes) {
     await go(route);
@@ -126,7 +121,23 @@ it("renders the registered component for every route id, with its service id and
     expect(place()).toBe(routeLabel(route));
   }
   await setHash("#template");
-  expect(shown()).toBe("#engineering-system");
+  expect(shown()).toBe("#today/template");
+});
+
+it.each<[string, string]>([
+  ["#environment/7-days", "#today/stack/7-days"],
+  ["#template", "#today/template"],
+  ["#engineering-system", "#today/template"],
+  ["#releases/shared-components", "#today/releases/shared-components"],
+  ["#release/2026-10", "#today/releases/2026-10"],
+  ["#security", "#today/security"],
+])("opens the old link %s on Today's %s, titled Today", async (hash, tab) => {
+  await mount({ views: every, fallback: { kind: "upstream" } });
+  await setHash(hash);
+  expect(main()?.querySelector("[data-view]")?.getAttribute("data-view")).toBe("today");
+  expect(shown()).toBe(tab);
+  expect(place()).toBe("Today");
+  expect(document.title).toContain("Today");
 });
 
 it("draws a registered sweep in the footer on every route", async () => {
@@ -151,7 +162,7 @@ it("draws a registered sweep in the footer on every route", async () => {
 it("lists only registered places in the sidebar and Find, and falls back from the rest", async () => {
   const body = loadFixture("snapshot-59d6895.json");
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
-  const { upstream: _u, security: _s, environment: _e, ...views } = every;
+  const { upstream: _u, ...views } = every;
   localStorage.setItem(
     PINS_STORAGE_KEY,
     JSON.stringify([...SEED_PINS, ...body.stations.map(({ service }) => service)]),
@@ -162,11 +173,12 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     [...(nav?.querySelectorAll(`ul[aria-label="${group}"] .sidebar-row-label`) ?? [])].map(
       (row) => row.textContent,
     );
-  expect(rows("Program")).toEqual(["Today", "Template"]);
+  expect(rows("Program")).toEqual(["Today", "Environment", "Template"]);
   expect(rows("Inbox")).toEqual([]);
   expect(rows("Places")).toEqual([]);
   expect(rows("Pinned")).toEqual([
     "Releases",
+    "Security",
     "partition",
     "entitlements",
     "legal",
@@ -174,7 +186,7 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     "file",
   ]);
   expect(nav?.querySelector('ul[aria-label="Lenses"]')).toBeNull();
-  expect(nav?.textContent).not.toMatch(/Upstream|Security|Environment|Setup|Flow/);
+  expect(nav?.textContent).not.toMatch(/Upstream|Setup|Flow/);
 
   await press("k");
   const palette = document.querySelector('[role="dialog"][aria-label="Find or ask"]');
@@ -182,12 +194,22 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     [...(palette?.querySelectorAll(`[data-group="${group}"] .palette-label`) ?? [])].map(
       (row) => row.textContent,
     );
-  expect(found("go-to")).toEqual(["Today", "Template", "Releases", "Settings"]);
+  expect(found("go-to")).toEqual([
+    "Today",
+    "Overview",
+    "Forks",
+    "Template",
+    "Stack",
+    "Releases",
+    "Security",
+    "Settings",
+  ]);
+  expect(palette?.querySelectorAll('[data-group="go-to"] .pin-control')).toHaveLength(0);
   expect(found("services")).toEqual(["partition", "entitlements", "legal", "schema", "file"]);
   expect(found("lenses")).toEqual([]);
   await press("k");
 
-  for (const hash of ["#upstream", "#security", "#environment", "#lens/flow", "#setup", "#nope"]) {
+  for (const hash of ["#upstream", "#lens/flow", "#setup", "#nope"]) {
     await setHash(hash);
     expect(shown()).toBe("#today");
     expect(place()).toBe("Today");
@@ -280,7 +302,7 @@ describe("landing", () => {
   it("opens on Today when a new Interrupt arrived, and again when an existing P0 worsens", async () => {
     await launch("#environment");
     await arrive(4, { cursor: 3, since: [] });
-    expect(shown()).toBe("#environment");
+    expect(shown()).toBe("#today/stack");
 
     await restart();
     await launch();
@@ -302,7 +324,7 @@ describe("landing", () => {
     expect(shown()).toBe("#today");
     await go({ kind: "security" });
     await arrive(4, { cursor: 3, since: ["halt:legal"] });
-    expect(shown()).toBe("#security");
+    expect(shown()).toBe("#today/security");
     expect(acknowledged()).toEqual([]);
   });
 
@@ -329,6 +351,44 @@ describe("landing", () => {
     await act(async () => window.dispatchEvent(new FocusEvent("blur")));
     await go({ kind: "environment" });
     expect(acknowledged()).toEqual([{ cursor: 4 }, { cursor: 5 }]);
+  });
+
+  it.each(["template", "stack", "releases", "security"] as const)(
+    "leaves Today's seen cursor alone on %s, where Overview and Forks move it",
+    async (tab) => {
+      await launch();
+      await go({ kind: "today", tab });
+      await arrive(4, { cursor: 3, since: ["halt:legal"] });
+      expect(shown()).toBe(`#today/${tab}`);
+      await go({ kind: "upstream" });
+      await go({ kind: "today", tab });
+      await act(async () => window.dispatchEvent(new FocusEvent("blur")));
+      expect(acknowledged()).toEqual([]);
+      await go({ kind: "today", tab: "forks" });
+      await go({ kind: "today", tab });
+      expect(acknowledged()).toEqual([{ cursor: 4 }]);
+      await arrive(5, { cursor: 4, since: [] });
+      await go({ kind: "today" });
+      await go({ kind: "upstream" });
+      expect(acknowledged()).toEqual([{ cursor: 4 }, { cursor: 5 }]);
+    },
+  );
+
+  it("saves a tab as the last place, Stack without its range, and reopens an old saved place on its tab", async () => {
+    await launch();
+    await go({ kind: "today", tab: "stack", range: "7-days" });
+    expect(localStorage.getItem(LAST_PLACE_KEY)).toBe("#today/stack");
+    await go({ kind: "release", month: "2026-10" });
+    expect(localStorage.getItem(LAST_PLACE_KEY)).toBe("#today/releases/2026-10");
+    for (const [saved, tab] of [
+      ["#security", "#today/security"],
+      ["#environment", "#today/stack"],
+      ["#release/2026-10", "#today/releases/2026-10"],
+    ]) {
+      await restart();
+      await launch(saved);
+      expect(shown()).toBe(tab);
+    }
   });
 
   it("holds the baseline while Today stays focused across sweeps", async () => {
@@ -441,11 +501,14 @@ it("opens the status pins' places", async () => {
   const body = loadFixture("snapshot-1106.json");
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   await mount({ views: every, fallback: { kind: "today" } });
-  for (const key of ["environment", "engineering-system"]) {
+  for (const [key, tab] of [
+    ["environment", "#today/stack"],
+    ["engineering-system", "#today/template"],
+  ]) {
     await act(async () =>
       container.querySelector<HTMLButtonElement>(`[data-sidebar-row="${key}"]`)?.click(),
     );
-    expect(shown()).toBe(`#${key}`);
+    expect(shown()).toBe(tab);
   }
 });
 
@@ -488,7 +551,7 @@ describe("back and forward", () => {
     await dispatch(back);
     await go({ kind: "security" });
     await dispatch(forward);
-    expect(shown()).toBe("#security");
+    expect(shown()).toBe("#today/security");
     await dispatch(back);
     expect(shown()).toBe("#service/indexer");
   });
@@ -516,7 +579,7 @@ describe("back and forward", () => {
     await dispatch(back);
     expect(steps).toHaveLength(1);
     await land();
-    expect(shown()).toBe("#security");
+    expect(shown()).toBe("#today/security");
     await dispatch(back);
     await land();
     expect(shown()).toBe("#today");
@@ -524,29 +587,29 @@ describe("back and forward", () => {
     await dispatch(forward);
     expect(steps).toHaveLength(1);
     await land();
-    expect(shown()).toBe("#security");
+    expect(shown()).toBe("#today/security");
     await dispatch(forward);
     await land();
-    expect(shown()).toBe("#releases");
+    expect(shown()).toBe("#today/releases");
     await go({ kind: "upstream" });
     await dispatch(back);
     await land();
-    expect(shown()).toBe("#releases");
+    expect(shown()).toBe("#today/releases");
 
     await unmount();
     relaunch();
     await mount({ views: every, fallback: { kind: "today" } });
-    expect(shown()).toBe("#releases");
+    expect(shown()).toBe("#today/releases");
     await go({ kind: "environment" });
     await dispatch(back);
     await dispatch(back);
     await land();
-    expect(shown()).toBe("#releases");
+    expect(shown()).toBe("#today/releases");
     await dispatch(back);
     expect(steps).toHaveLength(0);
     await dispatch(forward);
     await land();
-    expect(shown()).toBe("#environment");
+    expect(shown()).toBe("#today/stack");
     await dispatch(forward);
     expect(steps).toHaveLength(0);
   });
@@ -591,6 +654,9 @@ describe("Today's tab", () => {
   it.each([
     { kind: "today", station: "sync" },
     { kind: "today", tab: "forks" },
+    { kind: "today", tab: "security" },
+    { kind: "today", tab: "stack", range: "7-days" },
+    { kind: "today", tab: "releases", month: "2026-10" },
   ] as const)(
     "returns to $tab$station from the sidebar's Today row and Find's Today",
     async (left) => {

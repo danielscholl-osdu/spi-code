@@ -8,6 +8,7 @@ import {
   navigate,
   type OpenSelection,
   replaceRoute,
+  sameRoute,
   setOpenSelection,
 } from "../../app/navigation.js";
 import { type QueueEntry, treeServices } from "../../app/queue.js";
@@ -90,10 +91,10 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
   const rline = marked?.kind === "rline" ? marked.id : undefined;
   useEffect(() => {
     if (!snapshot || rline === undefined) return;
-    const { route, open, pull } = rlineTarget(rline, snapshot);
+    const { route, open, pull, keep } = rlineTarget(rline, snapshot);
     if (open && pull) focusForkPull(open.id, pull);
-    if (route.kind !== "engineering-system") replaceRoute(route);
-    setOpenSelection(open ?? null);
+    if (!sameRoute(route, ENGINEERING)) replaceRoute(route);
+    if (!keep) setOpenSelection(open ?? null);
   }, [snapshot, rline]);
   const reading =
     snapshot?.readings.find(({ anchor }) => anchor.kind === "engineering") ?? NO_READING;

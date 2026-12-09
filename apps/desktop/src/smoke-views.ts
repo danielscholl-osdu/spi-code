@@ -56,7 +56,7 @@ import {
 } from "./smoke-report.js";
 import { captureResets } from "./smoke-reset.js";
 import { captureRollout } from "./smoke-rollout.js";
-import { captureSecurity } from "./smoke-security.js";
+import { captureSecurity, securitySnapshots } from "./smoke-security.js";
 import { captureService } from "./smoke-service.js";
 import { SECURITY_GROUP, withServiceLists } from "./smoke-service-lists.js";
 import { withSmokeServiceRuns } from "./smoke-service-runs.js";
@@ -70,6 +70,7 @@ import {
   captureTodayShared,
   captureTodayStates,
 } from "./smoke-today-states.js";
+import { captureTodayTabs } from "./smoke-today-tabs.js";
 import { captureTopRowPins, PIN_END_PROBE } from "./smoke-top-row.js";
 import { captureUpstream } from "./smoke-upstream.js";
 
@@ -369,7 +370,7 @@ async function captureSweepStates(
 const PINS_KEY = "spi-code.sidebar.pins.v3";
 
 /**
- * Find or ask with Environment and Template in the sidebar's fixed block, Upstream
+ * Find or ask with Today's tabs as results that draw no pin control, Upstream
  * and entitlements pinned, and the unpinned partition highlighted, so its hollow pin shows.
  */
 async function captureFindPins(
@@ -409,7 +410,7 @@ async function captureFindPins(
     })()`);
     await rendered(
       window,
-      'document.querySelector(".palette-row[data-highlighted][data-pin-state=unpinned] .palette-label")?.textContent === "partition" && document.querySelector(".palette-row[data-pin-state=always]") && document.querySelector(".palette-row[data-pin-state=pinned]")',
+      'document.querySelector(".palette-row[data-highlighted][data-pin-state=unpinned] .palette-label")?.textContent === "partition" && document.querySelector(".palette-row[data-pin-state=pinned]") && [...document.querySelectorAll(".palette-row:not([data-pin-state]) .palette-label")].some((label) => label.textContent === "Template")',
     );
     const bounds = await window.webContents.executeJavaScript(`(() => {
       const rect = document.querySelector("[role=dialog].palette").getBoundingClientRect();
@@ -419,7 +420,7 @@ async function captureFindPins(
     writeFileSync(join(output, file), (await window.webContents.capturePage(bounds)).toPNG());
     writeFileSync(
       join(output, `find-pins-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Find or ask pins</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask pins / ${appearance}</h1><p>Design: epic spicode-1l9 and its rulings. Environment and Template sit in the sidebar's fixed block and draw no pin control; Upstream and entitlements are pinned (filled); partition is highlighted and unpinned (hollow).</p><img src="${file}" alt="Find or ask with pinned and unpinned results and the fixed block's places">`,
+      `<!doctype html><meta charset="utf-8"><title>Find or ask pins</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask pins / ${appearance}</h1><p>Design: epic spicode-1l9 and its rulings. Template and Stack are Today results and draw no pin control; Upstream and entitlements are pinned (filled); partition is highlighted and unpinned (hollow).</p><img src="${file}" alt="Find or ask with pinned and unpinned results and Today's tabs">`,
     );
     await window.webContents.executeJavaScript(
       'document.querySelector("[role=dialog].palette input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))',
@@ -464,36 +465,36 @@ async function historyKeys(window: BrowserWindow, restore: () => void): Promise<
     window.webContents.sendInputEvent({ type: "keyDown", ...key });
     window.webContents.sendInputEvent({ type: "keyUp", ...key });
   };
-  const place = (hash: string, label: string) =>
+  const place = (hash: string, tab: string) =>
     rendered(
       window,
-      `location.hash === ${JSON.stringify(hash)} && document.querySelector("[data-place]")?.textContent === ${JSON.stringify(label)}`,
+      `location.hash === ${JSON.stringify(hash)} && document.querySelector("[data-place]")?.textContent === "Today" && document.querySelector(".today [data-today-tab=${tab}]")?.getAttribute("aria-selected") === "true"`,
     );
   await window.webContents.executeJavaScript(
-    'document.activeElement?.blur(); location.hash = "#security"',
+    'document.activeElement?.blur(); location.hash = "#today/security"',
   );
-  await place("#security", "Security");
-  await window.webContents.executeJavaScript('location.hash = "#releases"');
-  await place("#releases", "Releases");
+  await place("#today/security", "security");
+  await window.webContents.executeJavaScript('location.hash = "#today/releases"');
+  await place("#today/releases", "releases");
   press(back);
-  await place("#security", "Security");
+  await place("#today/security", "security");
   press(forward);
-  await place("#releases", "Releases");
+  await place("#today/releases", "releases");
   press(back);
-  await place("#security", "Security");
+  await place("#today/security", "security");
   const loaded = once(window.webContents, "did-finish-load");
   window.webContents.reload();
   await loaded;
   await rendered(window, 'document.querySelector(".shell [data-sidebar-row=settings]")');
   restore();
-  await place("#security", "Security");
+  await place("#today/security", "security");
   const history = window.webContents.navigationHistory;
   assert(history.canGoForward(), "Reload must leave the old forward entry in Chromium");
   const index = history.getActiveIndex();
   press(forward);
   await delay(250);
   assert.equal(history.getActiveIndex(), index, "Forward must stay inside the current launch");
-  await place("#security", "Security");
+  await place("#today/security", "security");
 }
 
 async function captureSettled(window: BrowserWindow, condition: string, path: string) {
@@ -1298,12 +1299,12 @@ export async function captureSmokeViews(
                   window,
                   'document.querySelector(".upstream-pane .today-calm")?.textContent === "Reading the fleet." && !document.querySelector(".upstream-pane .fleet")',
                 );
-                await window.webContents.executeJavaScript('location.hash = "#security"');
+                await window.webContents.executeJavaScript('location.hash = "#today/security"');
               }
               await rendered(
                 window,
                 surface.id === "first-sweep-place"
-                  ? 'document.querySelector(".place-before-sweep")?.textContent.includes("11th of 12")'
+                  ? 'document.querySelector(".today [data-before-sweep] .place-before-sweep")?.textContent.includes("11th of 12")'
                   : 'document.querySelectorAll(".today-first .sweep-row").length === 12',
               );
             }
@@ -1590,7 +1591,7 @@ export async function captureSmokeViews(
               upgrade === true,
               `Environment yesterday at ${viewportWidth}: Upgrade reads ${JSON.stringify(upgrade)}, not core's last run for that day`,
             );
-            await window.webContents.executeJavaScript('location.hash = "#environment"');
+            await window.webContents.executeJavaScript('location.hash = "#today/stack"');
             fixture(window, "view.snapshot", { ...recordedEnvironment, cursor: scheduledCursor++ });
             await captureSettled(
               window,
@@ -1809,6 +1810,17 @@ export async function captureSmokeViews(
       fixturePath,
     );
     section("Security");
+    await captureTodayTabs(
+      {
+        window,
+        output,
+        rendered: (condition) => rendered(window, condition),
+        fixture: (type, payload) => fixture(window, type, payload),
+        setupState: ready,
+      },
+      securitySnapshots(fixturePath)["1116"].snapshot,
+    );
+    section("Today tabs");
     await captureUpstream(
       {
         window,

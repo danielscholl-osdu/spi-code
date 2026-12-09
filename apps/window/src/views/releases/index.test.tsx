@@ -21,7 +21,11 @@ import { selectionStore } from "../../panels/selection.js";
 import { testSnapshot } from "../../store/test-snapshot.js";
 import { watchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
-import Releases, { ReleaseMonth } from "./index.js";
+import Today from "../today/index.js";
+
+/** Releases and a release month, drawn as Today's Releases tab draws them. */
+const Releases = () => <Today tab="releases" />;
+const ReleaseMonth = ({ month }: { month: string }) => <Today tab="releases" month={month} />;
 
 const container = document.createElement("div");
 let root: ReturnType<typeof createRoot> | undefined;
@@ -319,14 +323,14 @@ it("orders recorded months newest first and opens each in a popover with its doc
     (button) => button.textContent === `SPI ${expected.at(-1)?.name} ›`,
   );
   await act(async () => open?.click());
-  expect(window.location.hash).toBe(`#release/${expected.at(-1)?.month}`);
+  expect(window.location.hash).toBe(`#today/releases/${expected.at(-1)?.month}`);
   expect(container.querySelector(".popover")).toBeNull();
 });
 
 it("renders the routed month's pane facts and every related document row, without selecting it", async () => {
   await mount(<RouteView route={{ kind: "release", month: doc.month }} />);
   expect(selectionStore.getState().selected).toBeNull();
-  expect(container.querySelector("h1")?.textContent).toBe(`SPI ${doc.name}`);
+  expect(container.querySelector(".release-month-head h2")?.textContent).toBe(`SPI ${doc.name}`);
   expect(drawnStats(doc.id)).toEqual(
     doc.stats.map(({ anchor, short, figure, label }) => ({ anchor, short, figure, label })),
   );
