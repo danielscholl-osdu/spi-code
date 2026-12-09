@@ -3,8 +3,10 @@
 
 import type { ServiceHome } from "@spi-code/contracts";
 import type { ServiceIssue, ServicePull, ServiceWork } from "@spi-code/contracts";
+import { ISSUE_LABEL_PAGE } from "../config.js";
 import type { Facts, GithubList, GithubLists, IssueFact, PrFact } from "../facts.js";
 import type { Model } from "../model/index.js";
+import { needsHuman } from "../model/work.js";
 import { plainText } from "../readings/index.js";
 import type { SweepReads } from "../sweep/index.js";
 import { gateOf } from "./pr-gate.js";
@@ -26,6 +28,17 @@ function issueRow(issue: IssueFact & { closedAt?: string }, state: ServiceIssue[
   const closedAt = time(issue.closedAt);
   return { ...identity(issue), labels: issue.labels, state, ...(closedAt ? { closedAt } : {}),
     ...(issue.halt ? { halt: plainText(issue.halt) } : {}) };
+}
+
+/** Open issues by the human-required label; one without it on a possibly cut label list is unclassified. */
+export function issueSplit(issues: readonly Pick<IssueFact, "labels">[]) {
+  const split = { human: 0, other: 0, unclassified: 0 };
+  for (const issue of issues) {
+    if (needsHuman(issue)) split.human++;
+    else if (issue.labels.length >= ISSUE_LABEL_PAGE) split.unclassified++;
+    else split.other++;
+  }
+  return split;
 }
 
 export function listRead(area: Facts["github"], list: GithubList<unknown>) {
@@ -126,6 +139,7 @@ export function serviceWork(
         rows: [...issueRows, ...(closed ?? []).filter((issue) => !issues?.some(({ number }) => number === issue.number))
           .map((issue) => issueRow(issue, "closed"))
           .sort((a, b) => (Date.parse(b.closedAt ?? "") || 0) - (Date.parse(a.closedAt ?? "") || 0))],
+        ...(issues ? { split: issueSplit(issues) } : {}),
       },
     }];
   }));

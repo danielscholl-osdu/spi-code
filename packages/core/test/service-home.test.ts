@@ -537,6 +537,28 @@ test("service work preserves the forge total and marks cut and unread listings h
   expect(work()?.issues).toMatchObject({ count: null, read: true });
 });
 
+test("service work splits the open issues held by the human-required label", () => {
+  const { facts, github } = handBuilt();
+  const work = () =>
+    serviceWork(buildModel(facts, sweep, {}, context), facts, {}, new Map()).get(service)?.issues;
+  expect(work()?.split).toEqual({ human: 0, other: 0, unclassified: 0 });
+  const full = Array.from({ length: 15 }, (_, index) => `label-${index}`);
+  github.issues = [
+    issue({ number: 1, url: `${url}/issues/1` }),
+    issue({ number: 2, url: `${url}/issues/2`, labels: ["bug"] }),
+    issue({ number: 3, url: `${url}/issues/3`, labels: full }),
+    issue({ number: 4, url: `${url}/issues/4`, labels: [...full.slice(1), "human-required"] }),
+    issue({ number: 5, url: `${url}/issues/5`, labels: full.slice(1) }),
+  ];
+  github.openIssues = 6;
+  expect(work()).toMatchObject({
+    partial: true,
+    split: { human: 2, other: 2, unclassified: 1 },
+  });
+  github.issuesUnread = true;
+  expect(work()).not.toHaveProperty("split");
+});
+
 describe("a failed GitHub read of a fork", () => {
   const readAt = "2026-11-16T07:38:00.000Z";
   const failure = (retainedFrom?: string, object = repo) => ({
@@ -570,6 +592,7 @@ describe("a failed GitHub read of a fork", () => {
     expect(result?.pulls.rows.map(({ number }) => number)).toEqual([73, 75, 70]);
     expect(result?.issues).toMatchObject({ count: 1, read: false, at: readAt });
     expect(result?.issues.rows.map(({ number }) => number)).toEqual([33]);
+    expect(result?.issues.split).toEqual({ human: 0, other: 1, unclassified: 0 });
   });
 
   test("keeps retained rows with no time unread and timeless", () => {
@@ -594,6 +617,7 @@ describe("a failed GitHub read of a fork", () => {
       rows: [],
     });
     expect(result?.issues).toMatchObject({ count: null, read: false, rows: [] });
+    expect(result?.issues).not.toHaveProperty("split");
   });
 
   test("keeps a retained capped list's count unread beside its held rows", () => {

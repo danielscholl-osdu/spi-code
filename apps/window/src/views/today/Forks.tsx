@@ -6,6 +6,7 @@ import {
   type ServiceHome,
   type ServiceHomeDoor,
   type ServiceHomeStation,
+  type ServiceWork,
   type TodayFleet,
   type TodayLine,
   type TodayMemberStation,
@@ -25,6 +26,7 @@ import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { PendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
+import { dayClock } from "../../time.js";
 import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
 import { figure } from "./Lower.js";
 import { GapMark } from "./marks.js";
@@ -37,7 +39,7 @@ const DOORS = {
   dependabot: "Dependabot",
   other: "Other PRs",
 } as const;
-const COLUMNS = { ...STATION_LABELS, ...DOORS } as const;
+const COLUMNS = { ...STATION_LABELS, ...DOORS, issues: "Issues" } as const;
 type Column = keyof typeof COLUMNS;
 type Door = keyof typeof DOORS;
 
@@ -112,6 +114,44 @@ export function readFork(fleet: TodayFleet, fork: string, home: ServiceHome | un
   return { stations, unread };
 }
 
+type IssueFigure = { n: number; atLeast: boolean } | null;
+
+/**
+ * A fork's open issues: human-required and other, each null when its zero is not proved.
+ * `retained` figures are an earlier read's, kept with their bounds.
+ */
+export type ForkIssues = {
+  source: "read" | "retained" | "unread";
+  human: IssueFigure;
+  other: IssueFigure;
+  partial: boolean;
+  at?: string;
+};
+
+export function forkIssues(work: ServiceWork | undefined): ForkIssues {
+  const issues = work?.issues;
+  const split = issues?.split;
+  if (!issues || issues.read === undefined || !split)
+    return { source: "unread", human: null, other: null, partial: true };
+  const partial = issues.partial || split.unclassified > 0;
+  const figure = (n: number): IssueFigure =>
+    partial ? (n > 0 ? { n, atLeast: true } : null) : { n, atLeast: false };
+  return {
+    source: issues.read ? "read" : "retained",
+    human: figure(split.human),
+    other: figure(split.other),
+    partial,
+    ...(issues.at ? { at: issues.at } : {}),
+  };
+}
+
+/** A human-required issue seen on this sweep's read holds the fork. */
+const issuesHold = ({ source, human }: ForkIssues) => source === "read" && (human?.n ?? 0) > 0;
+
+/** Only this sweep's whole read, with no human-required issue, lets a fork fold. */
+const issuesQuiet = ({ source, partial, human }: ForkIssues) =>
+  source === "read" && !partial && human?.n === 0;
+
 const QUIET = new Set<ServiceHomeStation["state"]>(["green", "ready"]);
 
 /** Work or a state that is not quiet anywhere but the Release door. */
@@ -138,7 +178,7 @@ function ageInSeconds(age: string | undefined) {
 
 /**
  * Which forks the sheet shows and which it folds. Only a fork proven to hold nothing, or nothing
- * but release PRs, folds; one not read, or with no home, stays shown.
+ * but release PRs and issues no person is asked for, folds; one not read, or with no home, stays shown.
  */
 export function sortForks(
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
@@ -146,6 +186,7 @@ export function sortForks(
 ) {
   const { yours, rest } = fleet.forks;
   const homes = new Map(snapshot.services?.map(({ service, home }) => [service, home]));
+  const works = new Map(snapshot.services?.map(({ service, work }) => [service, work]));
   const members = new Set([
     ...todayMembers(snapshot.briefing).map(({ member }) => member.fork),
     ...(snapshot.briefing.lines ?? []).flatMap(owedBy),
@@ -159,8 +200,10 @@ export function sortForks(
   const releaseOnly: { fork: string; age: string | undefined }[] = [];
   for (const fork of rest.forks) {
     const home = homes.get(fork);
+    const issues = forkIssues(works.get(fork));
     if (!home || readings.get(fork)?.unread) unread.push(fork);
-    else if (members.has(fork) || holdsWork(home)) holding.push(fork);
+    else if (members.has(fork) || holdsWork(home) || issuesHold(issues)) holding.push(fork);
+    else if (!issuesQuiet(issues)) unread.push(fork);
     else {
       folded.push(fork);
       const release = home.doors.find(({ id }) => id === "release");
@@ -221,6 +264,8 @@ export type ForkCell = {
   age?: string | undefined;
   unread: boolean;
   title?: string | undefined;
+  /** What was not read, where the column's own source does not say. */
+  gap?: string;
 };
 
 function stationCell(
@@ -291,13 +336,32 @@ function doorCell(
   };
 }
 
+function issuesCell(fork: string, issues: ForkIssues): ForkCell {
+  if (issues.source === "unread") return { value: "?", unread: true, gap: `${fork}'s issues` };
+  const text = (figure: IssueFigure) => (figure ? `${figure.n}${figure.atLeast ? "+" : ""}` : "?");
+  const none = !issues.partial && !issues.human?.n && !issues.other?.n;
+  const retained = issues.source === "retained";
+  return {
+    value: none ? "·" : `${text(issues.human)} · ${text(issues.other)}`,
+    quiet: !issues.human?.n,
+    unread: retained || issues.partial,
+    ...(retained
+      ? {
+          gap: `${fork}'s issues this sweep; shown as read ${issues.at ? dayClock(issues.at) : "before"}`,
+        }
+      : issues.partial
+        ? { gap: `all of ${fork}'s issues` }
+        : {}),
+  };
+}
+
 /** What each of a fork's cells reads. */
 export function forkCells(
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
   fleet: TodayFleet,
   fork: string,
 ): Readonly<Record<Column, ForkCell>> {
-  const { home, view } = snapshot.services?.find(({ service }) => service === fork) ?? {};
+  const { home, view, work } = snapshot.services?.find(({ service }) => service === fork) ?? {};
   const { stations } = readFork(fleet, fork, home);
   const actions = actionWords(snapshot.briefing.lines ?? []);
   const running = templateRunning(snapshot).includes(fork);
@@ -329,6 +393,7 @@ export function forkCells(
     release: door("release"),
     dependabot: door("dependabot"),
     other: door("other"),
+    issues: issuesCell(fork, forkIssues(work)),
   };
 }
 
@@ -336,7 +401,7 @@ function Cell({
   column,
   fork,
   fleet,
-  cell: { chip, value, quiet, age, unread, title },
+  cell: { chip, value, quiet, age, unread, title, gap },
 }: {
   column: Column;
   fork: string;
@@ -354,8 +419,9 @@ function Cell({
     </span>
   ) : (
     <span className={quiet ? "forks-quiet" : undefined} title={title}>
-      {value}
+      {value === "·" ? <span aria-hidden="true">·</span> : value}
       {value === "0" && <span className="visually-hidden"> open</span>}
+      {value === "·" && <span className="visually-hidden"> none open</span>}
     </span>
   );
   if (column === "release" && !unread && !quiet)
@@ -375,7 +441,14 @@ function Cell({
   if (!unread) return words;
   return (
     <span className="forks-unread">
-      <GapMark what={gapNames(column, [fork])} selection={gapSelection(fleet, column, [fork])} />
+      {column === "issues" ? (
+        <GapMark what={gap ?? `${fork}'s issues`} />
+      ) : (
+        <GapMark
+          what={gap ?? gapNames(column, [fork])}
+          selection={gapSelection(fleet, column, [fork])}
+        />
+      )}
       {words}
     </span>
   );
@@ -391,6 +464,29 @@ function Reading({ line }: { line: TodayLine }) {
   );
 }
 
+/** What a fork's opened row lists: its rows on Yours, the dispatches owed it, and its Backlog. */
+function openParts(snapshot: Pick<ViewSnapshot, "briefing">, fork: string) {
+  return {
+    yours: todayMembers(snapshot.briefing).filter(({ member }) => member.fork === fork),
+    owed: (snapshot.briefing.lines ?? []).filter((line) => owedBy(line).includes(fork)),
+    causes:
+      snapshot.briefing.today?.causes?.rows.flatMap((cause) =>
+        cause.forks.filter((entry) => entry.fork === fork).map((entry) => ({ cause, entry })),
+      ) ?? [],
+  };
+}
+
+/** The links a fork's opened row draws as pills. */
+export function openForkLinks(snapshot: Pick<ViewSnapshot, "briefing">, fork: string) {
+  const { yours, causes } = openParts(snapshot, fork);
+  return [
+    ...yours.flatMap(({ member }) => (member.primary ? [member.primary.url] : [])),
+    ...causes.flatMap(({ cause, entry }) =>
+      cause.kind === "release" ? entry.objects.map(({ url }) => url) : [],
+    ),
+  ];
+}
+
 function OpenFork({
   snapshot,
   fork,
@@ -400,12 +496,7 @@ function OpenFork({
   fork: string;
   unread: boolean;
 }) {
-  const yours = todayMembers(snapshot.briefing).filter(({ member }) => member.fork === fork);
-  const owed = (snapshot.briefing.lines ?? []).filter((line) => owedBy(line).includes(fork));
-  const causes =
-    snapshot.briefing.today?.causes?.rows.flatMap((cause) =>
-      cause.forks.filter((entry) => entry.fork === fork).map((entry) => ({ cause, entry })),
-    ) ?? [];
+  const { yours, owed, causes } = openParts(snapshot, fork);
   return (
     <>
       {!yours.length && !owed.length && !unread && <p>Nothing to do.</p>}
@@ -562,7 +653,7 @@ export function Forks({
         </tr>
         {expanded && (
           <tr className="forks-open" data-open-fork={fork}>
-            <td colSpan={10} id={detailId}>
+            <td colSpan={11} id={detailId}>
               <div className="forks-open-body">
                 <OpenFork snapshot={snapshot} fork={fork} unread={unread} />
               </div>
@@ -589,6 +680,7 @@ export function Forks({
               {Object.entries(COLUMNS).map(([column, label]) => (
                 <th key={column} scope="col" {...props(column as Column)}>
                   {label}
+                  {column === "issues" && <small className="forks-col-sub">human · other</small>}
                 </th>
               ))}
             </tr>
@@ -600,7 +692,7 @@ export function Forks({
           {folded.length > 0 && (
             <tbody>
               <tr>
-                <td colSpan={10}>
+                <td colSpan={11}>
                   <button
                     type="button"
                     className="forks-fold"

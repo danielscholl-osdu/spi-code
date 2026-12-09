@@ -41,6 +41,7 @@
 .forks-go:hover { text-decoration: underline; }
 .forks-scroll [data-dim] .forks-chip { color: var(--text-muted); background: none; }
 .forks-scroll thead [data-column]:not([data-dim]) { color: var(--text-strong); }
+.forks-col-sub { display: block; color: var(--text-muted); font-weight: 400; }
 .forks-fold { display: flex; align-items: center; gap: 5px; width: 100%; padding: 0 6px; border: 0; background: transparent; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
 .forks-fold-name { color: var(--text-strong); font-weight: 500; }
 .forks-scroll .forks-open > td { --forks-row-surface: var(--surface-raised); padding: 0; }
@@ -51,4 +52,4 @@
 .forks-can-wait { margin: 6px 0; }
 .forks-scroll :is(td, th):has(.forks-unread .today-gap:is(:hover, :focus-visible)) { position: relative; z-index: 4; }
 .forks-scroll .today-gap:is(:hover, :focus-visible)::after { top: auto; bottom: calc(100% + 8px); }
-.forks-scroll :is([data-column="dependabot"], [data-column="other"]) .today-gap:is(:hover, :focus-visible)::after { right: -10px; left: auto; }
+.forks-scroll :is([data-column="dependabot"], [data-column="other"], [data-column="issues"]) .today-gap:is(:hover, :focus-visible)::after { right: -10px; left: auto; }

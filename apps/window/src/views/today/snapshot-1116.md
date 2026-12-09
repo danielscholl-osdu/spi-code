@@ -40,3 +40,6 @@ pnpm biome format --write --files-max-size=4194304 apps/window/src/views/today/s
 
 The snapshot exceeds Biome's default 1 MiB limit. The explicit limit lets
 Biome format the generated arrays before committing the snapshot.
+
+Each fork's `work.issues.split` was added from the file's own open issue rows with core's
+`issueSplit`, not by rerunning the script above, which now drifts far from the committed file.

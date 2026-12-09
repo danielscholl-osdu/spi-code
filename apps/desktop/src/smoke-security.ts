@@ -211,7 +211,7 @@ async function show(
   );
 }
 
-/** Today's Backlog row and Template's repository link each open the Security page. */
+/** Today's Backlog row opens the Security page. */
 async function doorsOpenSecurity(
   context: SmokePageContext,
   snapshot: ViewSnapshot,
@@ -225,17 +225,6 @@ async function doorsOpenSecurity(
   await window.webContents.executeJavaScript(
     `document.querySelector(${JSON.stringify(backlog)}).click()`,
   );
-  await context.rendered(
-    `location.hash === "#security" && document.querySelector("${PANE} .security-figure")`,
-  );
-  await window.webContents.executeJavaScript('location.hash = "#engineering-system"');
-  const row = '.repos-row[data-repo="partition"] button';
-  await context.rendered(`document.querySelector(${JSON.stringify(row)})`);
-  await window.webContents.executeJavaScript(
-    `document.querySelector(${JSON.stringify(row)}).click()`,
-  );
-  await context.rendered('document.querySelector(".repos-security")');
-  await window.webContents.executeJavaScript('document.querySelector(".repos-security").click()');
   await context.rendered(
     `location.hash === "#security" && document.querySelector("${PANE} .security-figure")`,
   );

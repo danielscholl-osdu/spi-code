@@ -54,7 +54,6 @@ import {
   VIEW_SURFACES,
   VIEW_WIDTHS,
 } from "./smoke-report.js";
-import { captureRepositories } from "./smoke-repositories.js";
 import { captureResets } from "./smoke-reset.js";
 import { captureRollout } from "./smoke-rollout.js";
 import { captureSecurity } from "./smoke-security.js";
@@ -1668,16 +1667,6 @@ export async function captureSmokeViews(
             (body) => fixture(window, "view.snapshot", body),
           );
           section(`rollout rung ${appearance}`);
-          await captureRepositories(
-            window,
-            { ...snapshot, cursor: scheduledCursor + 60 },
-            output,
-            designPath,
-            appearance,
-            (condition) => rendered(window, condition),
-            (body) => fixture(window, "view.snapshot", body),
-          );
-          section(`repository line ${appearance}`);
           fixture(window, "sweep.progress", progress.committed);
           await captureStatusStates(
             window,

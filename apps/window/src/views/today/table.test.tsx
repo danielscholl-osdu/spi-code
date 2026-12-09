@@ -2230,6 +2230,7 @@ describe("Forks on the 16 Nov sweep", () => {
     "1 · 8h ›",
     "0 open",
     "0 open",
+    "· none open",
   ];
   const but = (changes: Record<number, string>) => FILE.map((text, at) => changes[at] ?? text);
   it.each([
@@ -2238,7 +2239,7 @@ describe("Forks on the 16 Nov sweep", () => {
     { gap: "the release age", cells: but({ 5: "1" }) },
     { gap: "the age of a Release PR outside the door count", cells: but({ 5: "?" }) },
     { gap: "the service mark alone", cells: FILE },
-    { gap: "the home", cells: FILE.map(() => "?") },
+    { gap: "the home", cells: FILE.map((text, at) => (at < 8 ? "?" : text)) },
   ])("keeps the fork visible and marks each cell missing $gap", async ({ gap, cells }) => {
     const body = whole();
     const fleet = body.briefing.today?.fleet;

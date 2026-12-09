@@ -4,8 +4,8 @@ Releases, the service pages and the Template open what is clicked in the shared 
 
 `itemContent` tells an item's body: a Today member's reading when the item is on a line, else the item's own, else its repository row. `timed` reads the instants core writes in the body's words as local times.
 
-A service station that is a Line column opens that Line cell with `cellOpening`; the release review, which has no column, opens its own body. Service repository lines reuse `RepositoryLine` with a `place` prop naming the service.
+A service station that is a Line column opens that Line cell with `cellOpening`; the release review, which has no column, opens its own body.
 
-On the Template the Details repository lines are static: the Repositories table owns the popovers for the same `rline` ids, and two openers for one id would open two popovers.
+The Template's Details repository lines are static. A saved `rline` selection (a line of the retired Repositories table, `<repository>|<line id>`) is moved by `views/template/rline.ts` to the fork's Forks row when Forks draws that PR, else to the service page's PRs and issues row; a program repository's line opens its place.
 
 The palette (`store/watch.ts`) and the tray or notification route (`app/destination.ts`) still select into the Detail panel; they are not views.

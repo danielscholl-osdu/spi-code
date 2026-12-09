@@ -62,6 +62,14 @@ export const ServiceWorkSchema = z.strictObject({
     closedRead: z.boolean(),
     ...read,
     rows: z.array(Issue),
+    /** The open issues held, by the human-required label; absent when no open list is held. */
+    split: z
+      .strictObject({
+        human: z.int().nonnegative(),
+        other: z.int().nonnegative(),
+        unclassified: z.int().nonnegative(),
+      })
+      .optional(),
   }),
 });
 

@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import type { Reading, RepoEntry, RepoLine, ViewSnapshot } from "@spi-code/contracts";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
-import { navigate, type OpenSelection } from "../../app/navigation.js";
+import {
+  navigate,
+  type OpenSelection,
+  replaceRoute,
+  setOpenSelection,
+} from "../../app/navigation.js";
 import { type QueueEntry, treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
 import { itemContent, usePlaceOpening } from "../../components/place/opening.js";
@@ -15,13 +20,12 @@ import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
 import { QueueRow } from "./QueueRow.js";
-import { Repositories } from "./Repositories.js";
 import { Rollout, rolloutLadder } from "./Rollout.js";
+import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
 import "./template.css";
 import { placePin } from "../../store/pins.js";
 import { ScopeThreads } from "../../threads/ScopeThreads.js";
 
-const TEMPLATE_REPOSITORY = "osdu-spi";
 const ROLLOUT = "rollout";
 const NO_READING: Reading = { anchor: { kind: "engineering" }, content: null };
 
@@ -82,6 +86,13 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
   const snapshot = useStore(store, (state) => state.snapshot?.body);
   const pane = useRef<HTMLDivElement>(null);
   const { marked, anchor, opener, openItem, close } = usePlaceOpening(pane, snapshot);
+  const rline = marked?.kind === "rline" ? marked.id : undefined;
+  useEffect(() => {
+    if (!snapshot || rline === undefined) return;
+    const { route, open } = rlineTarget(rline, snapshot);
+    if (route.kind !== "engineering-system") replaceRoute(route);
+    setOpenSelection(open ?? null);
+  }, [snapshot, rline]);
   const reading =
     snapshot?.readings.find(({ anchor }) => anchor.kind === "engineering") ?? NO_READING;
   const parts = snapshot && templateParts(snapshot);
@@ -115,15 +126,7 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
         services={treeServices(snapshot?.tree)}
         onNavigate={navigate}
         onSelect={openItem}
-        belowTiles={
-          snapshot &&
-          (ladder || snapshot.briefing.repositories.rows.length > 0) && (
-            <>
-              {ladder && <Rollout ladder={ladder} snapshot={snapshot} />}
-              <Repositories snapshot={snapshot} onSecurity={() => navigate({ kind: "security" })} />
-            </>
-          )
-        }
+        belowTiles={snapshot && ladder && <Rollout ladder={ladder} snapshot={snapshot} />}
       />
       {snapshot &&
         parts &&
