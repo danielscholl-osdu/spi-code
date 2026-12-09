@@ -57,7 +57,9 @@ const prFact = z.object({
   authorApp: z.boolean().optional(),
   association: z.string().optional(),
   labels: strings,
+  labelsCut: z.literal(true).optional(),
   checks: z.array(checkFact),
+  checksCut: z.literal(true).optional(),
   reviewers: z.object({
     requested: strings,
     latest: z.array(z.object({ login: z.string(), state: z.string() })),
@@ -163,6 +165,10 @@ const githubFacts = z.object({
     issues: githubList(issueFact),
     pastPrs: githubList(pastPrFact),
     closedIssues: githubList(issueFact.extend({ closedAt: z.string().optional() })),
+  })).optional(),
+  openReads: z.record(z.string(), z.object({
+    pullRequests: readRecordSchema.optional(),
+    issues: readRecordSchema.optional(),
   })).optional(),
   repos: z.record(z.string(), repoFact),
   planned: z.record(z.string(), z.boolean()),

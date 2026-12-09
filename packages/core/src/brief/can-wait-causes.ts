@@ -23,12 +23,19 @@ export type CauseObject = {
   rule?: string;
 };
 
-/** One program repository's open objects, by the same kinds a fork's go to, and whether each list was read whole. */
+/** How a program repository's kind was read: whole, a lower bound, not at all, or kept from an earlier read. */
+export type ProgramRead =
+  | { kind: "complete" }
+  | { kind: "partial" }
+  | { kind: "unread" }
+  | { kind: "retained"; at: string };
+
+/** One program repository's open objects, by the same kinds a fork's go to, and how each kind was read. */
 export type ProgramObjects = {
   repository: string;
   name: string;
   home: NonNullable<CanWaitCause["home"]>;
-  complete: Record<"pulls" | "issues", boolean>;
+  read: Readonly<Record<Exclude<CauseKind, "alert">, ProgramRead>>;
   objects: Readonly<Record<Exclude<CauseKind, "alert">, readonly CauseObject[]>>;
 };
 
@@ -148,16 +155,19 @@ export function canWaitCauses(
       const row = make(kind, `${kind}:${encodeURIComponent(key)}`, first.title, entries);
       return [{ row, oldest: Math.min(...entries.map(({ since }) => when(since))) }];
     });
-  // A list not read whole draws what it showed as a lower bound, or a row of its own that says not read.
-  const programRows = (kind: Exclude<CauseKind, "alert">) => program.flatMap(({ repository, name, home, complete, objects }) => {
-    const entries = objects[kind];
-    const whole = complete[kind === "issue" ? "issues" : "pulls"];
-    if (!entries.length && whole) return [];
-    const row = make(kind, `${kind}:${repository}`, PROGRAM_NAMES[kind],
-      entries.map((entry) => (whole ? entry : { ...entry, notRead: true as const })), true);
+  // A list not read whole draws what it showed as a lower bound, or a row of its own that says not read;
+  // a list kept from an earlier read draws what it held then, as last known, and counts nothing.
+  const programRows = (kind: Exclude<CauseKind, "alert">) => program.flatMap(({ repository, name, home, read, objects }) => {
+    const state = read[kind];
+    const entries = state.kind === "unread" ? [] : objects[kind];
+    if (!entries.length && state.kind === "complete") return [];
+    const kept = state.kind === "retained" && entries.length > 0;
+    const row = make(kind, `${kind}:${repository}`, PROGRAM_NAMES[kind], entries.map((entry) =>
+      state.kind === "complete" ? entry : { ...entry, notRead: true as const, ...(kept ? { since: undefined } : {}) }), true);
     const detail = programDetail(kind, entries);
     return [{
       ...row, repository, home, ...(detail ? { detail } : {}),
+      ...(kept ? { count: 0, retainedFrom: state.at } : {}),
       ...(entries.length ? {} : { forks: [{ fork: name, group: "program" as const, count: 0, notRead: true as const, objects: [] }] }),
     }];
   });

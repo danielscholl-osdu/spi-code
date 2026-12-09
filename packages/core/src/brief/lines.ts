@@ -501,6 +501,11 @@ function describe(
         headline: plain(item.title),
       };
     }
+    case "release-red":
+      return model.repositories.rows.some(({ name, group }) => group === "program" && name === item.scope) &&
+        item.cls === "UNREAD"
+        ? { ...base, headline: plain(item.title), detail: "cause not read" }
+        : { ...base, headline: plain(item.title) };
     default:
       return { ...base, headline: plain(item.title) };
   }

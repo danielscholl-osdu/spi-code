@@ -17,6 +17,7 @@ import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
+import { dayClock } from "../../time.js";
 import { forksWord, gapSelection } from "./fleet.js";
 import { newIn, newWords } from "./fresh.js";
 import { figure, forksFigure, LOWER_PLACES, type LowerPlace } from "./Lower.js";
@@ -26,6 +27,7 @@ import {
   ForkName,
   NewDot,
   PlaceLink,
+  Relative,
   Row,
   Section,
   Status,
@@ -106,6 +108,10 @@ function causeWords({ kind, headline }: CanWaitCause, single: boolean) {
   if (kind === "issue") return { what: one("Issues"), detail: title };
   return { what: kind === "alert" ? title : one(title), detail: undefined };
 }
+
+/** What a row kept from an earlier read held then. */
+const lastKnown = (cause: CanWaitCause) =>
+  cause.forks.reduce((sum, { objects }) => sum + objects.reduce((n, { count }) => n + count, 0), 0);
 
 /** A cause's Where, What, detail and count as its Backlog row reads them. */
 export function causeRow(cause: CanWaitCause, notRead: readonly string[]) {
@@ -367,9 +373,11 @@ export function CanWait({
         const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
         const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
         const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
+        const kept = cause.retainedFrom;
         const pairs: StatusPair[] = [
           { n: figure(count, gap), word: "open" },
           ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
+          ...(kept ? [{ n: lastKnown(cause), word: "last known", title: dayClock(kept) }] : []),
         ];
         const close = () => {
           setOpenSelection(null);
@@ -415,7 +423,7 @@ export function CanWait({
                 />
               }
               open={placeLink(cause.place, cause.home)}
-              when={<Ago age={cause.age} />}
+              when={kept ? <Relative at={kept} /> : <Ago age={cause.age} />}
             />
             {opened && (
               <div className="yours-body" data-open="">

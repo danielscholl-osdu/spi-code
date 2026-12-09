@@ -43,7 +43,10 @@ export interface PrFact {
   // GitHub's authorAssociation: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE...
   association?: string;
   labels: string[];
+  // GitHub holds more labels, or more check contexts, than the page read.
+  labelsCut?: true;
   checks: CheckFact[];
+  checksCut?: true;
   reviewers?: { requested: string[]; latest: { login: string; state: string }[]; cut: boolean };
 }
 
@@ -161,6 +164,8 @@ export interface GithubLists {
 
 export interface GithubFacts {
   lists?: Record<string, GithubLists>;
+  // How each program repository's open lists were read, each apart from the other.
+  openReads?: Record<string, Partial<Record<"pullRequests" | "issues", ReadRecord>>>;
   repos: Record<string, RepoFact>;
   planned: Record<string, boolean>;
   // `cost` is what this sweep's query spent, so the rib's own share is visible.

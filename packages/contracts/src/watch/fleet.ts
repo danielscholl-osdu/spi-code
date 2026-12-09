@@ -32,6 +32,8 @@ const CauseSchema = z.strictObject({
   repository: z.string().optional(),
   home: z.enum(["engineering", "environment"]).optional(),
   detail: z.string().optional(),
+  // Its objects as an earlier read held them: last known, not counted now.
+  retainedFrom: ObservedAtSchema.optional(),
   forks: z.array(
     z.strictObject({
       fork: z.string(),
@@ -70,6 +72,8 @@ export const CanWaitCausesSchema = z.strictObject({
     issue: Forks,
     alert: Forks,
   }),
+  // PRs of the program repositories this sweep's records say merged or closed.
+  finished: z.array(z.string()).optional(),
 });
 
 const StationFigure = Figure.extend({

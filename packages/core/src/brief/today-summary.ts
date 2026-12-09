@@ -7,7 +7,9 @@ import type { Facts, IssueFact, PrFact } from "../facts.js";
 import { workflowEvidence } from "../inspect/item-evidence.js";
 import { groupUrl } from "../inspect/repo.js";
 import type { Model } from "../model/index.js";
+import { classifyPr } from "../model/attribution.js";
 import type { ReleasePr } from "../model/queue.js";
+import { type ListRead, programListRead } from "../model/read-freshness.js";
 import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { needsHuman } from "../model/work.js";
@@ -16,7 +18,7 @@ import { securityPane } from "../security/index.js";
 import type { SweepReads } from "../sweep/index.js";
 import { stamp } from "../util.js";
 import type { FocusItem, Tone } from "./index.js";
-import { canWaitCauses, type CauseObject, type ProgramObjects } from "./can-wait-causes.js";
+import { canWaitCauses, type CauseObject, type ProgramObjects, type ProgramRead } from "./can-wait-causes.js";
 import { type TodayFlight, type TodayLine, type TodayMember, todayInFlight, todaySources } from "./lines.js";
 import { pullsComplete, syncCompanions } from "./repo-today.js";
 import { doorsOf } from "./service-home.js";
@@ -142,36 +144,55 @@ function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sourc
       }
     }
   }
-  const program = new Map<string, Record<PrDoor, PrObject[]>>();
   const releases = new Map(releaseQueue(facts, context).all.map((entry) => [entry.pr.url, entry]));
   for (const { repo, name, pr } of releases.values()) {
     const repository = repos.get(repo) ?? { repo, name, group: "unknown" };
-    if (repository.group === "fork" || sources.has(pr.url)) continue;
-    const held = repository.group === "program" ? program.get(repo) : undefined;
-    const object = sourceObject(repository, pr, "PR");
-    if (held) held.release.push(object);
-    else if (repository.group === "program") program.set(repo, { release: [object], dependabot: [], other: [] });
-    else objects.release.push(object);
+    if (repository.group === "unknown" && !sources.has(pr.url)) objects.release.push(sourceObject(repository, pr, "PR"));
   }
-  for (const repository of repos.values()) {
-    if (repository.group === "fork") continue;
-    const available = (pr: PrFact) => !sources.has(pr.url) && !releases.has(pr.url);
-    const held = program.get(repository.repo) ?? { release: [], dependabot: [], other: [] };
-    program.set(repository.repo, held);
-    held.dependabot.push(...repository.dependabot.filter(({ pr }) => available(pr))
-      .map(({ pr, package: pkg }) => dependencyObject(repository, pr, pkg)));
-    held.other.push(...repository.changes.filter(({ pr }) => available(pr))
-      .map(({ pr }) => sourceObject(repository, pr, "PR")));
-  }
-  return { objects, program, known, remainders, releases };
+  return { objects, known, remainders, releases };
 }
 
-function issuesComplete(repo: string, facts: Pick<Facts, "github">, reads?: SweepReads): boolean {
-  const github = facts.github.data?.repos[repo];
-  return !!github && !github.issuesUnread && !facts.github.error &&
-    (github.openIssues === undefined || github.openIssues === github.issues.length) &&
-    !reads?.github?.some(({ source, object, failure }) =>
-      (source === repo || object === repo) && failure !== undefined);
+const PR_DOORS: readonly PrDoor[] = ["release", "dependabot", "other"];
+type Named = CauseObject & { name: string };
+type ProgramHeld = Omit<ProgramObjects, "objects"> & { objects: Record<PrDoor | "issue", Named[]> };
+const toRead = (read: ListRead): ProgramRead =>
+  read.kind === "capped" ? { kind: "partial" } : read;
+
+/**
+ * A program repository's open PRs and human-required issues not held by a Today line, by kind, from its whole list.
+ * A cut label list proves a kind only where a visible label or the branch decides it; otherwise its kinds are partial.
+ */
+function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof todaySources>,
+  releases: ReadonlyMap<string, ReleasePr>): ProgramHeld {
+  const fact = input.facts.github.data?.repos[r.repo];
+  const pulls = toRead(programListRead(r.repo, "pulls", input.facts, input.reads));
+  const issues = toRead(programListRead(r.repo, "issues", input.facts, input.reads));
+  const objects: ProgramHeld["objects"] = { release: [], dependabot: [], other: [], issue: [] };
+  const unproved = new Set<PrDoor | "issue">();
+  const packages = new Map(r.dependabot.map(({ pr, package: pkg }) => [pr.url, pkg]));
+  for (const pr of pulls.kind === "unread" ? [] : fact?.prs ?? []) {
+    if (sources.has(pr.url)) continue;
+    if (pr.labelsCut && !releases.has(pr.url)) {
+      for (const door of PR_DOORS) unproved.add(door);
+      continue;
+    }
+    const door: PrDoor = releases.has(pr.url) ? "release" : classifyPr(pr) === "dependabot" ? "dependabot" : "other";
+    objects[door].push(door === "dependabot" ? dependencyObject(r, pr, packages.get(pr.url)) : sourceObject(r, pr, "PR"));
+  }
+  for (const issue of issues.kind === "unread" ? [] : fact?.issues ?? []) {
+    if (sources.has(issue.url)) continue;
+    if (needsHuman(issue)) objects.issue.push(sourceObject(r, issue, "Issue"));
+    else if (issue.labelsCut) unproved.add("issue");
+  }
+  const readOf = (kind: PrDoor | "issue"): ProgramRead => {
+    const read = kind === "issue" ? issues : pulls;
+    return read.kind === "complete" && unproved.has(kind) ? { kind: "partial" } : read;
+  };
+  return {
+    repository: r.repo, name: r.name, home: r.repo === TEMPLATE_REPO ? "engineering" : "environment",
+    read: { release: readOf("release"), dependabot: readOf("dependabot"), other: readOf("other"), issue: readOf("issue") },
+    objects,
+  };
 }
 
 /** The supplied situation lines own membership, including folded moves, their sources and the sync engine companions of those sources. */
@@ -184,31 +205,25 @@ function canWait(input: Input) {
     if (section) sources.set(issue, section);
   }
   const repos = model.repositories.rows;
-  const { objects, program, known, remainders, releases } = partitionPulls(
+  const { objects, known, remainders, releases } = partitionPulls(
     input, new Map(repos.map((repo) => [repo.repo, repo])), sources,
   );
-  const piled = (kind: PrDoor) => [...objects[kind], ...[...program.values()].flatMap((held) => held[kind])];
+  const program = repos.filter((r) => r.group === "program").map((r) => programObjects(input, r, sources, releases));
+  // Only what this sweep read counts now; a list kept from an earlier read is last known.
+  const current = (kind: PrDoor | "issue") =>
+    program.flatMap((held) => (held.read[kind].kind === "retained" ? [] : held.objects[kind]));
+  const piled = (kind: PrDoor) => [...objects[kind], ...current(kind)];
   const releaseRefs = (matches: (release: ReleasePr) => boolean) =>
     piled("release").filter(({ url }) => {
       const release = releases.get(url);
       return release !== undefined && matches(release);
     });
   const unreadPulls = repos.filter((r) => r.group === "fork" && known.get(r.repo) !== true);
-  const issuesOf = (r: RepoRow) => Object.values(r.issues).flat()
-    .filter((i) => needsHuman(i) && !sources.has(i.url)).map((i) => sourceObject(r, i, "Issue"));
-  const issues = repos.flatMap(issuesOf);
+  const issues = repos.filter((r) => r.group !== "program").flatMap((r) => Object.values(r.issues).flat()
+    .filter((i) => needsHuman(i) && !sources.has(i.url)).map((i) => sourceObject(r, i, "Issue")));
   const programRepos = new Set(repos.filter((r) => r.group === "program").map((r) => r.name));
   const forksOnly = (names: readonly string[]) =>
     names.filter((name) => !programRepos.has(name.split(":")[0] ?? name));
-  const programObjects: ProgramObjects[] = repos.filter((r) => r.group === "program").map((r) => {
-    const held = program.get(r.repo);
-    return {
-      repository: r.repo, name: r.name, home: r.repo === TEMPLATE_REPO ? "engineering" : "environment",
-      complete: { pulls: pullsComplete(r.repo, facts, input.reads), issues: issuesComplete(r.repo, facts, input.reads) },
-      objects: { release: held?.release ?? [], dependabot: held?.dependabot ?? [], other: held?.other ?? [],
-        issue: issuesOf(r) },
-    };
-  });
   const alerts = repos.flatMap((r) => r.alerts.filter((a) => a.reach === "shipped" &&
     !ids.has(`alert:${r.repo}:${a.id}`) && !sources.has(groupUrl(r, a)))
     .map((a) => ({
@@ -228,7 +243,8 @@ function canWait(input: Input) {
     ], notRead: repos.filter((r) => !facts.github.data?.repos[r.repo] || known.get(r.repo) === false)
       .map((r) => `${r.name}: release PRs`) },
     { id: "repositories", label: "Repositories", place: "engineering", counts: [
-      count("issues", "human-required issues", issues), count("changes", "chore PRs", piled("other")),
+      count("issues", "human-required issues", [...issues, ...current("issue")]),
+      count("changes", "chore PRs", piled("other")),
       count("dependabot", "Dependabot bumps", piled("dependabot")),
     ], notRead: repos.flatMap((r) => [
       ...(!facts.github.data?.repos[r.repo] ? [`${r.name}: issues and PRs`] : []),
@@ -243,17 +259,19 @@ function canWait(input: Input) {
       ...(r.codeAlerts === undefined ? [`${r.name}: code scanning`] : []),
     ]) },
   ];
+  const finished = repos.filter((r) => r.group === "program").flatMap((r) =>
+    (facts.github.data?.repos[r.repo]?.pastPrs ?? []).filter((pr) => pr.mergedAt || pr.closedAt).map(({ url }) => url));
   return {
     canWait: [release, repositories, security],
-    causes: canWaitCauses(
-      { ...objects, issue: issues.filter(({ group }) => group !== "program"), alert: alerts },
+    causes: { ...canWaitCauses(
+      { ...objects, issue: issues, alert: alerts },
       { release: forksOnly(release.notRead), dependabot: unreadPulls.map(({ name }) => name),
         other: unreadPulls.map(({ name }) => name),
         issue: forksOnly(repositories.notRead), alert: security.notRead },
       remainders,
       now,
-      programObjects,
-    ),
+      program,
+    ), ...(finished.length ? { finished } : {}) },
   };
 }
 

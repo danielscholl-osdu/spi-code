@@ -24,7 +24,7 @@ import {
 } from "../config.js";
 import { type CoreContext, createContext } from "../context.js";
 import { BudgetPacer, type ReadRecord } from "../evidence/index.js";
-import type { AreaName, Facts, GithubFacts, GithubList, GithubLists, JobDetail } from "../facts.js";
+import type { AreaName, Facts, GithubFacts, GithubList, GithubLists, JobDetail, RepoFact } from "../facts.js";
 import { ForgeError, Gh, Glab, GraphqlBudget, THROTTLE_WAIT_ALLOWANCE_MS } from "../forge.js";
 import { failedChecks, javaBuilt } from "../model/checks.js";
 import { workflowFailure } from "../model/workflow-failure.js";
@@ -113,6 +113,44 @@ function retainGithubLists(
         (rows) => ({ rows, wholeSince: historySince(rows, CLOSED_ISSUE_PAGE) }), oldClosed),
     }];
   }));
+}
+
+const OPEN_FIELDS = {
+  pullRequests: ["prs", "openPrs", "prsUnread"],
+  issues: ["issues", "openIssues", "issuesUnread"],
+} as const satisfies Partial<Record<keyof GithubLists, readonly (keyof RepoFact)[]>>;
+
+function withList(base: RepoFact, from: RepoFact, list: keyof typeof OPEN_FIELDS): RepoFact {
+  const next: Record<string, unknown> = { ...base };
+  for (const field of OPEN_FIELDS[list]) {
+    if (from[field] === undefined) delete next[field];
+    else next[field] = from[field];
+  }
+  return next as unknown as RepoFact;
+}
+
+/** A program repository's open lists each keep their own read: a fresh list over a retained repository, a retained one over a fresh. */
+function retainOpenLists(
+  data: Record<string, RepoFact>, fresh: Readonly<Record<string, RepoFact>>, previous: Facts["github"]["data"],
+  records: readonly ReadRecord[], prior: readonly ReadRecord[], repos: readonly string[],
+): NonNullable<GithubFacts["openReads"]> {
+  return Object.fromEntries(repos.map((repo) => [repo, Object.fromEntries(
+    (Object.keys(OPEN_FIELDS) as (keyof typeof OPEN_FIELDS)[]).flatMap((list) => {
+      const read = records.find(({ source, object }) => source === GITHUB_LIST_SOURCE && object === githubListKey(repo, list));
+      const kept = data[repo];
+      if (!read) return [];
+      if (!read.failure) {
+        const now = fresh[repo];
+        if (now && kept && kept !== now) data[repo] = withList(kept, now, list);
+        return [[list, read]];
+      }
+      const old = previous?.repos[repo];
+      const last = previous?.openReads?.[repo]?.[list] ??
+        prior.find(({ source, object }) => source === "github" && object === repo);
+      const retainedFrom = old ? last?.retainedFrom ?? (last?.failure ? undefined : last?.observedAt) : undefined;
+      if (old && kept && kept !== old) data[repo] = withList(kept, old, list);
+      return [[list, { ...read, ...(retainedFrom ? { retainedFrom } : {}) }]];
+    }))]));
 }
 
 export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache> {
@@ -245,10 +283,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   area("github", true, 10, 0, async ({ ctx, facts, reads }, gh) => {
     const result = await readGithub(gh, ctx, parseGithub);
     const lists = retainGithubLists(result, facts.github.data, reads.github ?? [], ctx.fleet.forks.map(({ repo }) => repo));
+    const fresh = { ...result.facts.repos };
     const retained = retain(result.facts.repos, facts.github.data?.repos,
       result.records.filter((record) => record.source !== GITHUB_LIST_SOURCE),
       reads.github ?? [], (r) => r.object);
-    return { data: { ...result.facts, lists, repos: retained.data }, reads: retained.reads };
+    const openReads = retainOpenLists(retained.data, fresh, facts.github.data, result.records,
+      reads.github ?? [], [TEMPLATE_REPO, ctx.stackRepo]);
+    return { data: { ...result.facts, lists, openReads, repos: retained.data }, reads: retained.reads };
   });
   area("runs", true, 0, 0, async (input, gh) => {
     readRunHistory = true;

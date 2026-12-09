@@ -14,7 +14,7 @@ import { type LaneLoad, laneLoad } from "./lanes.js";
 import { buildLine, type LineModel, upstreamStation } from "./lines.js";
 import { withoutNoise } from "./noise.js";
 import { buildQueue, type Queue } from "./queue.js";
-import { inFlightReadFresh } from "./read-freshness.js";
+import { inFlightReadFresh, programListRead } from "./read-freshness.js";
 import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
@@ -175,6 +175,8 @@ export function buildModel(
     forks: upstream.forks,
     repositories,
     dismissed: opts.dismissed ?? [],
+    stale: new Set([TEMPLATE_REPO, context.stackRepo].filter((repo) =>
+      ["retained", "unread"].includes(programListRead(repo, "pulls", facts, opts.reads).kind))),
     now,
   }, context);
   return {

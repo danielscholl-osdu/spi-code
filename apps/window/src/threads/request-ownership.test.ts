@@ -75,10 +75,11 @@ type Drawn = {
   page?: object[];
   sync?: object[];
   service?: object;
+  finished?: string[];
 };
 /** A sweep whose one fork, search, draws what the case gives. */
 function sweep(drawn: Drawn = {}): ViewSnapshot {
-  const { lines = [], causes = [], moving = [] } = drawn;
+  const { lines = [], causes = [], moving = [], finished } = drawn;
   const { overview = [], after = [], page = [], sync = [], service = {} } = drawn;
   const view = {
     upstream: UPSTREAM,
@@ -87,7 +88,11 @@ function sweep(drawn: Drawn = {}): ViewSnapshot {
     sync: { sections: sync },
   };
   return {
-    briefing: { lines, today: { causes: { rows: causes }, moving }, environment: {} },
+    briefing: {
+      lines,
+      today: { causes: { rows: causes, ...(finished ? { finished } : {}) }, moving },
+      environment: {},
+    },
     services: [{ service: "search", home: { repo: "Azure/osdu-spi-search" }, view, ...service }],
   } as unknown as ViewSnapshot;
 }
@@ -413,4 +418,17 @@ it.each<[string, boolean, Partial<Request>]>([
 ])("matches a program repository's request by %s", (_, on, more) => {
   const base = request(programPr("Azure/osdu-spi-stack", 522));
   expect(onRepository("Azure/osdu-spi-stack", { ...base, ...more })).toBe(on);
+});
+
+it("a program request clears on osdu-spi's merged or closed record with no row; one on the stack only when a row draws it", () => {
+  const spi = programPr("Azure/osdu-spi", 301);
+  const stack = programPr("Azure/osdu-spi-stack", 301);
+  const threads = [thread("spi", spi), thread("stack", stack, {}, 2)];
+  const finished = sweep({ finished: [spi] });
+  expect(requestInSweep(finished, spi)).toBe(true);
+  expect(pendingRequests(threads, finished).map(({ key }) => key)).toEqual([requestKey(stack)]);
+  expect(pendingRequests(threads, sweep()).map(({ key }) => key)).toEqual([
+    requestKey(stack),
+    requestKey(spi),
+  ]);
 });

@@ -975,6 +975,7 @@ export function releasePrs(
   context: CoreContext,
 ): ReleasePr[] {
   const out: ReleasePr[] = [];
+  const forks = new Set(context.fleet.forks.map(({ repo }) => repo));
   for (const fact of Object.values(repos)) {
     for (const pr of fact.prs) {
       if (!(pr.head.startsWith("release-please--") || pr.labels.includes("autorelease: pending")))
@@ -989,7 +990,7 @@ export function releasePrs(
         released: Boolean(fact.release),
         failures,
         real,
-        ready: real.length === 0 && prReady(pr, failures),
+        ready: real.length === 0 && prReady(pr, failures) && (forks.has(fact.repo) || !pr.checksCut),
       });
     }
   }
@@ -1067,7 +1068,7 @@ export function templatePrState(pr: PrFact, failures: readonly Failure[]): strin
   if (prVerdict(pr) === "pending") return "checks running";
   if (pr.reviewDecision === "CHANGES_REQUESTED") return "changes requested";
   if (pr.reviewDecision === "REVIEW_REQUIRED") return "review required";
-  return prReady(pr, failures) ? "ready to merge" : "open";
+  return prReady(pr, failures) && !pr.checksCut ? "ready to merge" : "open";
 }
 
 export function templatePrId(pr: PrFact): string {
@@ -1495,6 +1496,8 @@ interface QueueInput {
   forks: readonly UpFork[];
   repositories?: ReposModel;
   dismissed?: readonly DismissEntry[];
+  /** Program repositories whose open PRs were not read this sweep: none of theirs is a current item. */
+  stale?: ReadonlySet<string>;
   now: Date;
 }
 
@@ -1541,8 +1544,9 @@ function queueItems(input: QueueInput, context: CoreContext): QueueItem[] {
     const set = templateSetItem(template, lines, stack, now, context);
     if (set) items.push(set);
   }
-  items.push(...releaseItems(repos, details, now, context));
-  items.push(...templatePrItems(repos[TEMPLATE_REPO], details, now, context));
+  const current = Object.fromEntries(Object.entries(repos).filter(([repo]) => !input.stale?.has(repo)));
+  items.push(...releaseItems(current, details, now, context));
+  items.push(...templatePrItems(current[TEMPLATE_REPO], details, now, context));
   const bump = bumpItem(stack);
   if (bump) items.push(bump);
   items.push(...securityItems(input.repositories));

@@ -6,12 +6,15 @@ import { describe, expect, test } from "vitest";
 import { todayLines } from "../src/brief/lines";
 import { todaySummary } from "../src/brief/today-summary";
 import { STACK_REPO, TEMPLATE_REPO } from "../src/config";
+import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, IssueFact, PrFact } from "../src/facts";
+import { buildModel } from "../src/model/index";
+import type { SweepReads } from "../src/sweep/index";
 import {
   sweep1116Context as context,
+  SWEEP_1116_NOW,
   sweep1116Facts,
   sweep1116Items,
-  sweep1116Model,
 } from "./sweep-1116";
 
 const recorded = JSON.parse(
@@ -34,12 +37,26 @@ function facts1208(prs: readonly PrFact[] = recorded.prs): Facts {
   return facts;
 }
 
-function project(facts: Facts) {
-  const model = sweep1116Model(facts);
+function project(facts: Facts, reads?: SweepReads) {
+  const model = buildModel(
+    facts,
+    SWEEP_1116_NOW,
+    { dismissed: [], ...(reads ? { reads } : {}) },
+    context,
+  );
   const items = sweep1116Items(model);
   const lines = todayLines(model, items, now, context);
-  const { causes } = todaySummary({ model, facts, items, lines, since: undefined, now, context });
-  return { causes, lines };
+  const { causes, canWait } = todaySummary({
+    model,
+    facts,
+    items,
+    lines,
+    since: undefined,
+    now,
+    context,
+    ...(reads ? { reads } : {}),
+  });
+  return { causes, canWait, lines };
 }
 
 const objects = (row: { forks: { objects: { url: string }[] }[] }) =>
@@ -120,6 +137,26 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
       evidence: { notRead: [`${release.checks[0]?.name} job`] },
     });
     expect([...lineUrls(lines)].filter((url) => url === release.url)).toEqual([]);
+  });
+
+  test("a red release whose failed job was not read says cause not read beside its check on a program row, not on a fork's", () => {
+    const facts = facts1208([...recorded.prs, redRelease()]);
+    const fork = Object.values(facts.github.data?.repos ?? {})
+      .flatMap((repo) => (repo.repo === STACK_REPO || repo.repo === TEMPLATE_REPO ? [] : repo.prs))
+      .find(({ head, checks }) => head.startsWith("release-please--") && checks.length > 0);
+    if (!fork) throw new Error("16 Nov has a fork release PR with checks");
+    fork.checks = fork.checks.map((check, index) =>
+      index === 0 ? { ...check, id: check.id + 1, conclusion: "FAILURE" } : check,
+    );
+    const { lines } = project(facts);
+    const line = (id: string) => lines.find(({ members }) => members.some((m) => m.id === id));
+    expect(line(`release-red:${STACK_REPO}#530`)).toMatchObject({
+      headline: expect.stringContaining(`fails ${recorded.prs[0]?.checks[0]?.name}`),
+      detail: "cause not read",
+    });
+    const forkLine = line(`release-red:${fork.repo}#${fork.number}`);
+    expect(forkLine?.members[0]?.evidence?.notRead).toEqual([`${fork.checks[0]?.name} job`]);
+    expect(forkLine).not.toHaveProperty("detail");
   });
 
   test("a release PR whose failed check was retried and is running again is read by its latest check, so Backlog", () => {
@@ -250,5 +287,196 @@ describe("program repositories' human-required issues", () => {
     Object.assign(stack(facts), { issues: [issue(STACK_REPO, 7)], openIssues: 1 }, read);
     const row = project(facts).causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`);
     expect(row).toMatchObject({ count, forks: [{ notRead }] });
+  });
+});
+
+const KEPT_AT = "2026-12-08T18:00:00.000Z";
+const listRead = (
+  repo: string,
+  list: "pullRequests" | "issues",
+  failure?: string,
+  retainedFrom?: string,
+): ReadRecord => ({
+  source: "github-list",
+  object: `${repo}@${list}`,
+  observedAt: recorded.asOf,
+  completeness: { kind: "complete" },
+  ...(failure ? { failure } : {}),
+  ...(retainedFrom ? { retainedFrom } : {}),
+});
+function readsOf(
+  facts: Facts,
+  repo: string,
+  lists: Partial<Record<"pullRequests" | "issues", ReadRecord>>,
+) {
+  const data = facts.github.data;
+  if (!data) throw new Error("16 Nov reads GitHub");
+  data.openReads = { ...data.openReads, [repo]: lists };
+  return facts;
+}
+const redRelease = (): PrFact => {
+  const [release] = recorded.prs;
+  if (!release) throw new Error("8 Dec has #529");
+  return {
+    ...clone(release),
+    number: 530,
+    url: pull(`${STACK_REPO}/pull/530`),
+    checks: release.checks.map((check, index) =>
+      index === 0 ? { ...check, id: check.id + 1, conclusion: "FAILURE" } : check,
+    ),
+  };
+};
+const pr = (repo: string, number: number, head: string, extra: Partial<PrFact> = {}): PrFact => ({
+  ...clone(recorded.prs[1] as PrFact),
+  repo,
+  number,
+  url: pull(`${repo}/pull/${number}`),
+  title: `chore: ${head}`,
+  head,
+  author: "octo",
+  labels: [],
+  ...extra,
+});
+const counts = (canWait: ReturnType<typeof project>["canWait"], kind: string) =>
+  canWait.flatMap(({ counts }) => counts).find((count) => count.kind === kind);
+
+describe("a program repository's PR list kept from an earlier read", () => {
+  test("draws what it held as last known with its time, counts nothing now and holds no To do item", () => {
+    const red = redRelease();
+    const fresh = project(facts1208([...recorded.prs, red]));
+    expect(lineUrls(fresh.lines).has(red.url)).toBe(true);
+    const facts = readsOf(facts1208([...recorded.prs, red]), STACK_REPO, {
+      pullRequests: listRead(STACK_REPO, "pullRequests", "timeout", KEPT_AT),
+      issues: listRead(STACK_REPO, "issues"),
+    });
+    const { causes, canWait, lines } = project(facts);
+    expect(lineUrls(lines).has(red.url)).toBe(false);
+    const release = causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
+    expect(release).toMatchObject({ count: 0, retainedFrom: KEPT_AT, forks: [{ notRead: true }] });
+    expect(release && objects(release)).toEqual([recorded.prs[0]?.url, red.url]);
+    expect(release?.forks[0]?.objects.every(({ since }) => since === undefined)).toBe(true);
+    expect(causes.rows.find(({ id }) => id === `dependabot:${STACK_REPO}`)).toMatchObject({
+      count: 0,
+      retainedFrom: KEPT_AT,
+    });
+    const open = counts(canWait, "open")?.urls ?? [];
+    expect(open.some((url) => url.includes(STACK_REPO))).toBe(false);
+    expect(counts(canWait, "dependabot")?.urls.some((url) => url.includes(STACK_REPO))).toBe(false);
+  });
+
+  test("a failed list with nothing kept says not read, and the issue list read beside it stays exact", () => {
+    const facts = readsOf(facts1208(), STACK_REPO, {
+      pullRequests: listRead(STACK_REPO, "pullRequests", "timeout"),
+      issues: listRead(STACK_REPO, "issues"),
+    });
+    stack(facts).issues = [issue(STACK_REPO, 7)];
+    stack(facts).openIssues = 1;
+    const rows = project(facts).causes.rows.filter(({ repository }) => repository === STACK_REPO);
+    expect(
+      rows.map(({ kind, count, forks }) => [
+        kind,
+        count,
+        forks[0]?.notRead,
+        forks[0]?.objects.length,
+      ]),
+    ).toEqual([
+      ["release", 0, true, 0],
+      ["dependabot", 0, true, 0],
+      ["other", 0, true, 0],
+      ["issue", 1, undefined, 1],
+    ]);
+  });
+});
+
+describe("a program repository's labels and checks not read whole", () => {
+  test("an issue whose labels were cut is not counted either way: the issue row is a lower bound or not read", () => {
+    const facts = facts1208([]);
+    stack(facts).issues = [{ ...issue(STACK_REPO, 8, ["question"]), labelsCut: true }];
+    stack(facts).openIssues = 1;
+    expect(project(facts).causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`)).toMatchObject(
+      {
+        count: 0,
+        forks: [{ notRead: true, objects: [] }],
+      },
+    );
+    stack(facts).issues.push(issue(STACK_REPO, 7));
+    stack(facts).openIssues = 2;
+    expect(project(facts).causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`)).toMatchObject(
+      {
+        count: 1,
+        forks: [{ notRead: true, objects: [{ url: pull(`${STACK_REPO}/issues/7`) }] }],
+      },
+    );
+  });
+
+  test("a PR whose labels were cut and whose branch proves no kind is in no row, and every PR row is a lower bound", () => {
+    const cut = pr(STACK_REPO, 600, "feat/x", { labelsCut: true });
+    const rows = project(facts1208([...recorded.prs, cut])).causes.rows.filter(
+      ({ repository }) => repository === STACK_REPO,
+    );
+    expect(rows.flatMap(objects)).not.toContain(cut.url);
+    expect(rows.map(({ kind, count, forks }) => [kind, count, forks[0]?.notRead])).toEqual([
+      ["release", 1, true],
+      ["dependabot", 2, true],
+      ["other", 0, true],
+    ]);
+  });
+
+  test("a release PR whose checks were cut is never counted ready", () => {
+    const [release] = recorded.prs;
+    if (!release) throw new Error("8 Dec has #529");
+    const approved = { ...clone(release), reviewDecision: "APPROVED" };
+    const ready = (prs: PrFact[]) =>
+      counts(project(facts1208(prs)).canWait, "ready")?.urls.filter((url) =>
+        url.includes(STACK_REPO),
+      );
+    expect(ready([approved])).toEqual([release.url]);
+    expect(ready([{ ...approved, checksCut: true }])).toEqual([]);
+  });
+});
+
+describe("a program repository's PRs no action holds", () => {
+  test("a template-sync PR on the stack and a draft one on osdu-spi land in Backlog; a red osdu-spi change stays on its line", () => {
+    const sync = pr(STACK_REPO, 610, "template-sync/abc");
+    const draft = pr(TEMPLATE_REPO, 611, "template-sync/def", { draft: true });
+    const base = pr(TEMPLATE_REPO, 612, "feat/workflow");
+    const change = {
+      ...base,
+      checks: base.checks.map((check, index) =>
+        index === 0 ? { ...check, conclusion: "FAILURE" } : check,
+      ),
+    };
+    const { causes, lines } = project(facts1208([...recorded.prs, sync, draft, change]));
+    const other = (repo: string) =>
+      causes.rows.filter(({ id }) => id === `other:${repo}`).flatMap(objects);
+    expect(other(STACK_REPO)).toEqual([sync.url]);
+    expect(other(TEMPLATE_REPO)).toEqual([draft.url]);
+    expect(causes.rows.flatMap(objects)).not.toContain(change.url);
+    expect(lineUrls(lines).has(change.url)).toBe(true);
+  });
+});
+
+describe("a program repository's finished PRs", () => {
+  test("osdu-spi's merged and closed PRs are listed as finished; an open one and the stack's are not", () => {
+    const facts = facts1208();
+    const template = facts.github.data?.repos[TEMPLATE_REPO];
+    if (!template) throw new Error("16 Nov reads osdu-spi");
+    const past = (number: number, at: Partial<Record<"mergedAt" | "closedAt", string>>) => ({
+      number,
+      title: `#${number}`,
+      url: pull(`${TEMPLATE_REPO}/pull/${number}`),
+      head: "feat/x",
+      base: "main",
+      createdAt: "2026-12-01T00:00:00Z",
+      ...at,
+    });
+    template.pastPrs = [
+      past(301, { mergedAt: "2026-12-02T00:00:00Z" }),
+      past(302, { closedAt: "2026-12-03T00:00:00Z" }),
+    ];
+    expect(project(facts).causes.finished).toEqual([
+      pull(`${TEMPLATE_REPO}/pull/301`),
+      pull(`${TEMPLATE_REPO}/pull/302`),
+    ]);
   });
 });

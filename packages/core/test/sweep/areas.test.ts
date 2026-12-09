@@ -24,6 +24,7 @@ import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
 import { buildModel } from "../../src/model/index.js";
+import { programListRead } from "../../src/model/read-freshness.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
@@ -2264,4 +2265,63 @@ test("a proven legacy list observation can be held on the first new read", async
     read: { failure: "list unavailable", retainedFrom: START },
     data: { total: 1, rows: [{ number: 1 }] },
   });
+});
+
+test("a program repository's PR list that fails keeps its last read while its issue list reads fresh", async () => {
+  const h = harness();
+  const rate = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };
+  const node = (kind: "pull" | "issues", number: number) => ({
+    number,
+    title: `#${number}`,
+    url: `https://github.com/Azure/osdu-spi/${kind}/${number}`,
+    createdAt: START,
+    updatedAt: START,
+    labels: { totalCount: 0, nodes: [] },
+    ...(kind === "pull"
+      ? { isDraft: false, headRefName: `feat/${number}`, baseRefName: "main", headRefOid: "a" }
+      : { comments: { totalCount: 0 } }),
+  });
+  const list = (kind: "pull" | "issues", number: number) => ({
+    totalCount: 1,
+    nodes: [node(kind, number)],
+  });
+  let pullsFail = false;
+  h.setRoute((cmd, args) => {
+    const query = args.find((a) => a.startsWith("query=")) ?? "";
+    if (cmd !== "gh" || !query.includes("r_template:")) return undefined;
+    const repo = (nameWithOwner: string, extra: object = {}) => ({
+      nameWithOwner,
+      url: `https://github.com/${nameWithOwner}`,
+      ...extra,
+    });
+    return {
+      stdout: JSON.stringify({
+        data: {
+          r_template: repo("Azure/osdu-spi", {
+            pullRequests: pullsFail ? null : list("pull", 1),
+            issues: list("issues", pullsFail ? 3 : 2),
+          }),
+          r_stack: repo("Azure/osdu-spi-stack"),
+          spicodeBudget: rate,
+        },
+        ...(pullsFail
+          ? { errors: [{ path: ["r_template", "pullRequests"], message: "timeout" }] }
+          : {}),
+      }),
+      stderr: "",
+      exit: 0,
+    };
+  });
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  pullsFail = true;
+  h.advance(1);
+  await sweeper.sweep({ force: true });
+  const fact = sweeper.facts.github.data?.repos["Azure/osdu-spi"];
+  expect(fact?.prs.map(({ number }) => number)).toEqual([1]);
+  expect(fact?.issues.map(({ number }) => number)).toEqual([3]);
+  const read = (list: "pulls" | "issues") =>
+    programListRead("Azure/osdu-spi", list, sweeper.facts, sweeper.reads);
+  expect(read("pulls")).toEqual({ kind: "retained", at: START });
+  expect(read("issues")).toEqual({ kind: "complete" });
 });

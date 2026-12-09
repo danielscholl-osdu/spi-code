@@ -17,3 +17,31 @@ export function inFlightReadFresh(
       : read.object === repo),
   );
 }
+
+/** How a program repository's open list was read: whole, cut short, not read, or kept from an earlier read. */
+export type ListRead =
+  | { kind: "complete" }
+  | { kind: "capped" }
+  | { kind: "unread" }
+  | { kind: "retained"; at: string };
+
+export function programListRead(
+  repo: string,
+  list: "pulls" | "issues",
+  facts: Pick<Facts, "github">,
+  reads?: SweepReads,
+): ListRead {
+  const github = facts.github.data?.repos[repo];
+  if (!github) return { kind: "unread" };
+  const record = facts.github.data?.openReads?.[repo]?.[list === "pulls" ? "pullRequests" : "issues"] ??
+    reads?.github?.find(({ source, object }) => source === "github" && object === repo);
+  if (facts.github.error !== undefined || record?.failure !== undefined) {
+    const at = record?.failure === undefined ? record?.observedAt ?? facts.github.at : record.retainedFrom;
+    return at ? { kind: "retained", at } : { kind: "unread" };
+  }
+  const [unread, total, rows] = list === "pulls"
+    ? [github.prsUnread, github.openPrs, github.prs.length]
+    : [github.issuesUnread, github.openIssues, github.issues.length];
+  if (unread) return { kind: "unread" };
+  return total === undefined || total === rows ? { kind: "complete" } : { kind: "capped" };
+}

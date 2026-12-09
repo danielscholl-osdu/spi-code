@@ -22,6 +22,7 @@ import { fleetFlowGaps } from "../../components/evidence/today-gaps.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
+import { dayClock } from "../../time.js";
 import { CALM, CalmContext } from "./calm.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
@@ -2690,6 +2691,45 @@ describe("Can wait by cause", () => {
     ).toHaveLength(1);
     await click(row?.querySelector(".yours-place"));
     expect(route()).toEqual({ kind: "environment" });
+  });
+
+  it("a program row kept from an earlier read says ? open with what it held as last known and when, never a count now", async () => {
+    const snapshot = current();
+    const causes = snapshot.briefing.today?.causes;
+    if (!causes) throw new Error("6 Nov has causes");
+    const kept = "2026-11-06T10:00:00.000Z";
+    const object = (n: number) => ({
+      id: `https://github.com/Azure/osdu-spi-stack/pull/${n}`,
+      url: `https://github.com/Azure/osdu-spi-stack/pull/${n}`,
+      label: `PR #${n}`,
+      count: 1,
+    });
+    causes.rows.push({
+      id: "dependabot:Azure/osdu-spi-stack",
+      kind: "dependabot",
+      headline: "Dependabot PRs",
+      count: 0,
+      forkCount: 0,
+      repository: "Azure/osdu-spi-stack",
+      home: "environment",
+      retainedFrom: kept,
+      forks: [
+        {
+          fork: "osdu-spi-stack",
+          group: "program",
+          count: 2,
+          notRead: true,
+          objects: [object(521), object(522)],
+        },
+      ],
+    });
+    await render(snapshot);
+    const row = causeRow("dependabot:Azure/osdu-spi-stack");
+    expect(row?.querySelector(".yours-n1")?.textContent).toBe("?open");
+    const last = row?.querySelector(".yours-n2");
+    expect(last?.textContent).toBe("2last known");
+    expect(last?.getAttribute("title")).toBe(dayClock(kept));
+    expect(row?.querySelector(".yours-when time")?.getAttribute("dateTime")).toBe(kept);
   });
 
   it("a request a thread opened on osdu-spi is dashed on Overview until its row draws it, then the row holds its marker", async () => {

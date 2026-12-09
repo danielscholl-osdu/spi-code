@@ -1480,6 +1480,10 @@ function causeCases(today: Summary, add: Add) {
     );
     if (cause.age)
       add(`${pointer}/age`, `${ageInOneUnit(cause.age)} ago`, TODAY, `${tr} .yours-when`);
+    if (cause.retainedFrom)
+      add(`${pointer}/retainedFrom`, cause.retainedFrom, TODAY, `${tr} .yours-when time`, {
+        attribute: "dateTime",
+      });
     for (const lane of ["spi", "upstream"] as const)
       if (cause.split)
         add(
@@ -1863,6 +1867,11 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     ].map((leaf) => `/briefing/today/causes/rows/#/${leaf}`),
     reason:
       "spicode-mw0.12: a cause's fork pill names the fork and what it holds, and opens the service page row holding its objects",
+  },
+  "program-finished-requests": {
+    patterns: ["/briefing/today/causes/finished/#"],
+    reason:
+      "spicode-fs6m.3: osdu-spi's merged and closed PRs only clear a thread's pending request; no row draws them",
   },
   "today-moving-time": {
     patterns: ["/briefing/today/moving/#/time"],

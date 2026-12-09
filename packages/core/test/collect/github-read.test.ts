@@ -618,7 +618,7 @@ describe("a request GitHub cuts short or answers with a gateway error", () => {
       const { gh, sent } = fixtureGh({ stdout, stderr });
       const { records } = await readGithub(gh, sharedHeavy(planned), parse);
       expect(sent.length).toBeLessThanOrEqual(2 + SPLIT_QUERIES_PER_SWEEP * 2);
-      const heavy = records.filter((r) => r.object.includes("heavy-"));
+      const heavy = repoRecords(records).filter((r) => r.object.includes("heavy-"));
       expect(heavy).toHaveLength(16);
       expect(heavy.every((r) => r.failure)).toBe(true);
     },
@@ -718,6 +718,45 @@ it("parses requested and latest reviewers, preserving unknown and truncated read
     { requested: ["ren"], latest: [], cut: true },
     undefined,
   ]);
+});
+
+it("marks labels and checks GitHub held more of than the page read, and leaves whole ones unmarked", () => {
+  const labels = (totalCount: number) => ({ totalCount, nodes: [{ name: "dependencies" }] });
+  const contexts = (totalCount: number) => ({
+    commits: {
+      nodes: [
+        { commit: { oid: "sha", statusCheckRollup: { contexts: { totalCount, nodes: [] } } } },
+      ],
+    },
+  });
+  const [repo] = Object.values(
+    parseGithub(
+      {
+        r_template: {
+          nameWithOwner: "example/template",
+          url: "https://github.com/example/template",
+          pullRequests: {
+            nodes: [
+              { number: 1, headRefOid: "sha", labels: labels(16), ...contexts(0) },
+              { number: 2, headRefOid: "sha", labels: labels(1), ...contexts(81) },
+            ],
+          },
+          issues: {
+            nodes: [
+              { number: 3, labels: labels(16) },
+              { number: 4, labels: labels(1) },
+            ],
+          },
+        },
+      },
+      context(1),
+    ).repos,
+  );
+  expect(repo?.prs.map(({ labelsCut, checksCut }) => [labelsCut, checksCut])).toEqual([
+    [true, undefined],
+    [undefined, true],
+  ]);
+  expect(repo?.issues.map(({ labelsCut }) => labelsCut)).toEqual([true, undefined]);
 });
 
 it.each([

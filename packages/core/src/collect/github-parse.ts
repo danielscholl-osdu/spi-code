@@ -53,9 +53,9 @@ interface RawPr {
   reviewRequests?: { totalCount?: number; nodes?: ({ requestedReviewer?: { login?: string; slug?: string } | null } | null)[] } | null;
   latestReviews?: { totalCount?: number; nodes?: ({ author?: { login?: string } | null; state: string } | null)[] } | null;
   headRef?: { target?: { file?: { object?: { text?: string } | null } | null } } | null;
-  labels?: { nodes?: ({ name: string } | null)[] };
+  labels?: { totalCount?: number; nodes?: ({ name: string } | null)[] };
   commits?: {
-    nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { nodes?: (RawCheck | null)[] } } | null } }[];
+    nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: (RawCheck | null)[] } } | null } }[];
   };
 }
 
@@ -167,6 +167,10 @@ function parseReviewers(p: RawPr): PrFact["reviewers"] {
   };
 }
 
+/** Whether GitHub holds more of a list than the page read. */
+const cut = (list: { totalCount?: number; nodes?: unknown[] } | null | undefined) =>
+  typeof list?.totalCount === "number" && list.totalCount > (list.nodes ?? []).filter(Boolean).length;
+
 function parsePr(repo: string, p: RawPr): PrFact {
   const last = p.commits?.nodes?.[0]?.commit;
   const headAt = last?.oid === p.headRefOid ? last.committedDate ?? undefined : undefined;
@@ -189,7 +193,9 @@ function parsePr(repo: string, p: RawPr): PrFact {
     ...(p.author?.__typename ? { authorApp: p.author.__typename === "Bot" } : {}),
     association: p.authorAssociation ?? undefined,
     labels: (p.labels?.nodes ?? []).flatMap((label) => label ? [label.name] : []),
+    ...(cut(p.labels) ? { labelsCut: true as const } : {}),
     checks: parseChecks(last?.statusCheckRollup?.contexts?.nodes),
+    ...(cut(last?.statusCheckRollup?.contexts) ? { checksCut: true as const } : {}),
     reviewers: parseReviewers(p),
   };
 }
