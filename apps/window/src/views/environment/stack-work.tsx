@@ -4,7 +4,7 @@
 import type { CanWaitCause, CanWaitCauses, Reading, ViewSnapshot } from "@spi-code/contracts";
 import { useStore } from "zustand";
 import type { OpenSelection } from "../../app/navigation.js";
-import type { PlaceGroup, PlaceItem } from "../../components/place/Place.js";
+import type { PlaceGroup, PlaceGroupItem, PlaceItem } from "../../components/place/Place.js";
 import { repositoryPending } from "../../threads/request-ownership.js";
 import { threadStore } from "../../threads/store.js";
 import { CanWait, NotRead } from "../today/CanWait.js";
@@ -24,13 +24,16 @@ const NO_CAUSES: CanWaitCauses["notRead"] = {
 const stackCauses = (snapshot: ViewSnapshot): CanWaitCause[] =>
   snapshot.briefing.today?.causes?.rows.filter(({ home }) => home === "environment") ?? [];
 
-/** Today's lines could not prove osdu-spi-stack's action rows: none were projected, or its PR list was not read. */
-const stackUnread = (snapshot: ViewSnapshot): boolean =>
-  !snapshot.briefing.lines ||
+/** osdu-spi-stack's PR list was not read whole this sweep. */
+export const stackPullsUnread = (snapshot: ViewSnapshot): boolean =>
   stackCauses(snapshot).some(
     ({ kind, retainedFrom, forks }) =>
       kind !== "issue" && (retainedFrom !== undefined || forks.some(({ notRead }) => notRead)),
   );
+
+/** Today's lines could not prove osdu-spi-stack's action rows: none were projected, or its PR list was not read. */
+const stackUnread = (snapshot: ViewSnapshot): boolean =>
+  !snapshot.briefing.lines || stackPullsUnread(snapshot);
 
 /**
  * The environment's waiting items and osdu-spi-stack's own action rows as one To do, each once:
@@ -49,18 +52,26 @@ export function stackGroups(
     ...own.flatMap(({ id, ids }) => [id, ...ids]),
   ]);
   const items = [...snapshot.briefing.focus, ...snapshot.briefing.rest];
-  const blocked: PlaceItem[] = [];
-  const todo: PlaceItem[] = own.map((item) => ({ ...item, group: "To do" }));
-  for (const line of snapshot.briefing.lines ?? [])
-    for (const member of line.members) {
-      const ids = [member.id, ...member.ids];
-      if (member.home !== "environment" || ids.some((id) => held.has(id))) continue;
-      const item = items.find(({ id }) => ids.includes(id));
-      if (!item) continue;
-      for (const id of [...ids, item.id]) held.add(id);
-      const group = line.section === "blocked" ? "Blocked" : "To do";
-      (line.section === "blocked" ? blocked : todo).push({ ...item, group });
-    }
+  const members = (snapshot.briefing.lines ?? []).flatMap((line) =>
+    line.members
+      .filter(({ home }) => home === "environment")
+      .map((member) => ({ line, member, ids: [member.id, ...member.ids] })),
+  );
+  const withRequest = (item: Omit<PlaceItem, "group">, group: string): PlaceGroupItem => {
+    const primary = members.find(({ ids }) => ids.includes(item.id))?.member.primary;
+    const request = primary?.kind === "pr" || primary?.kind === "mr" ? primary.url : undefined;
+    return { ...item, group, ...(request ? { request } : {}) };
+  };
+  const blocked: PlaceGroupItem[] = [];
+  const todo = own.map((item) => withRequest(item, "To do"));
+  for (const { line, ids } of members) {
+    if (ids.some((id) => held.has(id))) continue;
+    const item = items.find(({ id }) => ids.includes(id));
+    if (!item) continue;
+    for (const id of [...ids, item.id]) held.add(id);
+    if (line.section === "blocked") blocked.push(withRequest(item, "Blocked"));
+    else todo.push(withRequest(item, "To do"));
+  }
   const environmentUnread = reading.content === null && !placeUnread;
   const unread = stackUnread(snapshot);
   const notes = (environmentUnread || unread) && (
@@ -98,8 +109,12 @@ export function stackRowOf(snapshot: ViewSnapshot, rline: string): OpenSelection
   return cause ? { kind: "cause", id: cause.id } : null;
 }
 
-/** The repository's slug, from its own rows or a line the sweep read on it. */
+/** The repository's slug: the configured program repository, else its own rows or a line the sweep read on it. */
 function stackSlug(snapshot: ViewSnapshot): string | undefined {
+  const configured = snapshot.security?.repositories.find(
+    ({ name, program }) => program && name === STACK,
+  )?.url;
+  if (configured && URL.canParse(configured)) return new URL(configured).pathname.slice(1);
   const own = stackCauses(snapshot).find(({ repository }) => repository)?.repository;
   if (own) return own;
   const url = stackRepository(snapshot);

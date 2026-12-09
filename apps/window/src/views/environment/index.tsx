@@ -49,8 +49,11 @@ import {
   TRACK_MIN_PX,
 } from "./timeline.js";
 import "./environment.css";
+import { RequestOwner } from "../../threads/RequestOwner.js";
 import { ScopeThreads } from "../../threads/ScopeThreads.js";
-import { StackRows, stackGroups, stackRowOf } from "./stack-work.js";
+import { StackRows, stackGroups, stackPullsUnread, stackRowOf } from "./stack-work.js";
+
+const STACK_PULLS = ["changes", "dependabot"] as const;
 
 function LineReading({ line, upstream }: { line: RepoLine; upstream: string | undefined }) {
   return (
@@ -119,8 +122,12 @@ export default function Environment({
   const range = env ? rangeOf(env, routeRange) : undefined;
   const marked = useOpenSelection();
   const rline = marked?.kind === "rline" ? marked.id : undefined;
+  const rlineFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (body && rline !== undefined) setOpenSelection(stackRowOf(body, rline));
+    if (!body || rline === undefined) return;
+    const row = stackRowOf(body, rline);
+    rlineFocus.current = row?.kind === "item" ? keyOf(row) : undefined;
+    setOpenSelection(row);
   }, [body, rline]);
   const opening = env ? environmentOpening(body, marked, range) : undefined;
   const markedKey = marked && keyOf(marked);
@@ -139,6 +146,13 @@ export default function Environment({
         : null,
     );
   }, [markedKey, opened, body, repositoryOpen]);
+  // An old Repositories selection opens its action row as Backlog opens its row: focus on the row.
+  useEffect(() => {
+    if (!anchor || rlineFocus.current !== markedKey) return;
+    rlineFocus.current = undefined;
+    anchor.focus({ preventScroll: true });
+    anchor.scrollIntoView?.({ block: "nearest" });
+  }, [anchor, markedKey]);
   const close = useCallback(() => setOpenSelection(null), []);
   const toggle = (selection: OpenSelection, element: HTMLElement) => {
     const key = keyOf(selection);
@@ -204,12 +218,17 @@ export default function Environment({
         pointer: repositoryLinePointer(repositoryIndex, sectionIndex, lineIndex),
       })),
     })) ?? [];
+  const groups = body && stackGroups(body, reading, !env);
+  const request =
+    marked?.kind === "item"
+      ? groups?.flatMap(({ items }) => items).find(({ id }) => id === marked.id)?.request
+      : undefined;
   const placeOf = (
     extra: Pick<PlaceProps, "actions" | "tiles" | "belowTiles" | "readingLead"> = {},
   ) => (
     <Place
       {...extra}
-      groups={body && stackGroups(body, reading, !env)}
+      groups={groups}
       name={words?.place ?? routeLabel({ kind: "environment" })}
       ask="environment"
       reading={
@@ -520,6 +539,7 @@ export default function Environment({
                 repository={repository}
                 pointer={repositoryPointer}
                 url={stackRepository(body)}
+                notRead={stackPullsUnread(body) ? STACK_PULLS : undefined}
               />
             )}
             <SectionEvidence evidence={body} prefixes={["/briefing/environment/line"]} />
@@ -581,6 +601,7 @@ export default function Environment({
               {repository.note && <p className="env-muted">{repository.note}</p>}
             </div>
           )}
+          {request && <RequestOwner url={request} compact />}
           {opening.trigger && <p className="env-trigger">{opening.trigger}</p>}
           {opening.fork && (
             <div className="popover-rows">

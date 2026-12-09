@@ -512,19 +512,21 @@ function stat(runs: readonly LifecycleRun[], now: Date): LifecycleStat {
 const isReleasePr = (p: PrFact) =>
   p.head.startsWith("release-please--") || p.labels.includes("autorelease: pending");
 
-const VERSION = /\brelease v?(\d+\.\d+\.\d+)\b/i;
+const VERSION = /\brelease v?(\d+\.\d+\.\d+)(?=\s|$)/i;
+const PLAIN = /^v?\d+\.\d+\.\d+$/;
 
 /**
  * The next version and the release PR it waits on: only on a whole PR read with the latest release
  * read, where exactly one PR is a release PR and it names a version above the latest. A PR whose
- * labels were cut could be a release PR, so it leaves the pairing unproved.
+ * labels were cut could be a release PR, and a pre-release or other version form cannot be compared,
+ * so either leaves the pairing unproved.
  */
 export function upgradeNext(
   prs: readonly PrFact[],
   latest: string | undefined,
   read: "complete" | "capped" | "unread" | "retained",
 ): StackModel["next"] {
-  if (read !== "complete" || !latest) return undefined;
+  if (read !== "complete" || !latest || !PLAIN.test(latest)) return undefined;
   if (prs.some((p) => p.labelsCut && !isReleasePr(p))) return undefined;
   const releases = prs.filter(isReleasePr);
   const [pr] = releases;

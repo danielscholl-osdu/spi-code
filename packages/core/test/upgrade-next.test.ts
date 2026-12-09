@@ -77,6 +77,16 @@ describe("the Upgrade lane names the next version and the release PR it waits on
     ["no release PR", () => facts1208(STACK_PRS.filter(({ number }) => number !== 529))],
     ["the only release PR at the latest", () => facts1208([release(529, "2.1.0")])],
     ["the only release PR below the latest", () => facts1208([release(529, "2.0.3")])],
+    ["the only release PR a pre-release", () => facts1208([release(529, "2.2.0-rc.1")])],
+    [
+      "the latest published a pre-release",
+      () => {
+        const facts = facts1208();
+        const published = stackOf(facts).release;
+        if (published) published.tag = "v2.1.0-rc.1";
+        return facts;
+      },
+    ],
     [
       "a release PR whose title names no version",
       () => facts1208([{ ...clone(RELEASE), title: "chore: release main" }]),

@@ -17,15 +17,22 @@ export const isReadFigure = (value: string) => !/^(?:\?|not read yet)?$/i.test(v
 const readColumns = (repository: RepoEntry) =>
   COLUMNS.filter(([key]) => isReadFigure(repository.cells[key].text));
 
-/** The same facts on one line: the repository, linked when its URL is known, then each read figure. */
+const isLowerBound = (value: string) => value.trim().endsWith("+");
+
+/**
+ * The same facts on one line: the repository, linked when its URL is known, then each read figure.
+ * A column whose list was not read says so, unless its figure is a lower bound.
+ */
 export function RepositoryFactsLine({
   repository,
   pointer,
   url,
+  notRead = [],
 }: {
   repository: RepoEntry;
   pointer: string;
   url?: string | undefined;
+  notRead?: readonly (keyof RepoEntry["cells"])[] | undefined;
 }) {
   return (
     <p className="repository-facts-line" data-pointer={`${pointer}/cells`}>
@@ -34,13 +41,22 @@ export function RepositoryFactsLine({
       ) : (
         <span>{repository.name}</span>
       )}
-      {readColumns(repository).map(([key, label]) => {
+      {COLUMNS.map(([key, label]) => {
         const cell = repository.cells[key];
+        const unread = notRead.includes(key) && !isLowerBound(cell.text);
+        if (!unread && !isReadFigure(cell.text)) return null;
         return (
           <span key={key} data-pointer={`${pointer}/cells/${key}`}>
             {" · "}
-            {label} <span data-tone={cell.tone}>{cell.text}</span>
-            {cell.rest && <span data-muted={cell.fade || undefined}>{cell.rest}</span>}
+            {label}{" "}
+            {unread ? (
+              <span data-not-read>not read</span>
+            ) : (
+              <>
+                <span data-tone={cell.tone}>{cell.text}</span>
+                {cell.rest && <span data-muted={cell.fade || undefined}>{cell.rest}</span>}
+              </>
+            )}
           </span>
         );
       })}

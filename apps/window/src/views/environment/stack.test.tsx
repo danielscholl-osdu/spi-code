@@ -333,3 +333,89 @@ it("opens an old Repositories selection Stack draws no row for at the tab, with 
   expect(window.location.hash).toBe("#today/stack");
   expect(openSelection()).toBeNull();
 });
+
+const thread = (url: string, requestNumber: number) => ({
+  id: "stack-thread",
+  thread: {
+    scope: "environment",
+    title: "Cut the stack release",
+    request: { forge: "github" as const, repository: STACK_REPO, requestNumber, url },
+  },
+  status: "Open" as const,
+  sequence: 1,
+  updatedAt: 1,
+  activeAt: 1,
+  settledAt: null,
+  unread: false,
+});
+
+it("draws a request a thread opened on a quiet, wholly read osdu-spi-stack dashed here", async () => {
+  const body = recorded();
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("The sweep has Backlog causes");
+  causes.rows = causes.rows.filter(({ home }) => home !== "environment");
+  for (const row of body.briefing.repositories.rows)
+    if (row.name === "osdu-spi-stack") row.sections = [];
+  const url = pull(1530);
+  threadStore.setState({ threads: [thread(url, 1530)] });
+  await render(body);
+  expect(
+    container.querySelectorAll(`.stack-rows [data-state="pending"][data-request="${url}"]`),
+  ).toHaveLength(1);
+});
+
+/** The mixed sweep with its stack action row standing for one of osdu-spi-stack's PRs. */
+function stackPrRow(number: number, swept = true) {
+  const body = mixed();
+  const member = body.briefing.lines
+    ?.flatMap(({ members }) => members)
+    .find(({ id }) => id === APPROVALS);
+  if (!member) throw new Error("The mixed sweep has the stack's action row");
+  if (swept) member.primary = { kind: "pr", label: `PR #${number}`, url: pull(number) };
+  return body;
+}
+
+it("a pending request swept into To do carries its thread's marker on the row and its opened body", async () => {
+  const url = pull(1531);
+  threadStore.setState({ threads: [thread(url, 1531)] });
+  const marks = (scope: ParentNode | null | undefined) => ({
+    pending: scope?.querySelectorAll(`[data-state="pending"][data-request="${url}"]`).length ?? 0,
+    owned: scope?.querySelectorAll(`[data-state="owned"][data-request="${url}"]`).length ?? 0,
+  });
+  const row = () => container.querySelector(`.place-item[data-item-id="${APPROVALS}"]`);
+  const swap = await render(stackPrRow(1531, false));
+  expect(marks(container)).toEqual({ pending: 1, owned: 0 });
+  await swap(stackPrRow(1531));
+  expect(marks(container)).toEqual({ pending: 0, owned: 1 });
+  expect(marks(row())).toEqual({ pending: 0, owned: 1 });
+  await click(row()?.querySelector("[data-selection-id]"));
+  expect(marks(container.querySelector('[role="dialog"]'))).toEqual({ pending: 0, owned: 1 });
+});
+
+it("opens an old Repositories selection for a stack action row at that row, with focus", async () => {
+  setOpenSelection({ kind: "rline", id: "osdu-spi-stack|pr:Azure/osdu-spi-stack:1532" });
+  await render(stackPrRow(1532));
+  expect(openSelection()).toEqual({ kind: "item", id: APPROVALS });
+  expect(container.querySelector(`[role="dialog"][data-selection="item~${APPROVALS}"]`)).not.toBe(
+    null,
+  );
+  expect(document.activeElement).toBe(
+    container.querySelector(`.place-item[data-item-id="${APPROVALS}"] [data-selection-id]`),
+  );
+});
+
+it.each([
+  ["read", "item", "0", "Pull Requests 0 · Dependabot Bumps 0"],
+  ["not read", "unread", "0", "Pull Requests not read · Dependabot Bumps not read"],
+  ["read in part", "unread", "1+", "Pull Requests 1+ · Dependabot Bumps 1+"],
+] as const)("the header line on a pull list %s", async (_, stack, figure, text) => {
+  const body = sources("item", stack === "item" ? "row" : "unread");
+  const repository = body.briefing.repositories.rows.find(({ name }) => name === "osdu-spi-stack");
+  if (!repository) throw new Error("The mixed sweep reads the stack repository");
+  repository.cells.changes = { text: figure, tone: "neutral" };
+  repository.cells.dependabot = { text: figure, tone: "neutral" };
+  await render(body);
+  expect(container.querySelector(".place-reading .repository-facts-line")?.textContent).toContain(
+    text,
+  );
+});

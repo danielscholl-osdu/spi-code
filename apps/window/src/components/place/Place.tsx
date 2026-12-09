@@ -8,6 +8,7 @@ import { scopeRoute } from "../../app/queue.js";
 import { PaneTitle } from "../../app/title-row.js";
 import { plainTitle } from "../../text.js";
 import { AskButton } from "../../threads/AskButton.js";
+import { RequestOwner } from "../../threads/RequestOwner.js";
 import { instantsIn, TimedText, timedText } from "../../time.js";
 import { FreshChip, FreshItems, freshItemIds } from "./FreshItems.js";
 import { useInTodayTab } from "./in-tab.js";
@@ -17,8 +18,11 @@ import "./place.css";
 export type PlaceItem = NonNullable<Reading["content"]>["items"][number];
 type Item = PlaceItem;
 
+/** An item a page draws, with the PR or MR it stands for, whose owning thread's marker it carries. */
+export type PlaceGroupItem = Item & { request?: string };
+
 /** A group a page draws in place of the reading's own, with the lines it adds under its items. */
-export type PlaceGroup = { label: string; items: readonly Item[]; notes?: ReactNode };
+export type PlaceGroup = { label: string; items: readonly PlaceGroupItem[]; notes?: ReactNode };
 
 /** An item's due, unless its group heading names the same instant and so already says it. */
 function ownDue(item: Item): Item["due"] {
@@ -230,6 +234,7 @@ export function Place({
                                   <span className="place-item-next">{plainTitle(item.next)}</span>
                                 )}
                               </ItemContent>
+                              {item.request && <RequestOwner url={item.request} compact />}
                               {fresh.includes(item.id) && <FreshChip id={item.id} />}
                             </div>
                           </li>
