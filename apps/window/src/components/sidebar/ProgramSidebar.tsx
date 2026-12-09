@@ -160,7 +160,7 @@ export function StatusDotMark({ dot, className }: { dot: StatusDot; className: s
   );
 }
 
-/** Icon, label and status at the end; nothing on the row hides, moves or swaps. */
+/** Icon, label and the mark drawn on the icon; nothing on the row hides, moves or swaps. */
 function RowContent({ row, kind }: { row: Row; kind?: ServiceRowKind }) {
   const dashed = kind !== undefined && kind !== "pinned";
   return (

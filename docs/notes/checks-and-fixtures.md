@@ -44,6 +44,9 @@ packaging run it first. The digest covers the broad source folders listed in
 generator can see: a module `packages/host/test/watch/outputs.ts` imports, directly or
 not, its package's manifest or build settings, a fixture it reads, or its scripts.
 A change to a `design/` file runs whole only the workspace projects whose tests name it.
+A window `.css` change reaches no test by import, so `--quick` skips
+`apps/window/src/views/today/upstream-boundary.test.tsx`, which reads every stylesheet
+from disk; run it alone after touching an `--upstream` token.
 Recompute the models digest with
 `SPI_RECORD_MODEL_DIGEST=1 pnpm vitest run packages/core/test/inspect/identity.test.ts`.
 The frozen rib oracle stays unchanged; its comparison ignores only U+00A0.

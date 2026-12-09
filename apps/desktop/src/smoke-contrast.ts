@@ -81,7 +81,7 @@ export interface Sample {
   weight: number;
   layers: number[];
   inScope: boolean;
-  /** An icon-only control, held to WCAG 1.4.11's 3:1 for graphics. */
+  /** An icon-only control or a sidebar glyph mark, held to WCAG 1.4.11's 3:1 for graphics. */
   graphic?: boolean;
 }
 
@@ -446,7 +446,9 @@ function collect(scope: string): Collected {
     });
   }
 
-  for (const control of document.querySelectorAll(".pin-control")) {
+  for (const control of document.querySelectorAll(
+    ".pin-control, #app-sidebar [data-sidebar-row] > .sidebar-mark:not([data-mark=count])",
+  )) {
     const s = style(control);
     candidates.push({
       element: control,
