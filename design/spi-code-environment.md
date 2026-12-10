@@ -13,22 +13,24 @@ The sidebar does not change: it shows green or in maintenance, never in use.
 
 ## Place title
 
-The stack repository's name (`osdu-spi-stack`) starts Stack's first line, with a small dot in the repository's tone only when it is not fine. It opens the repository menu. Its links come first; under a divider after them, its facts block holds the repository's line, its sections and their lines, and its note, and a line opens its own popover in place of the menu. [Today's tabs](spi-code-today-tabs.md#the-repository-menu), decision 30, owns the menu.
+The stack repository's name (`osdu-spi-stack`) starts Stack's first line, with a small dot in the repository's tone only when it is not fine, then the running version in muted ink (`v2.2.1`), in every state, once core reads it. The name opens the repository menu. Its links come first; under a divider after them, its facts block holds the repository's line, its sections and their lines, and its note, and a line opens its own popover in place of the menu. [Today's tabs](spi-code-today-tabs.md#the-repository-menu), decision 30, owns the menu.
 
 ## Status line
 
-One line, then one facts line. The three tiles go.
+The state and its length, then the why, muted, on the line under it, then one facts line. The three tiles go. Times follow [the one clock](spi-code-service-home.md#one-clock): `Wed 22:09`, never `12-09 22:09`.
 
 | State | When | Line |
 |---|---|---|
-| In maintenance | a hold is open | `In maintenance 1 d 4 h` then, muted, the run in flight with its current job, `Reset running since 13:05, at teardown`, or else the run that likely set it: `Refresh v0.35.5 failed 22:08 Tue` |
+| In maintenance | a hold is open | `In maintenance 1 d 4 h` then, muted, the run in flight with its current job, `Reset running since 13:05, at teardown`, or else the run that likely set it and the job it failed in: `Refresh v2.2.1 failed Wed 22:09, at Refresh fork-sourced canonicals` |
 | In use | a fork deployment to the lane is in progress | `In use 1 h 21 min` then, muted, the forks borrowing now; each name opens its live borrow |
 | Usage unknown | no borrow in progress and a fork's deployments were not read | `Usage unknown` then, muted, the forks not read by name (`legal, file not read`), or a count above three (`5 forks not read`); never "n of m" |
 | Idle | otherwise | `Idle 3 h 12 min` then, muted, the last borrow: `last: search, green 09:00`; with no known last borrow, `Idle` and no length |
 
 The order of the rows is the precedence. The length is the state's own: in use is the contiguous in-use stretch ending now, across forks; idle is the time since the last borrow ended; in maintenance is the open hold's length.
 
-The facts line: running version, readiness share, and the newest smoke: `v0.35.5 · ready 81% of 21 d · smoke failed 11:43, rerunning`. It is left out in maintenance.
+The facts line: readiness share and the newest smoke: `ready 81% of 21 d · smoke failed 11:43, rerunning`. It is left out in maintenance. The running version sits beside the name, so it is not repeated here.
+
+Stack draws no line of osdu-spi-stack's issue, pull request, Dependabot or alert counts. The tab chip, the table below the timeline and the repository menu carry them, and a list that was not read says so in the table.
 
 "Idle" means no fork deploying. A fork's deployment ending is not its Restore step, so a fork can still be proving while the place says Idle. EV-08 lane events replace this reading when they exist.
 
@@ -74,7 +76,13 @@ One line under the timeline listing only the marks in the current range.
 
 ## Below the timeline
 
-Only Waiting on you. The Stack runs fold goes: its Upstream syncs are Upstream's and Today's, and its run headline repeats the status line, the facts line and the lanes. The Stack repository fold moves to the title's pill. The Version and Fork deploys rows go.
+One table in Overview's form, with its sections in Overview's order: Blocked, To do, pending, Backlog. It holds the environment's own items and osdu-spi-stack's pull requests and issues, each once. The Stack runs fold goes: its Upstream syncs are Upstream's and Today's, and its run headline repeats the status line, the facts line and the lanes. The Stack repository fold moves to the title's pill. The Version and Fork deploys rows go.
+
+- **Each row takes core's section.** An item core calls blocked sits under Blocked, never To do, so the table and the tab chip agree.
+- **A Blocked or To do row leads with the move.** Its title names what failed and what it holds: `Refresh v2.2.1 failed and holds the environment in maintenance`. Its next line is the step, naming the failed job: `Fix the cause in Refresh fork-sourced canonicals, then re-dispatch Refresh.` Then the failed run's pill and Ask about this. It does not restate the state or its length; the status line has them. Opened, it shows the first and last attempts and the declared and running versions.
+- **No repository column, tags or self-link.** Every row is osdu-spi-stack's, so the repository column goes, as do the priority and scope tags and the Open link that leads to Stack itself.
+- **A single pull request shows its number,** `#538`, as a pill that opens it on GitHub, in place of `1 open`. When the Upgrade lane pairs a release PR (decision 5 in [Today's tabs](spi-code-today-tabs.md#todays-tabs)), that row adds `Upgrade to v2.2.2 waits on it`.
+- **No thread list.** Stack threads nest under Today in the sidebar, and a request one opened shows on its row, dashed while pending.
 
 ## Data and its limits
 
