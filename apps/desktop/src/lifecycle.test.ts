@@ -875,6 +875,24 @@ it.each([
   },
 );
 
+it("does not kill a synthetic reused pid after the rejected stop's hard kill reports ESRCH", async () => {
+  const clock = virtualClock();
+  const host = stubbornHost();
+  host.stop.mockRejectedValue(new Error("Could not stop host"));
+  host.kill.mockImplementation(() => {
+    throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+  });
+  const gone = vi.fn(() => false);
+  const result = timed(
+    clock,
+    stopWithin(host.stop, host.kill, { gone, schedule: clock.schedule, log: vi.fn() }),
+  );
+  await clock.advanceTo(HOST_STOP_GRACE_MS);
+  expect(host.kill).toHaveBeenCalledOnce();
+  expect(result).toEqual({ at: HOST_STOP_GRACE_MS });
+  expect(gone).toHaveBeenCalled();
+});
+
 it("reads a Windows host's pid as gone only on ESRCH", () => {
   const read = (error?: string) =>
     hostGone(7, "win32", () => {
