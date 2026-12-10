@@ -18,12 +18,13 @@ import type { ContainerRequest } from "@microsoft/mxc-sdk/v1";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ConfinedCommand, installRoot, type MxcApi, runConfined } from "./confined.js";
 import { windowsCommandLine } from "./confined-windows.js";
-import { windowsConfinementSwitch } from "./windows-confinement.js";
+import { windowsConfinementEnabled, windowsConfinementSwitch } from "./windows-confinement.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
   return {
     ...original,
+    open: vi.fn(original.open),
     realpath: vi.fn(original.realpath),
     readFile: vi.fn(original.readFile),
     rm: vi.fn(original.rm),
@@ -190,6 +191,15 @@ describe("Windows ProcessContainer Git", () => {
     });
     expect(load).not.toHaveBeenCalled();
   });
+
+  it.skipIf(process.platform !== "win32")(
+    "reads the switch case-insensitively from the live Windows environment",
+    () => {
+      vi.stubEnv(windowsConfinementSwitch, undefined);
+      vi.stubEnv(windowsConfinementSwitch.toLowerCase(), "1");
+      expect(windowsConfinementEnabled()).toBe(true);
+    },
+  );
 
   it("probes the same closed request it runs", async () => {
     const run = vi.fn(async (request: ContainerRequest) => {
@@ -365,10 +375,6 @@ describe("Windows ProcessContainer Git", () => {
       "missing FFI",
       { windowsBinaries: { ffi, executor, resolvedFfi: null, resolvedExecutor: executor } },
     ],
-    [
-      "wrong executor",
-      { windowsBinaries: { ffi, executor, resolvedFfi: ffi, resolvedExecutor: "other" } },
-    ],
     ["missing native paths", { windowsBinaries: undefined as never }],
     [
       "checkout FFI",
@@ -398,12 +404,6 @@ describe("Windows ProcessContainer Git", () => {
         windowsBinaries: { ffi: "", executor, resolvedFfi: "", resolvedExecutor: executor },
       },
     ],
-    [
-      "missing executor",
-      {
-        windowsBinaries: { ffi, executor, resolvedFfi: ffi, resolvedExecutor: null },
-      },
-    ],
   ] satisfies [string, Partial<MxcApi>][])(
     "refuses before launch with %s",
     async (_title, overrides) => {
@@ -413,6 +413,19 @@ describe("Windows ProcessContainer Git", () => {
       expect(result).not.toHaveProperty("afterExit");
       expect(run).not.toHaveBeenCalled();
       expect(await readdir(command.scratch)).toEqual([]);
+    },
+  );
+
+  it.each(["other", null])(
+    "does not require the executor resolver to return the packaged path (%s)",
+    async (resolvedExecutor) => {
+      expect(
+        await runWindows(
+          fake({
+            windowsBinaries: { ffi, executor, resolvedFfi: ffi, resolvedExecutor },
+          }),
+        ),
+      ).toMatchObject({ ok: true, data: "git output\n" });
     },
   );
 
@@ -440,9 +453,29 @@ describe("Windows ProcessContainer Git", () => {
       "UI isolation is degraded",
     ],
     [
+      "malformed platform support",
+      {
+        getPlatformSupport: () => ({
+          ...support,
+          isolationWarnings: [1] as never,
+        }),
+      },
+      "MXC returned malformed isolation warnings.",
+    ],
+    [
       "request probe",
       { probe: () => ({ ...available, warnings: [`Rules degraded: ${"x".repeat(500)}`] }) },
       `Rules degraded: ${"x".repeat(484)}`,
+    ],
+    [
+      "string request probe warning",
+      { probe: () => ({ ...available, warnings: "Rules degraded" }) as never },
+      "Rules degraded",
+    ],
+    [
+      "malformed request probe warnings",
+      { probe: () => ({ ...available, warnings: [1] }) as never },
+      "MXC returned malformed isolation warnings.",
     ],
   ] satisfies [string, Partial<MxcApi>, string][])(
     "refuses before launch with bounded warnings from %s",
@@ -473,8 +506,9 @@ describe("Windows ProcessContainer Git", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("keeps the platform PSEC reason ahead of a clean MXC probe", async () => {
+  it("keeps the platform PSEC reason and does not probe an unsupported request", async () => {
     const run = vi.fn(passingRun);
+    const probe = vi.fn(() => available);
     expect(
       await runWindows(
         fake({
@@ -483,6 +517,7 @@ describe("Windows ProcessContainer Git", () => {
             isSupported: false,
             reason: "PSEC is not enabled",
           }),
+          probe,
           run,
         }),
       ),
@@ -493,6 +528,31 @@ describe("Windows ProcessContainer Git", () => {
       error: "PSEC is not enabled",
     });
     expect(run).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("keeps a string platform warning together and does not probe", async () => {
+    const run = vi.fn(passingRun);
+    const probe = vi.fn(() => available);
+    expect(
+      await runWindows(
+        fake({
+          getPlatformSupport: () => ({
+            ...support,
+            isolationWarnings: "UI isolation is degraded" as never,
+          }),
+          probe,
+          run,
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      refused: "mxc-unavailable",
+      code: null,
+      error: "UI isolation is degraded",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -608,14 +668,11 @@ describe("Windows ProcessContainer Git", () => {
     expect(await readdir(command.scratch)).toEqual([]);
   });
 
-  it("refuses a clone config above the snapshot limit before launch", async () => {
+  it("checks a clone config above 64 KiB without refusing it", async () => {
     await writeFile(config, "x".repeat(77 * 1024));
     const run = vi.fn(passingRun);
-    expect(await runWindows(fake({ run }))).toMatchObject({
-      refused: "setup-failed",
-      error: expect.stringContaining("64 KiB"),
-    });
-    expect(run).not.toHaveBeenCalled();
+    expect(await runWindows(fake({ run }))).toMatchObject({ ok: true, data: "git output\n" });
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("checks both Windows command lines before launch, including executable, spaces and terminator", async () => {
@@ -880,10 +937,8 @@ describe("Windows ProcessContainer Git", () => {
             const files = await proofFiles(request);
             await writeFile(files.inside, "x");
             if (scenario === "config read denied") {
-              vi.mocked(fs.readFile).mockImplementation((path, options) =>
-                path === config
-                  ? Promise.reject(Object.assign(new Error("access denied"), { code: "EACCES" }))
-                  : nativeFs.readFile(path, options),
+              vi.mocked(fs.open).mockRejectedValueOnce(
+                Object.assign(new Error("access denied"), { code: "EACCES" }),
               );
             } else {
               const check = dirname(files.outside);
@@ -920,10 +975,10 @@ describe("Windows ProcessContainer Git", () => {
       { ...command, timeoutMs: 300 },
     );
     const temp = await call.promise;
-    expect(timer).toHaveBeenCalledWith(expect.any(Function), 800);
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 2_300);
     const finished = vi.fn();
     void stalled.then(finished);
-    await vi.advanceTimersByTimeAsync(799);
+    await vi.advanceTimersByTimeAsync(2_299);
     expect(finished).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(await stalled).toMatchObject({ ...unknown, cleanup: { failed: [temp] } });
