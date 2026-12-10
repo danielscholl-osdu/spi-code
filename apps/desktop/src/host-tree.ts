@@ -21,6 +21,8 @@ export const DESCENDANT_REAP_MS = DESCENDANT_IDENTIFY_MS + DESCENDANT_KILL_MS;
 /** Capture, the host's grace and kill wait, then the reap's own wait; the reap never extends it. */
 export const QUIT_BUDGET_MS =
   DESCENDANT_CAPTURE_MS + HOST_STOP_GRACE_MS + HOST_KILL_WAIT_MS + DESCENDANT_REAP_MS;
+/** Three attempts and their backoff fit the 30 s listener scan. */
+const WINDOWS_PROCESS_QUERY_ATTEMPT_MS = 10_000;
 /**
  * Quit's configured shutdown budget: the window's acknowledgement, the host tree's budget, then
  * the lease release's wait. It excludes macOS's 5000 ms busy timeout, which bounds a competing
@@ -59,7 +61,7 @@ export async function queryWindowsProcesses(
   for (let attempt = 1; attempt <= 3; attempt++) {
     let timeout: number;
     try {
-      timeout = Math.min(15_000, remaining());
+      timeout = Math.min(WINDOWS_PROCESS_QUERY_ATTEMPT_MS, remaining());
     } catch (error) {
       if (!errors.length) throw error;
       break;
