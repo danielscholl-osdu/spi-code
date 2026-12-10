@@ -1,8 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { randomUUID } from "node:crypto";
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import type { ContainerRequest, ExecutionResult } from "@microsoft/mxc-sdk/v1";
 import { buildSandboxConfig, canonicalSandboxWorkspace, quoteShell } from "../copilot/sandbox.js";
@@ -136,9 +136,8 @@ const uncertain: ConfinedResult = {
 /** The wrapper's own exits, before Git starts. */
 const canaryWritten = 97;
 const canaryNotDenied = 98;
-const windowsHostMarginMs = 500;
+const windowsHostMarginMs = 2_000;
 const windowsCommandLineLimit = 32_767;
-const configSnapshotLimit = 64 * 1024;
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -249,16 +248,34 @@ async function outsideExists(check: string, path: string): Promise<boolean> {
   return exists(path);
 }
 
-async function configSnapshot(path: string): Promise<Buffer | "too-large" | undefined> {
+async function configSnapshot(path: string): Promise<string | undefined> {
+  let file: Awaited<ReturnType<typeof open>> | undefined;
   try {
     if (!(await atRecordedPath(path, false))) return undefined;
-    if ((await lstat(path)).size > configSnapshotLimit) return "too-large";
-    const bytes = await readFile(path);
-    return bytes.length > configSnapshotLimit ? "too-large" : bytes;
+    file = await open(path, "r");
+    const digest = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let position = 0;
+    for (;;) {
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, position);
+      if (bytesRead === 0) break;
+      digest.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    return digest.digest("hex");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
+  } finally {
+    await file?.close();
   }
+}
+
+function warningList(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value) && value.every((warning) => typeof warning === "string")) return value;
+  return ["MXC returned malformed isolation warnings."];
 }
 
 async function runWindows(
@@ -271,15 +288,14 @@ async function runWindows(
   if (
     !binaries?.resolvedFfi ||
     binaries.resolvedFfi !== binaries.ffi ||
-    !binaries.resolvedExecutor ||
-    binaries.resolvedExecutor !== binaries.executor ||
+    !binaries.executor ||
     !mxc.probe
   )
     return windowsUnavailable("MXC did not resolve to SPI Code's packaged native files.");
 
   const git = join(command.clone, ".git");
   const config = join(git, "config");
-  let configBefore: Buffer;
+  let configBefore: string;
   try {
     const recorded = await Promise.all([
       atRecordedPath(command.clone, true),
@@ -288,9 +304,6 @@ async function runWindows(
     ]);
     if (!recorded.every(Boolean)) return refuse("workspace-not-trusted");
     const snapshot = await configSnapshot(config);
-    if (snapshot === "too-large") {
-      return refuse("setup-failed", "The clone's Git config exceeds 64 KiB.");
-    }
     if (!snapshot) return refuse("workspace-not-trusted");
     configBefore = snapshot;
   } catch {
@@ -356,13 +369,23 @@ async function runWindows(
   };
   try {
     const support = mxc.getPlatformSupport();
-    const probe = mxc.probe(request);
-    const warnings = [...(support.isolationWarnings ?? []), ...(probe.warnings ?? [])];
+    const methods = support?.availableMethods;
     if (
-      support.isSupported !== true ||
-      !Array.isArray(support.availableMethods) ||
-      !support.availableMethods.includes("processcontainer") ||
-      support.isolationTier !== "base-container" ||
+      support?.isSupported !== true ||
+      !Array.isArray(methods) ||
+      !methods.includes("processcontainer") ||
+      support.isolationTier !== "base-container"
+    ) {
+      const reason = support?.unavailableReasons?.processcontainer || support?.reason;
+      return windowsUnavailable(reason);
+    }
+    const supportWarnings = warningList(support.isolationWarnings);
+    if (supportWarnings.length > 0) {
+      return windowsUnavailable(supportWarnings.join("\n"));
+    }
+    const probe = mxc.probe(request);
+    const warnings = warningList(probe.warnings);
+    if (
       probe.tier !== "base-container" ||
       probe.needsDaclAugmentation !== false ||
       probe.error !== undefined ||
@@ -400,8 +423,7 @@ async function runWindows(
   if (
     outsideWritten ||
     !insideWritten ||
-    !Buffer.isBuffer(configAfter) ||
-    !configAfter.equals(configBefore) ||
+    configAfter !== configBefore ||
     offset === 0 ||
     result.warnings.length > 0
   )

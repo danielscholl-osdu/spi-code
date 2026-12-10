@@ -918,7 +918,7 @@ export async function packageDesktop(platform = process.platform) {
     const { windowsConfinementEnabled } = await import(
       "../packages/host/dist/scopes/windows-confinement.js"
     );
-    if (windows && windowsConfinementEnabled(env)) {
+    if (windows && windowsConfinementEnabled()) {
       execFileSync(
         process.execPath,
         [
