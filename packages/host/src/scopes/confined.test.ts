@@ -531,6 +531,35 @@ describe("Windows ProcessContainer Git", () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it("normalizes MXC's ProcessContainer PSEC reason before probing", async () => {
+    const reason =
+      "No supported Windows containment backend is available; ProcessContainer requires PSEC";
+    const run = vi.fn(passingRun);
+    const probe = vi.fn(() => available);
+    expect(
+      await runWindows(
+        fake({
+          getPlatformSupport: () => ({
+            ...support,
+            isSupported: false,
+            availableMethods: ["hyperlight", "wslc"],
+            reason,
+            unavailableReasons: { processcontainer: reason },
+          }),
+          probe,
+          run,
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      refused: "mxc-unavailable",
+      code: null,
+      error: `PSEC is not enabled. ${reason}`,
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it("keeps a string platform warning together and does not probe", async () => {
     const run = vi.fn(passingRun);
     const probe = vi.fn(() => available);
