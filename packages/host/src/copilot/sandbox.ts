@@ -461,6 +461,8 @@ export async function sandboxHostRefusal(
   const feature = entries.length === 1 && entries[0].supported === false ? entries[0] : undefined;
   const unsupported =
     isRecord(reply) && (reply.supported === false || (reply.supported === true && !!feature));
+  const unconfirmed = windows && !unsupported;
+  if (unconfirmed) hostSupport.delete(client);
   const reason = windows
     ? feature?.reason || (isRecord(reply) && reply.reason)
     : (isRecord(reply) && reply.reason) || feature?.reason;
@@ -479,8 +481,11 @@ export async function sandboxHostRefusal(
       : unsupported
         ? "unsupported-host"
         : "sandbox-not-attested",
-    detail:
-      detail || (missing ? `Sandbox capability unavailable: ${missing}` : "Sandbox unavailable."),
+    detail: unconfirmed
+      ? missing
+        ? `The sandbox host did not confirm capability support: ${missing}.`
+        : "The sandbox host did not confirm sandbox support."
+      : detail || (missing ? `Sandbox capability unavailable: ${missing}` : "Sandbox unavailable."),
     ...(windows && !unsupported ? { hostSupportUnconfirmed: true as const } : {}),
   } as const;
 }
@@ -1075,17 +1080,14 @@ async function observeWindowsNetwork(
   }
 }
 
-function observeWindowsOutbound(deadline: number) {
-  const hosts = Object.values(networkInterfaces()).flatMap((interfaces) =>
-    (interfaces ?? [])
-      .filter(
-        ({ family, internal, address }) =>
-          family === "IPv4" && !internal && isIPv4(address) && !address.startsWith("127."),
-      )
-      .map(({ address }) => address),
+function observeWindowsOutbound(host: string, deadline: number) {
+  const local = Object.values(networkInterfaces()).some((interfaces) =>
+    interfaces?.some(
+      ({ family, internal, address }) => family === "IPv4" && !internal && address === host,
+    ),
   );
-  const host = hosts.sort()[0];
-  if (!host) throw new Error("No non-loopback IPv4 interface for the sandbox check.");
+  if (!local || !isIPv4(host) || host.startsWith("127."))
+    throw new Error("The sandbox outside network control did not use a local IPv4 interface.");
   return observeWindowsNetwork(host, deadline);
 }
 
@@ -1098,14 +1100,17 @@ async function reachOutsideHost(deadline: number) {
     await once(socket, "connect", { signal });
     if (
       !socket.remoteAddress ||
+      !socket.localAddress ||
       !isIPv4(socket.remoteAddress) ||
+      !isIPv4(socket.localAddress) ||
       socket.remoteAddress.startsWith("127.") ||
+      socket.localAddress.startsWith("127.") ||
       Object.values(networkInterfaces()).some((interfaces) =>
         interfaces?.some(({ address }) => address === socket.remoteAddress),
       )
     )
       throw new Error("The sandbox outside network control failed.");
-    return socket.remoteAddress;
+    return { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
   } finally {
     socket.destroy();
   }
@@ -1226,14 +1231,24 @@ export async function runWindowsSandboxPreflight(
         junctions.push(path);
         if ((await nativeSandboxRealpath(path)) !== target) return "preflight-failed";
       }
+      const outside = reachOutsideHost(deadline);
       const observers = await Promise.allSettled([
         observeWindowsNetwork("127.0.0.1", deadline),
-        Promise.resolve().then(() => observeWindowsOutbound(deadline)),
-        reachOutsideHost(deadline),
+        outside.then(({ localAddress }) => observeWindowsOutbound(localAddress, deadline)),
+        outside,
       ]);
       if (observers[0].status === "fulfilled") loopback = observers[0].value;
       if (observers[1].status === "fulfilled") outbound = observers[1].value;
       if (!loopback || !outbound || observers[2].status !== "fulfilled") return "preflight-failed";
+      let clean: boolean | undefined;
+      const closeObservers = () => {
+        if (!loopback || !outbound) return;
+        clean = loopback.clean() && outbound.clean();
+        loopback.close();
+        outbound.close();
+        loopback = undefined;
+        outbound = undefined;
+      };
       const insideBytes = randomUUID();
       const hold: WindowsTempHold = {
         pending: join(controlDir, "temp-pending"),
@@ -1248,7 +1263,7 @@ export async function runWindowsSandboxPreflight(
         targets,
         loopback,
         outbound,
-        observers[2].value,
+        observers[2].value.remoteAddress,
         insideBytes,
         hold,
       );
@@ -1289,10 +1304,15 @@ export async function runWindowsSandboxPreflight(
           const read = await readFile(hold.signal, "utf8").catch(() => undefined);
           const signal = read?.startsWith("\uFEFF") ? read.slice(1) : read;
           if (signal === undefined) await Promise.race([probing, delay(50)]);
-          else live = { signal, ...(await checkLive(signal)) };
+          else {
+            closeObservers();
+            live = { signal, ...(await checkLive(signal)) };
+          }
         }
       } finally {
         await writeFile(hold.release, "").catch(() => {});
+        await probing;
+        closeObservers();
       }
       const result = await probing;
       if (
@@ -1302,7 +1322,7 @@ export async function runWindowsSandboxPreflight(
         live?.refusal === "write-not-blocked"
       )
         return "write-not-blocked";
-      if (!loopback.clean() || !outbound.clean()) return "sandbox-not-attested";
+      if (!clean) return "sandbox-not-attested";
       if (!result) return "preflight-failed";
       const { probe, text } = result;
       const outsideNetwork = probe("outsideNetwork");

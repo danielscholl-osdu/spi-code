@@ -304,6 +304,7 @@ export class CopilotRuntime {
   private pending: Promise<unknown> = Promise.resolve();
   private readonly tokens = new Set<string>();
   private readonly threadSessions = new Map<string, ThreadCopilotSession>();
+  private readonly openingThreads = new Map<CopilotClient, number>();
   private threadIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
   private packagesLinked = false;
@@ -482,23 +483,21 @@ export class CopilotRuntime {
     workspace: SandboxWorkspace,
     options: ThreadSessionOptions,
   ): Promise<ThreadCopilotSession> {
-    return this.serialize(async () => {
-      const canonical = await canonicalSandboxWorkspace(workspace);
-      const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
-      await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
-      const confined = confinedHost();
-      let { client, token } = await this.acquire("thread");
-      clearTimeout(this.threadIdleTimer);
-      let released = false;
-      let opened: ThreadCopilotSession | undefined;
-      // A forced stop retires the client through the runtime, so its Packages link goes with it.
-      const forceStop = async () => {
-        if (opened && this.threadSessions.get(opened.sessionId) === opened)
-          this.threadSessions.delete(opened.sessionId);
-        if (this.client === client) await this.disposeClient(true);
-        else await client.forceStop();
-      };
-      try {
+    return this.openThread(workspace, options);
+  }
+
+  private async openThread(
+    workspace: SandboxWorkspace,
+    options: ThreadSessionOptions,
+  ): Promise<ThreadCopilotSession> {
+    const canonical = await canonicalSandboxWorkspace(workspace);
+    const canaryRoot = join(this.options.appDataDir, "sandbox-checks");
+    await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
+    const confined = confinedHost();
+    const prepare = () =>
+      this.serialize(async () => {
+        let { client, token } = await this.acquire("thread");
+        clearTimeout(this.threadIdleTimer);
         if (options.resumeId !== undefined) {
           const previous = this.threadSessions.get(options.resumeId);
           this.threadSessions.delete(options.resumeId);
@@ -507,94 +506,145 @@ export class CopilotRuntime {
             ({ client, token } = await this.acquire("thread"));
           }
         }
-        const packages = confined ? await this.linkPackages() : undefined;
-        opened = await this.openSession(() =>
-          openSandboxedThread(
-            client,
-            token,
-            canonical,
-            {
-              canaryRoot,
-              tempPath: this.threadRuntimeTemp,
-              sessionState: join(this.options.appDataDir, "copilot", "session-state"),
-              ...(packages ? { packages } : {}),
-            },
-            options,
-            () => !released && this.client === client && connected(client),
-            (operation) =>
-              this.serialize(async () => {
-                await this.acquire("thread");
-                return operation();
-              }).catch((error: unknown) => {
+        this.openingThreads.set(client, (this.openingThreads.get(client) ?? 0) + 1);
+        try {
+          const packages = confined ? await this.linkPackages() : undefined;
+          return { client, packages, token };
+        } catch (error) {
+          this.finishThreadOpen(client);
+          throw error;
+        }
+      });
+    let prepared: Awaited<ReturnType<typeof prepare>>;
+    try {
+      prepared = await prepare();
+    } catch (error) {
+      let cleanupError: unknown;
+      if (confined && this.client && !this.shutdown.signal.aborted)
+        cleanupError = await this.unlinkWhenIdle(this.client).catch((failure: unknown) => failure);
+      if (cleanupError)
+        throw new AggregateError([error, cleanupError], "Copilot session cleanup failed.");
+      throw error;
+    }
+    const { client, token } = prepared;
+    let released = false;
+    let opened: ThreadCopilotSession | undefined;
+    let registered = false;
+    // A forced stop retires the client through the runtime, so its Packages link goes with it.
+    const forceStop = async () => {
+      if (opened && this.threadSessions.get(opened.sessionId) === opened)
+        this.threadSessions.delete(opened.sessionId);
+      if (this.client === client) await this.disposeClient(true);
+      else await client.forceStop();
+    };
+    try {
+      opened = await this.openSession(() =>
+        openSandboxedThread(
+          client,
+          token,
+          canonical,
+          {
+            canaryRoot,
+            tempPath: this.threadRuntimeTemp,
+            sessionState: join(this.options.appDataDir, "copilot", "session-state"),
+            ...(prepared.packages ? { packages: prepared.packages } : {}),
+          },
+          options,
+          () => !released && this.client === client && connected(client),
+          (operation) =>
+            this.serialize(async () => {
+              await this.acquire("thread");
+            })
+              .then(() => operation())
+              .catch((error: unknown) => {
                 throw redactError(error, new Set([token]));
               }),
-            process.platform,
-            this.shutdown.signal,
-            confined ? forceStop : undefined,
-          ),
-        );
-      } catch (error) {
-        if (confined && this.client && !this.shutdown.signal.aborted) {
-          try {
-            await this.unlinkWhenIdle(this.client);
-          } catch (cleanupError) {
-            throw new AggregateError([error, cleanupError], "Copilot session cleanup failed.");
-          }
-        }
-        throw error;
+          process.platform,
+          this.shutdown.signal,
+          confined ? forceStop : undefined,
+        ),
+      );
+      this.shutdown.signal.throwIfAborted();
+      if (this.client !== client || !connected(client))
+        throw new Error("Copilot session opening was interrupted.");
+      this.threadSessions.set(opened.sessionId, opened);
+      registered = true;
+      this.finishThreadOpen(client);
+    } catch (error) {
+      let cleanupError: unknown;
+      if (opened && !registered) {
+        cleanupError = await opened.release().catch((failure: unknown) => failure);
       }
-      const thread = opened;
-      this.threadSessions.set(thread.sessionId, thread);
-      const tokens = this.tokens;
-      return {
-        sessionId: thread.sessionId,
-        get connected() {
-          return thread.connected;
-        },
-        get sandbox() {
-          return thread.sandbox;
-        },
-        get sandboxRecovery() {
-          return thread.sandboxRecovery;
-        },
-        get sandboxFailure() {
-          const failure = redactError(thread.sandboxFailure, tokens);
-          return failure instanceof Error ? failure : undefined;
-        },
-        on: thread.on,
-        getEvents: thread.getEvents,
-        abort: thread.abort,
-        setModel: thread.setModel,
-        send: thread.send,
-        release: () => {
-          released = true;
-          return this.serialize(async () => {
-            try {
-              if (this.threadSessions.get(thread.sessionId) === thread) {
-                this.threadSessions.delete(thread.sessionId);
-                await this.detachThread(thread);
-              }
-            } finally {
-              if (confined) await this.unlinkWhenIdle(client);
-              else this.retireWhenIdle(client);
+      if (!registered) this.finishThreadOpen(client);
+      if (confined && this.client === client && !this.shutdown.signal.aborted) {
+        cleanupError ??= await this.unlinkWhenIdle(client).catch((failure: unknown) => failure);
+      }
+      if (cleanupError)
+        throw new AggregateError([error, cleanupError], "Copilot session cleanup failed.");
+      throw error;
+    }
+    const thread = opened;
+    const tokens = this.tokens;
+    return {
+      sessionId: thread.sessionId,
+      get connected() {
+        return thread.connected;
+      },
+      get sandbox() {
+        return thread.sandbox;
+      },
+      get sandboxRecovery() {
+        return thread.sandboxRecovery;
+      },
+      get sandboxFailure() {
+        const failure = redactError(thread.sandboxFailure, tokens);
+        return failure instanceof Error ? failure : undefined;
+      },
+      on: thread.on,
+      getEvents: thread.getEvents,
+      abort: thread.abort,
+      setModel: thread.setModel,
+      send: thread.send,
+      release: () => {
+        released = true;
+        return this.serialize(async () => {
+          try {
+            if (this.threadSessions.get(thread.sessionId) === thread) {
+              this.threadSessions.delete(thread.sessionId);
+              await this.detachThread(thread);
             }
-          });
-        },
-      };
-    });
+          } finally {
+            if (confined) await this.unlinkWhenIdle(client);
+            else this.retireWhenIdle(client);
+          }
+        });
+      },
+    };
+  }
+
+  private finishThreadOpen(client: CopilotClient) {
+    const remaining = (this.openingThreads.get(client) ?? 1) - 1;
+    if (remaining > 0) this.openingThreads.set(client, remaining);
+    else this.openingThreads.delete(client);
+  }
+
+  private hasThreadWork(client: CopilotClient) {
+    return (
+      this.openingThreads.has(client) || (this.client === client && this.threadSessions.size > 0)
+    );
   }
 
   private async unlinkWhenIdle(client: CopilotClient): Promise<void> {
     this.retireWhenIdle(client);
-    if (this.client === client && this.threadSessions.size === 0) await this.unlinkPackages();
+    if (this.client === client && !this.hasThreadWork(client)) await this.unlinkPackages();
   }
 
   private retireWhenIdle(client: CopilotClient): void {
-    if (this.client !== client || this.threadSessions.size > 0) return;
+    if (this.client !== client || this.hasThreadWork(client)) return;
     clearTimeout(this.threadIdleTimer);
     this.threadIdleTimer = setTimeout(() => {
       void this.serialize(async () => {
-        if (this.client === client && this.threadSessions.size === 0) await this.disposeClient();
+        if (this.client === client && !this.hasThreadWork(client)) await this.disposeClient();
       }).catch(() => console.error("Copilot runtime shutdown failed."));
     }, threadClientIdleMs);
     this.threadIdleTimer.unref();

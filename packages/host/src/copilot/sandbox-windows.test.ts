@@ -37,6 +37,7 @@ import capture from "../../test/fixtures/sandbox-windows-compile.json" with { ty
 import frames from "../../test/fixtures/sandbox-windows-network-frames.json" with { type: "json" };
 import turns from "../../test/fixtures/sandbox-windows-turn-compiles.json" with { type: "json" };
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
+import { CopilotRuntime, stubToolSource } from "./runtime.js";
 import {
   agreesWithSandboxDecision,
   buildWindowsSandboxConfig,
@@ -64,9 +65,32 @@ import {
 const network = vi.hoisted(() => ({
   githubReachable: true,
   interfaceAvailable: true,
+  localAddress: "192.0.2.20",
   clients: [] as Array<() => void>,
   listeners: [] as string[],
   closed: vi.fn(),
+}));
+
+const runtimeClient = vi.hoisted(() => ({
+  start: vi.fn(async () => {}),
+  stop: vi.fn(async () => [] as Error[]),
+  forceStop: vi.fn(async () => {}),
+  createSession: vi.fn(),
+  resumeSession: vi.fn(),
+}));
+
+vi.mock("@microsoft/copilot-sdk", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@microsoft/copilot-sdk")>()),
+  CopilotClient: class {
+    start = runtimeClient.start;
+    stop = runtimeClient.stop;
+    forceStop = runtimeClient.forceStop;
+    createSession = runtimeClient.createSession;
+    resumeSession = runtimeClient.resumeSession;
+    get rpc() {
+      return { ping: async () => ({}) };
+    }
+  },
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -97,20 +121,26 @@ vi.mock("node:net", async (importOriginal) => {
     ...net,
     createServer: (connected: (socket: EventEmitter & { end: () => void }) => void) => {
       const server = new EventEmitter();
+      let listenerIndex: number | undefined;
       return Object.assign(server, {
         listen: (_port: number, host: string) => {
-          network.clients[host === "127.0.0.1" ? 0 : 1] = () =>
+          listenerIndex = host === "127.0.0.1" ? 0 : 1;
+          network.clients[listenerIndex] = () =>
             connected(Object.assign(new EventEmitter(), { end: () => {} }));
           network.listeners.push(host);
           queueMicrotask(() => server.emit("listening"));
           return server;
         },
         address: () => ({ port: 32100 + network.clients.length }),
-        close: network.closed,
+        close: () => {
+          if (listenerIndex !== undefined) delete network.clients[listenerIndex];
+          network.closed();
+        },
       });
     },
     createConnection: ({ host }: { host: string }) => {
       const socket = Object.assign(new EventEmitter(), {
+        localAddress: network.localAddress,
         remoteAddress: "192.0.2.30",
         destroy: () => {},
       });
@@ -372,6 +402,11 @@ let grant: { path: string; contents: string };
 let packages: WindowsPackagesLink;
 
 beforeEach(async () => {
+  runtimeClient.start.mockClear();
+  runtimeClient.stop.mockClear();
+  runtimeClient.forceStop.mockClear();
+  runtimeClient.createSession.mockReset();
+  runtimeClient.resumeSession.mockReset();
   network.clients = [];
   network.listeners = [];
   network.closed.mockClear();
@@ -445,8 +480,12 @@ it("requires a resolved tool capability and caches valid host replies per runtim
       },
       "Missing shell support",
     ],
-    [{ ...report.hostSupport, capabilities: [] }, "Sandbox capability unavailable: shell", true],
-    [null, "Sandbox capability unavailable: shell", true],
+    [
+      { ...report.hostSupport, capabilities: [] },
+      "The sandbox host did not confirm capability support: shell.",
+      true,
+    ],
+    [null, "The sandbox host did not confirm capability support: shell.", true],
   ] as const) {
     const another = {
       rpc: { sandbox: { getHostSupport: async () => reply } },
@@ -473,6 +512,18 @@ it("requires a resolved tool capability and caches valid host replies per runtim
   await expect(windowsSandboxHostRefusal(never, "", "win32", 15)).resolves.toMatchObject({
     reason: "unsupported-windows-host",
   });
+  const transient = vi
+    .fn()
+    .mockResolvedValueOnce({ ...report.hostSupport, capabilities: [] })
+    .mockResolvedValue(report.hostSupport);
+  const retrying = {
+    rpc: { sandbox: { getHostSupport: transient } },
+  } as unknown as CopilotClient;
+  await expect(windowsSandboxHostRefusal(retrying, "", "win32")).resolves.toMatchObject({
+    hostSupportUnconfirmed: true,
+  });
+  await expect(windowsSandboxHostRefusal(retrying, "", "win32")).resolves.toBeUndefined();
+  expect(transient).toHaveBeenCalledTimes(2);
 });
 
 it.each(["denied_paths", "filesystem_enumeration"] as const)(
@@ -524,7 +575,7 @@ it.each(["rejection", "timeout", "malformed reply"] as const)(
       {
         rejection: "The sandbox host support check failed.",
         timeout: "The sandbox host support check timed out.",
-        "malformed reply": "Sandbox capability unavailable: shell",
+        "malformed reply": "The sandbox host did not confirm capability support: shell.",
       }[failure],
     );
   },
@@ -652,10 +703,12 @@ function run(
   const execute = executeWindows(adjust, () => writeCompile(sessionDir, policy, compile?.change));
   const reports: WindowsConfinedReport[] = [];
   const refusals: string[] = [];
+  const closedAtReport: number[] = [];
   return {
     execute,
     reports,
     refusals,
+    closedAtReport,
     sessionDir,
     result: runWindowsSandboxPreflight(
       { rpc: { tools: { execute } } } as unknown as CopilotSession,
@@ -668,18 +721,22 @@ function run(
       link ?? undefined,
       {
         sessionDir,
-        report: (report) => reports.push(report),
+        report: (report) => {
+          closedAtReport.push(network.closed.mock.calls.length);
+          reports.push(report);
+        },
         refuseEarlier: (cause) => refusals.push(cause),
       },
     ),
   };
 }
 
-it("requires both host listeners and GitHub, and uses the first sorted non-loopback IPv4", async () => {
+it("requires both host listeners and uses the address selected by the default route", async () => {
   const positive = run({});
   await expect(positive.result).resolves.toBeUndefined();
-  expect(network.listeners).toEqual(expect.arrayContaining(["127.0.0.1", "192.0.2.10"]));
-  expect(network.listeners).not.toContain("192.0.2.20");
+  expect(network.listeners).toEqual(expect.arrayContaining(["127.0.0.1", "192.0.2.20"]));
+  expect(network.listeners).not.toContain("192.0.2.10");
+  expect(positive.closedAtReport).toEqual([2]);
   const command = positive.execute.mock.calls[0]?.[0].arguments.command;
   expect(command).toContain("--resolve 'api.github.com:443:192.0.2.30'");
   expect(command).toContain("$_.CategoryInfo.Reason");
@@ -1480,6 +1537,28 @@ describe("a writable shell temp", () => {
     expect(check).toHaveBeenCalledExactlyOnceWith([signal, real]);
     expect(signal?.startsWith(join(packages.link, "sandbox.{"))).toBe(true);
     expect(real).toBe(signal?.replace(packages.link, packages.target));
+  });
+
+  it.each([
+    ["loopback", 0],
+    ["outbound", 1],
+  ] as const)("closes the %s listener before the live temp check", async (_name, listener) => {
+    const check = vi.fn(async (paths: readonly string[]) => {
+      expect(liveHold.waiting).toBe(true);
+      expect(network.closed).toHaveBeenCalledTimes(2);
+      network.clients[listener]?.();
+      return containerTempOnly(paths);
+    });
+    await expect(run({ liveTemp: {} }, check).result).resolves.toBeUndefined();
+    expect(check).toHaveBeenCalledOnce();
+  });
+
+  it("waits for the held shell to see its release before cleanup after an isolation error", async () => {
+    const check = vi.fn(async () => {
+      throw new Error("isolation failed");
+    });
+    await expect(run({ liveTemp: {} }, check).result).resolves.toBe("preflight-failed");
+    expect(liveHold.waiting).toBe(false);
   });
 
   it.each([
@@ -2615,7 +2694,18 @@ describe("Windows production proof with captured SDK replies", () => {
       const runtime = fake();
       const thread = await runtime.open();
       let withdraw = () => {};
+      let refresh = () => {};
       try {
+        const state = runtime.session.rpc.sandbox.getState;
+        const reads = state.mock.calls.length;
+        state.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              refresh = () => resolve(report.state);
+            }) as never,
+        );
+        runtime.emit(report.decisions[0]);
+        await vi.waitFor(() => expect(state).toHaveBeenCalledTimes(reads + 1));
         const update = runtime.session.rpc.options.update;
         const updates = update.mock.calls.length;
         update.mockImplementationOnce(
@@ -2642,6 +2732,7 @@ describe("Windows production proof with captured SDK replies", () => {
         expect(runtime.session.send).not.toHaveBeenCalled();
         expect(runtime.session.rpc.tools.execute).toHaveBeenCalledTimes(probes);
       } finally {
+        refresh();
         withdraw();
         await thread.release();
       }
@@ -2760,9 +2851,8 @@ describe("Windows production proof with captured SDK replies", () => {
   });
 
   onWindows("allows two Windows shell calls at the longest recorded duration", async () => {
-    const now = performance.now.bind(performance);
     let elapsed = 0;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
     const runtime = fake({
       duringCanaries: () => {
         elapsed += 23_400;
@@ -2778,6 +2868,121 @@ describe("Windows production proof with captured SDK replies", () => {
       }
     } finally {
       clock.mockRestore();
+    }
+  });
+
+  onWindows("does not queue thread opens or sends behind another Windows open", async () => {
+    const appDataDir = join(root, "concurrent-runtime");
+    await mkdir(appDataDir);
+    const runtime = new CopilotRuntime(
+      { appDataDir, capturedPath: "", cliPath: join(root, "copilot-runtime") },
+      async () => "synthetic-token",
+    );
+    const session = (sessionId: string, send = vi.fn(async () => `${sessionId}-message`)) => ({
+      sessionId,
+      on: vi.fn(),
+      getEvents: vi.fn(),
+      abort: vi.fn(),
+      send,
+      disconnect: vi.fn(async () => {}),
+      rpc: { options: { update: vi.fn(async () => ({ success: true })) } },
+    });
+    const delayed = Array.from({ length: 2 }, () => {
+      let finish = (_session: ReturnType<typeof session>) => {};
+      const promise = new Promise<ReturnType<typeof session>>((resolve) => {
+        finish = resolve;
+      });
+      return { finish, promise };
+    });
+    const send = vi.fn(async () => "first-message");
+    runtimeClient.createSession
+      .mockResolvedValueOnce(session("first", send))
+      .mockImplementationOnce(() => delayed[0]?.promise)
+      .mockImplementationOnce(() => delayed[1]?.promise);
+    vi.stubEnv("LOCALAPPDATA", join(root, "real-local"));
+    const where = { tempPath: workspace.tempPath };
+    const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+    const first = await runtime.openThreadSession(where, options);
+    const secondOpen = runtime.openThreadSession(where, options);
+    const thirdOpen = runtime.openThreadSession(where, options);
+    let reached = false;
+    let reply: unknown;
+    try {
+      reached = await vi
+        .waitFor(() => expect(runtimeClient.createSession).toHaveBeenCalledTimes(3))
+        .then(
+          () => true,
+          () => false,
+        );
+      if (reached) {
+        reply = await Promise.race([
+          first.send({ prompt: "fixture" }),
+          delay(1_000, "still waiting"),
+        ]);
+      }
+    } finally {
+      delayed[0]?.finish(session("second"));
+      delayed[1]?.finish(session("third"));
+    }
+    const opened = await Promise.all([secondOpen, thirdOpen]);
+    expect(reached).toBe(true);
+    expect(reply).toEqual({
+      messageId: "first-message",
+      sandbox: { kind: "not-confined", reason: "preflight-not-run" },
+    });
+    expect(send).toHaveBeenCalledOnce();
+    await Promise.all([first.release(), ...opened.map((thread) => thread.release())]);
+    await runtime.stop();
+  });
+
+  onWindows("does not queue an open behind another thread's held send", async () => {
+    const appDataDir = join(root, "held-send-runtime");
+    await mkdir(appDataDir);
+    const runtime = new CopilotRuntime(
+      { appDataDir, capturedPath: "", cliPath: join(root, "copilot-runtime") },
+      async () => "synthetic-token",
+    );
+    let finishSend = (_messageId: string) => {};
+    const heldSend = new Promise<string>((resolve) => {
+      finishSend = resolve;
+    });
+    const session = (sessionId: string, send = vi.fn(async () => `${sessionId}-message`)) => ({
+      sessionId,
+      on: vi.fn(),
+      getEvents: vi.fn(),
+      abort: vi.fn(),
+      send,
+      disconnect: vi.fn(async () => {}),
+      rpc: { options: { update: vi.fn(async () => ({ success: true })) } },
+    });
+    const send = vi.fn(() => heldSend);
+    runtimeClient.createSession
+      .mockResolvedValueOnce(session("first", send))
+      .mockResolvedValueOnce(session("second"));
+    vi.stubEnv("LOCALAPPDATA", join(root, "real-local"));
+    const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+    const first = await runtime.openThreadSession({ tempPath: workspace.tempPath }, options);
+    const sending = first.send({ prompt: "fixture" });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const secondOpen = runtime.openThreadSession({ tempPath: workspace.tempPath }, options);
+    let second: Awaited<typeof secondOpen> | undefined;
+    let reached = false;
+    try {
+      reached = await vi
+        .waitFor(() => expect(runtimeClient.createSession).toHaveBeenCalledTimes(2), {
+          timeout: 1_500,
+        })
+        .then(
+          () => true,
+          () => false,
+        );
+      expect(reached).toBe(true);
+    } finally {
+      finishSend("first-message");
+      await sending;
+      second = await secondOpen;
+      await Promise.all([first.release(), second.release()]);
+      await runtime.stop();
     }
   });
 
