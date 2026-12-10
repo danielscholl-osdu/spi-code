@@ -1,0 +1,93 @@
+<p align="center">
+  <img src="./assets/icons/spi-code-512.png" width="80" height="80" alt="SPI Code icon" />
+</p>
+
+<h1 align="center">SPI Code</h1>
+
+<p align="center">A desktop app for running the OSDU SPI program, with GitHub Copilot as its agent.</p>
+
+<p align="center">
+  <a href="https://github.com/danielscholl-osdu/spi-code/releases/latest"><strong>Download</strong></a> ·
+  <a href="./docs/install.md">Install</a> ·
+  <a href="https://github.com/danielscholl-osdu/spi-code/releases">Releases</a> ·
+  <a href="./design/spi-code-product-brief.md">Product brief</a>
+</p>
+
+SPI Code is for the person who keeps the SPI service forks in step with upstream OSDU, keeps the shared `spi-stack` environment deployable, and moves template and dependency changes across the fleet. It reads GitHub, GitLab and the environment on a schedule, shows what needs you today, and lets you work each item with Copilot in a thread that cites what it read.
+
+It runs on macOS on Apple silicon and on Windows x64. It uses the sign-ins you already have and adds none of its own.
+
+## What you get
+
+- **Today.** One list of what is yours to move, with tabs for Overview, Forks, Template, Stack, Releases and Security. Each row opens in place and leads to its evidence and out to the real PR, issue or run.
+- **A page for each service.** Its flow, its open work and its threads, pinned in the sidebar when you want it close.
+- **Upstream.** What is open upstream, what is queued and what has synced, by fork and by change.
+- **Threads with Copilot.** Ask about a failure, a PR or a release. Copilot reads through SPI Code's own tools and cites each result. On macOS, a code thread works in its own worktree inside a sandbox.
+- **Readiness.** Settings names what SPI Code still needs, such as gh signed in and a Copilot seat, with one action to fix each.
+- **Updates itself.** SPI Code downloads a new release in the background and installs it when you choose Restart or quit.
+
+## Install
+
+[Download the latest release](https://github.com/danielscholl-osdu/spi-code/releases/latest) and pick the file for your computer:
+
+| Platform | File | Notes |
+| --- | --- | --- |
+| macOS on Apple silicon | `SPI-Code-<version>-arm64.dmg` | Signed and notarized by Apple |
+| Windows x64 | `SPI-Code-<version>-x64.exe` | Not signed yet; installs per user, no administrator rights |
+
+Every release also carries `SHA256SUMS`, the checksums of its files.
+
+### macOS
+
+1. Download the `.dmg` file.
+2. Open it and drag SPI Code to Applications.
+3. Open SPI Code from Applications.
+
+### Windows
+
+1. Download the `.exe` file.
+2. Run it. SmartScreen shows "Windows protected your PC" because the installer is not signed yet. Choose More info, then Run anyway.
+3. The installer puts SPI Code in your own user profile and opens it.
+
+In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools there and runs no commands. Code threads on Windows come in a later release.
+
+### What you need
+
+- A GitHub account with a Copilot seat and access to the forks you run.
+- For upstream views, a GitLab account on `community.opengroup.org`.
+
+SPI Code signs in through the [GitHub CLI](https://cli.github.com) and the GitLab CLI. You don't need to install either first. On first launch, Settings opens on Readiness, which can install `gh` and `glab` and sign each in, with one action for anything still missing.
+
+### Updates
+
+SPI Code checks GitHub Releases while it runs and downloads a newer release in the background. When it is ready, a line above the sidebar footer reads "SPI Code X is ready" with Restart and Later. Choose Restart to update, or quit SPI Code and the update installs on quit. Settings → About shows the version and the update's state. SPI Code never restarts by itself, and your settings and threads stay.
+
+## Documentation
+
+- [Install SPI Code](./docs/install.md)
+- [Product brief](./design/spi-code-product-brief.md): what SPI Code is and why
+- [Product requirements](./design/spi-code-prd.md): requirements, milestones and checks
+- [Releases](./docs/release.md): how a release is cut and published
+
+## Build from source
+
+You need Node 24 or later and pnpm 10.
+
+```sh
+pnpm install
+pnpm build
+pnpm --filter @spi-code/desktop start   # run the app against the real host
+pnpm run check                          # lint, typecheck, tests and license headers
+pnpm run package:mac                    # unsigned arm64 DMG and ZIP
+pnpm run package:win                    # unsigned x64 NSIS installer and ZIP
+```
+
+[apps/desktop](./apps/desktop/README.md) and [apps/window](./apps/window/README.md) describe the two halves of the app.
+
+## Contributing
+
+Work on SPI Code is tracked in beads, built in separate worktrees by agents, reviewed by a second provider and landed by `scripts/land`. It does not take GitHub issues or pull requests. [docs/sdlc.md](./docs/sdlc.md) describes the flow.
+
+## License
+
+SPI Code is licensed under the [MIT License](./LICENSE).
