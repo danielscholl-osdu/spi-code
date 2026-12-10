@@ -43,7 +43,7 @@ interface DesktopWindow {
   focus(): void;
   hide(): void;
   on(event: "close", listener: (event: QuitEvent) => void): unknown;
-  on(event: "focus" | "query-session-end" | "session-end", listener: () => void): unknown;
+  on(event: "query-session-end" | "session-end", listener: () => void): unknown;
 }
 
 /** How long quit waits for the window to acknowledge what Today showed before the host stops. */
@@ -172,7 +172,6 @@ export function createLifecycle(
         event.preventDefault();
         value.hide();
       });
-      window.on("focus", noteAppUse);
       window.on("query-session-end", quitForSession);
       window.on("session-end", quitForSession);
       if (openRequested) {

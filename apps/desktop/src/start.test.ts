@@ -414,18 +414,23 @@ it("a macOS shutdown signal alone leaves desktop running", async () => {
 it.each([
   "activate",
   "focus",
+  "second launch",
   "close",
   "tray Open",
   "tray Sweep now",
   "tray Quit",
   "Restart",
   "Restart turn count",
-] as const)("recovers from a cancelled macOS shutdown on %s", async (action) => {
+] as const)("handles a pending macOS shutdown hint on %s", async (action) => {
   const current = electron.current;
   if (!current) throw new Error("Missing Electron harness");
   vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
   const { install, prepareInstall, bind } = updateInstallSpy();
-  const tree = treeSpy();
+  let finishStop!: () => void;
+  const stop = new Promise<void>((resolve) => {
+    finishStop = resolve;
+  });
+  const tree = treeSpy(() => stop);
   const onError = vi.fn();
   const { createDesktop } = await import("./start.js");
   const { createSweepTray } = await import("./tray.js");
@@ -438,9 +443,10 @@ it.each([
   const close = { preventDefault: vi.fn() };
 
   current.powerMonitor.emit("shutdown");
-  const resumeUse = {
+  const actions = {
     activate: () => current.app.emit("activate"),
     focus: () => window.emit("focus"),
+    "second launch": () => current.app.emit("second-instance"),
     close: () => window.emit("close", close),
     "tray Open": open,
     "tray Sweep now": () =>
@@ -455,8 +461,8 @@ it.each([
     Restart: () => expect(updates.restart(install)).toBe(true),
     "Restart turn count": () => updates.countTurns(),
   };
-  resumeUse[action]();
-  if (action === "activate" || action === "tray Open") {
+  actions[action]();
+  if (action === "activate" || action === "second launch" || action === "tray Open") {
     expect(window.show).toHaveBeenCalledOnce();
     expect(window.focus).toHaveBeenCalledOnce();
   }
@@ -464,14 +470,24 @@ it.each([
     expect(close.preventDefault).toHaveBeenCalledOnce();
     expect(window.hide).toHaveBeenCalledOnce();
   }
-  if (action !== "Restart" && action !== "tray Quit") {
+  if (action === "Restart" || action === "tray Quit") {
+    await vi.waitFor(() => expect(tree).toHaveBeenCalledOnce());
+  } else {
     expect(tree).not.toHaveBeenCalled();
-    current.app.emit("before-quit", { preventDefault: vi.fn() });
   }
+  const nativeQuit = { preventDefault: vi.fn() };
+  current.app.emit("before-quit", nativeQuit);
+  expect(nativeQuit.preventDefault).toHaveBeenCalledOnce();
+  finishStop();
   await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
   expect(tree).toHaveBeenCalledOnce();
-  expect(prepareInstall).toHaveBeenCalledTimes(action === "Restart" ? 0 : 1);
-  expect(install).toHaveBeenCalledExactlyOnceWith(action === "Restart", expect.any(Function));
+  if (action === "focus") {
+    expect(prepareInstall).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+  } else {
+    expect(prepareInstall).toHaveBeenCalledTimes(action === "Restart" ? 0 : 1);
+    expect(install).toHaveBeenCalledExactlyOnceWith(action === "Restart", expect.any(Function));
+  }
   expect(onError).not.toHaveBeenCalled();
 });
 
