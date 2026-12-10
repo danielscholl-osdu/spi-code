@@ -376,20 +376,25 @@ async function runWindows(
   try {
     const support = mxc.getPlatformSupport();
     const methods = support?.availableMethods;
-    if (
+    const supportUnavailable =
       support?.isSupported !== true ||
       !Array.isArray(methods) ||
       !methods.includes("processcontainer") ||
-      support.isolationTier !== "base-container"
+      support.isolationTier !== "base-container";
+    const supportReason = support?.unavailableReasons?.processcontainer || support?.reason;
+    if (
+      supportUnavailable &&
+      typeof supportReason === "string" &&
+      supportReason.trim().length > 0
     ) {
-      const reason = support?.unavailableReasons?.processcontainer || support?.reason;
-      return windowsUnavailable(reason);
+      return windowsUnavailable(supportReason);
     }
-    const supportWarnings = warningList(support.isolationWarnings);
-    if (supportWarnings.length > 0) {
+    const supportWarnings = warningList(support?.isolationWarnings);
+    if (!supportUnavailable && supportWarnings.length > 0) {
       return windowsUnavailable(supportWarnings.join("\n"));
     }
     const probe = mxc.probe(request);
+    if (supportUnavailable) return windowsUnavailable(probe.error);
     const warnings = warningList(probe.warnings);
     if (
       probe.tier !== "base-container" ||
