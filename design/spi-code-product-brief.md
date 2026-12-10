@@ -100,7 +100,7 @@ SPI Code is assembled from code that already runs. The table names each source a
 
 SPI Code is MIT-licensed from its first commit. Keelson and keelson-rib-spi are Apache-2.0, and SPI Code's author holds their copyright: every human commit in both repositories is his, and the rest are Dependabot and GitHub Actions. Code extracted, copied or ported from them enters SPI Code under MIT, with an MIT header naming Daniel Scholl in each file; `AGENTS.md` gives the header. The source repositories keep Apache-2.0. T3 Code and the Copilot SDK are MIT already. osdu-spi and osdu-spi-stack are read and called, not copied, so their terms do not reach SPI Code's source.
 
-The plan is to make SPI Code private if it works. MIT allows that. Copied T3 Code files keep T3 Tools Inc.'s copyright and permission notice, and the packaged app ships a third-party notices file, whether the repository is public or private. Making the repository private stops only later versions: any commit or build published under MIT stays usable under MIT by whoever has it. If no public window is wanted, the repository starts private.
+The repository is public. Copied T3 Code files keep T3 Tools Inc.'s copyright and permission notice, and the packaged app ships a third-party notices file.
 
 ## Milestones
 
@@ -142,13 +142,11 @@ These are decided exclusions. Items still being decided are under Open questions
 | Question | Why it matters | Settled by |
 |---|---|---|
 | Whether a Prove fix on the release PR's head branch is also applied to `fork_integration` | The PRD settles where each cascade fix lands (CT-02). After a release merges, `integration-cleanup.yml` resets `fork_integration` to `main`, which may make a back-port redundant. But if the release PR is closed instead of merged, the fix is lost. | Maintainer, with the osdu-spi workflow owners, before M5 |
-| Host as a utilityProcess or a Node child | Decides how the Copilot binary and `node:sqlite` run in a signed build | M0 spike |
-| Per-session token provider | The SDK marks it experimental; the fallback is a client-level token | M0 spike |
-| Re-sign the Copilot binary or keep GitHub's signature | Notarization and Gatekeeper behavior | M0 spike |
 | The Copilot SDK's sandbox on Windows 11 | Until it is observed there, a Windows thread asks and reads, with no shell or file tools | The threads epic's Windows checks |
 | Environment refresh and upgrade as Change or Consequential | The PRD ships them at M4 as Change, since the rib already sends them as single GitHub dispatches; reset arrives at M6 as Consequential | Maintainer, before M4 |
-| When the repository goes private | Everything published before then stays MIT for anyone who has it | Maintainer, by M7 when a second engineer installs it |
 | When the rib retires | Two codebases carry adapters until it does | After a release cycle of daily use |
+
+Settled since: the host runs as an Electron `utilityProcess` (PRD PM-02); the gh token binds to each session through `github.token`, not a per-session token provider (PRD CP-03); and the Copilot runtime keeps GitHub's signatures ([M0 macOS signing](../docs/decisions/m0-host-and-signing.md)).
 
 ## Document set
 
