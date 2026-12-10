@@ -871,6 +871,10 @@ export async function openSandboxedThread(
       (windows ? windowsProofMs : retryAfterOpen ? openingProofMs : sandboxTimeoutMs);
     retryAfterOpen = false;
     await Promise.race([withdrawal, stopping]);
+    if (!active()) {
+      options.onSandboxRetryFailed?.(sandboxUnavailable("session-released"));
+      return;
+    }
     withdrawal = undefined;
     await refresh;
     if (!active()) {

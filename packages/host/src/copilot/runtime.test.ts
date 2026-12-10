@@ -1368,6 +1368,44 @@ describe("Copilot runtime boundary", () => {
     await vi.waitFor(async () => expect(await confined.linked()).toBe(false));
   });
 
+  it("does not unlink Packages while another open is linking", async () => {
+    await using confined = await confinedRuntime("spicode-packages-concurrent-open-");
+    const { runtime, workspace, options } = confined;
+    let failFirst = (_error: unknown) => {};
+    const firstSession = new Promise<ReturnType<typeof openedThread>>((_resolve, reject) => {
+      failFirst = reject;
+    });
+    fake.createSession
+      .mockImplementationOnce(() => firstSession)
+      .mockResolvedValueOnce(openedThread());
+    const firstOpen = runtime.openThreadSession(workspace, options);
+    firstOpen.catch(() => {});
+    await vi.waitFor(() => expect(fake.createSession).toHaveBeenCalledOnce());
+    let resumeLink = () => {};
+    const pausedLink = new Promise<void>((resolve) => {
+      resumeLink = resolve;
+    });
+    linkSpy.mockImplementationOnce(async (...args) => {
+      await pausedLink;
+      return actualLink(...args);
+    });
+    const secondOpen = runtime.openThreadSession(workspace, options);
+    let second: Awaited<typeof secondOpen> | undefined;
+    try {
+      await vi.waitFor(() => expect(linkSpy).toHaveBeenCalledTimes(2));
+      failFirst(new Error("first open failed"));
+      await expect(firstOpen).rejects.toThrow("first open failed");
+      expect(unlinkSpy).not.toHaveBeenCalled();
+      resumeLink();
+      second = await secondOpen;
+      await expect(confined.linked()).resolves.toBe(true);
+    } finally {
+      resumeLink();
+      second ??= await secondOpen.catch(() => undefined);
+      if (second) await second.release();
+    }
+  });
+
   it("unlinks the Packages link when a failed opening proof force-stops the client", async () => {
     await using confined = await confinedRuntime("spicode-packages-forced-");
     const { runtime, workspace, options } = confined;
