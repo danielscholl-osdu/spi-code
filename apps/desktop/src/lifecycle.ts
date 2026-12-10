@@ -43,7 +43,7 @@ interface DesktopWindow {
   focus(): void;
   hide(): void;
   on(event: "close", listener: (event: QuitEvent) => void): unknown;
-  on(event: "query-session-end" | "session-end", listener: () => void): unknown;
+  on(event: "focus" | "query-session-end" | "session-end", listener: () => void): unknown;
 }
 
 /** How long quit waits for the window to acknowledge what Today showed before the host stops. */
@@ -75,10 +75,16 @@ export function createLifecycle(
   let window: DesktopWindow | undefined;
   let openRequested = false;
   let ending: QuitMode | undefined;
+  // macOS can cancel shutdown without notifying Electron, which also gives before-quit no reason.
+  let sessionEndPending = false;
   let stopped = false;
   let shutdown: Promise<void> | undefined;
+  const noteAppUse = () => {
+    sessionEndPending = false;
+  };
   const open = () => {
     if (ending) return;
+    noteAppUse();
     if (!window || window.isDestroyed()) {
       openRequested = true;
       return;
@@ -112,12 +118,14 @@ export function createLifecycle(
     stopped = true;
   };
   const markSessionEnd = () => {
-    ending = "session";
+    if (ending) ending = "session";
+    else sessionEndPending = true;
   };
   const quit = (mode: QuitMode, update?: InstallUpdate) => {
-    if (mode === "session") markSessionEnd();
+    if (mode === "session") ending = "session";
     if (shutdown) return shutdown;
     ending ??= mode;
+    sessionEndPending = false;
     const install = ending === "quit" ? options.prepareInstall?.() : update;
     options.onQuitStart?.();
     shutdown = Promise.resolve().then(async () => {
@@ -143,13 +151,14 @@ export function createLifecycle(
   app.on("before-quit", (event) => {
     if (stopped) return;
     event.preventDefault();
-    void quit("quit").catch(options.onError);
+    void quit(sessionEndPending ? "session" : "quit").catch(options.onError);
   });
   return {
     open,
     quit: () => quit("quit"),
     ending: () => ending,
     markSessionEnd,
+    noteAppUse,
     restart(install: InstallUpdate) {
       if (ending) return false;
       void quit("restart", install).catch(options.onError);
@@ -159,9 +168,11 @@ export function createLifecycle(
       window = value;
       window.on("close", (event) => {
         if (ending) return;
+        noteAppUse();
         event.preventDefault();
         value.hide();
       });
+      window.on("focus", noteAppUse);
       window.on("query-session-end", quitForSession);
       window.on("session-end", quitForSession);
       if (openRequested) {
