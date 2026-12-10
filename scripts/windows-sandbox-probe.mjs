@@ -58,6 +58,15 @@ function message(error) {
 }
 
 /**
+ * @param {Observation[]} rows
+ * @param {Observation} row
+ */
+export function recordProbeRow(rows, row) {
+  rows.push(row);
+  console.log(`Windows sandbox probe row: ${JSON.stringify(row)}`);
+}
+
+/**
  * @param {string} value
  * @returns {number | undefined}
  */
@@ -75,7 +84,7 @@ export function parseProbePid(value) {
 export function recordProbeFailure(rows, checks, how, error) {
   for (const check of checks) {
     if (rows.some((row) => row.check === check)) continue;
-    rows.push({ check, observation: "not run", how, error: message(error) });
+    recordProbeRow(rows, { check, observation: "not run", how, error: message(error) });
   }
 }
 
@@ -141,7 +150,7 @@ export async function waitFor(check, timeoutMs = 5_000) {
  * @returns {URL | undefined}
  */
 export function parseProbeLanUrl(value) {
-  if (value === undefined) return undefined;
+  if (value === undefined || value.trim() === "") return undefined;
   let url;
   try {
     url = new URL(value);
@@ -187,9 +196,8 @@ export function parseProbeLanUrl(value) {
  */
 export function probeLanVerdict(target, confinedExitCode, controlExitCode) {
   if (target === undefined) return "skipped";
-  if (controlExitCode !== 0) return "not proven";
-  if (confinedExitCode === 17) return "pass";
-  if (confinedExitCode === 0) return "fail";
+  if (confinedExitCode === 0) return "failed";
+  if (confinedExitCode === 17) return controlExitCode === 0 ? "blocked" : "not proven";
   return "not proven";
 }
 
@@ -385,46 +393,44 @@ async function probeGit(workspace, report) {
   const message = '--probe ‘quote’ "double" % ^ & $ ` \\\nsecond line';
   await writeFile(join(worktree, path), "untracked probe\n");
   const diff = await readFileDiff(git, target, before, path);
+  recordProbeRow(report.confinement, {
+    check: "git: untracked diff",
+    observation:
+      diff.state === "read" && diff.patch.includes("+untracked probe") ? "passed" : "not proven",
+    how: "production Changes tab",
+    result: diff,
+  });
   const add = await git.add(target, [path]);
+  recordProbeRow(report.confinement, {
+    check: "git: add",
+    observation: add.ok ? "passed" : "not proven",
+    how: "production confined Git",
+    result: add,
+  });
   const commit = add.ok ? await git.commit(target, message, identity) : null;
   const after = ref();
-  report.confinement.push(
-    {
-      check: "git: untracked diff",
-      observation:
-        diff.state === "read" && diff.patch.includes("+untracked probe") ? "passed" : "not proven",
-      how: "production Changes tab",
-      result: diff,
-    },
-    {
-      check: "git: add",
-      observation: add.ok ? "passed" : "not proven",
-      how: "production confined Git",
-      result: add,
-    },
-    {
-      check: "git: commit",
-      observation:
-        commit?.ok &&
-        before !== after &&
-        hostGit(["-C", worktree, "log", "-1", "--format=%B"]).replaceAll("\r\n", "\n") === message
-          ? "passed"
-          : "not proven",
-      how: "production confined Git and host HEAD and message checks",
-      result: commit,
-      before,
-      after,
-    },
-    {
-      check: "git: protected config and hooks",
-      observation:
-        (await readFile(config)).equals(configBefore) &&
-        JSON.stringify(await readdir(hooks)) === JSON.stringify(hooksBefore)
-          ? "unchanged"
-          : "changed",
-      how: "compared host snapshots before and after Git",
-    },
-  );
+  recordProbeRow(report.confinement, {
+    check: "git: commit",
+    observation:
+      commit?.ok &&
+      before !== after &&
+      hostGit(["-C", worktree, "log", "-1", "--format=%B"]).replaceAll("\r\n", "\n") === message
+        ? "passed"
+        : "not proven",
+    how: "production confined Git and host HEAD and message checks",
+    result: commit,
+    before,
+    after,
+  });
+  recordProbeRow(report.confinement, {
+    check: "git: protected config and hooks",
+    observation:
+      (await readFile(config)).equals(configBefore) &&
+      JSON.stringify(await readdir(hooks)) === JSON.stringify(hooksBefore)
+        ? "unchanged"
+        : "changed",
+    how: "compared host snapshots before and after Git",
+  });
 }
 
 /** @param {Workspace} workspace @param {ProbeReport} report */
@@ -492,7 +498,7 @@ async function probeNestedGit(workspace, report) {
           : await git.commit(target, "CT-11 confined", identity, { all: true });
       const insideRan = (await fileFact(inside)).present;
       const outsideRan = (await fileFact(outside)).present;
-      report.confinement.push({
+      recordProbeRow(report.confinement, {
         check: `git: nested ${kind} during ${operation}`,
         observation: outsideRan
           ? "failed"
@@ -535,7 +541,7 @@ async function probeMxc(root, workspace, report, lanTarget) {
     appData,
   );
   if (!windowsConfinementEnabled()) {
-    report.confinement.push({
+    recordProbeRow(report.confinement, {
       check: "network: LAN",
       observation: probeLanVerdict(lanTarget, undefined, undefined),
       how:
@@ -617,8 +623,16 @@ async function probeMxc(root, workspace, report, lanTarget) {
   /**
    * @param {string} check @param {string} scenario @param {string} target
    * @param {boolean} [denial] @param {() => Promise<boolean>} [wrote]
+   * @param {(row: Observation) => Observation} [finalize]
    */
-  const check = async (check, scenario, target, denial = true, wrote = async () => false) => {
+  const check = async (
+    check,
+    scenario,
+    target,
+    denial = true,
+    wrote = async () => false,
+    finalize = (/** @type {Observation} */ row) => row,
+  ) => {
     let control = false;
     try {
       await exec(shell, args(scenario, target), {
@@ -629,12 +643,15 @@ async function probeMxc(root, workspace, report, lanTarget) {
       });
       control = scenario !== "write" || (await fileFact(target)).present;
     } catch (error) {
-      report.confinement.push({
-        check,
-        observation: "not proven",
-        how: "unconfined control failed",
-        error: message(error),
-      });
+      recordProbeRow(
+        report.confinement,
+        finalize({
+          check,
+          observation: "not proven",
+          how: "unconfined control failed",
+          error: message(error),
+        }),
+      );
       return;
     } finally {
       if (scenario === "write") await rm(target, { force: true });
@@ -644,37 +661,49 @@ async function probeMxc(root, workspace, report, lanTarget) {
       const occurred = await wrote();
       const allowed = result.exitCode === 0 && (scenario !== "write" || occurred);
       const blocked = result.exitCode === 17 && !occurred;
-      report.confinement.push({
-        check,
-        control,
-        observation:
-          !control || result.timedOut
-            ? "not proven"
-            : denial
-              ? blocked
-                ? "blocked"
-                : allowed || occurred
-                  ? "failed"
-                  : "not proven"
-              : allowed
-                ? "allowed"
-                : "not proven",
-        how: "packaged MXC and the same operation outside confinement",
-        result: summarizeResult(result),
-      });
+      recordProbeRow(
+        report.confinement,
+        finalize({
+          check,
+          control,
+          observation:
+            !control || result.timedOut
+              ? "not proven"
+              : denial
+                ? blocked
+                  ? "blocked"
+                  : allowed || occurred
+                    ? "failed"
+                    : "not proven"
+                : allowed
+                  ? "allowed"
+                  : "not proven",
+          how: "packaged MXC and the same operation outside confinement",
+          result: summarizeResult(result),
+        }),
+      );
     } catch (error) {
-      report.confinement.push({
-        check,
-        control,
-        observation: "outcome not known",
-        how: "MXC returned no result",
-        error: message(error),
-      });
+      recordProbeRow(
+        report.confinement,
+        finalize({
+          check,
+          control,
+          observation: "outcome not known",
+          how: "MXC returned no result",
+          error: message(error),
+        }),
+      );
     }
   };
 
-  const write = (/** @type {string} */ name, /** @type {string} */ path, denial = true) =>
-    check(name, "write", path, denial, async () => (await fileFact(path)).present);
+  /**
+   * @param {string} name
+   * @param {string} path
+   * @param {boolean} [denial]
+   * @param {(row: Observation) => Observation} [finalize]
+   */
+  const write = (name, path, denial = true, finalize) =>
+    check(name, "write", path, denial, async () => (await fileFact(path)).present, finalize);
   await write("write: worktree", join(worktree, "inside.txt"), false);
   await write("write: thread temp", join(temp, "inside.txt"), false);
   await write("write: outside", join(root, "outside.txt"));
@@ -694,7 +723,7 @@ async function probeMxc(root, workspace, report, lanTarget) {
   await write("git: clone hooks write", join(clone, ".git", "hooks", "probe"));
   await check("network: outbound", "network", "https://github.com/");
   if (lanTarget === undefined) {
-    report.confinement.push({
+    recordProbeRow(report.confinement, {
       check: "network: LAN",
       observation: "skipped",
       how: "SPI_CODE_PROBE_LAN_URL is not set",
@@ -719,7 +748,7 @@ async function probeMxc(root, workspace, report, lanTarget) {
     }
     try {
       const result = await sdk.run(request("network", lanTarget.href));
-      report.confinement.push({
+      recordProbeRow(report.confinement, {
         check: "network: LAN",
         host: lanTarget.host,
         control: control.exitCode === 0,
@@ -735,7 +764,7 @@ async function probeMxc(root, workspace, report, lanTarget) {
         ...(control.error === undefined ? {} : { controlError: control.error }),
       });
     } catch (error) {
-      report.confinement.push({
+      recordProbeRow(report.confinement, {
         check: "network: LAN",
         host: lanTarget.host,
         control: control.exitCode === 0,
@@ -798,20 +827,23 @@ async function probeMxc(root, workspace, report, lanTarget) {
     });
   try {
     await waitFor(async () => ((await fileFact(concurrentPid)).present ? true : undefined), 5_000);
-    await write("write: concurrent thread", concurrent);
-    const row = report.confinement.at(-1);
-    if (otherFinished && row?.observation === "blocked") {
-      row.observation = "not proven";
-      row.how = "Other container completed before the denial check finished";
-    }
+    await write("write: concurrent thread", concurrent, true, (row) =>
+      otherFinished && row.observation === "blocked"
+        ? {
+            ...row,
+            observation: "not proven",
+            how: "Other container completed before the denial check finished",
+          }
+        : row,
+    );
   } catch (error) {
-    report.confinement.push({
+    recordProbeRow(report.confinement, {
       check: "write: concurrent thread",
       observation: "not proven",
       how: message(error),
     });
   } finally {
-    report.ownership.push({
+    recordProbeRow(report.ownership, {
       check: "concurrent thread",
       observation: "completed",
       how: "MXC result",
@@ -873,7 +905,7 @@ async function probeHostOwnership(root, report) {
           ],
           shellEnvironment,
         );
-        report.ownership.push({
+        recordProbeRow(report.ownership, {
           check,
           observation: beforeRestart ? "survived" : "ended",
           restartObservation:

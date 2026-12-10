@@ -25,14 +25,17 @@ host. This one PowerShell line runs the confined LAN row beside its unconfined
 control:
 
 ```powershell
-$env:SPI_CODE_PROBE_LAN_URL='http://192.168.1.20:8765/'; node scripts/windows-sandbox-probe.mjs 'C:\path\to\extracted-package\resources' 'windows-sandbox.json'
+$env:SPI_CODE_WINDOWS_CONFINEMENT=1; $env:SPI_CODE_PROBE_LAN_URL='http://192.168.1.20:8765/'; node scripts/windows-sandbox-probe.mjs 'C:\path\to\extracted-package\resources' 'windows-sandbox.json'
 ```
 
 The target must use `http:` and either a private IPv4 address (`10/8`,
 `172.16/12`, or `192.168/16`) or a `.local` hostname. With the variable unset,
-the report records `network: LAN` as skipped. A reachable unconfined control is
-required before a confined denial can count as pass; otherwise the row is
-`not proven`.
+or empty, the report records `network: LAN` as skipped. The listener must
+answer with a 2xx response. Prefer a literal private IPv4 target: a `.local`
+lookup failure inside the container reads as `blocked`, not as evidence about
+the network policy. A reachable unconfined control is required before a
+confined denial can count as `blocked`; otherwise the row is `not proven`. A
+confined request that reaches the target is `failed`.
 
 ## Decision
 

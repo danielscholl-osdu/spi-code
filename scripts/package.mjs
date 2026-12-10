@@ -36,6 +36,23 @@ const updatePublisher = {
   repo: "spi-code",
 };
 
+/** @param {NodeJS.ProcessEnv} inherited */
+export function packageTimeScale(inherited) {
+  const raw = inherited.SPI_CODE_PACKAGE_TIME_SCALE;
+  if (raw === undefined) return 1;
+  const value = Number(raw.trim());
+  assert(
+    raw.trim() !== "" && Number.isFinite(value) && value >= 1 && value <= 10,
+    "SPI_CODE_PACKAGE_TIME_SCALE must be a number from 1 to 10",
+  );
+  return value;
+}
+
+/** @param {number} timeoutMs @param {NodeJS.ProcessEnv} [env] */
+export function packageTimeout(timeoutMs, env = process.env) {
+  return Math.ceil(timeoutMs * packageTimeScale(env));
+}
+
 /** @param {NodeJS.Platform} platform */
 function iconAsset(platform) {
   assert(platform === "darwin" || platform === "win32", "Unsupported icon platform");
@@ -339,7 +356,7 @@ export function expandWindowsArchive(env, zip, destination) {
   execFileSync(command.file, command.args, {
     env: command.env,
     stdio: "inherit",
-    timeout: 120000,
+    timeout: packageTimeout(120_000, env),
   });
 }
 
@@ -682,7 +699,7 @@ export function installProductionDependencies(stage, env) {
       cwd: stage,
       env,
       stdio: "pipe",
-      timeout: 600000,
+      timeout: packageTimeout(600_000, env),
     });
   } catch (error) {
     const output = /** @type {{stdout?: unknown, stderr?: unknown}} */ (error);
@@ -744,6 +761,7 @@ export async function packageDesktop(platform = process.platform) {
     "Packaging requires macOS arm64 or Windows x64 on the target OS",
   );
   const windows = platform === "win32";
+  packageTimeScale(process.env);
   const macRelease = !windows && process.env.SPI_CODE_MAC_RELEASE === "1";
   const builderEnv = packagingEnvironment(process.env, macRelease);
   for (const key of macSigningKeys) delete process.env[key];
@@ -767,7 +785,8 @@ export async function packageDesktop(platform = process.platform) {
     await rm(detachLog, { force: true });
   }
   /** @param {string[]} args @param {string} [cwd] */
-  const run = (args, cwd = root) => pnpm(args, { cwd, env, stdio: "inherit", timeout: 600000 });
+  const run = (args, cwd = root) =>
+    pnpm(args, { cwd, env, stdio: "inherit", timeout: packageTimeout(600_000, env) });
   /** @param {string} path @returns {Promise<unknown>} */
   const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
   /** @param {string} path @param {unknown} value */
@@ -780,7 +799,7 @@ export async function packageDesktop(platform = process.platform) {
       cwd: root,
       env,
       stdio: "inherit",
-      timeout: 120000,
+      timeout: packageTimeout(120_000, env),
     });
     await stageWorkspace(root, stage);
     process.stdout.write(installProductionDependencies(stage, env));
@@ -866,7 +885,7 @@ export async function packageDesktop(platform = process.platform) {
       execFileSync("/usr/bin/hdiutil", ["verify", join(artifacts, dmg)], {
         env,
         stdio: "inherit",
-        timeout: 120_000,
+        timeout: packageTimeout(120_000, env),
       });
     }
     for (const extension of [windows ? ".exe" : ".dmg", ".zip"]) {
@@ -885,7 +904,7 @@ export async function packageDesktop(platform = process.platform) {
       execFileSync("ditto", ["-x", "-k", join(artifacts, zip), extracted], {
         env,
         stdio: "inherit",
-        timeout: 120000,
+        timeout: packageTimeout(120_000, env),
       });
     }
     const bundle = windows ? extracted : join(extracted, "SPI Code.app/Contents");
@@ -911,7 +930,7 @@ export async function packageDesktop(platform = process.platform) {
           cwd: root,
           env,
           stdio: "inherit",
-          timeout: 180_000,
+          timeout: packageTimeout(180_000, env),
         },
       );
     }

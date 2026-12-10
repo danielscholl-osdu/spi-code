@@ -16,7 +16,26 @@ import { RUNS_FAILURE, RUNS_ROUTE } from "./smoke-service-runs.js";
 import type { SupervisionReport } from "./smoke-supervision.js";
 
 export const VIEW_WIDTHS = [1440, 900, 740] as const;
-export const SMOKE_TIMEOUT_MS = 480_000;
+
+export function smokeTimeouts(env: NodeJS.ProcessEnv = process.env): {
+  total: number;
+  hostMessage: number;
+} {
+  const raw = env.SPI_CODE_PACKAGE_TIME_SCALE;
+  const value = raw === undefined ? 1 : Number(raw.trim());
+  assert(
+    raw === undefined || (raw.trim() !== "" && Number.isFinite(value) && value >= 1 && value <= 10),
+    "SPI_CODE_PACKAGE_TIME_SCALE must be a number from 1 to 10",
+  );
+  return {
+    total: Math.ceil(480_000 * value),
+    hostMessage: Math.ceil(10_000 * value),
+  };
+}
+
+const timeouts = smokeTimeouts();
+export const SMOKE_TIMEOUT_MS = timeouts.total;
+export const SMOKE_HOST_MESSAGE_TIMEOUT_MS = timeouts.hostMessage;
 
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
 
