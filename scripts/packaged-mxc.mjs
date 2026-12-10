@@ -123,7 +123,7 @@ export function assertMxcEvidence(
     assert.deepEqual(on, { ok: false, refused: "mxc-unavailable", code: null });
     assert(
       typeof error === "string" && /PSEC is not enabled/iu.test(error),
-      "Missing MXC PSEC reason",
+      `Missing MXC PSEC reason: ${JSON.stringify(error)}`,
     );
   }
 }

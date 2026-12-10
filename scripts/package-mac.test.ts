@@ -1016,6 +1016,10 @@ describe("packaged smoke gate", () => {
     ]) {
       expect(() => assertMxcEvidence({ ...mxc, on }, resources, "win32", "x64", false)).toThrow();
     }
+    const wrongReason = { ...mxc.on, error: "MXC failed for another reason" };
+    expect(() =>
+      assertMxcEvidence({ ...mxc, on: wrongReason }, resources, "win32", "x64", true),
+    ).toThrow(/Missing MXC PSEC reason: "MXC failed for another reason"/u);
   });
   it.each(["darwin", "win32"] as const)(
     "pins the packaged scan bound to listenerScanBudget on %s",

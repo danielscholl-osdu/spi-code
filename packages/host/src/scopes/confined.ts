@@ -109,6 +109,8 @@ const messages: Record<ConfinementReason, string> = {
   "workspace-not-trusted": "The worktree's Git files are not the ones the host recorded.",
   "confinement-not-proven": "The sandbox for Git could not be proven.",
 };
+const mxcMissingPsec =
+  "No supported Windows containment backend is available; ProcessContainer requires PSEC";
 
 export const refuse = (reason: ConfinementReason, error = messages[reason]): ConfinedResult => ({
   ok: false,
@@ -218,7 +220,11 @@ function gitResult(value: ExecutionResult, offset: number): ConfinedResult {
 }
 
 function windowsUnavailable(detail: unknown): ConfinedResult {
-  const message = detail instanceof Error ? detail.message : detail;
+  const value = detail instanceof Error ? detail.message : detail;
+  const message =
+    typeof value === "string" && value.includes(mxcMissingPsec)
+      ? `PSEC is not enabled. ${value}`
+      : value;
   return {
     ok: false,
     refused: "mxc-unavailable",
