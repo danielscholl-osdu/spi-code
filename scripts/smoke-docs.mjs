@@ -2,25 +2,26 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
+import { posix } from "node:path";
 
 const gatedFiles = new Set([
   "agents.md",
   "design/spi-code-prd.md",
+  "design/spi-code-service-home.html",
   "design/spi-code-visual-design.html",
   "design/spi-code-window-layout.html",
   "docs/release-notes-limits.md",
   "docs/sdlc.md",
-  "packages/core/readme.md",
 ]);
 
+const designExtensions = new Set([".md", ".html", ".pdf", ".png", ".svg", ".jpg", ".webp"]);
+const plainModes = new Set(["000000", "100644", "100755"]);
+
 /** @param {string} path */
-function isDocs(path) {
-  const lower = path.toLowerCase();
-  return (
-    (path.endsWith(".md") || path.startsWith("design/")) &&
-    !lower.startsWith(".agents/") &&
-    !gatedFiles.has(lower)
-  );
+export function isDocs(path) {
+  if (gatedFiles.has(path.toLowerCase())) return false;
+  if (path.startsWith("design/")) return designExtensions.has(posix.extname(path));
+  return path.endsWith(".md") && (!path.includes("/") || path.startsWith("docs/"));
 }
 
 export const commitSha = /^[0-9a-f]{40}$/u;
@@ -50,8 +51,11 @@ export function docsOnlyParent(run, sha) {
   for (let i = 0; i < entries.length; i += 2) {
     const entry = entries[i];
     const path = entries[i + 1];
-    // Gitlinks and symlinks can affect paths outside the diff entry.
-    if (!entry || !/^:(000000|100644|100755) (000000|100644|100755) /u.test(entry)) return;
+    if (!entry) return;
+    const [before, after, , , status] = entry.slice(1).split(" ");
+    if (after === "000000" || (status !== "A" && status !== "M")) return;
+    if (!before || !after || !plainModes.has(before) || !plainModes.has(after)) return;
+    if (status === "M" && before !== after) return;
     if (!path || path.includes("\uFFFD") || !isDocs(path)) return;
   }
   return parent;

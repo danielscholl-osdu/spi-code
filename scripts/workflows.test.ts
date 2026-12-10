@@ -1,7 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { type Document, isScalar, parseDocument, visit } from "yaml";
 import { macReleaseBuilderTimeoutMs } from "./mac-release-signing.mjs";
@@ -33,7 +36,7 @@ type Job = {
   strategy?: { matrix?: Matrix };
   needs?: string;
   if?: string;
-  steps?: { name?: string; if?: string }[];
+  steps?: { id?: string; name?: string; if?: string; run?: string }[];
 };
 
 function matrixRows(matrix: Matrix): MatrixRow[] {
@@ -143,6 +146,48 @@ it.each(["package", "check"])("%s waits for classify and keeps inheritance at st
   });
   expect(full.length).toBeGreaterThan(0);
   for (const step of full) expect(step.if).toContain("env.SPI_SMOKE_SOURCE == ''");
+});
+
+it.each([true, false])("runs only the parent classifier, available = %s", (parentHasScript) => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const script = jobs.classify?.steps?.find(({ id }) => id === "smoke")?.run;
+  expect(script).toBeTypeOf("string");
+  const sandbox = mkdtempSync(join(tmpdir(), "spi-smoke-judge-"));
+  try {
+    const cwd = join(sandbox, "repo");
+    mkdirSync(join(cwd, "scripts"), { recursive: true });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    git("init", "--quiet");
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.com");
+    const addClassifier = (source: string) => {
+      writeFileSync(
+        join(cwd, "scripts/smoke-evidence.mjs"),
+        `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.GITHUB_OUTPUT, "source=${source}\\n");
+`,
+      );
+      git("add", "scripts/smoke-evidence.mjs");
+    };
+    if (parentHasScript) addClassifier("parent");
+    git("commit", "--allow-empty", "--quiet", "--no-gpg-sign", "-m", "Parent");
+    addClassifier("pushed");
+    git("commit", "--quiet", "--no-gpg-sign", "-m", "Pushed");
+    const output = join(sandbox, "output");
+    writeFileSync(output, "");
+    execFileSync("bash", ["-eo", "pipefail", "-c", script as string], {
+      cwd,
+      env: {
+        ...process.env,
+        RUNNER_TEMP: sandbox.replaceAll("\\", "/"),
+        GITHUB_OUTPUT: output,
+        GITHUB_SHA: git("rev-parse", "HEAD").trim(),
+      },
+    });
+    expect(readFileSync(output, "utf8")).toBe(parentHasScript ? "source=parent\n" : "");
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
 });
 
 it("protects the default branch against force pushes and deletion with no bypass", () => {

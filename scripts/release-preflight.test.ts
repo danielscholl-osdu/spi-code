@@ -77,6 +77,14 @@ const runsPath = "actions/workflows/packaged-smoke.yml/runs";
 const published = { id: 468519089, draft: false, prerelease: true, target_commitish: sha };
 const hundredTags = () => Array.from({ length: 100 }, (_, i) => ({ name: `v0.0.${i + 1}` }));
 
+type JobRow = (typeof jobs)[number];
+const inheritedStep = (source: string) => ({
+  name: `smoke inherited from ${source}`,
+  status: "completed",
+  conclusion: "success",
+});
+const skippedSteps = (job: JobRow) => job.steps.map((step) => ({ ...step, conclusion: "skipped" }));
+
 const directories: string[] = [];
 afterEach(() => {
   for (const directory of directories.splice(0))
@@ -112,24 +120,43 @@ function history() {
         ),
       ),
   };
-  const inherited = (head: string, from: string, runId: number) => {
+  const full = (
+    head: string,
+    runId: number,
+    listings: ((rows: JobRow[]) => unknown[])[] = [(rows) => rows],
+  ) => {
     attempts[`${runsPath}@${head}`] = () =>
-      response(counted("workflow_runs", [{ ...run, id: runId, head_sha: head }]));
-    attempts[`actions/runs/${runId}/attempts/1/jobs`] = () =>
       response(
-        counted("jobs", [
-          ...jobs.map((job) => ({
-            ...job,
-            run_id: runId,
-            head_sha: head,
-            steps: [
-              ...job.steps.map((step) => ({ ...step, conclusion: "skipped" })),
-              { name: `smoke inherited from ${from}`, status: "completed", conclusion: "success" },
-            ],
-          })),
-          { ...jobs[0], id: 2000, name: "classify", run_id: runId, head_sha: head },
+        counted("workflow_runs", [
+          { ...run, id: runId, head_sha: head, run_attempt: listings.length },
         ]),
       );
+    for (const [index, listing] of listings.entries()) {
+      attempts[`actions/runs/${runId}/attempts/${index + 1}/jobs`] = () =>
+        response(
+          counted(
+            "jobs",
+            listing(
+              jobs.map((job) => ({
+                ...job,
+                run_id: runId,
+                head_sha: head,
+              })),
+            ),
+          ),
+        );
+    }
+  };
+  const inherited = (head: string, from: string, runId: number) => {
+    full(head, runId, [
+      (rows) => [
+        ...rows.map((job) => ({
+          ...job,
+          steps: [...skippedSteps(job), inheritedStep(from)],
+        })),
+        { ...rows[0], id: 2000, name: "classify" },
+      ],
+    ]);
   };
   const execute = (head: string, overrides: Record<string, () => string> = {}) => {
     const gh = github({
@@ -140,8 +167,12 @@ function history() {
     });
     return (file: string, args: string[]) => (file === "git" ? git(...args) : gh(file, args));
   };
-  return { source, commit, inherited, execute, git };
+  return { source, commit, inherited, full, execute, git };
 }
+
+const passThrough = (rows: JobRow[]) => rows;
+const failed = (rows: JobRow[]) =>
+  rows.map((job, i) => (i === 0 ? { ...job, conclusion: "failure" } : job));
 
 describe("Packaged smoke classification", () => {
   it("inherits smoke for a docs-only commit with a green parent", () => {
@@ -207,6 +238,177 @@ describe("Packaged smoke classification", () => {
     const head = repo.commit("design/mock.html");
     expect(classify(head, repo.execute(head))).toBe(repo.source);
   });
+
+  it.each(["missing", "in progress"])(
+    "requires full smoke when the docs parent's run is %s",
+    (state) => {
+      const repo = history();
+      const parent = repo.commit("docs/parent.md");
+      const head = repo.commit("README.md");
+      const execute = repo.execute(head, {
+        [`${runsPath}@${parent}`]: () =>
+          response(
+            counted(
+              "workflow_runs",
+              state === "missing"
+                ? []
+                : [{ ...run, id: run.id + 1, head_sha: parent, status: "in_progress" }],
+            ),
+          ),
+      });
+      expect(classify(head, execute)).toBeUndefined();
+    },
+  );
+
+  it.each(["sibling", "descendant", "self", "red", "across code", "verified"])(
+    "classifies a docs parent with inherited evidence marked %s",
+    (state) => {
+      const repo = history();
+      let sibling = "";
+      if (state === "sibling") {
+        sibling = repo.commit("docs/sibling.md");
+        repo.full(sibling, run.id + 2);
+        repo.git("switch", "--detach", repo.source);
+      }
+      const code =
+        state === "across code" || state === "verified" ? repo.commit("src/other.ts") : undefined;
+      const parent = repo.commit("docs/parent.md");
+      const head = repo.commit("README.md");
+      if (state === "red") repo.full(repo.source, run.id, [failed]);
+      if (state === "verified" && code) repo.full(code, run.id + 2);
+      const sources: Record<string, string | undefined> = {
+        sibling,
+        descendant: head,
+        self: parent,
+        verified: code,
+      };
+      const source = sources[state] ?? repo.source;
+      repo.inherited(parent, source, run.id + 1);
+      expect(classify(head, repo.execute(head))).toBe(state === "verified" ? code : undefined);
+    },
+  );
+
+  it("requires full smoke for code on a green inherited docs commit", () => {
+    const repo = history();
+    const first = repo.commit("docs/first.md");
+    repo.inherited(first, repo.source, run.id + 1);
+    const second = repo.commit("docs/second.md");
+    repo.inherited(second, repo.source, run.id + 2);
+    const head = repo.commit("src/other.ts");
+    expect(classify(head, repo.execute(head))).toBeUndefined();
+  });
+
+  it.each([
+    ["skipped full steps and no marker", (job: JobRow) => ({ ...job, steps: skippedSteps(job) })],
+    [
+      "successful full step and marker",
+      (job: JobRow) => ({
+        ...job,
+        steps: [...job.steps, inheritedStep("b".repeat(40))],
+      }),
+    ],
+    [
+      "five full jobs and one inherited job",
+      (job: JobRow) => ({
+        ...job,
+        steps: [...skippedSteps(job), inheritedStep("b".repeat(40))],
+      }),
+    ],
+    [
+      "non-SHA marker",
+      (job: JobRow) => ({
+        ...job,
+        steps: [...skippedSteps(job), inheritedStep("main")],
+      }),
+    ],
+    [
+      "marker containing shell text",
+      (job: JobRow) => ({
+        ...job,
+        steps: [...skippedSteps(job), inheritedStep("$(printf invalid)")],
+      }),
+    ],
+    ["job from another SHA", (job: JobRow) => ({ ...job, head_sha: "b".repeat(40) })],
+    ["unknown job status", (job: JobRow) => ({ ...job, status: "unexpected" })],
+    ["missing steps field", ({ steps: _, ...job }: JobRow) => job],
+  ] as const)("requires full smoke for an attempt with %s", (_label, change) => {
+    const repo = history();
+    repo.full(repo.source, run.id, [
+      (rows) => rows.map((job, i) => (i === rows.length - 1 ? change(job) : job)),
+    ]);
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head))).toBeUndefined();
+  });
+
+  it("requires full smoke when inherited jobs disagree on the source SHA", () => {
+    const repo = history();
+    const parent = repo.commit("docs/parent.md");
+    repo.full(parent, run.id + 1, [
+      (rows) =>
+        rows.map((job, i) => ({
+          ...job,
+          steps: [...skippedSteps(job), inheritedStep(i === 5 ? "b".repeat(40) : repo.source)],
+        })),
+    ]);
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head))).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "an extra non-classify job",
+      (rows: JobRow[]) => [...rows, { ...rows[0], id: 2, name: "extra" }],
+    ],
+    ["fewer than six jobs", (rows: JobRow[]) => rows.slice(0, -1)],
+  ] as const)("requires full smoke for an attempt with %s", (_label, listing) => {
+    const repo = history();
+    repo.full(repo.source, run.id, [listing]);
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head))).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "workflow listing error",
+      (source: string) => ({
+        [`${runsPath}@${source}`]: () => {
+          throw new Error("network unavailable");
+        },
+      }),
+    ],
+    [
+      "jobs listing error",
+      () => ({
+        [jobsPath]: () => {
+          throw new Error("network unavailable");
+        },
+      }),
+    ],
+    [
+      "HTTP 500 with a body",
+      (source: string) => ({
+        [`${runsPath}@${source}`]: () =>
+          response({ message: "Unavailable" }).replace("200 OK", "500 Error"),
+      }),
+    ],
+  ] as const)("requires full smoke after a GitHub %s", (_label, overrides) => {
+    const repo = history();
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head, overrides(repo.source)))).toBeUndefined();
+  });
+
+  it.each([
+    ["prior green attempt", [passThrough, failed]],
+    [
+      "latest green attempt",
+      [(rows: JobRow[]) => rows.map((job) => ({ ...job, conclusion: "cancelled" })), passThrough],
+    ],
+  ] as const)("inherits smoke from a %s independently of its other attempt", (_label, listings) => {
+    const repo = history();
+    repo.full(repo.source, run.id, [...listings]);
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head))).toBe(repo.source);
+  });
 });
 
 // GitHub API projection from Packaged smoke run 47061951550, attempts 1 and 2.
@@ -253,9 +455,10 @@ function rerunGitHub(first = firstJobs, second = secondJobs) {
 describe("release preflight", () => {
   it("follows inherited smoke and reports the actual packaging SHA and attempt", () => {
     const repo = history();
-    repo.commit("docs/guide.md");
+    const parent = repo.commit("docs/guide.md");
+    repo.inherited(parent, repo.source, run.id + 1);
     const head = repo.commit("README.md");
-    repo.inherited(head, repo.source, run.id + 1);
+    repo.inherited(head, parent, run.id + 2);
     expect(preflight({ ...input, sha: head }, repo.execute(head))).toEqual({
       sha: head,
       smokeSha: repo.source,
@@ -294,6 +497,29 @@ describe("release preflight", () => {
     });
     expect(() => preflight({ ...input, sha: head }, execute)).toThrow(/six jobs/i);
   });
+
+  it.each(["unreadable", "inherited from a sibling"])(
+    "refuses an inherited release when the source run is %s",
+    (state) => {
+      const repo = history();
+      const head = repo.commit("README.md");
+      repo.inherited(head, repo.source, run.id + 1);
+      if (state === "inherited from a sibling") {
+        repo.git("switch", "--detach", repo.source);
+        const sibling = repo.commit("docs/sibling.md");
+        repo.full(sibling, run.id + 2);
+        repo.inherited(repo.source, sibling, run.id);
+        expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(/six jobs/i);
+      } else {
+        const execute = repo.execute(head, {
+          [`${runsPath}@${repo.source}`]: () => {
+            throw new Error("network unavailable");
+          },
+        });
+        expect(() => preflight({ ...input, sha: head }, execute)).toThrow(/Packaged smoke runs/i);
+      }
+    },
+  );
 
   it("pins the CI-passed head with no releases", () => {
     expect(preflight(input, github())).toEqual({

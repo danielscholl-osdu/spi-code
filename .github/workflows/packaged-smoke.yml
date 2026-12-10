@@ -53,7 +53,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: node scripts/smoke-evidence.mjs
+        run: |
+          judge="$RUNNER_TEMP/smoke-judge"
+          git worktree add --quiet --detach "$judge" "${GITHUB_SHA}^" || exit 0
+          cd "$judge"
+          if [[ -f scripts/smoke-evidence.mjs ]]; then
+            node scripts/smoke-evidence.mjs
+          fi
 
   package:
     name: package / ${{ matrix.os }} / ${{ matrix.arch }}
