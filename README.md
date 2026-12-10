@@ -64,10 +64,10 @@ SPI Code checks GitHub Releases while it runs and downloads a newer release in t
 
 ## Documentation
 
-- [Install SPI Code](./docs/install.md)
-- [Product brief](./design/spi-code-product-brief.md): what SPI Code is and why
-- [Product requirements](./design/spi-code-prd.md): requirements, milestones and checks
-- [Releases](./docs/release.md): how a release is cut and published
+- [Install SPI Code](./docs/install.md): download, first launch, Windows limits and updates
+- [Product brief](./design/spi-code-product-brief.md): what SPI Code is, who it serves and the rules behind its design
+- [Product requirements](./design/spi-code-prd.md): the full requirements reference for builders; read the brief first
+- [Release process](./docs/release.md): the maintainer's runbook for cutting and publishing a release
 
 ## Build from source
 

@@ -1,8 +1,17 @@
 # SPI Code product requirements
 
-*spi-code · product requirements · exploratory proposal*
+*spi-code · product requirements · written before the build*
 
-What SPI Code must do at each milestone, how each requirement is checked, and which existing code each capability is built from.
+What SPI Code must do at each milestone, how each requirement is checked, and which existing code each capability is built from. This is the long reference for the people and agents who build and review SPI Code. If you are new to it, start with the [README](../README.md) and the [product brief](spi-code-product-brief.md).
+
+**Reading guide.** For a first read, take these sections in order:
+
+- [How to read the requirements](#how-to-read-the-requirements): the IDs, areas and milestones.
+- [Milestone acceptance](#milestone-acceptance): what each milestone, M0 to M7, must prove.
+- [Authority, tiers and approvals](#authority-tiers-and-approvals): which actions run at once and which ask first.
+- [Decisions](#decisions) and [Open questions](#open-questions): what is settled and what is not.
+
+Read the other requirement tables when you need a specific rule.
 
 Documents: [Product brief](spi-code-product-brief.md) · **Product requirements** (this page) · [Window design](spi-code-window-design.html) · [Visual design](spi-code-visual-design.html) · [Original combined design (PDF)](spi-code-design.pdf)
 
@@ -10,7 +19,7 @@ Documents: [Product brief](spi-code-product-brief.md) · **Product requirements*
 >
 > This document restates the design as requirements. Each one has an ID, the milestone that ships it, and the check that proves it. It corrects the claims the source contradicts (appendix F). Appendix C maps each capability to the repository, file and symbol it comes from, and says whether SPI Code extracts, copies, ports, emulates or only references that code.
 >
-> Everything here is proposed; no SPI Code exists yet. Requirements say what must hold, not how a module is laid out, except where the boundary is the requirement. The questions in Open questions are not settled, and no requirement assumes an answer to them unless it says so.
+> It was written as a proposal before the build started; the milestones track what has since landed. Requirements say what must hold, not how a module is laid out, except where the boundary is the requirement. The questions in Open questions are not settled, and no requirement assumes an answer to them unless it says so.
 
 **Diagram colors.** amber outline = Operator: asks, approves, reviews; teal outline = SPI Code: reads, plans, executes, records; blue outline = Outside systems: GitHub workflows; green, amber, red and gray outlines are card or run states.
 
@@ -41,7 +50,7 @@ IDs are an area prefix and a number, such as `AU-04`. The milestone column names
 | `CT` | Code threads, the command sandbox and SPI Code's own git |
 | `ST` | Setup and tools |
 | `PM` | Process model and packaging |
-| `CO` | Core extraction and the rib |
+| `CO` | Core extraction and the rib (keelson-rib-spi, the Keelson plugin SPI Code grew out of) |
 | `NF` | Non-functional requirements |
 
 ## Program shape and views
@@ -339,7 +348,7 @@ M0 needs, before it starts: an Apple Developer ID certificate and notarization c
 
 ## Validation plan
 
-None of these tests exist yet. Core keeps the rib's fixture tests for attribution, incident folding, pacing, release naming and briefing wording. The host is tested against recorded Facts replays, so a sweep is reproducible without GitHub. The agent runtime is tested against a fake SDK session that scripts tool calls: every tier answers as appendix A says, a tool missing from `availableTools` cannot be reached, and a policy error refuses the call. Durability tests stop the host before an intent is written, after it is written but before the call, and after the call but before the result. Sandbox tests try each blocked path and each git tamper, then check that SPI Code's commit and push ignore them. A packaged smoke test on both platforms starts the app, completes a scripted turn against a stub model, and screenshots each primary surface in both appearances.
+Each milestone adds its tests as it lands. Core keeps the rib's fixture tests for attribution, incident folding, pacing, release naming and briefing wording. The host is tested against recorded Facts replays, so a sweep is reproducible without GitHub. The agent runtime is tested against a fake SDK session that scripts tool calls: every tier answers as appendix A says, a tool missing from `availableTools` cannot be reached, and a policy error refuses the call. Durability tests stop the host before an intent is written, after it is written but before the call, and after the call but before the result. Sandbox tests try each blocked path and each git tamper, then check that SPI Code's commit and push ignore them. A packaged smoke test on both platforms starts the app, completes a scripted turn against a stub model, and screenshots each primary surface in both appearances.
 
 ## Decisions
 

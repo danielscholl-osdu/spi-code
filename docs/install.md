@@ -1,11 +1,8 @@
 # Install SPI Code
 
-SPI Code runs on macOS on Apple silicon and on Windows x64. Each release on GitHub carries a dmg for macOS and an installer for Windows.
+This page covers downloading, installing and updating SPI Code on macOS on Apple silicon and on Windows x64. For what the app does, see the [README](../README.md).
 
-- The newest release: https://github.com/danielscholl-osdu/spi-code/releases/latest
-- Every release: https://github.com/danielscholl-osdu/spi-code/releases
-
-On first launch Settings opens on Readiness. It names what SPI Code still needs, such as gh signed in and a Copilot seat, with one action for each.
+Download the newest release from [GitHub Releases](https://github.com/danielscholl-osdu/spi-code/releases/latest), or browse [every release](https://github.com/danielscholl-osdu/spi-code/releases). Each release carries a `.dmg` for macOS, an `.exe` installer for Windows, and `SHA256SUMS`, the checksums of its files.
 
 ## macOS
 
@@ -21,14 +18,20 @@ The macOS build is signed and notarized by Apple, so it opens like any other app
 2. Run it. SmartScreen shows "Windows protected your PC" because the installer is not signed yet. Choose More info, then Run anyway.
 3. The installer puts SPI Code in your own user profile and opens it. It needs no administrator rights.
 
-The SmartScreen prompt stays until the Windows build is signed at M7.
-
-## Threads on Windows
+The SmartScreen prompt stays until a later release signs the Windows build.
 
 In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools there and runs no commands. Code threads on Windows come in a later release.
 
+## First launch
+
+You need a GitHub account with a Copilot seat and access to the SPI forks you run. Upstream views also need a GitLab account on `community.opengroup.org`.
+
+On first launch, Settings opens on Readiness. It lists anything still missing, such as the GitHub CLI (`gh`), the GitLab CLI (`glab`) or a sign-in, with one action to fix each. Readiness installs `gh` and `glab` itself, so you don't need to install them first.
+
 ## Updates
 
-SPI Code checks for a newer release while it runs and downloads it in the background. Settings → About shows the version and the update's state. When a download is ready, a line above the sidebar footer reads "SPI Code X is ready" with Restart and Later. Choose Restart to update, or quit SPI Code and the update installs on quit. SPI Code never restarts by itself.
+SPI Code checks GitHub Releases while it runs and downloads a newer release in the background.
 
-SPI Code keeps its data apart from the app, so your settings and threads stay through an update.
+- **See the state:** Settings → About shows the version and the update's state.
+- **Install an update:** when a download is ready, a line above the sidebar footer reads "SPI Code X is ready" with Restart and Later. Choose Restart, or quit SPI Code and the update installs on quit.
+- **Nothing is lost:** SPI Code never restarts by itself, and it keeps its data apart from the app, so your settings and threads stay.

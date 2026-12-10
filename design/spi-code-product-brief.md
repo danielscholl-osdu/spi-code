@@ -1,16 +1,20 @@
 # SPI Code product brief
 
-*spi-code · product brief · exploratory proposal*
+*spi-code · product brief · written before the build*
 
 A macOS and Windows desktop app for running the OSDU SPI program, with GitHub Copilot as its only agent, built from the SPI domain already proven in keelson-rib-spi.
 
+This brief says what SPI Code is, who it serves and the rules behind its design. It was written as a proposal before the build started, and it still records that plan. To install the app, see [Install SPI Code](../docs/install.md). For the detailed requirements, see the [product requirements](spi-code-prd.md).
+
+**Where it stands.** SPI Code v0.1.0 ships Today with its tabs, the service pages and Upstream, Copilot threads with read tools, code threads on macOS, and updates from GitHub Releases. Actions that write to GitHub, the stack tools, code threads on Windows and a signed Windows build come in later milestones. The window has also changed shape since this brief: Today has six tabs, and a sidebar lists services with their threads. The [window layout](spi-code-window-layout.html) has the current design.
+
 Documents: **Product brief** (this page) · [Product requirements](spi-code-prd.md) · [Visual design](spi-code-visual-design.html) · [Original combined design (PDF)](spi-code-design.pdf)
 
-> Running SPI today takes four tools and an agent that knows nothing about the program. The keelson-rib-spi console in Keelson reads the program well: about 23,000 lines and 469 tests cover failure attribution, incident folding, the upstream radar and template rollout. It writes only to GitHub, and only through board buttons. Stack work happens in a terminal with `spi`, `kubectl` and `az`. Upstream work happens in `glab` or the browser. Rerun-when-deployable waits and workflow approval pauses are lost when Keelson restarts. Setup means installing Bun, Keelson and seven command-line tools by hand.
+> Before SPI Code, running SPI took four tools and an agent that knows nothing about the program. The keelson-rib-spi console (the rib, a plugin for the Keelson agent workbench) reads the program well: about 23,000 lines and 469 tests cover failure attribution, incident folding, the upstream radar and template rollout. It writes only to GitHub, and only through board buttons. Stack work happens in a terminal with `spi`, `kubectl` and `az`. Upstream work happens in `glab` or the browser. Rerun-when-deployable waits and workflow approval pauses are lost when Keelson restarts. Setup means installing Bun, Keelson and seven command-line tools by hand.
 >
 > SPI Code is one Electron app. The SPI domain moves out of the rib into `@spi-code/core`, which the rib and the app both use. A host process runs the sweeps, drives Copilot through `@microsoft/copilot-sdk`, runs every operator action as a typed tool with a declared tier, and records runs, approvals and write intents in SQLite so a restart never loses a wait or repeats a write. A three-pane window shows the program tree, a console view or an agent thread, and an inspector. The app installs, versions and signs in the tools it needs.
 >
-> SPI Code supports one agent provider and has no MCP server, CLI or plugin system. It does not target Linux, replace the `spi` CLI or the fork workflows, or stand in for a human review gate. Its picture of the environment is no stronger than its evidence: every view says when a source is unread, and a write that needs a deployable environment is refused while evidence is missing or in conflict. The design is a proposal; nothing in this repository is built yet.
+> SPI Code supports one agent provider and has no MCP server, CLI or plugin system. It does not target Linux, replace the `spi` CLI or the fork workflows, or stand in for a human review gate. Its picture of the environment is no stronger than its evidence: every view says when a source is unread, and a write that needs a deployable environment is refused while evidence is missing or in conflict.
 
 **Diagram colors.** amber outline = Operator: asks, approves, decides; teal outline = SPI Code: reads, plans, executes, records; violet outline = Copilot: reasons and proposes tool calls; blue outline = Outside systems: GitHub, GitLab, Azure, the cluster; dashed outline = installed and carried by SPI Code, not its own logic.
 
