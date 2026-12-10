@@ -316,7 +316,7 @@ describe("TCP listener evidence", () => {
         scanDurationMs: 250,
       });
       expect(exec.mock.calls.map(([, , timeout]) => timeout)).toEqual(
-        platform === "win32" ? [30000, 15000] : [8000, 7875],
+        platform === "win32" ? [30000, 10000] : [8000, 7875],
       );
     });
 
@@ -367,6 +367,28 @@ describe("TCP listener evidence", () => {
           expect(sleep.mock.calls).toEqual([[250]]);
         },
       );
+
+      it("still reports a listening descendant after a CIM timeout", async () => {
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        const base = fixture(109);
+        let queries = 0;
+        const exec: Exec = async (file, args, timeout) => {
+          if (file === powershell && ++queries === 1) {
+            now += timeout;
+            throw timeoutError();
+          }
+          return base(file, args, timeout);
+        };
+        const sleep = vi.fn(async (ms: number) => {
+          now += ms;
+        });
+        await expect(
+          assertNoProcessListeners(100, 101, { runtimePath, exec, sleep }),
+        ).rejects.toThrow("TCP listener found in the app process tree");
+        expect(queries).toBe(2);
+        expect(sleep.mock.calls).toEqual([[250]]);
+      });
 
       it.each(["exit", "timeout"])(
         "fails after three CIM %s failures with the attempt count",
@@ -423,10 +445,10 @@ describe("TCP listener evidence", () => {
         });
         await expect(
           assertNoProcessListeners(100, 101, { runtimePath, exec, sleep }),
-        ).rejects.toThrow(/Windows process query failed after 2 attempts.*SIGTERM/s);
-        expect(queries).toBe(2);
+        ).rejects.toThrow(/Windows process query failed after 3 attempts.*SIGTERM/s);
+        expect(queries).toBe(3);
         expect(now).toBe(30000);
-        expect(sleep.mock.calls).toEqual([[250]]);
+        expect(sleep.mock.calls).toEqual([[250], [250]]);
       });
 
       it.each(["listener", "missing main", "missing host", "malformed JSON"])(
