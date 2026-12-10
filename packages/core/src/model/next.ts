@@ -198,6 +198,7 @@ export function nextText(
         ? "Wait for the run in flight; if it fails, fix its cause and re-dispatch"
         : "Fix the cause the last attempt names, then re-dispatch it";
     case "maintenance":
+      if (item.words) return item.words.step;
       return words === "app"
         ? "Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance"
         : "Re-dispatch the lifecycle run that clears maintenance";

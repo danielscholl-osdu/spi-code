@@ -313,6 +313,33 @@ describe("a reset in flight", () => {
     expect(maintenanceItem(cleared)).toBeUndefined();
   });
 
+  test("a reset that failed in teardown leads its Blocked row with the run, its job and the step", () => {
+    const failed = () =>
+      withResets([
+        reset([...declared(), drained(), job("teardown", 584, 700, [["spi down", "failure"]])], {
+          status: "completed",
+          conclusion: "failure",
+        }),
+      ]);
+    const { items, env } = project(failed());
+    const where = env.status?.reason?.split(", at ")[1];
+    expect(where).toMatch(/^teardown\b.*spi down$/);
+    const step = `Fix the cause in ${where}, then re-dispatch Reset.`;
+    const { lines } = today(failed());
+    const line = lines.find(({ members }) => members.some(({ id }) => id === "stack:maintenance"));
+    expect(line).toMatchObject({
+      section: "blocked",
+      headline: "Reset failed and holds the environment in maintenance",
+      detail: step.replace(" › ", ", step "),
+    });
+    const item = items.find(({ id }) => id === "stack:maintenance");
+    expect(item?.next).toBe(step);
+    expect(item?.cause).toContain(`failed in ${where}`);
+    const plain = createContext({ ...defaultContext, clock: { now: () => NOW } });
+    const other = project(failed(), plain).items.find(({ id }) => id === "stack:maintenance");
+    expect(other).toBeUndefined();
+  });
+
   test("the default context reads no reset: its model and briefing are the same without one", () => {
     const plain = createContext({ ...defaultContext, clock: { now: () => NOW } });
     const at0 = project(withResets(undefined), plain);

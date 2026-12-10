@@ -238,6 +238,7 @@ function LineRow({
   expanded,
   services,
   newFrom,
+  waits,
   onToggle,
 }: {
   row: Row;
@@ -246,6 +247,7 @@ function LineRow({
   expanded: boolean;
   services: ReadonlySet<string>;
   newFrom: string | undefined;
+  waits?: { url: string; text: string } | undefined;
   onToggle(row: Row, event: MouseEvent): void;
 }) {
   const toggle = (event: MouseEvent) => onToggle(row, event);
@@ -257,6 +259,11 @@ function LineRow({
   const forks = group && !expanded ? groupForks(line) : [];
   const tally = row.sub ? undefined : line.rollout?.tally;
   const port = member?.ids.some((id) => id.startsWith("port:"));
+  const paired =
+    waits &&
+    (member ? [member] : line.members).some(
+      ({ subject, primary }) => subject === waits.url || primary?.url === waits.url,
+    );
   const detail: ReactNode[] = row.sub
     ? []
     : [
@@ -265,6 +272,7 @@ function LineRow({
         ),
         forks.length > 0 && <Names key="forks" names={forks} />,
         port && <span key="port">counted on Upstream</span>,
+        paired && <span key="waits">{waits.text}</span>,
       ].filter(Boolean);
   return (
     <RowBox
@@ -513,7 +521,8 @@ export function TodayTable({
       if (
         !target ||
         !today?.contains(target) ||
-        target.closest("[data-open], [data-expanded], [role='dialog']")
+        !table.current?.querySelector("[data-open]") ||
+        target.closest("[data-open], [data-expanded]")
       )
         return;
       setOpenSelection(null);
@@ -643,6 +652,7 @@ export function TodayTable({
                           expanded={row.sub ? opened : expanded}
                           services={services}
                           newFrom={briefing.today?.newFrom}
+                          waits={own?.waits}
                           onToggle={toggle}
                         />,
                         ...(opened ? [body(row)] : []),

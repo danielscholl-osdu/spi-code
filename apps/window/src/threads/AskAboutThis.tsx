@@ -3,18 +3,18 @@
 
 import { useStore } from "zustand";
 import { navigate } from "../app/navigation.js";
-import { treeServices } from "../app/queue.js";
 import { useRegistry } from "../app/routes.js";
 import { Octicon } from "../components/icons/Octicon.js";
 import { watchStore } from "../store/watch.js";
 import { threadOwningRequest } from "./request-ownership.js";
+import { canStartIn, PROGRAM } from "./scopes.js";
 import { askAbout } from "./start.js";
 import { statusWord } from "./status.js";
 import { type AskTarget, type ThreadSummary, threadStore } from "./store.js";
 
 type Ask = { target: AskTarget & { scope?: string }; owner?: ThreadSummary };
 
-/** Whether a row offers Ask about this: a thread that owns it, or a fork to scope a new one to. */
+/** Whether a row offers Ask about this: a thread that owns it, or a fork or place to scope a new one to. */
 export function useAskAbout(target: AskTarget | null): Ask | null {
   const owner = useStore(threadStore, (state) =>
     target ? threadOwningRequest(state.threads, target.subject, target.urls) : undefined,
@@ -23,7 +23,9 @@ export function useAskAbout(target: AskTarget | null): Ask | null {
   const threads = useRegistry().views.thread;
   if (!target || !threads) return null;
   if (owner) return { target, owner };
-  return target.scope && treeServices(tree).includes(target.scope) ? { target } : null;
+  return target.scope && target.scope !== PROGRAM && canStartIn(target.scope, tree)
+    ? { target }
+    : null;
 }
 
 /**

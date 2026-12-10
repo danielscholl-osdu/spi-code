@@ -270,6 +270,55 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Backlog once, here and on Ov
   expect(release529()).toHaveLength(1);
 });
 
+it("a paired release PR a failed check moved to To do keeps what the Upgrade waits on", async () => {
+  const body = recorded();
+  const lane = body.briefing.environment.lanes.find(({ id }) => id === "upgrade");
+  const causes = body.briefing.today?.causes;
+  if (!lane || !causes) throw new Error("8 Dec draws the Upgrade lane and Backlog");
+  lane.next = {
+    version: "2.2.0",
+    pr: { number: 529, url: pull(529) },
+    text: "v2.2.0 waits on PR #529",
+    waits: "Upgrade to v2.2.0 waits on it",
+  };
+  causes.rows = causes.rows.filter(({ id }) => id !== `release:${STACK_REPO}`);
+  body.briefing.lines = [
+    ...(body.briefing.lines ?? []),
+    {
+      id: "waiting:pr:529",
+      section: "waiting",
+      subject: "osdu-spi-stack",
+      headline: "Release PR fails Validate",
+      detail: "chore: release 2.2.0",
+      cause: "",
+      effect: "",
+      steps: [],
+      members: [
+        {
+          id: "pr:529",
+          ids: ["pr:529"],
+          fork: "osdu-spi-stack",
+          home: "environment",
+          subject: pull(529),
+          primary: { kind: "pr", label: "PR #529", url: pull(529) },
+          cause: "",
+          effect: "",
+          steps: [],
+          evidence: { areas: [], attributed: "item", notRead: [] },
+        },
+      ],
+    },
+  ];
+  await render(body);
+  const row = container.querySelector(
+    `${OWN} [data-section=waiting] .yours-row[data-item-id="pr:529"]`,
+  );
+  expect(row?.querySelector(".yours-what small")?.textContent).toBe(
+    "chore: release 2.2.0 · Upgrade to v2.2.0 waits on it",
+  );
+  expect(all(".yours-row").filter((r) => r.textContent?.includes("waits on it"))).toHaveLength(1);
+});
+
 it("To do holds the environment's line members, then its items on no line, each once", async () => {
   const body = mixed();
   const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
@@ -287,6 +336,10 @@ it("To do holds the environment's line members, then its items on no line, each 
     },
   ]);
   expect(all(".environment .place-item")).toEqual([]);
+  const inFlight = container.querySelector(`${OWN} .yours-row[data-item-id="stack:38181620856"]`);
+  expect(inFlight?.querySelector(".yours-open a")?.getAttribute("href")).toBe(
+    "https://github.com/Azure/osdu-spi-stack/actions/runs/38312331838",
+  );
 });
 
 /** The mixed sweep with its environment reading holding only these items, and its stack row on a line. */
@@ -378,6 +431,25 @@ it("a held environment's row leads with the move and names the failed job, not t
   expect(opened?.textContent).toContain(
     "First and last attempt env-refresh v0.35.3 failed in Wait for Flux Kustomizations to be Ready. Declared v0.35.3, running v0.35.3.",
   );
+  expect(container.querySelector('.environment [role="dialog"]')).toBeNull();
+  const ask = opened?.querySelector<HTMLButtonElement>(".ask-about");
+  expect(ask?.textContent).toBe("Ask about this");
+  await click(ask);
+  expect(threadStore.getState().draft).toMatchObject({
+    scope: "environment",
+    subject: { id: HELD },
+  });
+  expect(window.location.hash).toBe("#thread/new");
+});
+
+it("a second click on an open timeline bar closes its popover; the table leaves it alone", async () => {
+  await render(held());
+  const bar = container.querySelector<HTMLElement>(".environment [data-opens]");
+  expect(bar).not.toBeNull();
+  await click(bar);
+  expect(container.querySelector('.environment [role="dialog"]')).not.toBeNull();
+  await act(async () => bar?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+  await click(bar);
   expect(container.querySelector('.environment [role="dialog"]')).toBeNull();
 });
 

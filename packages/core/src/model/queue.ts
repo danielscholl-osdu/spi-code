@@ -34,6 +34,7 @@ import {
   type StackModel,
   stoppedAttempts,
   usualText,
+  viewRun,
 } from "./stack.js";
 import { predates, type TemplateModel } from "./template.js";
 import { syncSplit, type UpFork } from "./upstream.js";
@@ -334,13 +335,31 @@ function stackItems(
       ...(words ? { words } : {}),
     });
   } else if (heldWithoutCause && stack.maintenance.run) {
+    const setter = stack.maintenance.run;
+    const view = stack.attempts.find(({ run }) => run.id === setter.id) ?? viewRun(setter);
+    const job = runWhere(view);
+    const words =
+      context.words === "app" && setter.status === "completed" && setter.conclusion !== "success"
+        ? {
+            step: `${job ? `Fix the cause in ${job}` : "Fix the cause the run names"}, then re-dispatch ${runTitle({ kind: setter.kind })}`,
+            cause: `${[
+              `Set by ${attemptText(view)}`,
+              stack.declared
+                ? `Declared ${stack.declared}, running ${stack.running?.version ?? "not read"}`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join(". ")}.`,
+          }
+        : undefined;
     items.push({
       id: "stack:maintenance",
       kind: "maintenance",
       rung: 0,
       scope: "Environment",
-      text:
-        context.words === "app"
+      text: words
+        ? `${runTitle(setter)} ${runResult(setter)} and holds the environment in maintenance`
+        : context.words === "app"
           ? `in maintenance${timeClause(stack.maintenance.since, now, context, " since ")} with nothing running to clear it`
           : `maintenance held${timeClause(stack.maintenance.since, now, context, " since ")} with no lifecycle run in flight`,
       since: stack.maintenance.since,
@@ -356,6 +375,7 @@ function stackItems(
       cls: "ENV",
       incident: true,
       blocks: 0,
+      ...(words ? { words } : {}),
     });
   }
   // ENV failures the stack does not explain still need a re-run by a person.

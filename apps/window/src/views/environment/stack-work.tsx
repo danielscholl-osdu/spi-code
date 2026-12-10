@@ -31,28 +31,34 @@ function unlined(snapshot: ViewSnapshot, reading: Reading): TodayLine[] {
   );
   return (reading.content?.items ?? [])
     .filter(({ id }) => !held.has(id))
-    .map(({ id, ids, title, cause, effect, next }) => ({
-      id: `environment:${id}`,
-      section: "waiting",
-      subject: STACK,
-      headline: title,
-      detail: next,
-      cause,
-      effect,
-      steps: [next],
-      members: [
-        {
-          id,
-          ids,
-          fork: STACK,
-          home: "environment",
-          cause,
-          effect,
-          steps: [next],
-          evidence: { areas: [], attributed: "item", notRead: [] },
-        },
-      ],
-    }));
+    .map(({ id, ids, title, cause, effect, next, evidence, subject }) => {
+      const primary =
+        evidence.find(({ url }) => url === subject) ??
+        evidence.find(({ kind }) => kind !== undefined && kind !== "other");
+      return {
+        id: `environment:${id}`,
+        section: "waiting",
+        subject: STACK,
+        headline: title,
+        detail: next,
+        cause,
+        effect,
+        steps: [next],
+        members: [
+          {
+            id,
+            ids,
+            fork: STACK,
+            home: "environment",
+            ...(primary?.kind ? { primary: { ...primary, kind: primary.kind } } : {}),
+            cause,
+            effect,
+            steps: [next],
+            evidence: { areas: [], attributed: "item", notRead: [] },
+          },
+        ],
+      } satisfies TodayLine;
+    });
 }
 
 /**

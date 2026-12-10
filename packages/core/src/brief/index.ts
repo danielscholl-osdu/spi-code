@@ -1307,12 +1307,15 @@ function runEvent(view: RunView, inspect: string | undefined): EnvEvent {
   };
 }
 
-function upgradeNextOf({ version, pr }: NonNullable<Model["stack"]["next"]>): EnvLane["next"] {
+function upgradeNextOf(
+  { version, pr }: NonNullable<Model["stack"]["next"]>,
+  app: boolean,
+): EnvLane["next"] {
   return {
     version,
     pr: { number: pr.number, url: pr.url },
     text: `v${version} waits on PR #${pr.number}`,
-    waits: `Upgrade to v${version} waits on it`,
+    ...(app ? { waits: `Upgrade to v${version} waits on it` } : {}),
   };
 }
 
@@ -1350,7 +1353,7 @@ function envLanes(model: Model, from: number, now: Date, context?: CoreContext):
         };
       }),
     ...(app && context ? laneRhythm(model, id, from, now, context) : {}),
-    ...(id === "upgrade" && stack.next ? { next: upgradeNextOf(stack.next) } : {}),
+    ...(id === "upgrade" && stack.next ? { next: upgradeNextOf(stack.next, app) } : {}),
   }));
   const open = item?.id ?? queue.items.find((i) => i.kind === "maintenance")?.id;
   const runs = [

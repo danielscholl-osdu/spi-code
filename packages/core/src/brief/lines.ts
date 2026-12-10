@@ -415,6 +415,8 @@ function describe(
       };
     }
     case "maintenance":
+      if (queued.words && member.steps[0])
+        return { ...base, headline: plain(item.title), detail: member.steps[0] };
       return {
         ...base,
         ...words("Maintenance", "blocked", "nothing is running to clear it"),

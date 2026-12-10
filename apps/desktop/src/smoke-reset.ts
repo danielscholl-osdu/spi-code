@@ -23,7 +23,8 @@ const TODAY = [
     name: "stuck",
     drawn: `(() => {
       const row = document.querySelector('${ROW}')?.textContent ?? "";
-      return row.includes("Maintenance") && row.includes("nothing is running to clear it");
+      return row.includes("Reset failed and holds the environment in maintenance") &&
+        row.includes("Fix the cause in teardown");
     })()`,
   },
   {
@@ -93,13 +94,13 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
         `document.querySelector('${ROW} button[aria-expanded]')?.click()`,
       );
       await rendered(
-        `document.querySelector(".today .opened-body")?.textContent.includes("Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance.") &&
+        `document.querySelector(".today .opened-body")?.textContent.includes("Fix the cause in teardown, step spi down, then re-dispatch Reset.") &&
           !document.querySelector(".today .opened-body").textContent.includes("with nothing running")`,
       );
       assert.equal(
         await window.webContents.executeJavaScript(raw),
         false,
-        "Today's opened Maintenance row draws no raw time",
+        "Today's opened held row draws no raw time",
       );
     }
     await captureTodayFrame(context, join(output, `today-reset-${name}-1440-light.png`));

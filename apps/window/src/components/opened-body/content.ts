@@ -99,7 +99,7 @@ export function todayContent({
     ...(reading.deadline ? { deadline: reading.deadline } : {}),
     ...(primary ? { primary } : {}),
     ...(one && line.members.length > 1 ? { fork: one.fork } : {}),
-    ...(one ? { scope: one.fork } : {}),
+    ...(one ? { scope: one.home === "environment" ? "environment" : one.fork } : {}),
     links: [...sources, ...companions, ...(rollout?.evidence ?? [])],
     notRead: [...new Set(members.flatMap((m) => m.evidence.notRead))],
   };

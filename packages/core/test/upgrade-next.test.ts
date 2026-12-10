@@ -44,13 +44,13 @@ const release = (number: number, version: string): PrFact => ({
   url: `https://github.com/${STACK_REPO}/pull/${number}`,
 });
 
-function upgradeLane(facts: Facts) {
-  const model = buildModel(facts, SWEEP_1116_NOW, { dismissed: [] }, context);
+function upgradeLane(facts: Facts, voice = context) {
+  const model = buildModel(facts, SWEEP_1116_NOW, { dismissed: [] }, voice);
   const { environment } = buildBriefing(
     model,
     { state: "clear", problems: [] },
     SWEEP_1116_NOW,
-    context,
+    voice,
   );
   const lane = environment.lanes.find(({ id }) => id === "upgrade");
   if (!lane) throw new Error("The environment draws an Upgrade lane");
@@ -64,9 +64,21 @@ describe("the Upgrade lane names the next version and the release PR it waits on
       version: "2.2.0",
       pr: { number: 529, url: `https://github.com/${STACK_REPO}/pull/529` },
       text: "v2.2.0 waits on PR #529",
-      waits: "Upgrade to v2.2.0 waits on it",
     });
     expect(stack.next?.pr.number).toBe(529);
+  });
+
+  test("the app's words add what the release PR's own row says; the default voice sends the same bytes", () => {
+    const { lane } = upgradeLane(facts1208(), { ...context, words: "app" });
+    expect(lane.next?.waits).toBe("Upgrade to v2.2.0 waits on it");
+    const plain = upgradeLane(facts1208()).lane;
+    expect(JSON.stringify(plain.next)).toBe(
+      JSON.stringify({
+        version: "2.2.0",
+        pr: { number: 529, url: `https://github.com/${STACK_REPO}/pull/529` },
+        text: "v2.2.0 waits on PR #529",
+      }),
+    );
   });
 
   test.each([
