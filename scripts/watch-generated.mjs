@@ -16,6 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,15 @@ const repository = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const GENERATED = "fixtures/watch/generated";
 export const GENERATOR = "pnpm build && node scripts/watch-generated.mjs";
 const STAMP = "inputs.sha256";
+const pathsOnlyHooks = `export async function load(url, context, next) {
+  const loaded = await next(url, context);
+  if (!url.endsWith("/packages/host/build/watch/outputs.js")) return loaded;
+  const source = new TextDecoder().decode(loaded.source);
+  return {
+    ...loaded,
+    source: source + "\\nfor (const output of watchOutputs) output.value = () => null;\\n",
+  };
+}`;
 
 /** @param {string} root @param {string} path @returns {string[]} */
 function inputFiles(root, path) {
@@ -68,6 +78,25 @@ export async function writeGenerated(root = repository) {
     throw error;
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+}
+
+/** @param {string} [root] */
+export async function writeGeneratedPaths(root = repository) {
+  const modules = createRequire(import.meta.url)("node:module");
+  const register = modules.register;
+  modules.register = (...args) => {
+    const result = register(...args);
+    register(`data:text/javascript,${encodeURIComponent(pathsOnlyHooks)}`);
+    return result;
+  };
+  syncBuiltinESMExports();
+  try {
+    const { generate } = await import("./watch-snapshot.mjs");
+    await generate(root);
+  } finally {
+    modules.register = register;
+    syncBuiltinESMExports();
   }
 }
 
@@ -136,7 +165,8 @@ export function watchFixtures(root = repository) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    await writeGenerated();
+    if (process.argv[2] === "--paths-only") await writeGeneratedPaths(process.argv[3]);
+    else await writeGenerated();
   } catch (error) {
     console.error(`watch-generated: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;

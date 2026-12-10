@@ -24,7 +24,7 @@ import { GENERATED } from "./watch-generated.mjs";
 import { staleBuild } from "./watch-snapshot.mjs";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-const generator = fileURLToPath(new URL("./watch-snapshot.mjs", import.meta.url));
+const generator = fileURLToPath(new URL("./watch-generated.mjs", import.meta.url));
 const tsc = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
 const manifest = [...new Set(watchOutputs.map(({ path }) => path))].sort();
 const repository = fileURLToPath(new URL("../", import.meta.url));
@@ -75,7 +75,7 @@ it("writes every manifest file it does not commit into the git-ignored generated
 
 it("writes exactly the files in the manifest", () => {
   const root = scratch();
-  execFileSync(process.execPath, [generator, root], {
+  execFileSync(process.execPath, [generator, "--paths-only", root], {
     env: { ...process.env, TZ: "UTC" },
     stdio: "pipe",
   });
