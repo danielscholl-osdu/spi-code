@@ -20,7 +20,7 @@ This file is the process and nothing else. What a builder learned about the prod
 | **`.agents/orchestration/rules.md`** | What every agent follows: where to work, secrets, commits, checks and load. |
 | **`scripts/check --quick`** | The builder's and reviewer's pass: lint, typecheck, license headers and, once, the tests the diff reaches. |
 | **`scripts/check`** | Everything: lint, a strict TypeScript build, every test twice (the second time 400 days ahead in another time zone), license headers and third-party notices. CI runs it as two jobs side by side on each platform: `--shifted` is the second test pass, `--as-is` the rest. |
-| **CI** | Packaged smoke runs the full check and the packaged smoke on macOS and Windows for pushes to `bead/**` and `land/**`. The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) backs `scripts/land` by requiring the six check contexts on the commit before `main` moves. |
+| **CI** | Packaged smoke reports six checks on macOS and Windows for pushes to `bead/**` and `land/**`. It runs the full checks and smoke unless the commit qualifies to inherit them. The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires those six checks on the commit before `main` moves. |
 | **`scripts/land`** | The only way onto `main`. It is deterministic, so it behaves the same whichever harness or model calls it. |
 | **Keelson** | The beads board shows the wave map and the decisions waiting on the maintainer. The `adversarial-review` workflow is an alternative to a two-seat review for `risk:high` beads. |
 
@@ -61,7 +61,7 @@ Every bead in flight carries one stage label, swapped by the orchestrator as it 
 
 Skill: `bead-build`. Work happens only in the bead's worktree, on branch `bead/<id>`, never in the main checkout. Commit messages come from the aipr skill when the harness has it; otherwise write a conventional-commit message by hand. Put it in a file and run `git commit -F <message file> --trailer "Bead: <id>"`, with no `-s` or AI attribution.
 
-The builder runs `scripts/check --quick`, pushes the branch so CI runs the full check and the packaged smoke on both platforms, and hands off with evidence: for each acceptance line, the test and its result, or the capture or command that proves it. Break-and-restore evidence is required only for stores, state machines, parsing and gates. Anything outside the bead's acceptance is a follow-up.
+The builder runs `scripts/check --quick`, pushes the branch so CI reports its checks on both platforms, and hands off with evidence: for each acceptance line, the test and its result, or the capture or command that proves it. Break-and-restore evidence is required only for stores, state machines, parsing and gates. Anything outside the bead's acceptance is a follow-up.
 
 ## 5. Review
 
@@ -101,10 +101,12 @@ Skill: `bead-land`. `scripts/land <id>`:
 2. Takes the merge slot, so landings happen one at a time.
 3. Syncs `main` from the remote, rebases the bead onto it, installs the pinned dependencies (the rebase may bring new ones), and runs `scripts/check --static`: lint, typecheck and license headers, no tests, so a busy machine cannot refuse a landing.
 4. Verifies the review: a pass from a provider other than the author's, for a commit that still equals what is landing once merged onto `main`.
-5. Waits for CI to pass on that exact commit, on macOS and Windows, with the packaged smoke. A green run from the bead's own branch counts when the rebase changed nothing; otherwise the commit goes to a new `land/<id>--…` branch to get a run. Failed jobs are rerun once; a second failure refuses the landing.
+5. Waits for Packaged smoke to pass on that exact commit. A green run from the bead's own branch counts when the rebase changed nothing; otherwise the commit goes to a new `land/<id>--…` branch to get a run. Failed jobs are rerun once; a second failure refuses the landing.
 6. Checks again that `main` isn't broken, then fast-forwards `main` to the exact commit CI passed. It pushes, closes the bead with "Landed <sha>", and cleans up worktrees under `.worktrees/`. If the push fails, the bead stays open, and rerunning the script finishes the landing.
 
-The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires the six GitHub Actions check contexts on the target commit, blocks force pushes and deletion, and has no bypass actors. GitHub can accept skipped or neutral checks, and passing checks can come from an unreviewed branch. The release preflight requires all six jobs to succeed. Administrators can change or disable the ruleset.
+For every push to a bead or landing branch, Packaged smoke compares the pushed commit with its first parent. When every changed path is in the [docs table](../scripts/smoke-docs.mjs) and the parent has a completed six-job pass backed by real smoke, the same six jobs record the source SHA and skip their build, test and package steps. Code changes, a missing pass or evidence GitHub cannot confirm trigger the full jobs. The workflow checks the commit's diff against its parent even when the push updated an existing branch. After a rebase, `scripts/land` still waits for the exact landing SHA.
+
+The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires the six GitHub Actions check contexts on the target commit, blocks force pushes and deletion, and has no bypass actors. GitHub can accept skipped or neutral checks, and passing checks can come from an unreviewed branch. Release preflight requires all six jobs to succeed on a commit that ran full smoke and verifies any intervening docs changes. Administrators can change or disable the ruleset.
 
 For a direct design or process change, push the commit to a fresh `land/` branch, wait for Packaged smoke to pass on that SHA, then fast-forward `main` to it. A push to `main` starts no run. A checkout with no remote runs the full check locally in place of steps 3 and 5.
 

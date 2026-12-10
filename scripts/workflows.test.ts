@@ -28,7 +28,13 @@ type Matrix = Record<string, MatrixValue[] | MatrixRow[]> & {
   include?: MatrixRow[];
   exclude?: MatrixRow[];
 };
-type Job = { name?: string; strategy?: { matrix?: Matrix } };
+type Job = {
+  name?: string;
+  strategy?: { matrix?: Matrix };
+  needs?: string;
+  if?: string;
+  steps?: { name?: string; if?: string }[];
+};
 
 function matrixRows(matrix: Matrix): MatrixRow[] {
   expect(matrix).toBeTypeOf("object");
@@ -91,16 +97,52 @@ function checkContexts(jobs: Record<string, Job>): string[] {
   });
 }
 
-it("requires exactly the GitHub Actions check contexts produced by Packaged smoke", () => {
+it("requires exactly the six matrix checks produced by Packaged smoke", () => {
   expect(smoke.errors).toEqual([]);
   const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
-  const contexts = checkContexts(jobs);
+  const { classify, ...requiredJobs } = jobs;
+  expect(classify).toBeDefined();
+  expect(classify?.strategy).toBeUndefined();
+  const contexts = checkContexts(requiredJobs);
+  expect(contexts).toHaveLength(6);
   expect(new Set(contexts).size, "job check names must be unique").toBe(contexts.length);
 
   const required = mainRuleset.rules.find((rule) => rule.type === "required_status_checks");
   const checks = required?.parameters?.required_status_checks ?? [];
   expect(checks.map(({ context }) => context).sort()).toEqual(contexts.sort());
   expect(checks.map(({ integration_id }) => integration_id)).toEqual(contexts.map(() => 15368));
+});
+
+it("keeps the Packaged smoke job matrices", () => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  expect(jobs.package?.strategy?.matrix).toEqual({
+    include: [
+      { os: "macos-latest", arch: "arm64", package: "mac" },
+      { os: "windows-latest", arch: "x64", package: "win" },
+    ],
+  });
+  expect(jobs.check?.strategy?.matrix).toEqual({
+    os: ["macos-latest", "windows-latest"],
+    pass: ["as-is", "shifted"],
+    include: [
+      { os: "macos-latest", arch: "arm64", workers: 4 },
+      { os: "windows-latest", arch: "x64", workers: 2 },
+    ],
+  });
+});
+
+it.each(["package", "check"])("%s waits for classify and keeps inheritance at step level", (id) => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const job = jobs[id];
+  expect(job?.needs).toBe("classify");
+  expect(job?.if).toBe(`\${{ !cancelled() }}`);
+  const [inherited, ...full] = job?.steps ?? [];
+  expect(inherited).toMatchObject({
+    name: `smoke inherited from \${{ needs.classify.outputs.source }}`,
+    if: "env.SPI_SMOKE_SOURCE != ''",
+  });
+  expect(full.length).toBeGreaterThan(0);
+  for (const step of full) expect(step.if).toContain("env.SPI_SMOKE_SOURCE == ''");
 });
 
 it("protects the default branch against force pushes and deletion with no bypass", () => {

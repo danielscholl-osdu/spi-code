@@ -21,7 +21,7 @@ Run it from the bead's worktree or from the main checkout, and stay with it: it 
 2. takes the merge slot, so landings happen one at a time; with `--wait` it queues for the slot instead of refusing;
 3. syncs `main` from the remote, rebases `bead/<id>` onto `main`, and runs `scripts/check --static` (lint, typecheck, headers; no tests);
 4. checks the review: a pass from a provider other than the author's, for a commit that, merged onto `main`, equals what is landing (or `review:exempt` for qualifying docs);
-5. waits for the Packaged smoke workflow to pass on the exact commit: it uses a green run from the bead's branch when the rebase changed nothing, and otherwise pushes the commit to a new `land/<id>--…` branch, waits for that run, and reruns failed jobs once;
+5. waits for the Packaged smoke workflow to pass on the exact commit: it uses a green run from the bead's branch when the rebase changed nothing, and otherwise pushes the commit to a new `land/<id>--…` branch, waits for that run, and reruns failed jobs once. When the first-parent diff contains only [eligible docs](../../../scripts/smoke-docs.mjs) and that parent has a proven six-job pass, the workflow reports the same six checks with the SHA that ran full smoke;
 6. checks again that `main` isn't broken, fast-forwards `main` to that commit, pushes it, deletes every `land/<id>--…` branch, and closes the bead with "Landed <sha>";
 7. removes the worktree and branch if they are under `.worktrees/`; otherwise the harness that made them cleans them up.
 
@@ -46,4 +46,4 @@ A checkout with no remote has no CI: there, steps 3 and 5 are one step, the full
 | moved while checks ran | Something committed to the branch during the checks. Make sure the work is finished, then run it again. |
 | the push failed | The commit is on local `main`, and the bead stays open. Fix the remote, then rerun `scripts/land <id>`; it pushes and finishes. Don't push by hand. |
 
-After landing, check `bd ready --parent <epic>` and say which beads this one released. `main` has no CI run of its own: the landed commit is the one that passed on its `land/` branch.
+After landing, check `bd ready --parent <epic>` and say which beads this one released. The landed commit carries the checks from its bead or landing branch.

@@ -395,7 +395,8 @@ releaseDate: '2026-12-04T00:00:00.000Z'
     );
     expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).toMatch(/inputs:\s*\n\s+version:\s*\n[\s\S]+?required: false/u);
-    expect(workflow).toMatch(/if: \$\{\{ !inputs\.version \}\}/u);
+    expect(workflow).toMatch(/^ +if: env\.SPI_SMOKE_SOURCE == '' && !inputs\.version$/mu);
+    expect(workflow).toMatch(/^ +if: env\.SPI_SMOKE_SOURCE == '' && inputs\.version$/mu);
     expect(workflow).toMatch(/SPI_CODE_VERSION: \$\{\{ inputs\.version \}\}/u);
     expect(workflow).toContain("*.yml");
   });

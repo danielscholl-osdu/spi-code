@@ -2,43 +2,21 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { command, id, list, object, readObject, string } from "./github-api.mjs";
+import { commitSha } from "./smoke-docs.mjs";
+import { smokeEvidence } from "./smoke-evidence.mjs";
+
+export { command, id, list, object };
+
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
-/** @typedef {(file: string, args: string[], timeout?: number) => string} Command */
+/** @typedef {import("./github-api.mjs").Command} Command */
 /** @typedef {{version?: string | undefined, ref?: string | undefined, sha?: string | undefined}} ReleaseInput */
 /** @typedef {{id: number, tag: string, draft: boolean, prerelease: boolean, target: string}} Release */
-
-/** @type {Command} */
-export function command(file, args, timeout = 120_000) {
-  return execFileSync(file, args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout,
-  });
-}
-
-/** @param {unknown} value */
-export function object(value) {
-  assert(value !== null && typeof value === "object" && !Array.isArray(value));
-  return /** @type {Record<string, unknown>} */ (value);
-}
-
-/** @param {unknown} value */
-export function id(value) {
-  assert(typeof value === "number" && Number.isSafeInteger(value) && value > 0);
-  return value;
-}
-
-/** @param {unknown} value */
-function string(value) {
-  assert(typeof value === "string" && value.length > 0);
-  return value;
-}
 
 /** @param {ReleaseInput} input */
 export function releaseInput({ version, ref, sha }) {
@@ -47,92 +25,8 @@ export function releaseInput({ version, ref, sha }) {
     version && versionPattern.test(version) && version !== "0.0.0",
     "Use a release version greater than 0.0.0 in X.Y.Z form.",
   );
-  assert(sha && /^[0-9a-f]{40}$/u.test(sha), "The dispatch did not pin a commit SHA.");
+  assert(sha && commitSha.test(sha), "The dispatch did not pin a commit SHA.");
   return { version, sha };
-}
-
-/** @param {Command} run @param {string} endpoint */
-function page(run, endpoint) {
-  const output = run("gh", ["api", `repos/{owner}/{repo}/${endpoint}`, "--include"]);
-  const separator = /\r?\n\r?\n/u.exec(output);
-  assert(separator && /^HTTP\/\S+ 200(?:\s|$)/u.test(output));
-  const headers = output.slice(0, separator.index);
-  const links = new Map();
-  for (const header of headers.matchAll(/^link:\s*([^\r\n]+)/gimu)) {
-    for (const part of header[1]?.split(",") ?? []) {
-      const link = /^\s*<([^>]+)>;\s*rel="(first|prev|next|last)"\s*$/u.exec(part);
-      assert(link?.[1] && link[2] && !links.has(link[2]));
-      links.set(link[2], id(Number(new URL(link[1]).searchParams.get("page"))));
-    }
-  }
-  const body = /** @type {unknown} */ (
-    JSON.parse(output.slice(separator.index + separator[0].length))
-  );
-  return { body, next: links.get("next"), last: links.get("last") };
-}
-
-/** @param {Command} run @param {string} endpoint @param {string} label */
-function readObject(run, endpoint, label) {
-  try {
-    return object(page(run, endpoint).body);
-  } catch (cause) {
-    throw new Error(`Could not read ${label} from GitHub.`, { cause });
-  }
-}
-
-/**
- * @template T
- * @param {Command} run
- * @param {string} endpoint
- * @param {string} label
- * @param {{key: string, collection?: string}} shape
- * @param {(row: Record<string, unknown>) => T} parse
- */
-export function list(run, endpoint, label, { key, collection }, parse) {
-  const limit = 100;
-  const joiner = endpoint.includes("?") ? "&" : "?";
-  const seen = new Set();
-  /** @type {T[]} */
-  const rows = [];
-  /** @type {number | undefined} */
-  let total;
-  /** @type {number | undefined} */
-  let lastPage;
-  try {
-    for (let index = 1; ; index++) {
-      const { body, next, last } = page(run, `${endpoint}${joiner}per_page=${limit}&page=${index}`);
-      const count = collection ? object(body).total_count : undefined;
-      if (collection) {
-        assert(typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
-        assert(total === undefined || total === count);
-        total = count;
-      }
-      const entries = collection ? object(body)[collection] : body;
-      assert(Array.isArray(entries) && entries.length <= limit);
-      for (const value of entries) {
-        const entry = object(value);
-        assert(!seen.has(entry[key]));
-        seen.add(entry[key]);
-        rows.push(parse(entry));
-      }
-      if (last !== undefined) {
-        assert(last >= index && (lastPage === undefined || lastPage === last));
-        lastPage = last;
-      }
-      if (next !== undefined) {
-        assert(
-          next === index + 1 && entries.length > 0 && (lastPage === undefined || next <= lastPage),
-        );
-        continue;
-      }
-      assert(lastPage === undefined || lastPage === index, "Missing next page.");
-      if (total === undefined && lastPage === undefined && entries.length === limit) continue;
-      assert(total === undefined || rows.length === total, "Incomplete listing.");
-      return rows;
-    }
-  } catch (cause) {
-    throw new Error(`Could not read all ${label} from GitHub.`, { cause });
-  }
 }
 
 /** @param {Command} run */
@@ -187,59 +81,6 @@ export function availableVersion(run, version, published) {
   return previous;
 }
 
-const ruleset = JSON.parse(
-  readFileSync(new URL("../.github/rulesets/main.json", import.meta.url), "utf8"),
-);
-/** @type {string[]} */
-const required = ruleset.rules
-  .find(/** @param {{type: string}} rule */ (rule) => rule.type === "required_status_checks")
-  .parameters.required_status_checks.map(
-    /** @param {{context: string}} check */ (check) => check.context,
-  );
-assert(required.length === 6 && new Set(required).size === 6, "Expected six Packaged smoke jobs.");
-
-/** @param {Command} run @param {string} sha */
-function smokeAttempt(run, sha) {
-  const runs = list(
-    run,
-    `actions/workflows/packaged-smoke.yml/runs?head_sha=${sha}`,
-    "Packaged smoke runs",
-    { key: "id", collection: "workflow_runs" },
-    (row) => {
-      assert(row.head_sha === sha);
-      return { runId: id(row.id), latestAttempt: id(row.run_attempt), status: string(row.status) };
-    },
-  );
-  for (const { runId, latestAttempt, status } of runs) {
-    if (status !== "completed") continue;
-    for (let attempt = latestAttempt; attempt >= 1; attempt--) {
-      const jobs = list(
-        run,
-        `actions/runs/${runId}/attempts/${attempt}/jobs`,
-        `jobs for run ${runId} attempt ${attempt}`,
-        { key: "id", collection: "jobs" },
-        (row) => {
-          id(row.id);
-          assert(row.run_id === runId && row.head_sha === sha);
-          const status = string(row.status);
-          const conclusion = row.conclusion === null ? null : string(row.conclusion);
-          return {
-            name: string(row.name),
-            passed: status === "completed" && conclusion === "success",
-          };
-        },
-      );
-      if (
-        jobs.length === required.length &&
-        required.every((name) => jobs.some((job) => job.name === name && job.passed))
-      ) {
-        return { runId, attempt };
-      }
-    }
-  }
-  throw new Error("No completed Packaged smoke attempt for this commit passed all six jobs.");
-}
-
 /** @param {ReleaseInput} input @param {Command} [run] */
 export function preflight(input, run = command) {
   const { version, sha } = releaseInput(input);
@@ -249,7 +90,11 @@ export function preflight(input, run = command) {
     main.ref === "refs/heads/main" && commit.type === "commit" && commit.sha === sha,
     "The dispatch commit must match the head of main.",
   );
-  const smoke = smokeAttempt(run, sha);
+  const smoke = smokeEvidence(run, sha);
+  assert(
+    smoke,
+    "No completed Packaged smoke attempt passed all six jobs for this commit or its verified docs-only history.",
+  );
   availableVersion(
     run,
     version,
@@ -260,7 +105,7 @@ export function preflight(input, run = command) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const { sha, version, runId, attempt } = preflight({
+    const { sha, version, smokeSha, runId, attempt } = preflight({
       version: process.env.RELEASE_VERSION,
       ref: process.env.GITHUB_REF,
       sha: process.env.GITHUB_SHA,
@@ -268,7 +113,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     assert(process.env.GITHUB_OUTPUT);
     appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nversion=${version}\n`);
     console.log(
-      `Pinned ${sha} for v${version} from Packaged smoke run ${runId}, attempt ${attempt}.`,
+      `Pinned ${sha} for v${version} using Packaged smoke on ${smokeSha} (run ${runId}, attempt ${attempt}).`,
     );
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Release preflight failed.");

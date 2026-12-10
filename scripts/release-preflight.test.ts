@@ -1,8 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { preflight } from "./release-preflight.mjs";
+import { classify } from "./smoke-evidence.mjs";
 
 // GitHub API projection from Packaged smoke run 47958761376, attempt 1.
 const sha = "f124a59f308d880848640e37ab042c0563725311";
@@ -21,6 +26,15 @@ const jobs = [
   head_sha: sha,
   status: "completed",
   conclusion: "success",
+  steps: [
+    {
+      name: String(name).startsWith("package / ")
+        ? "Build unsigned artifacts and smoke the extracted ZIP"
+        : `Check (${String(name).split(" / ").at(-1)} pass)`,
+      status: "completed",
+      conclusion: "success",
+    },
+  ],
 }));
 
 const input = { version: "0.1.0", ref: "refs/heads/main", sha };
@@ -47,9 +61,11 @@ function github(overrides: Record<string, () => string> = {}) {
     expect(args[0]).toBe("api");
     expect(args).toContain("--include");
     const [path, query] = args[1]?.replace("repos/{owner}/{repo}/", "").split("?") ?? [];
-    const page = new URLSearchParams(query).get("page");
+    const params = new URLSearchParams(query);
+    const page = params.get("page");
     const endpoint =
       endpoints[`${path}#${page}`] ??
+      endpoints[`${path}@${params.get("head_sha")}`] ??
       (page === "1" || page === null ? endpoints[path ?? ""] : undefined);
     if (!endpoint) throw new Error("unexpected request");
     return endpoint();
@@ -60,6 +76,138 @@ const jobsPath = `actions/runs/${run.id}/attempts/1/jobs`;
 const runsPath = "actions/workflows/packaged-smoke.yml/runs";
 const published = { id: 468519089, draft: false, prerelease: true, target_commitish: sha };
 const hundredTags = () => Array.from({ length: 100 }, (_, i) => ({ name: `v0.0.${i + 1}` }));
+
+const directories: string[] = [];
+afterEach(() => {
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
+
+function history() {
+  const cwd = mkdtempSync(join(tmpdir(), "spi-smoke-"));
+  directories.push(cwd);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  git("init", "--quiet");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.com");
+  const commit = (...paths: string[]) => {
+    for (const path of paths) {
+      const target = join(cwd, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, `change to ${path}\n`);
+    }
+    git("add", ".");
+    git("commit", "--quiet", "--no-gpg-sign", "-m", paths.join(", "));
+    return git("rev-parse", "HEAD").trim();
+  };
+  const source = commit("src/app.ts");
+  const attempts: Record<string, () => string> = {
+    [`${runsPath}@${source}`]: () =>
+      response(counted("workflow_runs", [{ ...run, head_sha: source }])),
+    [jobsPath]: () =>
+      response(
+        counted(
+          "jobs",
+          jobs.map((job) => ({ ...job, head_sha: source })),
+        ),
+      ),
+  };
+  const inherited = (head: string, from: string, runId: number) => {
+    attempts[`${runsPath}@${head}`] = () =>
+      response(counted("workflow_runs", [{ ...run, id: runId, head_sha: head }]));
+    attempts[`actions/runs/${runId}/attempts/1/jobs`] = () =>
+      response(
+        counted("jobs", [
+          ...jobs.map((job) => ({
+            ...job,
+            run_id: runId,
+            head_sha: head,
+            steps: [
+              ...job.steps.map((step) => ({ ...step, conclusion: "skipped" })),
+              { name: `smoke inherited from ${from}`, status: "completed", conclusion: "success" },
+            ],
+          })),
+          { ...jobs[0], id: 2000, name: "classify", run_id: runId, head_sha: head },
+        ]),
+      );
+  };
+  const execute = (head: string, overrides: Record<string, () => string> = {}) => {
+    const gh = github({
+      "git/ref/heads/main": () =>
+        response({ ref: input.ref, object: { sha: head, type: "commit" } }),
+      ...attempts,
+      ...overrides,
+    });
+    return (file: string, args: string[]) => (file === "git" ? git(...args) : gh(file, args));
+  };
+  return { source, commit, inherited, execute, git };
+}
+
+describe("Packaged smoke classification", () => {
+  it("inherits smoke for a docs-only commit with a green parent", () => {
+    const repo = history();
+    const head = repo.commit("README.md", "design/mock.html", "docs/notes/handoff.md");
+    expect(classify(head, repo.execute(head))).toBe(repo.source);
+  });
+
+  it.each(["red", "missing", "unknown", "unreadable"])(
+    "runs full smoke when the parent has %s smoke evidence",
+    (state) => {
+      const repo = history();
+      const head = repo.commit("README.md");
+      const overrides: Record<string, () => string> = {};
+      if (state === "red") {
+        overrides[jobsPath] = () =>
+          response(
+            counted(
+              "jobs",
+              jobs.map((job) => ({ ...job, head_sha: repo.source, conclusion: "failure" })),
+            ),
+          );
+      } else {
+        overrides[`${runsPath}@${repo.source}`] = () => {
+          if (state === "unreadable") throw new Error("network unavailable");
+          return response(
+            counted(
+              "workflow_runs",
+              state === "missing"
+                ? []
+                : [
+                    { ...run, id: run.id + 1, head_sha: repo.source, status: "unexpected" },
+                    { ...run, head_sha: repo.source },
+                  ],
+            ),
+          );
+        };
+      }
+      expect(classify(head, repo.execute(head, overrides))).toBeUndefined();
+    },
+  );
+
+  it.each([
+    "src/other.ts",
+    "docs/release-notes-limits.md",
+    "docs/notes/check.mjs",
+    "design/spi-code-prd.md",
+    "design/spi-code-visual-design.html",
+    "design/spi-code-window-layout.html",
+    "docs/sdlc.md",
+  ])("runs full smoke when a docs commit also changes %s", (path) => {
+    const repo = history();
+    const head = repo.commit("README.md", path);
+    expect(classify(head, repo.execute(head))).toBeUndefined();
+  });
+
+  it("follows inherited parents back to the commit that ran full smoke", () => {
+    const repo = history();
+    const first = repo.commit("README.md");
+    repo.inherited(first, repo.source, run.id + 1);
+    const second = repo.commit("docs/guide.md");
+    repo.inherited(second, first, run.id + 2);
+    const head = repo.commit("design/mock.html");
+    expect(classify(head, repo.execute(head))).toBe(repo.source);
+  });
+});
 
 // GitHub API projection from Packaged smoke run 47061951550, attempts 1 and 2.
 const rerun = {
@@ -103,9 +251,54 @@ function rerunGitHub(first = firstJobs, second = secondJobs) {
 }
 
 describe("release preflight", () => {
+  it("follows inherited smoke and reports the actual packaging SHA and attempt", () => {
+    const repo = history();
+    repo.commit("docs/guide.md");
+    const head = repo.commit("README.md");
+    repo.inherited(head, repo.source, run.id + 1);
+    expect(preflight({ ...input, sha: head }, repo.execute(head))).toEqual({
+      sha: head,
+      smokeSha: repo.source,
+      version: input.version,
+      runId: run.id,
+      attempt: 1,
+    });
+  });
+
+  it.each(["src/other.ts", "docs/notes/check.mjs", "docs/release-notes-limits.md"])(
+    "refuses inherited smoke that crosses a commit changing %s",
+    (path) => {
+      const repo = history();
+      repo.commit(path);
+      const head = repo.commit("README.md");
+      repo.inherited(head, repo.source, run.id + 1);
+      expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(/six jobs/i);
+    },
+  );
+
+  it("refuses inherited smoke even when an intervening code commit was reverted", () => {
+    const repo = history();
+    repo.commit("src/other.ts");
+    repo.git("revert", "--no-edit", "--no-gpg-sign", "HEAD");
+    const head = repo.commit("README.md");
+    repo.inherited(head, repo.source, run.id + 1);
+    expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(/six jobs/i);
+  });
+
+  it("refuses inherited smoke when the recorded source has no packaging attempt", () => {
+    const repo = history();
+    const head = repo.commit("README.md");
+    repo.inherited(head, repo.source, run.id + 1);
+    const execute = repo.execute(head, {
+      [`${runsPath}@${repo.source}`]: () => response(counted("workflow_runs", [])),
+    });
+    expect(() => preflight({ ...input, sha: head }, execute)).toThrow(/six jobs/i);
+  });
+
   it("pins the CI-passed head with no releases", () => {
     expect(preflight(input, github())).toEqual({
       sha,
+      smokeSha: sha,
       version: "0.1.0",
       runId: run.id,
       attempt: 1,
@@ -407,6 +600,7 @@ describe("release preflight", () => {
     expect(preflight({ ...input, sha: rerun.head_sha }, rerunGitHub(first))).toEqual({
       version: input.version,
       sha: rerun.head_sha,
+      smokeSha: rerun.head_sha,
       runId: rerun.id,
       attempt: 2,
     });

@@ -317,7 +317,15 @@ it("CI runs both passes on macOS and Windows, each into its own timings", () => 
 
   expect(job).toMatch(/^ {8}os: \[macos-latest, windows-latest\]$/m);
   expect(job).toMatch(/^ {8}pass: \[as-is, shifted\]$/m);
-  expect(job).not.toMatch(/^ +(exclude|if: (?!always\(\)$)|continue-on-error)/m);
+  expect(job).not.toMatch(/^ +(exclude|continue-on-error)/m);
+  for (const [, condition] of job.matchAll(/^ +if: (.+)$/gm)) {
+    expect([
+      `\${{ !cancelled() }}`,
+      "env.SPI_SMOKE_SOURCE != ''",
+      "env.SPI_SMOKE_SOURCE == ''",
+      "env.SPI_SMOKE_SOURCE == '' && always()",
+    ]).toContain(condition);
+  }
   expect(job).toMatch(/^ +run: bash scripts\/check --\$\{\{ matrix\.pass \}\}$/m);
   expect(job).toMatch(
     /^ +name: timings-\$\{\{ matrix\.os \}\}-\$\{\{ matrix\.pass \}\}-\$\{\{ github\.sha \}\}$/m,
