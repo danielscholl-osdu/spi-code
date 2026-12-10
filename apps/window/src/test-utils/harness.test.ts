@@ -30,7 +30,14 @@ beforeAll(() => {
 });
 afterAll(() => api.close());
 
+function mayAssignSpi(source: string): boolean {
+  const window = source.indexOf("window");
+  const spi = source.indexOf("spi", window);
+  return window >= 0 && spi >= 0 && source.indexOf("=", spi) >= 0;
+}
+
 function assignments(source: string): boolean {
+  if (!mayAssignSpi(source)) return false;
   fs.writeFile?.(sourcePath, source);
   const snapshot = api.updateSnapshot({ fileChanges: { changed: [sourcePath] } });
   api.clearSourceFileCache();
@@ -70,6 +77,7 @@ it("keeps hand-written SPI assignments only in the harness", () => {
 it.each([
   [["window.spi", "= {}"].join(" "), true],
   ['window["spi"] = other', true],
+  ["window /* comment */ . spi = other", true],
   ["window.spi = previous", true],
   ["window.spi.openExternal = fn", false],
   [['const text = "window.spi', '= {}"'].join(" "), false],
