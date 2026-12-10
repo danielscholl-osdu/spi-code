@@ -64,6 +64,27 @@ it("shows the band once per downloaded version and again for the next one", () =
 });
 
 it.each([
+  ["0.10.0", "0.9.0", null],
+  ["0.10.0", "0.10.0", null],
+  ["0.10.0", "0.10.1", "0.10.1"],
+  ["0.10.0", "0.11.0", "0.11.0"],
+  ["0.9.9", "0.10.0", "0.10.0"],
+  ["1.0.0", "0.99.0", null],
+  ["not a version", "0.2.0", "0.2.0"],
+])(
+  "after Later on %s, a downloaded %s shows the band as %s; About keeps it",
+  (stored, next, band) => {
+    const storage = memoryStorage();
+    storage.setItem(DISMISSED_KEY, stored);
+    const session = bridge();
+    const store = createUpdateStore(session.value, () => storage, free);
+    session.send(ready(next));
+    expect(store.read().band).toBe(band);
+    expect(store.read().snapshot).toMatchObject({ status: "downloaded", updateVersion: next });
+  },
+);
+
+it.each([
   [
     "can't be read",
     {

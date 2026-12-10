@@ -65,6 +65,16 @@ function parseAnswer(input: unknown): Answer | undefined {
   };
 }
 
+/** True when version is numerically above dismissed, or nothing readable was dismissed. */
+function newerThan(version: string, dismissed: string | null): boolean {
+  const parts = (value: string) => /^(\d+)\.(\d+)\.(\d+)$/u.exec(value)?.slice(1).map(Number);
+  const before = dismissed === null ? undefined : parts(dismissed);
+  const after = parts(version);
+  if (!before || !after) return version !== dismissed;
+  for (let i = 0; i < 3; i++) if (after[i] !== before[i]) return (after[i] ?? 0) > (before[i] ?? 0);
+  return false;
+}
+
 export interface Slot {
   held(): boolean;
   subscribe(listener: () => void): () => void;
@@ -90,7 +100,7 @@ export function createUpdateStore(
   const publish = (next: Partial<UpdateView>) => {
     const merged = { ...view, ...next };
     const version = merged.snapshot?.status === "downloaded" ? merged.snapshot.updateVersion : null;
-    const offer = version !== null && version !== dismissed ? version : null;
+    const offer = version !== null && newerThan(version, dismissed) ? version : null;
     view = {
       ...merged,
       offer,
