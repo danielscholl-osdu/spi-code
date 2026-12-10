@@ -47,8 +47,8 @@ function DeviceCode({ code, url }: { code: string; url: string }) {
         type="button"
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(code);
-            setStatus("Copied");
+            const copied = await window.spi.writeClipboard?.(code);
+            setStatus(copied ? "Copied" : "Could not copy. Select and copy the text manually.");
           } catch {
             setStatus("Could not copy. Select and copy the text manually.");
           }
