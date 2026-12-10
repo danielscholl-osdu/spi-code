@@ -15,8 +15,11 @@ import { parseAst } from "vitest/node";
 
 const electron = { current: undefined as ReturnType<typeof harness> | undefined };
 vi.mock("./tray.js", () => ({
-  createSweepTray: () => ({ dispose: vi.fn(), disconnected: vi.fn() }),
-  trayChannel: () => ({ dispose: vi.fn(), connected: () => false }),
+  createSweepTray: vi.fn((..._args: Parameters<typeof import("./tray.js").createSweepTray>) => ({
+    dispose: vi.fn(),
+    disconnected: vi.fn(),
+  })),
+  trayChannel: () => ({ dispose: vi.fn(), connected: () => false, request: () => false }),
 }));
 vi.mock("./interrupts.js", () => ({
   createInterruptNotifications: () => ({ dispose: vi.fn() }),
@@ -325,39 +328,150 @@ function treeSpy(during: (pid: number | undefined) => Promise<void> = async () =
   return tree;
 }
 
-it.each([
-  ["before", false],
-  ["during", true],
-] as const)("skips the installer when macOS signals shutdown %s quit", async (_when, quitting) => {
+function updateInstallSpy() {
+  const install = vi.fn(async () => false);
+  const prepareInstall = vi.fn(() => install);
+  const stop = vi.fn();
+  const bind = vi.fn(
+    (..._args: Parameters<typeof import("./updates/desktop.js").bindDesktopUpdates>) => ({
+      prepareInstall,
+      stop,
+    }),
+  );
+  vi.doMock("./updates/desktop.js", () => ({
+    bindDesktopUpdates: bind,
+    addUpdateMenu: vi.fn(),
+  }));
+  return { install, prepareInstall, stop, bind };
+}
+
+it.each(["before quit", "during quit", "during Restart"] as const)(
+  "skips the installer when macOS signals shutdown %s",
+  async (when) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    const { install, prepareInstall, bind } = updateInstallSpy();
+    let stopped!: () => void;
+    const stop = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const tree = treeSpy(() => stop);
+    const onError = vi.fn();
+    const { createDesktop } = await import("./start.js");
+    await createDesktop({ smoke: false, proof: false, onError }).start();
+    const window = current.BrowserWindow.windows[0];
+    const updates = bind.mock.lastCall?.[1];
+    if (!window || !updates) throw new Error("Missing window or updates");
+    const quit = () => current.app.emit("before-quit", { preventDefault: vi.fn() });
+    if (when === "during quit") quit();
+    if (when === "during Restart") expect(updates.restart(install)).toBe(true);
+    if (when !== "before quit") await vi.waitFor(() => expect(tree).toHaveBeenCalledOnce());
+
+    current.powerMonitor.emit("shutdown");
+    if (when === "before quit") {
+      // AppKit delivers termination separately from the power notification.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      quit();
+    } else {
+      current.app.emit("activate");
+      window.emit("focus");
+      const close = { preventDefault: vi.fn() };
+      window.emit("close", close);
+      expect(window.show).not.toHaveBeenCalled();
+      expect(close.preventDefault).not.toHaveBeenCalled();
+    }
+    stopped();
+    await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+    expect(tree).toHaveBeenCalledOnce();
+    expect(prepareInstall).toHaveBeenCalledTimes(when === "during quit" ? 1 : 0);
+    expect(install).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  },
+);
+
+it("a macOS shutdown signal alone leaves desktop running", async () => {
   const current = electron.current;
   if (!current) throw new Error("Missing Electron harness");
   vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-  const install = vi.fn(async () => false);
-  const prepareInstall = vi.fn(() => install);
-  vi.doMock("./updates/desktop.js", () => ({
-    bindDesktopUpdates: () => ({ prepareInstall, stop: vi.fn() }),
-    addUpdateMenu: vi.fn(),
-  }));
-  let stopped!: () => void;
-  const stop = new Promise<void>((resolve) => {
-    stopped = resolve;
-  });
-  const tree = treeSpy(() => stop);
+  const { bind, stop, prepareInstall } = updateInstallSpy();
+  const tree = treeSpy();
+  const { createDesktop } = await import("./start.js");
+  await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  const updates = bind.mock.lastCall?.[1];
+  if (!updates) throw new Error("Missing updates");
+
+  current.powerMonitor.emit("shutdown");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  expect(updates.isQuitting()).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(prepareInstall).not.toHaveBeenCalled();
+  expect(tree).not.toHaveBeenCalled();
+  expect(current.app.quit).not.toHaveBeenCalled();
+});
+
+it.each([
+  "activate",
+  "focus",
+  "close",
+  "tray Open",
+  "tray Sweep now",
+  "tray Quit",
+  "Restart",
+  "Restart turn count",
+] as const)("recovers from a cancelled macOS shutdown on %s", async (action) => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  const { install, prepareInstall, bind } = updateInstallSpy();
+  const tree = treeSpy();
   const onError = vi.fn();
   const { createDesktop } = await import("./start.js");
+  const { createSweepTray } = await import("./tray.js");
   await createDesktop({ smoke: false, proof: false, onError }).start();
-  const quit = () => current.app.emit("before-quit", { preventDefault: vi.fn() });
-  if (quitting) {
-    quit();
-    await vi.waitFor(() => expect(tree).toHaveBeenCalledOnce());
-  }
+  const window = current.BrowserWindow.windows[0];
+  const updates = bind.mock.lastCall?.[1];
+  const tray = vi.mocked(createSweepTray).mock.lastCall;
+  if (!window || !updates || !tray) throw new Error("Missing window, updates, or tray");
+  const [open, quit, options] = tray;
+  const close = { preventDefault: vi.fn() };
+
   current.powerMonitor.emit("shutdown");
-  if (!quitting) quit();
-  stopped();
+  const resumeUse = {
+    activate: () => current.app.emit("activate"),
+    focus: () => window.emit("focus"),
+    close: () => window.emit("close", close),
+    "tray Open": open,
+    "tray Sweep now": () =>
+      options?.request?.({
+        version: PROTOCOL_VERSION,
+        id: "sweep",
+        kind: "request",
+        type: "sweep.request",
+        payload: { now: true },
+      }),
+    "tray Quit": quit,
+    Restart: () => expect(updates.restart(install)).toBe(true),
+    "Restart turn count": () => updates.countTurns(),
+  };
+  resumeUse[action]();
+  if (action === "activate" || action === "tray Open") {
+    expect(window.show).toHaveBeenCalledOnce();
+    expect(window.focus).toHaveBeenCalledOnce();
+  }
+  if (action === "close") {
+    expect(close.preventDefault).toHaveBeenCalledOnce();
+    expect(window.hide).toHaveBeenCalledOnce();
+  }
+  if (action !== "Restart" && action !== "tray Quit") {
+    expect(tree).not.toHaveBeenCalled();
+    current.app.emit("before-quit", { preventDefault: vi.fn() });
+  }
   await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
   expect(tree).toHaveBeenCalledOnce();
-  expect(prepareInstall).toHaveBeenCalledTimes(quitting ? 1 : 0);
-  expect(install).not.toHaveBeenCalled();
+  expect(prepareInstall).toHaveBeenCalledTimes(action === "Restart" ? 0 : 1);
+  expect(install).toHaveBeenCalledExactlyOnceWith(action === "Restart", expect.any(Function));
   expect(onError).not.toHaveBeenCalled();
 });
 

@@ -237,7 +237,10 @@ export function createDesktop({
       smoke,
       proof,
       dataDir,
-      countTurns: () => child && relay?.activeTurnCount(),
+      countTurns: () => {
+        lifecycle.noteAppUse();
+        return child && relay?.activeTurnCount();
+      },
       isQuitting: () => lifecycle.ending() !== undefined,
       restart: lifecycle.restart,
     });
@@ -249,7 +252,10 @@ export function createDesktop({
     leaving = windowLeave(windowLeaveSignal(window, () => relay?.connected() ?? false));
     tray = createSweepTray(lifecycle.open, () => void lifecycle.quit().catch(onError), {
       hidden: () => window.isDestroyed() || !window.isVisible() || window.isMinimized(),
-      request: (message) => relay?.request(message) ?? false,
+      request: (message) => {
+        lifecycle.noteAppUse();
+        return relay?.request(message) ?? false;
+      },
       viewSweep: () => showDestination(lifecycle.open, window.webContents, { to: "evidence" }),
       // AU-09: the dock carries the Today count on macOS; Windows reads it in the tooltip.
       ...(process.platform === "darwin"
