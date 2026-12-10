@@ -33,6 +33,7 @@ import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave, windowLeaveSignal } from "./leave.js";
 import {
   createLifecycle,
+  HOST_STOP_GRACE_MS,
   hostGone,
   leaseReleaseWaitMs,
   stopHostAndReleaseLeases,
@@ -76,35 +77,81 @@ export function createDesktop({
   let wake: ReturnType<typeof wakeSweep> | undefined;
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
+  const spawnedHosts = new WeakSet<UtilityProcess>();
+  const exitedHosts = new WeakSet<UtilityProcess>();
   const managesPackages = process.platform === "win32" && windowsConfinementEnabled();
   const leaseWindow = { claimed: false };
   /** The first Windows stop's end: its tree's budget and the lease release's wait. */
   let stopDeadline: number | undefined;
   let exitConfirmed: UtilityProcess | undefined;
-  /** Set by the first Windows stop: a host started after it would outlive quit unstopped. */
+  /** A host started after the first stop would outlive quit unstopped. */
   let stopBegun = false;
+  let stopping: Promise<void> | undefined;
   function clearPackages(): void {
     if (managesPackages && storePath)
       clearStaleWindowsPackages(join(dirname(storePath), "thread-runtime"));
   }
 
-  function killHost(): void {
-    if (!child?.pid) throw new Error("Host has no pid to kill");
-    process.kill(child.pid, "SIGKILL");
+  function stopHost(): Promise<void> {
+    if (stopping) return stopping;
+    stopBegun = true;
+    supervisor?.hold();
+    const current = process.platform === "win32" ? stopHostOnWindows() : stopHostOutsideWindows();
+    stopping = current;
+    const clear = () => {
+      if (stopping === current) stopping = undefined;
+    };
+    void current.then(clear, clear);
+    return current;
   }
 
-  async function stopHost(): Promise<void> {
-    if (process.platform !== "win32") return stopHostOutsideWindows();
-    stopBegun = true;
-    // No restart may replace the host between its pid's capture and its stop.
-    supervisor?.hold();
+  async function stopHostWhenSpawnSettles(host: UtilityProcess | undefined): Promise<void> {
+    if (!supervisor) return;
+    const spawned = host ? spawnedHosts.has(host) : false;
+    try {
+      await supervisor.stop();
+    } catch (error) {
+      if (!host || !(error instanceof Error) || error.message !== "Could not stop host")
+        throw error;
+      if (spawned) throw error;
+      if (!spawnedHosts.has(host) && !exitedHosts.has(host))
+        await Promise.race([once(host, "spawn"), once(host, "exit")]);
+      if (!exitedHosts.has(host)) await supervisor.stop();
+    }
+  }
+
+  async function waitForHostStartup(host: UtilityProcess, waitMs: number): Promise<void> {
+    if (spawnedHosts.has(host) || exitedHosts.has(host)) return;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        host.off("spawn", finish);
+        host.off("exit", finish);
+        resolve();
+      };
+      host.once("spawn", finish);
+      host.once("exit", finish);
+      const timer = setTimeout(finish, waitMs);
+    });
+  }
+
+  async function stopHostOnWindows(): Promise<void> {
     const host = child;
-    const pid = host?.pid;
     if (managesPackages && !exitConfirmed) host?.postMessage(stopThreadRuntimeMessage);
     stopDeadline ??= performance.now() + QUIT_BUDGET_MS + leaseReleaseWaitMs();
+    let graceMs = HOST_STOP_GRACE_MS;
+    if (host && host.pid === undefined && !spawnedHosts.has(host) && !exitedHosts.has(host)) {
+      const started = performance.now();
+      await waitForHostStartup(host, graceMs);
+      graceMs = Math.max(0, graceMs - (performance.now() - started));
+    }
+    const pid = host?.pid;
     const stop = async () => {
       if (supervisor) {
-        await supervisor.stop();
+        await stopHostWhenSpawnSettles(host);
         return;
       }
       if (!host) return;
@@ -127,7 +174,11 @@ export function createDesktop({
         // A failed quit's cleanup stops again; a host whose exit was confirmed needs no new capture.
         if (host && host === exitConfirmed) return;
         await stopHostTree(pid, () =>
-          stopWithin(stop, kill, gone && reported ? { gone, reported, carry } : {}),
+          stopWithin(
+            stop,
+            kill,
+            gone && reported ? { gone, reported, carry, graceMs } : { graceMs },
+          ),
         );
         clearPackages();
         exitConfirmed = host;
@@ -138,21 +189,25 @@ export function createDesktop({
     );
   }
 
-  /** Restarts run until the supervisor's stop, and the kill reads the host current at the kill. */
   async function stopHostOutsideWindows(): Promise<void> {
+    const host = child;
     const stop = async () => {
       if (supervisor) {
-        await supervisor.stop();
+        await stopHostWhenSpawnSettles(host);
         return;
       }
-      if (!child) return;
-      const exited = once(child, "exit");
-      if (!child.kill()) throw new Error("Could not kill host");
+      if (!host) return;
+      const exited = once(host, "exit");
+      if (!host.kill()) throw new Error("Could not kill host");
       await exited;
-      child = undefined;
+      if (child === host) child = undefined;
+    };
+    const kill = () => {
+      if (!host?.pid) throw new Error("Host has no pid to kill");
+      process.kill(host.pid, "SIGKILL");
     };
     await stopHostAndReleaseLeases(
-      () => stopHostTree(child?.pid, () => stopWithin(stop, killHost)),
+      () => stopHostTree(host?.pid, () => stopWithin(stop, kill)),
       storePath,
       undefined,
       { window: leaseWindow },
@@ -169,7 +224,9 @@ export function createDesktop({
     child = host;
     host.stderr?.on("data", (data: Buffer) => process.stderr.write(data));
     host.stdout?.on("data", (data: Buffer) => process.stdout.write(data));
+    host.once("spawn", () => spawnedHosts.add(host));
     host.once("exit", () => {
+      exitedHosts.add(host);
       if (child === host) {
         child = undefined;
         relay?.dispose();
@@ -325,6 +382,7 @@ export function createDesktop({
       tray,
       deniedPermissionRequests: () => deniedPermissionRequests,
       updateState: windowUpdates.state,
+      ending: lifecycle.ending,
       currentHost: () => {
         assert(child, "Supervised utility process is missing");
         return child;

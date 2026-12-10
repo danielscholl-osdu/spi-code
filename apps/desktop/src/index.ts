@@ -78,8 +78,18 @@ async function run(): Promise<void> {
   const handles = await desktop.start();
   if (!handles) return;
   const { window, stopHost } = handles;
+  const loadWindow = async () => {
+    try {
+      await handles.loadWindow();
+      return true;
+    } catch (error) {
+      if (handles.ending() === undefined) throw error;
+      console.error(error);
+      return false;
+    }
+  };
   if (!messages) {
-    await handles.loadWindow();
+    if (!(await loadWindow())) return;
     handles.startHost();
     return;
   }
@@ -121,7 +131,7 @@ async function run(): Promise<void> {
       })().catch(fail);
     }
   });
-  await handles.loadWindow();
+  if (!(await loadWindow())) return;
   if (!smoke) {
     handles.startHost();
     return;

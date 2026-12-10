@@ -44,6 +44,7 @@ function harness() {
     dock: { setIcon: vi.fn<(path: string) => void>(), setBadge: vi.fn() },
   });
   const ipcMain = Object.assign(new EventEmitter(), { handle: vi.fn(), removeHandler: vi.fn() });
+  const loadFile = vi.fn(async () => {});
   const host = Object.assign(new EventEmitter(), {
     pid: 999999,
     postMessage: vi.fn<(data: unknown) => void>(),
@@ -68,7 +69,7 @@ function harness() {
     hide = vi.fn();
     show = vi.fn();
     focus = vi.fn();
-    loadFile = vi.fn(async () => {});
+    loadFile = loadFile;
     constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
       super();
       BrowserWindow.windows.push(this);
@@ -89,6 +90,7 @@ function harness() {
     powerMonitor: new EventEmitter(),
     shell: { openExternal: vi.fn(async () => {}) },
     utilityProcess: { fork: vi.fn(() => host) },
+    loadFile,
     host,
   };
 }
@@ -576,11 +578,15 @@ function exitPendingWithAFailingRelease(current: ReturnType<typeof harness>) {
 }
 
 it.each([
-  { platform: "win32", outcome: "holds restarts, so the crashed host is never replaced", forks: 1 },
+  {
+    platform: "win32",
+    outcome: "holds restarts, so the crashed host is never replaced",
+    forks: 1,
+  },
   {
     platform: "darwin",
-    outcome: "starts a replacement and quit reports it would not stop, as on main",
-    forks: 2,
+    outcome: "holds restarts, so the crashed host is never replaced",
+    forks: 1,
   },
 ] as const)(
   "on $platform, a host crash during a slow tree capture $outcome",
@@ -607,15 +613,101 @@ it.each([
       await new Promise((resolve) => setTimeout(resolve, 700));
     });
     const { createDesktop } = await import("./start.js");
-    const desktop = createDesktop({ smoke: false, proof: false, onError: vi.fn() });
+    const onError = vi.fn();
+    const desktop = createDesktop({ smoke: false, proof: false, onError });
     (await desktop.start())?.startHost();
-    const stopping = desktop.stopHost();
-    if (forks === 1) await stopping;
-    else await expect(stopping).rejects.toThrow("Could not stop host");
+    current.app.emit("before-quit", { preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
     expect(tree).toHaveBeenCalledExactlyOnceWith(41001, expect.any(Function));
     expect(current.utilityProcess.fork).toHaveBeenCalledTimes(forks);
+    expect(onError).not.toHaveBeenCalled();
   },
 );
+
+it.each(["darwin", "win32"] as const)(
+  "on %s, waits for a starting host to spawn before quit kills it and releases leases",
+  async (platform) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    if (platform === "win32")
+      vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      });
+    let spawned = false;
+    Object.defineProperty(current.host, "pid", {
+      configurable: true,
+      get: () => (spawned ? 999999 : undefined),
+    });
+    current.host.kill.mockImplementation(() => {
+      if (!spawned) return false;
+      if (platform === "darwin") queueMicrotask(() => current.host.emit("exit", 0));
+      return true;
+    });
+    const store = new DatabaseSync(join(current.directory, "runs.sqlite"));
+    store.exec(
+      "CREATE TABLE leases (name TEXT PRIMARY KEY, owner TEXT, fence INTEGER, expires_at INTEGER)",
+    );
+    store.exec("INSERT INTO leases VALUES ('sweep', 'starting-host', 1, 9999999999999)");
+    try {
+      const { createDesktop } = await import("./start.js");
+      const onError = vi.fn();
+      const desktop = createDesktop({ smoke: false, proof: false, onError });
+      (await desktop.start())?.startHost();
+      current.app.emit("before-quit", { preventDefault: vi.fn() });
+      await vi.waitFor(() => expect(current.host.listenerCount("spawn")).toBeGreaterThan(2));
+      spawned = true;
+      current.host.emit("spawn");
+      await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+      expect(current.host.kill).toHaveBeenCalledTimes(platform === "win32" ? 1 : 2);
+      expect(store.prepare("SELECT owner FROM leases").get()?.owner).toBeNull();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      store.close();
+    }
+  },
+);
+
+it("shares an in-flight host stop when a window-load rejection enters failure cleanup", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron harness");
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  let rejectLoad!: (error: Error) => void;
+  const loading = new Promise<void>((_resolve, reject) => {
+    rejectLoad = reject;
+  });
+  current.loadFile.mockReturnValueOnce(loading);
+  let finishStop!: () => void;
+  const stopped = new Promise<void>((resolve) => {
+    finishStop = resolve;
+  });
+  hostTree.stop = vi.fn(async () => stopped);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const exiting = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  const store = new DatabaseSync(join(current.directory, "runs.sqlite"));
+  store.exec(
+    "CREATE TABLE leases (name TEXT PRIMARY KEY, owner TEXT, fence INTEGER, expires_at INTEGER)",
+  );
+  store.exec("INSERT INTO leases VALUES ('sweep', 'quitting-host', 1, 9999999999999)");
+  try {
+    await import("./index.js");
+    await vi.waitFor(() => expect(current.loadFile).toHaveBeenCalledOnce());
+    const quitting = { preventDefault: vi.fn() };
+    current.app.emit("before-quit", quitting);
+    await vi.waitFor(() => expect(hostTree.stop).toHaveBeenCalledOnce());
+    const loadError = new Error("Window load failed during quit");
+    rejectLoad(loadError);
+    await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(loadError));
+    expect(hostTree.stop).toHaveBeenCalledOnce();
+    finishStop();
+    await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+    expect(current.app.exit).not.toHaveBeenCalled();
+    expect(exiting).not.toHaveBeenCalled();
+    expect(store.prepare("SELECT owner FROM leases").get()?.owner).toBeNull();
+  } finally {
+    store.close();
+  }
+});
 
 it("skips the tree when a failed stop's cleanup finds the host it confirmed gone, and keeps the first deadline", async () => {
   const current = electron.current;
