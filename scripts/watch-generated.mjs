@@ -85,11 +85,13 @@ export async function writeGenerated(root = repository) {
 export async function writeGeneratedPaths(root = repository) {
   const modules = createRequire(import.meta.url)("node:module");
   const register = modules.register;
-  modules.register = (...args) => {
+  /** @param {Parameters<typeof register>} args */
+  const withPaths = (...args) => {
     const result = register(...args);
     register(`data:text/javascript,${encodeURIComponent(pathsOnlyHooks)}`);
     return result;
   };
+  modules.register = withPaths;
   syncBuiltinESMExports();
   try {
     const { generate } = await import("./watch-snapshot.mjs");
