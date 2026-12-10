@@ -531,6 +531,55 @@ describe("Windows ProcessContainer Git", () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "support reason",
+      { ...support, isSupported: false, reason: "PSEC is not enabled" },
+      { error: "PSEC is not enabled" },
+      "PSEC is not enabled",
+      false,
+    ],
+    [
+      "missing method with an empty support reason",
+      { ...support, availableMethods: [], reason: "" },
+      { error: "PSEC is not enabled for ProcessContainer" },
+      "PSEC is not enabled for ProcessContainer",
+      true,
+    ],
+    [
+      "wrong tier with empty support and probe reasons",
+      { ...support, isolationTier: "appcontainer", reason: "" },
+      { error: "" },
+      "The sandbox for Git is not available.",
+      true,
+    ],
+  ] satisfies [
+    string,
+    ReturnType<MxcApi["getPlatformSupport"]>,
+    ReturnType<NonNullable<MxcApi["probe"]>>,
+    string,
+    boolean,
+  ][])(
+    "uses the first diagnostic from a %s",
+    async (_title, platformSupport, probeResult, error, shouldProbe) => {
+      const probe = vi.fn(() => probeResult);
+      expect(
+        await runWindows(
+          fake({
+            getPlatformSupport: () => platformSupport,
+            probe,
+          }),
+        ),
+      ).toEqual({
+        ok: false,
+        refused: "mxc-unavailable",
+        code: null,
+        error,
+      });
+      expect(probe).toHaveBeenCalledTimes(shouldProbe ? 1 : 0);
+    },
+  );
+
   it("normalizes MXC's ProcessContainer PSEC reason before probing", async () => {
     const reason =
       "No supported Windows containment backend is available; ProcessContainer requires PSEC";
