@@ -202,8 +202,10 @@ it.each(["copilot", "gh"] as const)(
   },
 );
 
-it("keeps a device code in its own field, copies it and opens only the GitHub device page", async () => {
-  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+it("keeps a device code in its own field, copies it through the host and opens only the GitHub device page", async () => {
+  const rendererCopy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const copy = vi.fn(async (_text: string) => true);
+  window.spi.writeClipboard = copy;
   const open = vi.mocked(window.spi.openExternal).mockResolvedValue(true);
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await pending({ gh: "req-gh" });
@@ -229,7 +231,8 @@ it("keeps a device code in its own field, copies it and opens only the GitHub de
   ).toEqual([field]);
   await act(async () => button("Copy code")?.click());
   await act(async () => button("Open github.com")?.click());
-  expect(copy).toHaveBeenCalledWith("ABCD-1234");
+  expect(copy).toHaveBeenCalledExactlyOnceWith("ABCD-1234");
+  expect(rendererCopy).not.toHaveBeenCalled();
   expect(open).toHaveBeenCalledWith("https://github.com/login/device");
   open.mockResolvedValueOnce(false);
   await act(async () => button("Open github.com")?.click());
@@ -994,7 +997,8 @@ it("drops a send error on reconnect and keeps a late rejection tied to the old c
 });
 
 it("shows live device codes independently for each tool, then fixed errors and completion", async () => {
-  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const copy = vi.fn(async (_text: string) => true);
+  window.spi.writeClipboard = copy;
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await render();
   await pending({ gh: "req-gh", glab: "req-glab" });
@@ -1060,8 +1064,17 @@ it("clears interrupted sign-in on reconnect so Sign in is enabled again", async 
   ).toBe(false);
 });
 
-it("reports clipboard failures with a manual copy fallback", async () => {
-  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Denied"));
+it.each([
+  ["returns false", () => vi.fn(async (_text: string) => false)],
+  [
+    "rejects",
+    () =>
+      vi.fn(async (_text: string) => {
+        throw new Error("Clipboard unavailable");
+      }),
+  ],
+])("reports a manual copy fallback when the host clipboard %s", async (_, clipboard) => {
+  window.spi.writeClipboard = clipboard();
   await receive("setup.state", state());
   await pending({ gh: "req-gh" });
   await progress({
