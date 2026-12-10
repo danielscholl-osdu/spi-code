@@ -569,8 +569,12 @@ export function TodayTable({
       place: TODAY,
     });
     if (!row.member) delete content.primary;
-    // The Maintenance row already says its age and that nothing is running.
-    if (row.line.members.some(({ id }) => id === "stack:maintenance")) delete content.cause;
+    // A Maintenance row with no step of its own already says its age and that nothing is running.
+    if (
+      row.line.members.some(({ id }) => id === "stack:maintenance") &&
+      row.line.detail !== row.line.steps[0]
+    )
+      delete content.cause;
     // An opened row on Today says one sentence before its steps.
     if (content.cause && !restatesHeadline(content.cause, content.title)) delete content.effect;
     return (

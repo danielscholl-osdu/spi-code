@@ -453,6 +453,24 @@ it("a second click on an open timeline bar closes its popover; the table leaves 
   expect(container.querySelector('.environment [role="dialog"]')).toBeNull();
 });
 
+it("an opened failed-Reset row shows the attempt and the versions under its step", async () => {
+  const body = ViewSnapshotSchema.parse(
+    JSON.parse(readFixture("fixtures/watch/generated/reset/stuck.json")),
+  ) as ViewSnapshot;
+  await render(body);
+  const row = container.querySelector<HTMLElement>(
+    `${OWN} [data-section=blocked] .yours-row[data-item-id="stack:maintenance"]`,
+  );
+  expect(row?.querySelector(".yours-head-button")?.textContent).toBe(
+    "Reset failed and holds the environment in maintenance",
+  );
+  await click(row?.querySelector(".yours-head-button"));
+  const opened = container.querySelector(`${OWN} .yours-body`)?.textContent ?? "";
+  expect(opened).toContain("Set by env-reset (dispatched) failed in teardown, step spi down.");
+  expect(opened).toContain("Declared v0.35.3, running v0.35.3.");
+  expect(opened).toContain("Fix the cause in teardown, step spi down, then re-dispatch Reset.");
+});
+
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
