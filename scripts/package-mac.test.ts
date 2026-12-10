@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { Data, Resource } from "resedit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listenerScanBudget } from "../apps/desktop/src/smoke-listeners.js";
+import { smokeTimeouts } from "../apps/desktop/src/smoke-report.js";
 import { detachDevice } from "./dmgbuild-launcher.mjs";
 import { withMacSigningKey } from "./mac-release-signing.mjs";
 import {
@@ -24,6 +25,8 @@ import {
   packageCommit,
   packagedDependencies,
   packagedVersion,
+  packageTimeout,
+  packageTimeScale,
   removeStaging,
   stageIconAssets,
   stageMxcBinaries,
@@ -41,6 +44,7 @@ import {
   parseProbePid,
   probeLanVerdict,
   psLiteral,
+  recordProbeRow,
   runProbeSection,
   waitFor,
 } from "./windows-sandbox-probe.mjs";
@@ -67,6 +71,28 @@ describe("release packaging", () => {
 
   it("keeps the desktop version when SPI_CODE_VERSION is unset", () => {
     expect(packagedVersion({}, "0.0.0")).toBe("0.0.0");
+  });
+
+  it("keeps packaging timeouts unchanged when SPI_CODE_PACKAGE_TIME_SCALE is unset", () => {
+    expect(packageTimeScale({})).toBe(1);
+    expect(packageTimeout(120_000, {})).toBe(120_000);
+    expect(packageTimeout(600_000, {})).toBe(600_000);
+    expect(smokeTimeouts({})).toEqual({ total: 480_000, hostMessage: 10_000 });
+  });
+
+  it("scales every packaging timeout with a valid factor", () => {
+    const env = { SPI_CODE_PACKAGE_TIME_SCALE: "2.5" };
+    expect(packageTimeScale(env)).toBe(2.5);
+    expect(packageTimeout(120_000, env)).toBe(300_000);
+    expect(packageTimeout(180_000, env)).toBe(450_000);
+    expect(packageTimeout(600_000, env)).toBe(1_500_000);
+    expect(smokeTimeouts(env)).toEqual({ total: 1_200_000, hostMessage: 25_000 });
+  });
+
+  it.each(["", "nope", "0.5", "11"])("refuses invalid package time scale %j", (value) => {
+    const env = { SPI_CODE_PACKAGE_TIME_SCALE: value };
+    expect(() => packageTimeScale(env)).toThrow("SPI_CODE_PACKAGE_TIME_SCALE");
+    expect(() => smokeTimeouts(env)).toThrow("SPI_CODE_PACKAGE_TIME_SCALE");
   });
 
   it("reads seven commit characters from git and reports unknown outside a checkout", async () => {
@@ -875,6 +901,10 @@ describe("packaged smoke gate", () => {
     expect(parseProbeLanUrl(value)?.hostname).toBe(hostname);
   });
 
+  it.each([undefined, "", "   "])("skips an empty sandbox LAN target %j", (value) => {
+    expect(parseProbeLanUrl(value)).toBeUndefined();
+  });
+
   it.each([
     "http://8.8.8.8/",
     "http://172.15.255.255/",
@@ -891,12 +921,29 @@ describe("packaged smoke gate", () => {
     expect(() => parseProbeLanUrl(value)).toThrow("SPI_CODE_PROBE_LAN_URL");
   });
 
-  it("passes a blocked LAN request only when its unconfined control reaches the target", () => {
+  it("classifies the LAN result before checking its unconfined control", () => {
     const target = parseProbeLanUrl("http://192.168.1.20:8765/");
-    expect(probeLanVerdict(target, 17, 0)).toBe("pass");
+    expect(probeLanVerdict(target, 17, 0)).toBe("blocked");
     expect(probeLanVerdict(target, 17, 17)).toBe("not proven");
     expect(probeLanVerdict(undefined, undefined, undefined)).toBe("skipped");
-    expect(probeLanVerdict(target, 0, 0)).toBe("fail");
+    expect(probeLanVerdict(target, 0, 0)).toBe("failed");
+    expect(probeLanVerdict(target, 0, 17)).toBe("failed");
+    expect(probeLanVerdict(target, 3, 0)).toBe("not proven");
+    expect(probeLanVerdict(target, undefined, 0)).toBe("not proven");
+  });
+
+  it("prints a sandbox probe row when it is recorded", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const rows: { check: string; observation: string; how: string }[] = [];
+    try {
+      recordProbeRow(rows, { check: "fixture", observation: "passed", how: "test" });
+      expect(rows).toHaveLength(1);
+      expect(log).toHaveBeenCalledWith(
+        'Windows sandbox probe row: {"check":"fixture","observation":"passed","how":"test"}',
+      );
+    } finally {
+      log.mockRestore();
+    }
   });
 
   const resources = "/artifacts/SPI Code.app/Contents/Resources";

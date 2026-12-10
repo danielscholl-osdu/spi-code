@@ -3,6 +3,7 @@
 
 import { EventEmitter } from "node:events";
 import type { Message } from "@spi-code/contracts";
+import { SMOKE_HOST_MESSAGE_TIMEOUT_MS } from "./smoke-report.js";
 
 export function smokeMessages() {
   const messages: Message[] = [];
@@ -37,7 +38,7 @@ export function smokeMessages() {
         const timeout = setTimeout(() => {
           received.off("message", check);
           reject(new Error("Timed out waiting for a host message"));
-        }, 10000);
+        }, SMOKE_HOST_MESSAGE_TIMEOUT_MS);
         function check() {
           const index = messages.findIndex(predicate);
           const message = messages[index];

@@ -9,6 +9,11 @@ packaging. Manifest discovery uses pnpm's workspace patterns and exclusions rath
 than a separate directory list. The packaged smoke test runs the app extracted from
 the generated ZIP, including the shipped runtime handshake, rather than the
 builder's app directory.
+Set `SPI_CODE_PACKAGE_TIME_SCALE` to a number from 1 through 10 on a slower
+packaging machine. It multiplies the generated-watch, production install,
+electron-builder, archive, sandbox-probe and packaged-smoke limits, including
+the smoke's host-message wait. The default and CI value are 1, so their existing
+limits do not change.
 On Windows, packaging runs pnpm the way it was started: `npm_execpath` is a
 JavaScript CLI that node runs, or a native `pnpm.exe` (the winget install) that
 runs directly. Every Windows PowerShell it starts, including the sandbox probe's,
@@ -100,7 +105,7 @@ not the real host progress feed. The later persisted-snapshot and supervision pr
 starts only after removing fixtures.
 The launcher's child-process hard limit (`apps/desktop/src/smoke-launch.ts`) and
 the in-app smoke watchdog (`apps/desktop/src/index.ts`) both use `SMOKE_TIMEOUT_MS`,
-480,000 ms in `apps/desktop/src/smoke-report.ts`. Both limits must allow the capture
+480,000 ms at package time scale 1 in `apps/desktop/src/smoke-report.ts`. Both limits must allow the capture
 matrix, overlay checks and host/runtime proof to finish: raising only one leaves the
 other able to terminate a healthy run. The launcher starts its deadline first, so it SIGKILLs a stuck app before the later-starting in-app watchdog can report.
 The non-smoke proof watchdog stays at 120,000 ms. Per-DOM waits and all
