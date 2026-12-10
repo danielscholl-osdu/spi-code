@@ -30,8 +30,37 @@ defaults:
     shell: bash
 
 jobs:
+  classify:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      source: ${{ steps.smoke.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+      - name: Find inherited smoke
+        id: smoke
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/smoke-evidence.mjs
+
   package:
     name: package / ${{ matrix.os }} / ${{ matrix.arch }}
+    needs: classify
+    if: ${{ !cancelled() }}
+    env:
+      SPI_SMOKE_SOURCE: ${{ needs.classify.result == 'success' && needs.classify.outputs.source || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -45,30 +74,39 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
+      - name: smoke inherited from ${{ needs.classify.outputs.source }}
+        if: env.SPI_SMOKE_SOURCE != ''
+        run: echo "smoke inherited from $SPI_SMOKE_SOURCE"
       - name: Preserve repository line endings
+        if: env.SPI_SMOKE_SOURCE == ''
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SPI_SMOKE_SOURCE == ''
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: env.SPI_SMOKE_SOURCE == ''
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: env.SPI_SMOKE_SOURCE == ''
         with:
           node-version: "26.13.1"
           cache: pnpm
       - name: Install pinned dependencies
+        if: env.SPI_SMOKE_SOURCE == ''
         run: pnpm install --frozen-lockfile
       - name: Build application
+        if: env.SPI_SMOKE_SOURCE == ''
         run: pnpm run build
       - name: Build unsigned artifacts and smoke the extracted ZIP
-        if: ${{ !inputs.version }}
+        if: env.SPI_SMOKE_SOURCE == '' && !inputs.version
         run: pnpm run package:${{ matrix.package }}
       - name: Build versioned unsigned artifacts and smoke the extracted ZIP
-        if: ${{ inputs.version }}
+        if: env.SPI_SMOKE_SOURCE == '' && inputs.version
         env:
           SPI_CODE_VERSION: ${{ inputs.version }}
         run: pnpm run package:${{ matrix.package }}
       - name: Upload packages
-        if: always()
+        if: env.SPI_SMOKE_SOURCE == '' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spi-code-${{ matrix.package }}-${{ matrix.arch }}-${{ github.sha }}
@@ -81,7 +119,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload smoke evidence
-        if: always()
+        if: env.SPI_SMOKE_SOURCE == '' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-${{ matrix.package }}-${{ matrix.arch }}-${{ github.sha }}
@@ -94,6 +132,10 @@ jobs:
 
   check:
     name: check / ${{ matrix.os }} / ${{ matrix.arch }} / ${{ matrix.pass }}
+    needs: classify
+    if: ${{ !cancelled() }}
+    env:
+      SPI_SMOKE_SOURCE: ${{ needs.classify.result == 'success' && needs.classify.outputs.source || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,30 +151,40 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
+      - name: smoke inherited from ${{ needs.classify.outputs.source }}
+        if: env.SPI_SMOKE_SOURCE != ''
+        run: echo "smoke inherited from $SPI_SMOKE_SOURCE"
       - name: Preserve repository line endings
+        if: env.SPI_SMOKE_SOURCE == ''
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SPI_SMOKE_SOURCE == ''
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: env.SPI_SMOKE_SOURCE == ''
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: env.SPI_SMOKE_SOURCE == ''
         with:
           node-version: "26.13.1"
           cache: pnpm
       - name: Install pinned dependencies
+        if: env.SPI_SMOKE_SOURCE == ''
         run: pnpm install --frozen-lockfile
       - name: Prepare the pinned Electron test executable
+        if: env.SPI_SMOKE_SOURCE == ''
         run: pnpm --filter @spi-code/desktop exec electron --version
       - name: Check (${{ matrix.pass }} pass)
+        if: env.SPI_SMOKE_SOURCE == ''
         env:
           SPI_CHECK_REPORT_DIR: build/test-report
           VITEST_MAX_WORKERS: ${{ matrix.workers }}
         run: bash scripts/check --${{ matrix.pass }}
       - name: Summarize test timings
-        if: always()
+        if: env.SPI_SMOKE_SOURCE == '' && always()
         run: node scripts/test-timings.mjs build/test-report ${{ matrix.pass }} >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test timings
-        if: always()
+        if: env.SPI_SMOKE_SOURCE == '' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: timings-${{ matrix.os }}-${{ matrix.pass }}-${{ github.sha }}

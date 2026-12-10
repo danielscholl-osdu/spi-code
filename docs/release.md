@@ -8,7 +8,7 @@ Cut a release when an operator has a feature or fix worth installing, or when a 
 
 - The GitHub environment `release` must exist, with deployment branches limited to `main` and no required reviewers. The macOS build uses it for the Developer ID and App Store Connect credentials described in [macOS signing](decisions/m0-host-and-signing.md).
 - Resolve any open `main-broken` bead (a tracked task that says `main` is broken).
-- Check that the head of `main` has a completed Packaged smoke run whose GitHub job listing shows all six jobs successful. A re-run of failed jobs can carry forward successful jobs on that same commit.
+- Check that the head of `main` has a completed Packaged smoke run with all six jobs successful. If it inherited smoke, preflight follows the recorded source SHA to a successful full run and verifies that every intervening commit changed only [eligible docs](../scripts/smoke-docs.mjs). A re-run of failed jobs can carry forward successful jobs on that same commit.
 - Check the repository's Releases page with maintainer access. There must be no unpublished draft.
 - Choose the version from the existing releases and tags. Before 1.0, bump the minor version for changes an operator would notice and the patch version for fixes only. Reserve `1.0.0` for M7, the milestone that signs the Windows build for a second engineer. The workflow takes `X.Y.Z`, without a leading `v`, above every published release and version tag. The maintainer agrees to the version before dispatch.
 
