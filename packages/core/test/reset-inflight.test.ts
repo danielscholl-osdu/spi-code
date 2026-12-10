@@ -764,16 +764,30 @@ describe("a failed refresh while a run is in flight", () => {
     },
   );
 
-  test.each<[string, () => Facts]>([
-    ["a reset that failed", () => failedThen([ended("failure")])],
-    ["a reset that was cancelled", () => failedThen([ended("cancelled")])],
-    ["a refresh that failed", () => failedThen([], [stopped({ conclusion: "failure" })])],
-  ])("%s without clearing it leaves it the operator's again", (_, build) => {
+  const inFlux = "Fix the cause in Wait for Flux, then re-dispatch Refresh.";
+  test.each<[string, () => Facts, string]>([
+    ["a reset that failed", () => failedThen([ended("failure")]), inFlux],
+    ["a reset that was cancelled", () => failedThen([ended("cancelled")]), inFlux],
+    [
+      "a refresh that failed",
+      () => failedThen([], [stopped({ conclusion: "failure" })]),
+      "Fix the cause the last attempt names, then re-dispatch Refresh.",
+    ],
+  ])("%s without clearing it leaves it the operator's again", (_, build, next) => {
     const { item, inspected, rows } = failedItem(build());
-    const next = "Fix the cause the last attempt names, then re-dispatch it.";
     expect(rows).toMatchObject([{ section: "blocked", members: [{ id: "stack:900" }] }]);
     expect(item).toMatchObject({ actor: "operator", next });
     expect(inspected?.next).toBe(next);
+  });
+
+  test("the status names the job the run that set maintenance failed in, and the version stands apart", () => {
+    const { model, env, item } = failedItem(failedThen([]));
+    const target = model.stack.maintenance.run?.target;
+    expect(model.stack.maintenance.run?.id).toBe(900);
+    expect(env.status?.reason).toBe(`Refresh ${target} failed ${at(-60)}, at Wait for Flux`);
+    expect(item?.title).toBe(`Refresh ${target} failed and holds the environment in maintenance`);
+    expect(env.version).toMatch(/^v\d/);
+    expect(env.version).toBe(model.stack.running?.version);
   });
 
   test("it interrupts whether or not the run in flight is handling it, and after that run ends", () => {

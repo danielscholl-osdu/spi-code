@@ -152,6 +152,8 @@ export const EnvLaneSchema = z.strictObject({
       version: z.string(),
       pr: z.strictObject({ number: z.int().positive(), url: z.string() }),
       text: z.string(),
+      /** What the release PR's own row adds. */
+      waits: z.string().optional(),
     })
     .optional(),
 });
@@ -249,6 +251,8 @@ export const EnvironmentSchema = z.strictObject({
   days: z.array(z.strictObject({ day: z.iso.date(), from: ObservedAtSchema })).optional(),
   note: z.string().optional(),
   status: EnvStatusSchema.optional(),
+  /** The running version, drawn beside the stack repository's name. */
+  version: z.string().optional(),
   line: z.string().optional(),
   borrows: z.array(EnvBorrowSchema).optional(),
   forksNote: z.string().optional(),

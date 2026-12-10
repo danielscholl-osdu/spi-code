@@ -1,7 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CanWaitCause, ViewSnapshot } from "@spi-code/contracts";
+import {
+  type CanWaitCause,
+  type ViewSnapshot,
+  ViewSnapshotSchema,
+  when,
+} from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -111,10 +116,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function render(body: ViewSnapshot, tab: "stack" | undefined = "stack") {
+async function render(body: ViewSnapshot, tab: "stack" | "overview" = "stack") {
   const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
   store.setState({ snapshot: { cursor: body.cursor, body } });
-  await act(async () => root.render(<Today store={store} {...(tab ? { tab } : {})} />));
+  await act(async () => root.render(<Today store={store} {...(tab === "stack" ? { tab } : {})} />));
   return async (next: ViewSnapshot) =>
     act(async () => store.setState({ snapshot: { cursor: next.cursor, body: next } }));
 }
@@ -124,19 +129,26 @@ const causeRow = (id: string) =>
   container.querySelector<HTMLElement>(`.yours-row[data-cause][data-row=${JSON.stringify(id)}]`);
 const click = (element: Element | null | undefined) =>
   act(async () => (element as HTMLElement | null)?.click());
-const todo = () => ({
-  groups: all(".place-group h3").map((heading) => heading.textContent),
-  items: all(".place-group .place-item").map(({ dataset }) => dataset.itemId),
-  notRead: all(".place-group .today-not-read").map((line) =>
-    line.textContent?.replace(" Evidence ›", "").trim(),
-  ),
-});
+const OWN = ".environment .today-table--own";
+/** Blocked and To do on Stack's table: each section's item rows and its not-read lines. */
+const table = () =>
+  all(`${OWN} .yours-section`)
+    .filter(({ dataset }) => dataset.section === "blocked" || dataset.section === "waiting")
+    .map((section) => ({
+      section: section.dataset.section,
+      items: [...section.querySelectorAll<HTMLElement>(".yours-row[data-item-id]")].map(
+        ({ dataset }) => dataset.itemId,
+      ),
+      notRead: [...section.querySelectorAll(".today-not-read")].map((line) =>
+        line.textContent?.replace(" Evidence ›", "").trim(),
+      ),
+    }));
 
 it.each([
   ["the menu renders", true],
   ["the menu is plain text on a sweep saved before repo", false],
 ])(
-  "Stack's header line keeps its figures and draws no repository link when %s",
+  "Stack's first line is the repository's name and its running version, and no counts line, when %s",
   async (_, menu) => {
     const body = recorded();
     const repository = body.briefing.repositories.rows.find(
@@ -146,12 +158,13 @@ it.each([
     expect(stackRepository(body)).toBe(`https://github.com/${STACK_REPO}`);
     if (!menu) delete repository.repo;
     await render(body);
-    const line = container.querySelector(".place-reading .repository-facts-line");
-    expect(line?.querySelector("a, button, [role]")).toBeNull();
-    expect(line?.textContent).toBe(
-      `osdu-spi-stack · Issues ${repository.cells.issues.text}${repository.cells.issues.rest} · Pull Requests ${repository.cells.changes.text} · Dependabot Bumps ${repository.cells.dependabot.text}`,
-    );
-    expect(container.querySelector(".env-line")?.nextElementSibling).toBe(line);
+    const version = body.briefing.environment.version;
+    expect(version).toBe("v0.35.3");
+    const actions = container.querySelector(".place-tab-actions");
+    expect(actions?.textContent?.trim()).toBe(`osdu-spi-stack${version}`);
+    expect(actions?.querySelector(".env-version")?.textContent).toBe(version);
+    expect(container.querySelector(".env-line")?.textContent).not.toContain(version);
+    expect(container.querySelector(".repository-facts-line")).toBeNull();
     expect(container.querySelector(".place-tab-actions [aria-haspopup='menu']") !== null).toBe(
       menu,
     );
@@ -190,50 +203,90 @@ it.each([
 
 it("on the 8 Dec shape draws #529, #522 and #521 in Backlog once, here and on Overview", async () => {
   const body = recorded();
+  const lane = body.briefing.environment.lanes.find(({ id }) => id === "upgrade");
+  if (!lane) throw new Error("6 Nov draws the Upgrade lane");
+  lane.next = {
+    version: "2.2.0",
+    pr: { number: 529, url: pull(529) },
+    text: "v2.2.0 waits on PR #529",
+    waits: "Upgrade to v2.2.0 waits on it",
+  };
   const backlog = () =>
     all(".yours-row[data-cause]")
       .filter(({ dataset }) => dataset.repository === STACK_REPO)
       .map((row) => ({
         row: row.dataset.row,
+        where: row.querySelector(".yours-where")?.textContent,
         detail: row.querySelector(".yours-what small")?.textContent,
         status: row.querySelector(".yours-status")?.textContent,
+        open: row.querySelector(".yours-open")?.textContent?.replace("↗", ""),
+        href: row.querySelector(".yours-open a")?.getAttribute("href") ?? null,
       }));
-  const expected = [
-    { row: `release:${STACK_REPO}`, detail: "chore: release 2.2.0", status: "1open" },
-    {
-      row: `dependabot:${STACK_REPO}`,
-      detail: "python-minor-patch group · gh-actions group",
-      status: "2open",
-    },
-  ];
   const release529 = () =>
     all(".yours-row").filter((row) => row.textContent?.includes("chore: release 2.2.0"));
   await render(body);
-  expect(backlog()).toEqual(expected);
+  expect(backlog()).toEqual([
+    {
+      row: `release:${STACK_REPO}`,
+      where: "osdu-spi-stack",
+      detail: "chore: release 2.2.0 · Upgrade to v2.2.0 waits on it",
+      status: "",
+      open: "#529",
+      href: pull(529),
+    },
+    {
+      row: `dependabot:${STACK_REPO}`,
+      where: "osdu-spi-stack",
+      detail: "python-minor-patch group · gh-actions group",
+      status: "2open",
+      open: "",
+      href: null,
+    },
+  ]);
   expect(release529()).toHaveLength(1);
-  expect(container.querySelector(".place-in-tab")?.nextElementSibling?.matches(".stack-rows")).toBe(
-    true,
-  );
+  expect(
+    container.querySelector(".place-in-tab")?.nextElementSibling?.matches(OWN.split(" ")[1] ?? ""),
+  ).toBe(true);
 
-  await render(body, undefined);
-  expect(backlog()).toEqual(expected);
+  window.location.hash = "#today";
+  await render(body, "overview");
+  expect(container.querySelector(OWN)).toBeNull();
+  expect(backlog().map(({ row, detail, status, open }) => ({ row, detail, status, open }))).toEqual(
+    [
+      {
+        row: `release:${STACK_REPO}`,
+        detail: "chore: release 2.2.0",
+        status: "1open",
+        open: "Environment ›",
+      },
+      {
+        row: `dependabot:${STACK_REPO}`,
+        detail: "python-minor-patch group · gh-actions group",
+        status: "2open",
+        open: "Environment ›",
+      },
+    ],
+  );
   expect(release529()).toHaveLength(1);
 });
 
-it("To do holds the environment's waiting items and nothing twice", async () => {
+it("To do holds the environment's line members, then its items on no line, each once", async () => {
   const body = mixed();
   const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
   const held = body.briefing.lines?.flatMap(({ members }) =>
     members.filter(({ home }) => home === "environment").map(({ id }) => id),
   );
   expect(held).toEqual(["approvals:Azure/osdu-spi-stack"]);
-  expect(reading?.itemIds).toContain("approvals:Azure/osdu-spi-stack");
+  expect(reading?.itemIds).toEqual(["stack:38181620856", "approvals:Azure/osdu-spi-stack"]);
   await render(body);
-  expect(todo()).toEqual({
-    groups: ["To do"],
-    items: reading?.items.map(({ id }) => id),
-    notRead: [],
-  });
+  expect(table()).toEqual([
+    {
+      section: "waiting",
+      items: ["approvals:Azure/osdu-spi-stack", "stack:38181620856"],
+      notRead: [],
+    },
+  ]);
+  expect(all(".environment .place-item")).toEqual([]);
 });
 
 /** The mixed sweep with its environment reading holding only these items, and its stack row on a line. */
@@ -272,24 +325,84 @@ function sources(environment: "item" | "none" | "unread", stack: "row" | "none" 
   return body;
 }
 
-const STOPPED = "stack:38181620856";
 const APPROVALS = "approvals:Azure/osdu-spi-stack";
+const IN_FLIGHT = "stack:38181620856";
 const ENV_LINE = "Waiting work not read on Environment.";
 const STACK_LINE = "Pull requests not read on osdu-spi-stack.";
 
 it.each([
-  ["an environment item only", "item", "none", [STOPPED], []],
+  ["an environment item on no line only", "item", "none", [IN_FLIGHT], []],
   ["a stack row only", "none", "row", [APPROVALS], []],
-  ["both", "item", "row", [STOPPED, APPROVALS], []],
+  ["both", "item", "row", [APPROVALS, IN_FLIGHT], []],
   ["neither", "none", "none", null, []],
   ["the environment not read", "unread", "row", [APPROVALS], [ENV_LINE]],
-  ["the stack's PRs not read", "item", "unread", [STOPPED], [STACK_LINE]],
+  ["the stack's PRs not read", "item", "unread", [IN_FLIGHT], [STACK_LINE]],
   ["both not read", "unread", "unread", [], [ENV_LINE, STACK_LINE]],
 ] as const)("To do with %s", async (_, environment, stack, items, notRead) => {
   await render(sources(environment, stack));
-  expect(todo()).toEqual(
-    items === null ? { groups: [], items: [], notRead: [] } : { groups: ["To do"], items, notRead },
+  expect(table()).toEqual(items === null ? [] : [{ section: "waiting", items, notRead }]);
+});
+
+/** A sweep core projected with a failed Refresh holding the environment in maintenance. */
+const held = () =>
+  ViewSnapshotSchema.parse(
+    JSON.parse(readFixture("fixtures/watch/generated/reset/unread.json")),
+  ) as ViewSnapshot;
+const HELD = "stack:46298877100";
+
+it("an environment item on a blocked line sits under Blocked, as the tab chip counts it", async () => {
+  const body = held();
+  expect(body.briefing.lines?.find(({ id }) => id === `blocked:${HELD}`)?.section).toBe("blocked");
+  await render(body);
+  expect(table()).toEqual([{ section: "blocked", items: [HELD], notRead: [] }]);
+  const chip = container.querySelector('[role="tab"][aria-selected="true"]');
+  expect(chip?.textContent).toMatch(/1\+? blocked$/);
+  expect(chip?.textContent).not.toContain("to do");
+});
+
+it("a held environment's row leads with the move and names the failed job, not the state", async () => {
+  await render(held());
+  const row = container.querySelector<HTMLElement>(`${OWN} .yours-row[data-item-id="${HELD}"]`);
+  expect(row?.querySelector(".yours-head-button")?.textContent).toBe(
+    "Refresh v0.35.3 failed and holds the environment in maintenance",
   );
+  expect(row?.querySelector(".yours-what small")?.textContent).toBe(
+    "Fix the cause in Wait for Flux Kustomizations to be Ready, then re-dispatch Refresh.",
+  );
+  expect(row?.querySelector(".yours-open a")?.getAttribute("href")).toBe(
+    "https://github.com/Azure/osdu-spi-stack/actions/runs/46298877100",
+  );
+  expect(row?.querySelector(".yours-what")?.textContent).not.toMatch(/In maintenance|12 min/);
+  await click(row?.querySelector(".yours-head-button"));
+  const opened = container.querySelector(`${OWN} .yours-body`);
+  expect(opened?.textContent).toContain(
+    "First and last attempt env-refresh v0.35.3 failed in Wait for Flux Kustomizations to be Ready. Declared v0.35.3, running v0.35.3.",
+  );
+  expect(container.querySelector('.environment [role="dialog"]')).toBeNull();
+});
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+it.each([
+  ["today", 12 * MINUTE, /^\d\d:\d\d$/],
+  ["yesterday", DAY, /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/],
+  ["8 days ago", 8 * DAY, /^\d{1,2} (Oct|Nov)$/],
+])("the status's why reads a cause from %s on the one clock", async (_, before, shape) => {
+  const body = held();
+  const status = body.briefing.environment.status;
+  if (!status) throw new Error("A held environment has a status");
+  const now = Date.parse(body.briefing.environment.to);
+  const at = new Date(now - before).toISOString();
+  const clock = when(at, { now });
+  expect(clock).toMatch(shape);
+  status.reason = `Refresh v2.2.1 failed ${at}, at Refresh fork-sourced canonicals`;
+  await render(body);
+  expect(container.querySelector(".env-status h2")?.textContent).toBe("In maintenance12\u00a0min");
+  expect(container.querySelector(".env-status .env-why")?.textContent).toBe(
+    `Refresh v2.2.1 failed ${clock}, at Refresh fork-sourced canonicals`,
+  );
+  expect(container.querySelector(".env-status .env-why time")?.getAttribute("datetime")).toBe(at);
 });
 
 it("a request a thread opened on osdu-spi-stack draws dashed here until its row holds it, then the row carries its marker", async () => {
@@ -321,7 +434,7 @@ it("a request a thread opened on osdu-spi-stack draws dashed here until its row 
     owned: scope?.querySelectorAll(`[data-state="owned"][data-request="${url}"]`).length ?? 0,
   });
   const swap = await render(unswept);
-  const pending = () => container.querySelector('.stack-rows [data-section="pending"]');
+  const pending = () => container.querySelector(`${OWN} [data-section="pending"]`);
   expect(marks(pending())).toEqual({ pending: 1, owned: 0 });
   const release = `release:${STACK_REPO}`;
   await click(causeRow(release)?.querySelector(".yours-what button"));
@@ -377,7 +490,7 @@ it("draws a request a thread opened on a quiet, wholly read osdu-spi-stack dashe
   threadStore.setState({ threads: [thread(url, 1530)] });
   await render(body);
   expect(
-    container.querySelectorAll(`.stack-rows [data-state="pending"][data-request="${url}"]`),
+    container.querySelectorAll(`${OWN} [data-state="pending"][data-request="${url}"]`),
   ).toHaveLength(1);
 });
 
@@ -392,47 +505,27 @@ function stackPrRow(number: number, swept = true) {
   return body;
 }
 
-it("a pending request swept into To do carries its thread's marker on the row and its opened body", async () => {
+it("a pending request swept into To do carries its thread's marker on the row", async () => {
   const url = pull(1531);
   threadStore.setState({ threads: [thread(url, 1531)] });
   const marks = (scope: ParentNode | null | undefined) => ({
     pending: scope?.querySelectorAll(`[data-state="pending"][data-request="${url}"]`).length ?? 0,
     owned: scope?.querySelectorAll(`[data-state="owned"][data-request="${url}"]`).length ?? 0,
   });
-  const row = () => container.querySelector(`.place-item[data-item-id="${APPROVALS}"]`);
+  const row = () => container.querySelector(`${OWN} .yours-row[data-item-id="${APPROVALS}"]`);
   const swap = await render(stackPrRow(1531, false));
   expect(marks(container)).toEqual({ pending: 1, owned: 0 });
   await swap(stackPrRow(1531));
   expect(marks(container)).toEqual({ pending: 0, owned: 1 });
   expect(marks(row())).toEqual({ pending: 0, owned: 1 });
-  await click(row()?.querySelector("[data-selection-id]"));
-  expect(marks(container.querySelector('[role="dialog"]'))).toEqual({ pending: 0, owned: 1 });
 });
 
 it("opens an old Repositories selection for a stack action row at that row, with focus", async () => {
   setOpenSelection({ kind: "rline", id: "osdu-spi-stack|pr:Azure/osdu-spi-stack:1532" });
   await render(stackPrRow(1532));
   expect(openSelection()).toEqual({ kind: "item", id: APPROVALS });
-  expect(container.querySelector(`[role="dialog"][data-selection="item~${APPROVALS}"]`)).not.toBe(
-    null,
-  );
-  expect(document.activeElement).toBe(
-    container.querySelector(`.place-item[data-item-id="${APPROVALS}"] [data-selection-id]`),
-  );
-});
-
-it.each([
-  ["read", "item", "0", "Pull Requests 0 · Dependabot Bumps 0"],
-  ["not read", "unread", "0", "Pull Requests not read · Dependabot Bumps not read"],
-  ["read in part", "unread", "1+", "Pull Requests 1+ · Dependabot Bumps 1+"],
-] as const)("the header line on a pull list %s", async (_, stack, figure, text) => {
-  const body = sources("item", stack === "item" ? "row" : "unread");
-  const repository = body.briefing.repositories.rows.find(({ name }) => name === "osdu-spi-stack");
-  if (!repository) throw new Error("The mixed sweep reads the stack repository");
-  repository.cells.changes = { text: figure, tone: "neutral" };
-  repository.cells.dependabot = { text: figure, tone: "neutral" };
-  await render(body);
-  expect(container.querySelector(".place-reading .repository-facts-line")?.textContent).toContain(
-    text,
-  );
+  const row = container.querySelector(`${OWN} .yours-row[data-item-id="${APPROVALS}"]`);
+  expect(row?.hasAttribute("data-open")).toBe(true);
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(row?.querySelector(".yours-head-button"));
 });

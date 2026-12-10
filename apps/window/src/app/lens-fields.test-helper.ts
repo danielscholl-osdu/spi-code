@@ -24,6 +24,10 @@ export const RETIRED_SYNC_DETAIL =
 export const RETIRED_SERVICE_REPOSITORY =
   "spicode-mw0.6: the service page's Repository part is retired; a fork's open pull requests, issues and alerts move to its tabs (spicode-mw0.7, spicode-mw0.8)";
 
+/** Stack (spicode-fs6m.25) retired osdu-spi-stack's counts line. */
+export const RETIRED_STACK_COUNTS =
+  "spicode-fs6m.25: Stack draws no repository counts line; osdu-spi-stack's pull requests and issues are rows of its one table";
+
 /** The service home (spicode-mw0.6) retired the service page's reading and Attention part. */
 export const RETIRED_SERVICE_READING =
   "spicode-mw0.6: the service page's reading and Attention part are retired; the fork's Overview lists its rows from its home in Today's words, and Today keeps the item's member";
@@ -119,14 +123,12 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
         ? {}
         : { exempt: RETIRED_SERVICE_REPOSITORY };
     const stack = repo.name === "osdu-spi-stack";
-    // The menu has no counts: the Stack page's facts line under its status draws them.
-    const counts = stack ? "Environment" : home;
     add(
       "Repositories",
       `${pointer}/name`,
       repo.name,
-      counts,
-      stack ? at(`${pointer}/cells`) : `${at(`${pointer}/cells`)} h3`,
+      stack ? "Environment" : home,
+      stack ? ".env-repository-name" : `${at(`${pointer}/cells`)} h3`,
       { contains: true, ...retired },
     );
     add(
@@ -153,16 +155,18 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
       const unread = ["?", "not read yet"].includes(cell.text);
       const extra = retired.exempt
         ? retired
-        : unread
-          ? { exempt: "Unread figure: draws nothing" }
-          : {};
+        : stack
+          ? { exempt: RETIRED_STACK_COUNTS }
+          : unread
+            ? { exempt: "Unread figure: draws nothing" }
+            : {};
       const cellAt = at(`${pointer}/cells/${key}`);
       add(
         "Repositories",
         `${pointer}/cells/${key}/text`,
         cell.text,
-        counts,
-        stack ? `${cellAt} > span:first-of-type` : `${cellAt} dd > span:first-child`,
+        home,
+        `${cellAt} dd > span:first-child`,
         extra,
       );
       if (cell.rest)
@@ -170,8 +174,8 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
           "Repositories",
           `${pointer}/cells/${key}/rest`,
           cell.rest,
-          counts,
-          stack ? `${cellAt} > span:nth-of-type(2)` : `${cellAt} dd > span:nth-child(2)`,
+          home,
+          `${cellAt} dd > span:nth-child(2)`,
           extra,
         );
     }

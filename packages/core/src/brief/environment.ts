@@ -9,7 +9,7 @@ import type { DeploymentFact, LifecycleRun } from "../facts.js";
 import { MISSED_AFTER_MS, median } from "../model/history.js";
 import type { ForkDeployments, Model } from "../model/index.js";
 import { cadence, firesBetween, wallClock } from "../model/schedule.js";
-import { replayHolds, type RunView, runResult, semverCmp, viewRun } from "../model/stack.js";
+import { replayHolds, type RunView, runResult, runWhere, semverCmp, viewRun } from "../model/stack.js";
 import { span, stamp } from "../util.js";
 import type { EnvLane, EnvState, Environment, Link } from "./index.js";
 import { deployableWords } from "./words.js";
@@ -200,6 +200,13 @@ function environmentAt(iso: string, now: Date, context: CoreContext): string {
     : when(iso, { now: now.getTime(), timeZone: context.timeZone ?? "UTC" });
 }
 
+/** ", at <job>" for a run that ended other than green, when its jobs name where. */
+function failedJob(model: Model, run: LifecycleRun): string {
+  if (run.status !== "completed" || run.conclusion === "success") return "";
+  const where = runWhere(model.stack.attempts.find((view) => view.run.id === run.id) ?? viewRun(run));
+  return where ? `, at ${where}` : "";
+}
+
 function liveState({ status }: LifecycleRun): string {
   if (status === "in_progress") return "running";
   return status === "waiting" ? "waiting" : "queued";
@@ -222,7 +229,7 @@ function statusOf(
       length: usageLength(to - Date.parse(hold.start)),
       ...(run ? { reason: `${what}${run.target ? ` ${run.target}` : ""} ${
         live ? `${liveState(live.run)} since ${at(run.createdAt)}${live.current ? `, at ${live.current}` : ""}`
-          : `${runResult(run)} ${at(run.updatedAt)}`
+          : `${runResult(run)} ${at(run.updatedAt)}${failedJob(model, run)}`
       }`.trim() } : {}),
     };
   }
@@ -275,7 +282,6 @@ function factsLine(model: Model, now: Date, context: CoreContext): string | unde
   const previous = stack.lifecycle.smoke.runs.at(-2);
   const rerun = latest?.status === "in_progress" && previous?.status === "completed" && runResult(previous) === "failed";
   const words = [
-    stack.running?.version,
     ready ? `ready ${ready} of ${timeUnit(HISTORY_DAYS, "d")}` : undefined,
     rerun ? `smoke failed ${at(previous)}, rerunning`
       : latest ? `smoke ${runResult(latest)}${latest.status === "completed" ? ` ${at(latest)}` : ""}`
@@ -463,6 +469,7 @@ export function environmentUsage(
   const activity = activityOf(borrows, lanes, from, to);
   return {
     words: ENVIRONMENT_WORDS, status, borrows, activity,
+    ...(model.stack.running ? { version: model.stack.running.version } : {}),
     ...(forksNote ? { forksNote } : {}), ...(line ? { line } : {}),
   };
 }

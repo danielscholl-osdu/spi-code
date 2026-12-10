@@ -27,6 +27,8 @@ import {
   resetsHideReady,
   overdue,
   runName,
+  runResult,
+  runTitle,
   runWhere,
   type RunView,
   type StackModel,
@@ -137,6 +139,8 @@ export interface QueueItem {
   handled?: boolean;
   // A failed main run's rerun eligibility.
   rerun?: RerunJudgement;
+  // Under the app's words, a stopped stack item's step and the cause its opened row reads.
+  words?: { step: string; cause: string };
   // A row folded into this one on proof of the same repository, run id and attempt.
   folded?: { kind: "lane-deploy"; at: string; attempt: number; url: string };
   // Inputs the item's words do not show, such as PR heads, for its fingerprint.
@@ -264,11 +268,35 @@ function stackItems(
       !app || run.run.status === "in_progress"
         ? `in ${runWhere(run) ?? "progress"}`
         : run.run.status === "waiting" ? "waiting" : "queued";
+    const failed = stopped.at(-1) ?? first;
+    const job = runWhere(failed);
+    const words =
+      app && !live
+        ? {
+            step: `${job ? `Fix the cause in ${job}` : "Fix the cause the last attempt names"}, then re-dispatch ${runTitle({ kind: failed.run.kind })}`,
+            cause: `${[
+              first === last
+                ? `First and last attempt ${attemptText(last)}`
+                : `First attempt ${attemptText(first)}. Last attempt ${attemptText(last)}`,
+              stack.declared
+                ? `Declared ${stack.declared}, running ${stack.running?.version ?? "not read"}`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join(". ")}.`,
+          }
+        : undefined;
     const text = live
       ? `${state}; ${runName(live.run)} ${where(live)} now${
           overdue(stack, now) && usual ? `, past ${usual}` : ""
         }`
-      : `${state}; last attempt ${attemptText(last)}`;
+      : words
+        ? `${runTitle(failed.run)} ${runResult(failed.run)} and ${
+            stack.maintenance.state === "set"
+              ? "holds the environment in maintenance"
+              : "leaves the environment not ready"
+          }`
+        : `${state}; last attempt ${attemptText(last)}`;
     const cause: Fact[] = [
       {
         label: "state",
@@ -303,6 +331,7 @@ function stackItems(
         envFailures.filter(({ f }) => folded.has(f)).map(({ f }) => `${f.repo}#${f.pr}`),
       ).size,
       ...(live && app ? { handled: stack.handling === true } : {}),
+      ...(words ? { words } : {}),
     });
   } else if (heldWithoutCause && stack.maintenance.run) {
     items.push({

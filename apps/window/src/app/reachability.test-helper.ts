@@ -4,7 +4,7 @@
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { restatesHeadline } from "../components/opened-body/content.js";
 import { plainTitle } from "../text.js";
-import { clockTime, instantsIn, timedText } from "../time.js";
+import { clockTime, instantsIn, timedText, whenText } from "../time.js";
 import { activityView } from "../views/environment/activity.js";
 import { borrowDetail, borrowInRange } from "../views/environment/borrows.js";
 import { environmentOpening, runName } from "../views/environment/opening.js";
@@ -354,10 +354,15 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         `${base}/status/length`,
         status.length,
         environmentHome,
-        ".env-status > span:nth-child(2)",
+        ".env-status h2 > span:nth-child(2)",
       );
     if (status.reason)
-      add(`${base}/status/reason`, subText(status.reason), environmentHome, ".env-status small");
+      add(
+        `${base}/status/reason`,
+        whenText(plainTitle(status.reason), to),
+        environmentHome,
+        ".env-why",
+      );
     status.live?.forEach(({ id, fork }, index) => {
       add(
         `${base}/status/live/${index}/fork`,
@@ -368,7 +373,9 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     });
   }
   if (environment.line)
-    add(`${base}/line`, subText(environment.line), environmentHome, ".env-line");
+    add(`${base}/line`, whenText(plainTitle(environment.line), to), environmentHome, ".env-line");
+  if (environment.version)
+    add(`${base}/version`, environment.version, environmentHome, ".env-version");
   if (environment.forksNote)
     add(`${base}/forksNote`, environment.forksNote, environmentHome, ".env-forks-note");
   const words = environment.words;

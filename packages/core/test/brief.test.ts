@@ -890,13 +890,15 @@ describe("the environment", () => {
     expect(boards.focus.title).toBe("Not deployable");
     expect(boards.focus.cause).toMatch(/^Not deployable; last attempt /);
     const app = stackItemOf(failedAfterClear(), appWords);
-    expect(app.item.text).toBe(boards.item.text.replace(/^not deployable/, "not ready"));
+    expect(app.item.text).toBe("Upgrade v0.28.2 failed and leaves the environment not ready");
     expect(app.item.cause[0]?.value).toBe(
       boards.item.cause[0]?.value.replace(/^not deployable/, "not ready"),
     );
-    expect(app.focus.title).toBe("Not ready");
-    expect(app.focus.sub).toBe(boards.focus.sub);
-    expect(app.focus.cause).toBe(boards.focus.cause.replace(/^Not deployable/, "Not ready"));
+    expect(app.focus.title).toBe(app.item.text);
+    expect(app.focus.cause).toBe(
+      "First and last attempt env-upgrade v0.28.2 failed. Declared v0.28.2, running v0.28.2.",
+    );
+    expect(app.focus.next).toBe("Fix the cause the last attempt names, then re-dispatch Upgrade.");
     noStateWords([
       app.focus.title,
       app.focus.sub,
@@ -915,8 +917,16 @@ describe("the environment", () => {
     const boards = stackItemOf(facts());
     const app = stackItemOf(facts(), appWords);
     expect(boards.item.text).toMatch(/^maintenance mode; last attempt env-upgrade v0\.28\.1 /);
-    expect(app.item.text).toBe(boards.item.text);
-    expect(app.focus.title).toBe("Maintenance mode");
+    expect(app.item.text).toBe(
+      "Upgrade v0.28.1 cancelled and holds the environment in maintenance",
+    );
+    expect(app.focus.title).toBe(app.item.text);
+    expect(app.focus.cause).toBe(
+      "First attempt env-upgrade v0.28.1 failed in provision › spi up: GitLab API unreachable while resolving images. Last attempt env-upgrade v0.28.1 (dispatched) cancelled after 1h 2m in verify › Wait for Flux Kustomizations to be Ready. Declared v0.28.2, running v0.28.0.",
+    );
+    expect(app.focus.next).toBe(
+      "Fix the cause in verify › Wait for Flux Kustomizations to be Ready, then re-dispatch Upgrade.",
+    );
     expect(app.item.cause[0]?.value).toBe(boards.item.cause[0]?.value);
     noStateWords([
       app.focus.title,
@@ -1323,6 +1333,7 @@ describe("Environment borrow status in the app context", () => {
       { ...smoke, id: 2, status: "in_progress", createdAt: at(-9), updatedAt: at(-8) },
     ];
     expect(brief(model).line).toContain("smoke failed 11:43, rerunning");
+    expect(brief(model).line).toMatch(/^ready |^smoke /);
   });
 
   test.each([

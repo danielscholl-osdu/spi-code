@@ -146,10 +146,12 @@
 .env-repository [data-tone="ok"] { color: var(--success-text); }
 .environment [data-selection-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.environment .env-status {
+.environment .env-status h2 {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
   margin: 0; font-size: var(--text-xl); font-weight: 600;
 }
+.environment .env-why { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
+.environment .env-version { color: var(--text-muted); font-size: var(--text-md); }
 .environment .env-status-label { padding: 2px 8px; border-radius: 5px; background: var(--surface-raised); }
 .environment .env-status[data-state="in-use"] .env-status-label {
   color: var(--work); background: var(--work-surface);
@@ -157,7 +159,7 @@
 .environment .env-status[data-state="maintenance"] .env-status-label {
   color: var(--error-text); background: var(--error-surface);
 }
-.environment .env-status small, .environment .env-status button, .environment .env-line {
+.environment .env-why, .environment .env-status button, .environment .env-line {
   color: var(--text-muted); font-size: var(--text-md); font-weight: 400;
 }
 .environment .env-status button {

@@ -117,7 +117,6 @@ function branchOf(body: ViewSnapshot, key: string): string {
   }
   if (kind === "activity")
     return `activity ${env.activity?.segments.find(({ start }) => start === id)?.kind}`;
-  if (kind === "item") return members.has(id) ? "item on Today" : "item";
   if (kind === "repository-line") {
     const line = body.briefing.repositories.rows
       .flatMap(({ sections }) => sections.flatMap(({ lines }) => lines))
@@ -136,7 +135,7 @@ function branchOf(body: ViewSnapshot, key: string): string {
  * in the repository menu, only its facts block, not the menu's links.
  */
 const OWN =
-  "h1[data-place], .env-status, .env-line, .env-day, .env-repository-name, .env-repository, .popover";
+  "h1[data-place], .env-version, .env-status, .env-line, .env-day, .env-repository-name, .env-repository, .popover";
 const SHARED = [
   ".section-evidence",
   ".repository-counts",
@@ -194,14 +193,10 @@ it("draws no word of its own: every word on the place is core's, apart from leng
       await act(async () => more.click());
       texts.push(...drawnText(page));
     }
-    // One popover of each branch: runs, a hold, each activity mark, a borrow, items and lines.
+    // One popover of each branch: runs, a hold, each activity mark, a borrow and lines.
     const openers = new Map<string, HTMLElement>();
     for (const opener of page.querySelectorAll<HTMLElement>("[data-opens]")) {
       const branch = branchOf(body, opener.dataset.opens ?? "");
-      if (!openers.has(branch)) openers.set(branch, opener);
-    }
-    for (const opener of page.querySelectorAll<HTMLElement>(".place-in-tab [data-selection-id]")) {
-      const branch = branchOf(body, `item~${opener.dataset.selectionId}`);
       if (!openers.has(branch)) openers.set(branch, opener);
     }
     const name = page.querySelector<HTMLButtonElement>("button.env-repository-name");
@@ -247,8 +242,6 @@ it("draws no word of its own: every word on the place is core's, apart from leng
       "activity overlap",
       "borrow",
       "hold",
-      "item",
-      "item on Today",
       "repository",
       "repository line",
       "repository line counted",

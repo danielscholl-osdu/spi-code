@@ -64,6 +64,7 @@ describe("the Upgrade lane names the next version and the release PR it waits on
       version: "2.2.0",
       pr: { number: 529, url: `https://github.com/${STACK_REPO}/pull/529` },
       text: "v2.2.0 waits on PR #529",
+      waits: "Upgrade to v2.2.0 waits on it",
     });
     expect(stack.next?.pr.number).toBe(529);
   });

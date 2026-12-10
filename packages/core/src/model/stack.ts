@@ -810,6 +810,11 @@ export function runName(run: LifecycleRun): string {
   return `env-${run.kind}${run.target ? ` ${run.target}` : ""}`;
 }
 
+/** A lifecycle run's workflow and target as the app names them: "Refresh v2.2.1". */
+export function runTitle({ kind, target }: Pick<LifecycleRun, "kind" | "target">): string {
+  return [kind.charAt(0).toUpperCase() + kind.slice(1), target].filter(Boolean).join(" ");
+}
+
 export function runResult(run: LifecycleRun): string {
   if (run.status !== "completed") return "running";
   if (run.conclusion === "success") return "green";

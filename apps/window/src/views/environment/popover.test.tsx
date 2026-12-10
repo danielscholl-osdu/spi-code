@@ -222,15 +222,13 @@ it("opens a run's Today member when core folds the run into one", async () => {
 
 it("opens every Environment selection in a popover, never in the panel", async () => {
   const body = await render();
-  const openers = [
-    ...container.querySelectorAll<HTMLElement>("[data-opens], .place [data-selection-id]"),
-  ];
+  const openers = [...container.querySelectorAll<HTMLElement>("[data-opens]")];
   expect(openers.length).toBe(
-    body.briefing.environment.lanes.flatMap(({ events }) => events).length + 1,
+    body.briefing.environment.lanes.flatMap(({ events }) => events).length,
   );
   for (const opener of openers) {
     await act(async () => opener.click());
-    expect(popover(), opener.dataset.opens ?? opener.dataset.selectionId).not.toBeNull();
+    expect(popover(), opener.dataset.opens).not.toBeNull();
     expect(popover()?.querySelector(".opened-body h3")?.textContent).toBeTruthy();
     await act(async () => opener.click());
     expect(popover()).toBeNull();

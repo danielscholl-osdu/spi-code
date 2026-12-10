@@ -57,6 +57,19 @@ const ICONS: Readonly<Record<CanWaitCause["kind"], IconName>> = {
 
 const PR_KINDS: ReadonlySet<CanWaitCause["kind"]> = new Set(["release", "dependabot", "other"]);
 
+/** A tab that is one repository's home: what its paired release PR's row adds. */
+export type OwnRepository = { waits?: { url: string; text: string } | undefined };
+
+/** A row's one pull request, when it holds exactly one and its list was read whole. */
+function onePull(cause: CanWaitCause, count: number, gap: boolean) {
+  const objects = cause.forks.flatMap(({ objects }) => objects);
+  const [only] = objects;
+  const number = only && /\/pull\/(\d+)$/.exec(only.url)?.[1];
+  return PR_KINDS.has(cause.kind) && count === 1 && !gap && objects.length === 1 && number
+    ? { url: only.url, number }
+    : undefined;
+}
+
 const isCause = (open: { kind: string; id: string } | null, id: string) =>
   open?.kind === "cause" && open.id === id;
 
@@ -336,11 +349,13 @@ export function CanWait({
   snapshot,
   services,
   head = false,
+  own,
 }: {
   causes: CanWaitCauses;
   snapshot: ViewSnapshot;
   services: ReadonlySet<string>;
   head?: boolean;
+  own?: OwnRepository | undefined;
 }) {
   const open = useOpenSelection();
   const newFrom = snapshot.briefing.today?.newFrom;
@@ -374,6 +389,12 @@ export function CanWait({
         const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
         const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
         const kept = cause.retainedFrom;
+        const pull = own && cause.repository ? onePull(cause, count, gap) : undefined;
+        const waits =
+          own?.waits &&
+          cause.forks.some(({ objects }) => objects.some(({ url }) => url === own.waits?.url))
+            ? own.waits.text
+            : undefined;
         const pairs: StatusPair[] = [
           { n: figure(count, gap), word: "open" },
           ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
@@ -413,16 +434,25 @@ export function CanWait({
                 </button>
               }
               fresh={fresh && <NewDot words={fresh} />}
-              detail={detail}
+              detail={waits ? [detail, waits].filter(Boolean).join(" · ") : detail}
               status={
                 <Status
-                  pairs={pairs}
+                  pairs={pull ? pairs.slice(1) : pairs}
                   gap={missed?.what}
                   selection={missed?.selection}
                   tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
                 />
               }
-              open={placeLink(cause.place, cause.home)}
+              open={
+                pull ? (
+                  <LinkPill
+                    link={{ kind: "pr", label: `PR #${pull.number}`, url: pull.url }}
+                    label={`#${pull.number}`}
+                  />
+                ) : own ? null : (
+                  placeLink(cause.place, cause.home)
+                )
+              }
               when={kept ? <Relative at={kept} /> : <Ago age={cause.age} />}
             />
             {opened && (

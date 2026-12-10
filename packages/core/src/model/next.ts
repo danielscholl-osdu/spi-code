@@ -192,6 +192,7 @@ export function nextText(
     case "halt":
       return haltNext(item, listed);
     case "stack":
+      if (item.words) return item.words.step;
       if (item.handled !== undefined) return "Wait for the run in flight";
       return waitsOnRun(item)
         ? "Wait for the run in flight; if it fails, fix its cause and re-dispatch"

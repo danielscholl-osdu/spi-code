@@ -26,13 +26,12 @@ import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { Place, type PlaceProps } from "../../components/place/Place.js";
-import { RepositoryFactsLine } from "../../components/place/RepositoryFacts.js";
 import { Popover } from "../../components/popover/Popover.js";
 import { RepositoryMenu, RepositoryMenuLine } from "../../components/repository/RepositoryMenu.js";
 import { repositoryLinePointer } from "../../panels/selection-rows.js";
 import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
-import { TimedText } from "../../time.js";
+import { WhenText } from "../../time.js";
 import { ActivityLegend, ActivityRow, ActivitySummary, activityView } from "./activity.js";
 import { BorrowRows, DayCell, ForkDays } from "./borrows.js";
 import { environmentOpening, STACK } from "./opening.js";
@@ -51,11 +50,7 @@ import {
   TRACK_MIN_PX,
 } from "./timeline.js";
 import "./environment.css";
-import { RequestOwner } from "../../threads/RequestOwner.js";
-import { ScopeThreads } from "../../threads/ScopeThreads.js";
-import { StackRows, stackGroups, stackPullsUnread, stackRowOf } from "./stack-work.js";
-
-const STACK_PULLS = ["changes", "dependabot"] as const;
+import { StackTable, stackRowOf } from "./stack-work.js";
 
 function LineReading({ line, upstream }: { line: RepoLine; upstream: string | undefined }) {
   return (
@@ -79,7 +74,6 @@ const HEADING_PX = 72;
 // A missed nightly is drawn about as long as a smoke run takes.
 const MISSED_SLOT_MS = 30 * 60_000;
 
-const READING_ITEMS = 5;
 const NO_READING: Reading = { anchor: { kind: "environment" }, content: null };
 
 const keyOf = ({ kind, id }: OpenSelection) => `${kind}~${id}`;
@@ -98,16 +92,19 @@ function anchorOf(
   if (own) return own;
   if (!key.startsWith("item~")) return null;
   const id = key.slice(5);
+  if (tableRowOf(root, id)) return null;
   return (
-    [...root.querySelectorAll<HTMLElement>(":is(.place, .place-in-tab) [data-selection-id]")].find(
-      (element) => element.dataset.selectionId === id,
-    ) ??
     [...root.querySelectorAll<HTMLElement>("[data-inspect]")].find(
       (element) => element.dataset.inspect === id,
-    ) ??
-    null
+    ) ?? null
   );
 }
+
+/** The Stack table's row that opens an item in place, so no popover opens for it. */
+const tableRowOf = (root: HTMLElement, id: string) =>
+  [...root.querySelectorAll<HTMLElement>(".today-table .yours-row")].find(
+    ({ dataset }) => dataset.itemId === id || dataset.memberIds?.split(" ").includes(id),
+  );
 
 export default function Environment({
   store = watchStore,
@@ -150,12 +147,16 @@ export default function Environment({
     );
   }, [markedKey, opened, body, repositoryOpen]);
   // An old Repositories selection opens its action row as Backlog opens its row: focus on the row.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new snapshot redraws the rows.
   useEffect(() => {
-    if (!anchor || rlineFocus.current !== markedKey) return;
+    if (!markedKey || rlineFocus.current !== markedKey) return;
+    const row = pane.current && tableRowOf(pane.current, markedKey.slice("item~".length));
+    const head = row?.querySelector<HTMLElement>(".yours-head-button");
+    if (!head) return;
     rlineFocus.current = undefined;
-    anchor.focus({ preventScroll: true });
-    anchor.scrollIntoView?.({ block: "nearest" });
-  }, [anchor, markedKey]);
+    head.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [markedKey, body]);
   const close = useCallback(() => setOpenSelection(null), []);
   const toggle = (selection: OpenSelection, element: HTMLElement) => {
     const key = keyOf(selection);
@@ -282,42 +283,32 @@ export default function Environment({
       )}
     </RepositoryMenu>
   );
-  const groups = body && stackGroups(body, reading, !env);
-  const request =
-    marked?.kind === "item"
-      ? groups?.flatMap(({ items }) => items).find(({ id }) => id === marked.id)?.request
-      : undefined;
+  const title = (
+    <>
+      {repositoryMenu}
+      {env?.version && <span className="env-version">{env.version}</span>}
+    </>
+  );
   const placeOf = (
     extra: Pick<PlaceProps, "actions" | "tiles" | "belowTiles" | "readingLead"> = {},
   ) => (
     <Place
       {...extra}
-      groups={groups}
+      groups={[]}
       name={words?.place ?? routeLabel({ kind: "environment" })}
       reading={
-        reading.content && reading.content.items.length < READING_ITEMS
-          ? { ...reading, content: { ...reading.content, folded: null } }
-          : reading
+        reading.content ? { ...reading, content: { ...reading.content, folded: null } } : reading
       }
       snapshot={body}
       services={treeServices(body?.tree)}
       onNavigate={navigate}
-      onSelect={(id) => {
-        const element = [
-          ...(pane.current?.querySelectorAll<HTMLElement>(
-            ":is(.place, .place-in-tab) [data-selection-id]",
-          ) ?? []),
-        ].find((element) => element.dataset.selectionId === id);
-        if (element) toggle({ kind: "item", id }, element);
-      }}
     />
   );
   if (!body || !env || !range)
     return (
       <div className="environment" data-view-pane="environment" ref={pane}>
-        {placeOf({ actions: repositoryMenu })}
-        {body && <StackRows snapshot={body} />}
-        <ScopeThreads scope="environment" />
+        {placeOf({ actions: title })}
+        {body && <StackTable snapshot={body} reading={reading} placeUnread={!env} />}
       </div>
     );
   const days = daysOf(env);
@@ -549,54 +540,52 @@ export default function Environment({
   return (
     <div className="environment" data-view-pane="environment" ref={pane}>
       {placeOf({
-        actions: repositoryMenu,
+        actions: title,
         tiles: [],
         readingLead: status && (
           <>
-            <h2 className="env-status" data-state={status.state}>
-              <span className="env-status-label">{status.label}</span>
-              {status.length && <span>{status.length}</span>}
-              {status.reason && (
-                <small>
-                  <TimedText text={status.reason} hint={false} />
-                </small>
+            <div className="env-status" data-state={status.state}>
+              <h2>
+                <span className="env-status-label">{status.label}</span>
+                {status.length && <span>{status.length}</span>}
+              </h2>
+              {(status.reason || status.live?.length) && (
+                <p className="env-why">
+                  {status.reason && (
+                    <span>
+                      <WhenText text={status.reason} now={now.getTime()} />
+                    </span>
+                  )}
+                  {status.live?.map(({ id, fork }) => {
+                    const open = opener({ kind: "borrow", id });
+                    return (
+                      <button
+                        key={fork}
+                        type="button"
+                        {...open}
+                        onClick={(event) => {
+                          if (range.week || range.day) navigate({ kind: "environment" });
+                          open.onClick(event);
+                        }}
+                      >
+                        {fork}
+                      </button>
+                    );
+                  })}
+                </p>
               )}
-              {status.live?.map(({ id, fork }) => {
-                const open = opener({ kind: "borrow", id });
-                return (
-                  <button
-                    key={fork}
-                    type="button"
-                    {...open}
-                    onClick={(event) => {
-                      if (range.week || range.day) navigate({ kind: "environment" });
-                      open.onClick(event);
-                    }}
-                  >
-                    {fork}
-                  </button>
-                );
-              })}
-            </h2>
+            </div>
             {env.line && (
               <p className="env-line">
-                <TimedText text={env.line} hint={false} />
+                <WhenText text={env.line} now={now.getTime()} />
               </p>
-            )}
-            {repository && (
-              <RepositoryFactsLine
-                repository={repository}
-                pointer={repositoryPointer}
-                notRead={stackPullsUnread(body) ? STACK_PULLS : undefined}
-              />
             )}
             <SectionEvidence evidence={body} prefixes={["/briefing/environment/line"]} />
           </>
         ),
         belowTiles: timeline || undefined,
       })}
-      <StackRows snapshot={body} />
-      <ScopeThreads scope="environment" />
+      <StackTable snapshot={body} reading={reading} />
       {opening && marked && popoverAnchor?.isConnected && (
         <Popover
           key={repositoryOpen ? markedKey : undefined}
@@ -606,7 +595,6 @@ export default function Environment({
           onClose={close}
           within={pane.current?.closest<HTMLElement>("main")}
         >
-          {request && <RequestOwner url={request} compact />}
           {opening.trigger && <p className="env-trigger">{opening.trigger}</p>}
           {opening.fork && (
             <div className="popover-rows">

@@ -448,10 +448,30 @@
   cursor: pointer;
 }
 
+.today-table--own {
+  --yours-columns: 18px minmax(0, 1fr) 162px 186px 104px;
+}
+.today-table--own :is(.yours-where, .yours-cols > :nth-child(2)) {
+  display: none;
+}
+.today-table--own .yours-cols > :nth-child(3) {
+  visibility: hidden;
+}
+.yours-box > .today-not-read {
+  margin: 0;
+  padding: 8px 12px;
+}
+:is(.yours-row, .yours-line, .today-not-read) + .today-not-read {
+  border-top: 1px solid var(--border-soft);
+}
+
 @container today (640px <= width < 900px) {
   .today-table {
     --yours-columns: 18px 120px minmax(0, 1fr) 124px 166px 98px;
     --yours-gap: 9px;
+  }
+  .today-table--own {
+    --yours-columns: 18px minmax(0, 1fr) 124px 166px 98px;
   }
 }
 @container today (width < 640px) {
@@ -490,5 +510,21 @@
     grid-area: 2 / 3 / 3 / -1;
     padding-left: 6px;
     white-space: nowrap;
+  }
+  .today-table--own .yours-row {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+  }
+  .today-table--own .yours-what {
+    grid-area: 1 / 2;
+  }
+  .today-table--own .yours-when {
+    grid-area: 1 / 3;
+  }
+  .today-table--own .yours-status {
+    grid-area: 2 / 2;
+    padding: 0 0 0 6px;
+  }
+  .today-table--own .yours-open {
+    grid-area: 2 / 3;
   }
 }

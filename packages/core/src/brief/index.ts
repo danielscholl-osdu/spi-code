@@ -178,7 +178,7 @@ export interface EnvLane {
   last?: { text: string; note?: string; late?: true };
   lasts?: { from: string; to: string; text: string; note?: string; late?: true }[];
   missed?: string[];
-  next?: { version: string; pr: { number: number; url: string }; text: string };
+  next?: { version: string; pr: { number: number; url: string }; text: string; waits?: string };
 }
 
 export interface Environment {
@@ -191,6 +191,7 @@ export interface Environment {
   to: string;
   days?: { day: string; from: string }[];
   status?: EnvStatus;
+  version?: string;
   line?: string;
   borrows?: EnvBorrow[];
   forksNote?: string;
@@ -591,6 +592,7 @@ function causeOf(item: QueueItem): string {
   if (item.cls === "PORT") {
     return `Upstream changed ${fact(item, "tree") ?? "fork-owned code"} since the seed, and no fork PR cites the MR.`;
   }
+  if (item.words) return item.words.cause;
   const reason = fact(item, "reason") ?? fact(item, "why");
   return sentence(reason ?? item.text);
 }
@@ -1310,6 +1312,7 @@ function upgradeNextOf({ version, pr }: NonNullable<Model["stack"]["next"]>): En
     version,
     pr: { number: pr.number, url: pr.url },
     text: `v${version} waits on PR #${pr.number}`,
+    waits: `Upgrade to v${version} waits on it`,
   };
 }
 

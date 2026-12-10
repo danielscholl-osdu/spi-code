@@ -19,19 +19,19 @@ export const ENVIRONMENT_YESTERDAY =
   '[...document.querySelectorAll(".environment .env-day-heading")].at(-2)';
 export const ENVIRONMENT_BACK = ".environment .env-back";
 export const ENVIRONMENT_REPOSITORY = ".today .place-tab-actions .env-repository-name";
-export const ENVIRONMENT_FACTS = ".environment .place-reading .repository-facts-line";
+export const ENVIRONMENT_VERSION = ".today .place-tab-actions .env-version";
 export const ENVIRONMENT_NEXT = '.environment [data-lane="upgrade"] .env-next a';
 const STACK_REPO = "Azure/osdu-spi-stack";
 const STACK_ROWS = [`release:${STACK_REPO}`, `dependabot:${STACK_REPO}`];
 export const ENVIRONMENT_HEAD = `(() => {
   const pill = document.querySelector(${JSON.stringify(ENVIRONMENT_REPOSITORY)});
-  const facts = document.querySelector(${JSON.stringify(ENVIRONMENT_FACTS)});
-  const rows = [...document.querySelectorAll(".environment .stack-rows .yours-row[data-cause]")]
+  const version = document.querySelector(${JSON.stringify(ENVIRONMENT_VERSION)});
+  const rows = [...document.querySelectorAll(".environment .today-table--own .yours-row[data-cause]")]
     .map((row) => row.dataset.row);
   return pill?.offsetWidth > 0 && pill.textContent.trim() === "osdu-spi-stack" &&
-    facts?.offsetWidth > 0 && facts.textContent.startsWith("osdu-spi-stack") &&
+    version?.offsetWidth > 0 && /^v\\d/.test(version.textContent) &&
     JSON.stringify(rows) === ${JSON.stringify(JSON.stringify(STACK_ROWS))} &&
-    !document.querySelector(".environment :is(details, .place-folded)");
+    !document.querySelector(".environment :is(details, .place-folded, .repository-facts-line, .scope-threads)");
 })()`;
 /** At 24 hours and 7 days the Upgrade lane names the next version and the release PR it waits on. */
 export const ENVIRONMENT_UPGRADE_NEXT = `(() => {

@@ -35,7 +35,7 @@ import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { onRepository, type PendingRequest } from "../../threads/request-ownership.js";
 import { clockTime, timedText } from "../../time.js";
-import { CanWait, holdsCauses } from "./CanWait.js";
+import { CanWait, holdsCauses, type OwnRepository } from "./CanWait.js";
 import { YoursCalm } from "./calm.js";
 import { FIGURE_ICONS, filterLines, forksWord } from "./fleet.js";
 import { isNew } from "./fresh.js";
@@ -471,12 +471,21 @@ export function TodayTable({
   station,
   calm,
   home,
+  notes,
+  own,
+  more,
 }: {
   snapshot: ViewSnapshot;
   station?: TodayFilter | undefined;
   /** What an empty Yours says; null says nothing, and leaving it out says what the read allows. */
   calm?: string | null;
   home?: ProgramHome | undefined;
+  /** What To do could not read, under its rows. */
+  notes?: ReactNode;
+  /** Every row is this repository's own: no Where column and no link to the tab it sits on. */
+  own?: OwnRepository | undefined;
+  /** Rows core's lines leave out, drawn after the lines in their section. */
+  more?: readonly TodayLine[] | undefined;
 }) {
   const { briefing } = snapshot;
   const lines = briefing.lines;
@@ -485,7 +494,10 @@ export function TodayTable({
   const table = useRef<HTMLDivElement>(null);
   const openers = useRef(new Map<string, HTMLButtonElement | null>());
   const close = useCallback(() => setOpenSelection(null), []);
-  const shown = home ? homeLines(lines ?? [], home) : filterLines(lines ?? [], station);
+  const shown = [
+    ...(home ? homeLines(lines ?? [], home) : filterLines(lines ?? [], station)),
+    ...(more ?? []),
+  ];
   const rows = shown.flatMap((line) => {
     const index = lines?.findIndex(({ id }) => id === line.id) ?? -1;
     return rowsOf(line, index, lines?.[index]);
@@ -498,7 +510,11 @@ export function TodayTable({
     const outside = (event: PointerEvent) => {
       const target = event.target as Element | null;
       const today = table.current?.closest(".today");
-      if (!target || !today?.contains(target) || target.closest("[data-open], [data-expanded]"))
+      if (
+        !target ||
+        !today?.contains(target) ||
+        target.closest("[data-open], [data-expanded], [role='dialog']")
+      )
         return;
       setOpenSelection(null);
     };
@@ -586,7 +602,10 @@ export function TodayTable({
   };
 
   const drawn = [
-    ...SECTIONS.map(({ id }) => ({ id, held: shown.some(({ section }) => section === id) })),
+    ...SECTIONS.map(({ id }) => ({
+      id,
+      held: shown.some(({ section }) => section === id) || (id === "waiting" && !!notes),
+    })),
     { id: "pending", held: !station && pending.length > 0 },
     { id: "moving", held: automation.rows.length > 0 },
     { id: "can-wait", held: !!causes && holdsCauses(causes) },
@@ -594,11 +613,12 @@ export function TodayTable({
   ];
   const first = drawn.find(({ held }) => held)?.id;
   return (
-    <div ref={table} className="today-table">
+    <div ref={table} className={own ? "today-table today-table--own" : "today-table"}>
       {lines && shown.length === 0 && <YoursCalm calm={calm} />}
       {SECTIONS.map(({ id, label }) => {
         const held = shown.filter((line) => line.section === id);
-        if (held.length === 0) return null;
+        const note = id === "waiting" && notes;
+        if (held.length === 0 && !note) return null;
         return (
           <Section key={id} id={id} label={label} head={first === id}>
             {held.map((line) => {
@@ -631,6 +651,7 @@ export function TodayTable({
                 </div>
               );
             })}
+            {note}
           </Section>
         );
       })}
@@ -646,6 +667,7 @@ export function TodayTable({
           snapshot={snapshot}
           services={services}
           head={first === "can-wait"}
+          own={own}
         />
       )}
       {history && ran.length > 0 && (

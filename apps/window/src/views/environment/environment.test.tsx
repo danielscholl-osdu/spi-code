@@ -511,7 +511,7 @@ it("draws the last 24 hours open between status and the items, an open hold apar
   try {
     const day = view.page.querySelector(".place-reading .env-day");
     const status = view.page.querySelector(".env-status");
-    const groups = view.page.querySelector(".place-groups");
+    const groups = view.page.querySelector(".today-table--own");
     if (!day || !status || !groups)
       throw new Error("Missing the place's status, timeline or items");
     expect(day.closest("details")).toBeNull();
@@ -561,7 +561,7 @@ it.each([
   },
 );
 
-it("ends the timeline with the item groups and hides the extra for a short reading", async () => {
+it("ends the place with the timeline, then one table and no thread list", async () => {
   const body = mixedSnapshot(mixed);
   const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
   expect(reading?.items).toHaveLength(2);
@@ -569,52 +569,12 @@ it("ends the timeline with the item groups and hides the extra for a short readi
   const view = await renderRecorded(body);
   try {
     expect(view.page.querySelector("details")).toBeNull();
-    const timeline = view.page.querySelector(".env-day");
-    expect(timeline?.nextElementSibling?.className).toBe("place-groups");
-    expect(
-      [...(timeline?.nextElementSibling?.querySelectorAll("h3") ?? [])].map(
-        (heading) => heading.textContent,
-      ),
-    ).toEqual(["To do"]);
-    expect(
-      [...(timeline?.nextElementSibling?.querySelectorAll<HTMLElement>(".place-item") ?? [])].map(
-        (item) => item.dataset.itemId,
-      ),
-    ).toEqual(reading?.items.map(({ id }) => id));
-    expect(timeline?.nextElementSibling?.nextElementSibling).toBeNull();
-    expect(view.page.querySelector(".place-folded")).toBeNull();
+    expect(view.page.querySelector(".env-day")?.nextElementSibling).toBeNull();
+    expect(view.page.querySelector(".place-groups, .place-item, .place-folded")).toBeNull();
     const below = view.page.querySelector(".place-in-tab")?.nextElementSibling;
-    expect(below?.className).toBe("today-table stack-rows");
-    expect(below?.nextElementSibling?.className).toBe("scope-threads");
-  } finally {
-    await view.done();
-  }
-});
-
-it("shows the overflow line for a six-item reading", async () => {
-  const body = mixedSnapshot(mixed);
-  const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
-  const item = reading?.items[0];
-  if (!reading?.folded || !item) throw new Error("Mixed snapshot needs a reading item and extra");
-  const items = Array.from({ length: 6 }, (_, index) => ({
-    ...item,
-    id: `queued-change-${index + 1}`,
-    ids: [],
-    scope: "Environment",
-    title: `queued change ${index + 1}`,
-  }));
-  // Core sends the first five items and folds the sixth into the same line as the extra.
-  reading.items = items.slice(0, 5);
-  reading.itemIds = items.map(({ id }) => id);
-  reading.folded = `1 more item: Environment queued change 6. ${reading.folded}`;
-  const view = await renderRecorded(body);
-  try {
-    expect(
-      [...view.page.querySelectorAll<HTMLElement>(".place-item")].map(
-        ({ dataset }) => dataset.itemId,
-      ),
-    ).toEqual([...reading.items.map(({ id }) => id), "approvals:Azure/osdu-spi-stack"]);
-    expect(view.page.querySelector(".place-folded")?.textContent).toBe(reading.folded);
+    expect(below?.className).toBe("today-table today-table--own");
+    expect(below?.nextElementSibling).toBeNull();
+    expect(view.page.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
   } finally {
     await view.done();
   }
@@ -640,25 +600,21 @@ it.each([
   }
 });
 
-it("opens an environment reading item in a popover under it", async () => {
+it("opens an environment item in place on its row, never in a popover", async () => {
   const view = await renderRecorded(mixedSnapshot(mixed));
-  const reading = view.body.readings.find(({ anchor }) => anchor.kind === "environment");
-  const [item] = reading?.content?.items ?? [];
-  if (!item) throw new Error("Mixed snapshot needs an environment reading item");
+  const id = "approvals:Azure/osdu-spi-stack";
   try {
-    const button = view.page.querySelector<HTMLButtonElement>(
-      `.place-item[data-item-id='${item.id}'] button.place-item-content`,
-    );
-    if (!button) throw new Error("Missing selectable reading item");
+    const row = () => view.page.querySelector<HTMLElement>(`.yours-row[data-item-id='${id}']`);
+    const button = row()?.querySelector<HTMLButtonElement>(".yours-head-button");
+    if (!button) throw new Error("Missing the stack's action row");
     await act(async () => button.click());
-    expect(openSelection()).toEqual({ kind: "item", id: item.id });
-    expect(button.closest(".place-item")?.hasAttribute("data-selected")).toBe(true);
-    expect(view.page.querySelector(".popover")?.getAttribute("data-selection")).toBe(
-      `item~${item.id}`,
-    );
+    expect(openSelection()).toEqual({ kind: "item", id });
+    expect(row()?.hasAttribute("data-open")).toBe(true);
+    expect(row()?.nextElementSibling?.matches(".yours-body")).toBe(true);
+    expect(view.page.querySelector(".popover")).toBeNull();
     await act(async () => button.click());
     expect(openSelection()).toBeNull();
-    expect(view.page.querySelector(".popover")).toBeNull();
+    expect(view.page.querySelector(".yours-body")).toBeNull();
   } finally {
     await view.done();
   }

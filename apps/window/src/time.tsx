@@ -192,6 +192,35 @@ export function timedText(text: string, options: ClockOptions = {}): string {
   return out + text.slice(last);
 }
 
+/** The words {@link WhenText} draws, as plain text. */
+export function whenText(text: string, now: number): string {
+  let out = "";
+  let last = 0;
+  for (const match of instants(text)) {
+    out += text.slice(last, match.index) + when(match[0], { now });
+    last = (match.index ?? 0) + match[0].length;
+  }
+  return out + text.slice(last);
+}
+
+/** Composed text with each standalone ISO instant on the one clock, read against `now`. */
+export function WhenText({ text, now }: { text: string; now: number }) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const match of instants(text)) {
+    parts.push(
+      text.slice(last, match.index),
+      <time key={match.index} dateTime={match[0]}>
+        {when(match[0], { now })}
+      </time>,
+    );
+    last = (match.index ?? 0) + match[0].length;
+  }
+  if (last === 0) return text;
+  parts.push(text.slice(last));
+  return <>{parts}</>;
+}
+
 /** Text another layer composed, with each standalone ISO instant in it read through {@link Time}. */
 export function TimedText({ text, hint }: { text: string; hint?: boolean | undefined }) {
   const parts: React.ReactNode[] = [];

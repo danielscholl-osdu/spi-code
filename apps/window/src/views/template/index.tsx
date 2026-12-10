@@ -28,7 +28,6 @@ import { QueueRow } from "./QueueRow.js";
 import { Rollout, rolloutLadder } from "./Rollout.js";
 import { heldOwnPulls, rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
 import "./template.css";
-import { ScopeThreads } from "../../threads/ScopeThreads.js";
 
 const ROLLOUT = "rollout";
 const NO_READING: Reading = { anchor: { kind: "engineering" }, content: null };
@@ -323,7 +322,6 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
             </div>
           </details>
         )}
-      <ScopeThreads scope="template" />
       {opened && marked && anchor && (
         <Popover anchor={anchor} selection={marked} content={opened} onClose={close} />
       )}

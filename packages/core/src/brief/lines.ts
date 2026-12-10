@@ -506,6 +506,10 @@ function describe(
         item.cls === "UNREAD"
         ? { ...base, headline: plain(item.title), detail: "cause not read" }
         : { ...base, headline: plain(item.title) };
+    case "stack":
+      return queued.words && member.steps[0]
+        ? { ...base, headline: plain(item.title), detail: member.steps[0] }
+        : { ...base, headline: plain(item.title) };
     default:
       return { ...base, headline: plain(item.title) };
   }

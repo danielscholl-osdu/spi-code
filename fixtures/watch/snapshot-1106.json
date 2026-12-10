@@ -4323,7 +4323,8 @@
         "length": "16 h 40 min",
         "reason": "last: entitlements, green 2026-11-05T21:21:38.000Z"
       },
-      "line": "v0.35.3 · ready 89% of 21 d · smoke green 2026-11-06T08:42:09.000Z",
+      "version": "v0.35.3",
+      "line": "ready 89% of 21 d · smoke green 2026-11-06T08:42:09.000Z",
       "borrows": [
         {
           "id": "entitlements:2026-11-05T21:15:34Z:7facb1fedc1dbb9fff0448a4c5742d8985e31d92:59",

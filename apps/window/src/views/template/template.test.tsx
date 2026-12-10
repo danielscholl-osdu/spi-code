@@ -111,10 +111,12 @@ it("renders the engineering reading with verified-on-target, open-PR and rollout
     [".place-in-tab", ".template-own", ".template-details", ".scope-threads"].map(
       (selector) => !!container.querySelector(`.template > ${selector}`),
     ),
-  ).toEqual([true, true, true, true]);
+  ).toEqual([true, true, true, false]);
   expect(container.querySelector(".template-own")?.nextElementSibling?.className).toBe(
     "template-details",
   );
+  expect(container.querySelector(".template-details")?.nextElementSibling).toBeNull();
+  expect(container.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
 });
 
 it("opens a reading item in the shared popover, leaving the panel closed", async () => {
