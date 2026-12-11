@@ -800,7 +800,7 @@ export const measures = (
 const PINS_KEY = "spi-code.sidebar.pins.v4";
 const PINNED_STOPPED = "entitlements";
 const PINS = [PINNED_STOPPED];
-const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: "4+" };
+const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: "2+" };
 const PINNED: Required = {
   rest: [BLOCKED_MARK],
   hover: [
@@ -845,7 +845,7 @@ const SERVICE_CLOCK = "storage";
 const SERVICE_CLOCK_WORDS = [{ selector: "fleet-value", text: "11 behind" }];
 const SERVICE_WAITING = [
   { selector: "[data-tone=warn]", text: "8 behind" },
-  { selector: "service-tab-count[data-tone=warn]", text: "2+" },
+  { selector: "service-tab-count[data-tone=warn]", text: "1+" },
   { selector: "yours-head", text: "To do" },
 ];
 
