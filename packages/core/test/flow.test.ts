@@ -24,7 +24,7 @@ import {
   settled,
   stoppedFacts,
 } from "./flow-states";
-import { FIXTURE_NOW, fixtureFacts } from "./harness";
+import { FIXTURE_NOW, fixtureFacts, proveTemplateFacts } from "./harness";
 
 let context = fixtureContext;
 afterEach(() => {
@@ -108,7 +108,7 @@ describe("the states dev/states.ts replays", () => {
       rollout: { lanes: 2, ordering: [{ service: "file", after: ["legal", "schema"] }] },
     });
     const phase = (f: Facts) => {
-      const r = buildModel(f, FIXTURE_NOW, {}, context).rollout;
+      const r = buildModel(f, FIXTURE_NOW, { reads: proveTemplateFacts(f) }, context).rollout;
       return [r?.phase, r?.next];
     };
     expect(phase(readyFacts())).toEqual(["ready", "start"]);
@@ -124,7 +124,7 @@ describe("a held environment", () => {
   test("an approved PR waits on the environment, not on the next press", () => {
     const f = heldFacts();
     ready(f, "legal");
-    const m = buildModel(f, FIXTURE_NOW, {}, context);
+    const m = buildModel(f, FIXTURE_NOW, { reads: proveTemplateFacts(f) }, context);
     expect(m.rollout?.next).toBe("env");
     expect(m.rollout?.forks.find((x) => x.service === "legal")?.merge).toMatchObject({
       text: "env",

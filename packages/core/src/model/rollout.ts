@@ -21,6 +21,7 @@ import {
   type TemplateModel,
   type TemplateRow,
 } from "./template.js";
+import type { TemplateReviewPosition } from "./template-proof.js";
 
 export type RolloutPhase = "ready" | "rolling" | "stopped" | "done";
 // What the one primary button does next.
@@ -132,6 +133,7 @@ export interface RolloutModel {
   };
   ordering: OrderRule[];
   forks: RolloutFork[];
+  reviewPosition?: TemplateReviewPosition;
   total: number;
   merged: number;
   mainGreen: number;
@@ -702,6 +704,7 @@ export function buildRollout(input: {
     },
     ordering,
     forks,
+    ...(t.reviewPosition ? { reviewPosition: t.reviewPosition } : {}),
     total,
     merged,
     mainGreen: forks.filter(green).length,

@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import type { ForkEntry } from "../../src/collect/filters.js";
 import { createContext } from "../../src/context.js";
+import type { Facts } from "../../src/facts.js";
 import {
   approvalSection,
   type InspectOptions,
@@ -17,7 +18,7 @@ import { buildModel } from "../../src/model/index.js";
 import type { QueueItem } from "../../src/model/queue.js";
 import { RIB_VOICE } from "../../src/voice.js";
 import { fixtureContext } from "../briefing-setup.js";
-import { FIXTURE_NOW, fixtureFacts, laneFacts } from "../harness.js";
+import { FIXTURE_NOW, fixtureFacts, laneFacts, proveTemplateFacts } from "../harness.js";
 
 // Digests of what the rib renders consoleHtml and its model from, recorded on main 322e474
 // before reads were attached to FILTERS rows and action reasons. The models digest was
@@ -27,7 +28,7 @@ import { FIXTURE_NOW, fixtureFacts, laneFacts } from "../harness.js";
 // admission.
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
-  models: "6b6fb094bc9f7fa1fab705a72348b6e912e753ae855e2dc74f71ea904f837f9b",
+  models: "41e71b7c051d5b69e46a4759d9af5311e349c3d06608d8659f7e23f28ca65555",
   inspections: "a9258114df19f166d526353d3056c2db34af5392a44ec00edcc21459830f7a80",
   actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",
@@ -45,10 +46,12 @@ const context = createContext({
   clock: { now: () => FIXTURE_NOW },
   voice: RIB_VOICE,
 });
+const modeled = (facts: Facts) =>
+  buildModel(facts, FIXTURE_NOW, { reads: proveTemplateFacts(facts) }, context);
 const models = {
-  fixture: buildModel(fixtureFacts(), FIXTURE_NOW, {}, context),
-  lanes: buildModel(laneFacts(), FIXTURE_NOW, {}, context),
-  down: buildModel(laneFacts(true), FIXTURE_NOW, {}, context),
+  fixture: modeled(fixtureFacts()),
+  lanes: modeled(laneFacts()),
+  down: modeled(laneFacts(true)),
 };
 const oracle: {
   cases: { fixture: keyof typeof models; item: QueueItem; opts: InspectOptions }[];

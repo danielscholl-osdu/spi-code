@@ -16,6 +16,11 @@ export interface TemplateProofAssessment {
   operatorCodeOwner?: boolean;
 }
 
+export interface TemplateReviewPosition {
+  marker: string;
+  label: string;
+}
+
 export function templateProofKey(repo: string, number: number): string {
   return `${repo}#${number}`;
 }
@@ -117,7 +122,7 @@ function assessed(
   }
   if (
     proof.headSha !== pr.headSha ||
-    proof.baseSha !== row.marker ||
+    proof.baseSha !== row.forkHead ||
     proof.mergeBaseSha !== proof.baseSha
   ) {
     add(gates, reasons, "stale", "the PR head or merge base moved since the proof was read");
@@ -188,26 +193,34 @@ export function assessTemplateProofs(
   rows: readonly TemplateRow[],
   proofs: Record<string, TemplateProofFact> | undefined,
   reads: { github?: readonly ReadRecord[]; template?: readonly ReadRecord[] },
-): Record<string, TemplateProofAssessment> {
-  if (!proofs) return {};
+  reviewing: (row: TemplateRow, proof: TemplateProofAssessment) => boolean,
+): {
+  assessments: Record<string, TemplateProofAssessment>;
+  reviewPosition?: TemplateReviewPosition;
+} {
   const carrying = rows.filter((row) => row.pr);
   const groups = new Map<string, TemplateRow[]>();
   for (const row of carrying) {
     const group = row.marker ? `${row.marker}\0${row.pr?.headMarker ?? ""}` : `unread:${row.service}`;
     groups.set(group, [...(groups.get(group) ?? []), row]);
   }
-  const markerCounts = new Map<string, number>();
-  for (const row of carrying) {
-    if (row.marker) markerCounts.set(row.marker, (markerCounts.get(row.marker) ?? 0) + 1);
-  }
-  const majority = [...markerCounts].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const out: Record<string, TemplateProofAssessment> = {};
+  const assessments = new Map(
+    carrying.map((row) => [
+      row,
+      assessed(
+        row,
+        row.pr ? proofs?.[templateProofKey(row.repo, row.pr.number)] : undefined,
+        reads,
+      ),
+    ]),
+  );
+  const groupAssessments = [];
   for (const group of groups.values()) {
-    const assessments = group.map((row) =>
-      [row, assessed(row, row.pr ? proofs[templateProofKey(row.repo, row.pr.number)] : undefined, reads)] as const,
+    const items = group.map((row) =>
+      [row, assessments.get(row) as TemplateProofAssessment] as const,
     );
-    const deltas = assessments.map(([row, assessment]) => {
-      const proof = row.pr ? proofs[templateProofKey(row.repo, row.pr.number)] : undefined;
+    const deltas = items.map(([row, assessment]) => {
+      const proof = row.pr ? proofs?.[templateProofKey(row.repo, row.pr.number)] : undefined;
       return {
         row,
         assessment,
@@ -230,16 +243,16 @@ export function assessTemplateProofs(
     }
     const ranked = [...frequencies.values()].sort((a, b) => b.count - a.count);
     const tied = !!ranked[1] && ranked[0]?.count === ranked[1].count;
-    const singleton = group.length === 1 && group[0]?.marker !== majority;
-    for (const item of deltas) {
-      const { row, assessment, proof } = item;
+    for (const { assessment, proof } of deltas) {
       if (!complete) {
         add(assessment.gates, assessment.reasons, "not read", "the group's delta is not read");
-      } else if (group.length === 1 && !singleton) {
-        add(assessment.gates, assessment.reasons, "not read", "a singleton cannot prove a shared delta");
       } else if (tied) {
         add(assessment.gates, assessment.reasons, "not read", "the group has no proved shared delta");
-      } else if (proof?.delta && ranked[0] && signature(proof.delta) !== signature(ranked[0].delta)) {
+      } else if (
+        proof?.delta &&
+        ranked[0] &&
+        signature(proof.delta) !== signature(ranked[0].delta)
+      ) {
         add(
           assessment.gates,
           assessment.reasons,
@@ -247,8 +260,40 @@ export function assessTemplateProofs(
           ownDiffReason(proof.delta, ranked[0].delta),
         );
       }
+    }
+    groupAssessments.push({ deltas, complete, tied });
+  }
+
+  const positions = new Map<string, { position: TemplateReviewPosition; count: number }>();
+  for (const [row, assessment] of assessments) {
+    if (!row.marker || !row.label || !reviewing(row, assessment)) continue;
+    const position = { marker: row.marker, label: row.label };
+    const key = `${position.marker}\0${position.label}`;
+    const found = positions.get(key);
+    if (found) found.count += 1;
+    else positions.set(key, { position, count: 1 });
+  }
+  const ordered = [...positions.values()].sort((a, b) => b.count - a.count);
+  const [first, second] = ordered;
+  const reviewPosition = first && second?.count !== first.count ? first.position : undefined;
+  const out: Record<string, TemplateProofAssessment> = {};
+  for (const { deltas, complete, tied } of groupAssessments) {
+    const group = deltas.map(({ row }) => row);
+    const singleton =
+      reviewPosition !== undefined &&
+      group.length === 1 &&
+      (group[0]?.marker !== reviewPosition.marker ||
+        group[0]?.label !== reviewPosition.label);
+    for (const item of deltas) {
+      const { row, assessment } = item;
+      if (complete && !tied && group.length === 1 && !singleton) {
+        add(assessment.gates, assessment.reasons, "not read", "a singleton cannot prove a shared delta");
+      }
       out[row.service] = assessment;
     }
   }
-  return out;
+  return {
+    assessments: out,
+    ...(reviewPosition ? { reviewPosition } : {}),
+  };
 }

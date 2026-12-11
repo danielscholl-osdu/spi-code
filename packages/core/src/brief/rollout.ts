@@ -395,32 +395,8 @@ function rolloutChanges(r: RolloutModel) {
   });
 }
 
-function samePosition(a: RolloutFork, b: RolloutFork): boolean {
-  return (
-    a.position?.marker === b.position?.marker &&
-    a.position?.label === b.position?.label &&
-    !!a.position
-  );
-}
-
-function reviewPosition(r: RolloutModel) {
-  const review = r.forks.filter(({ stage }) => stage === "Review");
-  const groups = new Map<string, { fork: RolloutFork; count: number }>();
-  for (const fork of review) {
-    if (!fork.position) continue;
-    const key = `${fork.position.marker}\0${fork.position.label}`;
-    const found = groups.get(key);
-    if (found) found.count += 1;
-    else groups.set(key, { fork, count: 1 });
-  }
-  const ordered = [...groups.values()].sort((a, b) => b.count - a.count);
-  const [first, second] = ordered;
-  if (!first || second?.count === first.count) return undefined;
-  return { fork: first.fork };
-}
-
 function rolloutSections(r: RolloutModel) {
-  const review = reviewPosition(r);
+  const review = r.reviewPosition;
   const target = labelPosition(r.target.label);
   return r.forks.flatMap((fork) => {
     const members = r.forks.filter(({ stage }) => stage === fork.stage);
@@ -430,10 +406,10 @@ function rolloutSections(r: RolloutModel) {
       fork.stage === "Not read"
     )
       return [];
-    if (fork.stage === "Review" && review?.fork.position?.label && target)
+    if (fork.stage === "Review" && review?.label && target)
       return [{
         stage: fork.stage,
-        note: `from ${review.fork.position.label} → +${target.ahead}`,
+        note: `from ${review.label} → +${target.ahead}`,
       }];
     if (!fork.note || !members.every(({ note }) => note === fork.note)) return [];
     return [{ stage: fork.stage, note: fork.note }];
@@ -441,9 +417,12 @@ function rolloutSections(r: RolloutModel) {
 }
 
 function markerTag(r: RolloutModel, fork: RolloutFork) {
-  const review = reviewPosition(r);
-  if (fork.stage === "Review" && fork.position && review?.fork.position) {
-    if (!samePosition(fork, review.fork)) {
+  const review = r.reviewPosition;
+  if (fork.stage === "Review" && fork.position && review) {
+    if (
+      fork.position.marker !== review.marker ||
+      fork.position.label !== review.label
+    ) {
       const position = labelPosition(fork.position.label);
       if (!position) return undefined;
       const marker = `+${position.ahead}`;

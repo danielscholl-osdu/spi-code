@@ -1,6 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { TEMPLATE_REPO } from "../src/config.js";
+import type { ReadRecord } from "../src/evidence/index.js";
 import { emptyFacts, type Facts, type TemplateChange } from "../src/facts";
 import fixture from "./fixtures/rib-59d6895/facts.json";
 
@@ -8,6 +10,89 @@ export const FIXTURE_NOW = new Date("2026-10-12T21:58:30Z");
 
 export function fixtureFacts(): Facts {
   return { ...emptyFacts(), ...(structuredClone(fixture) as unknown as Partial<Facts>) };
+}
+
+export function proveTemplateFacts(facts: Facts): {
+  github: ReadRecord[];
+  template: ReadRecord[];
+} {
+  const template = facts.template.data;
+  if (!template) throw new Error("fixture has template facts");
+  template.proofs = {};
+  const github: ReadRecord[] = [];
+  const templateReads: ReadRecord[] = [];
+  const read = (source: "github" | "template" | typeof TEMPLATE_REPO, object: string) => ({
+    source,
+    object,
+    observedAt: FIXTURE_NOW.toISOString(),
+    completeness: { kind: "complete" as const },
+  });
+  templateReads.push(read("template", "template"));
+  for (const repo of Object.values(facts.github.data?.repos ?? {})) {
+    github.push(read("github", repo.repo));
+    const prs = repo.prs.filter(
+      (pr) => pr.head.startsWith("template-sync/") || pr.labels.includes("template-sync"),
+    );
+    for (const pr of prs) {
+      const pull = `proof:${repo.repo}#${pr.number}:pull`;
+      const delta = `proof:${repo.repo}#${pr.number}:delta`;
+      const rules = `proof:${repo.repo}#${pr.number}:rules`;
+      const reviews = `proof:${repo.repo}#${pr.number}:reviews`;
+      const checks = `proof:${repo.repo}#${pr.number}:checks`;
+      const statuses = `proof:${repo.repo}#${pr.number}:statuses`;
+      const baseSha = template.syncs?.[repo.repo]?.forkHead ?? repo.head?.sha;
+      if (!baseSha) throw new Error(`fixture has ${repo.repo} main`);
+      template.proofs[`${repo.repo}#${pr.number}`] = {
+        repo: repo.repo,
+        number: pr.number,
+        headSha: pr.headSha,
+        baseSha,
+        mergeBaseSha: baseSha,
+        autoMerge: false,
+        delta: [
+          {
+            path: ".github/template-workflows/sync.yml",
+            status: "modified",
+            before: "sync-before",
+            after: "sync-after",
+          },
+        ],
+        rules: {
+          codeOwnerReview: true,
+          dismissStaleReviews: true,
+          lastPushApproval: true,
+          strict: true,
+          requiredChecks: [{ context: "Validation" }],
+        },
+        reviews:
+          pr.reviewDecision === "APPROVED" ? [{ headSha: pr.headSha, state: "APPROVED" }] : [],
+        checks: {
+          runs: [
+            {
+              context: "Validation",
+              status: "COMPLETED",
+              conclusion: "SUCCESS",
+            },
+          ],
+          statuses: [],
+        },
+        reads: {
+          pull,
+          delta: [delta],
+          rules,
+          reviews,
+          checks: [checks, statuses],
+          owner: [],
+        },
+      };
+      templateReads.push(
+        ...[pull, delta, rules, reviews, checks, statuses].map((object) =>
+          read(TEMPLATE_REPO, object),
+        ),
+      );
+    }
+  }
+  return { github, template: templateReads };
 }
 
 export const NEW_HEAD = "c0de000000000000000000000000000000000130";

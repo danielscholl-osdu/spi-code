@@ -10066,55 +10066,55 @@
             "gates": [
               {
                 "service": "partition",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "entitlements",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "legal",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "schema",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "file",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "storage",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "indexer",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "search",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "workflow",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "indexer-queue",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "unit",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "crs-catalog",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               },
               {
                 "service": "crs-conversion",
-                "gates": ["review not read"]
+                "gates": ["review not read", "not read"]
               }
             ],
             "move": {
@@ -10174,7 +10174,112 @@
                 "note": "from v1.4.0 +72 → +80"
               }
             ],
-            "rows": []
+            "rows": [
+              {
+                "service": "partition",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "entitlements",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "legal",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "schema",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "file",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "storage",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "indexer",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "search",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "workflow",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "indexer-queue",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "unit",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "crs-catalog",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              },
+              {
+                "service": "crs-conversion",
+                "tag": {
+                  "text": "not read",
+                  "reason": "template proof not read",
+                  "off": false
+                }
+              }
+            ]
           },
           "runs": {
             "state": "not-read",

@@ -27,12 +27,14 @@ import { semverCmp } from "./stack.js";
 import {
   assessTemplateProofs,
   type TemplateProofAssessment,
+  type TemplateReviewPosition,
 } from "./template-proof.js";
 import { verifiedForks } from "./verified.js";
 
 export interface TemplateRow {
   service: string;
   repo: string;
+  forkHead?: string;
   marker?: string;
   label?: string;
   target?: string;
@@ -111,6 +113,7 @@ export interface TemplateModel {
   // Template main as git names it: the latest tag, or "v1.3.0 +6" past it.
   headLabel: string;
   rows: TemplateRow[];
+  reviewPosition?: TemplateReviewPosition;
   // Forks on the template head, verified or not; no surface counts this as adoption.
   current: number;
   // Forks verified on the target template revision (PS-18): the count every surface shows.
@@ -539,6 +542,7 @@ export function buildTemplate(
     const row: TemplateRow = {
       service: line.fork.id,
       repo: line.fork.repo,
+      forkHead: line.forkHead,
       marker,
       label: line.template.label,
       target: line.template.target,
@@ -558,7 +562,12 @@ export function buildTemplate(
     };
     return row;
   });
-  const proofs = assessTemplateProofs(rows, facts?.proofs, opts.reads ?? {});
+  const { assessments: proofs, reviewPosition } = assessTemplateProofs(
+    rows,
+    facts?.proofs,
+    opts.reads ?? {},
+    (row, proof) => heldGates({ ...row, proof }).length > 0,
+  );
   for (const row of rows) {
     const proof = proofs[row.service];
     if (proof) row.proof = proof;
@@ -614,6 +623,7 @@ export function buildTemplate(
     next,
     headLabel,
     rows,
+    ...(reviewPosition ? { reviewPosition } : {}),
     current: rows.filter((r) => r.behind === 0).length,
     // buildModel counts again against the rollout once it is built.
     verified: verifiedForks(lines),

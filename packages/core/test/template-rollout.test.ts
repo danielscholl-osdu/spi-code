@@ -18,7 +18,7 @@ import { heldBecause, heldGates } from "../src/model/template.js";
 import { fixtureContext } from "./briefing-setup.js";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { heldFacts, job, merged, ready, settled } from "./flow-states.js";
-import { FIXTURE_NOW, fixtureFacts } from "./harness.js";
+import { FIXTURE_NOW, fixtureFacts, proveTemplateFacts } from "./harness.js";
 
 const NOVEMBER_NOW = new Date("2026-11-06T14:02:00.133Z");
 const NOVEMBER_CONTEXT = createContext({
@@ -35,8 +35,34 @@ function novemberFacts(): Facts {
   };
 }
 
-function novemberRollout(facts = novemberFacts()): RolloutModel {
-  const found = buildModel(facts, NOVEMBER_NOW, {}, NOVEMBER_CONTEXT).rollout;
+function sharedReviewPosition(facts: Facts): void {
+  const marker = repo(facts, "legal").marker;
+  if (!marker) throw new Error("fixture has a shared template marker");
+  for (const fork of fixtureContext.fleet.forks) {
+    const current = repo(facts, fork.id);
+    if (current.prs.some(({ head }) => head.startsWith("template-sync/"))) {
+      current.marker = marker;
+    }
+  }
+}
+
+function draftReviewPeer(facts: Facts): void {
+  const legal = templatePr(facts, "legal");
+  const schema = repo(facts, "schema");
+  const pr = structuredClone(legal);
+  pr.repo = schema.repo;
+  pr.number += 1;
+  pr.url = `https://github.com/${schema.repo}/pull/${pr.number}`;
+  pr.reviewDecision = "APPROVED";
+  pr.draft = true;
+  schema.prs.push(pr);
+  schema.openPrs = schema.prs.length;
+  schema.marker = repo(facts, "legal").marker;
+}
+
+function novemberRollout(facts = novemberFacts(), proved = false): RolloutModel {
+  const reads = proved ? proveTemplateFacts(facts) : undefined;
+  const found = buildModel(facts, NOVEMBER_NOW, reads ? { reads } : {}, NOVEMBER_CONTEXT).rollout;
   if (!found) throw new Error("6 Nov fixture has a rollout");
   return found;
 }
@@ -53,7 +79,8 @@ function exactMain(facts = settled(fixtureFacts())): Facts {
 }
 
 function model(facts = exactMain()) {
-  return buildModel(facts, FIXTURE_NOW, {}, fixtureContext);
+  const reads = proveTemplateFacts(facts);
+  return buildModel(facts, FIXTURE_NOW, { reads }, fixtureContext);
 }
 
 function rollout(facts = exactMain()): RolloutModel {
@@ -171,6 +198,7 @@ describe("template rollout stages and gates", () => {
     ],
   ] as const)("%s: %s", (stage, _case, edit) => {
     const facts = exactMain();
+    sharedReviewPosition(facts);
     edit(facts);
     expect(fork(rollout(facts), "legal").stage).toBe(stage);
   });
@@ -300,8 +328,13 @@ describe("template rollout move", () => {
         },
       ],
       sections: [{ stage: "Review", note: "from v1.4.0 +72 → +80" }],
-      rows: [],
     });
+    expect(projection.rows).toHaveLength(13);
+    expect(
+      projection.rows.every(
+        ({ tag }) => tag?.text === "not read" && tag.reason === "template proof not read",
+      ),
+    ).toBe(true);
     expect(projection.status).not.toHaveProperty("since");
     expect(projection.status).not.toHaveProperty("last");
   });
@@ -330,7 +363,7 @@ describe("template rollout move", () => {
       aheadBy: 11,
     };
     repo(facts, "partition").marker = otherMarker;
-    const reviewed = novemberRollout(facts);
+    const reviewed = novemberRollout(facts, true);
     const projection = rolloutProjection(reviewed);
 
     expect(projection.status).toEqual({
@@ -447,6 +480,7 @@ describe("template rollout move", () => {
     }
     ready(facts, "legal");
     templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
+    draftReviewPeer(facts);
     const found = rollout(facts);
     expect(found.next).toBe("review");
     expect(found.reviewNext.map(({ service }) => service)).toEqual(["legal"]);
@@ -478,6 +512,7 @@ describe("template rollout move", () => {
     greenOthers(review);
     ready(review, "legal");
     templatePr(review, "legal").reviewDecision = "REVIEW_REQUIRED";
+    draftReviewPeer(review);
 
     const dispatch = exactMain();
     greenOthers(dispatch);
@@ -512,7 +547,7 @@ describe("template rollout move", () => {
       mergeWaits: [],
     };
     expect(rolloutMove(mixed)).toMatchObject({
-      headline: "Approve 1 template PR on GitHub and merge 1 approved",
+      headline: "A code owner approves this 1 template PR on GitHub and merge 1 approved",
       count: 2,
       forks: ["legal", "schema"],
       status: { n: 2, word: "to do" },

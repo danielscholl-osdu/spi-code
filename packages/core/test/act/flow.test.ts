@@ -20,13 +20,14 @@ import {
   readyFacts,
   settled,
 } from "../flow-states.js";
-import { FIXTURE_NOW, fixtureFacts, NEW_HEAD } from "../harness.js";
+import { FIXTURE_NOW, fixtureFacts, NEW_HEAD, proveTemplateFacts } from "../harness.js";
 
 function model(f: Facts, lanes = 2) {
+  const reads = proveTemplateFacts(f);
   return buildModel(
     f,
     FIXTURE_NOW,
-    {},
+    { reads },
     createContext({
       ...fixtureContext,
       rollout: { lanes, ordering: [{ service: "file", after: ["legal", "schema"] }] },

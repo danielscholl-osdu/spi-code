@@ -21,7 +21,7 @@ import { buildModel } from "../../src/model/index.js";
 import type { LaneLoad } from "../../src/model/lanes.js";
 import { fixtureContext } from "../briefing-setup.js";
 import { settled } from "../flow-states.js";
-import { FIXTURE_NOW, NEW_HEAD, releasedFacts } from "../harness.js";
+import { FIXTURE_NOW, NEW_HEAD, proveTemplateFacts, releasedFacts } from "../harness.js";
 
 const SWEPT = { swept: "2026-10-12T21:58:14.428Z" };
 const FORKS = fixtureContext.fleet.forks;
@@ -29,7 +29,8 @@ const FORKS = fixtureContext.fleet.forks;
 function model(edit?: (f: Facts) => void) {
   const f = settled(releasedFacts());
   edit?.(f);
-  return buildModel(f, FIXTURE_NOW, {}, fixtureContext);
+  const reads = proveTemplateFacts(f);
+  return buildModel(f, FIXTURE_NOW, { reads }, fixtureContext);
 }
 
 function ready(f: Facts, repo: string, number: number) {

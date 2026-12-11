@@ -75,6 +75,10 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 
+function forkMainSha(service: string): string {
+  return required(PR.get(service)).toString(16).padStart(40, "a");
+}
+
 function livePr(base: PrFact, repo: string, service: string, target: string): PrFact {
   const number = required(PR.get(service));
   return {
@@ -173,7 +177,7 @@ function capturedLiveFacts(): Facts {
     repo.marker = marker;
     repo.syncCrons = ["0 8 * * *"];
     repo.head = {
-      sha: `${service}-head`.padEnd(40, "0"),
+      sha: forkMainSha(service),
       at: "2026-12-10T12:00:00.000Z",
     };
     repo.prs = CURRENT.has(service) ? [] : [livePr(basePr, repoName, service, oldHead.sha)];
@@ -274,6 +278,11 @@ describe("effective template target", () => {
     expect(
       rollout.reviewNext.filter(({ position }) => position?.label !== "v2.0.0 +6"),
     ).toHaveLength(13);
+    for (const [repoName, proof] of Object.entries(required(facts.template.data).proofs ?? {})) {
+      const repo = required(facts.github.data?.repos[proof.repo]);
+      expect(proof.baseSha, repoName).toBe(required(repo.head).sha);
+      expect(proof.baseSha, repoName).not.toBe(repo.marker);
+    }
     expect(
       rolloutProjection(rollout).rows.find(({ service }) => service === "secret")?.tag,
     ).toEqual({
@@ -697,7 +706,9 @@ describe("template review proof", () => {
         return {
           head: { sha: approved.headSha },
           base: {
-            sha: required(required(approvedFacts.github.data).repos["Azure/osdu-spi-legal"]).marker,
+            sha: required(
+              required(required(approvedFacts.github.data).repos["Azure/osdu-spi-legal"]).head,
+            ).sha,
           },
           auto_merge: {},
         };
@@ -716,10 +727,10 @@ describe("template review proof", () => {
     const collected = await collectedLiveModel(facts, (path) => {
       if (
         proofRepo(path, "crs-catalog") &&
-        path.includes(`/compare/${repo.marker}...${pr.headSha}`)
+        path.includes(`/compare/${required(repo.head).sha}...${pr.headSha}`)
       ) {
         return {
-          merge_base_commit: { sha: required(repo.marker) },
+          merge_base_commit: { sha: required(repo.head).sha },
           files: [
             {
               filename: ".github/template-workflows/sync.yml",
@@ -771,7 +782,7 @@ describe("template review proof", () => {
     "an %s PR delta leaves its group not read, never mismatched",
     async (state) => {
       const facts = capturedLiveFacts();
-      const marker = required(required(facts.github.data).repos["Azure/osdu-spi-legal"]?.marker);
+      const marker = required(required(facts.github.data).repos["Azure/osdu-spi-legal"]?.head).sha;
       const collected = await collectedLiveModel(facts, (path) => {
         if (!proofRepo(path, "legal") || !path.includes("/compare/")) return undefined;
         return state === "unread"
@@ -882,7 +893,7 @@ describe("template review proof", () => {
     const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
     const collected = await collectedLiveModel(facts, (path) => {
       if (!proofRepo(path, "legal") || !path.endsWith(`/pulls/${pr.number}`)) return undefined;
-      return { head: { sha: pr.headSha }, base: { sha: repo.marker }, ...update };
+      return { head: { sha: pr.headSha }, base: { sha: required(repo.head).sha }, ...update };
     });
     expect(legalFrom(collected.model).gates).toContain(gate);
     expect(collected.model.rollout?.reviewNext.map(({ service }) => service)).not.toContain(
@@ -1020,11 +1031,16 @@ describe("template review proof", () => {
         if (path.endsWith(`/pulls/${pr.number}`)) {
           return {
             head: { sha: part === "head" ? "old-head".padEnd(40, "0") : pr.headSha },
-            base: { sha: part === "base" ? "old-base".padEnd(40, "0") : repo.marker },
+            base: {
+              sha: part === "base" ? "old-base".padEnd(40, "0") : required(repo.head).sha,
+            },
             auto_merge: null,
           };
         }
-        if (part === "merge base" && path.includes(`/compare/${repo.marker}...${pr.headSha}`)) {
+        if (
+          part === "merge base" &&
+          path.includes(`/compare/${required(repo.head).sha}...${pr.headSha}`)
+        ) {
           return {
             merge_base_commit: { sha: "old-merge-base".padEnd(40, "0") },
             files: [
@@ -1058,6 +1074,68 @@ describe("template review proof", () => {
     expect(rolloutProjection(required(collected.model.rollout)).move.links).toEqual(
       expect.arrayContaining([expect.objectContaining({ label: "secret #35 files" })]),
     );
+  });
+
+  test("a missing proofs record keeps carrying PRs unread and off review", async () => {
+    const collected = await collectedLiveModel(capturedLiveFacts());
+    delete required(collected.facts.template.data).proofs;
+    const model = buildModel(collected.facts, LIVE_NOW, { reads: collected.reads }, liveContext);
+    expect(legalFrom(model).gates).toContain("not read");
+    expect(model.rollout?.reviewNext.map(({ service }) => service)).not.toContain("legal");
+  });
+
+  test("an equal review-position count admits neither singleton", async () => {
+    const facts = capturedLiveFacts();
+    const approved = new Map<string, string>();
+    const services = FLEET.filter((service) => !CURRENT.has(service) && service !== "secret").slice(
+      0,
+      12,
+    );
+    for (const service of services) {
+      const repo = required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]);
+      const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
+      pr.reviewDecision = "APPROVED";
+      approved.set(repo.repo, pr.headSha);
+    }
+    const collected = await collectedLiveModel(facts, (path) => {
+      if (!path.includes("/reviews?")) return undefined;
+      const repo = /^repos\/(Azure\/osdu-spi-[^/]+)\//.exec(path)?.[1];
+      const head = repo ? approved.get(repo) : undefined;
+      return head ? [{ commit_id: head, state: "APPROVED" }] : undefined;
+    });
+    const rollout = required(collected.model.rollout);
+    expect(rollout.reviewPosition).toBeUndefined();
+    expect(rollout.reviewNext.map(({ service }) => service)).not.toEqual(
+      expect.arrayContaining(["secret", "crs-conversion"]),
+    );
+    expect(
+      rolloutProjection(rollout).rows.find(({ service }) => service === "secret")?.tag,
+    ).toMatchObject({ text: "not read" });
+  });
+
+  test("approved forks do not keep the review position ahead of another marker", async () => {
+    const facts = capturedLiveFacts();
+    const approved = new Map<string, string>();
+    for (const service of FLEET.filter(
+      (service) => !CURRENT.has(service) && service !== "secret",
+    )) {
+      const repo = required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]);
+      const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
+      pr.reviewDecision = "APPROVED";
+      approved.set(repo.repo, pr.headSha);
+    }
+    const collected = await collectedLiveModel(facts, (path) => {
+      if (!path.includes("/reviews?")) return undefined;
+      const repo = /^repos\/(Azure\/osdu-spi-[^/]+)\//.exec(path)?.[1];
+      const head = repo ? approved.get(repo) : undefined;
+      return head ? [{ commit_id: head, state: "APPROVED" }] : undefined;
+    });
+    const rollout = required(collected.model.rollout);
+    expect(rollout.reviewPosition?.marker).toBe(
+      required(facts.github.data?.repos["Azure/osdu-spi-secret"]).marker,
+    );
+    expect(rollout.forks.find(({ service }) => service === "secret")?.gates).toContain("not read");
+    expect(rollout.reviewNext.map(({ service }) => service)).not.toContain("secret");
   });
 
   test("an amber gate outranks a from-marker tag, which outranks a quiet unread tag", async () => {
@@ -1301,7 +1379,7 @@ function liveCollectorExec(facts: Facts, proofRoute?: ProofRoute): Exec {
       if (!pr || !forkRepo) throw new Error(`unknown proof PR ${path}`);
       return {
         head: { sha: pr.headSha },
-        base: { sha: forkRepo.marker },
+        base: { sha: required(forkRepo.head).sha },
         auto_merge: null,
       };
     }
@@ -1335,6 +1413,13 @@ function liveCollectorExec(facts: Facts, proofRoute?: ProofRoute): Exec {
         return {
           truncated: false,
           paths: [".github/CODEOWNERS", "NOTICE-OSDU-SPI"],
+          tree: [
+            {
+              path: ".github/template-workflows/sync.yml",
+              type: "blob",
+              sha: "sync-before",
+            },
+          ],
         };
       }
       const isHead = pr?.headSha === sha;

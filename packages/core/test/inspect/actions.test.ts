@@ -19,14 +19,15 @@ import { buildModel } from "../../src/model/index.js";
 import type { QueueItem } from "../../src/model/queue.js";
 import { RIB_VOICE } from "../../src/voice.js";
 import { fixtureContext } from "../briefing-setup.js";
-import { FIXTURE_NOW, fixtureFacts, laneFacts } from "../harness.js";
+import { FIXTURE_NOW, fixtureFacts, laneFacts, proveTemplateFacts } from "../harness.js";
 
 const context = createContext({
   ...fixtureContext,
   clock: { now: () => FIXTURE_NOW },
   voice: RIB_VOICE,
 });
-const model = buildModel(fixtureFacts(), FIXTURE_NOW, {}, context);
+const fixture = fixtureFacts();
+const model = buildModel(fixture, FIXTURE_NOW, { reads: proveTemplateFacts(fixture) }, context);
 interface Section {
   kind: string;
   title?: string;
@@ -61,8 +62,14 @@ const extra = oracle<{
 }>("inspect-actions");
 const models = {
   fixture: model,
-  lanes: buildModel(laneFacts(), FIXTURE_NOW, {}, context),
-  down: buildModel(laneFacts(true), FIXTURE_NOW, {}, context),
+  lanes: (() => {
+    const facts = laneFacts();
+    return buildModel(facts, FIXTURE_NOW, { reads: proveTemplateFacts(facts) }, context);
+  })(),
+  down: (() => {
+    const facts = laneFacts(true);
+    return buildModel(facts, FIXTURE_NOW, { reads: proveTemplateFacts(facts) }, context);
+  })(),
 };
 const overrides: Record<FailureClass, Partial<QueueItem>> = {
   ENV: { kind: "lanes" },
