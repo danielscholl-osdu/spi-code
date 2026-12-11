@@ -261,7 +261,7 @@ describe("effective template target", () => {
     expect(rolloutVisual({ model, facts, context: liveContext })?.projection.batch.count).toBe(0);
 
     const briefing = buildBriefing(model, { state: "clear", problems: [] }, LIVE_NOW, liveContext);
-    expect(model.queue.items.map(({ id }) => id)).toContain("releases");
+    expect(model.queue.items.map(({ id }) => id)).toContain("template-pr:309");
     const owned = [...briefing.focus, ...briefing.rest].filter(({ id }) => id === "rollout");
     const lines = todayLines(model, owned, LIVE_NOW, liveContext, { facts });
     expect(todayCounts({ lines }).waiting).toBe(14);
