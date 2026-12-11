@@ -1167,10 +1167,11 @@ function templatePrItems(
   const items: QueueItem[] = [];
   for (const pr of templateRepo?.prs ?? []) {
     const { prClass, failures } = prFailures(pr, details);
-    if (pr.draft || !templatePrGateRead(pr)) continue;
+    if (pr.draft) continue;
     const own = failures.find(
       (failure) => !failure.hidden && failure.cls !== "POLICY" && failure.cls !== "ENV",
     );
+    if (!own && !templatePrGateRead(pr)) continue;
     const failed = failures.find((failure) => !failure.hidden && failure.cls !== "POLICY");
     const ready =
       prVerdict(pr) === "green" &&

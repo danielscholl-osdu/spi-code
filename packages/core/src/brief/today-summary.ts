@@ -181,7 +181,7 @@ function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof tod
       ? dependencyObject(r, pr, packages.get(pr.url))
       : sourceObject(r, pr, "PR");
     objects[door].push(object);
-    if (door === "release" && r.repo === TEMPLATE_REPO && !templatePrGateRead(pr)) {
+    if (r.repo === TEMPLATE_REPO && !templatePrGateRead(pr)) {
       unproved.add(door);
     }
   }

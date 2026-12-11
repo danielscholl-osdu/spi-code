@@ -143,7 +143,6 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
 
     test("an own red check moves #309 to Blocked", () => {
       const release = release309();
-      release.reviewDecision = "REVIEW_REQUIRED";
       const check = release.checks[0];
       if (!check) throw new Error("#309 has checks");
       check.conclusion = "FAILURE";
@@ -164,6 +163,22 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
       expect(holding(lines, release.url)?.section).toBe("blocked");
       expect(causes.rows.flatMap(objects)).not.toContain(release.url);
     });
+
+    test.each([
+      ["Dependabot", "dependabot/npm_and_yarn/example", "dependabot"],
+      ["Other", "feat/workflow", "other"],
+    ] as const)(
+      "an unread %s gate stays on its Backlog row with a not-read mark",
+      (_kind, head, door) => {
+        const change = pr(TEMPLATE_REPO, door === "dependabot" ? 613 : 614, head);
+        const { lines, causes } = project(facts1208([change]));
+        expect(holding(lines, change.url)).toBeUndefined();
+        expect(causes.rows.find(({ id }) => id === `${door}:${TEMPLATE_REPO}`)).toMatchObject({
+          count: 1,
+          forks: [{ notRead: true, objects: [{ url: change.url }] }],
+        });
+      },
+    );
 
     test("an environment check follows its gate instead of becoming its own failure", () => {
       const release = release309();
@@ -578,7 +593,6 @@ describe("a program repository's PRs no action holds", () => {
     const base = pr(TEMPLATE_REPO, 612, "feat/workflow");
     const change = {
       ...base,
-      reviewDecision: "REVIEW_REQUIRED",
       checks: base.checks.map((check, index) =>
         index === 0 ? { ...check, conclusion: "FAILURE" } : check,
       ),
