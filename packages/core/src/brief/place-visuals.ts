@@ -66,9 +66,14 @@ interface TemplateProjection {
   forks: TemplateProjectionFork[];
   groups: TemplateProjectionGroup[];
   batch: TemplateProjectionBatch;
+  status?: ReturnType<typeof rolloutProjection>["status"];
+  head?: ReturnType<typeof rolloutProjection>["head"];
   stages?: ReturnType<typeof rolloutProjection>["stages"];
   gates?: ReturnType<typeof rolloutProjection>["gates"];
   move?: ReturnType<typeof rolloutProjection>["move"];
+  changes?: ReturnType<typeof rolloutProjection>["changes"];
+  sections?: ReturnType<typeof rolloutProjection>["sections"];
+  rows?: ReturnType<typeof rolloutProjection>["rows"];
   nextSync?: {
     at?: string;
     hot: boolean;
@@ -350,7 +355,7 @@ export function rolloutVisual({
   facts,
   reads = {},
   context = defaultContext,
-}: RolloutVisualInput) {
+}: RolloutVisualInput): Extract<PlaceVisual, { kind: "rollout" }> | undefined {
   const target = model.rollout?.target.sha ?? model.template.head?.sha;
   if (!target) return undefined;
   const slots = model.lines.map((line): Slot => {
@@ -502,6 +507,25 @@ export function rolloutVisual({
         now: context.clock.now(),
       })
     : undefined;
+  const templateHead = model.template.head
+    ? {
+        sha: model.template.head.sha,
+        ...(model.template.latestTag && model.template.mainAhead !== undefined
+          ? { tag: model.template.latestTag, ahead: model.template.mainAhead }
+          : {}),
+      }
+    : undefined;
+  const projection = model.rollout
+    ? rolloutProjection(model.rollout)
+    : {
+        status: {
+          state:
+            forks.length > 0 && forks.every(({ stage }) => stage !== "unread")
+              ? ("current" as const)
+              : ("not-read" as const),
+        },
+        ...(templateHead ? { head: templateHead } : {}),
+      };
   return {
     kind: "rollout" as const,
     target,
@@ -514,7 +538,8 @@ export function rolloutVisual({
         excludedUnread,
         unreadTargets: unreadTargets.length,
       },
-      ...(model.rollout ? rolloutProjection(model.rollout) : {}),
+      ...projection,
+      ...(templateHead ? { head: templateHead } : {}),
       ...(nextSync ? { nextSync } : {}),
     },
     runs: ownTemplateRuns(facts),

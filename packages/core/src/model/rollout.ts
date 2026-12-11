@@ -67,6 +67,8 @@ export interface EnvRerun {
 export interface RolloutFork {
   service: string;
   repo: string;
+  // The template revision this fork's marker names.
+  position?: { marker: string; label: string };
   pr?: { number: number; url: string; headSha: string };
   // Its open template-sync PR carries the target.
   carries: boolean;
@@ -105,6 +107,7 @@ export interface RolloutModel {
   phase: RolloutPhase;
   next: RolloutNext;
   held?: string;
+  head?: { sha: string; tag?: string; ahead?: number };
   target: { sha: string; label: string; url: string };
   // The oldest position a fork still runs, when it is not the target.
   from?: { sha: string; label: string };
@@ -428,6 +431,7 @@ export function buildRollout(input: {
     const fork: RolloutFork = {
       service: row.service,
       repo: row.repo,
+      ...(row.marker && row.label ? { position: { marker: row.marker, label: row.label } } : {}),
       ...(row.pr
         ? { pr: { number: row.pr.number, url: row.pr.url, headSha: row.pr.headSha } }
         : {}),
@@ -614,6 +618,12 @@ export function buildRollout(input: {
     phase,
     next,
     ...(input.held ? { held: input.held } : {}),
+    head: {
+      sha: head.sha,
+      ...(t.latestTag && t.mainAhead !== undefined
+        ? { tag: t.latestTag, ahead: t.mainAhead }
+        : {}),
+    },
     target: {
       sha: head.sha,
       label,

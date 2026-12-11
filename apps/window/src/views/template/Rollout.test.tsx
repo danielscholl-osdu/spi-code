@@ -75,6 +75,21 @@ async function mount(body: ViewSnapshot) {
   await act(async () => root.render(<Today store={store} tab="template" />));
 }
 
+function asOldSnapshot(body: ViewSnapshot): ViewSnapshot {
+  const old = structuredClone(body);
+  const visual = old.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (visual?.kind !== "rollout" || !visual.projection) throw new Error("6 Nov has a projection");
+  delete visual.projection.status;
+  delete visual.projection.head;
+  delete visual.projection.target;
+  delete visual.projection.lanes;
+  delete visual.projection.changes;
+  delete visual.projection.sections;
+  delete visual.projection.rows;
+  if (visual.projection.move) delete visual.projection.move.links;
+  return ViewSnapshotSchema.parse(old);
+}
+
 const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
 const section = (stage: string) =>
   container.querySelector<HTMLElement>(
@@ -202,8 +217,7 @@ it("names every row icon by its word, and marks the wave an ordering rule holds"
 it("draws a section's shared note once on its header, not on each row", async () => {
   await mount(
     inState("deliver", (projection) => {
-      projection.sections = [];
-      projection.stages = projection.stages?.map((stage) => ({ ...stage, note: "PR carries +6" }));
+      projection.sections = [{ stage: "Deliver", note: "PR carries +6" }];
     }),
   );
   const head = section("Deliver")?.querySelector(".rollout-section-note");
@@ -262,7 +276,7 @@ it("sits a fork core could not read in Not read, never in Current", async () => 
 
 it("draws an old snapshot without the optional facts and without errors", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  const old = loadFixture("snapshot-1106.json");
+  const old = asOldSnapshot(loadFixture("snapshot-1106.json"));
   await mount(old);
   expect(container.querySelector(".rollout-status")).toBeNull();
   expect(container.querySelector(".template-version")).toBeNull();

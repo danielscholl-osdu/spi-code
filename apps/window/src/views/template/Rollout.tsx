@@ -151,9 +151,6 @@ function reviewOf(stage: Stage, gates: readonly string[]): Icon | undefined {
   return { icon: "checkCircle", tone: "ok", word: "Approved" };
 }
 
-const DRAWN =
-  /^(fails |checks |environment failure$|changes requested$|needs review$|review not read$)/;
-
 export type Fork = {
   service: string;
   stage: Stage;
@@ -186,15 +183,17 @@ export function rolloutForks(snapshot: ViewSnapshot, projection: Projection | un
       member?.primary?.kind === "pr"
         ? member.primary
         : door && { kind: "pr", label: `PR #${door.number}`, url: door.url };
-    const other = gates.find((gate) => !DRAWN.test(gate));
-    const tag =
-      row?.tag ??
-      (gates.includes("changes requested")
-        ? { text: "changes requested", reason: gates.join(", "), off: true }
-        : other
-          ? { text: other, reason: gates.join(", "), off: !other.endsWith("not read") }
-          : undefined);
-    return { service, stage, note, gates, pr, member, tag, wave: row?.wave, mainRun: row?.mainRun };
+    return {
+      service,
+      stage,
+      note,
+      gates,
+      pr,
+      member,
+      tag: row?.tag,
+      wave: row?.wave,
+      mainRun: row?.mainRun,
+    };
   });
 }
 
@@ -470,12 +469,6 @@ function Changes({ changes }: { changes: NonNullable<Projection["changes"]> }) {
   );
 }
 
-/** Notes every member of a section shares, which its header says once instead of each row. */
-function sharedNote(forks: readonly Fork[]): string | undefined {
-  const [first] = forks;
-  return first?.note && forks.every(({ note }) => note === first.note) ? first.note : undefined;
-}
-
 function rowContent(fork: Fork, snapshot: ViewSnapshot): OpenedContent {
   const run = snapshot.services
     ?.find((entry) => entry.service === fork.service)
@@ -540,23 +533,14 @@ function PullBody({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
   );
 }
 
-function ForkRow({
-  fork,
-  shared,
-  snapshot,
-}: {
-  fork: Fork;
-  shared: string | undefined;
-  snapshot: ViewSnapshot;
-}) {
+function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
   const marked = useOpenSelection();
   const open = marked?.kind === "rung" && marked.id === fork.service;
   const head = useRef<HTMLButtonElement>(null);
   const pending = useForkPending(snapshot, fork.service, "github");
   const checks = checksOf(fork.stage, fork.gates, fork.mainRun);
   const review = reviewOf(fork.stage, fork.gates);
-  const note = fork.note && fork.note !== shared ? fork.note : undefined;
-  const tag = fork.tag ?? (note ? { text: note, reason: note, off: false } : undefined);
+  const tag = fork.tag;
   const unread = fork.stage === "Not read";
   return (
     <>
@@ -687,8 +671,7 @@ function ForksTable({
           const held = forks.filter((fork) => fork.stage === stage);
           if (!held.length) return null;
           const section = projection?.sections?.find((entry) => entry.stage === stage);
-          const shared = sharedNote(held);
-          const note = section?.note ?? shared;
+          const note = section?.note;
           return (
             <section key={stage} id={sectionId(stage)} aria-label={stage} data-stage={stage}>
               <h4 className="rollout-section" tabIndex={-1} data-head>
@@ -703,7 +686,7 @@ function ForksTable({
                 )}
               </h4>
               {held.map((fork) => (
-                <ForkRow key={fork.service} fork={fork} shared={shared} snapshot={snapshot} />
+                <ForkRow key={fork.service} fork={fork} snapshot={snapshot} />
               ))}
             </section>
           );
@@ -717,7 +700,7 @@ function ForksTable({
               {fold && <span className="rollout-section-note">{fold}</span>}
             </summary>
             {current.map((fork) => (
-              <ForkRow key={fork.service} fork={fork} shared={undefined} snapshot={snapshot} />
+              <ForkRow key={fork.service} fork={fork} snapshot={snapshot} />
             ))}
           </details>
         )}

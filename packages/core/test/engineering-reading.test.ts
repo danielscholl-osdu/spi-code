@@ -402,6 +402,10 @@ describe("Template reading", () => {
       detail: "8 commits, none synced",
       nextBatch: true,
     });
+    expect(current).toMatchObject({
+      status: { state: "current" },
+      head: { tag: "v1.4.0", ahead: 80 },
+    });
     expect(current?.batch).toMatchObject({ state: "ready", count: 13, unreadTargets: 0 });
 
     const unknownFacts = facts();
@@ -418,6 +422,7 @@ describe("Template reading", () => {
     })?.projection;
     expect(unknown?.forks.every(({ stage }) => stage === "unread")).toBe(true);
     expect(unknown?.forks.every(({ detail }) => detail === "synced files not read")).toBe(true);
+    expect(unknown?.status).toEqual({ state: "not-read" });
     expect(unknown?.batch).toMatchObject({ unreadTargets: 13, excludedUnread: 0 });
   });
 

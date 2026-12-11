@@ -346,27 +346,18 @@ function rolloutStatus(r: RolloutModel) {
 }
 
 function rolloutHead(r: RolloutModel) {
-  const target = labelPosition(r.target.label);
-  const targetAt = r.changes.findIndex(({ change }) => change.sha === r.target.sha);
-  const head = r.changes[0]?.change;
-  const position =
-    target && targetAt >= 0
-      ? { ...target, ahead: target.ahead + targetAt }
-      : target;
+  const head = r.head;
   return {
     sha: head?.sha ?? r.target.sha,
-    ...(position
-      ? {
-          tag: position.tag,
-          ahead: position.ahead,
-        }
+    ...(head?.tag && head.ahead !== undefined
+      ? { tag: head.tag, ahead: head.ahead }
       : {}),
   };
 }
 
 function rolloutChanges(r: RolloutModel) {
-  const target = labelPosition(r.target.label);
-  if (!target) return undefined;
+  if (!r.head?.tag || r.head.ahead === undefined) return undefined;
+  const ahead = r.head.ahead;
   if (r.changes.length === 0) return [];
   const targetAt = r.changes.findIndex(({ change }) => change.sha === r.target.sha);
   if (targetAt < 0 || r.changes.some(({ consequences }) => consequences === null))
@@ -384,7 +375,7 @@ function rolloutChanges(r: RolloutModel) {
       reaches.push({ text: "deploys", tone: "deploys" });
     if (reaches.length === 0) reaches.push({ text: "template only", tone: "quiet" });
     return {
-      step: `+${target.ahead + targetAt - at}`,
+      step: `+${ahead - at}`,
       title: change.title,
       ...(change.pr !== undefined
         ? { pr: { number: change.pr, url: change.url } }
@@ -395,39 +386,66 @@ function rolloutChanges(r: RolloutModel) {
   });
 }
 
+function samePosition(a: RolloutFork, b: RolloutFork): boolean {
+  return (
+    a.position?.marker === b.position?.marker &&
+    a.position?.label === b.position?.label &&
+    !!a.position
+  );
+}
+
+function reviewPosition(r: RolloutModel) {
+  const review = r.forks.filter(({ stage }) => stage === "Review");
+  const groups = new Map<string, { fork: RolloutFork; count: number }>();
+  for (const fork of review) {
+    if (!fork.position) continue;
+    const key = `${fork.position.marker}\0${fork.position.label}`;
+    const found = groups.get(key);
+    if (found) found.count += 1;
+    else groups.set(key, { fork, count: 1 });
+  }
+  const ordered = [...groups.values()].sort((a, b) => b.count - a.count);
+  const [first, second] = ordered;
+  if (!first || second?.count === first.count) return undefined;
+  return { fork: first.fork };
+}
+
 function rolloutSections(r: RolloutModel) {
+  const review = reviewPosition(r);
+  const target = labelPosition(r.target.label);
   return r.forks.flatMap((fork) => {
     const members = r.forks.filter(({ stage }) => stage === fork.stage);
     if (
       members[0]?.service !== fork.service ||
       fork.stage === "Current" ||
-      fork.stage === "Not read" ||
-      !fork.note ||
-      !members.every(({ note }) => note === fork.note)
+      fork.stage === "Not read"
     )
       return [];
+    if (fork.stage === "Review" && review?.fork.position?.label && target)
+      return [{
+        stage: fork.stage,
+        note: `from ${review.fork.position.label} → +${target.ahead}`,
+      }];
+    if (!fork.note || !members.every(({ note }) => note === fork.note)) return [];
     return [{ stage: fork.stage, note: fork.note }];
   });
 }
 
-function ownDiff(fork: RolloutFork): string | undefined {
-  const value = [fork.note, ...fork.gates].find((entry) => entry?.startsWith("own diff"));
-  if (!value) return undefined;
-  return value.slice("own diff".length).replace(/^:\s*/, "") || "PR delta differs from its review group";
-}
-
 function markerTag(r: RolloutModel, fork: RolloutFork) {
-  const marker = /^from (\+\d+)$/.exec(fork.note ?? "")?.[1];
-  if (marker) {
-    const position =
-      r.from?.label.endsWith(marker) ? r.from.label : marker;
-    return {
-      text: `from ${marker}`,
-      reason: `Moves from ${position}: reviewed on its own`,
-      off: false,
-    };
+  const review = reviewPosition(r);
+  if (fork.stage === "Review" && fork.position && review?.fork.position) {
+    if (!samePosition(fork, review.fork)) {
+      const position = labelPosition(fork.position.label);
+      if (!position) return undefined;
+      const marker = `+${position.ahead}`;
+      return {
+        text: `from ${marker}`,
+        reason: `Moves from ${fork.position.label}: reviewed on its own`,
+        off: false,
+      };
+    }
   }
-  const carried = /^PR carries (\+\d+)$/.exec(fork.note ?? "")?.[1];
+  const carried = /^PR carries (.+)$/.exec(fork.note ?? "")?.[1];
   if (carried)
     return {
       text: `PR carries ${carried}`,
@@ -437,22 +455,56 @@ function markerTag(r: RolloutModel, fork: RolloutFork) {
   return undefined;
 }
 
+const DRAWN_GATES =
+  /^(fails |checks |environment failure$|changes requested$|needs review$|review not read$)/;
+
+function gateTag(fork: RolloutFork) {
+  if (fork.gates.includes("changes requested"))
+    return {
+      text: "changes requested",
+      reason: fork.gates.join(", "),
+      off: true,
+    };
+  const text = fork.gates.find((gate) => !DRAWN_GATES.test(gate));
+  return text
+    ? {
+        text,
+        reason: fork.gates.join(", "),
+        off: !text.endsWith("not read"),
+      }
+    : undefined;
+}
+
+function mainRun(fork: RolloutFork): "running" | "green" | "red" | undefined {
+  const run = fork.mainRun;
+  if (!run) return undefined;
+  if (run.status !== "completed") return "running";
+  return run.conclusion === "success" ? "green" : "red";
+}
+
 function rolloutRows(r: RolloutModel) {
+  const sections = rolloutSections(r);
   return r.forks.flatMap((fork) => {
-    const diff = ownDiff(fork);
-    const tag = diff
-      ? { text: "own diff", reason: diff, off: false }
-      : markerTag(r, fork);
-    const section = rolloutSections(r).find(({ stage }) => stage === fork.stage);
-    return tag && !(tag.text === section?.note)
-      ? [{ service: fork.service, tag }]
+    const found = markerTag(r, fork) ?? gateTag(fork);
+    const section = sections.find(({ stage }) => stage === fork.stage);
+    const tag = found && found.text !== section?.note ? found : undefined;
+    const run = mainRun(fork);
+    return tag || run
+      ? [
+          {
+            service: fork.service,
+            ...(tag ? { tag } : {}),
+            ...(run ? { mainRun: run } : {}),
+          },
+        ]
       : [];
   });
 }
 
 function prGroup(fork: RolloutFork): string {
-  if (ownDiff(fork)) return fork.service;
-  return fork.note ?? "shared";
+  return fork.position
+    ? `${fork.position.marker}\0${fork.position.label}`
+    : `unknown:${fork.service}`;
 }
 
 function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
@@ -469,13 +521,17 @@ function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
     }));
   }
   if ((move.next === "start" || move.next === "dispatch" || move.next === "retarget") && r.from) {
-    const from = labelPosition(r.from.label)?.ahead;
-    const to = labelPosition(r.target.label)?.ahead;
+    const from = labelPosition(r.from.label);
+    const to = labelPosition(r.target.label);
+    const differentTags = from && to && from.tag !== to.tag;
+    const comparison = differentTags
+      ? `${r.from.label}…${r.target.label}`
+      : `${from === undefined ? short(r.from.sha) : `+${from.ahead}`}…${
+          to === undefined ? short(r.target.sha) : `+${to.ahead}`
+        }`;
     return [
       {
-        label: `Compare ${from === undefined ? short(r.from.sha) : `+${from}`}…${
-          to === undefined ? short(r.target.sha) : `+${to}`
-        }`,
+        label: `Compare ${comparison}`,
         url: githubUrl(TEMPLATE_REPO, `/compare/${r.from.sha}...${r.target.sha}`),
         kind: "compare" as const,
       },

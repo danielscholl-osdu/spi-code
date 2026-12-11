@@ -53,6 +53,22 @@ function inState(snapshot: ViewSnapshot, states: States, name: string, cursor: n
   return ViewSnapshotSchema.parse(body);
 }
 
+function asOldSnapshot(snapshot: ViewSnapshot, cursor: number): ViewSnapshot {
+  const body = structuredClone(snapshot);
+  body.cursor = cursor;
+  const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  assert(visual?.kind === "rollout" && visual.projection, "6 Nov has a projection");
+  delete visual.projection.status;
+  delete visual.projection.head;
+  delete visual.projection.target;
+  delete visual.projection.lanes;
+  delete visual.projection.changes;
+  delete visual.projection.sections;
+  delete visual.projection.rows;
+  if (visual.projection.move) delete visual.projection.move.links;
+  return ViewSnapshotSchema.parse(body);
+}
+
 /** Scrolls the pane that holds an element at once: the element's top `below` px under the pane's top, or the pane to its top. */
 const scrollTo = (selector: string, below: number | null) =>
   `(() => { const element = document.querySelector(${JSON.stringify(selector)}); let pane = element?.parentElement; while (pane && pane.scrollHeight <= pane.clientHeight) pane = pane.parentElement; if (!element || !pane) return; pane.style.scrollBehavior = "auto"; pane.scrollTop = ${below === null ? "0" : `pane.scrollTop + element.getBoundingClientRect().top - pane.getBoundingClientRect().top - ${below}`}; })()`;
@@ -139,7 +155,7 @@ export async function captureRollout(
       await rendered('!document.querySelector(".rollout-row[data-open]")');
     }
     cursor += 1;
-    fixture({ ...snapshot, cursor });
+    fixture(asOldSnapshot(snapshot, cursor));
     await rendered(
       'document.querySelector(".rollout-move h3")?.textContent === "Nothing ready yet" && !document.querySelector(".rollout-status") && document.querySelector(".template-own [data-section]")',
     );

@@ -10116,7 +10116,12 @@
                 ]
               }
             ],
-            "sections": [],
+            "sections": [
+              {
+                "stage": "Review",
+                "note": "from v1.4.0 +72 → +80"
+              }
+            ],
             "rows": []
           },
           "runs": {

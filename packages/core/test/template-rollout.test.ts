@@ -299,14 +299,14 @@ describe("template rollout move", () => {
           ],
         },
       ],
-      sections: [],
+      sections: [{ stage: "Review", note: "from v1.4.0 +72 → +80" }],
       rows: [],
     });
     expect(projection.status).not.toHaveProperty("since");
     expect(projection.status).not.toHaveProperty("last");
   });
 
-  test("6 Nov projects the readable review group, shared section and row exceptions", () => {
+  test("6 Nov keys review sections, rows and links to each fork's marker position", () => {
     const facts = novemberFacts();
     for (const repo of Object.values(facts.github.data?.repos ?? {})) {
       for (const pr of repo.prs) {
@@ -315,6 +315,21 @@ describe("template rollout move", () => {
         pr.mergeState = "CLEAN";
       }
     }
+    const template = facts.template.data;
+    const marker = repo(facts, "partition").marker;
+    const compare = marker ? template?.compares[marker] : undefined;
+    if (!template || !marker || !compare) throw new Error("6 Nov has a template position");
+    template.latestTag = "v2.0.0";
+    template.mainAhead = 8;
+    compare.label = "v1.5.0 +11";
+    const otherMarker = "another-template-position";
+    template.compares[otherMarker] = {
+      ...structuredClone(compare),
+      marker: otherMarker,
+      label: "v1.5.0 +3",
+      aheadBy: 11,
+    };
+    repo(facts, "partition").marker = otherMarker;
     const reviewed = novemberRollout(facts);
     const projection = rolloutProjection(reviewed);
 
@@ -329,38 +344,91 @@ describe("template rollout move", () => {
         url: "https://github.com/Azure/osdu-spi-partition/pull/220/files",
         kind: "pr",
       },
+      {
+        label: "entitlements #123 files",
+        url: "https://github.com/Azure/osdu-spi-entitlements/pull/123/files",
+        kind: "pr",
+      },
     ]);
-
-    const shared = structuredClone(reviewed);
-    for (const fork of shared.forks) fork.note = "from v1.4.0 +72 → +80";
-    expect(rolloutProjection(shared).sections).toEqual([
-      { stage: "Review", note: "from v1.4.0 +72 → +80" },
-    ]);
-
-    const exceptions = structuredClone(reviewed);
-    const first = exceptions.forks[0];
-    const second = exceptions.forks[1];
-    if (!first || !second) throw new Error("6 Nov fixture has review forks");
-    first.note = "from +72";
-    second.gates.push("own diff: Also re-renders .github/dependabot.yml");
-    expect(rolloutProjection(exceptions).rows).toEqual([
+    expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +8" }]);
+    expect(projection.rows).toEqual([
       {
         service: "partition",
         tag: {
-          text: "from +72",
-          reason: "Moves from v1.4.0 +72: reviewed on its own",
-          off: false,
-        },
-      },
-      {
-        service: "entitlements",
-        tag: {
-          text: "own diff",
-          reason: "Also re-renders .github/dependabot.yml",
+          text: "from +3",
+          reason: "Moves from v1.5.0 +3: reviewed on its own",
           off: false,
         },
       },
     ]);
+  });
+
+  test("Compare names the full positions when their tags differ", () => {
+    const rollout = structuredClone(novemberRollout());
+    rollout.next = "start";
+    rollout.from = { sha: "from-sha", label: "v1.5.0 +11" };
+    rollout.target.label = "v2.0.0 +8";
+
+    const projection = rolloutProjection(rollout);
+    expect(projection.head).toEqual({
+      sha: "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
+      tag: "v1.4.0",
+      ahead: 80,
+    });
+    expect(projection.move.links).toEqual([
+      {
+        label: "Compare v1.5.0 +11…v2.0.0 +8",
+        url: "https://github.com/Azure/osdu-spi/compare/from-sha...7d269b57e9b114711a7de9d0052b5ae4fd261e97",
+        kind: "compare",
+      },
+    ]);
+  });
+
+  test("core supplies the row tag for a gate the window does not rule on", () => {
+    const facts = exactMain();
+    ready(facts, "legal");
+    templatePr(facts, "legal").draft = true;
+
+    expect(
+      rolloutProjection(rollout(facts)).rows.find(({ service }) => service === "legal"),
+    ).toMatchObject({
+      tag: { text: "draft", reason: "draft", off: true },
+    });
+  });
+
+  test.each([
+    [
+      "main label unread",
+      (value: RolloutModel) => {
+        if (!value.head) throw new Error("rollout has a template head");
+        value.head = { sha: value.head.sha };
+      },
+      (projection: ReturnType<typeof rolloutProjection>) => {
+        expect(projection.head).not.toHaveProperty("tag");
+        expect(projection.head).not.toHaveProperty("ahead");
+        expect(projection).not.toHaveProperty("changes");
+      },
+    ],
+    [
+      "target change missing",
+      (value: RolloutModel) => {
+        value.phase = "ready";
+        for (const fork of value.forks) fork.gates = [];
+        value.changes = value.changes.map(({ change, ...rest }) => ({
+          change: change.sha === value.target.sha ? { ...change, sha: "missing-target" } : change,
+          ...rest,
+        }));
+      },
+      (projection: ReturnType<typeof rolloutProjection>) => {
+        expect(projection.status).toEqual({ state: "ready" });
+        expect(projection.status).not.toHaveProperty("since");
+        expect(projection.status).not.toHaveProperty("last");
+      },
+    ],
+  ])("does not guess unread facts when %s", (_case, edit, verify) => {
+    const value = structuredClone(novemberRollout());
+    edit(value);
+    verify(rolloutProjection(value));
   });
 
   test("6 Nov leaves changes absent when their paths are not read", () => {
