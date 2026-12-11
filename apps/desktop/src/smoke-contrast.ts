@@ -800,7 +800,7 @@ export const measures = (
 const PINS_KEY = "spi-code.sidebar.pins.v4";
 const PINNED_STOPPED = "entitlements";
 const PINS = [PINNED_STOPPED];
-const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: "2+" };
+const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: "3+" };
 const PINNED: Required = {
   rest: [BLOCKED_MARK],
   hover: [
