@@ -20,7 +20,7 @@ import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
-import { pastPrsRead } from "./settled.js";
+import { pastHistory } from "./settled.js";
 import { buildStack, heldText, type StackModel, upgradeNext } from "./stack.js";
 import { stationSubstateOf } from "./substate.js";
 import {
@@ -192,10 +192,16 @@ export function buildModel(
     synced: facts.template.data?.synced,
   }, context);
   const effective = { target: template.target, history: template.history, ahead: template.ahead };
+  const history = Object.fromEntries(
+    forks.map(({ repo }) => [
+      repo,
+      pastHistory(facts.github.data, opts.reads?.github, repo, repos[repo]?.pastPrs),
+    ]),
+  );
   const borrows = Object.fromEntries(template.rows.map((row) => {
     const merge = template.target
       ? latestTemplateMerge(
-          lines.find((line) => line.fork.id === row.service)?.past,
+          history[row.repo]?.rows,
           Date.parse(template.target.at),
         )
       : undefined;
@@ -228,9 +234,8 @@ export function buildModel(
     runsRead: Object.fromEntries(
       forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
     ),
-    historyRead: Object.fromEntries(
-      forks.map(({ repo }) => [repo, pastPrsRead(opts.reads?.github, repo)]),
-    ),
+    historyRead: Object.fromEntries(forks.map(({ repo }) => [repo, !!history[repo]?.read])),
+    past: Object.fromEntries(forks.map(({ repo }) => [repo, history[repo]?.rows])),
     releases: Object.fromEntries(
       forks.map(({ repo }) => [repo, releaseOf({
         repo: repos[repo],

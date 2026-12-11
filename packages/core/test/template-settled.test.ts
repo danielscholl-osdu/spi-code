@@ -14,7 +14,6 @@ import {
   prBorrows,
   pushStartsRun,
 } from "../src/model/borrow.js";
-import { buildModel } from "../src/model/index.js";
 import { PATH_FILTER_GRACE_MS, settleMerge } from "../src/model/settled.js";
 import { templateReads } from "../src/readings/engineering.js";
 import {
@@ -23,7 +22,6 @@ import {
   FLEET,
   forkMergeSha,
   LIVE_NOW,
-  liveContext,
   type ProofRoute,
   required,
   type TemplateRead,
@@ -842,28 +840,35 @@ describe("the collector reads what each merge borrows", () => {
       const asRead = async (record: Partial<ReadRecord>) => {
         const collected = await campaign((facts) => {
           merged(facts, SERVICE, { run: "success" });
-          repoOf(facts).pastPrs = repoOf(facts).pastPrs?.map((pr) => ({
-            ...pr,
-            updatedAt: MERGED_AT,
-          }));
-        });
-        const reads = {
-          ...collected.reads,
-          github: [
-            ...collected.reads.github,
-            {
+          const repo = repoOf(facts);
+          repo.pastPrs = repo.pastPrs?.map((pr) => ({ ...pr, updatedAt: MERGED_AT }));
+          const empty = {
+            read: {
               source: "github-list",
-              object: `Azure/osdu-spi-${SERVICE}@pastPrs`,
-              observedAt: AFTER_GRACE.toISOString(),
+              object: "",
+              observedAt: "",
               completeness: { kind: "complete" as const },
-              ...record,
             },
-          ],
-        };
-        const rollout = required(
-          buildModel(collected.facts, AFTER_GRACE, { reads }, liveContext).rollout,
-        );
-        return required(rollout.forks.find((candidate) => candidate.service === SERVICE));
+          };
+          required(facts.github.data).lists = {
+            [repo.repo]: {
+              pullRequests: empty,
+              issues: empty,
+              closedIssues: empty,
+              pastPrs: {
+                read: {
+                  source: "github-list",
+                  object: `${repo.repo}@pastPrs`,
+                  observedAt: AFTER_GRACE.toISOString(),
+                  completeness: { kind: "complete" as const },
+                  ...record,
+                },
+                data: { rows: repo.pastPrs ?? [] },
+              },
+            },
+          };
+        });
+        return collected.fork;
       };
 
       test("a whole read proves the short page", async () => {

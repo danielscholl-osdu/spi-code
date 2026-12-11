@@ -415,6 +415,8 @@ export function buildRollout(input: {
   runsRead?: Record<string, boolean>;
   // Whether each fork's past PRs came from a read that finished and returned every node.
   historyRead?: Record<string, boolean>;
+  // The past PRs each fork's history read returned, in place of its line's when given.
+  past?: Record<string, readonly PastPrFact[] | undefined>;
   releases?: Record<string, ReleaseState>;
   pressed?: Record<string, string>;
   now: Date;
@@ -452,7 +454,8 @@ export function buildRollout(input: {
       !row.pr &&
       !row.prsIncomplete &&
       (!t.nextSyncProjection || prediction?.state === "nothing");
-    const merge = lastMerge(line?.past);
+    const past = input.past && row.repo in input.past ? input.past[row.repo] : line?.past;
+    const merge = lastMerge(past);
     const borrow = input.borrows?.[row.repo] ?? forkBorrow(undefined, undefined);
     const recent =
       !!merge?.mergedAt && now.getTime() - Date.parse(merge.mergedAt) <= STOP_WINDOW_MS;
@@ -488,7 +491,7 @@ export function buildRollout(input: {
       !mirror &&
       mirror !== null &&
       (!found || found.state === "settled") &&
-      !pastCovers(line?.past, Date.parse(target.at), input.historyRead?.[row.repo] ?? true);
+      !pastCovers(past, Date.parse(target.at), input.historyRead?.[row.repo] ?? true);
     if (historyUnread) unreadHistory.add(row.service);
     const settle: Settlement | undefined = historyUnread
       ? { state: "held", reason: "merge history not read", atLeast: true }

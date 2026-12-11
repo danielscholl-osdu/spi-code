@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { pullsComplete } from "../../src/brief/repo-today.js";
 import { forkReads } from "../../src/brief/service-home.js";
 import { serviceWork } from "../../src/brief/service-work.js";
@@ -29,6 +29,13 @@ import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
 import type { SweepProgress, SweepState } from "../../src/sweep/sweeper.js";
+import {
+  capturedLiveFacts,
+  collectedLiveModel,
+  LIVE_NOW,
+  liveContext,
+  required,
+} from "../live-template";
 import { servicePages, tabLines } from "../service-page";
 
 const START = "2026-10-14T00:00:00.000Z";
@@ -2411,4 +2418,143 @@ test("osdu-spi's past PRs keep their own read, so a kept finish never clears a P
     retainedFrom: expect.any(String),
   });
   expect(finished()).toBeUndefined();
+});
+
+describe("the merge history the rollout reads, as the sweep leaves it", () => {
+  const LEGAL = "Azure/osdu-spi-legal";
+  const node = (number: number) => ({
+    number,
+    title: `chore(deps): bump lib-${number}`,
+    url: `https://github.com/${LEGAL}/pull/${number}`,
+    createdAt: START,
+    updatedAt: START,
+    mergedAt: START,
+    closedAt: null,
+    headRefName: `dependabot/maven/lib-${number}`,
+    baseRefName: "main",
+    author: { login: "dependabot[bot]" },
+  });
+  type Past = { nodes: unknown[] | null } | null;
+  const swept = (steps: { past: Past; extra?: object; errors?: GqlError[] }[]) => {
+    const h = harness(LEGAL);
+    let step = steps[0];
+    h.setRoute((cmd, args) => {
+      const query = args.find((a) => a.startsWith("query=")) ?? "";
+      if (cmd !== "gh" || !query.includes("r_fork0:")) return undefined;
+      const errors = step?.errors ?? [];
+      const bare = (nameWithOwner: string) => ({
+        nameWithOwner,
+        url: `https://github.com/${nameWithOwner}`,
+      });
+      return {
+        stdout: JSON.stringify({
+          data: {
+            r_template: bare("Azure/osdu-spi"),
+            r_stack: bare("Azure/osdu-spi-stack"),
+            r_fork0: {
+              nameWithOwner: LEGAL,
+              url: `https://github.com/${LEGAL}`,
+              pullRequests: { totalCount: 0, nodes: [] },
+              issues: { totalCount: 0, nodes: [] },
+              pastPrs: step?.past,
+              pastIssues: { nodes: [] },
+              closedIssues: { nodes: [] },
+              ...step?.extra,
+            },
+            spicodeBudget: { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" },
+          },
+          errors,
+        }),
+        stderr: "",
+        exit: errors.length ? 1 : 0,
+      };
+    });
+    const sweeper = createSweeper(h.options);
+    return {
+      async sweep(index: number) {
+        step = steps[index];
+        if (index > 0) h.advance(1000);
+        await sweeper.sweep({ force: true });
+      },
+      sweeper,
+    };
+  };
+  // The legal fork as the sweep left it, set in the captured campaign.
+  const legal = async (run: Awaited<ReturnType<typeof swept>>) => {
+    const { facts, reads } = run.sweeper;
+    const fork = required(facts.github.data?.repos[LEGAL]);
+    const collected = await collectedLiveModel(capturedLiveFacts(), undefined, undefined, {
+      setup: (live) => {
+        const github = required(live.github.data);
+        required(github.repos[LEGAL]).pastPrs = fork.pastPrs;
+        github.lists = { [LEGAL]: required(facts.github.data?.lists?.[LEGAL]) };
+      },
+    });
+    const own = required(reads.github?.find((r) => r.source === "github" && r.object === LEGAL));
+    const github = [...collected.reads.github.filter((r) => r.object !== LEGAL), own];
+    const model = buildModel(
+      collected.facts,
+      LIVE_NOW,
+      { reads: { ...collected.reads, github } },
+      liveContext,
+    );
+    return required(required(model.rollout).forks.find(({ service }) => service === "legal"));
+  };
+  const held = { state: "held", reason: "merge history not read", atLeast: true };
+  const ok = { nodes: Array.from({ length: PAST_PR_PAGE - 1 }, (_, i) => node(i + 1)) };
+
+  test("a whole short page proves no merge fell outside it", async () => {
+    const run = swept([{ past: ok }]);
+    await run.sweep(0);
+    expect((await legal(run)).settle).toBeUndefined();
+  });
+
+  test("a valid empty page proves none either", async () => {
+    const run = swept([{ past: { nodes: [] } }]);
+    await run.sweep(0);
+    expect((await legal(run)).settle).toBeUndefined();
+  });
+
+  test.each([
+    ["nodes null", { nodes: null }],
+    ["the list missing", null],
+  ])("a pastPrs read with %s is not read", async (_name, past) => {
+    const run = swept([{ past }]);
+    await run.sweep(0);
+    expect(run.sweeper.facts.github.data?.lists?.[LEGAL]?.pastPrs.data).toBeUndefined();
+    expect((await legal(run)).settle).toEqual(held);
+  });
+
+  test("a page held from an earlier sweep is not read", async () => {
+    const run = swept([{ past: ok }, { past: { nodes: null } }]);
+    await run.sweep(0);
+    await run.sweep(1);
+    const list = run.sweeper.facts.github.data?.lists?.[LEGAL]?.pastPrs;
+    expect(list?.data?.rows).toHaveLength(PAST_PR_PAGE - 1);
+    expect(list?.read.retainedFrom).toBeDefined();
+    expect((await legal(run)).settle).toEqual(held);
+  });
+
+  test("a cut on another nested connection leaves an intact list read", async () => {
+    const cut = { totalCount: 81, nodes: Array.from({ length: 80 }, () => ({ name: "x" })) };
+    const run = swept([{ past: ok, extra: { unrelated: cut } }]);
+    await run.sweep(0);
+    expect(run.sweeper.reads.github?.find((r) => r.object === LEGAL)?.completeness.kind).toBe(
+      "cut",
+    );
+    expect((await legal(run)).settle).toBeUndefined();
+  });
+
+  test("a failed sweep is not masked by the list its last good sweep left", async () => {
+    const run = swept([
+      { past: ok },
+      { past: ok, errors: [{ message: "timeout", path: ["r_fork0"] }] },
+    ]);
+    await run.sweep(0);
+    await run.sweep(1);
+    const read = run.sweeper.reads.github?.find((r) => r.object === LEGAL);
+    expect(read?.failure).toBeTruthy();
+    expect(run.sweeper.facts.github.data?.lists?.[LEGAL]?.pastPrs.read.failure).toBeUndefined();
+    expect((await legal(run)).settle).toEqual(held);
+  });
 });

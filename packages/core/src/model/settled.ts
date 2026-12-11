@@ -1,10 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
 import { PAST_PR_PAGE } from "../config.js";
 import type { ReadRecord } from "../evidence/index.js";
-import type { ForkRuns, PastPrFact, RunFact } from "../facts.js";
+import type { Facts, ForkRuns, PastPrFact, RunFact } from "../facts.js";
 import type { ForkBorrow } from "./borrow.js";
 
 /** How long a merge waits for its main run before a proved path-filtered push counts as settled. */
@@ -62,17 +61,41 @@ export function pastCovers(
   return !times.some(Number.isNaN) && Math.min(...times) < since;
 }
 
-/** Whether a fork's past PR page came from a read that finished and returned every node, not a held or failed one. */
+/** Whether the repository read behind a fork's past PRs finished and returned every node, not a held or failed one. */
 export function pastPrsRead(records: readonly ReadRecord[] | undefined, repo: string): boolean {
   if (!records) return true;
-  const key = githubListKey(repo, "pastPrs");
-  const listed = records.filter((r) => r.source === GITHUB_LIST_SOURCE && r.object === key);
-  const own = records.filter((r) => r.source === "github" && r.object === repo);
-  const deciding = listed.length > 0 ? listed : own;
-  return deciding.every(
-    (r) =>
-      r.failure === undefined && r.retainedFrom === undefined && r.completeness.kind === "complete",
-  );
+  return records
+    .filter((r) => r.source === "github" && r.object === repo)
+    .every(
+      (r) =>
+        r.failure === undefined && r.retainedFrom === undefined && r.completeness.kind === "complete",
+    );
+}
+
+const unspoiled = (r: ReadRecord) => r.failure === undefined && r.retainedFrom === undefined;
+
+/**
+ * A fork's past PRs and whether they were read whole, both taken from the same persisted list. The sweep
+ * keeps each list's own read beside its rows; a cut on some other nested connection of the repository does
+ * not spoil it, but a failed or held repository read still does. Without list data, the repository's rows and read.
+ */
+export function pastHistory(
+  github: Facts["github"]["data"],
+  records: readonly ReadRecord[] | undefined,
+  repo: string,
+  legacy: readonly PastPrFact[] | undefined,
+): { rows: readonly PastPrFact[] | undefined; read: boolean } {
+  const list = github?.lists?.[repo]?.pastPrs;
+  if (!list) return { rows: legacy, read: pastPrsRead(records, repo) };
+  const own = (records ?? []).filter((r) => r.source === "github" && r.object === repo);
+  return {
+    rows: list.data?.rows,
+    read:
+      !!list.data &&
+      unspoiled(list.read) &&
+      list.read.completeness.kind === "complete" &&
+      own.every(unspoiled),
+  };
 }
 
 export function settleMerge(input: {
