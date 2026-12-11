@@ -212,7 +212,9 @@ function releaseAction(r: RolloutModel, swept: string, item: string): ActionItem
       title: "Run Fleet Release with publish off",
       detail: [
         `Builds bom.json from each fork's latest release that includes ${short(r.target.sha)}.`,
-        without > 0
+        r.releasedAtLeast
+          ? "Forks whose release or marker was not read are listed as excluded with the reason."
+          : without > 0
           ? `${plural(without, "fork")} without a release on this template ${without === 1 ? "is" : "are"} listed as excluded with the reason.`
           : "Every fork has released on this template.",
         "Publish stays off: the BOM is a run artifact, and no fleet release is cut.",

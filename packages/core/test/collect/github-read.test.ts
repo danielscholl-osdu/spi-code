@@ -107,6 +107,7 @@ describe("GraphQL query", () => {
       "main:.github/.template-sync-commit",
       "main:ops/environments/shared.yaml",
       "pastPrs: pullRequests(states: [MERGED, CLOSED]",
+      "author { login } mergeCommit { oid }",
       'labels: ["sync-failed","conflict","cascade-blocked","cascade-failed"]',
       'wf_refresh: object(expression: "main:.github/workflows/env-refresh.yml")',
       'r_template: repository(owner: "Azure", name: "osdu-spi") { ...Base ...Template }',

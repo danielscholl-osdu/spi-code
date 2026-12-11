@@ -254,6 +254,8 @@ function recording() {
         data = { dirs: [], files: [] };
       } else if (path.includes("/contents/ops/environments/shared.yaml?ref=")) {
         data = { text: "stackVersion: v1.0.0\n" };
+      } else if (path.includes("/contents/.github/workflows/validate.yml?ref=")) {
+        data = { text: "name: Validation\n" };
       } else if (path.includes("/releases?")) {
         data = { tag: "v1.0.0", at: START, body: "" };
       } else if (path.includes("/git/matching-refs/tags/")) {

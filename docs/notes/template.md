@@ -3,3 +3,5 @@ The 2026-12-10 target fixture reconstructs the approved mock's 17 forks, PR numb
 An effective target is proved only by a fresh first-parent history and file evidence for every newer commit, so a retained or capped read keeps the target not read rather than falling back to main.
 
 Template review eligibility is a collector-backed proof bound to the PR head, fork base and compare merge base. Its group delta uses both blob sides and stays unread on retained, capped or incomplete evidence; the operator's code-owner membership changes only the review move's wording, not its list.
+
+A fork belongs to the campaign when its latest template merge is at or after the target's commit time, or is red, so a stop survives a retarget. Wave numbers are provisional until M4 records waves and are drawn only when more than one wave is planned. Release and validate.yml reads (`borrow:` objects) never count against Template's read coverage; a failed one only holds the fork it concerns and adds a plus.

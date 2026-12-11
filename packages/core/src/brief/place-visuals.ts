@@ -369,7 +369,6 @@ export function rolloutVisual({
       verifiedForks(
         [line],
         model.rollout && fork ? { ...model.rollout, forks: [fork] } : undefined,
-        facts.runs.data,
       ) > 0;
     const state: SlotState =
       row?.behind === undefined || fork?.unread
@@ -428,7 +427,6 @@ export function rolloutVisual({
       verifiedForks(
         [line],
         model.rollout && fork ? { ...model.rollout, forks: [fork] } : undefined,
-        facts.runs.data,
       ) > 0;
     const impact = templateImpact(model, row);
     let stage: TemplateStage = "unread";

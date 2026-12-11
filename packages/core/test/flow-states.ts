@@ -55,6 +55,10 @@ export function merged(
   repo.marker = head;
   repo.prs = repo.prs.filter((p) => p !== pr);
   const at = new Date(FIXTURE_NOW.getTime() - ago * MIN).toISOString();
+  const runs = f.runs.data?.[repo.repo];
+  if (!runs) throw new Error(`fixture has ${svc} runs`);
+  const id = runId++;
+  const mergeSha = `m${String(id).padStart(39, "0")}`;
   repo.pastPrs = [
     {
       number: pr.number,
@@ -64,12 +68,10 @@ export function merged(
       base: "main",
       createdAt: pr.createdAt,
       mergedAt: at,
+      mergeSha,
     },
     ...(repo.pastPrs ?? []),
   ];
-  const runs = f.runs.data?.[repo.repo];
-  if (!runs) throw new Error(`fixture has ${svc} runs`);
-  const id = runId++;
   runs.main.unshift({
     id,
     name: "Validation",
@@ -82,7 +84,7 @@ export function merged(
     createdAt: new Date(Date.parse(at) + 20_000).toISOString(),
     updatedAt: new Date(Date.parse(at) + 20 * MIN).toISOString(),
     branch: "main",
-    sha: `m${String(id).padStart(39, "0")}`,
+    sha: mergeSha,
     title: `Merge pull request #${pr.number} from Azure/${pr.head}`,
     url: `https://github.com/${repo.repo}/actions/runs/${id}`,
     attempt: run.attempt ?? 1,
@@ -136,10 +138,10 @@ export function readyFacts(): Facts {
 }
 
 // Two forks merged and green, three PRs approved and green: merges wait on lanes and order.
-export function rollingFacts(): Facts {
+export function rollingFacts(entitlements: { status?: string } = { status: "in_progress" }): Facts {
   const f = settled(fixtureFacts());
   merged(f, "partition", {}, 90);
-  merged(f, "entitlements", { status: "in_progress" }, 10);
+  merged(f, "entitlements", entitlements, 10);
   for (const svc of ["legal", "schema", "file"]) ready(f, svc);
   return f;
 }

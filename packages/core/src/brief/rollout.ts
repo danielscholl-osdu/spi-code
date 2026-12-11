@@ -111,7 +111,11 @@ export function planText(r: RolloutModel): string {
   const parts: string[] = [];
   if (r.lanes.waves !== null) parts.push(plural(r.lanes.waves, "wave"));
   parts.push(
-    r.lanes.cap === null ? "unpaced: no lane cap is set" : `lanes ${r.lanes.cap} from rollout.json`,
+    !r.borrows
+      ? "no lanes"
+      : r.lanes.cap === null
+        ? "unpaced: no lane cap is set"
+        : `lanes ${r.lanes.cap} from rollout.json`,
   );
   parts.push(...orderText(r));
   return parts.join(" · ");
@@ -283,9 +287,14 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     (r.mergeWaits.length > 0 || r.dispatchWaits.length > 0) &&
     r.lanes.cap !== null &&
     r.lanes.room === 0;
+  const unproved = (r.hold ?? []).find(
+    ({ atLeast, reason }) => atLeast || reason === "expected main run absent",
+  );
   const headline =
     waitingForLane
       ? `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
+      : unproved
+        ? `Held: ${unproved.service}, ${unproved.reason}`
       : checking.length > 0
         ? `Checks running on ${checking.length} ${checking.length === 1 ? "PR" : "PRs"}`
         : verifying.length > 0
@@ -302,13 +311,17 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       r.next === "env"
         ? "The move returns when the environment is ready"
         : r.next === "release"
-          ? `${r.released} of ${r.total} released`
+          ? `${releasedText(r)} of ${r.total} released`
           : "",
     count: 0,
     forks: [],
     atLeast,
     ...withStatus(r, 0, "to do"),
   };
+}
+
+export function releasedText(r: RolloutModel): string {
+  return `${r.released}${r.releasedAtLeast ? "+" : ""}`;
 }
 
 function labelPosition(label: string): { tag: string; ahead: number } | undefined {
@@ -480,11 +493,13 @@ function gateTag(fork: RolloutFork) {
     : undefined;
 }
 
-function mainRun(fork: RolloutFork): "running" | "green" | "red" | undefined {
-  const run = fork.mainRun;
-  if (!run) return undefined;
-  if (run.status !== "completed") return "running";
-  return run.conclusion === "success" ? "green" : "red";
+function mainRun(fork: RolloutFork): "running" | "green" | "red" | "not-read" | undefined {
+  const settle = fork.settle;
+  if (!settle) return undefined;
+  if (settle.state === "settled") return settle.how === "green" ? "green" : undefined;
+  if (settle.state === "red") return "red";
+  if (settle.state === "pending") return settle.why === "running" ? "running" : undefined;
+  return "not-read";
 }
 
 function rolloutRows(r: RolloutModel) {
@@ -496,11 +511,12 @@ function rolloutRows(r: RolloutModel) {
     const section = sections.find(({ stage }) => stage === fork.stage);
     const tag = found && found.text !== section?.note ? found : undefined;
     const run = mainRun(fork);
-    return tag || run
+    return tag || run || fork.wave
       ? [
           {
             service: fork.service,
             ...(tag ? { tag } : {}),
+            ...(fork.wave ? { wave: fork.wave } : {}),
             ...(run ? { mainRun: run } : {}),
           },
         ]
@@ -577,8 +593,18 @@ function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
   return [];
 }
 
+const LANES_MAX = 50;
+
+// The lanes fact, left out while the lanes cannot be counted or sit past what the contract draws.
+function rolloutLanes(r: RolloutModel) {
+  const { cap, busy, unread } = r.lanes;
+  if (unread || busy > LANES_MAX || (cap !== null && (cap < 1 || cap > LANES_MAX))) return undefined;
+  return { borrows: r.borrows, busy, cap };
+}
+
 export function rolloutProjection(r: RolloutModel) {
   const move = rolloutMove(r);
+  const lanes = rolloutLanes(r);
   const links = rolloutMoveLinks(r, move);
   const changes = rolloutChanges(r);
   const sections = rolloutSections(r);
@@ -593,6 +619,7 @@ export function rolloutProjection(r: RolloutModel) {
       ...(fork.note ? { note: fork.note } : {}),
     })),
     gates: r.forks.map((fork) => ({ service: fork.service, gates: fork.gates })),
+    ...(lanes ? { lanes } : {}),
     move: {
       ...move,
       ...(links.length > 0 ? { links } : {}),
@@ -642,7 +669,7 @@ export function nextWhy(r: RolloutModel): string {
   }
   if (r.phase === "done") {
     const without = r.total - r.released;
-    return `Fleet Release records each fork's latest release in bom.json. Run now, ${without === 0 ? "every fork has released on this template" : `the ${plural(without, "fork")} without a release on this template are listed as excluded with the reason`}. The first run never publishes.`;
+    return `Fleet Release records each fork's latest release in bom.json. Run now, ${r.releasedAtLeast ? "forks whose release was not read are listed as excluded with the reason" : without === 0 ? "every fork has released on this template" : `the ${plural(without, "fork")} without a release on this template are listed as excluded with the reason`}. The first run never publishes.`;
   }
   const parts: string[] = [];
   if (r.next === "env") {
@@ -743,7 +770,7 @@ export function rolloutWords(r: RolloutModel, now: Date, context?: Pick<CoreCont
       title: `Every fork runs template ${target}`,
       sub: `${r.total} of ${r.total} merged · every main run green`,
       cause: `Every fork merged its template-sync PR to ${target}.`,
-      effect: `${r.released} of ${r.total} forks have released on it.`,
+      effect: `${releasedText(r)} of ${r.total} forks have released on it.`,
     };
   }
   return {

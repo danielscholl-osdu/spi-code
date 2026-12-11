@@ -1,0 +1,198 @@
+# Captured from Azure/osdu-spi .github/template-workflows/validate.yml on 2026-12-11, cut after the Check Paths classifier step.
+name: Validation
+
+on:
+  # No paths-ignore on the PR trigger: a path-skipped workflow leaves the required
+  # "Validation Summary" check Pending and wedges the PR (ADR-030). check-paths gates the heavy jobs.
+  # A filtered sync PR carries no workflows and never reaches this file; sync.yml builds it (ADR-021).
+  pull_request:
+    branches: [main, fork_integration, fork_upstream]
+  push:
+    branches: [main, fork_integration, fork_upstream]
+    paths-ignore:
+      - '.github/workflows/**'
+      - '.github/template-workflows/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/actions/**'
+      - '.github/*.md'
+      - '.github/*.json'
+      - '.github/*.yml'
+      - '.github/*.yaml'
+      - '.github/.template-sync-commit'
+      - '.vscode/**'
+      - 'docs/**'
+      - '**.md'
+      - '**.txt'
+  workflow_dispatch:
+    inputs:
+      post_init:
+        description: 'Is this a post-initialization validation?'
+        required: false
+        type: boolean
+        default: false
+      initialization_complete:
+        description: 'Force initialization status (used during post-init)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# A newer run for the same pull request cancels the older one before it can move the sha- tag
+# the older run pinned. Push and dispatch runs each get their own group.
+concurrency:
+  group: validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  check-initialization:
+    name: "Check Initialization"
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && 
+       !contains(github.event.head_commit.message, 'chore: complete repository initialization') &&
+       !contains(github.event.head_commit.message, 'chore: clean up template files after initialization'))
+    runs-on: ubuntu-latest
+    outputs:
+      initialized: ${{ steps.check.outputs.initialized }}
+    steps:
+      - name: "Checkout Code"
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+
+      - name: "Verify Initialization Status"
+        id: check
+        run: |
+          echo "🔍 Debug: Event name = '${{ github.event_name }}'"
+          echo "🔍 Debug: Repository variable INITIALIZATION_COMPLETE = '${{ vars.INITIALIZATION_COMPLETE }}'"
+          echo "🔍 Debug: Workflow input initialization_complete = '${{ inputs.initialization_complete }}'"
+          echo "🔍 Debug: Workflow input post_init = '${{ inputs.post_init }}'"
+          
+          INITIALIZED=false
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.initialization_complete }}" = "true" ]; then
+            INITIALIZED=true
+            echo "✅ Initialization confirmed via workflow input"
+          elif [ "${{ vars.INITIALIZATION_COMPLETE }}" = "true" ]; then
+            INITIALIZED=true
+            echo "✅ Initialization confirmed via repository variable"
+          else
+            echo "🔍 Checking structural indicators for initialization..."
+            if git ls-remote --heads origin | grep -q "refs/heads/fork_upstream" && \
+               git ls-remote --heads origin | grep -q "refs/heads/fork_integration" && \
+               ([ -f "pom.xml" ] || [ -n "$(find . -name 'pom.xml' -type f 2>/dev/null)" ]); then
+              INITIALIZED=true
+              echo "✅ Initialization detected via structural indicators"
+            fi
+          fi
+          
+          if [ "$INITIALIZED" = "true" ]; then
+            echo "initialized=true" >> $GITHUB_OUTPUT
+            echo "✅ Repository is initialized"
+          else
+            echo "initialized=false" >> $GITHUB_OUTPUT
+            echo "⏸️ Repository not yet initialized"
+          fi
+
+  check-repo-state:
+    name: "Check Repository"
+    needs: check-initialization
+    if: needs.check-initialization.outputs.initialized == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      is_initialized: ${{ steps.check_init.outputs.initialized }}
+      is_java_repo: ${{ steps.check_java.outputs.is_java }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+
+      - name: "Check Repository Initialization"
+        id: check_init
+        run: |
+          if [ -f "pom.xml" ] || [ -d "src" ]; then
+            echo "initialized=true" >> $GITHUB_OUTPUT
+          else
+            echo "initialized=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: "Check if Java Repository"
+        id: check_java
+        run: |
+          if [ -f "pom.xml" ] || [ -n "$(find . -name 'pom.xml' -type f)" ]; then
+            echo "is_java=true" >> $GITHUB_OUTPUT
+          else
+            echo "is_java=false" >> $GITHUB_OUTPUT
+          fi
+
+  check-paths:
+    name: "Check Paths"
+    needs: check-initialization
+    if: needs.check-initialization.outputs.initialized == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.filter.outputs.should_run }}
+      borrow: ${{ steps.filter.outputs.borrow }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+        with:
+          fetch-depth: 0
+
+      - name: "Check for build-relevant changes"
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          # One classifier for pull requests and pushes. A config-only pull request skips the build;
+          # a config-only push still builds, so a release merge has images to retag, but never borrows.
+          case "$EVENT" in
+            pull_request) BASE="$PR_BASE"; HEAD="$PR_HEAD" ;;
+            push) BASE="$PUSH_BEFORE"; HEAD="$PUSH_AFTER" ;;
+            *) BASE=""; HEAD="" ;;
+          esac
+
+          CHANGED_FILES=""
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            CHANGED_FILES=$(git diff --name-only --no-renames "$BASE" "$HEAD" || echo "")
+          fi
+
+          CONFIG_ONLY=false
+          if [ -n "$CHANGED_FILES" ]; then
+            CONFIG_ONLY=true
+            # .mvn/ and .spi/ are never config-only: they control the build and acceptance contract.
+            while IFS= read -r file; do
+              case "$file" in .mvn/*|.spi/*) CONFIG_ONLY=false; break ;; esac
+              # Legal notices change no code. The image ships them, and the push to main still builds it.
+              # A deleted one breaks the Dockerfile's COPY, so only a file that still exists skips the build.
+              case "$file" in */*) ;; LICENSE|NOTICE|NOTICE-OSDU-SPI) git cat-file -e "$HEAD:$file" 2>/dev/null && continue ;; esac
+              if echo "$file" | grep -qE '^(\.github/|devops/|docs/|\.)|\.md$'; then
+                continue
+              fi
+              CONFIG_ONLY=false
+              break
+            done <<< "$CHANGED_FILES"
+          fi
+
+          if [ "$CONFIG_ONLY" = "true" ]; then
+            BORROW=false
+            if [ "$EVENT" = "push" ]; then SHOULD_RUN=true; else SHOULD_RUN=false; fi
+          else
+            BORROW=true
+            SHOULD_RUN=true
+          fi
+
+          echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
+          echo "borrow=$BORROW" >> "$GITHUB_OUTPUT"
+          if [ -z "$CHANGED_FILES" ]; then
+            echo "Build-relevant: $EVENT trigger, changed files not determined"
+          elif [ "$CONFIG_ONLY" = "false" ]; then
+            echo "Build-relevant: code changes detected"
+          elif [ "$SHOULD_RUN" = "true" ]; then
+            echo "Building without a borrow: only release, config, docs or legal notice paths changed"
+          else
+            echo "Skipping build: only config, docs or legal notice paths changed"
+          fi

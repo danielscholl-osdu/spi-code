@@ -13,6 +13,13 @@ import type {
   TemplateProofFact,
 } from "../facts.js";
 import { ForgeError, type Gh } from "../forge.js";
+import {
+  mergeDeltaSchema,
+  readBorrowEvidence,
+  readReleaseEvidence,
+  releaseMarkerSchema,
+  rulesValueSchema,
+} from "./borrow.js";
 import { dependabotChanged } from "../model/next-sync.js";
 import { semverCmp } from "../model/stack.js";
 import { consequenceOf } from "../model/template.js";
@@ -101,6 +108,9 @@ export const templateStateSchema: z.ZodType<TemplateState> = z.record(z.string()
     proofRunsSchema,
     proofStatusesSchema,
     variablesSchema,
+    rulesValueSchema,
+    mergeDeltaSchema,
+    releaseMarkerSchema,
     z.string(),
     z.boolean(),
     z.array(z.string()),
@@ -122,6 +132,7 @@ const TREE_JQ = "{truncated: (.truncated // false), paths: [.tree[]? | .path]}";
 const contentSchema = z.object({ text: z.string() });
 const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const LABEL_TAGS = 5;
+const BORROW_WINDOW_MS = 7 * 86_400_000;
 export const TEMPLATE_COMPARE_PAGES = 10;
 
 function proofDelta(
@@ -318,7 +329,11 @@ export async function readTemplate(
     return short(marker);
   }
 
-  const markers = [...new Set(ctx.fleet.forks.map((f) => repos[f.repo]?.marker).filter((m): m is string => !!m))];
+  const releases = await readReleaseEvidence(gh, repos, ctx.fleet.forks, read);
+  const markers = [...new Set([
+    ...ctx.fleet.forks.map((f) => repos[f.repo]?.marker),
+    ...Object.values(releases).map(({ marker }) => marker),
+  ].filter((m): m is string => !!m))];
   const markerChanges: Record<string, TemplateChange> = {};
   for (const marker of markers) {
     const path = comparePath(marker, head);
@@ -904,6 +919,10 @@ export async function readTemplate(
       facts.proofs[templateProofKey(repo, pr.number)] = proof;
     }
   }
+  const borrow = await readBorrowEvidence(
+    ctx, gh, repos, facts, releases, read, ctx.clock.now().getTime() - BORROW_WINDOW_MS,
+  );
+  if (Object.keys(borrow).length > 0) facts.borrow = borrow;
   facts.reads = [...new Map(reads.map((r) => [`${r.source}:${r.object}`, r])).values()];
   return facts;
 }

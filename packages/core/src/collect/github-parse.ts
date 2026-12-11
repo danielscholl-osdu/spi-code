@@ -111,6 +111,7 @@ interface RawRepo {
       headRefName: string;
       baseRefName: string;
       author?: { login?: string } | null;
+      mergeCommit?: { oid?: string } | null;
     } | null)[];
   };
   pastIssues?: {
@@ -309,6 +310,7 @@ function parsePastPrs(raw: RawRepo["pastPrs"]): PastPrFact[] | undefined {
     mergedAt: p.mergedAt ?? undefined,
     closedAt: p.closedAt ?? undefined,
     ...(p.author?.login ? { author: p.author.login } : {}),
+    ...(p.mergeCommit?.oid ? { mergeSha: p.mergeCommit.oid } : {}),
   }));
 }
 

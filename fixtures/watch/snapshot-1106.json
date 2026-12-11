@@ -10143,6 +10143,11 @@
               "label": "v1.4.0 +80",
               "at": "2026-11-05T16:31:10Z"
             },
+            "lanes": {
+              "borrows": true,
+              "busy": 0,
+              "cap": 5
+            },
             "changes": [
               {
                 "step": "+80",

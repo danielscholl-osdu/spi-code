@@ -112,7 +112,8 @@ describe("the states dev/states.ts replays", () => {
       return [r?.phase, r?.next];
     };
     expect(phase(readyFacts())).toEqual(["ready", "start"]);
-    expect(phase(rollingFacts())).toEqual(["rolling", "merge"]);
+    expect(phase(rollingFacts({}))).toEqual(["rolling", "merge"]);
+    expect(phase(rollingFacts())).toEqual(["rolling", "wait"]);
     expect(phase(stoppedFacts())).toEqual(["stopped", "stopped"]);
     expect(phase(environmentFacts())).toEqual(["rolling", "rerun"]);
     expect(phase(heldFacts())).toEqual(["rolling", "env"]);

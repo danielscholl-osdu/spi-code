@@ -39,7 +39,7 @@ const ISSUES = `issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, dir
 } }`;
 
 const PAST_PULLS = `pastPrs: pullRequests(states: [MERGED, CLOSED], first: ${PAST_PR_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
-  number title url createdAt updatedAt mergedAt closedAt headRefName baseRefName author { login }
+  number title url createdAt updatedAt mergedAt closedAt headRefName baseRefName author { login } mergeCommit { oid }
 } }`;
 
 export const CLOSED_ISSUE_PAGE = 20;

@@ -1,40 +1,45 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Facts, RunFact } from "../facts.js";
+import type { PastPrFact, RunFact } from "../facts.js";
 import { classifyPr } from "./attribution.js";
 import type { LineModel } from "./lines.js";
 import type { RolloutModel } from "./rollout.js";
+
+export function latestTemplateMerge(
+  past: readonly PastPrFact[] | undefined,
+  since?: number,
+): PastPrFact | undefined {
+  return (past ?? [])
+    .filter(
+      (pr) =>
+        pr.mergedAt &&
+        classifyPr(pr) === "template" &&
+        (since === undefined || Date.parse(pr.mergedAt) >= since),
+    )
+    .sort((a, b) => Date.parse(b.mergedAt as string) - Date.parse(a.mergedAt as string))[0];
+}
 
 function green(run: RunFact | undefined): boolean {
   return run?.status === "completed" && run.conclusion === "success";
 }
 
-// Forks verified on the target template revision (PS-09, PS-18): on the target, with a green
-// main run since the template merge. Being on the revision is not enough, nor is a merged PR.
-export function verifiedForks(
-  lines: readonly LineModel[],
-  rollout?: RolloutModel,
-  runs?: Facts["runs"]["data"],
-): number {
+// Forks verified on the target template revision (PS-09, PS-18): on the target, with a green main
+// run on the recorded merge SHA. A path-filtered merge settles a fork but is never counted here.
+export function verifiedForks(lines: readonly LineModel[], rollout?: RolloutModel): number {
   if (rollout) {
-    return rollout.forks.filter((fork) => {
-      if (!fork.onTarget) return false;
-      if (fork.mainRun) return green(fork.mainRun);
-      const mergedAt = fork.merged?.at;
-      return mergedAt !== undefined && (runs?.[fork.repo]?.main.some(
-        (run) => green(run) && Date.parse(run.createdAt) >= Date.parse(mergedAt),
-      ) ?? false);
-    }).length;
+    return rollout.forks.filter(
+      (fork) =>
+        fork.onTarget && fork.settle?.state === "settled" && fork.settle.how === "green",
+    ).length;
   }
   return lines.filter((line) => {
-    const merged = (line.past ?? [])
-      .flatMap((pr) => pr.mergedAt && classifyPr(pr) === "template" ? [Date.parse(pr.mergedAt)] : []);
+    const merge = latestTemplateMerge(line.past);
     return (
       line.template.behind === 0 &&
       green(line.mainRun) &&
-      merged.length > 0 &&
-      Date.parse(line.mainRun?.createdAt ?? "") >= Math.max(...merged)
+      merge?.mergeSha !== undefined &&
+      line.mainRun?.sha === merge.mergeSha
     );
   }).length;
 }

@@ -73,6 +73,7 @@ function adopt(f: Facts, name: string, status: "in_progress" | "completed", conc
       base: "main",
       createdAt: "2026-11-06T12:00:00Z",
       mergedAt: "2026-11-06T12:01:00Z",
+      mergeSha: run.sha,
     },
   ];
   runs.main = [{ ...run, status, conclusion, createdAt: "2026-11-06T12:02:00Z" }];
@@ -561,8 +562,7 @@ describe("Template reading", () => {
             conclusion: "success",
             createdAt: "2026-11-06T13:30:00Z",
           });
-        if (beforeMerge)
-          runs.main = runs.main.map((run) => ({ ...run, createdAt: "2026-11-06T11:50:00Z" }));
+        if (beforeMerge) runs.main = runs.main.map((run) => ({ ...run, sha: "f".repeat(40) }));
       });
     const pending = merged("in_progress");
     expect(pending.model.rollout?.merged).toBe(1);
@@ -655,20 +655,21 @@ describe("Template reading", () => {
       base: "main",
       createdAt: "2026-11-06T12:00:00Z",
       mergedAt,
+      mergeSha: mainRun.sha,
     };
-    const read = (createdAt: string, past = [merged]) =>
+    const read = (sha: string, past = [merged]) =>
       verifiedForks([
         {
           ...line,
           template: { ...line.template, behind: 0 },
           past,
-          mainRun: { ...mainRun, status: "completed", conclusion: "success", createdAt },
+          mainRun: { ...mainRun, status: "completed", conclusion: "success", sha },
         },
         ...model.lines.slice(1),
       ]);
-    expect(read("2026-11-06T12:02:00Z")).toBe(1);
-    expect(read("2026-11-06T12:00:00Z")).toBe(0);
-    expect(read("2026-11-06T12:02:00Z", [])).toBe(0);
+    expect(read(mainRun.sha)).toBe(1);
+    expect(read("f".repeat(40))).toBe(0);
+    expect(read(mainRun.sha, [])).toBe(0);
   });
 
   it("uses only failed or cut contributing reads for the qualifier", () => {

@@ -10,6 +10,7 @@ import type { DeploymentFact, DeploymentRead, Facts } from "../facts.js";
 import { toolchainCampaigns } from "./campaigns.js";
 import type { DismissEntry } from "./dismiss.js";
 import { buildGates, type Gates } from "./gates.js";
+import { borrowOf, releaseOf } from "./borrow.js";
 import { type LaneLoad, laneLoad } from "./lanes.js";
 import { buildLine, type LineModel, upstreamStation } from "./lines.js";
 import { withoutNoise } from "./noise.js";
@@ -28,7 +29,7 @@ import {
   templateMarkerRead,
 } from "./template.js";
 import { buildUpstream, type UpstreamModel } from "./upstream.js";
-import { verifiedForks } from "./verified.js";
+import { latestTemplateMerge, verifiedForks } from "./verified.js";
 import { buildWork, type WorkModel } from "./work.js";
 import type { SweepReads } from "../sweep/index.js";
 
@@ -189,12 +190,30 @@ export function buildModel(
     filters: facts.radar.data?.filters,
     synced: facts.template.data?.synced,
   }, context);
+  const effective = { target: template.target, history: template.history, ahead: template.ahead };
+  const borrows = Object.fromEntries(template.rows.map((row) => {
+    const merge = template.target
+      ? latestTemplateMerge(
+          lines.find((line) => line.fork.id === row.service)?.past,
+          Date.parse(template.target.at),
+        )
+      : undefined;
+    return [row.repo, borrowOf({
+      row,
+      repo: repos[row.repo],
+      facts: facts.template.data,
+      templateHead: template.head?.sha,
+      mergeSha: merge?.mergeSha,
+      reads: opts.reads?.template,
+    })];
+  }));
   const lanes = laneLoad({
     repos,
     runs: facts.runs.data,
     prsRead: !!facts.github.data,
     dispatched: opts.dispatched,
     pressed: opts.pressed,
+    borrows,
   }, context);
   const rollout = buildRollout({
     template,
@@ -204,10 +223,24 @@ export function buildModel(
     ordering: context.rollout?.ordering,
     held: heldText(stack),
     radar,
+    borrows,
+    runsRead: Object.fromEntries(
+      forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
+    ),
+    releases: Object.fromEntries(
+      forks.map(({ repo }) => [repo, releaseOf({
+        repo: repos[repo],
+        facts: facts.template.data,
+        target: effective,
+        githubRead: templateMarkerRead(opts.reads?.github, repo, "read"),
+        reads: opts.reads?.template,
+      })]),
+    ),
+    pressed: opts.pressed,
     now,
   }, context);
   template.verified = rollout
-    ? verifiedForks(lines, rollout, facts.runs.data)
+    ? verifiedForks(lines, rollout)
     : template.target
       ? verifiedForks(lines)
       : 0;

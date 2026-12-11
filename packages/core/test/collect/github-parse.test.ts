@@ -82,6 +82,17 @@ describe("GraphQL query", () => {
                 closedAt: "2026-09-30T01:33:00Z",
                 headRefName: "sync/upstream-20260930",
                 baseRefName: "fork_upstream",
+                mergeCommit: { oid: "a".repeat(40) },
+              },
+              {
+                number: 22,
+                title: "Sync with upstream",
+                url: "u22",
+                createdAt: "2026-09-30T02:08:00Z",
+                mergedAt: "2026-09-30T03:33:00Z",
+                headRefName: "sync/upstream-20260930b",
+                baseRefName: "fork_upstream",
+                mergeCommit: null,
               },
             ],
           },
@@ -104,7 +115,12 @@ describe("GraphQL query", () => {
     expect(stack?.releases).toEqual([{ tag: "v0.28.3", at: "2026-10-13T00:18:28Z", url: "u3" }]);
     expect(stack?.schedules).toEqual({ refresh: ["0 4 * * 1-5"], upgrade: [], smoke: [] });
     const legal = facts.repos["Azure/osdu-spi-legal"];
-    expect(legal?.pastPrs?.[0]).toMatchObject({ number: 21, head: "sync/upstream-20260930" });
+    expect(legal?.pastPrs?.[0]).toMatchObject({
+      number: 21,
+      head: "sync/upstream-20260930",
+      mergeSha: "a".repeat(40),
+    });
+    expect(legal?.pastPrs?.[1]).not.toHaveProperty("mergeSha");
     expect(legal?.pastIssues?.[0]).toMatchObject({ number: 9, labels: ["conflict"] });
     expect(legal?.releases).toBeUndefined();
   });

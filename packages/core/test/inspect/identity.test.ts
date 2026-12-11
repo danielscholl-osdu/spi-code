@@ -28,7 +28,7 @@ import { FIXTURE_NOW, fixtureFacts, laneFacts, proveTemplateFacts } from "../har
 // admission.
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
-  models: "41e71b7c051d5b69e46a4759d9af5311e349c3d06608d8659f7e23f28ca65555",
+  models: "7507083f00c90fc15388de95e16a69e533806412369e13df8a07fb7ce618cb8c",
   inspections: "a9258114df19f166d526353d3056c2db34af5392a44ec00edcc21459830f7a80",
   actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",

@@ -8,6 +8,7 @@ import { type Judgement, judgeRun, type OrderRule } from "../rollout.js";
 import { failedJobs, type RerunJudgement, rerunRule } from "./rerun-rule.js";
 import { names, stamp, timeClause } from "../util.js";
 import { classifyPr } from "./attribution.js";
+import { type ForkBorrow, forkBorrow, type ReleaseState } from "./borrow.js";
 import { latestChecks } from "./checks.js";
 import { type LaneLoad, laneRoom } from "./lanes.js";
 import type { LineModel } from "./lines.js";
@@ -21,6 +22,7 @@ import {
   type TemplateModel,
   type TemplateRow,
 } from "./template.js";
+import { type CampaignMerge, type Settlement, settledDone, settleMerge } from "./settled.js";
 import type { TemplateReviewPosition } from "./template-proof.js";
 
 export type RolloutPhase = "ready" | "rolling" | "stopped" | "done";
@@ -79,6 +81,12 @@ export interface RolloutFork {
   // The template-sync merge this fork's main runs on, and the main run it started.
   merged?: { at: string; number: number; url: string };
   mainRun?: RunFact;
+  // What the fork's latest merge in the campaign has proved: absent when it owes nothing.
+  settle?: Settlement;
+  borrow: ForkBorrow;
+  release: ReleaseState;
+  // The planned merge wave, numbered from 1 until M4 records waves; `after` names what holds it.
+  wave?: { n: number; after?: string };
   validation: Cell;
   review: Cell;
   merge: Cell;
@@ -123,6 +131,8 @@ export interface RolloutModel {
   consequences: Consequence[];
   // The change reaches images, actions or workflows, so each PR and each merge borrows a lane.
   borrows: boolean;
+  // Forks of the last wave that cannot be proved settled: the next merge move waits on them.
+  hold?: { service: string; reason: string; atLeast?: true }[];
   lanes: {
     cap: number | null;
     busy: number;
@@ -151,6 +161,8 @@ export interface RolloutModel {
   started?: string;
   finished?: string;
   released: number;
+  // Some forks' release or marker was not read, so the count is a lower bound.
+  releasedAtLeast?: true;
   rerunsUsed: string[];
   schedule: {
     upstream?: string;
@@ -169,7 +181,6 @@ export interface RolloutModel {
 const STOP_WINDOW_MS = 7 * 86_400_000;
 // A finished rollout stays on the board this long, to offer Fleet Release.
 const DONE_WINDOW_MS = 24 * 3_600_000;
-const BORROWING: ReadonlyArray<Consequence> = Object.freeze(["images", "actions", "workflows"]);
 const VALIDATION = "Validation";
 
 function cell(text: string, tone: CellTone, url?: string, note?: string): Cell {
@@ -180,14 +191,6 @@ function lastMerge(past: readonly PastPrFact[] | undefined): PastPrFact | undefi
   return (past ?? [])
     .filter((p) => p.mergedAt && classifyPr(p) === "template")
     .sort((a, b) => Date.parse(b.mergedAt as string) - Date.parse(a.mergedAt as string))[0];
-}
-
-// The newest main run since the merge; a later push may have superseded the merge run.
-function mergeRun(runs: ForkRuns | undefined, mergedAt: string): RunFact | undefined {
-  const latest = runs?.main[0];
-  if (!latest) return undefined;
-  const lag = Date.parse(latest.createdAt) - Date.parse(mergedAt);
-  return lag >= -60_000 ? latest : undefined;
 }
 
 function lastGoodBefore(runs: ForkRuns | undefined, at: string): RolloutFork["lastGood"] {
@@ -221,6 +224,21 @@ function mainCell(run: RunFact | undefined, judgement: Judgement | undefined, no
   return judgement.class === "environment"
     ? cell("env", "warn", run.url, `main run hit an environment failure on attempt ${run.attempt}`)
     : cell("red", "bad", run.url);
+}
+
+function settleCell(
+  settle: Settlement | undefined,
+  run: RunFact | undefined,
+  judgement: Judgement | undefined,
+  now: Date,
+  context: CoreContext,
+): Cell {
+  if (run) return mainCell(run, judgement, now, context);
+  if (settle?.state === "settled")
+    return cell("unvalidated", "idle", undefined, "path-filtered push: no main run expected");
+  if (settle?.state === "pending") return cell("waiting", "run", undefined, "main run not started yet");
+  if (settle?.state === "held") return cell("unread", "idle", undefined, settle.reason);
+  return cell("·", "idle");
 }
 
 function validationCell(
@@ -347,6 +365,34 @@ function latest(times: readonly (string | undefined)[]): string | undefined {
   return ok.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 }
 
+// Numbers the merges still to come: a borrowing merge takes one of the cap's places in a wave, and a
+// fork behind an ordering rule goes after its predecessors. Waves are drawn only when there is more
+// than one, and never on a fork whose borrow fact was not read, since a paced plan would be a guess.
+// `offset` counts the wave already merged, which M4 will replace with the ledger's own numbers.
+function planWaves(forks: readonly RolloutFork[], cap: number | null, offset: number): number | null {
+  const wave = new Map<string, number>();
+  const filled = new Map<number, number>();
+  const coming = forks.filter((f) => !f.onTarget && !f.red && !f.skip && f.stage !== "Not read");
+  for (const f of [...coming.filter((c) => c.heldBy.length === 0), ...coming.filter((c) => c.heldBy.length > 0)]) {
+    let n = Math.max(1, ...f.heldBy.map((a) => (wave.get(a) ?? 0) + 1));
+    const lane = cap !== null && f.borrow.merge;
+    while (lane && (filled.get(n) ?? 0) >= cap) n++;
+    wave.set(f.service, n);
+    if (lane) filled.set(n, (filled.get(n) ?? 0) + 1);
+  }
+  const count = wave.size > 0 ? Math.max(...wave.values()) : null;
+  if (count === null || count < 2) return count;
+  for (const f of coming) {
+    if (cap !== null && !f.borrow.proved.merge) continue;
+    const n = (wave.get(f.service) as number) + offset;
+    f.wave = {
+      n,
+      ...(f.heldBy.length > 0 ? { after: `Wave ${n}: merges after ${names(f.heldBy)} are settled` } : {}),
+    };
+  }
+  return count;
+}
+
 // The rollout of osdu-spi main to the fleet, or undefined when main carries nothing a
 // fork lacks that reaches it and no rollout has just stopped or finished.
 export function buildRollout(input: {
@@ -358,6 +404,11 @@ export function buildRollout(input: {
   // Why the shared environment takes no new lanes right now, when it is held.
   held?: string;
   radar?: RadarModel;
+  // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
+  borrows?: Record<string, ForkBorrow>;
+  runsRead?: Record<string, boolean>;
+  releases?: Record<string, ReleaseState>;
+  pressed?: Record<string, string>;
   now: Date;
 }, context: CoreContext): RolloutModel | undefined {
   const { template: t, lines, runs, lanes, now } = input;
@@ -371,9 +422,6 @@ export function buildRollout(input: {
   const consequences = (
     ["images", "actions", "workflows", "settings", "fork resources"] as const
   ).filter((c) => found.has(c));
-  const borrows =
-    consequences.some((c) => BORROWING.includes(c)) ||
-    reaching.some((c) => c.consequences === null);
 
   const byService = new Map(lines.map((l) => [l.fork.id, l]));
   const forks: RolloutFork[] = t.rows.map((row) => {
@@ -395,7 +443,33 @@ export function buildRollout(input: {
       !row.prsIncomplete &&
       (!t.nextSyncProjection || prediction?.state === "nothing");
     const merge = lastMerge(line?.past);
-    const run = merge?.mergedAt ? mergeRun(forkRuns, merge.mergedAt) : undefined;
+    const borrow = input.borrows?.[row.repo] ?? forkBorrow(undefined, undefined);
+    const recentMerge =
+      !!merge?.mergedAt && now.getTime() - Date.parse(merge.mergedAt) <= STOP_WINDOW_MS;
+    const campaign: CampaignMerge | undefined =
+      merge?.mergedAt && recentMerge
+        ? {
+            number: merge.number,
+            at: merge.mergedAt,
+            url: merge.url,
+            ...(merge.mergeSha ? { sha: merge.mergeSha } : {}),
+          }
+        : undefined;
+    const judged = campaign
+      ? settleMerge({
+          merge: campaign,
+          runs: forkRuns,
+          runsRead: input.runsRead?.[row.repo] ?? forkRuns !== undefined,
+          borrow,
+          now,
+        })
+      : undefined;
+    // A merge belongs to the campaign once the target existed; a red one stays until its fork settles again.
+    const settle =
+      campaign && (Date.parse(campaign.at) >= Date.parse(target.at) || judged?.state === "red")
+        ? judged
+        : undefined;
+    const run = settle && "run" in settle ? settle.run : undefined;
     const jobs = run ? forkRuns?.mainRunJobs?.[String(run.id)] : undefined;
     const failed = failedJobs(jobs);
     const rerun =
@@ -447,16 +521,14 @@ export function buildRollout(input: {
       !!row.pr && !carries && !olderTarget;
     const prsUnread = !row.pr && row.prsIncomplete === true;
     const stopped = !!red && judgement?.response !== "rerun-failed";
-    const verified =
-      onTarget && run?.status === "completed" && run.conclusion === "success";
     const stage: RolloutStage = stopped
       ? "Stopped"
       : row.behind === undefined || markerUnread || prsUnread || predictionUnread
         ? "Not read"
         : onTarget
-          ? merge?.mergedAt && !verified
-            ? "Verify"
-            : "Current"
+          ? settledDone(settle)
+            ? "Current"
+            : "Verify"
           : !carries
             ? "Deliver"
             : gates.length === 0
@@ -469,7 +541,13 @@ export function buildRollout(input: {
           ? `PR carries ${/\+\d+$/.exec(olderTarget)?.[0] ?? olderTarget}`
           : onTarget && templateOnlyAhead
             ? "template only ahead"
-          : undefined;
+            : settle?.state === "settled" && onTarget
+              ? settle.how === "unvalidated"
+                ? "unvalidated"
+                : "green on main"
+              : settle?.state === "held" && onTarget
+                ? settle.reason
+                : undefined;
     const fork: RolloutFork = {
       service: row.service,
       repo: row.repo,
@@ -483,10 +561,13 @@ export function buildRollout(input: {
         ? { merged: { at: merge.mergedAt, number: merge.number, url: merge.url } }
         : {}),
       ...(run && (onTarget || red) ? { mainRun: run } : {}),
+      ...(settle ? { settle } : {}),
+      borrow,
+      release: input.releases?.[row.repo] ?? "unread",
       validation: onTarget ? cell("green", "ok") : v.cell,
       review: onTarget ? cell("reviewed", "ok") : carries ? reviewCell(row) : cell("·", "idle"),
       merge: cell("·", "idle"),
-      main: onTarget || red ? mainCell(run, judgement, now, context) : cell("·", "idle"),
+      main: onTarget || red ? settleCell(settle, run, judgement, now, context) : cell("·", "idle"),
       ready: carries && gates.length === 0,
       stage,
       gates,
@@ -505,10 +586,7 @@ export function buildRollout(input: {
             return good ? { lastGood: good } : {};
           })()
         : {}),
-      released:
-        !!merge?.mergedAt &&
-        !!line?.release?.at &&
-        Date.parse(line.release.at) > Date.parse(merge.mergedAt),
+      released: input.releases?.[row.repo] === "at",
       unread: row.behind === undefined || markerUnread || predictionUnread,
       ...(() => {
         const mirror = forkOf(row.repo, context.fleet.forks)?.mirror;
@@ -522,14 +600,23 @@ export function buildRollout(input: {
   });
 
   const green = (f: RolloutFork) =>
-    f.onTarget && f.mainRun?.status === "completed" && f.mainRun.conclusion === "success";
+    f.onTarget && f.settle?.state === "settled" && f.settle.how === "green";
+  const settled = (f: RolloutFork) => f.onTarget && settledDone(f.settle);
+  // Nothing to take a lane: every fork is settled, or its PR and merge are proved not to borrow.
+  const takesLane = (f: RolloutFork) =>
+    settled(f)
+      ? f.borrow.merge && f.borrow.proved.merge
+      : f.onTarget
+        ? f.borrow.merge
+        : f.borrow.pr || f.borrow.merge;
+  const borrows = forks.some(takesLane);
   const ordering = (input.ordering ?? []).filter((r) => forks.some((f) => f.service === r.service));
-  for (const rule of ordering) {
+  for (const rule of borrows ? ordering : []) {
     const fork = forks.find((f) => f.service === rule.service);
     if (!fork || fork.onTarget) continue;
     fork.heldBy = rule.after.filter((a) => {
       const before = forks.find((f) => f.service === a);
-      return before !== undefined && !green(before);
+      return before !== undefined && !settled(before);
     });
   }
 
@@ -538,6 +625,7 @@ export function buildRollout(input: {
   const merged = forks.filter((f) => f.onTarget).length;
   const allOn = forks.every((f) => f.onTarget);
   const lastMerged = latest(forks.map((f) => f.merged?.at));
+  const finished = latest(forks.map((f) => (f.settle?.state === "settled" ? f.settle.at : undefined)));
   const recentDone =
     allOn && !!lastMerged && now.getTime() - Date.parse(lastMerged) <= DONE_WINDOW_MS;
   const provedTemplateOnly =
@@ -556,7 +644,7 @@ export function buildRollout(input: {
   const phase: RolloutPhase =
     stops.length > 0
       ? "stopped"
-      : allOn && forks.every(green)
+      : forks.every(settled)
         ? "done"
         : merged === 0 && !moving
           ? "ready"
@@ -573,8 +661,35 @@ export function buildRollout(input: {
       (phase !== "stopped" || stoppedHere.has(f.service)) &&
       !lanes.inflight.some((l) => l.repo === f.repo),
   );
-  const mergeNext = mergeable.slice(0, Math.min(mergeable.length, room));
-  const mergeWaits = mergeable.slice(mergeNext.length);
+  // The last wave is every fork merged since the campaign started, until M4 records waves; a press
+  // the sweep has not seen land is a member too.
+  const hold = phase === "stopped" ? [] : forks.flatMap((f) => {
+    const sent = input.pressed?.[f.repo];
+    if (sent && (!f.settle || (f.merged && Date.parse(f.merged.at) < Date.parse(sent)))) {
+      return [{ service: f.service, reason: "merge not seen yet" }];
+    }
+    return f.settle && f.settle.state !== "settled"
+      ? [{
+          service: f.service,
+          reason:
+            f.settle.state === "held"
+              ? f.settle.reason
+              : f.settle.state === "red"
+                ? "main run red"
+                : f.settle.why === "running"
+                  ? "main run running"
+                  : f.settle.why === "filtered"
+                    ? "path-filtered push inside the grace"
+                    : "main run not started",
+          ...(f.settle.state === "held" && f.settle.atLeast ? { atLeast: true as const } : {}),
+        }]
+      : [];
+  });
+  const lanePicks = mergeable.filter((f) => f.borrow.merge);
+  const laneNext = hold.length > 0 ? [] : lanePicks.slice(0, Math.min(lanePicks.length, room));
+  const mergeNext =
+    hold.length > 0 ? [] : mergeable.filter((f) => !f.borrow.merge || laneNext.includes(f));
+  const mergeWaits = mergeable.filter((f) => !mergeNext.includes(f));
   const dispatchable =
     phase === "stopped"
       ? []
@@ -588,7 +703,7 @@ export function buildRollout(input: {
             f.validation.tone !== "run" &&
             !lanes.inflight.some((l) => l.repo === f.repo),
         );
-  const left = Math.max(0, room - mergeNext.length);
+  const left = Math.max(0, room - laneNext.length);
   const dispatchNext = dispatchable.slice(0, Math.min(dispatchable.length, left));
   const dispatchWaits = dispatchable.slice(dispatchNext.length);
 
@@ -600,7 +715,14 @@ export function buildRollout(input: {
         ? cell("env", "idle", undefined, "merges once the environment is deployable")
         : cell("next", "warn", undefined, "merges on the next press");
     }
-    for (const f of mergeWaits) f.merge = cell("lane", "idle", undefined, "merge waits for a lane");
+    for (const f of mergeWaits) {
+      f.merge =
+        input.held && borrows
+          ? cell("env", "idle", undefined, "merges once the environment is deployable")
+          : hold.length > 0
+            ? cell("held", "idle", undefined, `merges after ${names(hold.map((h) => h.service))} settle`)
+            : cell("lane", "idle", undefined, "merge waits for a lane");
+    }
     for (const f of forks) {
       if (f.onTarget || !f.carries || f.heldBy.length === 0) continue;
       f.merge = cell("held", "idle", undefined, `merges after ${names(f.heldBy)}`);
@@ -617,20 +739,19 @@ export function buildRollout(input: {
   }
 
   // A PR still to validate takes a lane for that and one for its merge; a green one only the merge.
-  const needed = borrows
-    ? forks.reduce((n, f) => {
-        if (f.onTarget) return n;
-        if (f.carries && f.validation.tone === "ok") return n + 1;
-        return n + 2;
-      }, 0)
-    : 0;
+  const needed = forks.reduce((n, f) => {
+    if (f.onTarget) return n;
+    const own = f.carries && f.validation.tone === "ok" ? 0 : f.borrow.pr ? 1 : 0;
+    return n + own + (f.borrow.merge ? 1 : 0);
+  }, 0);
   const togo = forks.filter((f) => !f.onTarget).length;
+  const waves = planWaves(forks, borrows ? lanes.cap : null, forks.some((f) => f.settle) ? 1 : 0);
   const fire = nextFire(toCrons([SYNC_UPSTREAM_CRON]), now);
   const stepFrom = t.steps[t.steps.length - 1];
   const sync = (l: LineModel) => (l.upstream?.commits.length ?? 0) > 0;
 
   // An environment failure is re-run once, after the other lanes drain.
-  const drained = lanes.inflight.length === 0 && !lanes.unread && !input.held;
+  const drained = lanes.inflight.length === 0 && !lanes.unread && !(input.held && borrows);
   const envReruns = forks.flatMap((f) => (f.env ? [f.env] : []));
   const reviewNext = forks.filter(
     (f) =>
@@ -653,7 +774,7 @@ export function buildRollout(input: {
             : "stopped"
         : mergeNext.length > 0
           ? "merge"
-          : reviewNext.length > 0
+          : reviewNext.length > 0 && hold.length === 0
             ? "review"
           : dispatchNext.length > 0
             ? phase === "ready"
@@ -667,6 +788,7 @@ export function buildRollout(input: {
   // A held environment takes no new lane: nothing that deploys is offered until it reads deployable.
   const next: RolloutNext =
     input.held &&
+    borrows &&
     ["start", "review", "merge", "dispatch", "rerun", "retarget", "wait"].includes(chosen)
       ? "env"
       : chosen;
@@ -694,12 +816,13 @@ export function buildRollout(input: {
     reaching: reaching.length,
     consequences,
     borrows,
+    ...(hold.length > 0 ? { hold } : {}),
     lanes: {
       cap: lanes.cap,
       busy: lanes.inflight.length,
       room: Number.isFinite(room) ? room : togo,
       needed,
-      waves: lanes.cap ? Math.ceil(togo / lanes.cap) : null,
+      waves,
       ...(lanes.unread ? { unread: lanes.unread } : {}),
     },
     ordering,
@@ -729,8 +852,9 @@ export function buildRollout(input: {
       );
       return started ? { started } : {};
     })(),
-    ...(phase === "done" && lastMerged ? { finished: lastMerged } : {}),
+    ...(phase === "done" && finished ? { finished } : {}),
     released: forks.filter((f) => f.released).length,
+    ...(forks.some((f) => f.release === "unread") ? { releasedAtLeast: true as const } : {}),
     rerunsUsed: forks
       .filter((f) => f.onTarget && (f.mainRun?.attempt ?? 1) > 1)
       .map((f) => f.service),

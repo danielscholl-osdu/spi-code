@@ -309,6 +309,7 @@ export function unverifiedForkInput(): WatchInput {
         base: "main",
         createdAt: "2026-11-06T12:00:00Z",
         mergedAt: "2026-11-06T12:01:00Z",
+        mergeSha: run.sha,
       },
     ];
     forkRuns.main = [
@@ -441,6 +442,8 @@ function morningInput(adopted: number): WatchInput {
       }));
     }
     const main = runs.main[0];
+    const merge = repo.pastPrs?.find((past) => past.head.startsWith("template-sync/"));
+    if (merge && main) merge.mergeSha = main.sha;
     runs.mainRunJobs = main
       ? {
           [main.id]: [

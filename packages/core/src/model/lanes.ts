@@ -3,6 +3,8 @@
 
 import type { CoreContext } from "../context.js";
 import type { ForkRuns, RepoFact } from "../facts.js";
+import { classifyPr } from "./attribution.js";
+import type { ForkBorrow } from "./borrow.js";
 import { latestChecks } from "./checks.js";
 
 // The workflow whose PR and main runs borrow the shared environment.
@@ -42,15 +44,19 @@ export function laneLoad(input: {
   prsRead: boolean;
   dispatched?: Record<string, string>;
   pressed?: Record<string, string>;
+  // A template PR or merge proved not to borrow holds no lane while its Validation runs.
+  borrows?: Record<string, ForkBorrow>;
 }, context: CoreContext): LaneLoad {
   const inflight: LaneInFlight[] = [];
   const claims: LaneInFlight[] = [];
   for (const fork of context.fleet.forks) {
     const runs = input.runs?.[fork.repo];
+    const borrow = input.borrows?.[fork.repo];
     // fork_upstream builds core only and never borrows the environment.
     const pending = (input.repos[fork.repo]?.prs ?? []).find(
       (pr) =>
         pr.base !== "fork_upstream" &&
+        !(borrow?.pr === false && classifyPr(pr) === "template") &&
         latestChecks(pr.checks).some((c) => c.workflow === VALIDATION && c.status !== "COMPLETED"),
     );
     const what = (runs?.template ?? []).some((r) => r.status !== "completed")
@@ -59,7 +65,9 @@ export function laneLoad(input: {
         ? "Sync Template dispatched"
         : pending
           ? `Validation running on #${pending.number}`
-          : (runs?.main ?? []).some((r) => r.status !== "completed")
+          : (runs?.main ?? []).some(
+                (r) => r.status !== "completed" && !(borrow?.merge === false && borrow.sha === r.sha),
+              )
             ? "main Validation running"
             : input.pressed?.[fork.repo]
               ? "just merged or re-run"

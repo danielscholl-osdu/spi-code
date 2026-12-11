@@ -47,9 +47,10 @@ export function templateReads(
   const repos = new Set([TEMPLATE_REPO, ...rows.map((row) => row.repo)]);
   const contributing = (records ?? []).filter(
     (read) =>
-      repos.has(read.source) ||
+      !read.object.startsWith("borrow:") &&
+      (repos.has(read.source) ||
       repos.has(read.object) ||
-      (read.source === area && read.object === area),
+      (read.source === area && read.object === area)),
   );
   return {
     made: contributing.length > 0,

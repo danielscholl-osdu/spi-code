@@ -94,6 +94,7 @@ const pastPrFact = z.object({
   mergedAt: z.string().optional(),
   closedAt: z.string().optional(),
   author: z.string().optional(),
+  mergeSha: z.string().optional(),
 });
 
 const pastIssueFact = z.object({
@@ -238,7 +239,7 @@ const jobsByRun = z.record(z.string(), z.array(jobDetail));
 
 const runHistory = z.object({ from: z.string().optional(), complete: z.boolean() });
 const forkRuns = z.object({
-  history: z.object({ sync: runHistory, template: runHistory }).optional(),
+  history: z.object({ sync: runHistory, template: runHistory, main: runHistory.optional() }).optional(),
   sync: z.array(runFact),
   template: z.array(runFact),
   cascade: z.array(runFact),
@@ -302,6 +303,15 @@ const templateCompare = z.object({
   netPaths: strings.optional(),
 });
 
+export const validationRules = z.object({
+  pushIgnore: strings,
+  configRegex: z.string(),
+  never: strings,
+  legal: strings,
+  pushBorrowsConfigOnly: z.boolean(),
+});
+export const changedPath = z.object({ path: z.string(), removed: z.boolean().optional() });
+
 const templateFacts = z.object({
   latestTag: z.string().optional(),
   mainAhead: z.number().optional(),
@@ -311,6 +321,31 @@ const templateFacts = z.object({
   synced: z.object({ dirs: strings, files: strings }).optional(),
   files: z.record(z.string(), strings).optional(),
   templatePaths: strings.optional(),
+  borrow: z.record(
+    z.string(),
+    z.object({
+      forkHead: z.string(),
+      main: z.object({ rules: validationRules.optional(), read: z.string() }).optional(),
+      pr: z.object({
+        number: z.number(),
+        headSha: z.string(),
+        rules: validationRules.optional(),
+        read: z.string(),
+      }).optional(),
+      merge: z.object({
+        number: z.number(),
+        sha: z.string(),
+        files: z.array(changedPath).optional(),
+        rules: validationRules.optional(),
+        reads: z.object({ rules: z.string(), delta: z.string() }),
+      }).optional(),
+      release: z.object({
+        tag: z.string(),
+        marker: z.string().nullable(),
+        read: z.string(),
+      }).optional(),
+    }),
+  ).optional(),
   proofs: z.record(
     z.string(),
     z.object({

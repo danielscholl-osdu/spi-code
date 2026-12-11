@@ -278,7 +278,7 @@ describe("template rollout stages and gates", () => {
     );
   });
 
-  test("a later green main run makes an on-target fork Current", () => {
+  test("a later green main run on another SHA does not make an on-target fork Current", () => {
     const facts = exactMain();
     merged(facts, "legal", {}, 60);
     const runs = facts.runs.data?.["Azure/osdu-spi-legal"]?.main;
@@ -291,11 +291,14 @@ describe("template rollout stages and gates", () => {
       updatedAt: FIXTURE_NOW.toISOString(),
       sha: "later-green-main",
     };
+    mergeRun.status = "in_progress";
+    delete mergeRun.conclusion;
     runs.unshift(later);
 
     expect(fork(rollout(facts), "legal")).toMatchObject({
-      stage: "Current",
-      mainRun: { id: later.id, conclusion: "success" },
+      stage: "Verify",
+      mainRun: { id: mergeRun.id, status: "in_progress" },
+      settle: { state: "pending", why: "running" },
     });
   });
 });

@@ -35,7 +35,7 @@ export function templateProofObject(
   return `proof:${repo}#${number}:${kind}${suffix}`;
 }
 
-function current(
+export function templateReadCurrent(
   records: readonly ReadRecord[] | undefined,
   object: string,
   source = TEMPLATE_REPO,
@@ -54,9 +54,9 @@ function current(
 }
 
 const githubCurrent = (reads: readonly ReadRecord[] | undefined, repo: string) =>
-  current(reads, repo, "github");
+  templateReadCurrent(reads, repo, "github");
 const allCurrent = (reads: readonly ReadRecord[] | undefined, objects: readonly string[]) =>
-  objects.every((object) => current(reads, object));
+  objects.every((object) => templateReadCurrent(reads, object));
 
 function add(gates: string[], reasons: Record<string, string>, gate: string, reason = gate) {
   if (!gates.includes(gate)) gates.push(gate);

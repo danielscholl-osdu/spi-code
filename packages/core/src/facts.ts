@@ -80,6 +80,8 @@ export interface PastPrFact {
   mergedAt?: string;
   closedAt?: string;
   author?: string;
+  // The merge commit a merged PR left on its base; the one a main run is matched to.
+  mergeSha?: string;
 }
 
 export interface ClosedIssueFact extends IssueFact {
@@ -240,7 +242,7 @@ export interface RunHistory {
 }
 
 export interface ForkRuns {
-  history?: { sync: RunHistory; template: RunHistory };
+  history?: { sync: RunHistory; template: RunHistory; main?: RunHistory };
   sync: RunFact[];
   template: RunFact[];
   cascade: RunFact[];
@@ -385,6 +387,34 @@ export interface SyncedPaths {
   files: string[];
 }
 
+// What one fork's validate.yml decides about a path set: whether a push of it starts a run, and which
+// changes are config-only and so borrow nothing (Check Paths).
+export interface ValidationRules {
+  pushIgnore: string[];
+  configRegex: string;
+  never: string[];
+  legal: string[];
+  // A config-only push still builds and takes a lane; false when the workflow says it never borrows.
+  pushBorrowsConfigOnly: boolean;
+}
+
+export interface TemplateBorrowEvidence {
+  forkHead: string;
+  // validate.yml at the fork's main head, and at the open PR's head when the PR changes it.
+  main?: { rules?: ValidationRules; read: string };
+  pr?: { number: number; headSha: string; rules?: ValidationRules; read: string };
+  // The fork's latest template merge in the campaign window: its push delta and the validate.yml it ran.
+  merge?: {
+    number: number;
+    sha: string;
+    files?: { path: string; removed?: boolean }[];
+    rules?: ValidationRules;
+    reads: { rules: string; delta: string };
+  };
+  // The marker at the fork's latest release tag; null when the tag has none.
+  release?: { tag: string; marker: string | null; read: string };
+}
+
 export interface TemplateFacts {
   latestTag?: string;
   mainAhead?: number;
@@ -396,6 +426,7 @@ export interface TemplateFacts {
   templatePaths?: string[];
   syncs?: Record<string, TemplateSyncEvidence>;
   proofs?: Record<string, TemplateProofFact>;
+  borrow?: Record<string, TemplateBorrowEvidence>;
 }
 
 export interface AuthFacts {

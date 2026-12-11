@@ -347,5 +347,6 @@ test("fork histories report the oldest run per bounded workflow and whether all 
   expect(result.data["test/good"]?.history).toEqual({
     sync: { from: "2026-10-03T18:00:00Z", complete: false },
     template: { from: "2026-10-08T18:00:00Z", complete: true },
+    main: { from: "2026-10-08T18:00:00Z", complete: true },
   });
 });
