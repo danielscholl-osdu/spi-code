@@ -586,6 +586,11 @@ const schema = z.strictObject({
   securitySources: z.record(z.string(), z.object({
     dependabot: alertSource(dependencyAlertFact), code: alertSource(codeAlertFact),
   })).optional(),
+  rolloutStops: z.record(z.string(), z.object({
+    where: z.enum(["PR", "main"]), why: z.enum(["real", "environment"]), at: z.string(),
+    run: z.number(), url: z.string().optional(), pr: z.number().optional(), head: z.string().optional(),
+    recovering: z.literal(true).optional(),
+  })).optional(),
   sweep: z
     .object({ at: z.string(), ms: z.number(), calls: z.number(), errors: z.number() })
     .optional(),

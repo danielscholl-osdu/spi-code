@@ -315,6 +315,26 @@ export function unverifiedForkInput(): WatchInput {
     forkRuns.main = [
       { ...run, status: "completed", conclusion, createdAt: "2026-11-06T12:02:00Z" },
     ];
+    delete forkRuns.mainJobsCut;
+    forkRuns.mainRunJobs =
+      conclusion === "failure"
+        ? {
+            [String(run.id)]: [
+              {
+                id: run.id + 1,
+                name: "Java Build",
+                status: "completed",
+                conclusion: "failure",
+                url: `${run.url}/job/${run.id + 1}`,
+                steps: [],
+                failedStep: "Build",
+                reason: "compilation failure",
+                environment: [],
+                attempt: 1,
+              },
+            ],
+          }
+        : {};
   }
   return input;
 }

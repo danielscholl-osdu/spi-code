@@ -556,8 +556,8 @@ describe("template rollout move", () => {
     });
     expect(rolloutProjection(mixed)).toMatchObject({
       stages: expect.arrayContaining([
-        { service: "legal", stage: review.stage },
-        { service: "schema", stage: merge.stage },
+        { service: "legal", stage: review.stage, ...(review.note ? { note: review.note } : {}) },
+        { service: "schema", stage: merge.stage, ...(merge.note ? { note: merge.note } : {}) },
       ]),
       gates: expect.arrayContaining([
         { service: "legal", gates: review.gates },
@@ -575,6 +575,7 @@ describe("template rollout move", () => {
         r.lanes = { ...r.lanes, cap: 2, busy: 2, room: 0 };
         r.dispatchWaits = [r.forks[0] as RolloutFork];
         r.forks.forEach((entry) => {
+          entry.stage = "Deliver";
           entry.gates = [];
         });
       },

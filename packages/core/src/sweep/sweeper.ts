@@ -10,6 +10,7 @@ import type { Exec } from "../exec/port.js";
 import { AREAS, type AreaName, emptyFacts, type Facts, type Measured } from "../facts.js";
 import { ForgeError } from "../forge.js";
 import { buildModel, type Model } from "../model/index.js";
+import { keepStops } from "../model/rollout-stop.js";
 import { errorText } from "../util.js";
 import { readRecordSchema } from "./record.js";
 
@@ -483,6 +484,7 @@ export class Sweeper<C> {
 
   rebuild(): void {
     this.model = buildModel(this.facts, this.clock.now(), { reads: this.reads }, this.context());
+    keepStops(this.facts, this.model);
   }
 
   private context(): CoreContext {

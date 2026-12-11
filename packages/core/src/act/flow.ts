@@ -9,7 +9,7 @@ import type { EnvRerun, RolloutFork, RolloutModel } from "../model/rollout.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
 import { RERUN_LANES } from "./rerun.js";
-import { paced, paceText, ROLL_OUT, SYNC_FORKS } from "./rollout.js";
+import { paceText, ROLL_OUT, SYNC_FORKS } from "./rollout.js";
 import { type ActionItem, type Target, type Verb, verbAction } from "./verbs.js";
 
 // Fleet Release only records a BOM; publish stays off until a person turns it on in GitHub.
@@ -270,24 +270,15 @@ export function flowActions(
     case "rerun":
       primary = rerunAction(r, swept, item, true);
       break;
-    case "retarget": {
-      const forks = r.forks.filter(
-        (f) => !f.onTarget && !f.carries && !f.skip && f.validation.tone !== "run",
-      );
-      const { targets } = paced(
-        forks.map((f) => dispatchTarget(r, f)),
-        load,
-      );
-      const go = forks.filter((f) => targets.some((t) => t.repo === f.repo));
+    case "retarget":
       primary =
-        go.length > 0
+        r.dispatchNext.length > 0
           ? {
-              ...dispatchAction(r, go, swept, item, load, now, false, context),
-              label: `Retarget the rollout to main · dispatch ${services(go)}`,
+              ...dispatchAction(r, r.dispatchNext, swept, item, load, now, false, context),
+              label: `Retarget the rollout to main · dispatch ${services(r.dispatchNext)}`,
             }
           : disabled("Retarget the rollout to main", "every lane is busy");
       break;
-    }
     case "env":
       primary = disabled(
         `Waiting for the environment · ${r.held ?? "held"}`,
@@ -298,7 +289,7 @@ export function flowActions(
       break;
     case "stopped":
       primary = disabled(
-        `Merging paused · ${plural(r.stops.length, "main run")} red`,
+        `Merging paused · ${plural(r.stops.length, "stopped fork")}`,
         "fix it forward in the template",
       );
       break;

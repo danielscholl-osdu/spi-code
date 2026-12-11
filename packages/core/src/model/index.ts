@@ -20,6 +20,7 @@ import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
+import { detailsRead } from "./rollout-stop.js";
 import { pastHistory } from "./settled.js";
 import { buildStack, heldText, type StackModel, upgradeNext } from "./stack.js";
 import { stationSubstateOf } from "./substate.js";
@@ -229,8 +230,19 @@ export function buildModel(
     lanes,
     ordering: context.rollout?.ordering,
     held: heldText(stack),
+    ...(stack.deployable.state === "no"
+      ? (() => {
+          const since =
+            stack.inflight?.run.createdAt ??
+            (stack.maintenance.state === "set" ? stack.maintenance.since : undefined);
+          return since ? { heldSince: since } : {};
+        })()
+      : {}),
     radar,
     borrows,
+    ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
+    details,
+    detailRead: detailsRead(opts.reads?.details),
     runsRead: Object.fromEntries(
       forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
     ),

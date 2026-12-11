@@ -955,11 +955,11 @@ function rolloutItem(r: RolloutModel, template: TemplateModel): QueueItem {
     r.phase === "ready"
       ? `Template change on main reaches ${plural(r.total, "fork")} · ${plural(r.reaching, "change")}${r.consequences.length ? ` · ${r.consequences.join(", ")}` : ""} · no PR carries it yet`
       : r.phase === "stopped"
-        ? `Rollout to template ${target} stopped at ${stop?.service} · ${r.merged} of ${r.total} merged`
+        ? `Rollout to template ${target} ${stop ? `stopped at ${stop.service}` : "recovering"} · ${r.merged} of ${r.total} merged`
         : r.phase === "done"
           ? `Every fork runs template ${target} · ${r.total} of ${r.total} merged`
           : `Rollout to template ${target} · ${r.merged} of ${r.total} merged`;
-  const job = stop?.red?.job;
+  const failed = stop?.stop?.url ?? stop?.red?.job?.url ?? stop?.red?.run.url;
   return {
     id: "rollout",
     kind: "rollout",
@@ -983,15 +983,8 @@ function rolloutItem(r: RolloutModel, template: TemplateModel): QueueItem {
       { label: "merged", value: `${r.merged} of ${r.total}` },
     ],
     cls: "ROLLOUT",
-    ...(stop && (job?.url ?? stop.red?.run.url)
-      ? {
-          links: [
-            {
-              label: `Open the failing job on ${stop.service}`,
-              url: (job?.url ?? stop.red?.run.url) as string,
-            },
-          ],
-        }
+    ...(stop && failed
+      ? { links: [{ label: `Open the failing job on ${stop.service}`, url: failed }] }
       : {}),
     inputs: [
       r.target.sha,

@@ -363,6 +363,32 @@ export function mergeReleasePr(facts: Facts) {
   }
 }
 
+// A forward fix lands on osdu-spi main: it changes a synced build path, so it reaches every fork.
+export function landFix(facts: Facts, at: string, sha = "e".repeat(40)) {
+  const template = required(facts.template.data);
+  const repo = required(facts.github.data?.repos[TEMPLATE_REPO]);
+  const previous = required(repo.head);
+  const fix = {
+    sha,
+    parent: previous.sha,
+    title: "fix(acceptance): restore the suite path",
+    pr: 320,
+    url: `https://github.com/${TEMPLATE_REPO}/pull/320`,
+    at,
+  };
+  repo.head = { sha, at };
+  template.mainAhead = (template.mainAhead ?? 0) + 1;
+  template.files = { ...template.files, [sha]: ["build/acceptance.Dockerfile"] };
+  for (const compare of Object.values(template.compares)) {
+    compare.head = sha;
+    compare.aheadBy += 1;
+    compare.shas = [sha, ...compare.shas];
+    compare.changes = [fix, ...compare.changes];
+  }
+  for (const evidence of Object.values(template.syncs ?? {})) evidence.head = sha;
+  return fix;
+}
+
 export type ProofRoute = (path: string) => unknown;
 export type TemplateRead = Awaited<ReturnType<typeof readTemplate>>;
 
@@ -370,6 +396,7 @@ export interface CollectedOptions {
   // When the sweep and the model read; the collector's clock and the model's `now` both follow it.
   at?: Date;
   runs?: ReadRecord[];
+  details?: ReadRecord[];
   pressed?: Record<string, string>;
   rollout?: Rollout;
   // The files every fork's template PR changes, in place of the one workflow file.
@@ -402,6 +429,7 @@ export async function collectedLiveModel(
     github: githubEvidence(facts),
     template: reads,
     ...(options.runs ? { runs: options.runs } : {}),
+    ...(options.details ? { details: options.details } : {}),
   };
   return {
     facts,

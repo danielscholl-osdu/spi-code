@@ -599,6 +599,20 @@ export interface FleetFacts {
   rolloutFrom?: string;
 }
 
+export interface RolloutStopFact {
+  where: "PR" | "main";
+  why: "real" | "environment";
+  // When the failed run failed: the stop's length runs from here.
+  at: string;
+  run: number;
+  url?: string;
+  pr?: number;
+  // The PR head that failed; its replacement carries another.
+  head?: string;
+  // A stop before merge cleared at its fix PR's green; the fork stays in recovery until it settles.
+  recovering?: true;
+}
+
 export interface Facts {
   fleet: Measured<FleetFacts>;
   github: Measured<GithubFacts>;
@@ -615,6 +629,8 @@ export interface Facts {
   auth: Measured<AuthFacts>;
   security: Measured<Record<string, RepoAlerts>>;
   securitySources?: Record<string, AlertSources> | undefined;
+  /** The template rollout's proved stops by fork repository, kept until each fork settles on its fix. */
+  rolloutStops?: Record<string, RolloutStopFact> | undefined;
   sweep?: { at: string; ms: number; calls: number; errors: number };
 }
 

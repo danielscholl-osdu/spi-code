@@ -99,7 +99,7 @@ describe("flow action planning", () => {
     const { primary, secondary } = actions(model(f));
     expect(primary).toEqual({
       type: "act",
-      label: "Merging paused · 1 main run red",
+      label: "Merging paused · 1 stopped fork",
       disabled: true,
       reason: "fix it forward in the template",
     });
@@ -277,7 +277,7 @@ describe("flow action planning", () => {
   test("retarget waits for busy lanes instead of offering an empty dispatch", () => {
     const m = model(readyFacts());
     if (!m.rollout) throw new Error("rollout");
-    m.rollout = { ...m.rollout, phase: "stopped", next: "retarget" };
+    m.rollout = { ...m.rollout, phase: "stopped", next: "retarget", dispatchNext: [] };
     m.lanes = {
       ...m.lanes,
       inflight: ["partition", "entitlements"].map((service) => ({

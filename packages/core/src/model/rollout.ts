@@ -10,6 +10,12 @@ import { names, stamp, timeClause } from "../util.js";
 import { classifyPr } from "./attribution.js";
 import { type ForkBorrow, forkBorrow, type ReleaseState } from "./borrow.js";
 import { latestChecks } from "./checks.js";
+import {
+  type FailureEvidence,
+  mainEvidence,
+  prEvidence,
+  type StopRecord,
+} from "./rollout-stop.js";
 import { type LaneLoad, laneRoom } from "./lanes.js";
 import type { LineModel } from "./lines.js";
 import type { RadarModel } from "./radar.js";
@@ -108,6 +114,10 @@ export interface RolloutFork {
   // Forks it merges after that have not merged with a green main run yet.
   heldBy: string[];
   env?: EnvRerun;
+  // A proved stop: Stopped until it clears, then recovering until the fork settles on its fix.
+  stop?: StopRecord & { state: "stopped" | "recovering" };
+  // Its one environment re-run is running now.
+  rerunning?: true;
   red?: { run: RunFact; job?: JobDetail; judgement?: Judgement };
   // The last green main run before the merge, to pin back to.
   lastGood?: { sha: string; at: string; url: string };
@@ -127,6 +137,8 @@ export interface RolloutModel {
   phase: RolloutPhase;
   next: RolloutNext;
   held?: string;
+  // When the environment stopped reading deployable.
+  heldSince?: string;
   head?: { sha: string; tag?: string; ahead?: number };
   target: { sha: string; at: string; label: string; url: string };
   // The oldest position a fork still runs, when it is not the target.
@@ -153,7 +165,10 @@ export interface RolloutModel {
   total: number;
   merged: number;
   mainGreen: number;
+  // Forks Stopped now; with the recovering ones they are the recovery cohort, which alone moves.
   stops: RolloutFork[];
+  // The stops the next sweep keeps, by fork repository.
+  stopRecords: Record<string, StopRecord>;
   // What the next press of each verb would touch, in board order, after merges take their room.
   mergeNext: RolloutFork[];
   mergeWaits: RolloutFork[];
@@ -250,7 +265,7 @@ function settleCell(
 function validationCell(
   row: TemplateRow,
   carries: boolean,
-): { cell: Cell; env?: Omit<EnvRerun, "service" | "repo"> } {
+): { cell: Cell } {
   const pr = row.pr;
   if (!pr) {
     if (row.syncing) return { cell: cell("syncing", "run", row.syncing.url) };
@@ -273,7 +288,6 @@ function validationCell(
   }
   const env = row.failures.find((f) => !f.hidden && f.cls === "ENV");
   if (env?.judgement?.response === "rerun-failed") {
-    const runId = pr.checks.find((c) => c.name === env.check && c.url === env.url)?.runId;
     return {
       cell: cell(
         "env",
@@ -281,9 +295,6 @@ function validationCell(
         env.url ?? pr.url,
         "Validation hit an environment failure on attempt 1, owed one re-run",
       ),
-      ...(runId
-        ? { env: { runId, where: "PR" as const, pr: pr.number, headSha: pr.headSha, url: env.url } }
-        : {}),
     };
   }
   if (env?.judgement?.response === "stop") {
@@ -378,7 +389,7 @@ function latest(times: readonly (string | undefined)[]): string | undefined {
 function planWaves(forks: readonly RolloutFork[], cap: number | null, offset: number): number | null {
   const wave = new Map<string, number>();
   const filled = new Map<number, number>();
-  const coming = forks.filter((f) => !f.onTarget && !f.red && !f.skip && f.stage !== "Not read");
+  const coming = forks.filter((f) => !f.onTarget && !f.skip && f.stage !== "Not read");
   for (const f of [...coming.filter((c) => c.heldBy.length === 0), ...coming.filter((c) => c.heldBy.length > 0)]) {
     let n = Math.max(1, ...f.heldBy.map((a) => (wave.get(a) ?? 0) + 1));
     const lane = cap !== null && f.borrow.merge;
@@ -389,7 +400,7 @@ function planWaves(forks: readonly RolloutFork[], cap: number | null, offset: nu
   const count = wave.size > 0 ? Math.max(...wave.values()) : null;
   if (count === null || count < 2) return count;
   for (const f of coming) {
-    if (cap !== null && !f.borrow.proved.merge) continue;
+    if ((cap !== null && !f.borrow.proved.merge) || f.stop) continue;
     const n = (wave.get(f.service) as number) + offset;
     f.wave = {
       n,
@@ -407,9 +418,15 @@ export function buildRollout(input: {
   runs: Record<string, ForkRuns> | undefined;
   lanes: LaneLoad;
   ordering?: readonly OrderRule[];
-  // Why the shared environment takes no new lanes right now, when it is held.
+  // Why the shared environment takes no new lanes right now, when it is held, and since when.
   held?: string;
+  heldSince?: string;
   radar?: RadarModel;
+  // The stops the last sweep proved, by fork repository.
+  stops?: Record<string, StopRecord>;
+  // Failed PR jobs by "repo#check id", and whether this sweep read each one itself.
+  details?: Record<string, JobDetail>;
+  detailRead?: (repo: string, id: number) => boolean;
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
@@ -435,6 +452,7 @@ export function buildRollout(input: {
 
   const byService = new Map(lines.map((l) => [l.fork.id, l]));
   const unreadHistory = new Set<string>();
+  const unreadFailure = new Set<string>();
   const observedMerge = new Map<string, string | undefined>();
   const forks: RolloutFork[] = t.rows.map((row) => {
     const line = byService.get(row.service);
@@ -511,16 +529,57 @@ export function buildRollout(input: {
         : undefined;
     const judgement = judgementOf(rerun, failed);
     const v = validationCell(row, carries);
-    const red =
+    const gates = heldGates(row);
+    const complete = !!run && !forkRuns?.mainJobsCut?.includes(`${run.id}#${run.attempt}`);
+    const mainFail: FailureEvidence | undefined =
       recent && run?.status === "completed" && run.conclusion === "failure"
+        ? mainEvidence({ run, jobs, rerun, complete })
+        : run && run.status !== "completed" && run.attempt > 1
+          ? { kind: "rerunning", runId: run.id }
+          : undefined;
+    const prFail =
+      carries && row.pr
+        ? prEvidence({
+            pr: row.pr,
+            details: input.details ?? {},
+            read: input.detailRead ?? (() => true),
+            deployable: !input.held,
+          })
+        : undefined;
+    const proved =
+      prFail?.kind === "stop" ? prFail.record : mainFail?.kind === "stop" ? mainFail.record : undefined;
+    const evidence = proved ? undefined : prFail ?? mainFail;
+    // A stop clears only on proof: a green PR that replaced the failed head, or a settled merge after it.
+    const kept = input.stops?.[row.repo];
+    const settledAfter = (at: string) =>
+      settle?.state === "settled" && !!merge?.mergedAt && Date.parse(merge.mergedAt) > Date.parse(at);
+    const greenFix =
+      carries &&
+      !!row.pr &&
+      v.cell.tone === "ok" &&
+      !gates.includes("checks not read");
+    const record: StopRecord | undefined = proved
+      ? kept && !kept.recovering && !settledAfter(kept.at) && Date.parse(kept.at) < Date.parse(proved.at)
+        ? { ...proved, at: kept.at }
+        : proved
+      : kept && !settledAfter(kept.at)
+        ? kept.recovering || (kept.where === "PR" && greenFix && row.pr?.headSha !== kept.head)
+          ? { ...kept, recovering: true }
+          : kept
+        : undefined;
+    // Its campaign merge's main run is red and owes no re-run, whether or not that proves a stop.
+    const red =
+      run && mainFail && mainFail.kind !== "env" && mainFail.kind !== "rerunning"
         ? { run, ...(failed[0] ? { job: failed[0] } : {}), ...(judgement ? { judgement } : {}) }
         : undefined;
-    const mainEnv =
-      red && judgement?.response === "rerun-failed"
-        ? { runId: run?.id as number, where: "main" as const, url: run?.url }
+    const env: Omit<EnvRerun, "service" | "repo"> | undefined =
+      evidence?.kind === "env"
+        ? evidence === prFail && row.pr
+          ? { runId: evidence.runId, where: "PR", pr: row.pr.number, headSha: row.pr.headSha, url: evidence.url }
+          : { runId: evidence.runId, where: "main", url: evidence.url }
         : undefined;
-    const env = v.env ?? mainEnv;
-    const gates = heldGates(row);
+    const failureUnread = !record && evidence?.kind === "unread";
+    if (failureUnread) unreadFailure.add(row.service);
     const marker = row.pr?.headMarker;
     const targetAt = t.history.indexOf(target.sha);
     const markerPosition = templatePosition(
@@ -546,10 +605,9 @@ export function buildRollout(input: {
       row.behind === undefined ||
       !!row.pr && !carries && !olderTarget;
     const prsUnread = !row.pr && row.prsIncomplete === true;
-    const stopped = !!red && judgement?.response !== "rerun-failed";
-    const stage: RolloutStage = stopped
+    const stage: RolloutStage = record && !record.recovering
       ? "Stopped"
-      : row.behind === undefined || markerUnread || prsUnread || predictionUnread
+      : row.behind === undefined || markerUnread || prsUnread || predictionUnread || failureUnread
         ? "Not read"
         : onTarget
           ? settledDone(settle)
@@ -561,7 +619,7 @@ export function buildRollout(input: {
               ? "Merge"
               : "Review";
     const note =
-      markerUnread || prsUnread
+      markerUnread || prsUnread || failureUnread
         ? "Evidence"
         : olderTarget
           ? `PR carries ${/\+\d+$/.exec(olderTarget)?.[0] ?? olderTarget}`
@@ -590,7 +648,18 @@ export function buildRollout(input: {
       ...(settle ? { settle } : {}),
       borrow,
       release: input.releases?.[row.repo] ?? "unread",
-      validation: onTarget ? cell("green", "ok") : v.cell,
+      validation: onTarget
+        ? cell("green", "ok")
+        : prFail?.kind === "stop"
+          ? cell(
+              "red",
+              "bad",
+              prFail.record.url ?? row.pr?.url,
+              prFail.record.why === "real"
+                ? "Validation red on its own code"
+                : "Validation hit an environment failure again after its re-run",
+            )
+          : v.cell,
       review: onTarget ? cell("reviewed", "ok") : carries ? reviewCell(row) : cell("·", "idle"),
       merge: cell("·", "idle"),
       main: onTarget || red ? settleCell(settle, run, judgement, now, context) : cell("·", "idle"),
@@ -605,7 +674,9 @@ export function buildRollout(input: {
       ...(note ? { note } : {}),
       heldBy: [],
       ...(env ? { env: { service: row.service, repo: row.repo, ...env } } : {}),
-      ...(red && judgement?.response !== "rerun-failed" ? { red } : {}),
+      ...(record ? { stop: { ...record, state: record.recovering ? "recovering" : "stopped" } } : {}),
+      ...(evidence?.kind === "rerunning" ? { rerunning: true as const } : {}),
+      ...(red ? { red } : {}),
       ...(merge?.mergedAt && (onTarget || red)
         ? (() => {
             const good = lastGoodBefore(forkRuns, merge.mergedAt as string);
@@ -613,7 +684,7 @@ export function buildRollout(input: {
           })()
         : {}),
       released: input.releases?.[row.repo] === "at",
-      unread: row.behind === undefined || markerUnread || predictionUnread,
+      unread: row.behind === undefined || markerUnread || predictionUnread || failureUnread,
       ...(mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {}),
     };
     if (onTarget && merge?.mergedAt) {
@@ -643,7 +714,9 @@ export function buildRollout(input: {
     });
   }
 
-  const stops = forks.filter((f) => f.red);
+  const cohort = forks.filter((f) => f.stop);
+  const stops = cohort.filter((f) => f.stop?.state === "stopped");
+  const inCohort = new Set(cohort.map((f) => f.service));
   const total = forks.length;
   const merged = forks.filter((f) => f.onTarget).length;
   const allOn = forks.every((f) => f.onTarget);
@@ -658,14 +731,14 @@ export function buildRollout(input: {
       step.unread === 0 && step.templateOnly === step.changes.length);
   if (
     reaching.length === 0 &&
-    stops.length === 0 &&
+    cohort.length === 0 &&
     !recentDone &&
     !provedTemplateOnly
   ) return undefined;
 
   const moving = forks.some((f) => f.carries || (!f.onTarget && f.validation.tone === "run"));
   const phase: RolloutPhase =
-    stops.length > 0
+    cohort.length > 0
       ? "stopped"
       : forks.every(settled)
         ? "done"
@@ -675,18 +748,19 @@ export function buildRollout(input: {
 
   // Merges take the free lanes first; dispatches get what is left.
   const room = laneRoom(lanes);
-  const stoppedHere = new Set(stops.map((f) => f.service));
+  // While a stop holds, only the recovery cohort moves; every other fork holds.
+  const moves = (f: RolloutFork) => phase !== "stopped" || inCohort.has(f.service);
   const mergeable = forks.filter(
     (f) =>
       f.ready &&
       !f.skip &&
       f.heldBy.length === 0 &&
-      (phase !== "stopped" || stoppedHere.has(f.service)) &&
+      moves(f) &&
       !lanes.inflight.some((l) => l.repo === f.repo),
   );
   // The last wave is every fork merged since the campaign started, until M4 records waves; a press
   // the sweep has not seen land is a member too.
-  const hold = phase === "stopped" ? [] : forks.flatMap((f) => {
+  const hold = forks.flatMap((f): NonNullable<RolloutModel["hold"]> => {
     const sent = input.pressed?.[f.repo];
     const seen = observedMerge.get(f.repo);
     if (sent && !(seen && Date.parse(seen) >= Date.parse(sent))) {
@@ -699,36 +773,43 @@ export function buildRollout(input: {
             f.settle.state === "held"
               ? f.settle.reason
               : f.settle.state === "red"
-                ? "main run red"
+                ? unreadFailure.has(f.service) ? "failed jobs not read" : "main run red"
                 : f.settle.why === "running"
                   ? "main run running"
                   : f.settle.why === "filtered"
                     ? "path-filtered push inside the grace"
                     : "main run not started",
-          ...(f.settle.state === "held" && f.settle.atLeast ? { atLeast: true as const } : {}),
+          ...((f.settle.state === "held" && f.settle.atLeast) || unreadFailure.has(f.service)
+            ? { atLeast: true as const }
+            : {}),
         }]
       : [];
   });
+  // The red merge a recovery repairs is superseded by its fix: it never holds a recovery PR.
+  const gate =
+    phase === "stopped"
+      ? hold.filter((h) => !cohort.some((f) => f.service === h.service && f.settle?.state === "red"))
+      : hold;
   // A merge waits on a held environment only when it borrows; the move and the cell both ask this.
   const envHeld = (f: RolloutFork) => !!input.held && f.borrow.merge;
   const lanePicks = mergeable.filter((f) => f.borrow.merge);
-  const laneNext = hold.length > 0 ? [] : lanePicks.slice(0, Math.min(lanePicks.length, room));
+  const laneNext = gate.length > 0 ? [] : lanePicks.slice(0, Math.min(lanePicks.length, room));
   const mergeNext =
-    hold.length > 0
+    gate.length > 0
       ? []
       : mergeable.filter((f) => (!f.borrow.merge || laneNext.includes(f)) && !envHeld(f));
   const mergeWaits = mergeable.filter((f) => !mergeNext.includes(f));
-  const dispatchable =
-    phase === "stopped"
-      ? []
-      : forks.filter(
+  // A retarget syncs only the stopped forks that still need the target and have nothing carrying it.
+  const dispatchable = forks.filter(
           (f) =>
+            moves(f) &&
+            f.stop?.state !== "recovering" &&
             !f.onTarget &&
             !f.unread &&
-            f.stage !== "Not read" &&
             !f.skip &&
             !f.carries &&
             f.validation.tone !== "run" &&
+            f.stage !== "Not read" &&
             !lanes.inflight.some((l) => l.repo === f.repo),
         );
   const left = Math.max(0, room - laneNext.length);
@@ -736,21 +817,20 @@ export function buildRollout(input: {
   const dispatchWaits = dispatchable.slice(dispatchNext.length);
 
   if (phase === "stopped") {
-    for (const f of forks) if (!f.onTarget && !f.red) f.merge = cell("paused", "idle");
-  } else {
-    for (const f of mergeNext) f.merge = cell("next", "warn", undefined, "merges on the next press");
-    for (const f of mergeWaits) {
-      f.merge =
-        envHeld(f)
-          ? cell("env", "idle", undefined, "merges once the environment is deployable")
-          : hold.length > 0
-            ? cell("held", "idle", undefined, `merges after ${names(hold.map((h) => h.service))} settle`)
-            : cell("lane", "idle", undefined, "merge waits for a lane");
-    }
-    for (const f of forks) {
-      if (f.onTarget || !f.carries || f.heldBy.length === 0) continue;
-      f.merge = cell("held", "idle", undefined, `merges after ${names(f.heldBy)}`);
-    }
+    for (const f of forks) if (!f.onTarget && !moves(f)) f.merge = cell("paused", "idle");
+  }
+  for (const f of mergeNext) f.merge = cell("next", "warn", undefined, "merges on the next press");
+  for (const f of mergeWaits) {
+    f.merge =
+      envHeld(f)
+        ? cell("env", "idle", undefined, "merges once the environment is deployable")
+        : gate.length > 0
+          ? cell("held", "idle", undefined, `merges after ${names(gate.map((h) => h.service))} settle`)
+          : cell("lane", "idle", undefined, "merge waits for a lane");
+  }
+  for (const f of forks) {
+    if (f.onTarget || !f.carries || f.heldBy.length === 0 || !moves(f)) continue;
+    f.merge = cell("held", "idle", undefined, `merges after ${names(f.heldBy)}`);
   }
   for (const f of dispatchWaits) {
     if (!f.pr) f.validation = cell("lane", "idle", undefined, "Sync Template waits for a lane");
@@ -778,18 +858,24 @@ export function buildRollout(input: {
   const stepFrom = t.steps[t.steps.length - 1];
   const sync = (l: LineModel) => (l.upstream?.commits.length ?? 0) > 0;
 
-  // An environment failure is re-run once, after the other lanes drain.
-  const drained = lanes.inflight.length === 0 && !lanes.unread && !(input.held && borrows);
-  const envReruns = forks.flatMap((f) => (f.env ? [f.env] : []));
+  // An environment failure is re-run once, after the other lanes drain, on a deployable environment.
+  const drained = lanes.inflight.length === 0 && !lanes.unread && !input.held;
+  const envReruns = forks.flatMap((f) => (f.env && moves(f) ? [f.env] : []));
+  // A recovery PR joins the review list only when it carries the target and passes the normal gates.
   const reviewNext = forks.filter(
     (f) =>
-      f.stage === "Review" &&
+      (f.stage === "Review" || (f.stage === "Stopped" && f.carries)) &&
+      moves(f) &&
       f.gates.length === 1 &&
       f.gates[0] === "needs review" &&
       !f.skip,
   );
-  const retarget = stops.some(
-    (f) => t.rows.find((r) => r.service === f.service)?.marker !== target.sha,
+  // A stop waits on a fix forward until its fork's newest delivery is underway.
+  const awaitingFix = stops.some(
+    (f) =>
+      f.validation.tone !== "run" &&
+      !dispatchWaits.includes(f) &&
+      (!f.carries || f.validation.tone === "bad"),
   );
   const chosen: RolloutNext =
     phase === "done"
@@ -797,9 +883,15 @@ export function buildRollout(input: {
       : phase === "stopped"
         ? mergeNext.length > 0
           ? "merge"
-          : retarget && stops.some((f) => !f.carries)
-            ? "retarget"
-            : "stopped"
+          : reviewNext.length > 0 && gate.length === 0
+            ? "review"
+            : dispatchNext.length > 0
+              ? "retarget"
+              : envReruns.length > 0 && drained
+                ? "rerun"
+                : awaitingFix
+                  ? "stopped"
+                  : "wait"
         : mergeNext.length > 0
           ? "merge"
           : reviewNext.length > 0 && hold.length === 0
@@ -825,6 +917,7 @@ export function buildRollout(input: {
     phase,
     next,
     ...(input.held ? { held: input.held } : {}),
+    ...(input.held && input.heldSince ? { heldSince: input.heldSince } : {}),
     head: {
       sha: head.sha,
       ...(t.latestTag && t.mainAhead !== undefined
@@ -860,6 +953,12 @@ export function buildRollout(input: {
     merged,
     mainGreen: forks.filter(green).length,
     stops,
+    stopRecords: Object.fromEntries(
+      cohort.map((f) => {
+        const { state: _state, ...record } = f.stop as NonNullable<RolloutFork["stop"]>;
+        return [f.repo, record];
+      }),
+    ),
     mergeNext,
     mergeWaits,
     dispatchNext,

@@ -275,6 +275,16 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       ...withStatus(r, r.dispatchNext.length, "to do"),
     };
   }
+  if (r.next === "retarget") {
+    const n = r.dispatchNext.length;
+    return {
+      next: r.next,
+      headline: `Sync ${n} stopped ${n === 1 ? "fork" : "forks"} to ${r.target.label}`,
+      line: "Every other fork holds",
+      ...of(r.dispatchNext),
+      ...withStatus(r, n, "to do"),
+    };
+  }
   if (r.next === "stopped") {
     const first = r.stops[0];
     return {
@@ -285,6 +295,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       ...withStatus(r, r.stops.length, "blocked"),
     };
   }
+  const rerunning = r.forks.filter((fork) => fork.rerunning);
   const verifying = r.forks.filter((fork) => fork.stage === "Verify");
   const checking = r.forks.filter((fork) =>
     fork.gates.some((gate) => gate.startsWith("checks running:")),
@@ -297,7 +308,9 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     ({ atLeast, reason }) => atLeast || reason === "expected main run absent",
   );
   const headline =
-    waitingForLane
+    rerunning.length > 0
+      ? `Re-run in flight on ${forkList(rerunning)}`
+      : waitingForLane
       ? `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
       : unproved
         ? `Held: ${unproved.service}, ${unproved.reason}`
@@ -340,16 +353,24 @@ function labelPosition(label: string): { tag: string; ahead: number } | undefine
 function rolloutStatus(r: RolloutModel) {
   if (rolloutUnread(r)) return { state: "not-read" as const };
   if (r.phase === "stopped") {
-    const stop = r.stops[0];
-    const since = stop?.red?.run.createdAt;
+    const first = r.forks
+      .filter((fork) => fork.stop)
+      .sort((a, b) => Date.parse(a.stop?.at ?? "") - Date.parse(b.stop?.at ?? ""))[0];
+    const stop = first?.stop;
     return {
       state: "stopped" as const,
-      ...(since ? { since, last: `${stop.service}'s main run failed` } : {}),
+      ...(stop && Number.isFinite(Date.parse(stop.at))
+        ? {
+            since: stop.at,
+            last: `${whose(first.service)} ${stop.where === "PR" ? "Validation" : "main run"} failed`,
+          }
+        : {}),
     };
   }
   if (r.next === "env")
     return {
       state: "held" as const,
+      ...(r.heldSince ? { since: r.heldSince } : {}),
       ...(r.held ? { last: r.held } : {}),
     };
   if (r.phase === "ready") {
@@ -425,6 +446,8 @@ function rolloutSections(r: RolloutModel) {
       fork.stage === "Not read"
     )
       return [];
+    if (r.phase === "stopped" && fork.stage !== "Stopped" && members.every(({ stop }) => !stop))
+      return [{ stage: fork.stage, note: "held by the stop", held: true }];
     if (fork.stage === "Review" && review?.label && target)
       return [{
         stage: fork.stage,
@@ -568,14 +591,16 @@ function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
   }
   if (move.next === "stopped") {
     const stop = r.stops[0];
-    const failed = stop?.red?.job?.url ?? stop?.red?.run.url;
+    const failed = stop?.stop?.url ?? stop?.red?.job?.url ?? stop?.red?.run.url;
     return [
       ...(failed
         ? [
             {
               label: "Failed run",
               url: failed,
-              kind: stop?.red?.job?.url ? ("job" as const) : ("run" as const),
+              kind: stop?.stop?.url?.includes("/job/") || stop?.red?.job?.url
+                ? ("job" as const)
+                : ("run" as const),
             },
           ]
         : []),
@@ -661,7 +686,7 @@ export function nextSentence(r: RolloutModel): string {
     case "rerun":
       return `Re-run ${names(r.envReruns.map((e) => e.service))} once: an environment failure, and the other lanes have drained.`;
     case "retarget":
-      return "Retarget the rollout to main: dispatch Sync Template so each fork's PR carries the fix.";
+      return "Retarget the rollout to main: dispatch Sync Template so each stopped fork's PR carries the fix.";
     case "env":
       return `Wait for the environment: ${r.held ?? "it is held"}. Nothing that deploys starts until it reads deployable.`;
     case "stopped":
@@ -681,7 +706,7 @@ export function nextWhy(r: RolloutModel): string {
   if (r.phase === "stopped") {
     const stop = r.stops[0];
     if (!stop) return "";
-    return `${whose(stop.service)} main run failed after its merge. The failure carries no Environment title, so it counts as a failure of the change. Don't patch the fork by hand.`;
+    return `${whose(stop.service)} ${stop.stop?.where === "PR" ? "Validation failed on its template PR" : "main run failed after its merge"}${stop.stop?.why === "environment" ? ", on the environment again after its one re-run" : ". The failure is the change's own"}. Fix it forward in osdu-spi; don't patch the fork by hand.`;
   }
   if (r.phase === "done") {
     const without = r.total - r.released;
@@ -771,12 +796,12 @@ export function rolloutWords(r: RolloutModel, now: Date, context?: Pick<CoreCont
   }
   if (r.phase === "stopped") {
     const stop = r.stops[0];
-    const held = r.forks.filter((f) => !f.onTarget && !f.red).length;
+    const held = r.forks.filter((f) => !f.onTarget && !f.stop).length;
     return {
       ...base,
-      title: `Rollout to template ${target} stopped at ${names(r.stops.map((f) => f.service))}`,
+      title: `Rollout to template ${target} stopped at ${names(r.forks.filter((f) => f.stop).map((f) => f.service))}`,
       sub: `${r.merged} of ${r.total} merged · ${plural(r.mainGreen, "main run")} green · ${r.stops.length} red · ${plural(held, "fork")} held`,
-      cause: `${stop ? whose(stop.service) : "A fork's"} main run failed after its merge, with no Environment title on any failed job.`,
+      cause: `${stop ? whose(stop.service) : "A fork's"} ${stop?.stop?.where === "PR" ? "Validation failed on its template PR" : "main run failed after its merge"}${stop?.stop?.why === "environment" ? ", on the environment again after its one re-run" : ", a failure of the change"}.`,
       effect: `Merges and dispatches pause; ${plural(held, "fork")} wait on the fix.`,
     };
   }

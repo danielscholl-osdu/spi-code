@@ -3,10 +3,15 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { flowActions } from "../src/act/flow.js";
+import { ROLLOUT_ITEM } from "../src/act/rollout.js";
+import { bindingSchema } from "../src/act/verbs.js";
 import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
-import { PAST_PR_PAGE } from "../src/config.js";
+import { fleetOf, PAST_PR_PAGE } from "../src/config.js";
+import { createContext } from "../src/context.js";
 import type { ReadRecord } from "../src/evidence/index.js";
-import type { Facts, ForkRuns, PastPrFact, RunFact } from "../src/facts.js";
+import type { Facts, ForkRuns, JobDetail, PastPrFact, RunFact } from "../src/facts.js";
+import { factsSchema } from "../src/facts-schema.js";
 import {
   forkBorrow,
   mergeBorrows,
@@ -14,14 +19,20 @@ import {
   prBorrows,
   pushStartsRun,
 } from "../src/model/borrow.js";
+import { keepStops } from "../src/model/rollout-stop.js";
 import { PATH_FILTER_GRACE_MS, settleMerge } from "../src/model/settled.js";
 import { templateReads } from "../src/readings/engineering.js";
+import { cacheSchema, emptyCache } from "../src/sweep/cache.js";
+import { Sweeper, type SweepState } from "../src/sweep/sweeper.js";
 import {
   capturedLiveFacts,
   collectedLiveModel,
   FLEET,
   forkMergeSha,
   LIVE_NOW,
+  landFix,
+  livePr,
+  liveServices,
   type ProofRoute,
   required,
   type TemplateRead,
@@ -120,6 +131,37 @@ function merged(facts: Facts, service: string, merge: Merge = {}) {
     template: runs.history?.template ?? { complete: true },
     main: merge.history ?? { from: "2026-12-01T00:00:00.000Z", complete: true },
   };
+}
+
+// A failed job as the sweep reads it: annotated with Environment messages, or with none.
+function failedJob(
+  id: number,
+  environment: string[] = [],
+  attempt = 1,
+  service = SERVICE,
+): JobDetail {
+  const env = environment.length > 0;
+  return {
+    id,
+    name: "Deploy and Test",
+    status: "completed",
+    conclusion: "failure",
+    url: `https://github.com/Azure/osdu-spi-${service}/actions/runs/${id}/job/${id}`,
+    steps: [],
+    failedStep: env ? "Confirm environment deployable" : "Prove",
+    reason: env ? "environment is not deployable after 10 minutes" : "expected 200 but was 500",
+    environment,
+    attempt,
+  };
+}
+
+// The failed jobs of a fork's newest main run.
+function mainJobs(facts: Facts, service: string, jobs: JobDetail[]) {
+  const runs = required(facts.runs.data?.[`Azure/osdu-spi-${service}`]);
+  const run = required(runs.main[0]);
+  runs.mainRunJobs = { ...runs.mainRunJobs, [String(run.id)]: jobs };
+  delete runs.mainJobsCut;
+  return run;
 }
 
 // One file of a merge commit as GitHub lists it; a rename names where the file came from.
@@ -621,7 +663,10 @@ describe("the collector reads what each merge borrows", () => {
   });
 
   test("a red main run on the merge stops the rollout", async () => {
-    const { rollout, fork } = await campaign((facts) => merged(facts, SERVICE, { run: "failure" }));
+    const { rollout, fork } = await campaign((facts) => {
+      merged(facts, SERVICE, { run: "failure" });
+      mainJobs(facts, SERVICE, [failedJob(1)]);
+    });
     expect(fork.settle).toMatchObject({ state: "red" });
     expect(fork.stage).toBe("Stopped");
     expect(rollout.phase).toBe("stopped");
@@ -1308,5 +1353,747 @@ describe("the 2026-12-10 fixture", () => {
     const projection = rolloutProjection(rollout);
     expect(projection.lanes).toMatchObject({ borrows: false });
     expect(projection.rows.every(({ wave }) => wave === undefined)).toBe(true);
+  });
+});
+
+describe("a stopped rollout recovers forward", () => {
+  const repoOf = (service: string) => `Azure/osdu-spi-${service}`;
+  // When the main run on a merge at MERGED_AT failed, as mainRun writes it.
+  const RED_AT = new Date(MERGED_MS + 8 * 60_000).toISOString();
+  const PR_FAILED_AT = "2026-12-10T10:30:00.000Z";
+  const FIX_AT = "2026-12-10T11:00:00.000Z";
+  const FIX_MERGED_AT = "2026-12-10T12:00:00.000Z";
+  const NOW = new Date("2026-12-10T14:00:00.000Z");
+  const BASE_PR = required(
+    capturedLiveFacts().github.data?.repos[repoOf("partition")]?.prs.find(({ head }) =>
+      head.startsWith("template-sync/"),
+    ),
+  );
+
+  type Validation =
+    | "green"
+    | "running"
+    | "rerunning"
+    | "red"
+    | "env"
+    | "mixed"
+    | "second-env"
+    | "unclassified"
+    | "unread";
+
+  // A fork's open template PR, its newest Validation checks and the failed jobs the sweep read for them.
+  function pr(
+    facts: Facts,
+    service: string,
+    run: Validation,
+    options: { head?: string; marker?: string; approved?: boolean; generation?: number } = {},
+  ) {
+    const repo = required(facts.github.data?.repos[repoOf(service)]);
+    const marker = options.marker ?? required(templateBase(facts)).sha;
+    const open = livePr(BASE_PR, repo.repo, service, marker);
+    repo.prs = [open, ...repo.prs.filter(({ head }) => !head.startsWith("template-sync/"))];
+    repo.openPrs = repo.prs.length;
+    open.headMarker = marker;
+    open.headSha = options.head ?? `pr-${service}`.padEnd(40, "0");
+    open.reviewDecision = options.approved ? "APPROVED" : "REVIEW_REQUIRED";
+    const generation = options.generation ?? 0;
+    const runId = 30_000 + open.number * 10 + generation;
+    const id = (k: number) => open.number * 1_000 + generation * 10 + k;
+    const check = (k: number, name: string, status: string, conclusion?: string) => ({
+      id: id(k),
+      name,
+      workflow: "Validation",
+      runId,
+      status,
+      ...(conclusion ? { conclusion } : {}),
+      ...(status === "COMPLETED" ? { completedAt: PR_FAILED_AT } : {}),
+      url: `https://github.com/${repo.repo}/actions/runs/${runId}/job/${id(k)}`,
+    });
+    const build = check(1, "Java Build", "COMPLETED", "SUCCESS");
+    const failed = check(2, "Deploy and Test", "COMPLETED", "FAILURE");
+    const summary = check(3, "Validation Summary", "COMPLETED", "FAILURE");
+    facts.details.data ??= {};
+    const details = facts.details.data;
+    const detail = (k: number, job: JobDetail) => {
+      details[`${repo.repo}#${id(k)}`] = { ...job, id: id(k) };
+    };
+    const ENV = ["Shared environment did not answer within 20m"];
+    open.checks = {
+      green: [
+        build,
+        check(2, "Deploy and Test", "COMPLETED", "SUCCESS"),
+        check(3, "Validation Summary", "COMPLETED", "SUCCESS"),
+      ],
+      running: [build, check(2, "Deploy and Test", "IN_PROGRESS")],
+      rerunning: [build, failed, { ...check(5, "Deploy and Test", "IN_PROGRESS") }],
+      red: [build, failed, summary],
+      env: [build, failed, summary],
+      unclassified: [build, failed, summary],
+      unread: [build, failed, summary],
+      mixed: [build, failed, check(4, "Docker Push", "COMPLETED", "FAILURE"), summary],
+      "second-env": [build, failed, check(5, "Deploy and Test", "COMPLETED", "FAILURE"), summary],
+    }[run];
+    if (run === "red") detail(2, failedJob(0, [], 1, service));
+    if (run === "env" || run === "mixed") detail(2, failedJob(0, ENV, 1, service));
+    if (run === "mixed") {
+      detail(4, {
+        ...failedJob(0, [], 1, service),
+        name: "Docker Push",
+        failedStep: "Push",
+        reason: "denied: requested access to the resource is denied",
+      });
+    }
+    if (run === "second-env") detail(5, failedJob(0, ENV, 2, service));
+    if (run === "unclassified")
+      detail(2, { ...failedJob(0, [], 1, service), failedStep: "Connect to cluster" });
+    return { pr: open, failed: id(2) };
+  }
+
+  function approve(facts: Facts, ...services: string[]) {
+    for (const service of services) {
+      for (const open of required(facts.github.data?.repos[repoOf(service)]).prs) {
+        open.reviewDecision = "APPROVED";
+      }
+    }
+  }
+
+  // The fork's merge at `at`, and the failed jobs of its main run when it is red.
+  function mergedAt(
+    facts: Facts,
+    service: string,
+    run: Merge["run"],
+    options: { at?: string; jobs?: JobDetail[]; attempt?: number } = {},
+  ) {
+    merged(facts, service, { run, ...(options.at ? { at: options.at } : {}) });
+    const runs = required(facts.runs.data?.[repoOf(service)]);
+    const main = required(runs.main[0]);
+    if (options.at) {
+      main.createdAt = options.at;
+      main.updatedAt = new Date(Date.parse(options.at) + 8 * 60_000).toISOString();
+    }
+    if (options.attempt) main.attempt = options.attempt;
+    if (options.jobs) mainJobs(facts, service, options.jobs);
+    return main;
+  }
+
+  interface Sweep {
+    at?: Date;
+    route?: ProofRoute;
+    details?: (facts: Facts) => ReadRecord[];
+    rollout?: { lanes: number; ordering: { service: string; after: string[] }[] };
+  }
+
+  // One sweep through the collector and the model, keeping its stops for the next as the sweeper does.
+  async function sweep(
+    setup: (facts: Facts) => void,
+    kept?: Facts["rolloutStops"],
+    options: Sweep = {},
+  ) {
+    const facts = capturedLiveFacts();
+    for (const service of FLEET) {
+      const repo = required(facts.github.data?.repos[repoOf(service)]);
+      repo.pastPrs = (repo.pastPrs ?? []).map((past) => ({
+        ...past,
+        updatedAt: past.mergedAt ?? past.createdAt,
+      }));
+    }
+    setup(facts);
+    if (kept) facts.rolloutStops = kept;
+    const collected = await collectedLiveModel(
+      facts,
+      options.route ?? proofs({ approved: true }),
+      undefined,
+      {
+        at: options.at ?? NOW,
+        ...(options.details ? { details: options.details(facts) } : {}),
+        ...(options.rollout ? { rollout: options.rollout } : {}),
+      },
+    );
+    keepStops(collected.facts, collected.model);
+    const rollout = required(collected.model.rollout);
+    const at = (service: string) => required(rollout.forks.find((f) => f.service === service));
+    return { ...collected, rollout, at, kept: collected.facts.rolloutStops };
+  }
+
+  // The move the card shows and what the primary press would act on name the same forks.
+  function agrees(found: Awaited<ReturnType<typeof sweep>>) {
+    const { rollout } = found;
+    const move = rolloutMove(rollout);
+    const { primary } = flowActions(rollout, {
+      swept: NOW.toISOString(),
+      item: ROLLOUT_ITEM,
+      load: found.model.lanes,
+      now: NOW,
+    });
+    const bound = primary.binding
+      ? bindingSchema
+          .parse(primary.binding)
+          .targets.map(({ repo }) => required(rollout.forks.find((f) => f.repo === repo)).service)
+      : [];
+    if (rollout.next === "retarget" || rollout.next === "merge") expect(bound).toEqual(move.forks);
+    if (rollout.next === "review")
+      expect(move.forks).toEqual(
+        [...rollout.reviewNext, ...rollout.mergeNext].map((f) => f.service),
+      );
+    return { move, primary, bound };
+  }
+
+  const services = (forks: readonly { service: string }[]) => forks.map(({ service }) => service);
+
+  test("a merged fork's real red main stops the rollout: fix forward, no wave or sync", async () => {
+    const control = await sweep((facts) => {
+      mergedAt(facts, SERVICE, "success");
+      approve(facts, "search");
+    });
+    expect(control.rollout.phase).not.toBe("stopped");
+    expect(services(control.rollout.mergeNext)).toContain("search");
+
+    const found = await sweep((facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      approve(facts, "search");
+    });
+    const { rollout } = found;
+    expect(found.at(SERVICE)).toMatchObject({
+      stage: "Stopped",
+      stop: { where: "main", why: "real", at: RED_AT, state: "stopped" },
+    });
+    expect(rollout.phase).toBe("stopped");
+    expect(rollout.next).toBe("stopped");
+    expect(rollout.mergeNext).toEqual([]);
+    expect(rollout.reviewNext).toEqual([]);
+    expect(rollout.dispatchNext).toEqual([]);
+    expect(found.at("search").merge.text).toBe("paused");
+    const projection = rolloutProjection(rollout);
+    expect(projection.status).toEqual({
+      state: "stopped",
+      since: RED_AT,
+      last: "legal's main run failed",
+    });
+    expect(projection.move).toMatchObject({
+      next: "stopped",
+      forks: [SERVICE],
+      status: { n: 1, word: "blocked" },
+    });
+    expect(projection.sections).toContainEqual({
+      stage: "Review",
+      note: "held by the stop",
+      held: true,
+    });
+    expect(found.kept?.[repoOf(SERVICE)]).toMatchObject({ where: "main", at: RED_AT });
+    agrees(found);
+  });
+
+  test("a first environment failure is owed one re-run, offered once the lanes drain", async () => {
+    const env = (busy: boolean) =>
+      sweep((facts) => {
+        mergedAt(facts, SERVICE, "failure", {
+          jobs: [failedJob(1, ["Shared environment did not answer"])],
+        });
+        if (busy) {
+          const runs = required(facts.runs.data?.[repoOf("storage")]);
+          runs.template = [
+            {
+              ...required(runs.main[0]),
+              id: 77,
+              name: "Sync Template",
+              status: "in_progress",
+              conclusion: undefined,
+            },
+            ...runs.template,
+          ];
+        }
+      });
+    const busy = await env(true);
+    expect(busy.rollout.phase).not.toBe("stopped");
+    expect(busy.at(SERVICE).stop).toBeUndefined();
+    expect(busy.rollout.envReruns).toMatchObject([{ service: SERVICE, where: "main" }]);
+    expect(busy.rollout.next).not.toBe("rerun");
+    expect(busy.kept).toBeUndefined();
+
+    const drained = await env(false);
+    expect(drained.rollout.next).toBe("rerun");
+    const { primary } = agrees(drained);
+    expect(bindingSchema.parse(primary.binding).targets).toMatchObject([
+      { repo: repoOf(SERVICE), kind: "run", number: drained.at(SERVICE).mainRun?.id },
+    ]);
+  });
+
+  test("a re-run in flight is no stop: the card waits and names it", async () => {
+    const found = await sweep((facts) => mergedAt(facts, SERVICE, "retry-running"));
+    expect(found.rollout.phase).not.toBe("stopped");
+    expect(found.at(SERVICE).rerunning).toBe(true);
+    expect(found.rollout.next).toBe("wait");
+    expect(rolloutMove(found.rollout).headline).toBe("Re-run in flight on legal");
+  });
+
+  test("a second environment failure stops", async () => {
+    const found = await sweep((facts) =>
+      mergedAt(facts, SERVICE, "failure", {
+        attempt: 2,
+        jobs: [failedJob(1, ["Shared environment did not answer"], 2)],
+      }),
+    );
+    expect(found.at(SERVICE).stop).toMatchObject({
+      where: "main",
+      why: "environment",
+      state: "stopped",
+    });
+    expect(found.rollout.envReruns).toEqual([]);
+    expect(found.rollout.phase).toBe("stopped");
+  });
+
+  test("a PR's own Validation red stops before merge, and a known real failure wins over an annotated job", async () => {
+    for (const run of ["red", "mixed"] as const) {
+      const found = await sweep((facts) => pr(facts, SERVICE, run));
+      expect(found.at(SERVICE)).toMatchObject({
+        stage: "Stopped",
+        stop: { where: "PR", why: "real", at: PR_FAILED_AT, state: "stopped" },
+      });
+      expect(found.rollout.envReruns).toEqual([]);
+      expect(found.rollout.reviewNext).toEqual([]);
+      expect(found.rollout.next).toBe("stopped");
+      expect(rolloutProjection(found.rollout).status).toMatchObject({
+        since: PR_FAILED_AT,
+        last: "legal's Validation failed",
+      });
+    }
+    const env = await sweep((facts) => pr(facts, SERVICE, "env"));
+    expect(env.at(SERVICE).stop).toBeUndefined();
+    expect(env.rollout.envReruns).toMatchObject([{ service: SERVICE, where: "PR" }]);
+    const second = await sweep((facts) => pr(facts, SERVICE, "second-env"));
+    expect(second.at(SERVICE).stop).toMatchObject({ where: "PR", why: "environment" });
+  });
+
+  test("failure evidence capped, retained or unclassified offers neither a re-run nor a stop", async () => {
+    const unread = await sweep((facts) => pr(facts, SERVICE, "unread"));
+    expect(unread.at(SERVICE)).toMatchObject({ stage: "Not read", note: "Evidence", unread: true });
+    expect(unread.at(SERVICE).stop).toBeUndefined();
+    expect(unread.rollout.envReruns).toEqual([]);
+    expect(rolloutProjection(unread.rollout).status).toEqual({ state: "not-read" });
+
+    let failed = 0;
+    const retained = await sweep(
+      (facts) => {
+        failed = pr(facts, SERVICE, "env").failed;
+      },
+      undefined,
+      {
+        details: () => [
+          {
+            source: "github",
+            object: `repos/${repoOf(SERVICE)}/actions/jobs/${failed}`,
+            observedAt: NOW.toISOString(),
+            completeness: { kind: "complete" },
+            failure: "HTTP 502",
+            retainedFrom: "2026-12-10T09:00:00.000Z",
+          },
+        ],
+      },
+    );
+    expect(retained.at(SERVICE)).toMatchObject({ stage: "Not read" });
+    expect(retained.rollout.envReruns).toEqual([]);
+
+    const cut = await sweep((facts) => {
+      const main = mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      required(facts.runs.data?.[repoOf(SERVICE)]).mainJobsCut = [`${main.id}#${main.attempt}`];
+    });
+    expect(cut.at(SERVICE)).toMatchObject({ stage: "Not read" });
+    expect(cut.at(SERVICE).stop).toBeUndefined();
+    expect(cut.rollout.hold).toContainEqual({
+      service: SERVICE,
+      reason: "failed jobs not read",
+      atLeast: true,
+    });
+    expect(cut.rollout.phase).not.toBe("stopped");
+
+    // A job read before annotations were read with it is undecided, not unread.
+    const unannotated = await sweep((facts) => {
+      const { pr: open, failed: id } = pr(facts, SERVICE, "red");
+      delete required(facts.details.data?.[`${open.repo}#${id}`]).environment;
+    });
+    expect(unannotated.at(SERVICE).stage).not.toBe("Not read");
+    expect(unannotated.at(SERVICE).stop).toBeUndefined();
+    expect(unannotated.rollout.envReruns).toEqual([]);
+
+    const unclassified = await sweep((facts) => pr(facts, SERVICE, "unclassified"));
+    expect(unclassified.at(SERVICE).stop).toBeUndefined();
+    expect(unclassified.at(SERVICE).stage).toBe("Review");
+    expect(unclassified.rollout.envReruns).toEqual([]);
+  });
+
+  test("a stop before merge holds through its PR's replacement and an unread job until the fix PR is green", async () => {
+    const BAD = "bad-legal".padEnd(40, "0");
+    const first = await sweep((facts) => pr(facts, SERVICE, "red", { head: BAD }));
+    expect(first.at(SERVICE).stop?.state).toBe("stopped");
+
+    // Without the kept stop the replacement alone reads as an ordinary PR.
+    const forgetful = await sweep((facts) => pr(facts, SERVICE, "running", { generation: 1 }));
+    expect(forgetful.rollout.phase).not.toBe("stopped");
+
+    const pending = await sweep(
+      (facts) => pr(facts, SERVICE, "running", { generation: 1 }),
+      first.kept,
+    );
+    expect(pending.at(SERVICE)).toMatchObject({ stage: "Stopped", stop: { at: PR_FAILED_AT } });
+    expect(pending.rollout.next).toBe("wait");
+
+    const unread = await sweep(
+      (facts) => pr(facts, SERVICE, "unread", { head: BAD }),
+      pending.kept,
+    );
+    expect(unread.at(SERVICE).stop?.state).toBe("stopped");
+
+    const red = await sweep((facts) => pr(facts, SERVICE, "red", { generation: 2 }), unread.kept);
+    expect(red.at(SERVICE).stop).toMatchObject({ state: "stopped", at: PR_FAILED_AT });
+    expect(red.rollout.next).toBe("stopped");
+
+    // A green re-run of the same failed head is no fix.
+    const rerun = await sweep((facts) => pr(facts, SERVICE, "green", { head: BAD }), first.kept);
+    expect(rerun.at(SERVICE).stop?.state).toBe("stopped");
+  });
+
+  test("a fix that reaches forks becomes the target: the campaign takes its name and only the stopped forks sync", async () => {
+    const before = await sweep((facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      mergedAt(facts, "storage", "success");
+    });
+    const found = await sweep((facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      mergedAt(facts, "storage", "success");
+      landFix(facts, FIX_AT);
+    }, before.kept);
+    const { rollout } = found;
+    expect(rollout.target).toMatchObject({ sha: "e".repeat(40), label: "v2.0.0 +9" });
+    expect(before.rollout.target.label).toBe("v2.0.0 +7");
+    // A newer reaching target alone does not clear the stop.
+    expect(found.at(SERVICE).stop?.state).toBe("stopped");
+    expect(found.at("storage").stage).toBe("Deliver");
+    expect(rollout.next).toBe("retarget");
+    expect(services(rollout.dispatchNext)).toEqual([SERVICE]);
+    const { move, primary, bound } = agrees(found);
+    expect(move).toMatchObject({ headline: "Sync 1 stopped fork to v2.0.0 +9", forks: [SERVICE] });
+    expect(bound).toEqual([SERVICE]);
+    expect(bindingSchema.parse(primary.binding).targets.map(({ sha }) => sha)).toEqual([
+      "e".repeat(40),
+    ]);
+
+    // A stopped fork whose sync is underway, or that already has a PR carrying the fix, is not synced again.
+    const syncing = await sweep((facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      landFix(facts, FIX_AT);
+      const runs = required(facts.runs.data?.[repoOf(SERVICE)]);
+      runs.template = [
+        {
+          ...required(runs.main[0]),
+          id: 78,
+          name: "Sync Template",
+          status: "in_progress",
+          conclusion: undefined,
+        },
+        ...runs.template,
+      ];
+    }, before.kept);
+    expect(syncing.rollout.dispatchNext).toEqual([]);
+    expect(syncing.rollout.next).toBe("wait");
+    const carrying = await sweep((facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      landFix(facts, FIX_AT);
+      pr(facts, SERVICE, "running", { marker: "e".repeat(40) });
+    }, before.kept);
+    expect(carrying.rollout.dispatchNext).toEqual([]);
+    expect(carrying.at(SERVICE).stop?.state).toBe("stopped");
+
+    // Dispatch admission still counts lanes: with the one lane busy nothing is offered.
+    const full = await sweep(
+      (facts) => {
+        mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+        landFix(facts, FIX_AT);
+        const runs = required(facts.runs.data?.[repoOf("search")]);
+        runs.template = [
+          {
+            ...required(runs.main[0]),
+            id: 79,
+            name: "Sync Template",
+            status: "in_progress",
+            conclusion: undefined,
+          },
+          ...runs.template,
+        ];
+      },
+      before.kept,
+      { rollout: { lanes: 1, ordering: [] } },
+    );
+    expect(full.rollout.dispatchNext).toEqual([]);
+    expect(services(full.rollout.dispatchWaits)).toEqual([SERVICE]);
+    expect(full.rollout.next).toBe("wait");
+  });
+
+  test("a stop after merge: its green fix PR alone is reviewed and merged, past its own red merge but not past others", async () => {
+    const stopped = await sweep((facts) =>
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] }),
+    );
+    const fixPr = (approved: boolean, storage: Merge["run"]) => (facts: Facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      mergedAt(facts, "storage", storage, { at: FIX_MERGED_AT });
+      landFix(facts, FIX_AT);
+      pr(facts, SERVICE, "green", { marker: "e".repeat(40), approved });
+    };
+    const review = await sweep(fixPr(false, "success"), stopped.kept, { route: proofs({}) });
+    require("node:fs").writeFileSync(
+      "/private/tmp/claude-501/-Users-danielscholl--t3-worktrees-spi-code-t3-608ebc29-378fb2f40d2240f9/76ea1bbe-537a-4123-86f5-4fa89c791332/scratchpad/dbg3.txt",
+      "" +
+        JSON.stringify(
+          review.rollout.forks
+            .filter((f) => f.pr)
+            .map((f) => [f.service, f.stage, f.carries, f.gates, f.gateReasons, f.pr?.number]),
+        ) +
+        JSON.stringify(
+          review.model.template?.rows
+            .filter((r) => r.pr)
+            .slice(0, 4)
+            .map((r) => [r.service, r.marker, r.pr?.headSha, r.proof?.gates]),
+        ) +
+        JSON.stringify(review.model.template?.reviewPosition),
+    );
+    expect(review.at(SERVICE).stop?.state).toBe("stopped");
+    expect(review.rollout.phase).toBe("stopped");
+    expect(review.rollout.next).toBe("review");
+    expect(services(review.rollout.reviewNext)).toEqual([SERVICE]);
+    agrees(review);
+
+    const merge = await sweep(fixPr(true, "success"), stopped.kept);
+    expect(merge.rollout.next).toBe("merge");
+    expect(services(merge.rollout.mergeNext)).toEqual([SERVICE]);
+    expect(merge.rollout.hold).toContainEqual({ service: SERVICE, reason: "main run red" });
+    expect(agrees(merge).bound).toEqual([SERVICE]);
+
+    const held = await sweep(fixPr(true, "running"), stopped.kept, {
+      route: proofs({ approved: true }, () => DEPLOYING),
+    });
+    expect(held.rollout.hold?.map(({ service }) => service)).toContain("storage");
+    expect(held.rollout.mergeNext).toEqual([]);
+    expect(held.at(SERVICE).merge.text).toBe("held");
+  });
+
+  test("a stop before merge clears at its fix PR's green, while the recovery cohort still holds unrelated work", async () => {
+    const BAD = (service: string) => `bad-${service}`.padEnd(40, "0");
+    const cohort = [SERVICE, "storage"];
+    const first = await sweep((facts) => {
+      for (const service of cohort) pr(facts, service, "red", { head: BAD(service) });
+    });
+    expect(services(first.rollout.stops)).toEqual(["legal", "storage"]);
+    const fixed =
+      (run: Validation, generation = 1) =>
+      (facts: Facts) => {
+        landFix(facts, FIX_AT);
+        for (const service of cohort)
+          pr(facts, service, run, { marker: "e".repeat(40), generation });
+      };
+    const green = await sweep(fixed("green"), first.kept, { route: proofs({}) });
+    for (const service of cohort) {
+      expect(green.at(service).stop).toMatchObject({ state: "recovering", at: PR_FAILED_AT });
+      expect(green.at(service).stage).toBe("Review");
+      expect(green.kept?.[repoOf(service)]).toMatchObject({ recovering: true });
+    }
+    expect(green.rollout.stops).toEqual([]);
+    expect(green.rollout.phase).toBe("stopped");
+    expect(green.rollout.next).toBe("review");
+    expect(services(green.rollout.reviewNext)).toEqual(["legal", "storage"]);
+    expect(green.rollout.dispatchNext).toEqual([]);
+    agrees(green);
+
+    // Its next check run going back to pending does not reopen a cleared stop.
+    const again = await sweep(fixed("running", 3), green.kept);
+    expect(again.at(SERVICE).stop?.state).toBe("recovering");
+
+    const settledFix = await sweep((facts) => {
+      landFix(facts, FIX_AT);
+      for (const service of cohort) mergedAt(facts, service, "success", { at: FIX_MERGED_AT });
+    }, again.kept);
+    expect(settledFix.at(SERVICE).stop).toBeUndefined();
+    expect(settledFix.kept).toBeUndefined();
+    expect(settledFix.rollout.phase).not.toBe("stopped");
+    expect(settledFix.rollout.dispatchNext.length).toBeGreaterThan(0);
+  });
+
+  test("a lone fix PR from the shared marker still needs its delta proved before review", async () => {
+    const first = await sweep((facts) =>
+      pr(facts, SERVICE, "red", { head: "bad-legal".padEnd(40, "0") }),
+    );
+    const lone = await sweep(
+      (facts) => {
+        landFix(facts, FIX_AT);
+        pr(facts, SERVICE, "green", { marker: "e".repeat(40) });
+      },
+      first.kept,
+      { route: proofs({}) },
+    );
+    expect(lone.at(SERVICE).stop?.state).toBe("recovering");
+    expect(lone.at(SERVICE).gateReasons).toMatchObject({
+      "not read": "a singleton cannot prove a shared delta",
+    });
+    expect(lone.rollout.reviewNext).toEqual([]);
+    expect(lone.rollout.dispatchNext).toEqual([]);
+    expect(lone.rollout.next).toBe("wait");
+    expect(rolloutMove(lone.rollout).headline).toBe("Nothing ready yet");
+  });
+
+  test("several stopped forks recover on their own, keeping the stop's time and the wave numbers", async () => {
+    const both = (facts: Facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      mergedAt(facts, "storage", "failure", {
+        jobs: [failedJob(2, [], 1, "storage")],
+        at: "2026-12-10T10:20:00.000Z",
+      });
+      mergedAt(facts, "search", "success");
+    };
+    const route = proofs({ approved: true }, () => DEPLOYING);
+    const lanes = { rollout: { lanes: 2, ordering: [{ service: "file", after: ["schema"] }] } };
+    const healthy = await sweep((facts) => mergedAt(facts, "search", "success"), undefined, {
+      route,
+      ...lanes,
+    });
+    const waves = (r: typeof healthy.rollout) =>
+      ["schema", "file"].map((service) => r.forks.find((f) => f.service === service)?.wave?.n);
+    expect(waves(healthy.rollout)).toEqual([2, 3]);
+
+    const stopped = await sweep(both, undefined, { route, ...lanes });
+    expect(services(stopped.rollout.stops)).toEqual(
+      ["storage", SERVICE].sort((a, b) => FLEET.indexOf(a) - FLEET.indexOf(b)),
+    );
+    expect(rolloutProjection(stopped.rollout).status).toMatchObject({ since: RED_AT });
+    expect(waves(stopped.rollout)).toEqual([2, 3]);
+
+    const retarget = await sweep(
+      (facts) => {
+        both(facts);
+        landFix(facts, FIX_AT);
+      },
+      stopped.kept,
+      { route, ...lanes },
+    );
+    expect(services(retarget.rollout.dispatchNext).sort()).toEqual([SERVICE, "storage"].sort());
+    expect(agrees(retarget).bound.sort()).toEqual([SERVICE, "storage"].sort());
+
+    // legal's fix merge settles first; storage's fix PR is still running.
+    const one = await sweep(
+      (facts) => {
+        both(facts);
+        landFix(facts, FIX_AT);
+        mergedAt(facts, SERVICE, "success", { at: FIX_MERGED_AT });
+        pr(facts, "storage", "running", { marker: "e".repeat(40) });
+      },
+      retarget.kept,
+      { route, ...lanes },
+    );
+    expect(one.at(SERVICE).stop).toBeUndefined();
+    expect(one.at("storage").stop?.state).toBe("stopped");
+    expect(one.rollout.phase).toBe("stopped");
+    expect(one.rollout.dispatchNext).toEqual([]);
+    expect(one.rollout.mergeNext).toEqual([]);
+    expect(rolloutProjection(one.rollout).status).toMatchObject({
+      since: "2026-12-10T10:28:00.000Z",
+    });
+
+    // storage's green, approved fix PR is the only merge on offer.
+    const two = await sweep(
+      (facts) => {
+        both(facts);
+        landFix(facts, FIX_AT);
+        mergedAt(facts, SERVICE, "success", { at: FIX_MERGED_AT });
+        pr(facts, "storage", "green", { marker: "e".repeat(40), approved: true });
+      },
+      one.kept,
+      { route, ...lanes },
+    );
+    expect(services(two.rollout.mergeNext)).toEqual(["storage"]);
+    expect(agrees(two).bound).toEqual(["storage"]);
+
+    const done = await sweep(
+      (facts) => {
+        both(facts);
+        landFix(facts, FIX_AT);
+        mergedAt(facts, SERVICE, "success", { at: FIX_MERGED_AT });
+        mergedAt(facts, "storage", "success", { at: "2026-12-10T12:30:00.000Z" });
+      },
+      two.kept,
+      { route, ...lanes },
+    );
+    expect(done.kept).toBeUndefined();
+    expect(done.rollout.phase).not.toBe("stopped");
+    expect(done.rollout.dispatchNext.length).toBeGreaterThan(0);
+    expect(waves(done.rollout)).toEqual([2, 3]);
+  });
+
+  test("the sweeper keeps a proved stop across sweeps that lose its evidence", async () => {
+    const { facts, reads } = await collectedLiveModel(
+      capturedLiveFacts(),
+      proofs({ approved: true }),
+      undefined,
+      {
+        at: NOW,
+        setup: (seed) => mergedAt(seed, SERVICE, "failure", { jobs: [failedJob(1)] }),
+      },
+    );
+    let saved: SweepState<ReturnType<typeof emptyCache>> | undefined;
+    const sweeper = (state: unknown) =>
+      new Sweeper({
+        ctx: createContext({ fleet: fleetOf(liveServices), clock: { now: () => NOW } }),
+        clock: { now: () => NOW },
+        exec: {
+          runJSON: async () => ({ ok: false, error: "offline", code: null }),
+          runText: async () => ({ ok: false, error: "offline", code: null }),
+        },
+        persist: {
+          load: async () => structuredClone(state),
+          save: async (next) => {
+            saved = structuredClone(next);
+          },
+        },
+        areas: [],
+        factsSchema,
+        cacheSchema,
+        emptyCache,
+      });
+    await sweeper({ facts, cache: emptyCache(), reads }).sweep();
+    expect(saved?.facts.rolloutStops?.[repoOf(SERVICE)]).toMatchObject({
+      where: "main",
+      why: "real",
+      at: RED_AT,
+    });
+
+    const lost = required(saved);
+    const runs = required(lost.facts.runs.data?.[repoOf(SERVICE)]);
+    delete runs.mainRunJobs;
+    const later = sweeper(lost);
+    await later.sweep();
+    const legal = required(later.model.rollout?.forks.find((f) => f.service === SERVICE));
+    expect(legal).toMatchObject({ stage: "Stopped", stop: { at: RED_AT, state: "stopped" } });
+    expect(later.model.rollout?.phase).toBe("stopped");
+    expect(saved?.facts.rolloutStops?.[repoOf(SERVICE)]).toMatchObject({ at: RED_AT });
+  });
+
+  test("the held environment's length runs from when it stopped reading deployable", async () => {
+    const found = await sweep(
+      (facts) => {
+        const run = required(
+          ["upgrade", "refresh", "smoke", "reset", "sweeper"]
+            .flatMap((kind) => facts.lifecycle.data?.[kind as "upgrade"] ?? [])
+            .find(() => true),
+        );
+        run.status = "in_progress";
+        run.conclusion = undefined;
+        run.createdAt = "2026-12-10T13:30:00.000Z";
+        run.updatedAt = new Date(NOW.getTime() - 60_000).toISOString();
+      },
+      undefined,
+      { route: proofs({ approved: true }, () => DEPLOYING) },
+    );
+    expect(found.rollout.next).toBe("env");
+    expect(found.rollout.heldSince).toBe("2026-12-10T13:30:00.000Z");
+    expect(rolloutProjection(found.rollout).status).toMatchObject({
+      state: "held",
+      since: "2026-12-10T13:30:00.000Z",
+    });
   });
 });
