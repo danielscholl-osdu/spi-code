@@ -262,6 +262,21 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       ({ ids, kind }) => ids.has(item.id) && !(moveCard && kind === "engineering"),
     )) {
       const where = home(reading.from.name, reading.from);
+      if (reading.kind === "engineering") {
+        const row = `.template-own .yours-row[data-item-id=${id}]`;
+        add(`${pointer}/title`, title, where, `${row} .yours-head-button`);
+        add(`${pointer}/rung`, `P${item.rung}`, where, "", {
+          exempt:
+            "spicode-0dp0.5: Template's own table draws the row's To do section, not its rung",
+        });
+        add(`${pointer}/scope`, item.scope, where, ".template-own > h2");
+        if (item.sub)
+          add(`${pointer}/sub`, subText(item.sub), where, "", {
+            exempt:
+              "spicode-0dp0.5: Template's own table draws its line's detail and age in separate columns",
+          });
+        continue;
+      }
       const li = `${placeBody(reading.name)} li.place-item[data-item-id=${id}]`;
       add(`${pointer}/title`, title, where, `${li} .place-item-title`, { canon: nextSync });
       add(`${pointer}/rung`, `P${item.rung}`, where, `${li} .place-rank`);
@@ -312,7 +327,10 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     );
     const opener = reading && {
       from: reading.from,
-      step: `${placeBody(reading.name)} [data-selection-id=${id}]`,
+      step:
+        reading.kind === "engineering"
+          ? `.template-own .yours-row[data-item-id=${id}] .yours-head-button`
+          : `${placeBody(reading.name)} [data-selection-id=${id}]`,
     };
     if (!opener) continue;
     const opened = home(`${opener.from.name} · Popover ${item.id}`, opener.from, opener.step);

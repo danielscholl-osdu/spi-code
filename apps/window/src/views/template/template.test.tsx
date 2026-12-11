@@ -57,7 +57,7 @@ it("draws the tab in Stack's form: no tiles, reading items, folded line, Details
   const body = snapshot();
   const reading = body.readings.find(({ anchor }) => anchor.kind === "engineering")?.content;
   expect(reading?.items.length).toBeGreaterThan(0);
-  expect(reading?.folded).toContain("PR #263");
+  expect(reading?.folded).toBeNull();
   await mount(body);
   expect(
     container.querySelector('[data-today-tab="template"][aria-selected="true"]'),

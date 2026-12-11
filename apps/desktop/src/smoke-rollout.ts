@@ -73,6 +73,10 @@ function asOldSnapshot(snapshot: ViewSnapshot, cursor: number): ViewSnapshot {
 const scrollTo = (selector: string, below: number | null) =>
   `(() => { const element = document.querySelector(${JSON.stringify(selector)}); let pane = element?.parentElement; while (pane && pane.scrollHeight <= pane.clientHeight) pane = pane.parentElement; if (!element || !pane) return; pane.style.scrollBehavior = "auto"; pane.scrollTop = ${below === null ? "0" : `pane.scrollTop + element.getBoundingClientRect().top - pane.getBoundingClientRect().top - ${below}`}; })()`;
 
+/** Repeats the actual pane scroll while the target settles, proving that its end is in the viewport. */
+const reachEnd = (selector: string) =>
+  `(() => { const element = document.querySelector(${JSON.stringify(selector)}); let pane = element?.parentElement; while (pane && pane.scrollHeight <= pane.clientHeight) pane = pane.parentElement; if (!element || !pane) return false; pane.style.scrollBehavior = "auto"; pane.scrollTop += element.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom; return element.getBoundingClientRect().bottom <= innerHeight; })()`;
+
 const html = (text: string) => text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 /**
@@ -130,10 +134,7 @@ export async function captureRollout(
         `<h2>${html(mock)}</h2><p>Compare with design/spi-code-template.html, state ${html(mock)}${note ? `: ${html(note)}` : ""}.</p><img src="${top}" alt="Template, ${html(name)}">`,
       );
       if (name !== "review") continue;
-      await js('document.querySelector(".template-own").scrollIntoView({ block: "end" })');
-      await rendered(
-        'document.querySelector(".template-own").getBoundingClientRect().bottom <= innerHeight',
-      );
+      await rendered(reachEnd(".template-own"));
       const lower = `template-review-lower-1440-${appearance}.png`;
       await capture(lower);
       shots.push(`<img src="${lower}" alt="Template, the forks and osdu-spi's own table">`);

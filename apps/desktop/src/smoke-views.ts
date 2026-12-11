@@ -145,15 +145,22 @@ function mergeTemplate(body: ViewSnapshot) {
   const { of } = door.coverage;
   Object.assign(door, { count: 0, forks: [], owed: { dispatch: 0, review: 0 } });
   Object.assign(door.coverage, { merged: of, checking: 0, read: true, complete: true });
-  const at = body.briefing.lines?.findIndex(({ rollout }) => rollout) ?? -1;
+  const lines = body.briefing.lines ?? [];
+  const at = lines.findIndex(({ rollout }) => rollout);
   assert(at >= 0, "Status captures need the rollout row");
-  body.briefing.lines?.splice(at, 1);
+  const removed = new Set(
+    lines.flatMap((line, index) =>
+      line.rollout || line.members.some(({ home }) => home === "engineering") ? [index] : [],
+    ),
+  );
+  body.briefing.lines = lines.filter((_, index) => !removed.has(index));
   body.provenance = body.provenance.flatMap((entry) => {
     const [, row, rest] = /^\/briefing\/lines\/(\d+)(.*)$/.exec(entry.path) ?? [];
-    if (row === undefined || Number(row) < at) return [entry];
-    return Number(row) === at
-      ? []
-      : [{ ...entry, path: `/briefing/lines/${Number(row) - 1}${rest}` }];
+    if (row === undefined) return [entry];
+    const index = Number(row);
+    if (removed.has(index)) return [];
+    const shift = [...removed].filter((removed) => removed < index).length;
+    return [{ ...entry, path: `/briefing/lines/${index - shift}${rest}` }];
   });
 }
 
