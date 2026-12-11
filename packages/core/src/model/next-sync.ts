@@ -235,6 +235,7 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
   });
   const stale = forks.some((fork) => fork.state === "stale");
   const unread = forks.some((fork) => fork.state === "unknown");
+  const inFlight = forks.some((fork) => fork.state === "in-flight");
   const hot =
     openers.length > 0 ||
     rewrite.length > 0 ||
@@ -249,11 +250,15 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
         ? "Sync Template is manual-only"
         : rewrite.length
           ? "An open template PR will get a new head and Validation will re-run"
-          : openers.length
-            ? `${openers.length} proved ${openers.length === 1 ? "opener" : "openers"}`
-            : unread
-              ? "Some forks were not read; they are not counted"
-              : "Next sync stages nothing";
+            : openPrs.length
+              ? "An open template PR keeps the clock hot"
+              : openers.length
+                ? `${openers.length} proved ${openers.length === 1 ? "opener" : "openers"}`
+                : unread
+                  ? "Some forks were not read; they are not counted"
+                  : inFlight
+                    ? "Sync Template is in flight"
+                    : "Next sync stages nothing";
   return {
     ...(schedule.at ? { at: schedule.at } : {}),
     hot,

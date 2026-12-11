@@ -137,6 +137,22 @@ it("an unread prerequisite warns without becoming an opener", () => {
   expect(result.reason).toContain("not read");
 });
 
+it("unread PR coverage warns without proving an opener or rewrite", () => {
+  const result = predictNextSync(
+    input(["unknown"], (_service, repo, read) => {
+      repo.openPrs = 1;
+      read.codeowners = true;
+    }),
+  );
+  expect(result.forks[0]).toMatchObject({
+    state: "unknown",
+    opener: false,
+    reason: "open PRs not read",
+  });
+  expect(result.opens).toBe(0);
+  expect(result.hot).toBe(true);
+});
+
 it("a capped or retained net read is unknown", () => {
   for (const pathRead of ["cut", "retained"] as const) {
     const result = predictNextSync(
@@ -174,6 +190,38 @@ it("rewrite only applies to the labelled main PR when the staged diff is proved 
   );
   expect(rewrite.forks[0]).toMatchObject({ state: "rewrite", opener: false });
   expect(rewrite.forks[0]?.approvalDismissed).toBeUndefined();
+});
+
+it("an open PR keeps an in-flight or unchanged clock hot with its PR reason", () => {
+  for (const state of ["unchanged", "in-flight"] as const) {
+    const current = input(["legal"], (service, repo) => {
+      repo.prs = [pr(service)];
+    });
+    if (state === "in-flight") {
+      current.rows = [
+        {
+          ...(current.rows[0] as TemplateRow),
+          syncing: {
+            id: 1,
+            name: "Sync Template",
+            path: "",
+            event: "schedule",
+            status: "in_progress",
+            createdAt: "2026-12-10T07:00:00Z",
+            updatedAt: "2026-12-10T07:00:00Z",
+            sha: "run",
+            title: "",
+            url: "",
+            attempt: 1,
+          },
+        },
+      ];
+    }
+    const result = predictNextSync(current);
+    expect(result.hot).toBe(true);
+    expect(result.reason).toBe("An open template PR keeps the clock hot");
+    expect(result.opens).toBe(0);
+  }
 });
 
 it("claims approval dismissal only after approval and the dismissal rule are both read", () => {
@@ -309,5 +357,16 @@ describe("schedule slots", () => {
     expect(result.at).toBeUndefined();
     expect(result.opens).toBe(0);
     expect(result.reason).toBe("Sync schedule not read");
+  });
+
+  it("a retained schedule is not a proved slot", () => {
+    const retained = input(["partition"], (_service, _repo, read) => {
+      read.codeowners = true;
+    });
+    retained.repoReads = { "Azure/osdu-spi-partition": false };
+    const result = predictNextSync(retained);
+    expect(result.at).toBeUndefined();
+    expect(result.opens).toBe(0);
+    expect(result.forks[0]?.state).toBe("unknown");
   });
 });
