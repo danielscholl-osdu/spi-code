@@ -4,7 +4,7 @@
 import { forkOf, githubUrl, shortRepo, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ForkRuns, OutsidePr, PrFact, RepoFact, WaitingRun } from "../facts.js";
-import { automation, mainRun, type ServiceRunsFact } from "../service-runs.js";
+import { mainRun, type ServiceRunsFact, type WorkflowHistory } from "../service-runs.js";
 import { governing, type Judgement } from "../rollout.js";
 import { clip, plural, releaseTag, short, dailySyncTime, timeClause } from "../util.js";
 import {
@@ -1157,14 +1157,22 @@ function templatePrItems(
   return items;
 }
 
+/** osdu-spi's scan and automation workflows: a failure there is no forward fix on main. */
+export const TEMPLATE_MAIN_EXCLUDED: ReadonlySet<string> = new Set([
+  "OpenSSF Scorecard", "Dependabot Updates", "Dependency Graph", "CodeQL",
+  "Copilot", "Copilot code review", "Copilot cloud agent", "pages-build-deployment",
+]);
+
 // osdu-spi's main, where forward fixes land: each workflow whose newest run on main failed.
-// A history not read this sweep claims nothing.
+// A workflow claims only from a read this sweep: the repository's runs, or its own.
 function templateMainItems(fact: ServiceRunsFact | undefined, now: Date, context: CoreContext): QueueItem[] {
-  if (!fact?.history || fact.read.failure !== undefined || fact.read.retainedFrom !== undefined) return [];
-  const { failures, workflows = [] } = fact.history;
+  if (!fact?.history) return [];
+  const { read, history: { failures, workflows = [] } } = fact;
+  const fresh = (workflow: WorkflowHistory) =>
+    !workflow.unread && (read.failure === undefined || workflow.lastReadAt === read.observedAt);
   return workflows.flatMap((workflow): QueueItem[] => {
     const run = workflow.result;
-    if (workflow.scope !== "main" || workflow.unread || automation(workflow) ||
+    if (workflow.scope !== "main" || !fresh(workflow) || TEMPLATE_MAIN_EXCLUDED.has(workflow.name) ||
       !run || !mainRun(run) || !workflowRunFailed(run)) return [];
     const failed = failures.find((f) => f.run.id === run.id && f.run.attempt === run.attempt);
     const job = failed?.job ? (failed.step ? `${failed.job} › ${failed.step}` : failed.job) : undefined;

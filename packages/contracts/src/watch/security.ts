@@ -55,7 +55,15 @@ export const SecurityPaneSchema = z
     read: z.boolean(),
     /** Every repository on the page: the forks, then the program repositories. */
     repositories: z.array(
-      z.strictObject({ name: z.string(), program: z.boolean(), url: z.string() }),
+      z.strictObject({
+        name: z.string(),
+        program: z.boolean(),
+        url: z.string(),
+        /** Its open alerts across the lanes; at least when a list of it was not read. */
+        open: SecurityCountSchema.optional(),
+        /** Of those, high or critical; at least when a list of it was not read. */
+        high: SecurityCountSchema.optional(),
+      }),
     ),
     unread: z.array(SecurityUnreadSchema),
     alerts: z.strictObject({

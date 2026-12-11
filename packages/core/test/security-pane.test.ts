@@ -75,6 +75,14 @@ describe("securityPane over the 16 Nov sweep", () => {
     expect(pane.unread).toEqual([]);
   });
 
+  it("tallies each repository's open and high alerts across the lanes, exact when every list was read", () => {
+    const sum = (name: string, i: 0 | 1) =>
+      LANES.reduce((n, lane) => n + (BY_HAND[name]?.[lane][i] ?? 0), 0);
+    expect(pane.repositories.map(({ name, open, high }) => [name, open, high])).toEqual(
+      Object.keys(BY_HAND).map((name) => [name, exact(sum(name, 0)), exact(sum(name, 1))]),
+    );
+  });
+
   it("puts workflow's two src/main CSRF alerts in SPI code and its src/test one in tests", () => {
     const csrf = alerts
       .filter(
@@ -155,6 +163,20 @@ describe("a list not read", () => {
     expect(pane.alerts.total.atLeast).toBe(true);
     expect(pane.alerts.dependabot.atLeast).toBe(true);
     expect(pane.alerts.code.atLeast).toBe(true);
+  });
+
+  it("makes both of a repository's tallies at least when one of its lists was not read", () => {
+    const source = securityCase("partial");
+    const pane = securityPane(source);
+    const mine = (name: string) => classify(source).alerts.filter((a) => a.repository === name);
+    const tallies = (name: string) =>
+      pane.repositories.find((repository) => repository.name === name);
+    for (const name of ["workflow", "crs-conversion"])
+      expect(tallies(name), name).toMatchObject({
+        open: atLeast(mine(name).length),
+        high: atLeast(mine(name).filter((a) => a.high).length),
+      });
+    expect(tallies("osdu-spi")).toMatchObject({ open: exact(13), high: exact(8) });
   });
 
   it("counts a list retained from an earlier read and names its repository alone", () => {

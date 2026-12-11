@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { SecurityPane, TemplateRuns, ViewSnapshot } from "@spi-code/contracts";
+import type { SecurityCount, SecurityPane, TemplateRuns, ViewSnapshot } from "@spi-code/contracts";
 import { navigate, setOpenSelection } from "../../app/navigation.js";
 import { PlaceLink, Row, Status } from "../today/parts.js";
 import { TodayTable } from "../today/Table.js";
@@ -28,27 +28,32 @@ function RunsGap({ runs }: { runs: TemplateRuns | undefined }) {
   );
 }
 
-/** osdu-spi's open alerts across Security's lanes; undefined when it holds none that were read. */
+const tally = ({ n, atLeast }: SecurityCount) => (atLeast ? `${n}+` : n);
+
+/** osdu-spi's open alerts as core tallied them; undefined when it holds none that were read. */
 export function ownAlerts(security: SecurityPane | undefined) {
-  if (!security?.read) return { label: "Alerts", n: "?", high: 0, unread: true } as const;
-  const held = security.lanes.flatMap(({ byRepository }) =>
-    byRepository.rows.filter(
-      ({ repository, alerts }) => repository === TEMPLATE_REPOSITORY && alerts.n > 0,
-    ),
-  );
-  const unread = security.unread.some(({ repository }) => repository === TEMPLATE_REPOSITORY);
-  if (!held.length)
-    return unread ? ({ label: "Alerts", n: "?", high: 0, unread } as const) : undefined;
-  const n = held.reduce((sum, { alerts }) => sum + alerts.n, 0);
-  const atLeast = unread || held.some(({ alerts, read }) => alerts.atLeast || !read);
+  const entry = security?.read
+    ? security.repositories.find(({ name }) => name === TEMPLATE_REPOSITORY)
+    : undefined;
+  const unread = !!security?.unread.some(({ repository }) => repository === TEMPLATE_REPOSITORY);
+  const { open, high } = entry ?? {};
+  if (!open || !high) return { label: "Alerts", n: "?", high: 0, unread: true } as const;
+  if (!open.n)
+    return open.atLeast ? ({ label: "Alerts", n: "?", high: 0, unread } as const) : undefined;
+  const held =
+    security?.lanes.flatMap(({ byRepository }) =>
+      byRepository.rows.filter(
+        ({ repository, alerts }) => repository === TEMPLATE_REPOSITORY && alerts.n > 0,
+      ),
+    ) ?? [];
   const tools = new Set(
     held.flatMap(({ rules }) => rules.map(({ key }) => /^[^:]+:code:([^:]+):/.exec(key)?.[1])),
   );
   const [tool] = tools;
   return {
     label: held.length === 1 && tools.size === 1 && tool ? `${tool} alerts` : "Alerts",
-    n: atLeast ? `${n}+` : n,
-    high: held.reduce((sum, row) => sum + row.high, 0),
+    n: tally(open),
+    high: high.n ? tally(high) : 0,
     unread,
   };
 }

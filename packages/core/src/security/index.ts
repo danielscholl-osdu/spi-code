@@ -76,7 +76,17 @@ export function securityPane(source: SecuritySource): SecurityPane {
     count(classified.alerts.filter((alert) => alert.list === list).length, unreadList(input, list));
   return {
     read,
-    repositories: classified.repositories.map(({ name, program, url }) => ({ name, program, url })),
+    repositories: classified.repositories.map(({ name, program, url, read: lists }) => {
+      const mine = classified.alerts.filter((alert) => alert.repository === name);
+      const short = !(lists.dependabot && lists.code);
+      return {
+        name,
+        program,
+        url,
+        open: count(mine.length, short),
+        high: count(mine.filter((alert) => alert.high).length, short),
+      };
+    }),
     unread: [...classified.unread],
     alerts: {
       total: count(classified.alerts.length, short),

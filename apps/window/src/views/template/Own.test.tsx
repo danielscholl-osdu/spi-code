@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type SecurityCount,
   type SecurityPane,
   SecurityPaneSchema,
   type TemplateRuns,
@@ -113,19 +114,39 @@ it.each([
   },
 );
 
-it("counts osdu-spi's alerts across lanes, and names the scanner when one lane holds them all", () => {
+it("draws each of osdu-spi's alert tallies with + only from core's own flag for it", () => {
   expect(ownAlerts(security1116())).toEqual({ label: "Alerts", n: 13, high: 8, unread: false });
   const pane = scorecardOnly();
-  const tests = pane.lanes.find(({ id }) => id === "tests");
   expect(ownAlerts(pane)).toEqual({ label: "Scorecard alerts", n: 12, high: 8, unread: false });
   pane.unread = [{ repository: "osdu-spi", list: "dependabot", retained: false }];
-  expect(ownAlerts(pane)).toMatchObject({ n: "12+", unread: true });
-  if (tests) tests.byRepository.rows = [];
+  expect(ownAlerts(pane)).toEqual({ label: "Scorecard alerts", n: 12, high: 8, unread: true });
+  tallies(pane, { n: 12, atLeast: true }, { n: 8, atLeast: true });
+  expect(ownAlerts(pane)).toEqual({
+    label: "Scorecard alerts",
+    n: "12+",
+    high: "8+",
+    unread: true,
+  });
+  tallies(pane, { n: 12, atLeast: false }, { n: 8, atLeast: true });
+  expect(ownAlerts(pane)).toMatchObject({ n: 12, high: "8+" });
+  tallies(pane, { n: 0, atLeast: true }, { n: 0, atLeast: true });
   expect(ownAlerts(pane)).toMatchObject({ n: "?", unread: true });
+  tallies(pane, { n: 0, atLeast: false }, { n: 0, atLeast: false });
   pane.unread = [];
   expect(ownAlerts(pane)).toBeUndefined();
   expect(ownAlerts({ ...pane, read: false })).toMatchObject({ n: "?", unread: true });
+  const before = scorecardOnly();
+  for (const entry of before.repositories) {
+    delete entry.open;
+    delete entry.high;
+  }
+  expect(ownAlerts(before)).toMatchObject({ n: "?", unread: true });
 });
+
+const tallies = (pane: SecurityPane, open: SecurityCount, high: SecurityCount) => {
+  const entry = pane.repositories.find(({ name }) => name === "osdu-spi");
+  if (entry) Object.assign(entry, { open, high });
+};
 
 /** The live shape: osdu-spi's alerts all Scorecard's, in one lane the page does not open on. */
 const scorecardOnly = () => {
@@ -135,8 +156,23 @@ const scorecardOnly = () => {
       lane.byRepository.rows = lane.byRepository.rows.filter(
         ({ repository }) => repository !== "osdu-spi",
       );
+  tallies(pane, { n: 12, atLeast: false }, { n: 8, atLeast: false });
   return pane;
 };
+
+it("draws a partial read of osdu-spi's alerts as at least, on both tallies", async () => {
+  const pane = scorecardOnly();
+  pane.unread = [{ repository: "osdu-spi", list: "dependabot", retained: false }];
+  tallies(pane, { n: 12, atLeast: true }, { n: 8, atLeast: true });
+  await act(async () =>
+    root.render(<Today store={store(snapshot(undefined, pane))} tab="template" />),
+  );
+  const row = own("alerts");
+  expect([...(row?.querySelectorAll(".yours-status b") ?? [])].map((b) => b.textContent)).toEqual([
+    "12+",
+    "8+",
+  ]);
+});
 
 it("opens Security at osdu-spi's repository pile, in the lane that holds it, from its Alerts row", async () => {
   const pane = scorecardOnly();

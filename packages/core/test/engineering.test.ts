@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import { buildBriefing, todayLines } from "../src/brief/index";
 import type { Facts, PrFact } from "../src/facts";
 import { buildModel } from "../src/model/index";
+import { TEMPLATE_MAIN_EXCLUDED } from "../src/model/queue";
 import { fixtureContext } from "./briefing-setup";
 import { settled } from "./flow-states";
 import { FIXTURE_NOW, releasedFacts as released } from "./harness";
@@ -182,11 +183,27 @@ describe("osdu-spi's own main", () => {
     expect(blocked(withMain("success"))).toEqual({ items: [], lines: [] });
   });
 
+  test("a workflow read fresh this sweep is Blocked though the repository's runs read failed", () => {
+    const aggregateFailed = withMain("failure", (fact) => {
+      fact.read = { ...fact.read, failure: "offline", retainedFrom: "2026-10-11T10:00:00Z" };
+    });
+    expect(blocked(aggregateFailed).items.map(({ id }) => id)).toEqual(["template-main:5"]);
+    expect(blocked(aggregateFailed).lines.map(({ section }) => section)).toEqual(["blocked"]);
+  });
+
   test("a main not read this sweep claims nothing", () => {
     const retained = withMain("failure", (fact) => {
-      fact.read = { ...fact.read, failure: "offline", retainedFrom: fact.read.observedAt };
+      fact.read = { ...fact.read, failure: "offline", retainedFrom: "2026-10-11T10:00:00Z" };
+      for (const workflow of fact.history?.workflows ?? [])
+        workflow.lastReadAt = "2026-10-11T10:00:00Z";
     });
     expect(blocked(retained)).toEqual({ items: [], lines: [] });
+    const ownReadFailed = withMain("failure", (fact) => {
+      fact.read = { ...fact.read, failure: "offline" };
+      const [dev] = fact.history?.workflows ?? [];
+      if (dev) dev.unread = true;
+    });
+    expect(blocked(ownReadFailed)).toEqual({ items: [], lines: [] });
     const unread = withMain("failure", (fact) => {
       const [dev] = fact.history?.workflows ?? [];
       if (dev) dev.unread = true;
@@ -199,5 +216,36 @@ describe("osdu-spi's own main", () => {
         }),
       ),
     ).toEqual({ items: [], lines: [] });
+  });
+
+  test("only osdu-spi's named scan and automation workflows stay out of Blocked", () => {
+    expect([...TEMPLATE_MAIN_EXCLUDED]).toEqual([
+      "OpenSSF Scorecard",
+      "Dependabot Updates",
+      "Dependency Graph",
+      "CodeQL",
+      "Copilot",
+      "Copilot code review",
+      "Copilot cloud agent",
+      "pages-build-deployment",
+    ]);
+    const named = (name: string, path: string) =>
+      blocked(
+        withMain("failure", (fact) => {
+          const [dev] = fact.history?.workflows ?? [];
+          if (!dev?.result) return;
+          Object.assign(dev, { name, path });
+          dev.result = { ...dev.result, name, path };
+        }),
+      ).items.map(({ id }) => id);
+    for (const name of TEMPLATE_MAIN_EXCLUDED)
+      expect(named(name, `dynamic/${name}`), name).toEqual([]);
+    for (const [name, path] of [
+      ["CodeQL Analysis", ".github/workflows/codeql.yml"],
+      ["Release Management", ".github/workflows/dev-release.yml"],
+      ["Cascade Monitor", ".github/workflows/cascade-monitor.yml"],
+      ["Copilot Setup Steps", "dynamic/copilot-setup-steps"],
+    ] as const)
+      expect(named(name, path), name).toEqual(["template-main:5"]);
   });
 });
