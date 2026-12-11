@@ -67,10 +67,10 @@ export async function captureRollout(
     const tab = `template-tab-1440-${appearance}.png`;
     writeFileSync(join(output, tab), (await window.webContents.capturePage()).toPNG());
     await window.webContents.executeJavaScript(
-      'document.querySelector(".rollout-positions").scrollIntoView({ block: "start" })',
+      'document.querySelector(".template-own").scrollIntoView({ block: "end" })',
     );
     await rendered(
-      'document.querySelector(".rollout-positions").getBoundingClientRect().top < 120',
+      'document.querySelector(".template-own").getBoundingClientRect().bottom <= innerHeight',
     );
     const lower = `template-tab-lower-1440-${appearance}.png`;
     writeFileSync(join(output, lower), (await window.webContents.capturePage()).toPNG());
