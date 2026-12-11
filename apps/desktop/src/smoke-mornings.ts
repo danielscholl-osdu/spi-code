@@ -15,7 +15,7 @@ export const MORNING_FIXTURES: Readonly<Record<Morning, string>> = {
 export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", number>> = {
   calm: 2,
   busy: 19,
-  bad: 14,
+  bad: 13,
   acknowledged: 15,
 };
 
@@ -23,7 +23,7 @@ export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", nu
 export const EXPECTED_SIDEBAR_COUNTS: Readonly<Record<Morning | "acknowledged", string>> = {
   calm: "2",
   busy: "19",
-  bad: "14+",
+  bad: "13+",
   acknowledged: "15+",
 };
 

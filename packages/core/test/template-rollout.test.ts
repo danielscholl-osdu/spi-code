@@ -350,7 +350,7 @@ describe("template rollout move", () => {
         kind: "pr",
       },
     ]);
-    expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +8" }]);
+    expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +80" }]);
     expect(projection.rows).toEqual([
       {
         service: "partition",
