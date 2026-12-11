@@ -198,6 +198,12 @@ describe("osdu-spi's own main", () => {
         workflow.lastReadAt = "2026-10-11T10:00:00Z";
     });
     expect(blocked(retained)).toEqual({ items: [], lines: [] });
+    const retainedOnly = withMain("failure", (fact) => {
+      fact.read = { ...fact.read, retainedFrom: "2026-10-11T10:00:00Z" };
+      for (const workflow of fact.history?.workflows ?? [])
+        workflow.lastReadAt = "2026-10-11T10:00:00Z";
+    });
+    expect(blocked(retainedOnly)).toEqual({ items: [], lines: [] });
     const ownReadFailed = withMain("failure", (fact) => {
       fact.read = { ...fact.read, failure: "offline" };
       const [dev] = fact.history?.workflows ?? [];

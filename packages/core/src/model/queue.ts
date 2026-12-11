@@ -1169,7 +1169,8 @@ function templateMainItems(fact: ServiceRunsFact | undefined, now: Date, context
   if (!fact?.history) return [];
   const { read, history: { failures, workflows = [] } } = fact;
   const fresh = (workflow: WorkflowHistory) =>
-    !workflow.unread && (read.failure === undefined || workflow.lastReadAt === read.observedAt);
+    !workflow.unread &&
+    ((read.failure === undefined && read.retainedFrom === undefined) || workflow.lastReadAt === read.observedAt);
   return workflows.flatMap((workflow): QueueItem[] => {
     const run = workflow.result;
     if (workflow.scope !== "main" || !fresh(workflow) || TEMPLATE_MAIN_EXCLUDED.has(workflow.name) ||

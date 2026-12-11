@@ -53,7 +53,7 @@ export function ownAlerts(security: SecurityPane | undefined) {
   return {
     label: held.length === 1 && tools.size === 1 && tool ? `${tool} alerts` : "Alerts",
     n: tally(open),
-    high: high.n ? tally(high) : 0,
+    high: high.n ? tally(high) : high.atLeast ? "?" : 0,
     unread,
   };
 }

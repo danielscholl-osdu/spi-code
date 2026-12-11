@@ -129,6 +129,10 @@ it("draws each of osdu-spi's alert tallies with + only from core's own flag for 
   });
   tallies(pane, { n: 12, atLeast: false }, { n: 8, atLeast: true });
   expect(ownAlerts(pane)).toMatchObject({ n: 12, high: "8+" });
+  tallies(pane, { n: 1, atLeast: true }, { n: 0, atLeast: true });
+  expect(ownAlerts(pane)).toMatchObject({ n: "1+", high: "?" });
+  tallies(pane, { n: 1, atLeast: false }, { n: 0, atLeast: false });
+  expect(ownAlerts(pane)).toMatchObject({ n: 1, high: 0 });
   tallies(pane, { n: 0, atLeast: true }, { n: 0, atLeast: true });
   expect(ownAlerts(pane)).toMatchObject({ n: "?", unread: true });
   tallies(pane, { n: 0, atLeast: false }, { n: 0, atLeast: false });
@@ -160,19 +164,24 @@ const scorecardOnly = () => {
   return pane;
 };
 
-it("draws a partial read of osdu-spi's alerts as at least, on both tallies", async () => {
-  const pane = scorecardOnly();
-  pane.unread = [{ repository: "osdu-spi", list: "dependabot", retained: false }];
-  tallies(pane, { n: 12, atLeast: true }, { n: 8, atLeast: true });
-  await act(async () =>
-    root.render(<Today store={store(snapshot(undefined, pane))} tab="template" />),
-  );
-  const row = own("alerts");
-  expect([...(row?.querySelectorAll(".yours-status b") ?? [])].map((b) => b.textContent)).toEqual([
-    "12+",
-    "8+",
-  ]);
-});
+it.each([
+  [{ n: 12, atLeast: true }, { n: 8, atLeast: true }, ["12+", "8+"]],
+  [{ n: 1, atLeast: true }, { n: 0, atLeast: true }, ["1+", "?"]],
+])(
+  "draws a partial read of osdu-spi's alerts as at least, on both tallies",
+  async (open, high, drawn) => {
+    const pane = scorecardOnly();
+    pane.unread = [{ repository: "osdu-spi", list: "dependabot", retained: false }];
+    tallies(pane, open, high);
+    await act(async () =>
+      root.render(<Today store={store(snapshot(undefined, pane))} tab="template" />),
+    );
+    const row = own("alerts");
+    expect([...(row?.querySelectorAll(".yours-status b") ?? [])].map((b) => b.textContent)).toEqual(
+      drawn,
+    );
+  },
+);
 
 it("opens Security at osdu-spi's repository pile, in the lane that holds it, from its Alerts row", async () => {
   const pane = scorecardOnly();
