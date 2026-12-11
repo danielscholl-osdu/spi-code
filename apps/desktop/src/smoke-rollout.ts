@@ -158,7 +158,7 @@ export async function captureRollout(
     cursor += 1;
     fixture(asOldSnapshot(snapshot, cursor));
     await rendered(
-      'document.querySelector(".rollout-move h3")?.textContent === "Nothing ready yet" && !document.querySelector(".rollout-status") && document.querySelector(".template-own [data-section]")',
+      'document.querySelector(".rollout-move h3")?.textContent === "Held: partition, merge history not read" && !document.querySelector(".rollout-status") && document.querySelector(".template-own [data-section]")',
     );
     assert(await js<boolean>('!document.querySelector(".template-version, .rollout-changes")'));
     await js(scrollTo(".rollout-move", null));
