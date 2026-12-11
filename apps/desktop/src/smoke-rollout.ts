@@ -54,7 +54,7 @@ export async function captureRollout(
     await window.webContents.executeJavaScript('location.hash = "#today/template"');
     await rendered('document.querySelector("[data-rung=indexer]")');
     await rendered(
-      'document.querySelector(".rollout-positions") && document.querySelector(".template-runs [data-run]")',
+      'document.querySelector(".rollout-positions") && document.querySelector(".template-own [data-section]")',
     );
     const stages: string = await window.webContents.executeJavaScript(
       '[...document.querySelectorAll(".rollout-stage")].map((box) => box.querySelector("h3").textContent).join(" | ")',
