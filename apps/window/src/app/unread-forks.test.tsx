@@ -74,7 +74,7 @@ it("keeps a fork on 7d269b5 whose main is red out of Current", async () => {
   const place = await mount(unverified, "#engineering-system");
   expect(place.stages).toEqual([
     "At least 11 Review: entitlements, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
+    "At least 1 Current: partition",
     "At least 1 Stopped: legal",
-    "1 Not read: partition",
   ]);
 });
