@@ -1,0 +1,452 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Template design</title></head><body>
+<meta name="claude:search" content="A design proposal for the Template tab of an SPI Code desktop window: a live mock of a template rollout across service forks, with stages, a next-move card, the change to review, forks grouped by the change they take, and the template repository's own pull requests and issues. State buttons switch the mock between the live rollout with and without an approve tool, merging in waves, stopped, held by the environment, delivering and current. Below it, numbered design decisions, what core must change, what the rework removes, and rulings for the maintainer.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* VOICE work: a design proposal shown to the maintainer, in the house voice of the repo's other design mocks
+   IDEA the rollout is a conveyor with five stations; the page says which station waits on you and does that one move
+   PICTURE the live Template tab in an app frame, with its five-stage track drawn large under the status line
+   COLOUR SPI Code neutral palette: white surface, zinc ink, amber for yours, blue for running, green for done, red for stopped
+   TYPE system UI stack as the app uses; mono for commits
+   LAYOUT header and facts, then the window mock full width with state buttons, then decisions in one reading column */
+:root{color-scheme:light dark;
+--page:light-dark(#f4f4f5,#141416);--surface:light-dark(#ffffff,#0d0d0f);--raised:light-dark(#f4f4f5,#1a1a1d);--sidebar:light-dark(#efeff1,#141416);
+--border:light-dark(#d4d4d8,#27272a);--soft:light-dark(#e4e4e7,#1d1d20);--text:light-dark(#27272a,#e4e4e7);--strong:light-dark(#09090b,#fafafa);--muted:light-dark(#52525b,#a1a1aa);
+--accent:light-dark(#1d7a6c,#5cc4b2);--error:light-dark(#b42318,#fca5a5);--error-s:light-dark(#fde4e1,#311616);
+--warn:light-dark(#94560a,#fcd34d);--warn-s:light-dark(#fdf0d5,#2b2410);--ok:light-dark(#157c3b,#6ee7a0);
+--work:light-dark(#0369a1,#7dd3fc);--on:light-dark(#ffffff,#0d0d0f);
+--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--text);font:15px/1.55 var(--sans);overflow-x:clip;padding-block:32px 64px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:32px}
+.read{max-width:840px}
+h1{font-size:clamp(28px,4vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong)}
+h2{font-size:21px;line-height:1.25;margin:0 0 10px;color:var(--strong);letter-spacing:-.01em}
+p{margin:0 0 10px}
+code{font-family:var(--mono);font-size:13px;background:var(--raised);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+a{color:var(--accent)}
+.facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.fact{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:3px 11px;font-size:13px}
+.fact b{color:var(--strong)}
+.states{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;color:var(--muted);margin-bottom:10px}
+.states button{font:inherit;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:4px 12px;cursor:pointer;min-height:32px}
+.states button[aria-pressed=true]{background:var(--raised);font-weight:600;border-color:var(--muted)}
+.frame{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:grid;grid-template-columns:220px minmax(0,1fr)}
+.sb{background:var(--sidebar);padding:12px 10px;display:flex;flex-direction:column;gap:2px;font-size:14px;border-right:1px solid var(--border)}
+.sb .find{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:6px 10px;color:var(--muted);font-size:13px;margin-bottom:8px}
+.sb .row{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:7px;color:var(--strong)}
+.sb .row.on{background:var(--surface);box-shadow:0 0 0 1px var(--border)}
+.sb .sub{padding:3px 8px 3px 36px;font-size:13px;color:var(--text);display:flex;justify-content:space-between;gap:8px}
+.sb .sub span:last-child{color:var(--muted);font-size:12px;white-space:nowrap}
+.sb hr{border:0;border-top:1px solid var(--border);margin:8px}
+.bd{margin-left:auto;font-size:11px;font-weight:700;border-radius:999px;padding:0 6px;background:var(--warn);color:var(--on)}
+.main{padding:18px 26px 28px;display:flex;flex-direction:column;gap:18px}
+.top{display:flex;align-items:baseline;gap:10px}
+.top b{font-size:17px;color:var(--strong)}.top span{color:var(--muted);font-size:14px}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--soft);align-items:center;overflow-x:auto}
+.tab{padding:9px 2px;font-size:15px;color:var(--muted);white-space:nowrap;display:flex;gap:6px;align-items:center}
+.tab.sel{color:var(--strong);font-weight:600;border-bottom:2px solid var(--accent)}
+.chip{font-size:12px;font-weight:500;border-radius:6px;padding:1px 6px;background:var(--warn-s);color:var(--warn)}
+.chip.red{background:var(--error-s);color:var(--error)}
+.newt{margin-left:auto;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:8px;padding:4px 10px;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+.head{display:flex;flex-direction:column;gap:4px}
+.name{font-size:14px;color:var(--strong);font-weight:600}.name small{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
+.move{border:1px solid var(--border);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.move h3{margin:0;font-size:16px;color:var(--strong);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.move p{margin:0;font-size:14px}
+.move .step{color:var(--muted)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
+.dl{font-size:12px;font-weight:600;border-radius:6px;padding:1px 7px;background:var(--warn-s);color:var(--warn);white-space:nowrap}
+.btn{font:inherit;font-size:14px;border-radius:8px;padding:7px 14px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;min-height:36px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:13px;border:1px solid var(--border);border-radius:999px;padding:2px 10px;color:var(--text);text-decoration:none;white-space:nowrap}
+.pill.pr{border-color:var(--accent);color:var(--accent)}
+.ask{font-size:13px;color:var(--muted);background:none;border:0;cursor:pointer;padding:4px 2px;font-family:inherit}
+.card{border:1px solid var(--border);background:var(--raised);border-radius:10px;padding:12px 14px;font-size:14px;margin-top:6px}
+.card label{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px}
+.card input{font:16px var(--mono);border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:7px;padding:6px 10px;width:min(100%,320px)}
+.card ul{margin:6px 0 0;padding-left:18px;font-size:13px}
+.card .acts{margin-top:10px}
+.sec{font-size:14px;font-weight:600;color:var(--strong);margin:0 0 8px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.sec span{font-weight:400;color:var(--muted);font-size:13px}
+.box{border:1px solid var(--border);border-radius:10px;overflow-x:auto}
+.ch{display:grid;grid-template-columns:100px minmax(0,1fr) 230px;gap:12px;padding:9px 14px;border-bottom:1px solid var(--soft);font-size:14px;min-width:580px;align-items:baseline}
+.ch:last-child{border-bottom:0}
+.ch .stp{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap}
+.ch .t small{display:block;color:var(--muted);font-size:12.5px}
+.reach{display:flex;flex-wrap:wrap;gap:4px}
+.reach span{font-size:12px;border-radius:5px;padding:0 6px;background:var(--raised);color:var(--muted);white-space:nowrap}
+.reach span.hot{background:var(--warn-s);color:var(--warn)}
+.reach span.dep{background:var(--error-s);color:var(--error)}
+.hd{font-size:12px;color:var(--muted)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--error)}.run{color:var(--work)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--muted)}
+.note-line{font-size:12px;color:var(--muted);margin:0}
+ol.dec{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:14px;counter-reset:d}
+ol.dec li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px}
+ol.dec li::before{counter-increment:d;content:"T" counter(d);font-weight:700;color:var(--accent);font-size:14px;padding-top:1px}
+ol.dec b{color:var(--strong)}
+ol.dec ul{margin:6px 0 0;padding-left:18px}
+.scroll{overflow-x:auto}
+.tbl{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
+.tbl th,.tbl td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.tbl th{font-size:13px;color:var(--muted);font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.callout{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.callout h3{margin:0 0 6px;font-size:15px;color:var(--strong)}
+.callout ul{margin:0;padding-left:18px}.callout li{margin:4px 0}
+.sline{font-size:17px;font-weight:600;color:var(--strong);margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.sline .st{display:inline-flex;align-items:center;gap:7px}.sline .st i{width:9px;height:9px;border-radius:50%;background:currentColor}
+.fxs{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:6px}
+.fx{display:inline-flex;gap:5px;align-items:center;font-size:13px;font-weight:400;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:1px 9px;font-variant-numeric:tabular-nums;cursor:help}
+.fx:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fx.hot{color:var(--warn);border-color:var(--warn);background:var(--warn-s)}
+.pips{display:inline-flex;gap:2px}.pips i{width:5px;height:11px;border-radius:1px;background:var(--soft);border:1px solid var(--border)}.pips i.on{background:var(--work);border-color:var(--work)}.pips.none i{width:11px;height:2px;border:0;background:var(--muted)}
+.track{display:flex;gap:12px}
+.seg{display:flex;flex-direction:column;gap:6px;text-decoration:none;color:var(--muted);min-width:64px}
+.seg .sl{font-size:13px;white-space:nowrap}.seg .sl b{color:var(--c);font-size:20px;font-weight:600;margin-right:2px;font-variant-numeric:tabular-nums}
+.seg .pp{display:flex;gap:2px;height:8px}.seg .pp i{flex:1;background:var(--c);border-radius:2px}
+.seg.you .sl{color:var(--strong);font-weight:600}.seg.you .pp{outline:2px solid var(--c);outline-offset:2px;border-radius:3px}
+.seg:hover .sl{color:var(--strong)}
+.ic{display:inline-flex;vertical-align:-2px}.ic.mu{color:var(--muted)}
+.tag{font-size:11.5px;border-radius:5px;padding:0 6px;background:var(--raised);color:var(--muted);border:1px solid var(--border);white-space:nowrap;cursor:help}
+.tag.w{color:var(--warn);background:var(--warn-s);border-color:var(--warn)}
+.tg{color:var(--accent);display:inline-flex;vertical-align:-2px}
+.wv{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--border);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;cursor:help}
+.wv.after{border-style:dashed}
+.grp{padding:7px 14px;background:var(--raised);font-size:13px;color:var(--muted);border-bottom:1px solid var(--soft);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grp b,.fold b{color:var(--strong);font-weight:600}
+.cnt{color:var(--muted);font-variant-numeric:tabular-nums}
+.sn{display:inline-flex;gap:4px;align-items:center;color:var(--muted);margin-left:4px}
+.fr{display:grid;grid-template-columns:150px 64px 22px 22px 26px minmax(0,1fr) 72px;gap:8px;padding:7px 14px;border-bottom:1px solid var(--soft);font-size:14px;min-width:440px;align-items:center}
+.fr .age,.or .age{text-align:right;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;font-size:13px}
+.lnk{color:var(--accent);text-decoration:none;font-variant-numeric:tabular-nums}
+.mu{color:var(--muted);font-size:13px}
+.fold summary{padding:7px 14px;font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;cursor:pointer;list-style:none;background:var(--raised)}
+.fold summary::before{content:"›";color:var(--muted)}.fold[open] summary::before{content:"⌄"}
+.fold p{margin:0;padding:6px 14px 8px 34px;font-size:13px;color:var(--text)}
+.osec{padding:7px 14px;font-size:13px;font-weight:600;color:var(--strong);border-bottom:1px solid var(--soft);display:flex;gap:8px;align-items:center}
+.or{display:grid;grid-template-columns:minmax(0,1fr) 130px 60px 56px;gap:10px;padding:8px 14px 8px 32px;border-bottom:1px solid var(--soft);font-size:14px;min-width:420px;align-items:center}
+.or:last-child{border-bottom:0}
+.orst{display:inline-flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
+@media(max-width:640px){.track{flex-wrap:wrap}.fxs{margin-left:0}}
+@media(max-width:900px){.frame{grid-template-columns:minmax(0,1fr)}.sb{display:none}.main{padding:14px}}
+@media(max-width:640px){.track{grid-template-columns:repeat(2,minmax(0,1fr))}.newt .w{display:none}}
+</style>
+
+<div class="wrap">
+<header class="read">
+<h1>Template: one rollout, one next move</h1>
+<p>The Template tab today draws ten stage boxes, a positions list, a Details fold of fleet facts and a repository section, and its one action is dispatch. What holds a rollout is reviewing, approving and merging without crowding the shared environment, as far as the tab can pace it (T7 names the scheduled sync it cannot). This rework makes the tab answer three questions in order: where the rollout stands, what the next move is and whether it is safe, and what osdu-spi itself holds. It follows the Stack rework: a name line, a status line, one picture, then one table in Overview's form. Every state and move comes from core's existing <code>RolloutModel</code>; the rework draws it and lists what core must read differently.</p>
+<div class="facts">
+<span class="fact">Live read <b>Thu 10 Dec 17:05</b></span>
+<span class="fact"><b>14</b> green template PRs wait on review</span>
+<span class="fact"><b>3</b> forks current</span>
+<span class="fact">Target <b>main +7</b>, takes <b>no lanes</b></span>
+<span class="fact"><b>11</b> Scorecard alerts on osdu-spi</span>
+</div>
+</header>
+
+<section aria-label="The tab">
+<div class="states" role="group" aria-label="Rollout state">
+<span>State:</span>
+<button data-s="review" aria-pressed="true">Live · with the approve tool</button>
+<button data-s="manual" aria-pressed="false">Live · without it</button>
+<button data-s="waves" aria-pressed="false">Waves (example)</button>
+<button data-s="stop" aria-pressed="false">Stopped (example)</button>
+<button data-s="held" aria-pressed="false">Held (example)</button>
+<button data-s="deliver" aria-pressed="false">Deliver (example)</button>
+<button data-s="current" aria-pressed="false">Current (example)</button>
+</div>
+<div class="frame">
+<nav class="sb" aria-label="Sidebar">
+<div class="find">Find or ask ⌘K</div>
+<div class="row on">☼ Today <span class="bd" id="sbn">19</span></div>
+<div class="sub"><span>Plan the v2.0.0 +7 rollout</span><span>Template · 3h</span></div>
+<div class="row">↧ Upstream</div>
+<hr>
+<div class="row">▢ search</div>
+<div class="row">▢ storage</div>
+<div class="row">▢ partition</div>
+</nav>
+<div class="main">
+<div class="top"><b>Today</b><span>Thursday 10 Dec</span></div>
+<div class="tabs" role="tablist" aria-label="Today">
+<span class="tab">Overview <span id="ovchip"></span></span>
+<span class="tab">Forks</span>
+<span class="tab sel" aria-selected="true">Template <span id="tchip"></span></span>
+<span class="tab">Stack</span>
+<span class="tab">Releases</span>
+<span class="tab">Security</span>
+<button class="newt" type="button" aria-label="New thread in Template">✦ <span class="w">New thread in Template</span></button>
+</div>
+<div class="head">
+<div class="name">osdu-spi ⌄<small id="ver"></small></div>
+<p class="sline" id="sline"></p>
+</div>
+<nav class="track" id="track" aria-label="Stages"></nav>
+<div class="move" id="move"></div>
+<div>
+<p class="sec">What the forks take</p>
+<div class="box" id="changes"></div>
+</div>
+<div>
+<p class="sec">Forks</p>
+<div class="box" id="forks"></div>
+</div>
+<div>
+<p class="sec">osdu-spi</p>
+<div class="box" id="own"></div>
+</div>
+<p class="note-line" id="sample"></p>
+</div>
+</div>
+</section>
+
+<section class="read">
+<h2>Decisions</h2>
+<p>Numbered so beads can cite them. They replace decision 4 in <code>spi-code-today-tabs.md</code>. The four rules there hold throughout: core computes every word and number, a count carries an at-least flag, something not read says not read, and new contract fields are optional, so a snapshot without them draws today's tab.</p>
+<ol class="dec">
+<li><div><b>The tab answers three questions, in this order.</b> Where the rollout stands (status line and track), what the next move is and whether it is safe (the move card and What the forks take), and what osdu-spi holds of its own (the table).</div></li>
+<li><div><b>Name line.</b> <code>osdu-spi</code> opens the repository menu (decision 30), then in muted ink the latest tag and how far main is past it: <code>v2.0.0 · main +8</code>. The SHA is in the menu and on hover.</div></li>
+<li><div><b>The target is the newest commit that reaches forks.</b> ADR-046's effective target: a template-only commit moves main but not the target. A PR carries the target when its marker is at or past it. A fork is on target when its marker is at or past it, it has no open template-sync PR, and the next sync would stage nothing for it. So <code>#314</code> and the release PR <code>#309</code> neither reset the rollout nor rename it. The campaign is named for the target, <code>Template v2.0.0 +7</code> today, and keeps that name until a change that reaches forks lands. A forward fix is such a change (T14). Core's <code>carries</code> and <code>onTarget</code> move from exact main to the effective target.</div></li>
+<li><div><b>Status line.</b> The state and its length, then three small facts in every state: the next sync (a clock, amber while it would undo work, T9), the lanes (pips, busy of cap, or <code>no lanes</code>) and the target. There is no why sentence: the move card's headline is the why. This differs from Stack's status line on purpose, since Stack has no move card. The last event is on the length's hover.
+<div class="scroll"><table class="tbl"><thead><tr><th>Core reads</th><th>State</th><th>Length from</th></tr></thead><tbody>
+<tr><td>head or fork reads missing</td><td>Not read, with Evidence</td><td>none</td></tr>
+<tr><td><code>phase: stopped</code></td><td>Stopped</td><td>the first stop's failed run (new <code>stops[].at</code>)</td></tr>
+<tr><td><code>next: env</code></td><td>Held</td><td>new <code>held.since</code></td></tr>
+<tr><td><code>phase: ready</code></td><td>Ready to deliver</td><td>new <code>target.at</code>, the target's commit time</td></tr>
+<tr><td><code>phase: rolling</code></td><td>Rolling out</td><td><code>started</code></td></tr>
+<tr><td><code>phase: done</code>, or no rollout and every fork read</td><td>Current</td><td><code>finished</code>, when the last fork became Current, after any grace; else new <code>current.since</code>; none when unread</td></tr>
+</tbody></table></div>
+Before the first sweep the tab shows the name and the waiting line. A partial read keeps every count as a lower bound with <code>+</code> and links Evidence.</div></li>
+<li><div><b>Five stages, emitted by core.</b> Deliver, Review, Merge, Verify, Current; Stopped and Not read only when they hold a fork. Core names each fork's stage once, extending <code>classifyRolloutForks</code>.
+<ul><li><b>Deliver:</b> no PR, or a PR that does not carry the target, noted <code>PR carries +6</code>.</li>
+<li><b>Review:</b> a PR carrying the target that waits on review or running checks. A PR with another gate (draft, conflicts, behind main, changes requested, red) is here too, with that gate as its note and an amber icon, and is not on the review list. Core reports every gate a PR has, not only the first.</li>
+<li><b>Merge:</b> approved, required checks green, carrying the target; <code>heldBy</code> and lane waits are its note.</li>
+<li><b>Verify:</b> merged, its main run on the recorded merge SHA not yet finished.</li>
+<li><b>Current:</b> on target, noted <code>green on main</code>, <code>unvalidated</code> (a proven path-filtered push, T7) or <code>template only ahead</code>. Every Current fork completes the rollout. The campaign's meter (TH-11) keeps its meaning, verified on the target, and counts only green on main, so TH-11 and PS-09 are unchanged.</li>
+<li>A fork owed an environment re-run stays where it is with <code>re-run owed</code>. A fork not read is Not read, never Deliver or Current.</li></ul></div></li>
+<li><div><b>A fork with only template-only changes ahead is Current.</b> Core's <code>templateImpact</code> already says so; every other reader still uses <code>behind</code>, and all change together: <code>syncPlan</code>, <code>RolloutFork.onTarget</code> and <code>dispatchable</code>, the flow cell's “n to dispatch”, Today's Template check and <code>verifiedForks</code> (PS-18). A fork Sync Template would still change (a CODEOWNERS or NOTICE plant, a Dependabot re-render, a dropped file) is in Deliver with that reason.</div></li>
+<li><div><b>Borrowing is three facts per fork, from that fork's Validation.</b> Whether its PR borrows the environment, whether its merge borrows, and whether its merge starts a main run at all. Core reads them from the PR's paths, or before a PR exists from the change's synced paths and any plant the sync would add, against that fork's <code>validate.yml</code> (Check Paths and the push <code>paths-ignore</code>), not from reach kinds. A fact core cannot read counts as borrowing. Today's change touches only <code>.github/</code>: partition #267 skipped Deploy and Test, and its merge starts no main run.
+<ul><li>When nothing borrows: merges take no lane room, every fork merges in one wave, no merge enters the RN-09 queue, ordering rules do not hold it, and the lanes fact says <code>no lanes</code>.</li><li>Sync Template takes no target and syncs whatever osdu-spi main is when it runs, so a change landing after the press could make an unpaced sync deploy everywhere. A dispatch therefore always passes lane admission; only merges, whose content the bound head fixes, skip it. A <code>template_ref</code> input on the workflow would lift this later.</li><li>The tab cannot pace the scheduled run. For a change that deploys, the 08:00Z sync opens a PR on every fork without one and re-pushes every open PR, so their Validation runs deploy together. The tab warns through the clock fact, and the lane count takes those runs as they start. Pacing the scheduled run needs an osdu-spi change (skip forks with an open campaign PR, or a <code>template_ref</code>), filed beside the input. Today's rollout borrows nothing, so it is not affected.</li><li>Core holds on the environment only when something borrows; a rollout that borrows nothing is never held.</li>
+<li>A merge counts as <code>unvalidated</code> after the runbook's grace only when its push is proven path-filtered. An expected run that is missing or not read holds the next wave.</li>
+<li>Verification matches the main run to the recorded merge SHA, not by time. The lane count holds a PR's pending Validation only when that PR borrows.</li></ul></div></li>
+<li><div><b>One move card, from <code>RolloutModel.next</code>.</b> One primary button at most, then its links, then Ask about this on every card. The card is where the rollout's cards are decided (AU-10, ruling 3). Core adds one value, <code>review</code>: PRs that carry the target with review as their only gate. <code>review</code> and <code>merge</code> share one card and one button. With the tool, Approve and merge n approves the PRs on the review list and then merges them, and merges the PRs already approved without approving them again. The typed card lists the two sets apart (<code>approve and merge 12 · merge 2</code>); without it, the card asks for the GitHub approvals and its button is Merge n approved. During a stop the list holds only the stopped forks' fix PRs.
+<div class="scroll"><table class="tbl"><thead><tr><th><code>next</code></th><th>Headline</th><th>Button</th></tr></thead><tbody>
+<tr><td>review</td><td>Approve and merge 14 template PRs (T11), or Approve 14 template PRs on GitHub (T12)</td><td>Approve and merge 14…, or Merge n approved…</td></tr>
+<tr><td>merge</td><td>the review card, when every PR on it is already approved</td><td>Merge n…</td></tr>
+<tr><td>start, dispatch</td><td>Sync n forks to the target</td><td>Sync n…</td></tr>
+<tr><td>rerun</td><td>Re-run storage's failed jobs once</td><td>Re-run failed jobs… (one Change card)</td></tr>
+<tr><td>stopped</td><td>Fix storage forward in osdu-spi</td><td>none: the failed run, last good main</td></tr>
+<tr><td>retarget</td><td>Sync storage to the fix first</td><td>Sync storage…</td></tr>
+<tr><td>env</td><td>Held: the environment is in maintenance</td><td>none: Open Stack</td></tr>
+<tr><td>wait</td><td>the gate that holds it: Wave 2 is verifying on main, Waiting for a lane (4 of 5 busy), or Checks running on n PRs</td><td>none</td></tr>
+<tr><td>release</td><td>Rollout done, with <code>n of 17 released</code> on its line; Fleet Release counts only forks whose latest release records the target</td><td>Run Fleet Release · publish off</td></tr>
+</tbody></table></div></div></li>
+<li><div><b>The next sync is a deadline chip while it would undo work.</b> On every run Sync Template resets each open template PR's branch to the fork's main, commits the sync again and force-pushes (the Dec 10 run gave partition #267 a new head). It pushes only when the staged diff is not empty, but an open PR is never merged, so fork main still holds the old marker, the run finds updates, and the rebuilt branch differs from main by the PR's whole change. The recommit is a new commit, so every open PR gets a new head each night, its approval is dismissed and its Validation re-runs, even when the target has not moved. The sync also opens PRs for forks that have none (<code>schedule.templateOpens</code>). The clock fact turns amber while any template PR is open or <code>templateOpens</code> is above 0, in any state, Held included. The fact is focusable, and its reason is its tooltip and accessible name. Approving and merging inside one card (T11) before then is the safe path.</div></li>
+<li><div><b>Review once, per group, and prove the group.</b> Forks are grouped by the marker they move from and the target. What the forks take lists the changes past the oldest marker, newest first, with what each reaches and whether it deploys. Core compares each PR's delta with its group's: every path, its change type, and its blob before and after. The group's review link is one member's Files tab at its reviewed head, and the review is bound to that head and the merge base it was compared against. A PR that differs gets its own review and an <code>own diff</code> tag whose hover gives the reason (<code>also re-renders .github/dependabot.yml</code>). Live: the 13 match, and secret, which moves from v2.0.0 +6, is tagged <code>from +6</code> and reviewed on its own.</div></li>
+<li><div><b>Approve and merge is one card per wave (ruling 1).</b> Forks dismiss stale approvals on push and require the last push to be approved, so an approval given hours before its merge can be lost. <code>approve_and_merge_template_prs</code> works on the card's review and merge lists and nothing else; the card and the host read the same lists through the same planner. For each PR it binds: the operator is a code owner; the head SHA and the base it was compared against; the required checks green (Validation Summary, CodeQL; not <code>license/cla</code>); authored by the template automation on the template-sync branch; the group's delta match; auto-merge off.
+<ul><li>A PR that borrows is admitted to the lane before it is approved.</li>
+<li>It approves through the reviews API with <code>commit_id</code> set to the bound head, then merges with a merge commit and <code>--match-head-commit</code> (AU-07). <code>roll_out</code> sends <code>--merge</code> without it today, and gains it (What core changes).</li><li>GitHub holds the base, not the host: the forks' rulesets require strict status checks, so GitHub refuses the merge when fork main has moved past the PR's base, and the head check refuses a moved head. Core reads the ruleset per fork; where strict checks are off or not read, the fork's PR stays off the card with that reason.</li>
+<li>The ledger records the approval and the merge apart. After an interruption, an approval at the bound commit is applied, and so is a merge at the bound head, so each write reconciles on its own.</li>
+<li>Never offered to Copilot.</li></ul></div></li>
+<li><div><b>Without that tool, the app still carries the rollout.</b> <code>next: review</code> reads “Approve the 14 template PRs on GitHub”; each PR pill opens its Files tab, approvals are counted as the sweep reads them, and Merge n approved runs <code>roll_out</code> on approved PRs that carry the target, no others. A dismissed approval shows on its row. A PR with auto-merge on is left off the approval list, with that reason, until auto-merge is off, since approving it on GitHub would merge it outside the card and the lane queue.</div></li>
+<li><div><b>Waves are typed cards in one campaign.</b> The rollout is TH-11's engineering campaign, with the plan record read from the target, the forks, and <code>lanes</code> and <code>ordering</code> in <code>rollout.json</code> (ruling 3). Sync next n, Approve and merge n and Merge n are Consequential cards confirmed by typing the campaign and wave, <code>Template v2.0.0 +7 wave 1</code> (AU-04), in place of today's “type the number of PRs”. Each holds a ledger entry per fork (RN-04) and passes through the lane queue (RN-09) when it borrows. At execution the host re-reads every binding, merges at the bound head and records each merge SHA. A fork is settled when its latest merge in the campaign has a green main run on its merge SHA, or a proven path-filtered push past the grace. The next wave is offered only when every fork merged in the last one is settled; an unmerged PR, a red main or an expected run not read holds it. An ordering rule (search after storage and indexer) waits for the same settled state, so a path-filtered predecessor never blocks it. The meter still counts only green on main. Re-run stays a one-target Change card at its row, as Appendix A has it.<ul><li>A wave is bound when its first card is confirmed and keeps its members from sync to merge. PRs the scheduled sync opens join the next unbound wave.</li><li>The ledger holds each wave's bound members and each one's approval and merge outcome. A wave that ends part-merged, on either path, stays the same wave: the card offers its remaining eligible members under the same phrase, and both paths use the same planner and gate.</li><li>Every press binds the heads current at that press. A member whose head moved since its last press (a retarget, the nightly rewrite) is shown again on the card with its new head before it can be pressed; the ledger keeps the old binding as superseded.</li><li>A dispatch binds osdu-spi main's head and checks that it is at or past the target. Fleet Release's <code>template_target</code> takes the target, an ancestor of main, which it accepts.</li></ul></div></li>
+<li><div><b>Stopped, recovery and held.</b> The runbook stops a rollout on a real failure, and so does core: a merged fork's red main, a PR's Validation failing on its own code, or a second environment failure. Its length runs from the failed run.
+<ul><li>Fix it forward in osdu-spi, never on the fork. The fix reaches forks, so it becomes the target and the campaign takes its name, <code>Template v2.0.0 +10</code>.</li>
+<li>The rename keeps the campaign, its ledger and its wave numbers, so the next press is <code>Template v2.0.0 +10 wave 3</code>.</li><li>Core's <code>retarget</code> then syncs the stopped forks first. Their fix PRs come to the move card as its review list, scoped to them, while every other fork holds.</li><li>A stop before merge lasts through the PR's replacement until the fix PR is green. A stop after merge clears when the stopped fork is settled again: its fix merge, which is its latest merge in the campaign, has a green main run or a proven path-filtered push. The red run stays in the ledger as superseded, so the earlier wave's gate passes and the fix is not held behind the wave it repairs. The rollout then resumes at the new target, and a fork merged at the old one is behind again only if the fix reaches it.</li>
+<li>An environment failure is not a stop: <code>rerun</code> offers one re-run once the other lanes drain.</li>
+<li>When the environment is not deployable (<code>next: env</code>), nothing that deploys is offered and the card links Stack. A rollout that borrows nothing is never held.</li></ul></div></li>
+<li><div><b>Forks table, sectioned by stage.</b> Sections follow the track (Stopped and Not read first, then Deliver, Review, Merge, Verify), and the track's segments jump to them. A row is the fork, its PR number, a checks icon, a review icon, its wave in a small circle (dashed when an ordering rule holds it) and its age. What a whole section shares, such as the marker most members move from or <code>held by the stop</code>, sits once on its header. A row's one tag slot names what sets it apart, in amber when it keeps the PR off the card: <code>conflicts</code>, <code>draft</code>, <code>behind</code>, <code>changes requested</code>, <code>PR carries +6</code>, <code>re-run owed</code>; in grey otherwise: <code>from +6</code> for a member moving from another marker, <code>own diff</code> for a member whose delta differs. Current folds to one line with its count. A row opens in place to the PR's body (author, branch, reviewers, checks), its delivery run and Ask about this, as the service page's rows do. A row not read says so with its Evidence link. Pending requests a thread opened draw dashed on their row, which carries the thread's marker (decision 14). Old routes keep their targets (decision 12): a rung selection opens that fork's row. Fork Dependabot PRs stay on Forks and Overview.</div></li>
+<li><div><b>osdu-spi's own rows share one table in Overview's form,</b> as Stack's do: Blocked, To do, pending, Backlog. A failing osdu-spi run on main is Blocked, since forward fixes land there. The release PR, other PRs, Dependabot PRs and issues take their gate's section. An Alerts row opens Security at osdu-spi's repository pile. Other runs are in the repository menu's Actions; when they were not read or only partly read, a Backlog line says so with Evidence, as <code>Own.tsx</code> does now. Nothing the move card holds is repeated. No repository column, tags, self-link or thread list.</div></li>
+<li><div><b>Icons and colour carry state; words go to hover.</b> T17 introduces these row icons, drawn in Today's tile colours (red, amber, blue, grey, and green only for good): a green tick, a red cross, a blue dot for running, an amber eye for needs review, a ticked circle for approved, a grey merge mark for merged, a pause for held. Each one's word is its title and its accessible name, so a screen reader hears what the eye sees. Words stay on screen only where they are the decision: the move card's headline and its one muted line, the stage names, the reach tags and the row tags (T15).</div></li>
+<li><div><b>One count, the same on Overview.</b> The rollout is one row on Overview and on Template, with the same Status, and counts by Today's rule that a row naming n forks counts n: the forks its move touches (review 14, merge n, sync n, retarget n). A stopped fork counts blocked. Held, wait and release count nothing. The chip adds osdu-spi's own Blocked and To do rows, and a partial read adds <code>+</code>. Live: 14 and #309, <code>15 to do</code>.</div></li>
+</ol>
+</section>
+
+<section class="read">
+<h2>What core changes</h2>
+<div class="scroll"><table class="tbl">
+<thead><tr><th>Change</th><th>For</th></tr></thead>
+<tbody>
+<tr><td><code>carries</code> and <code>onTarget</code> use the effective target; <code>templateImpact</code> drives every “behind” reader</td><td>T3, T6</td></tr>
+<tr><td>New <code>next: review</code> and its target list, shared by the card and the tool; <code>roll_out</code> takes only PRs that carry the target</td><td>T8, T11, T12</td></tr>
+<tr><td>Three borrow facts per fork from its <code>validate.yml</code>; no lane room, one wave and no queue when nothing borrows; the lane count holds only borrowing PRs</td><td>T7</td></tr>
+<tr><td>Verification by recorded merge SHA; unvalidated only for a proven path-filtered push; the next-wave gate</td><td>T7, T13</td></tr>
+<tr><td><code>stops</code> include a PR's real failure and a second environment failure, with <code>at</code>; <code>retarget</code> syncs stopped forks first</td><td>T14</td></tr>
+<tr><td>Typed phrase is the campaign and wave for every wave card; the ledger keeps each wave's members and outcomes, and a part-merged wave resumes</td><td>T13</td></tr><tr><td>Report every gate a PR has, not only the first (<code>heldBecause</code>)</td><td>T5, T8</td></tr><tr><td>A dispatch binds main's head, at or past the target, and always passes lane admission</td><td>T7, T13</td></tr>
+<tr><td><code>target.at</code>, <code>held.since</code>, <code>current.since</code></td><td>T4</td></tr><tr><td><code>phase: done</code> when every fork is Current and settled (T13), not <code>every(green)</code>, so a rollout of path-filtered merges finishes</td><td>T4, T5</td></tr><tr><td><code>roll_out</code> sends <code>--match-head-commit</code> with the bound head (AU-07)</td><td>T11, T12</td></tr><tr><td>Hold on the environment only when something borrows</td><td>T7, T14</td></tr>
+<tr><td>Read each fork's ruleset (code owners, stale-review dismissal, last-push approval, required checks) and each PR's auto-merge; for a fork with no PR, whether the next sync would stage anything (a plant, re-render or drop)</td><td>T9, T11, T12</td></tr>
+<tr><td>Per-PR delta comparison within a group</td><td>T10</td></tr>
+<tr><td>Stage words, state words and the move card's text in <code>brief/rollout.ts</code></td><td>T5, T8</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="read">
+<h2>What goes</h2>
+<div class="scroll"><table class="tbl">
+<thead><tr><th>Now on the tab</th><th>Where it goes</th></tr></thead>
+<tbody>
+<tr><td>Ten stage boxes with fork chips</td><td>One segmented track, a mark per fork; names on hover (T5)</td></tr>
+<tr><td>Where each fork's template is</td><td>The Review section's header and <code>own diff</code> tags (T10, T15)</td></tr>
+<tr><td>Details › Fleet repositories facts</td><td>Forks tab, which carries issues and PRs per fork</td></tr>
+<tr><td>Details › the rollout row with Plan, Watch and Reaches</td><td>The move card (Plan), the deadline chip (Watch) and What the forks take (Reaches)</td></tr>
+<tr><td>Details › Repository section and its lines</td><td>The osdu-spi table (T16)</td></tr>
+<tr><td>“on Today: the 7 forks the template hasn't reached”</td><td>The tab chip (T18)</td></tr>
+<tr><td>Next sync and Template sync rows</td><td>The status line's facts (T4)</td></tr>
+<tr><td>osdu-spi runs under the rollout</td><td>A failing one is Blocked; unread runs a Backlog line; the rest in the menu's Actions (T16)</td></tr>
+<tr><td>Thread list</td><td>Already gone, 10 Dec: threads nest under Today in the sidebar</td></tr>
+</tbody>
+</table></div>
+</section>
+
+<section class="read">
+<h2>Rulings, answered 2026-12-10: all three yes</h2>
+<div class="cols">
+<div class="callout"><h3>1 · Approve and merge from the app</h3><p>AU-11 and Appendix A's Not offered row forbid any tool that submits a review approval. T11 asks for one narrow exception: a Consequential <code>approve_and_merge_template_prs</code> row in Appendix A, operator only, for template-sync PRs, bound as T11 says, and the Not offered row amended to except it. If the answer is no, T12 is the design and the tab ships as “Live · without it”.</p></div>
+<div class="callout"><h3>2 · One press per wave</h3><p>Recommended: keep TH-11's card per wave and notify when the last wave verifies. A change that borrows nothing has one wave, so today's rollout is one press. Advancing waves on its own, as the fleet script's <code>merge --go</code> does, can come later.</p></div>
+<div class="callout"><h3>3 · A read-only plan, decided on the tab</h3><p>TH-11 has the operator edit a plan record in a campaign thread and decide wave cards there. For the template rollout the plan is <code>rollout.json</code> and the target, and the cards are raised and decided on Template's move card. TH-11 and AU-10 gain that case; a campaign thread stays one Ask about this away.</p></div>
+</div>
+</section>
+</div>
+
+<script>
+{
+const FLEET=["partition","entitlements","legal","schema","file","storage","indexer","search","workflow","indexer-queue","unit","crs-catalog","crs-conversion","dataset","secret","register","notification"];
+const PR={partition:267,entitlements:184,legal:110,schema:125,file:136,storage:110,indexer:116,search:125,workflow:99,"indexer-queue":114,unit:98,"crs-catalog":88,"crs-conversion":78,secret:35,dataset:52,register:61,notification:27};
+const CUR3=["dataset","register","notification"];
+const G1=FLEET.filter(f=>!CUR3.includes(f)&&f!=="secret");
+const W1=["partition","entitlements","legal","schema","file"],W2=["storage","indexer","workflow","indexer-queue","unit"],W3=["search","crs-conversion","secret","dataset"],W4=["register","notification"];
+const COL={Stopped:"var(--error)",Deliver:"var(--muted)",Review:"var(--warn)",Merge:"var(--accent)",Verify:"var(--work)",Current:"var(--ok)","Not read":"var(--warn)"};
+const P='fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"';
+const svg=(d,t)=>`<svg viewBox="0 0 14 14" width="14" height="14" role="img" aria-label="${t}"><title>${t}</title>${d}</svg>`;
+const IC={
+ ok:t=>`<span class="ic ok">${svg(`<path ${P} d="M3 7.5l2.5 2.5L11 4.5"/>`,t)}</span>`,
+ bad:t=>`<span class="ic bad">${svg(`<path ${P} d="M4 4l6 6M10 4l-6 6"/>`,t)}</span>`,
+ run:t=>`<span class="ic run">${svg(`<circle cx="7" cy="7" r="3.6" fill="currentColor"/>`,t)}</span>`,
+ eye:t=>`<span class="ic warn">${svg(`<path ${P} d="M1.5 7S3.5 3 7 3s5.5 4 5.5 4-2 4-5.5 4S1.5 7 1.5 7z"/><circle cx="7" cy="7" r="1.5" fill="currentColor"/>`,t)}</span>`,
+ appr:t=>`<span class="ic ok">${svg(`<circle ${P} cx="7" cy="7" r="5.3"/><path ${P} d="M4.6 7.2l1.7 1.7 3.2-3.4"/>`,t)}</span>`,
+ merged:t=>`<span class="ic mu">${svg(`<circle ${P} cx="4" cy="3" r="1.3"/><circle ${P} cx="4" cy="11" r="1.3"/><circle ${P} cx="10.5" cy="7.5" r="1.3"/><path ${P} d="M4 4.3v5.4M4 4.6c0 2.6 2.2 2.9 5.2 2.9"/>`,t)}</span>`,
+ clock:t=>svg(`<circle ${P} cx="7" cy="7" r="5.3"/><path ${P} d="M7 4.2V7l2 1.3"/>`,t),
+ target:t=>svg(`<circle ${P} cx="7" cy="7" r="5.3"/><circle cx="7" cy="7" r="2" fill="currentColor"/>`,t),
+ pause:t=>`<span class="ic mu">${svg(`<path ${P} d="M5 3.5v7M9 3.5v7"/>`,t)}</span>`,
+ shield:t=>`<span class="ic warn">${svg(`<path ${P} d="M7 1.8l4.6 1.7v3.3c0 2.8-2 4.6-4.6 5.4C4.4 11.4 2.4 9.6 2.4 6.8V3.5z"/>`,t)}</span>`,
+ diff:t=>`<span class="tag" title="${t}">own diff</span>`
+};
+const lanes=(busy,cap)=>`<span class="fx" tabindex="0" title="${cap?`${busy} of ${cap} lanes busy`:"Takes no lanes: nothing deploys"}" aria-label="Lanes: ${cap?`${busy} of ${cap} busy`:"none, nothing deploys"}">${cap?`<span class="pips">${Array.from({length:cap},(_,i)=>`<i${i<busy?" class=on":""}></i>`).join("")}</span>${busy}/${cap}`:`<span class="pips none"><i></i></span>no lanes`}</span>`;
+const sync=(t,hot,why)=>`<span class="fx${hot?" hot":""}" tabindex="0" title="${why}" aria-label="Next sync ${t}. ${why}">${IC.clock("Next sync")}${t}</span>`;
+const tgt=t=>`<span class="fx" tabindex="0" title="The rollout's target: the newest commit that reaches forks" aria-label="Target ${t}">${IC.target("Target")}${t}</span>`;
+const SYNC_WHY="Sync Template re-pushes every open template PR each night: approvals are dismissed and Validation re-runs.";
+const LIVE_CH=[
+ {step:"+8",t:"docs(adr): improve ADR readability",n:"#314",reach:[["template only",""]]},
+ {step:"+7",t:"fix(cascade): match release PRs by branch prefix",n:"#313",tgt:1,reach:[["workflows","hot"]]},
+ {step:"+6",t:"feat(resolver): add role:<ROLE> binding sources",n:"#311",more:"+4 template only",reach:[["actions","hot"],["workflows","hot"]]}
+];
+const EX_CH=[{step:"+9",t:"fix(build): pin the JRE base image",n:"#317",tgt:1,reach:[["images","hot"],["deploys","dep"]]}];
+const R309={t:"Release 2.1.0",ic:IC.eye("Needs review"),pr:"#309",w:"9 d",hint:"Template only: the rollout keeps its target"};
+const ALERTS={t:"Scorecard alerts",ic:IC.shield("11 open, 2 high"),st:"11 · 2 high",pr:"",w:""};
+const OWN_LIVE=[{sec:"To do",dot:"var(--warn)",rows:[R309]},{sec:"Backlog",dot:"var(--muted)",rows:[ALERTS]}];
+const OWN_EX=[{sec:"To do",dot:"var(--warn)",rows:[R309]},{sec:"Backlog",dot:"var(--muted)",rows:[{t:"bump actions/checkout 4 → 5",ic:IC.ok("Checks green"),pr:"#316",w:"6 h"},ALERTS]}];
+const S={
+review:{ver:"v2.0.0 · main +8",st:"Rolling out",tone:"warn",len:"1 d 15 h",
+ fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(0,0),tgt("main +7")],
+ stages:{Review:[...G1,"secret"],Current:CUR3},you:"Review",chip:["15 to do",""],ov:["19 to do",""],sb:"19",
+ move:{h:"Approve and merge 14 template PRs",p:"All green · none on auto-merge · one wave",
+  btn:"Approve and merge 14…",links:["partition #267 files ↗","secret #35 files ↗"],
+  card:{title:"Approve and merge 14 template PRs",lines:["Approves each as you at its current head, then merges it with a merge commit","Refuses any PR whose head moved, whose checks aren't green or whose diff differs"],phrase:"Template v2.0.0 +7 wave 1",ok:"Approve and merge 14"}},
+ changes:LIVE_CH,rows:{Review:{tag:{secret:["from +6","Moves from v2.0.0 +6: reviewed on its own",""]}}},sec:{Review:"from v1.5.0 +11 → +8"},
+ fold:"template only ahead",own:OWN_LIVE,
+ sample:"Live read from spi_template, spi_prs and spi_security, Thu 10 Dec 17:05. The approve tool needs ruling 1."},
+manual:{ver:"v2.0.0 · main +8",st:"Rolling out",tone:"warn",len:"1 d 15 h",
+ fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(0,0),tgt("main +7")],
+ stages:{Review:[...G1,"secret"],Current:CUR3},you:"Review",chip:["15 to do",""],ov:["19 to do",""],sb:"19",
+ move:{h:"Approve 14 template PRs on GitHub",p:"0 of 14 approved",
+  btn:"Merge 0 approved",dis:true,links:["partition #267 files ↗","secret #35 files ↗"]},
+ changes:LIVE_CH,rows:{Review:{tag:{secret:["from +6","Moves from v2.0.0 +6: reviewed on its own",""]}}},sec:{Review:"from v1.5.0 +11 → +8"},
+ fold:"template only ahead",own:OWN_LIVE,
+ sample:"Live read, as the tab ships if ruling 1 is no. Merge n approved runs roll_out as a typed card."},
+waves:{ver:"v2.0.0 · main +9",st:"Rolling out",tone:"warn",len:"3 h 10 min",
+ fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(0,5),tgt("main +9")],
+ stages:{Deliver:W4,Review:[...W2,...W3,"crs-catalog"],Current:W1},you:"Review",chip:["6 to do",""],ov:["10 to do",""],sb:"10",
+ move:{h:"Approve and merge wave 2",p:"5 PRs · 5 lanes free",
+  btn:"Approve and merge 5…",links:["storage #110 files ↗"],
+  card:{title:"Approve and merge wave 2",lines:["storage, indexer, workflow, indexer-queue, unit at their current heads","Each takes a lane before it is approved: 5 free of 5"],phrase:"Template v2.0.0 +9 wave 2",ok:"Approve and merge 5"}},
+ changes:EX_CH,
+ rows:{Review:{age:"2 h",wave:f=>W2.includes(f)?"2":"3",waveT:{search:"Wave 3: merges after storage and indexer are settled"},diff:{"crs-catalog":"Also re-renders .github/dependabot.yml"},tag:{"crs-conversion":["conflicts","Conflicts with fork main: off the card until the next sync rebuilds it","w"]}},Deliver:{}},
+ sec:{Deliver:"waits for a lane"},fold:"green on main",own:OWN_EX,
+ sample:"Example: a change that deploys, three hours in. Backlog's Dependabot row is sample data."},
+stop:{ver:"v2.0.0 · main +9",st:"Stopped",tone:"bad",len:"35 min",
+ fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(4,5),tgt("main +9")],
+ stages:{Deliver:W4,Review:[...W3,"crs-catalog"],Verify:["indexer","workflow","indexer-queue","unit"],Current:W1,Stopped:["storage"]},you:"Stopped",chip:["1 blocked","red","1 to do"],ov:["1 blocked","red","5 to do"],sb:"6",
+ move:{h:"Fix storage forward in osdu-spi",p:"Deploy and Test failed in storage's own suite",btn:"",links:["Failed run ↗","Last good Thu 14:02 ↗"]},
+ changes:EX_CH,
+ rows:{Stopped:{wave:"2",age:"35 min"},Verify:{wave:"2",age:"38 min"},Review:{age:"2 h",wave:"3",diff:{"crs-catalog":"Also re-renders .github/dependabot.yml"}},Deliver:{}},
+ sec:{Review:["pause","held by the stop"],Deliver:["pause","held by the stop"]},fold:"green on main",own:OWN_EX,
+ sample:"Example: a real failure in wave 2."},
+held:{ver:"v2.0.0 · main +9",st:"Held",tone:"warn",len:"1 h 5 min",
+ fx:[sync("Fri 02:00",1,"Sync Template opens PRs for register and notification, whose Validation would deploy into the environment in maintenance."),lanes(0,5),tgt("main +9")],
+ stages:{Deliver:W4,Review:[...W2,...W3,"crs-catalog"],Current:W1},you:"",chip:["1 to do",""],ov:["5 to do",""],sb:"5",
+ move:{h:"Held: the environment is in maintenance",p:"Wave 2 returns when Stack reads deployable",btn:"",links:["Open Stack"]},
+ changes:EX_CH,rows:{Review:{age:"4 h",wave:f=>W2.includes(f)?"2":"3",diff:{"crs-catalog":"Also re-renders .github/dependabot.yml"}},Deliver:{}},
+ sec:{Review:["pause","held: environment"],Deliver:["pause","held: environment"]},fold:"green on main",own:OWN_EX,
+ sample:"Example: the waves example with Stack in maintenance."},
+deliver:{ver:"v2.0.0 · main +9",st:"Ready to deliver",tone:"warn",len:"40 min",
+ fx:[sync("Fri 02:00",1,"The scheduled Sync Template opens all 17 PRs at once, and each PR's Validation deploys."),lanes(0,5),tgt("main +9")],
+ stages:{Deliver:FLEET},you:"Deliver",chip:["6 to do",""],ov:["10 to do",""],sb:"10",
+ move:{h:"Sync 5 forks to main +9",p:"Each PR's Validation deploys · 5 lanes free",
+  btn:"Sync 5…",links:["Compare +7…+9 ↗"],
+  card:{title:"Sync Template to 5 forks",lines:["partition, entitlements, legal, schema, file","Each takes a lane before it is dispatched: 5 free of 5"],phrase:"Template v2.0.0 +9 wave 1",ok:"Sync 5"}},
+ changes:EX_CH,rows:{Deliver:{wave:f=>W1.includes(f)?"1":""}},sec:{Deliver:"5 per wave"},fold:"",own:OWN_LIVE,
+ sample:"Example: a change that deploys lands after the +7 rollout finished."},
+current:{ver:"v2.0.0 · main +8",st:"Current",tone:"ok",len:"since Thu 19:40",
+ fx:[sync("Fri 02:00",0,"Nothing to sync"),lanes(0,5),tgt("main +7")],
+ stages:{Current:FLEET},you:"",chip:["1 to do",""],ov:["5 to do",""],sb:"5",
+ move:{h:"Rollout done",p:"14 unvalidated · 3 template only · 0 of 17 released",btn:"Run Fleet Release · publish off",links:[]},
+ changes:[],rows:{},sec:{},fold:"14 unvalidated · 3 template only",own:OWN_LIVE,sample:"Example: the live rollout finished."}
+};
+const DEF={Stopped:{ck:["bad","Main red"],rv:["merged","Merged"]},Verify:{ck:["run","Main running"],rv:["merged","Merged"]},Review:{ck:["ok","Required checks green"],rv:["eye","Needs review"]},Merge:{ck:["ok","Required checks green"],rv:["appr","Approved"]},Deliver:{ck:null,rv:null}};
+const AGE={Review:"1 d 14 h",Deliver:""};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const $=id=>document.getElementById(id);
+const chips=c=>`<span class="chip ${c[1]}">${esc(c[0])}</span>${c[2]?` <span class="chip">${esc(c[2])}</span>`:""}`;
+const ORDER=["Stopped","Not read","Deliver","Review","Merge","Verify","Current"];
+const FLOW=["Deliver","Review","Merge","Verify","Current","Stopped","Not read"];
+function render(k){
+ const s=S[k];
+ $("ver").textContent=s.ver;
+ const tc={warn:"var(--warn)",ok:"var(--ok)",bad:"var(--error)"}[s.tone];
+ $("sline").innerHTML=`<span class="st" style="color:${tc}"><i></i>${esc(s.st)}</span><span class="len">${esc(s.len)}</span><span class="fxs">${s.fx.join("")}</span>`;
+ $("sbn").textContent=s.sb;
+ $("tchip").innerHTML=chips(s.chip);$("ovchip").innerHTML=chips(s.ov);
+ $("track").innerHTML=FLOW.filter(o=>(s.stages[o]||[]).length).map(o=>{const a=s.stages[o];const you=o===s.you;
+  return `<a class="seg${you?" you":""}" href="#sec-${o}" style="--c:${COL[o]};flex:${a.length}" title="${o}: ${a.join(", ")}"><span class="sl"><b>${a.length}</b> ${o}</span><span class="pp">${a.map(()=>"<i></i>").join("")}</span></a>`}).join("");
+ const m=s.move,cd=m.card;
+ $("move").innerHTML=`<h3>${esc(m.h)}</h3>${m.p?`<p class="step">${esc(m.p)}</p>`:""}
+ <div class="acts">${m.btn?`<button class="btn pri" type="button" id="go"${m.dis?" disabled":""}>${esc(m.btn)}</button>`:""}${m.links.map(l=>`<a class="pill" href="#" onclick="return false">${esc(l)}</a>`).join("")}<button class="ask" type="button">✦ Ask about this</button></div>
+ ${cd?`<div class="card" id="card" hidden><b>${esc(cd.title)}</b><ul>${cd.lines.map(l=>`<li>${esc(l)}</li>`).join("")}</ul><label for="typed">Type <code>${esc(cd.phrase)}</code> to confirm</label><input id="typed" autocomplete="off" spellcheck="false"><div class="acts"><button class="btn pri" type="button" id="conf" disabled>${esc(cd.ok)}</button><button class="btn" type="button" id="cancel">Cancel</button></div></div>`:""}`;
+ const go=$("go");
+ if(go&&cd){go.onclick=()=>{$("card").hidden=false;$("typed").focus()};$("cancel").onclick=()=>{$("card").hidden=true;go.focus()};$("typed").oninput=e=>{$("conf").disabled=e.target.value.trim()!==cd.phrase}}
+ $("changes").innerHTML=s.changes.length?s.changes.map(c=>`<div class="ch"><span class="stp">${esc(c.step)}${c.tgt?` <span class="tg" title="The target">${IC.target("The target")}</span>`:""}</span><span class="t">${esc(c.t)} <span class="hd">${c.n}</span>${c.more?` <span class="hd">${esc(c.more)}</span>`:""}</span><span class="reach">${c.reach.map(([r,cl])=>`<span class="${cl}">${esc(r)}</span>`).join("")}</span></div>`).join(""):`<div class="ch"><span></span><span class="t" style="color:var(--muted)">Nothing past the forks' markers</span><span></span></div>`;
+ let html="";
+ for(const o of ORDER){const a=s.stages[o]||[];if(!a.length||o==="Current")continue;
+  const cfg=(s.rows||{})[o]||{},d=DEF[o],note=(s.sec||{})[o];
+  const nt=!note?"":Array.isArray(note)?`<span class="sn">${IC[note[0]](note[1])}${esc(note[1])}</span>`:`<span class="sn">${esc(note)}</span>`;
+  html+=`<div class="grp" id="sec-${o}"><span class="dot" style="background:${COL[o]}"></span><b>${o}</b><span class="cnt">${a.length}</span>${nt}</div>`;
+  html+=a.map(f=>{const w=typeof cfg.wave==="function"?cfg.wave(f):(cfg.wave||"");const wt=(cfg.waveT||{})[f]||(w?`Wave ${w}`:"");
+   const df=(cfg.diff||{})[f],tg=(cfg.tag||{})[f];const hasPR=o!=="Deliver";
+   return `<div class="fr"><span class="fk">${f}</span><span>${hasPR?`<a class="lnk" href="#" onclick="return false">#${PR[f]}</a>`:`<span class="mu" title="No PR yet">–</span>`}</span><span>${d.ck?IC[d.ck[0]](d.ck[1]):""}</span><span>${d.rv?IC[d.rv[0]](d.rv[1]):""}</span><span>${w?`<span class="wv${(cfg.waveT||{})[f]?" after":""}" title="${esc(wt)}">${w}</span>`:""}</span><span>${tg?`<span class="tag${tg[2]?" w":""}" title="${esc(tg[1])}">${esc(tg[0])}</span>`:df?IC.diff(df):""}</span><span class="age">${esc(cfg.age||AGE[o]||"")}</span></div>`}).join("");}
+ const cur=s.stages.Current||[];
+ if(cur.length)html+=`<details class="fold" id="sec-Current"><summary><span class="dot" style="background:var(--ok)"></span><b>Current</b><span class="cnt">${cur.length}</span>${s.fold?`<span class="sn">${esc(s.fold)}</span>`:""}</summary><p>${cur.join(" · ")}</p></details>`;
+ $("forks").innerHTML=html;
+ $("own").innerHTML=s.own.map(o=>`<div class="osec"><span class="dot" style="background:${o.dot}"></span>${o.sec}</div>`+o.rows.map(r=>`<div class="or"${r.hint?` title="${esc(r.hint)}"`:""}><span>${esc(r.t)}</span><span class="orst">${r.ic||""}${r.st?esc(r.st):""}</span><span>${r.pr?`<a class="lnk" href="#" onclick="return false">${esc(r.pr)}</a>`:""}</span><span class="age">${esc(r.w)}</span></div>`).join("")).join("");
+ $("sample").textContent=s.sample;
+}
+const btns=document.querySelectorAll(".states button");
+btns.forEach(b=>b.onclick=()=>{btns.forEach(x=>x.setAttribute("aria-pressed",x===b?"true":"false"));render(b.dataset.s)});
+render("review");
+}
+</script>
+
+</body></html>

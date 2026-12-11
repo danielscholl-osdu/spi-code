@@ -1,0 +1,199 @@
+# Template
+
+This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10.
+
+## The tab
+
+The tab answers three questions, in order: where the rollout stands, what the next move is and whether it is safe, and what osdu-spi itself holds. It follows Stack: a name line, a status line, one picture, then one table in Overview's form. Icons and colour carry state; words go to hover and accessible names (T17). Every state and move comes from core's `RolloutModel`; the window draws it.
+
+The rollout is a conveyor with five stations: Deliver (no PR on the target yet), Review, Merge, Verify (merged, its main run not settled) and Current. Stopped and Not read appear only when they hold a fork. The live fleet on 2026-12-10, the mock's first state: osdu-spi at v2.0.0, main +8; the target main +7, the newest commit that reaches forks; 14 green template PRs waiting on review; 3 forks Current with only template-only changes ahead; nothing deploys, so the rollout takes no lanes.
+
+## Before M4
+
+The app sends no writes before M4. PS-04 says an SPI Code operation takes no space until the window can send it, so until then the move card names the move as a sentence, with its count, its links and Ask about this, and draws no button and no typed card. These arrive with M4: the move card's buttons and typed cards (T8, T13), `approve_and_merge_template_prs` (T11), Merge n approved (T12), the wave ledger with membership held from Sync to Merge, scheduled PRs joining the next unbound wave and superseded bindings (T13), `--match-head-commit` on `roll_out` (AU-07), and a notification when the last wave verifies (ruling 2).
+
+## Decisions
+
+Numbered T1 to T18 so beads can cite them. They replace decision 4 in [Today's tabs](spi-code-today-tabs.md). The four rules there hold throughout: core computes every word and number, a count carries an at-least flag, something not read says not read, and new contract fields are optional, so a snapshot without them draws today's tab.
+
+### T1. The tab answers three questions, in this order
+
+Where the rollout stands (status line and track), what the next move is and whether it is safe (the move card and What the forks take), and what osdu-spi holds of its own (the table).
+
+### T2. Name line
+
+`osdu-spi` opens the repository menu (decision 30), then in muted ink the latest tag and how far main is past it: `v2.0.0 · main +8`. The SHA is in the menu and on hover.
+
+### T3. The target is the newest commit that reaches forks
+
+ADR-046's effective target: a template-only commit moves main but not the target. A PR carries the target when its marker is at or past it. A fork is on target when its marker is at or past it, it has no open template-sync PR, and the next sync would stage nothing for it. So `#314` and the release PR `#309` neither reset the rollout nor rename it. The campaign is named for the target, `Template v2.0.0 +7` today, and keeps that name until a change that reaches forks lands. A forward fix is such a change (T14). Core's `carries` and `onTarget` move from exact main to the effective target.
+
+### T4. Status line
+
+The state and its length, then three small facts in every state: the next sync (a clock, amber while it would undo work, T9), the lanes (pips, busy of cap, or `no lanes`) and the target. There is no why sentence: the move card's headline is the why. This differs from Stack's status line on purpose, since Stack has no move card. The last event is on the length's hover.
+
+| Core reads | State | Length from |
+|---|---|---|
+| head or fork reads missing | Not read, with Evidence | none |
+| `phase: stopped` | Stopped | the first stop's failed run (new `stops[].at`) |
+| `next: env` | Held | new `held.since` |
+| `phase: ready` | Ready to deliver | new `target.at`, the target's commit time |
+| `phase: rolling` | Rolling out | `started` |
+| `phase: done`, or no rollout and every fork read | Current | `finished`, when the last fork became Current, after any grace; else new `current.since`; none when unread |
+
+Before the first sweep the tab shows the name and the waiting line. A partial read keeps every count as a lower bound with `+` and links Evidence.
+
+### T5. Five stages, emitted by core
+
+Deliver, Review, Merge, Verify, Current; Stopped and Not read only when they hold a fork. Core names each fork's stage once, extending `classifyRolloutForks`.
+
+- **Deliver:** no PR, or a PR that does not carry the target, noted `PR carries +6`.
+
+- **Review:** a PR carrying the target that waits on review or running checks. A PR with another gate (draft, conflicts, behind main, changes requested, red) is here too, with that gate as its note and an amber icon, and is not on the review list. Core reports every gate a PR has, not only the first.
+
+- **Merge:** approved, required checks green, carrying the target; `heldBy` and lane waits are its note.
+
+- **Verify:** merged, its main run on the recorded merge SHA not yet finished.
+
+- **Current:** on target, noted `green on main`, `unvalidated` (a proven path-filtered push, T7) or `template only ahead`. Every Current fork completes the rollout. The campaign's meter (TH-11) keeps its meaning, verified on the target, and counts only green on main, so TH-11 and PS-09 are unchanged.
+
+- A fork owed an environment re-run stays where it is with `re-run owed`. A fork not read is Not read, never Deliver or Current.
+
+### T6. A fork with only template-only changes ahead is Current
+
+Core's `templateImpact` already says so; every other reader still uses `behind`, and all change together: `syncPlan`, `RolloutFork.onTarget` and `dispatchable`, the flow cell's "n to dispatch", Today's Template check and `verifiedForks` (PS-18). A fork Sync Template would still change (a CODEOWNERS or NOTICE plant, a Dependabot re-render, a dropped file) is in Deliver with that reason.
+
+### T7. Borrowing is three facts per fork, from that fork's Validation
+
+Whether its PR borrows the environment, whether its merge borrows, and whether its merge starts a main run at all. Core reads them from the PR's paths, or before a PR exists from the change's synced paths and any plant the sync would add, against that fork's `validate.yml` (Check Paths and the push `paths-ignore`), not from reach kinds. A fact core cannot read counts as borrowing. Today's change touches only `.github/`: partition #267 skipped Deploy and Test, and its merge starts no main run.
+
+- When nothing borrows: merges take no lane room, every fork merges in one wave, no merge enters the RN-09 queue, ordering rules do not hold it, and the lanes fact says `no lanes`.
+- Sync Template takes no target and syncs whatever osdu-spi main is when it runs, so a change landing after the press could make an unpaced sync deploy everywhere. A dispatch therefore always passes lane admission; only merges, whose content the bound head fixes, skip it. A `template_ref` input on the workflow would lift this later.
+- The tab cannot pace the scheduled run. For a change that deploys, the 08:00Z sync opens a PR on every fork without one and re-pushes every open PR, so their Validation runs deploy together. The tab warns through the clock fact, and the lane count takes those runs as they start. Pacing the scheduled run needs an osdu-spi change (skip forks with an open campaign PR, or a `template_ref`), filed beside the input. Today's rollout borrows nothing, so it is not affected.
+- Core holds on the environment only when something borrows; a rollout that borrows nothing is never held.
+
+- A merge counts as `unvalidated` after the runbook's grace only when its push is proven path-filtered. An expected run that is missing or not read holds the next wave.
+
+- Verification matches the main run to the recorded merge SHA, not by time. The lane count holds a PR's pending Validation only when that PR borrows.
+
+### T8. One move card, from `RolloutModel.next`
+
+One primary button at most, then its links, then Ask about this on every card. The card is where the rollout's cards are decided (AU-10, ruling 3). Core adds one value, `review`: PRs that carry the target with review as their only gate. `review` and `merge` share one card and one button. With the tool, Approve and merge n approves the PRs on the review list and then merges them, and merges the PRs already approved without approving them again. The typed card lists the two sets apart (`approve and merge 12 · merge 2`); without it, the card asks for the GitHub approvals and its button is Merge n approved. During a stop the list holds only the stopped forks' fix PRs.
+
+| `next` | Headline | Button |
+|---|---|---|
+| review | Approve and merge 14 template PRs (T11), or Approve 14 template PRs on GitHub (T12) | Approve and merge 14…, or Merge n approved… |
+| merge | the review card, when every PR on it is already approved | Merge n… |
+| start, dispatch | Sync n forks to the target | Sync n… |
+| rerun | Re-run storage's failed jobs once | Re-run failed jobs… (one Change card) |
+| stopped | Fix storage forward in osdu-spi | none: the failed run, last good main |
+| retarget | Sync storage to the fix first | Sync storage… |
+| env | Held: the environment is in maintenance | none: Open Stack |
+| wait | the gate that holds it: Wave 2 is verifying on main, Waiting for a lane (4 of 5 busy), or Checks running on n PRs | none |
+| release | Rollout done, with `n of 17 released` on its line; Fleet Release counts only forks whose latest release records the target | Run Fleet Release · publish off |
+
+### T9. The next sync is a deadline chip while it would undo work
+
+On every run Sync Template resets each open template PR's branch to the fork's main, commits the sync again and force-pushes (the Dec 10 run gave partition #267 a new head). It pushes only when the staged diff is not empty, but an open PR is never merged, so fork main still holds the old marker, the run finds updates, and the rebuilt branch differs from main by the PR's whole change. The recommit is a new commit, so every open PR gets a new head each night, its approval is dismissed and its Validation re-runs, even when the target has not moved. The sync also opens PRs for forks that have none (`schedule.templateOpens`). The clock fact turns amber while any template PR is open or `templateOpens` is above 0, in any state, Held included. The fact is focusable, and its reason is its tooltip and accessible name. Approving and merging inside one card (T11) before then is the safe path.
+
+### T10. Review once, per group, and prove the group
+
+Forks are grouped by the marker they move from and the target. What the forks take lists the changes past the oldest marker, newest first, with what each reaches and whether it deploys. Core compares each PR's delta with its group's: every path, its change type, and its blob before and after. The group's review link is one member's Files tab at its reviewed head, and the review is bound to that head and the merge base it was compared against. A PR that differs gets its own review and an `own diff` tag whose hover gives the reason (`also re-renders .github/dependabot.yml`). Live: the 13 match, and secret, which moves from v2.0.0 +6, is tagged `from +6` and reviewed on its own.
+
+### T11. Approve and merge is one card per wave (ruling 1)
+
+Forks dismiss stale approvals on push and require the last push to be approved, so an approval given hours before its merge can be lost. `approve_and_merge_template_prs` works on the card's review and merge lists and nothing else; the card and the host read the same lists through the same planner. For each PR it binds: the operator is a code owner; the head SHA and the base it was compared against; the required checks green (Validation Summary, CodeQL; not `license/cla`); authored by the template automation on the template-sync branch; the group's delta match; auto-merge off.
+
+- A PR that borrows is admitted to the lane before it is approved.
+
+- It approves through the reviews API with `commit_id` set to the bound head, then merges with a merge commit and `--match-head-commit` (AU-07). `roll_out` sends `--merge` without it today, and gains it (What core changes).
+- GitHub holds the base, not the host: the forks' rulesets require strict status checks, so GitHub refuses the merge when fork main has moved past the PR's base, and the head check refuses a moved head. Core reads the ruleset per fork; where strict checks are off or not read, the fork's PR stays off the card with that reason.
+
+- The ledger records the approval and the merge apart. After an interruption, an approval at the bound commit is applied, and so is a merge at the bound head, so each write reconciles on its own.
+
+- Never offered to Copilot.
+
+### T12. Without that tool, the app still carries the rollout
+
+`next: review` reads "Approve the 14 template PRs on GitHub"; each PR pill opens its Files tab, approvals are counted as the sweep reads them, and Merge n approved runs `roll_out` on approved PRs that carry the target, no others. A dismissed approval shows on its row. A PR with auto-merge on is left off the approval list, with that reason, until auto-merge is off, since approving it on GitHub would merge it outside the card and the lane queue.
+
+### T13. Waves are typed cards in one campaign
+
+The rollout is TH-11's engineering campaign, with the plan record read from the target, the forks, and `lanes` and `ordering` in `rollout.json` (ruling 3). Sync next n, Approve and merge n and Merge n are Consequential cards confirmed by typing the campaign and wave, `Template v2.0.0 +7 wave 1` (AU-04), in place of today's "type the number of PRs". Each holds a ledger entry per fork (RN-04) and passes through the lane queue (RN-09) when it borrows. At execution the host re-reads every binding, merges at the bound head and records each merge SHA. A fork is settled when its latest merge in the campaign has a green main run on its merge SHA, or a proven path-filtered push past the grace. The next wave is offered only when every fork merged in the last one is settled; an unmerged PR, a red main or an expected run not read holds it. An ordering rule (search after storage and indexer) waits for the same settled state, so a path-filtered predecessor never blocks it. The meter still counts only green on main. Re-run stays a one-target Change card at its row, as Appendix A has it.
+
+- A wave is bound when its first card is confirmed and keeps its members from sync to merge. PRs the scheduled sync opens join the next unbound wave.
+- The ledger holds each wave's bound members and each one's approval and merge outcome. A wave that ends part-merged, on either path, stays the same wave: the card offers its remaining eligible members under the same phrase, and both paths use the same planner and gate.
+- Every press binds the heads current at that press. A member whose head moved since its last press (a retarget, the nightly rewrite) is shown again on the card with its new head before it can be pressed; the ledger keeps the old binding as superseded.
+- A dispatch binds osdu-spi main's head and checks that it is at or past the target. Fleet Release's `template_target` takes the target, an ancestor of main, which it accepts.
+
+### T14. Stopped, recovery and held
+
+The runbook stops a rollout on a real failure, and so does core: a merged fork's red main, a PR's Validation failing on its own code, or a second environment failure. Its length runs from the failed run.
+
+- Fix it forward in osdu-spi, never on the fork. The fix reaches forks, so it becomes the target and the campaign takes its name, `Template v2.0.0 +10`.
+
+- The rename keeps the campaign, its ledger and its wave numbers, so the next press is `Template v2.0.0 +10 wave 3`.
+- Core's `retarget` then syncs the stopped forks first. Their fix PRs come to the move card as its review list, scoped to them, while every other fork holds.
+- A stop before merge lasts through the PR's replacement until the fix PR is green. A stop after merge clears when the stopped fork is settled again: its fix merge, which is its latest merge in the campaign, has a green main run or a proven path-filtered push. The red run stays in the ledger as superseded, so the earlier wave's gate passes and the fix is not held behind the wave it repairs. The rollout then resumes at the new target, and a fork merged at the old one is behind again only if the fix reaches it.
+
+- An environment failure is not a stop: `rerun` offers one re-run once the other lanes drain.
+
+- When the environment is not deployable (`next: env`), nothing that deploys is offered and the card links Stack. A rollout that borrows nothing is never held.
+
+### T15. Forks table, sectioned by stage
+
+Sections follow the track (Stopped and Not read first, then Deliver, Review, Merge, Verify), and the track's segments jump to them. A row is the fork, its PR number, a checks icon, a review icon, its wave in a small circle (dashed when an ordering rule holds it) and its age. What a whole section shares, such as the marker most members move from or `held by the stop`, sits once on its header. A row's one tag slot names what sets it apart, in amber when it keeps the PR off the card: `conflicts`, `draft`, `behind`, `changes requested`, `PR carries +6`, `re-run owed`; in grey otherwise: `from +6` for a member moving from another marker, `own diff` for a member whose delta differs. Current folds to one line with its count. A row opens in place to the PR's body (author, branch, reviewers, checks), its delivery run and Ask about this, as the service page's rows do. A row not read says so with its Evidence link. Pending requests a thread opened draw dashed on their row, which carries the thread's marker (decision 14). Old routes keep their targets (decision 12): a rung selection opens that fork's row. Fork Dependabot PRs stay on Forks and Overview.
+
+### T16. osdu-spi's own rows share one table in Overview's form
+
+as Stack's do: Blocked, To do, pending, Backlog. A failing osdu-spi run on main is Blocked, since forward fixes land there. The release PR, other PRs, Dependabot PRs and issues take their gate's section. An Alerts row opens Security at osdu-spi's repository pile. Other runs are in the repository menu's Actions; when they were not read or only partly read, a Backlog line says so with Evidence, as `Own.tsx` does now. Nothing the move card holds is repeated. No repository column, tags, self-link or thread list.
+
+### T17. Icons and colour carry state; words go to hover
+
+T17 introduces these row icons, drawn in Today's tile colours (red, amber, blue, grey, and green only for good): a green tick, a red cross, a blue dot for running, an amber eye for needs review, a ticked circle for approved, a grey merge mark for merged, a pause for held. Each one's word is its title and its accessible name, so a screen reader hears what the eye sees. Words stay on screen only where they are the decision: the move card's headline and its one muted line, the stage names, the reach tags and the row tags (T15).
+
+### T18. One count, the same on Overview
+
+The rollout is one row on Overview and on Template, with the same Status, and counts by Today's rule that a row naming n forks counts n: the forks its move touches (review 14, merge n, sync n, retarget n). A stopped fork counts blocked. Held, wait and release count nothing. The chip adds osdu-spi's own Blocked and To do rows, and a partial read adds `+`. Live: 14 and #309, `15 to do`.
+
+## What core changes
+
+| Change | For |
+|---|---|
+| `carries` and `onTarget` use the effective target; `templateImpact` drives every "behind" reader | T3, T6 |
+| New `next: review` and its target list, shared by the card and the tool; `roll_out` takes only PRs that carry the target | T8, T11, T12 |
+| Three borrow facts per fork from its `validate.yml`; no lane room, one wave and no queue when nothing borrows; the lane count holds only borrowing PRs | T7 |
+| Verification by recorded merge SHA; unvalidated only for a proven path-filtered push; the next-wave gate | T7, T13 |
+| `stops` include a PR's real failure and a second environment failure, with `at`; `retarget` syncs stopped forks first | T14 |
+| Typed phrase is the campaign and wave for every wave card; the ledger keeps each wave's members and outcomes, and a part-merged wave resumes | T13 |
+| Report every gate a PR has, not only the first (`heldBecause`) | T5, T8 |
+| A dispatch binds main's head, at or past the target, and always passes lane admission | T7, T13 |
+| `target.at`, `held.since`, `current.since` | T4 |
+| `phase: done` when every fork is Current and settled (T13), not `every(green)`, so a rollout of path-filtered merges finishes | T4, T5 |
+| `roll_out` sends `--match-head-commit` with the bound head (AU-07); with M4 | T11, T12 |
+| Hold on the environment only when something borrows | T7, T14 |
+| Read each fork's ruleset (code owners, stale-review dismissal, last-push approval, required checks) and each PR's auto-merge; for a fork with no PR, whether the next sync would stage anything (a plant, re-render or drop) | T9, T11, T12 |
+| Per-PR delta comparison within a group | T10 |
+| Stage words, state words and the move card's text in `brief/rollout.ts` | T5, T8 |
+
+## What goes
+
+| Now on the tab | Where it goes |
+|---|---|
+| Ten stage boxes with fork chips | One segmented track, a mark per fork; names on hover (T5) |
+| Where each fork's template is | The Review section's header and `own diff` tags (T10, T15) |
+| Details › Fleet repositories facts | Forks tab, which carries issues and PRs per fork |
+| Details › the rollout row with Plan, Watch and Reaches | The move card (Plan), the deadline chip (Watch) and What the forks take (Reaches) |
+| Details › Repository section and its lines | The osdu-spi table (T16) |
+| "on Today: the 7 forks the template hasn't reached" | The tab chip (T18) |
+| Next sync and Template sync rows | The status line's facts (T4) |
+| osdu-spi runs under the rollout | A failing one is Blocked; unread runs a Backlog line; the rest in the menu's Actions (T16) |
+| Thread list | Already gone, 10 Dec: threads nest under Today in the sidebar |
+
+## Rulings
+
+Answered by the maintainer on 2026-12-10.
+
+1. **Approve and merge from the app: yes.** AU-11 and Appendix A's Not offered row forbade any tool that submits a review approval. They now except one: `approve_and_merge_template_prs`, Consequential, operator only, for template-sync PRs, bound as T11 says. Without it, T12 is the design.
+2. **One press per wave: yes.** TH-11's card per wave, with a notification when the last wave verifies. A change that borrows nothing has one wave, so the live rollout is one press. Advancing waves on its own, as the fleet script's `merge --go` does, can come later.
+3. **A read-only plan, decided on the tab: yes.** TH-11 has the operator edit a plan record in a campaign thread and decide wave cards there. For the template rollout the plan is `rollout.json` and the target, and the cards are raised and decided on Template's move card. TH-11 and AU-10 carry that case; a campaign thread stays one Ask about this away.
