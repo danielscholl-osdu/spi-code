@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
+import { buildBriefing, todayLines } from "../src/brief/index";
 import type { Facts, PrFact } from "../src/facts";
 import { buildModel } from "../src/model/index";
 import { fixtureContext } from "./briefing-setup";
@@ -77,5 +78,126 @@ describe("the template rollout", () => {
     const item = m.queue.items.find((i) => i.id === "template-pr:263");
     expect(item?.rung).toBe(1);
     expect(item?.text).toMatch(/· fails Lint$/);
+  });
+});
+
+describe("osdu-spi's own main", () => {
+  const run = (conclusion: string) => ({
+    id: 77,
+    workflowId: 5,
+    name: "Template Development CI",
+    path: ".github/workflows/dev-ci.yml",
+    branch: "main",
+    event: "push",
+    revision: "c".repeat(40),
+    attempt: 1,
+    status: "completed",
+    conclusion,
+    createdAt: "2026-10-12T09:00:00Z",
+    updatedAt: "2026-10-12T09:10:00Z",
+    url: "https://github.com/Azure/osdu-spi/actions/runs/77",
+  });
+  const withMain = (
+    conclusion: string,
+    edit?: (fact: NonNullable<Facts["serviceRuns"]>[string]) => void,
+  ) =>
+    model((f) => {
+      const result = run(conclusion);
+      const fact = {
+        read: {
+          source: "github",
+          object: "repos/Azure/osdu-spi/actions/runs",
+          observedAt: "2026-10-12T10:00:00Z",
+          completeness: { kind: "complete" as const },
+        },
+        jobs: [],
+        history: {
+          cut: false,
+          runs: [result],
+          failures: conclusion === "failure" ? [{ run: result, job: "build", step: "Test" }] : [],
+          workflows: [
+            {
+              id: 5,
+              name: result.name,
+              path: result.path,
+              state: "active",
+              scope: "main" as const,
+              result,
+              lastReadAt: "2026-10-12T10:00:00Z",
+            },
+            {
+              id: 6,
+              name: "OpenSSF Scorecard",
+              path: ".github/workflows/scorecard.yml",
+              state: "active",
+              scope: "main" as const,
+              result: { ...result, id: 78, workflowId: 6, name: "OpenSSF Scorecard" },
+              lastReadAt: "2026-10-12T10:00:00Z",
+            },
+          ],
+        },
+      };
+      edit?.(fact);
+      f.serviceRuns = { ...f.serviceRuns, "Azure/osdu-spi": fact };
+    });
+  const blocked = (m: ReturnType<typeof model>) => {
+    const items = m.queue.items.filter((i) => i.kind === "template-main");
+    const briefing = buildBriefing(
+      m,
+      { state: "clear", problems: [] },
+      FIXTURE_NOW,
+      fixtureContext,
+    );
+    const all = todayLines(m, [...briefing.focus, ...briefing.rest], FIXTURE_NOW, fixtureContext);
+    const lines = all.filter(({ members }) =>
+      members.some(({ id }) => id.startsWith("template-main:")),
+    );
+    return { items, lines };
+  };
+
+  test("a failed newest run on main is one Blocked row homed on osdu-spi", () => {
+    const { items, lines } = blocked(withMain("failure"));
+    expect(items.map(({ id, rung, scope, url }) => ({ id, rung, scope, url }))).toEqual([
+      {
+        id: "template-main:5",
+        rung: 0,
+        scope: "osdu-spi",
+        url: "https://github.com/Azure/osdu-spi/actions/runs/77",
+      },
+    ]);
+    expect(items[0]?.text).toBe(
+      "main red: Template Development CI › build › Test failed on ccccccc",
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.section).toBe("blocked");
+    expect(lines[0]?.members.map(({ home, primary }) => ({ home, primary }))).toEqual([
+      {
+        home: "engineering",
+        primary: expect.objectContaining({ kind: "run", url: items[0]?.url }),
+      },
+    ]);
+  });
+
+  test("a green main holds no row", () => {
+    expect(blocked(withMain("success"))).toEqual({ items: [], lines: [] });
+  });
+
+  test("a main not read this sweep claims nothing", () => {
+    const retained = withMain("failure", (fact) => {
+      fact.read = { ...fact.read, failure: "offline", retainedFrom: fact.read.observedAt };
+    });
+    expect(blocked(retained)).toEqual({ items: [], lines: [] });
+    const unread = withMain("failure", (fact) => {
+      const [dev] = fact.history?.workflows ?? [];
+      if (dev) dev.unread = true;
+    });
+    expect(blocked(unread)).toEqual({ items: [], lines: [] });
+    expect(
+      blocked(
+        model((f) => {
+          delete f.serviceRuns?.["Azure/osdu-spi"];
+        }),
+      ),
+    ).toEqual({ items: [], lines: [] });
   });
 });

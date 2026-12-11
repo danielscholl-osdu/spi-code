@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { CanWaitCause, CanWaitCauses, ViewSnapshot } from "@spi-code/contracts";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, type ReactNode, useEffect, useRef } from "react";
 import {
   type EvidenceSelection,
   FORKS,
@@ -350,12 +350,15 @@ export function CanWait({
   services,
   head = false,
   own,
+  more,
 }: {
   causes: CanWaitCauses;
   snapshot: ViewSnapshot;
   services: ReadonlySet<string>;
   head?: boolean;
   own?: OwnRepository | undefined;
+  /** Rows the causes leave out, drawn after them. */
+  more?: ReactNode;
 }) {
   const open = useOpenSelection();
   const newFrom = snapshot.briefing.today?.newFrom;
@@ -367,7 +370,7 @@ export function CanWait({
     head.focus({ preventScroll: true });
     head.closest(".yours-row")?.scrollIntoView?.({ block: "nearest" });
   }, [openCauseId]);
-  if (!holdsCauses(causes)) return null;
+  if (!holdsCauses(causes) && !more) return null;
   const placeLink = (place: CanWaitCause["place"], home?: CanWaitCause["home"]) => {
     const { label, destination }: LowerPlace = home
       ? LOWER_PLACES[home]
@@ -486,6 +489,7 @@ export function CanWait({
           />
         );
       })}
+      {more}
     </Section>
   );
 }

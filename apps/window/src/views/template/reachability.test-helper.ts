@@ -11,7 +11,7 @@ const PR_TARGET: Readonly<Record<string, string>> = {
   "target not read": "unread",
 };
 
-/** The Template tab's rollout stages, fork positions, batch and osdu-spi runs, as drawn there. */
+/** The Template tab's rollout stages, fork positions, batch and osdu-spi runs not read whole, as drawn there. */
 export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
   const places = snapshot.briefing.places ?? [];
   const index = places.findIndex(({ place }) => place === "engineering");
@@ -97,19 +97,10 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         { read: (element) => number(element.textContent ?? "") },
       );
   }
-  if (runs) {
-    add(`${base}/runs/state`, runs.state, ".template-runs", { attribute: "data-state" });
-    runs.rows.forEach((run, at) => {
-      const pointer = `${base}/runs/rows/${at}`;
-      const row = `.template-runs [data-run="${run.id}"]`;
-      add(`${pointer}/id`, run.id, row, { attribute: "data-run" });
-      add(`${pointer}/workflow`, run.workflow, `${row} .yours-where`);
-      if (run.title) add(`${pointer}/title`, run.title, `${row} .yours-what`);
-      add(`${pointer}/result`, run.result, `${row} .yours-n1 > span`);
-      add(`${pointer}/at`, run.at, `${row} .yours-when time`, { attribute: "dateTime" });
-      add(`${pointer}/url`, run.url, `${row} .yours-open a`, { attribute: "href" });
+  if (runs?.state === "not-read" || runs?.state === "partial")
+    add(`${base}/runs/state`, runs.state, '.template-own [data-own="runs"]', {
+      attribute: "data-state",
     });
-  }
   return cases;
 }
 
@@ -161,10 +152,18 @@ export const TEMPLATE_TAB_EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     when: (value, leaf) => engineering(value, leaf) && value === "current",
     pending: true,
   },
-  "template-tab-run-status": {
-    patterns: ["/briefing/places/#/visual/runs/rows/#/status"],
-    reason: "spicode-fs6m.7: a run's result word already says its status while it runs",
-    when: engineering,
+  "template-tab-runs-in-actions": {
+    patterns: [
+      "/briefing/places/#/visual/runs/state",
+      ...["id", "workflow", "title", "status", "result", "at", "url"].map(
+        (field) => `/briefing/places/#/visual/runs/rows/#/${field}`,
+      ),
+    ],
+    reason:
+      "spicode-0dp0.12 (T16): osdu-spi's runs are in the repository menu's Actions; only a list not read whole draws a Backlog line",
+    when: (value, leaf) =>
+      engineering(value, leaf) &&
+      (leaf.pointer.includes("/rows/") || value === "read" || value === "empty"),
     pending: true,
   },
   "template-tab-runs-read": {
@@ -184,7 +183,7 @@ export const TEMPLATE_TAB_EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       ].map((field) => `/briefing/places/#/visual/runs/read/${field}`),
     ],
     reason:
-      "spicode-fs6m.7: the runs list says read, partial or not read from its state; the read record behind it is Evidence's",
+      "spicode-fs6m.7: the runs line says partial or not read from its state; the read record behind it is Evidence's",
     when: engineering,
     pending: true,
   },

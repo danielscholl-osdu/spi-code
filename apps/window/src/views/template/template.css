@@ -128,17 +128,3 @@
   font-size: var(--text-md);
   font-weight: 600;
 }
-.template-runs {
-  margin-top: 12px;
-}
-.template-runs > h3 {
-  margin: 0 0 6px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.template-runs-quiet {
-  margin: 4px 0 0;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}

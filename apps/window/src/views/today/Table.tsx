@@ -386,6 +386,11 @@ function LineRow({
   );
 }
 
+const NO_CAUSES: CanWaitCauses = {
+  rows: [],
+  notRead: { release: [], dependabot: [], other: [], issue: [], alert: [] },
+};
+
 /** A program repository's tab draws its own rows, homed there by core. */
 export type ProgramHome = "engineering" | "environment";
 const HOME_REPOSITORY: Readonly<Record<ProgramHome, string>> = {
@@ -482,6 +487,7 @@ export function TodayTable({
   notes,
   own,
   more,
+  backlog,
 }: {
   snapshot: ViewSnapshot;
   station?: TodayFilter | undefined;
@@ -494,6 +500,8 @@ export function TodayTable({
   own?: OwnRepository | undefined;
   /** Rows core's lines leave out, drawn after the lines in their section. */
   more?: readonly TodayLine[] | undefined;
+  /** Backlog rows core's causes leave out, drawn after them. */
+  backlog?: ReactNode;
 }) {
   const { briefing } = snapshot;
   const lines = briefing.lines;
@@ -621,7 +629,7 @@ export function TodayTable({
     })),
     { id: "pending", held: !station && pending.length > 0 },
     { id: "moving", held: automation.rows.length > 0 },
-    { id: "can-wait", held: !!causes && holdsCauses(causes) },
+    { id: "can-wait", held: (!!causes && holdsCauses(causes)) || !!backlog },
     { id: "history", held: ran.length > 0 },
   ];
   const first = drawn.find(({ held }) => held)?.id;
@@ -675,13 +683,14 @@ export function TodayTable({
           {automation.rows}
         </Section>
       )}
-      {causes && (
+      {(causes || backlog) && (
         <CanWait
-          causes={causes}
+          causes={causes ?? NO_CAUSES}
           snapshot={snapshot}
           services={services}
           head={first === "can-wait"}
           own={own}
+          more={backlog}
         />
       )}
       {history && ran.length > 0 && (

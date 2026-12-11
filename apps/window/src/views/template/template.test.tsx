@@ -359,7 +359,18 @@ it.each([
     expect(rows[0]?.closest("[data-section]")?.getAttribute("data-section")).toBe("can-wait");
     await act(async () => rows[0]?.querySelector<HTMLElement>(".yours-what button")?.click());
     expect(holding(RELEASE_309)).toHaveLength(1);
-    expect(container.querySelectorAll(`[href="${RELEASE_309}"]`)).toHaveLength(1);
+    const links = [...container.querySelectorAll(`[href="${RELEASE_309}"]`)];
+    if (tab === "overview") expect(links).toHaveLength(1);
+    else {
+      expect(rows[0]?.querySelector(".yours-open .kit-link")?.getAttribute("href")).toBe(
+        RELEASE_309,
+      );
+      expect(
+        links.every(
+          (link) => rows[0]?.contains(link) || rows[0]?.nextElementSibling?.contains(link),
+        ),
+      ).toBe(true);
+    }
     if (tab === "template") expect(drawing309()).toEqual(holding(RELEASE_309));
     if (tab === "template")
       expect(

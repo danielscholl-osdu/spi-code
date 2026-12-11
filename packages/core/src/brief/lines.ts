@@ -145,7 +145,7 @@ const MEMBER_STATION: Partial<Record<ItemKind, TodayMemberStation>> = Object.fre
   conflict: "integration", cascade: "integration", "cascade-missed": "integration",
   labels: "integration", gate2: "integration", "lane-deploy": "integration", lanes: "integration",
   rollout: "template", "template-pr": "template", "template-red": "template",
-  "template-set": "template", "template-run": "template",
+  "template-set": "template", "template-run": "template", "template-main": "template",
 });
 
 function objectMove(
@@ -463,6 +463,8 @@ function describe(
       };
     case "main":
       return { ...base, ...words("Main", "failing"), headline: "main build failed" };
+    case "template-main":
+      return { ...base, ...words("Main", "failing", queued.text.replace(/^main red: /, "")), headline: plain(item.title) };
     case "cascade":
       return { ...base, ...words("Cascade", "stopped"), headline: "cascade stopped" };
     case "conflict":
@@ -634,6 +636,7 @@ export function todayLineFailing(model: Model, line: TodayLine): boolean {
         case "sync-run":
         case "template-run":
         case "template-red":
+        case "template-main":
         case "release-red":
           return true;
         case "gate1": {

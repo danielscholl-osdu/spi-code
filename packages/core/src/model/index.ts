@@ -180,6 +180,7 @@ export function buildModel(
     radar,
     forks: upstream.forks,
     repositories,
+    ...(facts.serviceRuns?.[TEMPLATE_REPO] ? { templateRuns: facts.serviceRuns[TEMPLATE_REPO] } : {}),
     dismissed: opts.dismissed ?? [],
     stale: new Set([TEMPLATE_REPO, context.stackRepo].filter((repo) =>
       ["retained", "unread"].includes(programListRead(repo, "pulls", facts, opts.reads).kind))),

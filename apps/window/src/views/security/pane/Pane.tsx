@@ -30,7 +30,7 @@ export function SecurityPane({
   const security = useStore(store, (state) => state.snapshot?.body.security);
   const pane = given ?? security;
   const root = useRef<HTMLElement>(null);
-  const { state, actions } = useSecurityState(root);
+  const { state, actions } = useSecurityState(root, pane);
   const inTab = useInTodayTab();
   const frame = inTab
     ? { className: "security-pane" }

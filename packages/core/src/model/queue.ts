@@ -4,6 +4,7 @@
 import { forkOf, githubUrl, shortRepo, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ForkRuns, OutsidePr, PrFact, RepoFact, WaitingRun } from "../facts.js";
+import { automation, mainRun, type ServiceRunsFact } from "../service-runs.js";
 import { governing, type Judgement } from "../rollout.js";
 import { clip, plural, releaseTag, short, dailySyncTime, timeClause } from "../util.js";
 import {
@@ -38,7 +39,7 @@ import {
 } from "./stack.js";
 import { predates, type TemplateModel } from "./template.js";
 import { syncSplit, type UpFork } from "./upstream.js";
-import { workflowFailure } from "./workflow-failure.js";
+import { workflowFailure, workflowRunFailed } from "./workflow-failure.js";
 import type { RerunJudgement } from "./rerun-rule.js";
 
 export type Rung = 0 | 1 | 2;
@@ -79,6 +80,7 @@ export type ItemKind =
   | "release-red"
   | "releases"
   | "template-pr"
+  | "template-main"
   | "bump"
   | "access"
   | "radar"
@@ -1155,6 +1157,37 @@ function templatePrItems(
   return items;
 }
 
+// osdu-spi's main, where forward fixes land: each workflow whose newest run on main failed.
+// A history not read this sweep claims nothing.
+function templateMainItems(fact: ServiceRunsFact | undefined, now: Date, context: CoreContext): QueueItem[] {
+  if (!fact?.history || fact.read.failure !== undefined || fact.read.retainedFrom !== undefined) return [];
+  const { failures, workflows = [] } = fact.history;
+  return workflows.flatMap((workflow): QueueItem[] => {
+    const run = workflow.result;
+    if (workflow.scope !== "main" || workflow.unread || automation(workflow) ||
+      !run || !mainRun(run) || !workflowRunFailed(run)) return [];
+    const failed = failures.find((f) => f.run.id === run.id && f.run.attempt === run.attempt);
+    const job = failed?.job ? (failed.step ? `${failed.job} › ${failed.step}` : failed.job) : undefined;
+    const at = run.revision ? ` on ${short(run.revision)}` : "";
+    return [{
+      id: `template-main:${workflow.id}`,
+      kind: "template-main",
+      rung: 0,
+      scope: repoName(TEMPLATE_REPO, context),
+      text: `main red: ${run.name}${job ? ` › ${job}` : ""} failed${at}`,
+      since: run.updatedAt ?? run.createdAt,
+      url: run.url,
+      effects: [{ text: "a forward fix for the forks lands on osdu-spi main" }],
+      cause: [
+        { label: "run", value: `${run.name}${at}${timeClause(run.createdAt, now, context, " · ")}`, url: run.url },
+        ...(job ? [{ label: "job", value: job }] : []),
+      ],
+      incident: true,
+      blocks: 0,
+    }];
+  });
+}
+
 export function diffText(pr: OutsidePr): string {
   return `${plural(pr.changedFiles, "file")} · +${pr.additions} −${pr.deletions}`;
 }
@@ -1544,6 +1577,8 @@ interface QueueInput {
   radar?: RadarModel;
   forks: readonly UpFork[];
   repositories?: ReposModel;
+  /** osdu-spi's own workflow runs, as the sweep read them. */
+  templateRuns?: ServiceRunsFact;
   dismissed?: readonly DismissEntry[];
   /** Program repositories whose open PRs were not read this sweep: none of theirs is a current item. */
   stale?: ReadonlySet<string>;
@@ -1596,6 +1631,7 @@ function queueItems(input: QueueInput, context: CoreContext): QueueItem[] {
   const current = Object.fromEntries(Object.entries(repos).filter(([repo]) => !input.stale?.has(repo)));
   items.push(...releaseItems(current, details, now, context));
   items.push(...templatePrItems(current[TEMPLATE_REPO], details, now, context));
+  items.push(...templateMainItems(input.templateRuns, now, context));
   const bump = bumpItem(stack);
   if (bump) items.push(bump);
   items.push(...securityItems(input.repositories));

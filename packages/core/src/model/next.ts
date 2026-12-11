@@ -221,6 +221,8 @@ export function nextText(
       return "Fix what stopped the cascade, clear the tracking issue's label, then dispatch the cascade";
     case "template-run":
       return "Open the failed Sync Template run so template changes reach the fork again";
+    case "template-main":
+      return "Open the failed run on osdu-spi main and fix it forward there";
     case "approvals":
       return "Read each outside PR's diff, then approve its runs below";
     case "labels":

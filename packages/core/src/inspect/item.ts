@@ -35,6 +35,7 @@ export const KIND_TITLE: Readonly<Record<ItemKind, string>> = Object.freeze({
   "release-red": "release PR failing",
   releases: "release PRs",
   "template-pr": "osdu-spi PR",
+  "template-main": "osdu-spi main red",
   bump: "env bump",
   access: "fork image cannot be pulled",
   radar: "next sync predicted",

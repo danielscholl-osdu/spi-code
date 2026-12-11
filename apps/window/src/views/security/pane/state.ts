@@ -9,6 +9,7 @@ import type {
   SecurityRuleRow,
 } from "@spi-code/contracts";
 import { type RefObject, useEffect, useMemo, useReducer, useRef } from "react";
+import { type OpenSelection, useOpenSelection } from "../../../app/navigation.js";
 
 export type SecurityView = "rule" | "repository";
 
@@ -118,9 +119,33 @@ function moveFocus(root: HTMLElement, state: SecurityState) {
   target.scrollIntoView?.({ block: "nearest" });
 }
 
-/** The page's state and the actions sections share; focus follows what an action opened. */
-export function useSecurityState(root: RefObject<HTMLElement | null>) {
+/** The lane an incoming repository opens in: the one showing when it holds the repository's alerts. */
+export function repositoryLane(
+  pane: SecurityPane,
+  showing: SecurityLaneId,
+  name: string,
+): SecurityLaneId | undefined {
+  const holds = ({ byRepository }: SecurityLane) =>
+    byRepository.rows.some(({ repository, alerts }) => repository === name && alerts.n > 0);
+  const shown = pane.lanes.find(({ id }) => id === showing);
+  return (shown && holds(shown) ? shown : pane.lanes.find(holds))?.id;
+}
+
+/**
+ * The page's state and the actions sections share; focus follows what an action opened. A
+ * repository selection another page opened Security with opens that repository's pile once.
+ */
+export function useSecurityState(root: RefObject<HTMLElement | null>, pane?: SecurityPane) {
   const [state, dispatch] = useReducer(securityReducer, INITIAL_STATE);
+  const incoming = useOpenSelection();
+  const taken = useRef<OpenSelection | null>(null);
+  useEffect(() => {
+    if (incoming?.kind !== "repository" || incoming === taken.current || !pane?.read) return;
+    taken.current = incoming;
+    const lane = repositoryLane(pane, state.lane ?? pane.page.opens, incoming.id);
+    if (lane) dispatch({ type: "lane", lane });
+    dispatch({ type: "repository", name: incoming.id });
+  }, [incoming, pane, state.lane]);
   const actions = useMemo<SecurityActions>(
     () => ({
       chooseLane: (lane) => dispatch({ type: "lane", lane }),

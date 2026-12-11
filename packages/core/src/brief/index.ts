@@ -286,6 +286,8 @@ function clause(item: QueueItem, cut = false): string {
       return `Restart the ${item.scope} sync`;
     case "template-run":
       return `Restart Sync Template on ${item.scope}`;
+    case "template-main":
+      return "Fix osdu-spi main";
     case "access":
       return `Restore ${whose(item.scope)} image pulls`;
     case "rollout":
