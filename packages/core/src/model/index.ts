@@ -114,8 +114,15 @@ export function buildModel(
     }, context),
   );
   const radar = buildRadar(predictions, lines, facts.radar.data);
+  const scheduleRead = forks.every(
+    ({ repo }) =>
+      repos[repo]?.syncCrons !== undefined &&
+      inFlightReadFresh("github", repo, facts, opts.reads),
+  );
   const template = buildTemplate(templateRepo, facts.template.data, lines, {
-    syncCrons: [...new Set(forks.flatMap((f) => repos[f.repo]?.syncCrons ?? []))],
+    syncCrons: scheduleRead
+      ? [...new Set(forks.flatMap((f) => repos[f.repo]?.syncCrons ?? []))]
+      : undefined,
     now,
     details,
   });

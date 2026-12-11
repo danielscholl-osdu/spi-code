@@ -415,6 +415,23 @@ export const TemplateProjectionSchema = z.strictObject({
       path: ["status", "n"],
     })
     .optional(),
+  nextSync: z
+    .strictObject({
+      at: ObservedAtSchema.optional(),
+      hot: z.boolean(),
+      opens: z.int().nonnegative(),
+      reason: z.string(),
+      forks: z.array(
+        z.strictObject({
+          service: IdentifierSchema,
+          state: z.enum(["stage", "nothing", "rewrite", "in-flight", "unknown", "stale"]),
+          opener: z.boolean(),
+          reason: z.string(),
+          approvalDismissed: z.boolean().optional(),
+        }),
+      ),
+    })
+    .optional(),
 });
 export const TemplateRunsSchema = z.strictObject({
   state: z.enum(["read", "empty", "partial", "not-read"]),

@@ -314,6 +314,25 @@ export interface TemplateCompare {
   aheadBy: number;
   shas: string[];
   changes: TemplateChange[];
+  netPaths?: string[];
+}
+
+export interface TemplateSyncEvidence {
+  head: string;
+  forkHead: string;
+  markerRead: boolean;
+  marker?: string | null;
+  observedAt: string;
+  paths?: string[];
+  pathRead: "complete" | "cut" | "retained" | "unread";
+  tracked?: string[];
+  treeRead: "complete" | "cut" | "retained" | "unread";
+  codeowners?: boolean;
+  notice?: boolean;
+  dependabot?: boolean;
+  dropped?: string[];
+  approvalDismissalRead?: boolean;
+  dismissesApproval?: boolean;
 }
 
 // The template paths .github/sync-config.json copies into every fork.
@@ -329,6 +348,8 @@ export interface TemplateFacts {
   targets?: Record<string, string>;
   synced?: SyncedPaths;
   files?: Record<string, string[]>;
+  templatePaths?: string[];
+  syncs?: Record<string, TemplateSyncEvidence>;
 }
 
 export interface AuthFacts {

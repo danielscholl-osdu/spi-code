@@ -7,6 +7,7 @@ import type { CoreContext } from "../context.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import type { RepoFact, TemplateChange, TemplateFacts } from "../facts.js";
 import type { Gh } from "../forge.js";
+import { dependabotChanged } from "../model/next-sync.js";
 import { semverCmp } from "../model/stack.js";
 import { usedAtSchema } from "./recency.js";
 import { errorText, short } from "../util.js";
@@ -21,8 +22,14 @@ const positionSchema = z.object({
 });
 const compareSchema = positionSchema.extend({
   total_commits: z.int().nonnegative(), commits: z.array(commitSchema),
+  files: z.array(z.string()).optional(),
 });
 const pathsSchema = z.object({ dirs: z.array(z.string()), files: z.array(z.string()) });
+const treeSchema = z.object({ truncated: z.boolean(), paths: z.array(z.string()) });
+const variablesSchema = z.object({
+  total: z.int().nonnegative(),
+  values: z.record(z.string(), z.string()),
+});
 const completenessSchema = z.union([
   z.object({ kind: z.literal("complete") }),
   z.object({ kind: z.literal("cut"), reason: z.string().min(1), read: z.int().nonnegative(), total: z.int().nonnegative() }),
@@ -34,7 +41,16 @@ const recordSchema = z.object({
 });
 export type TemplateState = Record<string, { value: unknown; record: ReadRecord; usedAt?: string }>;
 export const templateStateSchema: z.ZodType<TemplateState> = z.record(z.string(), z.object({
-  value: z.union([compareSchema, positionSchema, pathsSchema, z.array(z.string())]), record: recordSchema,
+  value: z.union([
+    compareSchema,
+    positionSchema,
+    pathsSchema,
+    treeSchema,
+    variablesSchema,
+    z.string(),
+    z.array(z.string()),
+  ]),
+  record: recordSchema,
   usedAt: usedAtSchema,
 }));
 export interface TemplateRead extends TemplateFacts {
@@ -45,8 +61,10 @@ export interface TemplateRead extends TemplateFacts {
 const SYNC_CONFIG_JQ =
   '.content | gsub("\\n"; "") | @base64d | fromjson | .sync_rules | {dirs: [.directories[]?.path], files: ([.files[]?.path] + [.workflows.template_workflows[]?.path])}';
 const COMPARE_JQ =
-  "{status, ahead_by, behind_by, total_commits, commits: [.commits[] | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}]}";
+  "{status, ahead_by, behind_by, total_commits, files: [.files[]?.filename], commits: [.commits[] | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}]}";
 const POSITION_JQ = "{status, ahead_by, behind_by}";
+const TREE_JQ = "{truncated: (.truncated // false), paths: [.tree[]? | .path]}";
+const CONTENT_JQ = '.content | gsub("\\n"; "") | @base64d';
 const LABEL_TAGS = 5;
 export const TEMPLATE_COMPARE_PAGES = 10;
 
@@ -99,10 +117,10 @@ export async function readTemplate(
 
   async function read<T>(
     object: string, schema: z.ZodType<T>, load: () => Promise<Loaded<T>>,
-    retained?: ReadRecord, cacheKey = object, reuseCut = false,
+    retained?: ReadRecord, cacheKey = object, reuseCut = false, fresh = false,
   ): Promise<T | undefined> {
     let cached = state[cacheKey];
-    if (cached) {
+    if (cached && !fresh) {
       const checked = schema.safeParse(cached.value);
       if (!checked.success) {
         invalid(cacheKey, checked.error.message);
@@ -213,7 +231,9 @@ export async function readTemplate(
       facts.compares[marker] = {
         marker, head, label: await label(marker, prior?.label),
         aheadBy: cmp.status === "identical" ? 0 : cmp.ahead_by,
-        shas: cmp.commits.map((c) => c.sha), changes: firstParentChanges(head, cmp.commits),
+        shas: cmp.commits.map((c) => c.sha),
+        changes: firstParentChanges(head, cmp.commits),
+        ...(cmp.files ? { netPaths: cmp.files } : {}),
       };
     } else if (prior) {
       facts.compares[marker] = prior;
@@ -244,6 +264,194 @@ export async function readTemplate(
     value: await gh.rest(syncPath, SYNC_CONFIG_JQ),
   }), priorSync);
   if (synced ?? previous?.synced) facts.synced = synced ?? previous?.synced;
+
+  const quality = (record: ReadRecord | undefined, cut = false) => {
+    if (!record) return "unread" as const;
+    if (record.failure) return record.retainedFrom ? "retained" as const : "unread" as const;
+    if (record.completeness.kind === "cut" || cut) return "cut" as const;
+    return "complete" as const;
+  };
+  const templateTreePath = `repos/${TEMPLATE_REPO}/git/trees/${head}?recursive=1`;
+  const priorTemplateTree = previous?.templatePaths;
+  const priorTemplateTreeRead = previous?.reads.find((record) => record.object === templateTreePath);
+  const templateTree = await read(templateTreePath, treeSchema, async () => ({
+    value: await gh.rest(templateTreePath, TREE_JQ),
+  }), priorTemplateTreeRead);
+  if (templateTree) facts.templatePaths = templateTree.paths;
+  else if (priorTemplateTree) facts.templatePaths = priorTemplateTree;
+
+  facts.syncs = {};
+  for (const fork of ctx.fleet.forks) {
+    const repo = repos[fork.repo];
+    if (!repo?.head) continue;
+    const marker = repo.marker;
+    const compare = marker ? facts.compares[marker] : undefined;
+    const comparePathForFork = marker ? comparePath(marker, head) : undefined;
+    const compareRead = comparePathForFork
+      ? reads.find((record) => record.object === comparePathForFork)
+      : undefined;
+    const forkTreePath = `repos/${fork.repo}/git/trees/${repo.head.sha}?recursive=1`;
+    const priorEvidence = previous?.syncs?.[fork.repo];
+    const priorTreeRead = previous?.reads.find((record) => record.object === forkTreePath);
+    const forkTree = await read(forkTreePath, treeSchema, async () => ({
+      value: await gh.rest(forkTreePath, TREE_JQ),
+    }), priorTreeRead);
+    const tracked = forkTree?.paths ?? priorEvidence?.tracked;
+    const treeRecord = reads.find((record) => record.object === forkTreePath);
+    const treeRead = quality(treeRecord, forkTree?.truncated);
+    const pathRead = quality(compareRead, (compare?.netPaths?.length ?? 0) >= 300);
+    const templateComplete = quality(
+      reads.find((record) => record.object === templateTreePath),
+      templateTree?.truncated,
+    ) === "complete";
+    const dropped =
+      treeRead === "complete" && templateComplete && facts.synced
+        ? facts.synced.files.filter(
+            (path) => !facts.templatePaths?.includes(path) && tracked?.includes(path),
+          )
+        : undefined;
+    const present = (path: string) => tracked?.includes(path);
+    const codeownersMissing = present(".github/CODEOWNERS") === false;
+    const noticeMissing = present("NOTICE-OSDU-SPI") === false;
+    let codeowners = codeownersMissing ? undefined : false;
+    let notice = noticeMissing ? undefined : false;
+    if (treeRead === "complete" && tracked && (codeownersMissing || noticeMissing)) {
+      const variablesObject = `repos/${fork.repo}/actions/variables?per_page=100&page=1`;
+      const variables = await read(
+        variablesObject,
+        variablesSchema,
+        async () => {
+          const raw = await gh.rest<{
+            total_count: number;
+            variables: { name: string; value: string }[];
+          }>(variablesObject);
+          const value = {
+            total: raw.total_count,
+            values: Object.fromEntries(raw.variables.map(({ name, value }) => [name, value])),
+          };
+          return {
+            value,
+            ...(value.total > Object.keys(value.values).length
+              ? {
+                  completeness: {
+                    kind: "cut" as const,
+                    reason: "Actions variables page",
+                    read: Object.keys(value.values).length,
+                    total: value.total,
+                  },
+                }
+              : {}),
+          };
+        },
+        previous?.reads.find((record) => record.object === variablesObject),
+        variablesObject,
+        false,
+        true,
+      );
+      const variablesComplete =
+        quality(reads.find((record) => record.object === variablesObject)) === "complete";
+      if (variables && variablesComplete && templateComplete) {
+        const owners = variables.values.CODEOWNERS;
+        const upstream = variables.values.UPSTREAM_REPO_URL;
+        const codeownersResource = facts.templatePaths?.includes(
+          ".github/fork-resources/CODEOWNERS",
+        );
+        if (codeownersMissing) {
+          if (!codeownersResource || !owners?.startsWith("@")) {
+            codeowners = false;
+          } else {
+            const azure = new Set(
+              tracked.flatMap((path) => {
+                const match = /^provider\/([a-z0-9][a-z0-9-]*)-azure\//.exec(path);
+                return match?.[1] ? [match[1]] : [];
+              }),
+            );
+            const filterPresent = tracked.includes(".github/upstream-filter.yml");
+            const rendererPresent = tracked.includes(
+              ".github/actions/upstream-filter/fork_resources.py",
+            );
+            const plantedService =
+              !filterPresent &&
+              upstream &&
+              /^https?:\/\/[A-Za-z0-9.-]+\/.+/.test(upstream);
+            if (azure.size === 1 && (!filterPresent || !rendererPresent)) codeowners = true;
+            else if (azure.size === 0 && plantedService) codeowners = true;
+          }
+        }
+        if (noticeMissing) {
+          const noticeResource = facts.templatePaths?.includes(
+            ".github/fork-resources/NOTICE-OSDU-SPI",
+          );
+          const renderer = tracked.includes(
+            ".github/actions/upstream-filter/fork_resources.py",
+          );
+          const java = tracked.some((path) => path.endsWith(".java"));
+          notice =
+            noticeResource && upstream && renderer && java ? undefined : false;
+        }
+      }
+    }
+    let dependabot: boolean | undefined;
+    if (tracked && (
+      !tracked.includes(".github/upstream-filter.yml") ||
+      !tracked.includes(".github/actions/upstream-filter/fork_resources.py")
+    )) {
+      dependabot = false;
+    } else if (tracked && templateComplete) {
+      const resource = ".github/fork-resources/dependabot.yml";
+      if (!facts.templatePaths?.includes(resource)) {
+        dependabot = false;
+      } else {
+        const filterObject = `repos/${fork.repo}/contents/.github/upstream-filter.yml?ref=${repo.head.sha}`;
+        const dependabotObject = `repos/${fork.repo}/contents/.github/dependabot.yml?ref=${repo.head.sha}`;
+        const templateObject = `${templateTreePath}:${resource}`;
+        const filter = await read(filterObject, z.string(), async () => ({
+          value: await gh.rest(filterObject, CONTENT_JQ),
+        }), previous?.reads.find((record) => record.object === filterObject));
+        const resourceRead = await read(templateObject, z.string(), async () => ({
+          value: await gh.rest(
+            `repos/${TEMPLATE_REPO}/contents/${resource}?ref=${head}`,
+            CONTENT_JQ,
+          ),
+        }), previous?.reads.find((record) => record.object === templateObject));
+        const current = tracked.includes(".github/dependabot.yml")
+          ? await read(dependabotObject, z.string(), async () => ({
+              value: await gh.rest(dependabotObject, CONTENT_JQ),
+            }), previous?.reads.find((record) => record.object === dependabotObject))
+          : undefined;
+        const contentReads = [
+          reads.find((record) => record.object === filterObject),
+          reads.find((record) => record.object === templateObject),
+          ...(tracked.includes(".github/dependabot.yml")
+            ? [reads.find((record) => record.object === dependabotObject)]
+            : []),
+        ];
+        if (
+          filter !== undefined &&
+          resourceRead !== undefined &&
+          contentReads.every((record) => quality(record) === "complete")
+        ) {
+          dependabot = dependabotChanged(resourceRead, filter, tracked, current);
+        }
+      }
+    }
+    const evidenceRecord = compareRead ?? treeRecord;
+    facts.syncs[fork.repo] = {
+      head,
+      forkHead: repo.head.sha,
+      markerRead: true,
+      ...(repo.marker ? { marker: repo.marker } : { marker: null }),
+      observedAt: evidenceRecord?.observedAt ?? observedAt,
+      ...(compare?.netPaths ? { paths: compare.netPaths } : {}),
+      pathRead,
+      ...(tracked ? { tracked } : {}),
+      treeRead,
+      ...(codeowners !== undefined ? { codeowners } : {}),
+      ...(notice !== undefined ? { notice } : {}),
+      ...(dependabot !== undefined ? { dependabot } : {}),
+      ...(dropped ? { dropped } : {}),
+    };
+  }
 
   const moved = new Set(ctx.fleet.forks.flatMap((f) =>
     (repos[f.repo]?.prs ?? []).map((p) => p.headMarker).filter((m): m is string => !!m && m !== repos[f.repo]?.marker)));

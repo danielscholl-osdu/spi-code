@@ -1,0 +1,313 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import type { PrFact, RepoFact, TemplateSyncEvidence } from "../src/facts.js";
+import { dependabotChanged, type NextSyncInput, predictNextSync } from "../src/model/next-sync.js";
+import type { TemplateRow } from "../src/model/template.js";
+
+const now = new Date("2026-12-10T07:00:00Z");
+const head = { sha: "head", at: "2026-12-10T06:00:00Z" };
+const fork = (service: string): RepoFact => ({
+  repo: `Azure/osdu-spi-${service}`,
+  url: "",
+  head: { sha: `${service}-main`, at: "2026-12-10T06:00:00Z" },
+  marker: `${service}-marker`,
+  syncCrons: ["0 8 * * *"],
+  prs: [],
+  issues: [],
+  deployments: [],
+});
+const row = (service: string): TemplateRow => ({
+  service,
+  repo: `Azure/osdu-spi-${service}`,
+  marker: `${service}-marker`,
+  behind: 0,
+  failures: [],
+  delivery: { state: "unknown" },
+  ready: false,
+  dependabot: [],
+});
+const evidence = (
+  service: string,
+  change: Partial<TemplateSyncEvidence> = {},
+): TemplateSyncEvidence => ({
+  head: head.sha,
+  forkHead: `${service}-main`,
+  markerRead: true,
+  marker: `${service}-marker`,
+  observedAt: "2026-12-10T06:30:00Z",
+  paths: [],
+  pathRead: "complete",
+  tracked: [".github/CODEOWNERS", "NOTICE-OSDU-SPI", ".github/dependabot.yml"],
+  treeRead: "complete",
+  codeowners: false,
+  notice: false,
+  dependabot: false,
+  dropped: [],
+  ...change,
+});
+const pr = (service: string): PrFact => ({
+  repo: `Azure/osdu-spi-${service}`,
+  number: 267,
+  title: "chore(template-sync): sync template updates",
+  url: "",
+  createdAt: "2026-12-09T08:00:00Z",
+  updatedAt: "2026-12-09T08:00:00Z",
+  draft: false,
+  head: "template-sync/20261209",
+  base: "main",
+  headSha: "old-head",
+  reviewDecision: "APPROVED",
+  labels: ["template-sync"],
+  checks: [],
+});
+
+function input(
+  services: string[],
+  change: (service: string, repo: RepoFact, read: TemplateSyncEvidence) => void = () => {},
+): NextSyncInput {
+  const repos = Object.fromEntries(services.map((service) => [fork(service).repo, fork(service)]));
+  const syncs = Object.fromEntries(
+    services.map((service) => {
+      const repo = repos[fork(service).repo] as RepoFact;
+      const read = evidence(service);
+      change(service, repo, read);
+      return [repo.repo, read];
+    }),
+  );
+  return {
+    head,
+    repos,
+    rows: services.map(row),
+    fleet: services.map((service) => ({ id: service, repo: `Azure/osdu-spi-${service}` })),
+    facts: {
+      compares: {},
+      synced: { dirs: [".github"], files: [] },
+      syncs,
+    },
+    now,
+  };
+}
+
+it("the 10 Dec shape rewrites 14 open PRs and stages nothing for three template-only-only forks", () => {
+  const untouched = ["dataset", "register", "notification"];
+  const open = Array.from({ length: 14 }, (_, i) => `open-${i + 1}`);
+  const result = predictNextSync(
+    input([...untouched, ...open], (service, repo, read) => {
+      if (untouched.includes(service)) read.paths = ["README.md"];
+      else {
+        repo.prs = [pr(service)];
+        read.paths = [".github/workflows/validate.yml"];
+      }
+    }),
+  );
+  expect(
+    result.forks.filter(({ service }) => untouched.includes(service)).map(({ state }) => state),
+  ).toEqual(["nothing", "nothing", "nothing"]);
+  expect(result.forks.filter(({ state }) => state === "rewrite")).toHaveLength(14);
+  expect(result.opens).toBe(0);
+  expect(result.hot).toBe(true);
+  expect(result.reason).toContain("new head");
+});
+
+it("a proved missing plant opens from zero commits behind", () => {
+  const result = predictNextSync(
+    input(["partition"], (_service, _repo, read) => {
+      read.codeowners = true;
+    }),
+  );
+  expect(result.forks[0]).toMatchObject({
+    state: "stage",
+    opener: true,
+    reason: "CODEOWNERS plant",
+  });
+  expect(result.opens).toBe(1);
+  expect(result.hot).toBe(true);
+});
+
+it("an unread prerequisite warns without becoming an opener", () => {
+  const result = predictNextSync(
+    input(["unknown"], (_service, _repo, read) => {
+      delete read.codeowners;
+    }),
+  );
+  expect(result.forks[0]).toMatchObject({ state: "unknown", opener: false, reason: "not read" });
+  expect(result.opens).toBe(0);
+  expect(result.reason).toContain("not read");
+});
+
+it("a capped or retained net read is unknown", () => {
+  for (const pathRead of ["cut", "retained"] as const) {
+    const result = predictNextSync(
+      input(["legal"], (_service, _repo, read) => {
+        read.pathRead = pathRead;
+        read.paths = [".github/workflows/validate.yml"];
+      }),
+    );
+    expect(result.forks[0]?.state).toBe("unknown");
+    expect(result.opens).toBe(0);
+  }
+});
+
+it("rewrite only applies to the labelled main PR when the staged diff is proved non-empty", () => {
+  const noDiff = predictNextSync(
+    input(["legal"], (service, repo) => {
+      repo.prs = [pr(service)];
+    }),
+  );
+  expect(noDiff.forks[0]?.state).toBe("nothing");
+
+  const wrongBase = predictNextSync(
+    input(["legal"], (service, repo, read) => {
+      repo.prs = [{ ...pr(service), base: "release" }];
+      read.paths = [".github/settings.yml"];
+    }),
+  );
+  expect(wrongBase.forks[0]?.state).toBe("stage");
+
+  const rewrite = predictNextSync(
+    input(["legal"], (service, repo, read) => {
+      repo.prs = [pr(service)];
+      read.paths = [".github/settings.yml"];
+    }),
+  );
+  expect(rewrite.forks[0]).toMatchObject({ state: "rewrite", opener: false });
+  expect(rewrite.forks[0]?.approvalDismissed).toBeUndefined();
+});
+
+it("claims approval dismissal only after approval and the dismissal rule are both read", () => {
+  const result = predictNextSync(
+    input(["legal"], (service, repo, read) => {
+      repo.prs = [pr(service)];
+      read.paths = [".github/settings.yml"];
+      read.approvalDismissalRead = true;
+      read.dismissesApproval = true;
+    }),
+  );
+  expect(result.forks[0]).toMatchObject({ state: "rewrite", approvalDismissed: true });
+  expect(result.forks[0]?.reason).toContain("approval dismissed");
+});
+
+it("renders the exact fork-owned Dependabot directories before deciding on a re-render", () => {
+  const template = ["updates:", '  - "/provider/*-azure"', '  - "/testing/*-test-azure"', ""].join(
+    "\n",
+  );
+  const filter = ["fork_owned:", "  - provider/legal-azure", "  - tools", ""].join("\n");
+  const tracked = ["provider/legal-azure/pom.xml", "tools/module-a/pom.xml", "tools/readme.md"];
+  const current = ["updates:", '  - "/provider/legal-azure"', '  - "/tools/module-a"', ""].join(
+    "\n",
+  );
+  expect(dependabotChanged(template, filter, tracked, current)).toBe(false);
+  expect(dependabotChanged(template, filter, tracked, `${current}# drift\n`)).toBe(true);
+  expect(dependabotChanged(template, "service: legal\n", tracked, template)).toBe(false);
+});
+
+it("a change and its revert make no net synced change", () => {
+  const result = predictNextSync(input(["file"], () => {}));
+  expect(result.forks[0]?.state).toBe("nothing");
+});
+
+it("in-flight and stale rows never count as openers", () => {
+  const flying = input(["partition"], () => {});
+  const flyingRows = [
+    {
+      ...(flying.rows[0] as TemplateRow),
+      syncing: {
+        id: 1,
+        name: "Sync Template",
+        path: "",
+        event: "schedule",
+        status: "in_progress",
+        createdAt: "2026-12-10T07:00:00Z",
+        updatedAt: "2026-12-10T07:00:00Z",
+        sha: "run",
+        title: "",
+        url: "",
+        attempt: 1,
+      },
+    },
+  ];
+  expect(predictNextSync({ ...flying, rows: flyingRows }).forks[0]?.state).toBe("in-flight");
+
+  const stale = input(["partition"], (_service, repo, read) => {
+    read.head = "old-template-head";
+    repo.marker = "new-marker";
+  });
+  expect(predictNextSync(stale).forks[0]).toMatchObject({
+    state: "stale",
+    opener: false,
+    reason: "stale",
+  });
+  expect(predictNextSync(stale).hot).toBe(true);
+});
+
+it("a completed run stays stale until a current fork read covers its outcome", () => {
+  const completed = input(["partition"], (_service, _repo, read) => {
+    read.codeowners = true;
+  });
+  completed.runs = {
+    "Azure/osdu-spi-partition": {
+      template: [
+        {
+          id: 1,
+          name: "Sync Template",
+          path: "",
+          event: "schedule",
+          status: "completed",
+          conclusion: "success",
+          createdAt: "2026-12-10T08:00:00Z",
+          updatedAt: "2026-12-10T08:05:00Z",
+          sha: "run",
+          title: "",
+          url: "",
+          attempt: 1,
+        },
+      ],
+    },
+  };
+  expect(predictNextSync(completed).forks[0]?.state).toBe("stale");
+  expect(
+    predictNextSync({
+      ...completed,
+      repoReadAt: { "Azure/osdu-spi-partition": "2026-12-10T08:06:00Z" },
+    }).forks[0]?.state,
+  ).toBe("stage");
+});
+
+describe("schedule slots", () => {
+  it("counts proved openers only in the shown slot", () => {
+    const result = predictNextSync(
+      input(["early", "late"], (service, repo, read) => {
+        read.codeowners = true;
+        repo.syncCrons = [service === "early" ? "0 8 * * *" : "0 9 * * *"];
+      }),
+    );
+    expect(result.at).toBe("2026-12-10T08:00:00.000Z");
+    expect(result.opens).toBe(1);
+  });
+
+  it("a disabled or manual-only schedule has no time and no scheduled opener", () => {
+    const result = predictNextSync(
+      input(["manual"], (_service, repo, read) => {
+        repo.syncCrons = [];
+        read.codeowners = true;
+      }),
+    );
+    expect(result.at).toBeUndefined();
+    expect(result.opens).toBe(0);
+    expect(result.reason).toBe("Sync Template is manual-only");
+  });
+
+  it("an unread schedule has no opener and no time", () => {
+    const result = predictNextSync(
+      input(["manual"], (_service, repo, read) => {
+        delete repo.syncCrons;
+        read.codeowners = true;
+      }),
+    );
+    expect(result.at).toBeUndefined();
+    expect(result.opens).toBe(0);
+    expect(result.reason).toBe("Sync schedule not read");
+  });
+});

@@ -10,6 +10,7 @@ import type { Facts } from "../facts.js";
 import type { ReadRecord } from "../evidence/index.js";
 import { rolloutActionItems } from "../inspect/actions.js";
 import type { Model } from "../model/index.js";
+import { predictNextSync } from "../model/next-sync.js";
 import type { AlertGroup } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { verifiedForks } from "../model/verified.js";
@@ -68,6 +69,19 @@ interface TemplateProjection {
   stages?: ReturnType<typeof rolloutProjection>["stages"];
   gates?: ReturnType<typeof rolloutProjection>["gates"];
   move?: ReturnType<typeof rolloutProjection>["move"];
+  nextSync?: {
+    at?: string;
+    hot: boolean;
+    opens: number;
+    reason: string;
+    forks: {
+      service: string;
+      state: "stage" | "nothing" | "rewrite" | "in-flight" | "unknown" | "stale";
+      opener: boolean;
+      reason: string;
+      approvalDismissed?: boolean;
+    }[];
+  };
 }
 interface TemplateRunRow {
   id: number;
@@ -463,6 +477,31 @@ export function rolloutVisual({
     }
     group.services.push(fork.service);
   }
+  const repoReads = Object.fromEntries(
+    context.fleet.forks.map(({ repo }) => [repo, current(reads.github, "github", repo)]),
+  );
+  const repoReadAt = Object.fromEntries(
+    context.fleet.forks.flatMap(({ repo }) => {
+      const read = reads.github?.find(
+        (record) => record.source === "github" && record.object === repo,
+      );
+      return read ? [[repo, read.observedAt]] : [];
+    }),
+  );
+  const nextSync = facts.template.data?.syncs
+    ? predictNextSync({
+        head: model.template.head,
+        headRead: current(reads.github, "github", TEMPLATE_REPO),
+        facts: facts.template.data,
+        repos: facts.github.data?.repos ?? {},
+        repoReads,
+        repoReadAt,
+        rows: model.template.rows,
+        runs: facts.runs.data,
+        fleet: context.fleet.forks,
+        now: context.clock.now(),
+      })
+    : undefined;
   return {
     kind: "rollout" as const,
     target,
@@ -476,6 +515,7 @@ export function rolloutVisual({
         unreadTargets: unreadTargets.length,
       },
       ...(model.rollout ? rolloutProjection(model.rollout) : {}),
+      ...(nextSync ? { nextSync } : {}),
     },
     runs: ownTemplateRuns(facts),
   };

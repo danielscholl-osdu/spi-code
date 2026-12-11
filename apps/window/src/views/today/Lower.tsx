@@ -209,11 +209,14 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
   const cell = sync
     ? cells?.stations.find(({ id }) => id === "upstream")
     : cells?.doors.find(({ id }) => id === "template");
+  const template = snapshot.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  const nextSync = template?.kind === "rollout" ? template.projection?.nextSync : undefined;
   const n = sync
     ? fleet?.stations.find(({ id }) => id === "upstream")?.behind?.length
-    : fleet?.doors.find(({ id }) => id === "template")?.owed?.dispatch;
+    : (nextSync?.opens ?? fleet?.doors.find(({ id }) => id === "template")?.owed?.dispatch);
   const word = sync ? "behind" : "to dispatch";
   const gap =
+    (!sync && nextSync?.hot ? nextSync.reason : undefined) ??
     cell?.gap?.text ??
     (n === undefined
       ? sync
@@ -231,7 +234,12 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
       detail={row.detail}
       status={
         <Status
-          pairs={[{ n: n === undefined ? "?" : figure(n, gap !== undefined), word }]}
+          pairs={[
+            {
+              n: n === undefined ? "?" : figure(n, !sync && nextSync ? false : gap !== undefined),
+              word,
+            },
+          ]}
           gap={gap}
           selection={cell?.gap?.selection ?? undefined}
         />

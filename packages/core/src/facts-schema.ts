@@ -299,6 +299,7 @@ const templateCompare = z.object({
   aheadBy: z.number(),
   shas: strings,
   changes: z.array(templateChange),
+  netPaths: strings.optional(),
 });
 
 const templateFacts = z.object({
@@ -308,6 +309,27 @@ const templateFacts = z.object({
   targets: z.record(z.string(), z.string()).optional(),
   synced: z.object({ dirs: strings, files: strings }).optional(),
   files: z.record(z.string(), strings).optional(),
+  templatePaths: strings.optional(),
+  syncs: z.record(
+    z.string(),
+    z.object({
+      head: z.string(),
+      forkHead: z.string(),
+      markerRead: z.boolean(),
+      marker: z.string().nullable().optional(),
+      observedAt: z.string(),
+      paths: strings.optional(),
+      pathRead: z.enum(["complete", "cut", "retained", "unread"]),
+      tracked: strings.optional(),
+      treeRead: z.enum(["complete", "cut", "retained", "unread"]),
+      codeowners: z.boolean().optional(),
+      notice: z.boolean().optional(),
+      dependabot: z.boolean().optional(),
+      dropped: strings.optional(),
+      approvalDismissalRead: z.boolean().optional(),
+      dismissesApproval: z.boolean().optional(),
+    }),
+  ).optional(),
 });
 
 const authFacts = z.object({

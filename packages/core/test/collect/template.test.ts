@@ -83,9 +83,14 @@ function routed(route: (path: string, jq: string | undefined) => unknown) {
 const baseRoute = (path: string) =>
   path.includes("/contents/")
     ? { dirs: [".github"], files: ["pom.xml"] }
-    : path.includes("?per_page=100&page=")
-      ? compare()
-      : ["pom.xml"];
+    : path.includes("/git/trees/")
+      ? {
+          truncated: false,
+          paths: [".github/CODEOWNERS", "NOTICE-OSDU-SPI", ".github/dependabot.yml"],
+        }
+      : path.includes("?per_page=100&page=")
+        ? compare()
+        : ["pom.xml"];
 
 describe("template changes (rib collect.test.ts)", () => {
   test("a merge commit carries its PR title; a squash keeps its subject and number", () => {
@@ -128,6 +133,47 @@ describe("template changes (rib collect.test.ts)", () => {
   });
 });
 
+test("a missing CODEOWNERS plant is read from Actions variables and fork contents", async () => {
+  const input = repos();
+  const repoFact = input[fork.repo] as RepoFact;
+  repoFact.head = { sha: "fork-head", at: now };
+  const fake = routed((path) => {
+    if (path.includes("/git/trees/head?")) {
+      return {
+        truncated: false,
+        paths: [
+          ".github/fork-resources/CODEOWNERS",
+          ".github/.template-sync-commit",
+          "NOTICE-OSDU-SPI",
+          "pom.xml",
+        ],
+      };
+    }
+    if (path.includes("/git/trees/fork-head?")) {
+      return {
+        truncated: false,
+        paths: ["NOTICE-OSDU-SPI", "provider/legal-azure/pom.xml", "pom.xml"],
+      };
+    }
+    if (path.includes("/actions/variables")) {
+      return { total_count: 1, variables: [{ name: "CODEOWNERS", value: "@azure/legal" }] };
+    }
+    if (path.includes("/contents/")) return { dirs: [".github"], files: ["pom.xml"] };
+    if (path.includes("?per_page=100&page=")) return { ...compare([], 0), files: [] };
+    return [];
+  });
+  const result = await readTemplate(ctx(), new Gh(fake.exec), input);
+  expect(result.syncs?.[fork.repo]).toMatchObject({
+    marker: "marker",
+    pathRead: "complete",
+    treeRead: "complete",
+    codeowners: true,
+    notice: false,
+    dependabot: false,
+    dropped: [],
+  });
+});
+
 test("a commit is named by the newest release it contains, even from a cached compare (rib)", async () => {
   const marker = "ea9a2e10000000000000000000000000000000000";
   const target = "bb49a030000000000000000000000000000000000";
@@ -151,6 +197,7 @@ test("a commit is named by the newest release it contains, even from a cached co
   let failPositions = false;
   const fake = routed((path) => {
     if (path.includes("/tags?")) return ["v1.2.0", "v1.3.0", "v1.1.0"];
+    if (path.includes("/git/trees/")) return { truncated: false, paths: [] };
     if (path.includes("?per_page=100&page=")) return compare([], 0);
     if (path.includes("/contents/")) return { dirs: [], files: [] };
     if (failPositions && (path.endsWith(`...${marker}`) || path.endsWith(`...${target}`))) {
@@ -444,7 +491,7 @@ test("an early empty page fails explicitly, with no retainedFrom on a cold read"
 test("pruning keeps reused and refreshed entries and evicts the least recently used", async () => {
   const good = await readTemplate(ctx(), new Gh(routed(baseRoute).exec), repos());
   const used = Object.keys(good.state);
-  expect(used).toHaveLength(3);
+  expect(used).toHaveLength(4);
   const sync = used.find((k) => k.includes("/contents/")) ?? "";
   const failedSync = good.state[sync];
   if (!failedSync) throw new Error("no sync entry");
@@ -474,7 +521,7 @@ test("pruning keeps reused and refreshed entries and evicts the least recently u
   }
   expect(kept).not.toContain("legacy");
   expect(kept.filter((k) => k.startsWith("old-"))).toEqual(
-    Array.from({ length: 37 }, (_, i) => `old-${i + 8}`),
+    Array.from({ length: 36 }, (_, i) => `old-${i + 9}`),
   );
 });
 

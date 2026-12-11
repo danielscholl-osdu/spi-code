@@ -184,3 +184,35 @@ export function toCrons(texts: readonly string[] | undefined): Cron[] {
     return c ? [c] : [];
   });
 }
+
+export interface ScheduleSlot {
+  at?: string;
+  services: string[];
+  reason?: "not-read" | "manual-only";
+}
+
+/**
+ * The next shared schedule slot. A fork with an unread or invalid workflow is
+ * omitted; a proved manual-only workflow has no time and cannot add an opener.
+ */
+export function nextScheduleSlot(
+  schedules: readonly { service: string; crons?: readonly string[] }[],
+  now: Date,
+): ScheduleSlot {
+  const slots = schedules.flatMap(({ service, crons }) => {
+    if (crons === undefined) return [];
+    const parsed = toCrons(crons);
+    if (parsed.length !== crons.length) return [];
+    const at = nextFire(parsed, now);
+    return at === undefined ? [] : [{ service, at }];
+  });
+  const first = Math.min(...slots.map(({ at }) => at));
+  if (!Number.isFinite(first)) {
+    const allManual = schedules.length > 0 && schedules.every(({ crons }) => crons?.length === 0);
+    return { services: [], ...(allManual ? { reason: "manual-only" as const } : { reason: "not-read" as const }) };
+  }
+  return {
+    at: new Date(first).toISOString(),
+    services: slots.filter(({ at }) => at === first).map(({ service }) => service),
+  };
+}

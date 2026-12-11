@@ -34,6 +34,8 @@ const github = (files: readonly string[], commits = 1): Route => {
     url: "",
   }));
   return (path) => {
+    if (path.includes("/git/trees/"))
+      return { truncated: false, paths: [".github/CODEOWNERS", "NOTICE-OSDU-SPI"] };
     if (path.includes("/contents/")) return { dirs: [".github/actions"], files: [] };
     const page = /[?&]page=(\d+)/.exec(path)?.[1];
     if (!page) return files;

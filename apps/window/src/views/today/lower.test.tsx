@@ -278,6 +278,29 @@ it("a scheduled row whose figure core did not send is not zero", async () => {
 });
 
 it.each([
+  ["a proved scheduled opener", 1, 1, "1to dispatch"],
+  ["a manual dispatch alone", 1, 0, "0to dispatch"],
+])("Automation counts %s", async (_case, dispatches, opens, status) => {
+  const body = recorded();
+  const { fleet } = todayOf(body);
+  const door = fleet.doors.find(({ id }) => id === "template");
+  if (!door) throw new Error("The fleet has Template");
+  door.owed = { dispatch: dispatches, review: 0 };
+  const engineering = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (engineering?.kind !== "rollout" || !engineering.projection)
+    throw new Error("6 Nov has its Template projection");
+  engineering.projection.nextSync = {
+    at: "2026-11-07T08:00:00.000Z",
+    hot: true,
+    opens,
+    reason: opens ? "1 proved opener" : "No scheduled opener",
+    forks: [],
+  };
+  const { cells } = await drawn(automationRows(body, new Set()).rows);
+  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(status);
+});
+
+it.each([
   ["every fork read", true, "0to dispatch"],
   ["a capped template compare", false, "?to dispatch"],
 ])("the scheduled Template sync keeps its row with no rollout: %s", async (_case, read, says) => {
