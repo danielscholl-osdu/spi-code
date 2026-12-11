@@ -11,7 +11,7 @@ import type {
   ValidationRules,
 } from "../facts.js";
 import { changedPath, validationRules } from "../facts-schema.js";
-import { ForgeError, type Gh } from "../forge.js";
+import type { Gh } from "../forge.js";
 import { changedFiles, parseValidation, touchesValidation } from "../model/borrow.js";
 import { latestTemplateMerge } from "../model/verified.js";
 
@@ -29,7 +29,10 @@ export type Reader = <T>(
 const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const contentSchema = z.object({ text: z.string() });
 const VALIDATE_PATH = ".github/workflows/validate.yml";
-const COMMIT_JQ = "{parents: [.parents[].sha], files: [.files[]? | {path: .filename, status}]}";
+const COMMIT_JQ =
+  "{parents: [.parents[].sha], files: [.files[]? | {path: .filename, status, previous: .previous_filename}]}";
+const TAG_JQ = "{sha: .object.sha, type: .object.type}";
+const TAG_DEPTH = 3;
 const COMMIT_FILES = 300;
 
 export const rulesValueSchema = validationRules.nullable();
@@ -38,6 +41,7 @@ export const mergeDeltaSchema = z.object({
   files: z.array(changedPath),
 });
 export const releaseMarkerSchema = z.object({ marker: z.string().nullable() });
+const tagSchema = z.object({ sha: z.string(), type: z.string() });
 
 export const rulesObject = (repo: string, sha: string) => `borrow:${repo}:rules:${sha}`;
 export const mergeObject = (repo: string, sha: string) => `borrow:${repo}:merge:${sha}`;
@@ -53,7 +57,24 @@ function rules(read: Reader, gh: Gh, repo: string, sha: string): Promise<Validat
   });
 }
 
-/** The marker each fork's latest release tag carries; a tag with no marker file reads as proved absent. */
+/** The commit a release tag points at, peeled through annotated tags; undefined when the tag cannot be resolved. */
+async function tagCommit(gh: Gh, repo: string, tag: string): Promise<string | undefined> {
+  try {
+    let target = tagSchema.parse(await gh.rest(`repos/${repo}/git/ref/tags/${tag}`, TAG_JQ));
+    for (let depth = 0; target.type === "tag" && depth < TAG_DEPTH; depth++) {
+      target = tagSchema.parse(await gh.rest(`repos/${repo}/git/tags/${target.sha}`, TAG_JQ));
+    }
+    return target.type === "commit" ? target.sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The marker each fork's latest release tag carries. The tag is resolved afresh on every read, so a
+ * deleted or moved one is seen; the marker is cached by the commit it was read at. A tag or marker
+ * that cannot be read leaves no evidence, and the count takes a plus.
+ */
 export async function readReleaseEvidence(
   gh: Gh,
   repos: Record<string, RepoFact>,
@@ -64,20 +85,15 @@ export async function readReleaseEvidence(
   for (const { repo } of forks) {
     const release = repos[repo]?.release;
     if (!release) continue;
+    const commit = await tagCommit(gh, repo, release.tag);
+    if (!commit) continue;
     const object = releaseObject(repo, release.tag);
     const found = await read(object, releaseMarkerSchema, async () => {
-      try {
-        const text = contentSchema.parse(
-          await gh.rest(`repos/${repo}/contents/.github/.template-sync-commit?ref=${release.tag}`, CONTENT_JQ),
-        ).text.trim().split(/\s+/)[0];
-        return { value: { marker: text || null } };
-      } catch (error) {
-        if (error instanceof ForgeError && (error.code === 404 || /HTTP 404|not found/i.test(error.message))) {
-          return { value: { marker: null } };
-        }
-        throw error;
-      }
-    }, undefined, `${object}@${release.at}`);
+      const text = contentSchema.parse(
+        await gh.rest(`repos/${repo}/contents/.github/.template-sync-commit?ref=${commit}`, CONTENT_JQ),
+      ).text.trim().split(/\s+/)[0];
+      return { value: { marker: text || null } };
+    }, undefined, `${object}@${commit}`);
     if (found) out[repo] = { tag: release.tag, marker: found.marker, read: object };
   }
   return out;
@@ -125,12 +141,22 @@ export async function readBorrowEvidence(
       const push = await read(object, mergeDeltaSchema, async () => {
         const raw = z.object({
           parents: z.array(z.string()),
-          files: z.array(z.object({ path: z.string(), status: z.string() })),
+          files: z.array(
+            z.object({ path: z.string(), status: z.string(), previous: z.string().nullish() }),
+          ),
         }).parse(await gh.rest(`repos/${repo}/commits/${sha}`, COMMIT_JQ));
         return {
           value: {
             parents: raw.parents,
-            files: raw.files.map(({ path, status }) => ({ path, ...(status === "removed" ? { removed: true } : {}) })),
+            files: raw.files.flatMap(({ path, status, previous }) => {
+              if (status === "renamed" && !previous) {
+                throw new Error(`GitHub did not name where ${path} was renamed from`);
+              }
+              return [
+                { path, ...(status === "removed" ? { removed: true } : {}) },
+                ...(previous ? [{ path: previous, removed: true }] : []),
+              ];
+            }),
           },
           ...(raw.files.length >= COMMIT_FILES
             ? {

@@ -66,7 +66,9 @@ export function laneLoad(input: {
         : pending
           ? `Validation running on #${pending.number}`
           : (runs?.main ?? []).some(
-                (r) => r.status !== "completed" && !(borrow?.merge === false && borrow.sha === r.sha),
+                (r) =>
+                  r.status !== "completed" &&
+                  !(borrow?.push?.sha === r.sha && borrow.push.proved.merge && !borrow.push.merge),
               )
             ? "main Validation running"
             : input.pressed?.[fork.repo]

@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ForkRuns, RunFact } from "../facts.js";
+import { PAST_PR_PAGE } from "../config.js";
+import type { ForkRuns, PastPrFact, RunFact } from "../facts.js";
 import type { ForkBorrow } from "./borrow.js";
 
 /** How long a merge waits for its main run before a proved path-filtered push counts as settled. */
@@ -43,6 +44,14 @@ function covers(runs: ForkRuns, mergedAt: string): boolean {
   return !history && runs.main.length < MAIN_RUNS_READ;
 }
 
+/** A full page of past PRs holds every one updated since `since` only when its least recently updated row predates it. */
+export function pastCovers(past: readonly PastPrFact[] | undefined, since: number): boolean {
+  if (!past) return false;
+  if (past.length < PAST_PR_PAGE) return true;
+  const times = past.map((pr) => (pr.updatedAt === undefined ? Number.NaN : Date.parse(pr.updatedAt)));
+  return !times.some(Number.isNaN) && Math.min(...times) < since;
+}
+
 export function settleMerge(input: {
   merge: CampaignMerge;
   runs: ForkRuns | undefined;
@@ -61,7 +70,8 @@ export function settleMerge(input: {
       : { state: "red", run };
   }
   if (!covers(runs, merge.at)) return held("main run history capped", true);
-  const filtered = input.borrow?.proved.run === true && input.borrow.run === false;
+  const push = input.borrow?.push;
+  const filtered = push?.sha === merge.sha && push.proved.run && !push.run;
   const until = Date.parse(merge.at) + PATH_FILTER_GRACE_MS;
   if (filtered) {
     return now.getTime() < until

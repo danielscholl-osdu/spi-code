@@ -4,6 +4,7 @@
 import type { CoreContext } from "../context.js";
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
+import { settledDone } from "../model/settled.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
 
@@ -182,7 +183,7 @@ function moveStatus(
   count: number,
   word: "blocked" | "to do",
 ): RolloutMove["status"] {
-  const unread = rolloutUnread(r);
+  const unread = lowerBound(r);
   if (count === 0 && unread) return { n: 0, word: "not read", atLeast: true };
   return count > 0
     ? {
@@ -199,6 +200,11 @@ function rolloutUnread(r: RolloutModel): boolean {
   );
 }
 
+// A count that may be short: a fork's stage is not read, or the wave's hold rests on a read that was not made.
+function lowerBound(r: RolloutModel): boolean {
+  return rolloutUnread(r) || (r.hold ?? []).some(({ atLeast }) => atLeast);
+}
+
 function withStatus(
   r: RolloutModel,
   count: number,
@@ -209,7 +215,7 @@ function withStatus(
 }
 
 export function rolloutMove(r: RolloutModel): RolloutMove {
-  const atLeast = rolloutUnread(r);
+  const atLeast = lowerBound(r);
   const of = (forks: readonly RolloutFork[]) => ({
     count: forks.length,
     forks: forks.map(({ service }) => service),
@@ -595,10 +601,20 @@ function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
 
 const LANES_MAX = 50;
 
-// The lanes fact, left out while the lanes cannot be counted or sit past what the contract draws.
+// Whether a fork's lane facts were not read: a PR still to merge needs its PR and merge read, a merge
+// still to settle needs the merge read.
+function laneFactsUnread({ onTarget, skip, settle, borrow }: RolloutFork): boolean {
+  if (skip) return false;
+  if (!onTarget) return !(borrow.proved.pr && borrow.proved.merge);
+  return !settledDone(settle) && !borrow.proved.merge;
+}
+
+// The lanes fact, left out while the lanes cannot be counted, a fork's lane facts were not read, or
+// the count sits past what the contract draws.
 function rolloutLanes(r: RolloutModel) {
   const { cap, busy, unread } = r.lanes;
-  if (unread || busy > LANES_MAX || (cap !== null && (cap < 1 || cap > LANES_MAX))) return undefined;
+  if (unread || r.forks.some(laneFactsUnread)) return undefined;
+  if (busy > LANES_MAX || (cap !== null && (cap < 1 || cap > LANES_MAX))) return undefined;
   return { borrows: r.borrows, busy, cap };
 }
 

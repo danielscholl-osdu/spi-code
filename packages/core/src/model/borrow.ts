@@ -133,8 +133,13 @@ export interface ForkBorrow {
   run: boolean;
   /** Which facts were read, so a false is proved rather than defaulted. */
   proved: { pr: boolean; merge: boolean; run: boolean };
-  /** The merge commit the merge and run facts were read at. */
-  sha?: string;
+  /** What the latest campaign merge's own push did, kept apart from the estimate above for what is ahead. */
+  push?: {
+    sha: string;
+    merge: boolean;
+    run: boolean;
+    proved: { merge: boolean; run: boolean };
+  };
 }
 
 interface Evidence {
@@ -151,17 +156,36 @@ function fact(
     : { value: true, proved: false };
 }
 
-/** The three facts, each on its own evidence: a path can be config-only for the PR and still start a borrowing main run. */
-export function forkBorrow(pr: Evidence | undefined, merge: Evidence | undefined, sha?: string): ForkBorrow {
+/**
+ * The three facts, each on its own evidence: a path can be config-only for the PR and still start a
+ * borrowing main run. `push` is the evidence of the merge at `sha`, which settlement alone reads.
+ */
+export function forkBorrow(
+  pr: Evidence | undefined,
+  merge: Evidence | undefined,
+  sha?: string,
+  push: Evidence | undefined = merge,
+): ForkBorrow {
   const p = fact(pr, prBorrows);
   const m = fact(merge, mergeBorrows);
   const r = fact(merge, pushStartsRun);
+  const pushMerge = fact(push, mergeBorrows);
+  const pushRun = fact(push, pushStartsRun);
   return {
     pr: p.value,
     merge: m.value,
     run: r.value,
     proved: { pr: p.proved, merge: m.proved, run: r.proved },
-    ...(sha ? { sha } : {}),
+    ...(sha
+      ? {
+          push: {
+            sha,
+            merge: pushMerge.value,
+            run: pushRun.value,
+            proved: { merge: pushMerge.proved, run: pushRun.proved },
+          },
+        }
+      : {}),
   };
 }
 
@@ -231,8 +255,9 @@ export function borrowOf(input: {
     merged && merged.sha === input.mergeSha && current(merged.reads.rules) && current(merged.reads.delta)
       ? { files: merged.files, rules: merged.rules }
       : undefined;
+  // An open PR's merge is estimated from the PR, never from the merge that came before it.
   const afterMerge = input.mergeSha !== undefined && !pr;
-  return forkBorrow(ahead, afterMerge ? settled : (settled ?? ahead), settled ? merged?.sha : undefined);
+  return forkBorrow(ahead, afterMerge ? settled : ahead, settled ? merged?.sha : undefined, settled);
 }
 
 export type ReleaseState = "at" | "behind" | "absent" | "unread";

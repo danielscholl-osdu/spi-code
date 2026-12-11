@@ -4,8 +4,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
+import { PAST_PR_PAGE } from "../src/config.js";
 import type { ReadRecord } from "../src/evidence/index.js";
-import type { Facts, ForkRuns, RunFact } from "../src/facts.js";
+import type { Facts, ForkRuns, PastPrFact, RunFact } from "../src/facts.js";
 import {
   forkBorrow,
   mergeBorrows,
@@ -23,6 +24,7 @@ import {
   LIVE_NOW,
   type ProofRoute,
   required,
+  type TemplateRead,
   templateBase,
 } from "./live-template.js";
 
@@ -120,11 +122,27 @@ function merged(facts: Facts, service: string, merge: Merge = {}) {
   };
 }
 
+// One file of a merge commit as GitHub lists it; a rename names where the file came from.
+type CommitFile = string | { path: string; status: string; previous?: string | null };
+
 interface Proofs {
   validate?: string | Error;
-  files?: Record<string, string[] | Error>;
+  files?: Record<string, CommitFile[] | Error>;
   marker?: string | Error | null;
+  // `null`: the release tag is gone, which GitHub answers with a 404.
+  tag?: string | Error | null;
+  // The tag is annotated: its ref names a tag object, which names the commit.
+  annotated?: boolean;
   approved?: boolean;
+}
+
+const TAG_COMMIT = "d".repeat(40);
+const TAG_OBJECT = "f".repeat(40);
+
+function commitFile(file: CommitFile) {
+  return typeof file === "string"
+    ? { path: file, status: "modified", previous: null }
+    : { previous: null, ...file };
 }
 
 function proofs(
@@ -143,17 +161,27 @@ function proofs(
       if (files instanceof Error) return files;
       return {
         parents: [`${sha.slice(1)}d`],
-        files: files.map((file) => ({ path: file, status: "modified" })),
+        files: files.map(commitFile),
       };
     }
     const review = /^repos\/Azure\/osdu-spi-([a-z0-9-]+)\/pulls\/\d+\/reviews\?/.exec(path);
     if (review && spec.approved) {
       return [{ commit_id: `pr-${review[1]}`.padEnd(40, "0"), state: "APPROVED" }];
     }
-    if (/\/contents\/\.github\/\.template-sync-commit\?ref=/.test(path)) {
-      const marker = spec.marker;
-      if (marker === undefined || marker === null) return new Error("HTTP 404: Not Found");
-      return marker instanceof Error ? marker : { text: `${marker}\n` };
+    const tagged = typeof spec.tag === "string" ? spec.tag : TAG_COMMIT;
+    if (/\/git\/ref\/tags\/[^/]+$/.test(path)) {
+      if (spec.tag === null) return new Error("HTTP 404: Not Found");
+      if (spec.tag instanceof Error) return spec.tag;
+      return spec.annotated ? { sha: TAG_OBJECT, type: "tag" } : { sha: tagged, type: "commit" };
+    }
+    if (path.endsWith(`/git/tags/${TAG_OBJECT}`)) return { sha: tagged, type: "commit" };
+    const marker = /\/contents\/\.github\/\.template-sync-commit\?ref=(.+)$/.exec(path);
+    if (marker) {
+      const text = spec.marker;
+      if (text === undefined || text === null || spec.tag === null || marker[1] !== tagged) {
+        return new Error("HTTP 404: Not Found");
+      }
+      return text instanceof Error ? text : { text: `${text}\n` };
     }
     return undefined;
   };
@@ -161,12 +189,12 @@ function proofs(
 
 async function campaign(
   setup: (facts: Facts) => void,
-  options: { route?: ProofRoute; at?: Date; runs?: ReadRecord[] } = {},
+  options: { route?: ProofRoute; at?: Date; runs?: ReadRecord[]; previous?: TemplateRead } = {},
 ) {
   const facts = capturedLiveFacts();
   for (const service of OTHERS) merged(facts, service);
   setup(facts);
-  const collected = await collectedLiveModel(facts, options.route ?? proofs(), undefined, {
+  const collected = await collectedLiveModel(facts, options.route ?? proofs(), options.previous, {
     at: options.at ?? AFTER_GRACE,
     ...(options.runs ? { runs: options.runs } : {}),
   });
@@ -414,6 +442,18 @@ describe("a fork settles on its own merge", () => {
     });
   });
 
+  test("a push proved filtered at another SHA does not settle this merge", () => {
+    const other = forkBorrow(
+      undefined,
+      { rules: required(parseValidation(VALIDATE)), files: DOCS.map((path) => ({ path })) },
+      OTHER_SHA,
+    );
+    expect(settle({ borrow: other, now: AFTER_GRACE })).toEqual({
+      state: "held",
+      reason: "expected main run absent",
+    });
+  });
+
   test("an absent run with the push not proved filtered waits, then holds", () => {
     expect(settle({ now: BEFORE_GRACE })).toEqual({ state: "pending", why: "awaiting" });
     expect(
@@ -493,6 +533,7 @@ describe("the collector reads what each merge borrows", () => {
     ).toBe(false);
     expect(absent.fork.borrow).toMatchObject({ merge: true, run: true, proved: { run: false } });
     expect(absent.fork.settle).toEqual({ state: "held", reason: "expected main run absent" });
+    expect(rolloutProjection(absent.rollout).lanes).toBeUndefined();
     const green = await campaign((facts) => merged(facts, SERVICE, { run: "success" }), { route });
     expect(green.fork.settle).toMatchObject({ state: "settled", how: "green" });
   });
@@ -519,6 +560,35 @@ describe("the collector reads what each merge borrows", () => {
     });
     expect(fork.borrow).toMatchObject({ run: false, proved: { run: true } });
     expect(fork.settle).toMatchObject({ state: "settled", how: "unvalidated" });
+  });
+
+  test("a rename out of a deploying path borrows: both of its paths are classified", async () => {
+    const rename = { path: ".github/CODEOWNERS", status: "renamed", previous: ".mvn/build.xml" };
+    const { fork, reads } = await campaign((facts) => merged(facts, SERVICE, { run: "none" }), {
+      route: proofs({ files: { [SERVICE]: [rename] } }),
+    });
+    expect(fork.borrow).toMatchObject({
+      merge: true,
+      run: true,
+      proved: { merge: true, run: true },
+    });
+    expect(fork.settle).toEqual({ state: "held", reason: "expected main run absent" });
+    expect(
+      reads.template.some(({ object, failure }) => object.includes(":merge:") && failure),
+    ).toBe(false);
+  });
+
+  test("a rename whose source GitHub did not name is not proved", async () => {
+    const rename = { path: ".github/CODEOWNERS", status: "renamed", previous: null };
+    const { fork } = await campaign((facts) => merged(facts, SERVICE, { run: "none" }), {
+      route: proofs({ files: { [SERVICE]: [rename] } }),
+    });
+    expect(fork.borrow).toMatchObject({
+      merge: true,
+      run: true,
+      proved: { merge: false, run: false },
+    });
+    expect(fork.settle).toEqual({ state: "held", reason: "expected main run absent" });
   });
 
   test("a merge SHA that was not read holds the wave and names the fork", async () => {
@@ -591,6 +661,66 @@ describe("the collector reads what each merge borrows", () => {
       atLeast: true,
     });
     expect(rolloutMove(capped.rollout).headline).toContain(SERVICE);
+    const projection = rolloutProjection(capped.rollout);
+    expect(projection.move.atLeast).toBe(true);
+    expect(projection.move.status).toMatchObject({ atLeast: true });
+  });
+
+  describe("the past PRs a campaign merge is looked for in", () => {
+    const target = () => required(templateBase(capturedLiveFacts()));
+    const page = (count: number, oldest: string) =>
+      Array.from({ length: count }, (_, index) => ({
+        number: 700 + index,
+        title: `chore(deps): bump lib-${index}`,
+        url: `https://github.com/Azure/osdu-spi-${SERVICE}/pull/${700 + index}`,
+        head: `dependabot/maven/lib-${index}`,
+        base: "main",
+        createdAt: "2026-12-01T08:00:00.000Z",
+        updatedAt: index === count - 1 ? oldest : "2026-12-10T12:00:00.000Z",
+        mergedAt: "2026-12-10T12:00:00.000Z",
+        author: "dependabot[bot]",
+      }));
+    const read = (past: PastPrFact[]) =>
+      campaign((facts) => {
+        merged(facts, SERVICE, { run: "success" });
+        required(facts.github.data?.repos[`Azure/osdu-spi-${SERVICE}`]).pastPrs = past;
+      });
+
+    test("a full page that stops short of the campaign cannot say a merge fell outside it", async () => {
+      const { fork, rollout } = await read(page(PAST_PR_PAGE, "2026-12-10T08:00:00.000Z"));
+      expect(Date.parse("2026-12-10T08:00:00.000Z")).toBeGreaterThan(Date.parse(target().at));
+      expect(fork.settle).toEqual({
+        state: "held",
+        reason: "merge history not read",
+        atLeast: true,
+      });
+      expect(fork.stage).toBe("Verify");
+      expect(rollout.hold).toEqual([
+        { service: SERVICE, reason: "merge history not read", atLeast: true },
+      ]);
+      expect(rollout.phase).not.toBe("done");
+      expect(rolloutProjection(rollout).move.atLeast).toBe(true);
+    });
+
+    test("a full page that reaches back past the campaign start, or a short one, proves none", async () => {
+      for (const past of [
+        page(PAST_PR_PAGE, "2026-12-09T00:00:00.000Z"),
+        page(PAST_PR_PAGE - 1, "2026-12-10T08:00:00.000Z"),
+      ]) {
+        const { fork, rollout } = await read(past);
+        expect(fork.settle).toBeUndefined();
+        expect(rollout.hold).toBeUndefined();
+        expect(rollout.phase).toBe("done");
+      }
+    });
+
+    test("a page whose rows carry no update time proves nothing", async () => {
+      const past = page(PAST_PR_PAGE, "2026-12-09T00:00:00.000Z").map(
+        ({ updatedAt: _updatedAt, ...row }) => row,
+      );
+      const { fork } = await read(past);
+      expect(fork.settle).toMatchObject({ state: "held", reason: "merge history not read" });
+    });
   });
 
   test("a fork that was Current before the campaign owes nothing and does not block done", async () => {
@@ -645,14 +775,14 @@ describe("the wave still to merge", () => {
   };
   const read = (
     setup: (facts: Facts) => void,
-    options: { pressed?: Record<string, string>; route?: ProofRoute } = {},
+    options: { pressed?: Record<string, string>; route?: ProofRoute; at?: Date } = {},
   ) =>
     collectedLiveModel(
       capturedLiveFacts(),
       options.route ?? proofs({ approved: true }, () => DEPLOYING),
       undefined,
       {
-        at: AFTER_GRACE,
+        at: options.at ?? AFTER_GRACE,
         prFiles: DEPLOYING,
         ...(options.pressed ? { pressed: options.pressed } : {}),
         setup,
@@ -685,6 +815,24 @@ describe("the wave still to merge", () => {
     expect(required(pressed.model.rollout).mergeNext).toEqual([]);
   });
 
+  test("a campaign merge stays subject to settlement once the stop window has passed", async () => {
+    const later = new Date(AFTER_GRACE.getTime() + 8 * 86_400_000);
+    const control = await read((facts) => wave(facts, "success"), { at: later });
+    expect(required(control.model.rollout).hold).toBeUndefined();
+    expect(required(control.model.rollout).mergeNext.length).toBeGreaterThan(0);
+
+    const { model } = await read((facts) => wave(facts, "failure"), { at: later });
+    const rollout = required(model.rollout);
+    expect(rollout.stops).toEqual([]);
+    expect(rollout.hold?.map(({ reason }) => reason)).toEqual([
+      "main run red",
+      "main run red",
+      "main run red",
+    ]);
+    expect(rollout.mergeNext).toEqual([]);
+    expect(rollout.phase).not.toBe("done");
+  });
+
   test("a held environment holds only when something borrows", async () => {
     const hold = (facts: Facts) => {
       approve(facts);
@@ -709,6 +857,39 @@ describe("the wave still to merge", () => {
     expect(required(docs.model.rollout).held).toBeDefined();
     expect(required(docs.model.rollout).borrows).toBe(false);
     expect(required(docs.model.rollout).next).not.toBe("env");
+  });
+
+  test("the move and the cells agree on what the held environment holds", async () => {
+    const hold = (facts: Facts) => {
+      approve(facts);
+      const run = required(
+        ["upgrade", "refresh", "smoke", "reset", "sweeper"]
+          .flatMap((kind) => facts.lifecycle.data?.[kind as "upgrade"] ?? [])
+          .find(() => true),
+      );
+      run.status = "in_progress";
+      run.conclusion = undefined;
+      run.updatedAt = new Date(AFTER_GRACE.getTime() - 60_000).toISOString();
+    };
+    const docs = required(
+      (
+        await collectedLiveModel(capturedLiveFacts(), proofs({ approved: true }), undefined, {
+          at: AFTER_GRACE,
+          setup: hold,
+        })
+      ).model.rollout,
+    );
+    expect(docs.next).toBe("merge");
+    expect(docs.mergeNext.length).toBeGreaterThan(0);
+    expect(
+      docs.mergeNext.every(({ merge, borrow }) => merge.text === "next" && !borrow.merge),
+    ).toBe(true);
+
+    const deploying = required((await read(hold)).model.rollout);
+    expect(deploying.next).toBe("env");
+    expect(deploying.mergeNext).toEqual([]);
+    expect(deploying.mergeWaits.length).toBeGreaterThan(0);
+    expect(deploying.mergeWaits.every(({ merge }) => merge.text === "env")).toBe(true);
   });
 });
 
@@ -768,6 +949,53 @@ describe("a deploying change", () => {
     }
   });
 
+  describe("with a docs-only merge already behind one fork", () => {
+    const previous = (facts: Facts) => {
+      approve(facts);
+      const repo = required(facts.github.data?.repos["Azure/osdu-spi-partition"]);
+      const { prs, openPrs, marker } = repo;
+      merged(facts, "partition", { run: "none" });
+      Object.assign(repo, { prs, openPrs, marker });
+    };
+    const route = () => proofs({ approved: true, files: { partition: DOCS } }, () => DEPLOYING);
+    const collect = (pressed?: Record<string, string>) =>
+      collectedLiveModel(capturedLiveFacts(), route(), undefined, {
+        at: AFTER_GRACE,
+        prFiles: DEPLOYING,
+        rollout: ORDER,
+        ...(pressed ? { pressed } : {}),
+        setup: previous,
+      });
+
+    test("the next PR is estimated on its own paths, so five lanes offer five merges", async () => {
+      const rollout = required((await collect()).model.rollout);
+      const partition = required(rollout.forks.find(({ service }) => service === "partition"));
+      expect(partition.settle).toMatchObject({ state: "settled", how: "unvalidated" });
+      expect(partition.borrow).toMatchObject({
+        pr: true,
+        merge: true,
+        run: true,
+        push: { run: false, proved: { merge: true, run: true } },
+      });
+      expect(rollout.lanes.cap).toBe(5);
+      expect(rollout.mergeNext).toHaveLength(5);
+    });
+
+    test("a press newer than the observed merge holds, and an older one does not", async () => {
+      const newer = required(
+        (await collect({ "Azure/osdu-spi-partition": "2026-12-10T17:00:00.000Z" })).model.rollout,
+      );
+      expect(newer.hold).toEqual([{ service: "partition", reason: "merge not seen yet" }]);
+      expect(newer.mergeNext).toEqual([]);
+
+      const older = required(
+        (await collect({ "Azure/osdu-spi-partition": "2026-12-10T09:00:00.000Z" })).model.rollout,
+      );
+      expect(older.hold).toBeUndefined();
+      expect(older.mergeNext.length).toBeGreaterThan(0);
+    });
+  });
+
   test("each open PR's Validation borrows a lane, and a config-only PR does not", async () => {
     const deploying = await read(approve);
     expect(
@@ -788,21 +1016,21 @@ describe("a deploying change", () => {
 });
 
 describe("the releases that carry the target", () => {
+  const release = (facts: Facts) => {
+    for (const service of FLEET) {
+      required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]).release = {
+        tag: "v1.2.0",
+        at: "2026-12-10T12:00:00.000Z",
+        url: "https://github.com/Azure/osdu-spi-legal/releases/tag/v1.2.0",
+      };
+    }
+  };
+  const collect = (spec: Proofs, previous?: TemplateRead, at = AFTER_GRACE) =>
+    campaign(release, { route: proofs(spec), at, ...(previous ? { previous } : {}) });
   const releases = async (marker: Proofs["marker"], at = AFTER_GRACE) => {
     const target = required(templateBase(capturedLiveFacts())).sha;
-    const { rollout } = await campaign(
-      (facts) => {
-        for (const service of FLEET) {
-          required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]).release = {
-            tag: "v1.2.0",
-            at: "2026-12-10T12:00:00.000Z",
-            url: "https://github.com/Azure/osdu-spi-legal/releases/tag/v1.2.0",
-          };
-        }
-      },
-      { route: proofs({ marker: marker === "target" ? target : marker }), at },
-    );
-    return rollout;
+    return (await collect({ marker: marker === "target" ? target : marker }, undefined, at))
+      .rollout;
   };
 
   test("a tag whose marker is the target counts", async () => {
@@ -824,11 +1052,66 @@ describe("the releases that carry the target", () => {
     expect(rollout.releasedAtLeast).toBe(true);
   });
 
-  test("a proved absent marker counts zero without a plus", async () => {
+  test("a marker GitHub answers 404 for was not read, so it counts zero and adds a plus", async () => {
     const rollout = await releases(null);
     expect(rollout.released).toBe(0);
+    expect(rollout.releasedAtLeast).toBe(true);
+    expect(rollout.forks.every(({ release }) => release === "unread")).toBe(true);
+  });
+
+  test("a release tag that cannot be resolved was not read, whatever the marker would say", async () => {
+    const target = required(templateBase(capturedLiveFacts())).sha;
+    for (const tag of [null, new Error("HTTP 502: Bad Gateway")]) {
+      const { rollout } = await collect({ marker: target, tag });
+      expect(rollout.released).toBe(0);
+      expect(rollout.releasedAtLeast).toBe(true);
+    }
+  });
+
+  test("an annotated tag is followed to its commit before the marker is read", async () => {
+    const target = required(templateBase(capturedLiveFacts())).sha;
+    const { rollout } = await collect({ marker: target, annotated: true });
+    expect(rollout.released).toBe(17);
     expect(rollout.releasedAtLeast).toBeUndefined();
-    expect(rollout.forks.every(({ release }) => release === "absent")).toBe(true);
+  });
+
+  test("a deleted tag stops counting even when its publish time has not moved", async () => {
+    const target = required(templateBase(capturedLiveFacts())).sha;
+    const first = await collect({ marker: target });
+    expect(first.rollout.released).toBe(17);
+
+    const gone = await collect({ marker: target, tag: null }, first.templateRead);
+    expect(gone.rollout.released).toBe(0);
+    expect(gone.rollout.releasedAtLeast).toBe(true);
+    expect(gone.rollout.forks.every(({ release }) => release === "unread")).toBe(true);
+  });
+
+  test("a tag that moved is read again at its new commit, and an unmoved one is not", async () => {
+    const target = required(templateBase(capturedLiveFacts())).sha;
+    const first = await collect({ marker: target });
+    const moved = "9".repeat(40);
+    const seen: string[] = [];
+    const watching = (spec: Proofs): ProofRoute => {
+      const route = proofs(spec);
+      return (path) => {
+        if (path.includes("/contents/.github/.template-sync-commit?ref=")) seen.push(path);
+        return route(path);
+      };
+    };
+    const again = await campaign(release, {
+      route: watching({ marker: target }),
+      previous: first.templateRead,
+    });
+    expect(again.rollout.released).toBe(17);
+    expect(seen).toEqual([]);
+
+    const newer = await campaign(release, {
+      route: watching({ marker: "e".repeat(40), tag: moved }),
+      previous: again.templateRead,
+    });
+    expect(seen).toHaveLength(17);
+    expect(seen.every((path) => path.endsWith(`ref=${moved}`))).toBe(true);
+    expect(newer.rollout.released).toBe(0);
   });
 
   test("a marker that could not be read counts zero and adds a plus", async () => {
