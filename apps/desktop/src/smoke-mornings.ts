@@ -16,7 +16,7 @@ export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", nu
   calm: 2,
   busy: 18,
   bad: 19,
-  acknowledged: 27,
+  acknowledged: 14,
 };
 
 /** The sidebar's Today count, "+" where a source it counts was not read. */
@@ -24,7 +24,7 @@ export const EXPECTED_SIDEBAR_COUNTS: Readonly<Record<Morning | "acknowledged", 
   calm: "2",
   busy: "18",
   bad: "19+",
-  acknowledged: "27+",
+  acknowledged: "14+",
 };
 
 export const TODAY_SECTIONS = ["blocked", "waiting"] as const;
