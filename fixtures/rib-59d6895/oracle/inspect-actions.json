@@ -990,7 +990,7 @@
             "verb": "roll-out"
           },
           "disabled": true,
-          "reason": "nothing is ready: partition #174, entitlements #48, legal #33, schema #37 and file #51 are red on the stack"
+          "reason": "nothing is ready: partition #174, entitlements #48, legal #33, schema #37 and file #51 are red on the stack; needs review"
         }
       ]
     },

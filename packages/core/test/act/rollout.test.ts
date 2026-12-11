@@ -85,7 +85,7 @@ describe("Roll out", () => {
     const m = model();
     const { targets, held } = rolloutTargets(m.template, FORKS);
     expect(targets).toEqual([]);
-    expect(held.map((h) => h.why)).toEqual(Array(5).fill("is red on the stack"));
+    expect(held.map((h) => h.why)).toEqual(Array(5).fill("is red on the stack; needs review"));
     const [, roll] = rolloutActions(m.template, SWEPT, FIXTURE_NOW, FORKS);
     expect(roll).toMatchObject({ label: "Roll out · 0 ready", disabled: true });
     expect(roll?.reason).toMatch(/^nothing is ready: /);
@@ -116,7 +116,7 @@ describe("Roll out", () => {
     expect(Object.fromEntries(held.map((h) => [h.row.service, h.why]))).toEqual({
       partition: "has conflicts",
       entitlements: "needs review",
-      file: "is red on the stack",
+      file: "is red on the stack; needs review",
     });
     const [, roll] = rolloutActions(m.template, SWEPT, FIXTURE_NOW, FORKS);
     expect(roll?.label).toBe("Roll out · 2 ready");

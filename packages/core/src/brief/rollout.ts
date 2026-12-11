@@ -17,6 +17,9 @@ export type RolloutForkState =
 export interface ClassifiedRolloutFork {
   fork: RolloutFork;
   state: RolloutForkState;
+  stage: RolloutFork["stage"];
+  gates: string[];
+  note?: string;
 }
 
 /** Classify each fork once from the rollout's proven state. */
@@ -27,16 +30,24 @@ export function classifyRolloutForks(
     [...rollout.dispatchNext, ...rollout.dispatchWaits].map(({ service }) => service),
   );
   return rollout.forks.map((fork) => {
-    if (fork.pr && !fork.onTarget) {
-      // Only a PR carrying the target runs its own checks; a sync run beside an older PR does not.
-      const checking = fork.carries && fork.validation.tone === "run";
-      return { fork, state: checking ? "checking" : "to-review" };
-    }
-    if (fork.unread) return { fork, state: "not-read" };
-    if (fork.onTarget) return { fork, state: "merged" };
+    const state: RolloutForkState =
+      fork.pr && !fork.onTarget
+        ? fork.carries && fork.validation.tone === "run"
+          ? "checking"
+          : "to-review"
+        : fork.unread
+        ? "not-read"
+        : fork.onTarget
+          ? "merged"
+          : dispatch.has(fork.service)
+            ? "to-dispatch"
+            : "not-started";
     return {
       fork,
-      state: dispatch.has(fork.service) ? "to-dispatch" : "not-started",
+      state,
+      stage: fork.stage,
+      gates: fork.gates,
+      ...(fork.note ? { note: fork.note } : {}),
     };
   });
 }
@@ -71,10 +82,6 @@ export interface RolloutWords {
   plan: string;
   watch: string;
   reaches: string;
-}
-
-function cap(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const NUMBER = Object.freeze(["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
@@ -149,24 +156,158 @@ function forkList(list: readonly RolloutFork[]): string {
   return names(list.map((f) => f.service));
 }
 
-function laneWord(n: number): string {
-  return n === 1 ? "One lane is" : `${cap(count(n))} lanes are`;
+export interface RolloutMove {
+  next: RolloutModel["next"];
+  headline: string;
+  line: string;
+  count: number;
+  forks: string[];
+  atLeast: boolean;
+  status: { n: number; word: "blocked" | "to do"; atLeast?: boolean } | undefined;
+}
+
+function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[] {
+  const forks = new Map<string, RolloutFork>();
+  for (const list of lists) for (const fork of list) forks.set(fork.service, fork);
+  return [...forks.values()];
+}
+
+function moveStatus(
+  r: RolloutModel,
+  count: number,
+  word: "blocked" | "to do",
+): RolloutMove["status"] {
+  return count > 0
+    ? {
+        n: count,
+        word,
+        ...(r.forks.some((fork) => fork.stage === "Not read") ? { atLeast: true } : {}),
+      }
+    : undefined;
+}
+
+export function rolloutMove(r: RolloutModel): RolloutMove {
+  const atLeast = r.forks.some((fork) => fork.stage === "Not read");
+  const of = (forks: readonly RolloutFork[]) => ({
+    count: forks.length,
+    forks: forks.map(({ service }) => service),
+    atLeast,
+  });
+  if (r.next === "review") {
+    const forks = distinctForks([r.reviewNext, r.mergeNext]);
+    const merge = r.mergeNext.length;
+    const review = r.reviewNext.length;
+    const headline =
+      merge > 0
+        ? review > 0
+          ? `Approve ${review} template ${review === 1 ? "PR" : "PRs"} on GitHub and merge ${merge} approved`
+          : `Merge ${merge} approved template ${merge === 1 ? "PR" : "PRs"}`
+        : `Approve ${review} template ${review === 1 ? "PR" : "PRs"} on GitHub`;
+    return {
+      next: r.next,
+      headline,
+      line:
+        merge > 0
+          ? `${merge} approved · ${review} ${review === 1 ? "needs" : "need"} review`
+          : `${merge} of ${review} approved`,
+      ...of(forks),
+      status: moveStatus(r, forks.length, "to do"),
+    };
+  }
+  if (r.next === "merge") {
+    return {
+      next: r.next,
+      headline: `Merge ${r.mergeNext.length} approved template ${r.mergeNext.length === 1 ? "PR" : "PRs"}`,
+      line:
+        r.lanes.cap === null
+          ? "All checks green"
+          : `${r.lanes.room} ${r.lanes.room === 1 ? "lane" : "lanes"} free`,
+      ...of(r.mergeNext),
+      status: moveStatus(r, r.mergeNext.length, "to do"),
+    };
+  }
+  if (r.next === "start" || r.next === "dispatch") {
+    return {
+      next: r.next,
+      headline: `Sync ${r.dispatchNext.length} ${r.dispatchNext.length === 1 ? "fork" : "forks"} to ${r.target.label}`,
+      line:
+        r.lanes.cap === null
+          ? "Unpaced rollout"
+          : `${r.lanes.room} ${r.lanes.room === 1 ? "lane" : "lanes"} free`,
+      ...of(r.dispatchNext),
+      status: moveStatus(r, r.dispatchNext.length, "to do"),
+    };
+  }
+  if (r.next === "stopped") {
+    const first = r.stops[0];
+    return {
+      next: r.next,
+      headline: first ? `Fix ${first.service} forward in osdu-spi` : "Fix the rollout forward",
+      line: "Merges and dispatches are paused",
+      ...of(r.stops),
+      status: moveStatus(r, r.stops.length, "blocked"),
+    };
+  }
+  const verifying = r.forks.filter((fork) => fork.stage === "Verify");
+  const checking = r.forks.filter((fork) =>
+    fork.gates.some((gate) => gate.startsWith("checks running:")),
+  );
+  const waitingForLane =
+    (r.mergeWaits.length > 0 || r.dispatchWaits.length > 0) &&
+    r.lanes.cap !== null &&
+    r.lanes.room === 0;
+  const headline =
+    waitingForLane
+      ? `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
+      : checking.length > 0
+        ? `Checks running on ${checking.length} ${checking.length === 1 ? "PR" : "PRs"}`
+        : verifying.length > 0
+          ? "Verifying on main"
+          : r.next === "env"
+            ? `Held: ${r.held ?? "the environment is not ready"}`
+            : r.next === "release"
+              ? "Rollout done"
+              : "Nothing to press yet";
+  return {
+    next: r.next,
+    headline,
+    line:
+      r.next === "env"
+        ? "The move returns when the environment is ready"
+        : r.next === "release"
+          ? `${r.released} of ${r.total} released`
+          : "",
+    count: 0,
+    forks: [],
+    atLeast,
+    status: undefined,
+  };
+}
+
+export function rolloutProjection(r: RolloutModel) {
+  return {
+    stages: r.forks.map((fork) => ({
+      service: fork.service,
+      stage: fork.stage,
+      ...(fork.note ? { note: fork.note } : {}),
+    })),
+    gates: r.forks.map((fork) => ({ service: fork.service, gates: fork.gates })),
+    move: rolloutMove(r),
+  };
 }
 
 // The one sentence the Next step card leads with, matching what the primary button does.
 export function nextSentence(r: RolloutModel): string {
-  const first = r.dispatchNext.slice(0, r.lanes.room);
   switch (r.next) {
+    case "review":
+      return rolloutMove(r).headline;
     case "start":
-      return first.length > 0
-        ? `Start the rollout: dispatch Sync Template to the first ${plural(first.length, "fork")}.`
-        : `Start the rollout once a lane frees: ${r.lanes.busy} of ${r.lanes.cap} are busy.`;
+      return rolloutMove(r).headline;
     case "merge": {
-      const lead = r.mergeNext.map((f) => f.service);
-      return `Merge ${names(lead)}. ${laneWord(r.lanes.room)} free.`;
+      return rolloutMove(r).headline;
     }
     case "dispatch":
-      return `Dispatch Sync Template to ${forkList(r.dispatchNext)}. ${laneWord(r.lanes.room)} free.`;
+      return rolloutMove(r).headline;
     case "rerun":
       return `Re-run ${names(r.envReruns.map((e) => e.service))} once: an environment failure, and the other lanes have drained.`;
     case "retarget":
@@ -178,18 +319,15 @@ export function nextSentence(r: RolloutModel): string {
     case "release":
       return "Mark a fleet release once the forks have released.";
     default:
-      if (r.lanes.busy > 0 && r.lanes.cap !== null && r.lanes.room === 0) {
-        return `Wait: ${r.lanes.busy} of ${r.lanes.cap} lanes are busy.`;
-      }
-      if (r.reviews.length > 0) {
-        return `Review ${forkList(r.reviews)} on GitHub; a merge starts once a PR is approved and green.`;
-      }
-      return "Wait for the PRs to go green: nothing is approved and green yet.";
+      return rolloutMove(r).headline;
   }
 }
 
 // Why the primary press is the one it is, in a sentence or two under it.
 export function nextWhy(r: RolloutModel): string {
+  if (r.next === "review" || r.next === "wait") {
+    return rolloutMove(r).line;
+  }
   if (r.phase === "stopped") {
     const stop = r.stops[0];
     if (!stop) return "";
@@ -215,7 +353,7 @@ export function nextWhy(r: RolloutModel): string {
     }
   }
   for (const f of r.forks) {
-    if (r.next !== "merge" && r.next !== "wait") break;
+    if (r.next !== "merge") break;
     if (f.heldBy.length > 0 && f.carries) {
       parts.push(
         `${f.service} stays held until ${names(f.heldBy)} ${f.heldBy.length === 1 ? "is" : "are"} merged and their main runs are green.`,
@@ -232,6 +370,8 @@ export function nextWhy(r: RolloutModel): string {
 
 export function verbText(r: RolloutModel): string {
   switch (r.next) {
+    case "review":
+      return "Review on GitHub";
     case "start":
       return "Start rollout";
     case "merge":

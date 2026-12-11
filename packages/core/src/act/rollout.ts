@@ -126,7 +126,7 @@ export function rolloutTargets(
 
 // Draft, review, merge state and verdict are the PR's own; a failure also reads its job details.
 function heldSources(why: string): readonly AreaName[] {
-  if (why.startsWith("fails ") || why === "is red on the stack") return ["github", "details"];
+  if (why.startsWith("fails ") || why.includes("is red on the stack")) return ["github", "details"];
   return ["github"];
 }
 

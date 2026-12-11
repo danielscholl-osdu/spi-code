@@ -253,6 +253,15 @@ export function flowActions(
     case "merge":
       primary = mergeAction(r, swept, item, load);
       break;
+    case "review":
+      primary =
+        r.mergeNext.length > 0
+          ? mergeAction(r, swept, item, load)
+          : disabled(
+              `Approve ${r.reviewNext.length} template ${r.reviewNext.length === 1 ? "PR" : "PRs"} on GitHub`,
+              "approvals in GitHub are still required",
+            );
+      break;
     case "dispatch":
       primary = dispatchAction(r, r.dispatchNext, swept, item, load, now, false, context);
       break;

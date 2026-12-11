@@ -358,6 +358,63 @@ export const TemplateProjectionSchema = z.strictObject({
       message: "Batch count differs from its targets",
       path: ["count"],
     }),
+  stages: z
+    .array(
+      z.strictObject({
+        service: IdentifierSchema,
+        stage: z.enum(["Deliver", "Review", "Merge", "Verify", "Current", "Stopped", "Not read"]),
+        note: z.string().optional(),
+      }),
+    )
+    .optional(),
+  gates: z
+    .array(
+      z.strictObject({
+        service: IdentifierSchema,
+        gates: z.array(z.string()),
+      }),
+    )
+    .optional(),
+  move: z
+    .strictObject({
+      next: z.enum([
+        "start",
+        "review",
+        "merge",
+        "dispatch",
+        "rerun",
+        "wait",
+        "env",
+        "stopped",
+        "retarget",
+        "release",
+      ]),
+      headline: z.string(),
+      line: z.string(),
+      count: z.int().nonnegative(),
+      forks: z.array(IdentifierSchema),
+      atLeast: z.boolean(),
+      status: z
+        .strictObject({
+          n: z.int().nonnegative(),
+          word: z.enum(["blocked", "to do"]),
+          atLeast: z.boolean().optional(),
+        })
+        .optional(),
+    })
+    .refine(({ count, forks }) => count === forks.length, {
+      message: "Move count differs from its forks",
+      path: ["count"],
+    })
+    .refine(({ forks }) => new Set(forks).size === forks.length, {
+      message: "Move forks are not distinct",
+      path: ["forks"],
+    })
+    .refine(({ count, status }) => status === undefined || status.n === count, {
+      message: "Move status differs from its count",
+      path: ["status", "n"],
+    })
+    .optional(),
 });
 export const TemplateRunsSchema = z.strictObject({
   state: z.enum(["read", "empty", "partial", "not-read"]),

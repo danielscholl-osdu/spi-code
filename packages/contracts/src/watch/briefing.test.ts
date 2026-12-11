@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   BriefingSchema,
   fleetLines,
+  TemplateProjectionSchema,
   type TodayLine,
   type TodayMember,
   TodaySummarySchema,
@@ -25,6 +26,18 @@ const briefing = BriefingSchema.parse(oracle);
 const focus = briefing.focus[0];
 const lane = briefing.environment.lanes[0];
 if (!focus || !lane) throw new Error("The Briefing oracle must include focus and lanes");
+
+const templateProjection = {
+  forks: [],
+  groups: [],
+  batch: {
+    state: "unavailable",
+    verb: "sync-template",
+    count: 0,
+    targets: [],
+    excludedUnread: 0,
+  },
+};
 
 describe("Briefing contract", () => {
   it("round-trips the frozen rib Briefing without dropping fields", () => {
@@ -47,6 +60,39 @@ describe("Briefing contract", () => {
       focus: [{ ...focus, age: "2h", blocks: { count: 3, text: "blocks 3" } }],
     };
     expect(BriefingSchema.parse(withChips)).toEqual(withChips);
+  });
+  it("keeps older Template projections valid and accepts rollout stages, gates and a move", () => {
+    expect(TemplateProjectionSchema.parse(templateProjection)).toEqual(templateProjection);
+    const current = {
+      ...templateProjection,
+      stages: [{ service: "legal", stage: "Review" }],
+      gates: [{ service: "legal", gates: ["needs review"] }],
+      move: {
+        next: "review",
+        headline: "Approve 1 template PR on GitHub",
+        line: "0 of 1 approved",
+        count: 1,
+        forks: ["legal"],
+        atLeast: false,
+        status: { n: 1, word: "to do" },
+      },
+    };
+    expect(TemplateProjectionSchema.parse(current)).toEqual(current);
+  });
+  it("rejects a Template move whose count disagrees with its forks", () => {
+    expect(
+      TemplateProjectionSchema.safeParse({
+        ...templateProjection,
+        move: {
+          next: "merge",
+          headline: "Merge 2 approved template PRs",
+          line: "All checks green",
+          count: 2,
+          forks: ["legal"],
+          atLeast: false,
+        },
+      }).success,
+    ).toBe(false);
   });
   it.each([
     { ...focus, blocks: { count: 0, text: "blocks 0" } },

@@ -720,7 +720,7 @@
         ],
         "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
         "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-        "steps": ["Merge partition, entitlements, legal, schema and file. Five lanes are free."],
+        "steps": ["Merge 5 approved template PRs"],
         "age": "5h",
         "rollout": {
           "withoutPr": [],
@@ -2036,7 +2036,7 @@
         "sub": "0 of 13 merged · 0 of 5 lanes busy",
         "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
         "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-        "next": "Merge partition, entitlements, legal, schema and file. Five lanes are free.",
+        "next": "Merge 5 approved template PRs",
         "verb": "Merge",
         "evidence": [
           {
@@ -10644,7 +10644,7 @@
             "sub": "0 of 13 merged · 0 of 5 lanes busy",
             "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
             "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-            "next": "Merge partition, entitlements, legal, schema and file. Five lanes are free.",
+            "next": "Merge 5 approved template PRs",
             "verb": "Merge",
             "evidence": [
               {

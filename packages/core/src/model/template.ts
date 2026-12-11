@@ -11,7 +11,13 @@ import type {
   TemplateFacts,
 } from "../facts.js";
 import { classifyPr, type Failure, type PrClass, prFailures } from "./attribution.js";
-import { type PrVerdict, prReady, prVerdict } from "./checks.js";
+import {
+  failedChecks,
+  latestChecks,
+  pendingChecks,
+  type PrVerdict,
+  prVerdict,
+} from "./checks.js";
 import type { LineModel } from "./lines.js";
 import { nextFire, toCrons } from "./schedule.js";
 import { semverCmp } from "./stack.js";
@@ -284,7 +290,7 @@ export function buildTemplate(
   const rows: TemplateRow[] = lines.map((line) => {
     const marker = line.template.marker;
     const compare = marker ? compares[marker] : undefined;
-    return {
+    const row: TemplateRow = {
       service: line.fork.id,
       repo: line.fork.repo,
       marker,
@@ -298,9 +304,11 @@ export function buildTemplate(
       delivery: line.templateDelivery,
       ...(line.templateSyncing ? { syncing: line.templateSyncing } : {}),
       ...(line.templateDispatched ? { dispatched: line.templateDispatched } : {}),
-      ready: !!line.templatePr && prReady(line.templatePr.pr, line.templatePr.failures),
+      ready: false,
       dependabot: line.prs.filter((p) => p.prClass === "dependabot").map((p) => p.pr),
     };
+    row.ready = !!row.pr && !heldBecause(row);
+    return row;
   });
 
   // A change is unadopted by every fork whose marker compare still lists it.
@@ -366,19 +374,90 @@ export function buildTemplate(
   };
 }
 
+export function heldGates(row: TemplateRow): string[] {
+  const pr = row.pr;
+  if (!pr) return [];
+  const gates: string[] = [];
+  if (pr.draft) gates.push("draft");
+  const own = row.failures.filter(
+    (f) => !f.hidden && f.cls !== "ENV" && f.cls !== "POLICY",
+  );
+  for (const failure of own) gates.push(`fails ${failure.check}`);
+  if (row.failures.some((f) => !f.hidden && f.cls === "ENV")) gates.push("environment failure");
+
+  const checks = latestChecks(pr.checks);
+  const failed = failedChecks(pr);
+  const pending = pendingChecks(pr);
+  const attributedChecks = new Set(
+    row.failures.filter((failure) => !failure.hidden).map((failure) => failure.check),
+  );
+  for (const check of failed) {
+    if (!attributedChecks.has(check.name)) gates.push(`fails ${check.name}`);
+  }
+  for (const check of pending) gates.push(`checks running: ${check.name}`);
+  if (row.verdict === "pending" && pending.length === 0) gates.push("checks running");
+  if (row.verdict === "red" && failed.length === 0 && own.length === 0) gates.push("checks red");
+  if (pr.checksCut || checks.filter((check) => check.workflow).length === 0) {
+    gates.push("checks not read");
+  }
+
+  if (pr.reviewDecision === "CHANGES_REQUESTED") gates.push("changes requested");
+  else if (pr.reviewDecision === "REVIEW_REQUIRED") gates.push("needs review");
+  else if (
+    pr.reviewDecision !== "APPROVED" &&
+    pr.mergeState !== "CLEAN" &&
+    pr.mergeState !== "BLOCKED"
+  ) {
+    gates.push("review not read");
+  }
+
+  if (pr.mergeState === "DIRTY") gates.push("conflicts");
+  else if (pr.mergeState === "BEHIND") gates.push("behind main");
+  else if (
+    pr.mergeState === undefined ||
+    pr.mergeState === "UNKNOWN" ||
+    pr.mergeState === "UNSTABLE"
+  ) {
+    gates.push("mergeability not read");
+  } else if (
+    pr.mergeState !== "CLEAN" &&
+    pr.reviewDecision === "APPROVED"
+  ) {
+    gates.push("merge blocked");
+  }
+  return [...new Set(gates)];
+}
+
+function gateReason(gate: string): string {
+  switch (gate) {
+    case "draft":
+      return "is a draft";
+    case "environment failure":
+      return "is red on the stack";
+    case "checks not read":
+      return "has checks not read";
+    case "review not read":
+      return "has review not read";
+    case "changes requested":
+      return "has changes requested";
+    case "needs review":
+      return "needs review";
+    case "conflicts":
+      return "has conflicts";
+    case "behind main":
+      return "is behind main";
+    case "merge blocked":
+      return "is merge blocked";
+    case "mergeability not read":
+      return "has mergeability not read";
+    default:
+      if (gate.startsWith("checks running")) return "has checks running";
+      return gate === "checks red" ? "is red" : gate;
+  }
+}
+
 // Why Roll out leaves a fork's PR alone, or undefined when it is ready to merge.
 export function heldBecause(row: TemplateRow): string | undefined {
-  const pr = row.pr;
-  if (!pr) return undefined;
-  if (pr.draft) return "is a draft";
-  const own = ownFailure(row);
-  if (own) return `fails ${own.cls} ${own.check}`;
-  if (row.failures.some((f) => !f.hidden && f.cls === "ENV")) return "is red on the stack";
-  if (row.verdict === "pending") return "has checks running";
-  if (row.verdict === "red") return "is red";
-  if (pr.reviewDecision === "CHANGES_REQUESTED") return "has changes requested";
-  if (pr.reviewDecision === "REVIEW_REQUIRED") return "needs review";
-  if (pr.mergeState === "DIRTY") return "has conflicts";
-  if (pr.mergeState === "BEHIND") return "is behind main";
-  return undefined;
+  const gates = heldGates(row);
+  return gates.length > 0 ? gates.map(gateReason).join("; ") : undefined;
 }

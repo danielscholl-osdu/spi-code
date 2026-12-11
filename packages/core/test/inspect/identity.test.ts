@@ -23,12 +23,13 @@ import { FIXTURE_NOW, fixtureFacts, laneFacts } from "../harness.js";
 // before reads were attached to FILTERS rows and action reasons. The models digest was
 // re-recorded when findings that name no file took the settings reach (spicode-xzj), and when
 // the template model gained its verified fork count (spicode-t1k.289), and for service
-// home merge and alert dates (spicode-mw0.4).
+// home merge and alert dates (spicode-mw0.4), and the Template rollout's stages and review
+// admission.
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
-  models: "38afe50ebe5b5874b5998185993dfb1bc7a092bde56007d21654ed5fbba3dc66",
-  inspections: "3777546a40cff0970a1bfbc65d5fd8b136ef0f788c30a17a6f3d4218152fddf6",
-  actions: "744e914c0cb35180d704715989e9b450331b1cd93ca10a94bec0a38fce62ce05",
+  models: "3cce8f0a6780ec992f157c89425ab061e994c26175aa87c73f0c03b61a3b31f9",
+  inspections: "4249a6d5dbcc58fa5165445f57c1e5ba507ab21bbc618f15f1270caffa0e944a",
+  actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",
 };
 

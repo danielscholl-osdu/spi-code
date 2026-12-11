@@ -13,12 +13,18 @@ import { type LaneLoad, laneRoom } from "./lanes.js";
 import type { LineModel } from "./lines.js";
 import type { RadarModel } from "./radar.js";
 import { nextFire, toCrons } from "./schedule.js";
-import { type Consequence, heldBecause, type TemplateModel, type TemplateRow } from "./template.js";
+import {
+  type Consequence,
+  heldGates,
+  type TemplateModel,
+  type TemplateRow,
+} from "./template.js";
 
 export type RolloutPhase = "ready" | "rolling" | "stopped" | "done";
 // What the one primary button does next.
 export type RolloutNext =
   | "start"
+  | "review"
   | "merge"
   | "dispatch"
   | "rerun"
@@ -27,6 +33,15 @@ export type RolloutNext =
   | "stopped"
   | "retarget"
   | "release";
+
+export type RolloutStage =
+  | "Deliver"
+  | "Review"
+  | "Merge"
+  | "Verify"
+  | "Current"
+  | "Stopped"
+  | "Not read";
 
 export type CellTone = "ok" | "run" | "warn" | "bad" | "idle";
 
@@ -65,6 +80,9 @@ export interface RolloutFork {
   main: Cell;
   // Approved, green and carrying the target; ordering may still hold it.
   ready: boolean;
+  stage: RolloutStage;
+  gates: string[];
+  note?: string;
   // Forks it merges after that have not merged with a green main run yet.
   heldBy: string[];
   env?: EnvRerun;
@@ -116,6 +134,9 @@ export interface RolloutModel {
   dispatchNext: RolloutFork[];
   dispatchWaits: RolloutFork[];
   envReruns: EnvRerun[];
+  /** Every carrying PR whose sole gate is review, admitted to the combined move. */
+  reviewNext: RolloutFork[];
+  /** Carrying PRs the existing Today/inspector projections show as awaiting review. */
   reviews: RolloutFork[];
   started?: string;
   finished?: string;
@@ -376,6 +397,35 @@ export function buildRollout(input: {
         ? { runId: run?.id as number, where: "main" as const, url: run?.url }
         : undefined;
     const env = v.env ?? mainEnv;
+    const gates = heldGates(row);
+    const marker = row.pr?.headMarker;
+    const olderTarget =
+      marker && marker !== head.sha
+        ? row.target ?? (marker === row.marker ? row.label : undefined)
+        : undefined;
+    const markerUnread = !!row.pr && !carries && !olderTarget;
+    const stopped = !!red && judgement?.response !== "rerun-failed";
+    const verified =
+      onTarget && run?.status === "completed" && run.conclusion === "success";
+    const stage: RolloutStage = stopped
+      ? "Stopped"
+      : row.behind === undefined || markerUnread
+        ? "Not read"
+        : onTarget
+          ? merge?.mergedAt && !verified
+            ? "Verify"
+            : "Current"
+          : !carries
+            ? "Deliver"
+            : gates.length === 0
+              ? "Merge"
+              : "Review";
+    const note =
+      markerUnread
+        ? "Evidence"
+        : olderTarget
+          ? `PR carries ${/\+\d+$/.exec(olderTarget)?.[0] ?? olderTarget}`
+          : undefined;
     const fork: RolloutFork = {
       service: row.service,
       repo: row.repo,
@@ -392,7 +442,10 @@ export function buildRollout(input: {
       review: onTarget ? cell("reviewed", "ok") : carries ? reviewCell(row) : cell("·", "idle"),
       merge: cell("·", "idle"),
       main: onTarget || red ? mainCell(run, judgement, now, context) : cell("·", "idle"),
-      ready: carries && !heldBecause(row),
+      ready: carries && gates.length === 0,
+      stage,
+      gates,
+      ...(note ? { note } : {}),
       heldBy: [],
       ...(env ? { env: { service: row.service, repo: row.repo, ...env } } : {}),
       ...(red && judgement?.response !== "rerun-failed" ? { red } : {}),
@@ -406,7 +459,7 @@ export function buildRollout(input: {
         !!merge?.mergedAt &&
         !!line?.release?.at &&
         Date.parse(line.release.at) > Date.parse(merge.mergedAt),
-      unread: row.behind === undefined,
+      unread: row.behind === undefined || markerUnread,
       ...(() => {
         const mirror = forkOf(row.repo, context.fleet.forks)?.mirror;
         return mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {};
@@ -518,6 +571,13 @@ export function buildRollout(input: {
   // An environment failure is re-run once, after the other lanes drain.
   const drained = lanes.inflight.length === 0 && !lanes.unread && !input.held;
   const envReruns = forks.flatMap((f) => (f.env ? [f.env] : []));
+  const reviewNext = forks.filter(
+    (f) =>
+      f.stage === "Review" &&
+      f.gates.length === 1 &&
+      f.gates[0] === "needs review" &&
+      !f.skip,
+  );
   const retarget = stops.some(
     (f) => t.rows.find((r) => r.service === f.service)?.marker !== head.sha,
   );
@@ -530,8 +590,10 @@ export function buildRollout(input: {
           : retarget && stops.some((f) => !f.carries)
             ? "retarget"
             : "stopped"
-        : mergeNext.length > 0
-          ? "merge"
+        : reviewNext.length > 0
+          ? "review"
+          : mergeNext.length > 0
+            ? "merge"
           : dispatchNext.length > 0
             ? phase === "ready"
               ? "start"
@@ -543,7 +605,8 @@ export function buildRollout(input: {
                 : "wait";
   // A held environment takes no new lane: nothing that deploys is offered until it reads deployable.
   const next: RolloutNext =
-    input.held && ["start", "merge", "dispatch", "rerun", "retarget", "wait"].includes(chosen)
+    input.held &&
+    ["start", "review", "merge", "dispatch", "rerun", "retarget", "wait"].includes(chosen)
       ? "env"
       : chosen;
 
@@ -582,6 +645,7 @@ export function buildRollout(input: {
     dispatchNext,
     dispatchWaits,
     envReruns,
+    reviewNext,
     reviews: forks.filter(
       (f) => f.carries && (f.review.tone === "warn" || f.review.tone === "bad"),
     ),

@@ -51,7 +51,7 @@ describe("a change only on main", () => {
     const b = buildBriefing(m, { state: "clear", problems: [] }, FIXTURE_NOW, context);
     const focus = b.focus.find((f) => f.id === "rollout");
     expect(focus?.verb).toBe("Start rollout");
-    expect(focus?.next).toBe("Start the rollout: dispatch Sync Template to the first 2 forks.");
+    expect(focus?.next).toBe("Sync 2 forks to v1.3.0");
     expect(focus?.more?.find((x) => x.label === "Plan")?.text).toBe(
       "3 waves · lanes 2 from rollout.json · file merges after legal and schema",
     );
