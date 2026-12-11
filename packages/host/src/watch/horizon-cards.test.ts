@@ -323,10 +323,11 @@ describe("ruling R1 across Today", () => {
 
   it("groups system Surface items by core theme and leaves upstream ones to the cards", () => {
     const view = projectWatch(busyInput());
-    expect(view.briefing.decisions).toMatchObject({ items: 4, text: "4 in 4 themes" });
+    expect(view.briefing.decisions).toMatchObject({ items: 5, text: "5 in 5 themes" });
     expect(view.briefing.decisions?.groups.map((g) => [g.theme, g.itemIds])).toEqual([
       ["rollout", ["rollout"]],
       ["stack:lanes", ["stack:lanes"]],
+      ["template-pr:263", ["template-pr:263"]],
       ["labels:schema", ["labels:schema"]],
       ["security:dependabot:fixture-library", ["security:dependabot:fixture-library"]],
     ]);

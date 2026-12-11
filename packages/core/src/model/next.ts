@@ -258,7 +258,9 @@ export function nextText(
     case "gate2":
       return "Approve the release/upstream PR and merge it with a merge commit, never a squash";
     case "template-pr":
-      return "Review the PR on GitHub; every fork takes it at the next Sync Template";
+      return item.prClass === "release"
+        ? "Review the release PR on GitHub; the rollout keeps its target"
+        : "Review the PR on GitHub; every fork takes it at the next Sync Template";
     default:
       return failureNext(item, voice);
   }

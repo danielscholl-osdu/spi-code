@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type CanWaitCause,
   type TodaySummary,
   todayMembers,
   type ViewSnapshot,
@@ -218,7 +219,7 @@ it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do",
   const group = lines.find(({ rollout }) => rollout);
   if (!group) throw new Error("6 Nov has template sync PRs");
   await render(snapshot);
-  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 13+ to do"]);
+  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 14+ to do"]);
   expect(row(group.id).querySelector(".yours-status")?.textContent).toBe("?not read");
   await expand(group.id);
   for (const member of group.members) {
@@ -717,7 +718,7 @@ it("has six tabs, and Overview holds every section in order", async () => {
   ).toBe("indexer, search, crs-conversion");
 });
 
-it("shows the 6 Nov complete shape as not read on Template and no count", async () => {
+it("shows the 6 Nov complete shape as not read on Template with its release PR count", async () => {
   const body = loadFixture("snapshot-1106.json");
   for (const area of body.areas) area.envelope.state = "fresh";
   if (body.security) {
@@ -727,7 +728,7 @@ it("shows the 6 Nov complete shape as not read on Template and no count", async 
   delete body.releases.forming;
   delete body.releases.today;
   await render(body);
-  expect(chips("template")).toEqual(["warn "]);
+  expect(chips("template")).toEqual(["warn 1+ to do", "warn "]);
   expect(tab("template")?.querySelector('[role="img"][aria-label="Not read"]')).not.toBeNull();
   for (const id of ["stack", "releases", "security"])
     expect(tab(id)?.querySelectorAll(".today-tab-count")).toHaveLength(0);
@@ -2741,11 +2742,47 @@ describe("Can wait by cause", () => {
     expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   });
 
-  const programRelease = (snapshot: ViewSnapshot) => {
-    const cause = snapshot.briefing.today?.causes?.rows.find(
-      ({ id }) => id === "release:Azure/osdu-spi",
+  const programRelease = (snapshot: ViewSnapshot): CanWaitCause => {
+    const causes = snapshot.briefing.today?.causes;
+    if (!causes) throw new Error("6 Nov has Today causes");
+    const existing = causes.rows.find(({ id }) => id === "release:Azure/osdu-spi");
+    if (existing) return existing;
+    const line = snapshot.briefing.lines?.find((entry) =>
+      entry.members.some(({ id }) => id === "template-pr:263"),
     );
-    if (!cause) throw new Error("6 Nov holds osdu-spi's release PR #263 on its own row");
+    const member = line?.members.find(({ id }) => id === "template-pr:263");
+    if (!line || !member?.primary)
+      throw new Error("6 Nov holds osdu-spi's release PR #263 in To do");
+    snapshot.briefing.lines = snapshot.briefing.lines?.filter(({ id }) => id !== line.id);
+    const cause: CanWaitCause = {
+      id: "release:Azure/osdu-spi",
+      kind: "release" as const,
+      headline: "Release PRs",
+      count: 1,
+      forkCount: 0,
+      age: member.age,
+      repository: "Azure/osdu-spi",
+      home: "engineering" as const,
+      detail: "chore: release 1.5.0",
+      forks: [
+        {
+          fork: "osdu-spi",
+          count: 1,
+          group: "program" as const,
+          objects: [
+            {
+              id: member.primary.url,
+              url: member.primary.url,
+              label: member.primary.label,
+              age: member.age,
+              since: member.since,
+              count: 1,
+            },
+          ],
+        },
+      ],
+    };
+    causes.rows.push(cause);
     return cause;
   };
 

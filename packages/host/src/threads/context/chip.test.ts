@@ -211,7 +211,7 @@ describe("a place chip", () => {
   });
 });
 
-it("packs all 54 recorded chips within 6,000 UTF-8 bytes, trimming only two", async () => {
+it("packs all 55 recorded chips within 6,000 UTF-8 bytes, trimming only two", async () => {
   const ids = [
     ...feed.map(({ id }) => id),
     ...Object.keys(PLACES),
@@ -229,7 +229,7 @@ it("packs all 54 recorded chips within 6,000 UTF-8 bytes, trimming only two", as
       expect(chip.trimmed).toMatch(id === "place:upstream" ? /spi_radar/ : /spi_inspect/);
     }
   }
-  expect(ids).toHaveLength(54);
+  expect(ids).toHaveLength(55);
   expect(trimmed).toEqual(["radar:partition", "place:upstream"]);
 });
 

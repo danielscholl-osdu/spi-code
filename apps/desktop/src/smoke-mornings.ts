@@ -14,17 +14,17 @@ export const MORNING_FIXTURES: Readonly<Record<Morning, string>> = {
 
 export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", number>> = {
   calm: 2,
-  busy: 18,
+  busy: 19,
   bad: 19,
-  acknowledged: 14,
+  acknowledged: 15,
 };
 
 /** The sidebar's Today count, "+" where a source it counts was not read. */
 export const EXPECTED_SIDEBAR_COUNTS: Readonly<Record<Morning | "acknowledged", string>> = {
   calm: "2",
-  busy: "18",
+  busy: "19",
   bad: "19+",
-  acknowledged: "14+",
+  acknowledged: "15+",
 };
 
 export const TODAY_SECTIONS = ["blocked", "waiting"] as const;

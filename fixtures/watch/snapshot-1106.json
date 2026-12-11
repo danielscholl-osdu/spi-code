@@ -9,7 +9,7 @@
       "problems": []
     },
     "headline": "Resolve the entitlements conflict. Unblock entitlements. 11 more causes below.",
-    "summary": "Entitlements has been stopped for 16 days. The environment is ready. 13 PRs are ready for review.",
+    "summary": "Entitlements has been stopped for 16 days. The environment is ready. 12 PRs are ready for review.",
     "lines": [
       {
         "id": "blocked:conflict:entitlements:121",
@@ -630,6 +630,59 @@
             "cause": "Upstream merged changes to fork-owned provider and test trees since each fork's seed, and no fork PR cites them.",
             "effect": "Until each MR is ported, unit, indexer, search, workflow, crs-conversion and crs-catalog drift from upstream.",
             "steps": ["Port !503 into provider/unit-azure; cite the MR URL in the PR body."],
+            "evidence": {
+              "areas": [
+                "github",
+                "runs",
+                "approvals",
+                "lifecycle",
+                "details",
+                "upstream",
+                "radar",
+                "template",
+                "security"
+              ],
+              "attributed": "sweep",
+              "notRead": []
+            }
+          }
+        ]
+      },
+      {
+        "id": "waiting:template-pr:263",
+        "section": "waiting",
+        "subject": "osdu-spi",
+        "headline": "Release PR #263 chore: release 1.5.0",
+        "what": "Release PR #263 chore: release 1.5.0",
+        "status": [
+          {
+            "n": 1,
+            "word": "to do"
+          }
+        ],
+        "forks": ["osdu-spi"],
+        "cause": "Release PR #263 chore: release 1.5.0 · review required.",
+        "effect": "This release stays on osdu-spi; the rollout keeps its target.",
+        "steps": ["Review the release PR on GitHub; the rollout keeps its target."],
+        "age": "16d",
+        "members": [
+          {
+            "id": "template-pr:263",
+            "ids": ["template-pr:263"],
+            "fork": "osdu-spi",
+            "station": "template",
+            "home": "engineering",
+            "subject": "https://github.com/Azure/osdu-spi/pull/263",
+            "primary": {
+              "label": "PR #263",
+              "url": "https://github.com/Azure/osdu-spi/pull/263",
+              "kind": "pr"
+            },
+            "since": "2026-10-20T14:41:30Z",
+            "age": "16d",
+            "cause": "Release PR #263 chore: release 1.5.0 · review required.",
+            "effect": "This release stays on osdu-spi; the rollout keeps its target.",
+            "steps": ["Review the release PR on GitHub; the rollout keeps its target."],
             "evidence": {
               "areas": [
                 "github",
@@ -1622,34 +1675,6 @@
             ]
           },
           {
-            "id": "release:Azure/osdu-spi",
-            "kind": "release",
-            "headline": "Release PRs",
-            "count": 1,
-            "forkCount": 0,
-            "age": "16d",
-            "repository": "Azure/osdu-spi",
-            "home": "engineering",
-            "detail": "chore: release 1.5.0",
-            "forks": [
-              {
-                "fork": "osdu-spi",
-                "count": 1,
-                "group": "program",
-                "objects": [
-                  {
-                    "id": "https://github.com/Azure/osdu-spi/pull/263",
-                    "url": "https://github.com/Azure/osdu-spi/pull/263",
-                    "label": "PR #263",
-                    "age": "16d",
-                    "since": "2026-10-20T14:41:30Z",
-                    "count": 1
-                  }
-                ]
-              }
-            ]
-          },
-          {
             "id": "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
             "kind": "other",
             "headline": "Chore(notice): refresh NOTICE from Component Governance",
@@ -1723,7 +1748,7 @@
             {
               "kind": "open",
               "label": "open",
-              "count": 13,
+              "count": 12,
               "tone": "neutral",
               "names": [
                 "partition #198",
@@ -1737,8 +1762,7 @@
                 "indexer-queue #45",
                 "unit #21",
                 "crs-catalog #19",
-                "crs-conversion #17",
-                "osdu-spi #263"
+                "crs-conversion #17"
               ],
               "urls": [
                 "https://github.com/Azure/osdu-spi-partition/pull/198",
@@ -1752,8 +1776,7 @@
                 "https://github.com/Azure/osdu-spi-indexer-queue/pull/45",
                 "https://github.com/Azure/osdu-spi-unit/pull/21",
                 "https://github.com/Azure/osdu-spi-crs-catalog/pull/19",
-                "https://github.com/Azure/osdu-spi-crs-conversion/pull/17",
-                "https://github.com/Azure/osdu-spi/pull/263"
+                "https://github.com/Azure/osdu-spi-crs-conversion/pull/17"
               ]
             },
             {
@@ -1767,7 +1790,7 @@
             {
               "kind": "review",
               "label": "waiting for review",
-              "count": 12,
+              "count": 11,
               "tone": "neutral",
               "names": [
                 "partition #198",
@@ -1780,8 +1803,7 @@
                 "indexer-queue #45",
                 "unit #21",
                 "crs-catalog #19",
-                "crs-conversion #17",
-                "osdu-spi #263"
+                "crs-conversion #17"
               ],
               "urls": [
                 "https://github.com/Azure/osdu-spi-partition/pull/198",
@@ -1794,8 +1816,7 @@
                 "https://github.com/Azure/osdu-spi-indexer-queue/pull/45",
                 "https://github.com/Azure/osdu-spi-unit/pull/21",
                 "https://github.com/Azure/osdu-spi-crs-catalog/pull/19",
-                "https://github.com/Azure/osdu-spi-crs-conversion/pull/17",
-                "https://github.com/Azure/osdu-spi/pull/263"
+                "https://github.com/Azure/osdu-spi-crs-conversion/pull/17"
               ]
             },
             {
@@ -2498,6 +2519,32 @@
         "age": "1d 13h",
         "actor": "operator",
         "subject": "https://github.com/Azure/osdu-spi-indexer-queue/pull/58",
+        "attention": "surface",
+        "owned": false
+      },
+      {
+        "id": "template-pr:263",
+        "ids": ["template-pr:263"],
+        "origin": "system",
+        "rung": 1,
+        "cls": "GATE",
+        "scope": "osdu-spi",
+        "title": "Release PR #263 chore: release 1.5.0",
+        "sub": "review required · 16d",
+        "cause": "Release PR #263 chore: release 1.5.0 · review required.",
+        "effect": "This release stays on osdu-spi; the rollout keeps its target.",
+        "next": "Review the release PR on GitHub; the rollout keeps its target.",
+        "verb": "Review on GitHub",
+        "evidence": [
+          {
+            "label": "PR #263",
+            "url": "https://github.com/Azure/osdu-spi/pull/263",
+            "kind": "pr"
+          }
+        ],
+        "age": "16d",
+        "actor": "operator",
+        "subject": "https://github.com/Azure/osdu-spi/pull/263",
         "attention": "surface",
         "owned": false
       },
@@ -9791,7 +9838,7 @@
         "line": "Template rollout is in progress; verification is still pending.",
         "reason": "verification pending",
         "areas": ["github", "runs", "template"],
-        "itemIds": ["rollout"],
+        "itemIds": ["rollout", "template-pr:263"],
         "fresh": {
           "itemIds": []
         },
@@ -10237,8 +10284,8 @@
       }
     ],
     "decisions": {
-      "items": 2,
-      "text": "2 in 2 themes",
+      "items": 3,
+      "text": "3 in 3 themes",
       "groups": [
         {
           "id": "decision:rollout",
@@ -10264,6 +10311,14 @@
           "itemIds": ["release-red:Azure/osdu-spi-entitlements#89"],
           "verb": "Investigate",
           "text": "Release PR #89 fails 📊 Code Coverage"
+        },
+        {
+          "id": "decision:template-pr:263",
+          "theme": "template-pr:263",
+          "scope": [],
+          "itemIds": ["template-pr:263"],
+          "verb": "Review on GitHub",
+          "text": "Release PR #263 chore: release 1.5.0"
         }
       ]
     },
@@ -10838,10 +10893,37 @@
             "attention": "surface",
             "owned": false,
             "group": "New"
+          },
+          {
+            "id": "template-pr:263",
+            "ids": ["template-pr:263"],
+            "origin": "system",
+            "rung": 1,
+            "cls": "GATE",
+            "scope": "osdu-spi",
+            "title": "Release PR #263 chore: release 1.5.0",
+            "sub": "review required · 16d",
+            "cause": "Release PR #263 chore: release 1.5.0 · review required.",
+            "effect": "This release stays on osdu-spi; the rollout keeps its target.",
+            "next": "Review the release PR on GitHub; the rollout keeps its target.",
+            "verb": "Review on GitHub",
+            "evidence": [
+              {
+                "label": "PR #263",
+                "url": "https://github.com/Azure/osdu-spi/pull/263",
+                "kind": "pr"
+              }
+            ],
+            "age": "16d",
+            "actor": "operator",
+            "subject": "https://github.com/Azure/osdu-spi/pull/263",
+            "attention": "surface",
+            "owned": false,
+            "group": "New"
           }
         ],
-        "folded": "On osdu-spi: PR #263 chore: release 1.5.0 · review required.",
-        "itemIds": ["rollout"],
+        "folded": null,
+        "itemIds": ["rollout", "template-pr:263"],
         "verifiedTemplate": {
           "verified": 0,
           "total": 13,
@@ -62626,6 +62708,21 @@
       "attributed": "sweep"
     },
     {
+      "path": "/briefing/rest/12",
+      "areas": [
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/briefing/lines/0",
       "areas": [
         "github",
@@ -62912,31 +63009,46 @@
     },
     {
       "path": "/briefing/lines/6",
-      "areas": ["github", "upstream"],
-      "attributed": "item"
+      "areas": [
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
     },
     {
       "path": "/briefing/lines/6/members/0",
+      "areas": [
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/briefing/lines/7",
       "areas": ["github", "upstream"],
       "attributed": "item"
     },
     {
-      "path": "/briefing/lines/7",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
       "path": "/briefing/lines/7/members/0",
+      "areas": ["github", "upstream"],
+      "attributed": "item"
+    },
+    {
+      "path": "/briefing/lines/8",
       "areas": [
         "github",
         "runs",
@@ -62951,7 +63063,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/1",
+      "path": "/briefing/lines/8/members/0",
       "areas": [
         "github",
         "runs",
@@ -62966,7 +63078,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/2",
+      "path": "/briefing/lines/8/members/1",
       "areas": [
         "github",
         "runs",
@@ -62981,7 +63093,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/3",
+      "path": "/briefing/lines/8/members/2",
       "areas": [
         "github",
         "runs",
@@ -62996,7 +63108,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/4",
+      "path": "/briefing/lines/8/members/3",
       "areas": [
         "github",
         "runs",
@@ -63011,7 +63123,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/5",
+      "path": "/briefing/lines/8/members/4",
       "areas": [
         "github",
         "runs",
@@ -63026,7 +63138,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/6",
+      "path": "/briefing/lines/8/members/5",
       "areas": [
         "github",
         "runs",
@@ -63041,7 +63153,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/7",
+      "path": "/briefing/lines/8/members/6",
       "areas": [
         "github",
         "runs",
@@ -63056,7 +63168,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/8",
+      "path": "/briefing/lines/8/members/7",
       "areas": [
         "github",
         "runs",
@@ -63071,7 +63183,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/9",
+      "path": "/briefing/lines/8/members/8",
       "areas": [
         "github",
         "runs",
@@ -63086,7 +63198,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/10",
+      "path": "/briefing/lines/8/members/9",
       "areas": [
         "github",
         "runs",
@@ -63101,7 +63213,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/11",
+      "path": "/briefing/lines/8/members/10",
       "areas": [
         "github",
         "runs",
@@ -63116,7 +63228,22 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/7/members/12",
+      "path": "/briefing/lines/8/members/11",
+      "areas": [
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
+      "path": "/briefing/lines/8/members/12",
       "areas": [
         "github",
         "runs",

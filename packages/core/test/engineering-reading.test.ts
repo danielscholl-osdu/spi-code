@@ -529,7 +529,8 @@ describe("Template reading", () => {
       counts: "open across the forks",
     });
     expect(reading.tiles[2]).toMatchObject({ label: "Rollout", value: "In progress" });
-    expect(reading.folded).toContain("PR #263 chore: release 1.5.0");
+    expect(reading.folded).toBeNull();
+    expect(reading.items.map(({ id }) => id)).toContain("template-pr:263");
     expect(wordCount(reading.headline)).toBeLessThanOrEqual(12);
     expect(readingText(reading).flatMap(internalNames)).toEqual([]);
     const fewerPrs = fixture((f) => {

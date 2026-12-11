@@ -11,6 +11,7 @@ import {
   CLASS_LABEL,
   type Failure,
   type FailureClass,
+  type PrClass,
   prFailures,
   toolchainText,
 } from "./attribution.js";
@@ -118,6 +119,7 @@ export interface LaneRun {
 export interface QueueItem {
   id: string;
   kind: ItemKind;
+  prClass?: PrClass;
   rung: Rung;
   scope: string;
   text: string;
@@ -148,6 +150,8 @@ export interface QueueItem {
   folded?: { kind: "lane-deploy"; at: string; attempt: number; url: string };
   // Inputs the item's words do not show, such as PR heads, for its fingerprint.
   inputs?: string[];
+  // The item is counted, but its partial read could hide another matching object.
+  atLeast?: true;
   // Its inputs, so a dismissal holds only until they change.
   fingerprint?: string;
 }
@@ -208,17 +212,16 @@ function haltText(code: string, detail: string): string {
   return said.startsWith("sync halted") ? said : `sync halted: ${said}`;
 }
 
-function laneRuns(loose: readonly { line: LineModel; f: Failure }[]): LaneRun[] {
+function laneRuns(loose: readonly { service: string; pr: PrFact; f: Failure }[]): LaneRun[] {
   const runs = new Map<string, LaneRun>();
-  for (const { line, f } of loose) {
-    const p = line.prs.find((x) => x.pr.repo === f.repo && x.pr.number === f.pr);
-    const runId = p?.pr.checks.find((c) => c.name === f.check && c.url === f.url)?.runId;
-    if (!p || !runId || runs.has(`${f.repo}#${runId}`)) continue;
+  for (const { service, pr, f } of loose) {
+    const runId = pr.checks.find((c) => c.name === f.check && c.url === f.url)?.runId;
+    if (!runId || runs.has(`${f.repo}#${runId}`)) continue;
     runs.set(`${f.repo}#${runId}`, {
       repo: f.repo,
-      service: line.fork.id,
+      service,
       pr: f.pr,
-      headSha: p.pr.headSha,
+      headSha: pr.headSha,
       runId,
       ...(f.step ? { step: f.step } : {}),
     });
@@ -229,14 +232,32 @@ function laneRuns(loose: readonly { line: LineModel; f: Failure }[]): LaneRun[] 
 function stackItems(
   stack: StackModel,
   lines: readonly LineModel[],
+  templateRepo: RepoFact | undefined,
+  details: Parameters<typeof prFailures>[1],
   now: Date,
   context: CoreContext,
 ): { items: QueueItem[]; folded: Set<Failure> } {
   const items: QueueItem[] = [];
   const folded = new Set<Failure>();
-  const envFailures = lines.flatMap((l) =>
-    l.prs.flatMap((p) => p.failures.filter((f) => f.cls === "ENV").map((f) => ({ line: l, f }))),
-  );
+  const envFailures = [
+    ...lines.flatMap((line) =>
+      line.prs.flatMap((pr) =>
+        pr.failures.filter((failure) => failure.cls === "ENV").map((failure) => ({
+          service: line.fork.id,
+          pr: pr.pr,
+          f: failure,
+        })),
+      ),
+    ),
+    ...(templateRepo?.prs ?? []).flatMap((pr) => {
+      const { failures } = prFailures(pr, details);
+      return failures.filter((failure) => failure.cls === "ENV").map((failure) => ({
+        service: repoName(pr.repo, context),
+        pr,
+        f: failure,
+      }));
+    }),
+  ];
   const stopped = stoppedAttempts(stack);
   const heldWithoutCause =
     stopped.length === 0 &&
@@ -253,10 +274,10 @@ function stackItems(
         url: a.run.url,
       }));
     const since = Date.parse(first.run.createdAt);
-    for (const { line, f } of envFailures) {
+    for (const { service, f } of envFailures) {
       if (Date.parse(f.at) < since) continue;
       folded.add(f);
-      effects.push({ text: failureLine(line.fork.id, f, now, context), url: f.url ?? f.prUrl });
+      effects.push({ text: failureLine(service, f, now, context), url: f.url ?? f.prUrl });
     }
     const live = stack.inflight;
     const usual = usualText(stack.usual);
@@ -387,7 +408,7 @@ function stackItems(
     const app = context.words === "app";
     const ready = stack.deployable.state === "yes";
     // The re-run lands on the fork's PR, so the app files it under the fork.
-    const forks = [...new Set(loose.map(({ line }) => line.fork.id))];
+    const forks = [...new Set(loose.map(({ service }) => service))];
     items.push({
       id: "stack:lanes",
       kind: "lanes",
@@ -401,8 +422,8 @@ function stackItems(
       since: oldest.f.at,
       url: oldest.f.url ?? oldest.f.prUrl,
       note: !ready ? undefined : app ? "the environment is ready again" : "re-run now",
-      effects: loose.map(({ line, f }) => ({
-        text: failureLine(line.fork.id, f, now, context),
+      effects: loose.map(({ service, f }) => ({
+        text: failureLine(service, f, now, context),
         url: f.url ?? f.prUrl,
       })),
       cause: [
@@ -412,7 +433,7 @@ function stackItems(
         },
         {
           label: "first failure",
-          value: failureLine(oldest.line.fork.id, oldest.f, now, context),
+          value: failureLine(oldest.service, oldest.f, now, context),
           url: oldest.f.url ?? oldest.f.prUrl,
         },
       ],
@@ -1057,6 +1078,7 @@ function releaseItems(
   const open: { repo: string; pr: PrFact; tag: string; ready: boolean }[] = [];
   const items: QueueItem[] = [];
   for (const { repo, pr, tag, failures, real, ready } of releasePrs(repos, details, context)) {
+    if (repo === TEMPLATE_REPO) continue;
     if (real.length > 0) {
         items.push({
           id: `release-red:${pr.repo}#${pr.number}`,
@@ -1126,8 +1148,16 @@ export function templatePrId(pr: PrFact): string {
   return `template-pr:${pr.number}`;
 }
 
-// A change waiting to enter the engineering system. The release PR rides with the
-// fleet's release PRs, and a draft waits on its author.
+/** The gate is known only when checks and the review decision were read. */
+export function templatePrGateRead(pr: PrFact): boolean {
+  return prVerdict(pr) !== "none" && pr.reviewDecision !== undefined;
+}
+
+function templatePrAtLeast(pr: PrFact): boolean {
+  return !!pr.checksCut || !!pr.labelsCut || !!pr.reviewers?.cut;
+}
+
+// A change waiting to enter the engineering system. Drafts wait on their author.
 function templatePrItems(
   templateRepo: RepoFact | undefined,
   details: Parameters<typeof prFailures>[1],
@@ -1137,20 +1167,36 @@ function templatePrItems(
   const items: QueueItem[] = [];
   for (const pr of templateRepo?.prs ?? []) {
     const { prClass, failures } = prFailures(pr, details);
-    if (prClass === "release" || pr.draft) continue;
-    const red = failures.find((f) => !f.hidden && f.cls !== "POLICY");
+    if (pr.draft || !templatePrGateRead(pr)) continue;
+    const own = failures.find(
+      (failure) => !failure.hidden && failure.cls !== "POLICY" && failure.cls !== "ENV",
+    );
+    const failed = failures.find((failure) => !failure.hidden && failure.cls !== "POLICY");
+    const ready =
+      prVerdict(pr) === "green" &&
+      ["APPROVED", "REVIEW_REQUIRED"].includes(pr.reviewDecision ?? "");
+    const rung: Rung = own ? 0 : failed || ready ? 1 : 2;
     items.push({
       id: templatePrId(pr),
       kind: "template-pr",
-      rung: red ? 1 : 2,
+      prClass,
+      rung,
       scope: repoName(pr.repo, context),
       text: `${CLASS_LABEL[prClass]} #${pr.number} ${pr.title} · ${templatePrState(pr, failures)}`,
       since: pr.createdAt,
       url: pr.url,
-      effects: [{ text: "every fork takes it at the next Sync Template after it merges" }],
+      effects: [
+        {
+          text:
+            prClass === "release"
+              ? "This release stays on osdu-spi; the rollout keeps its target"
+              : "every fork takes it at the next Sync Template after it merges",
+        },
+      ],
       cause: prFacts({ pr, prClass, failures }, now, context),
-      ...(red ? { cls: red.cls } : {}),
-      incident: false,
+      ...(own ? { cls: own.cls } : {}),
+      ...(templatePrAtLeast(pr) ? { atLeast: true as const } : {}),
+      incident: !!own,
       blocks: 0,
     });
   }
@@ -1623,7 +1669,10 @@ export function buildQueue(input: QueueInput, context: CoreContext): Queue {
 function queueItems(input: QueueInput, context: CoreContext): QueueItem[] {
   const { stack, lines, template, repos, details, approvals, radar, now } = input;
   const items: QueueItem[] = [];
-  items.push(...stackItems(stack, lines, now, context).items);
+  const current = Object.fromEntries(
+    Object.entries(repos).filter(([repo]) => !input.stale?.has(repo)),
+  );
+  items.push(...stackItems(stack, lines, current[TEMPLATE_REPO], details, now, context).items);
   for (const line of lines) items.push(...lineItems(line, input.runs?.[line.fork.repo], stack, now, context));
   for (const fork of input.forks) {
     const missed = cascadeMissedItem(fork, input.runsFailed ? undefined : input.runs?.[fork.repo], now, context);
@@ -1637,7 +1686,6 @@ function queueItems(input: QueueInput, context: CoreContext): QueueItem[] {
     const set = templateSetItem(template, lines, stack, now, context);
     if (set) items.push(set);
   }
-  const current = Object.fromEntries(Object.entries(repos).filter(([repo]) => !input.stale?.has(repo)));
   items.push(...releaseItems(current, details, now, context));
   items.push(...templatePrItems(current[TEMPLATE_REPO], details, now, context));
   items.push(...templateMainItems(input.templateRuns, now, context));

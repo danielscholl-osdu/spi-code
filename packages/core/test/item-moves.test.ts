@@ -13,7 +13,7 @@ describe("the 16 Nov sweep", () => {
   const items = sweep1116Items();
   const byId = new Map(items.map((i) => [i.id, i]));
 
-  test("core reads the 23 items on the 16 Nov sweep, in order", () => {
+  test("core reads the 25 items on the 16 Nov sweep, in order", () => {
     expect(items.map((i) => [i.id, i.verb])).toEqual([
       ["halt:crs-conversion", "Classify entry"],
       ["sync-run:search", "Investigate"],
@@ -38,6 +38,8 @@ describe("the 16 Nov sweep", () => {
       ["gate2:entitlements", "Merge"],
       ["gate2:schema", "Merge"],
       ["gate2:indexer", "Merge"],
+      ["template-pr:263", "Review on GitHub"],
+      ["template-pr:296", "Review on GitHub"],
     ]);
   });
 

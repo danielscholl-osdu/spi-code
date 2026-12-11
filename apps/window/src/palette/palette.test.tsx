@@ -168,10 +168,10 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
   expect(rows("waiting")).toEqual([
     "legal · Sync PR",
     "2 forks · Provider changes",
+    "osdu-spi · Release PR #248 chore: release 1.2.1",
     "osdu-spi-stack · 1 outside PR waits for workflow approval",
   ]);
   expect(rows("can-wait")).toEqual([
-    "osdu-spi · Release PR · chore: release 1.2.1",
     "entitlements · Other PR · Test External Contribution flow",
     "osdu-spi-stack · Other PRs · feat: add RAFS service · feat: onboard Seismic Store V3",
     "5 forks · High alerts",
@@ -226,7 +226,7 @@ it.each([
         ...(briefing.today && !causes ? { today: { ...briefing.today, causes: undefined } } : {}),
       },
     });
-    expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(causes ? 4 : 0);
+    expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(causes ? 3 : 0);
     await act(async () => watchStore.setState({ snapshot: { cursor: older.cursor, body: older } }));
     await act(async () => navigate({ kind: "today" }));
     expect(container.querySelectorAll(".yours-row[data-cause]")).toHaveLength(0);

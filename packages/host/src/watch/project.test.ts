@@ -151,6 +151,7 @@ describe("Watch projection", () => {
       facts: unknown;
       more: unknown;
       ready: unknown;
+      summary: string;
       environment: { note?: string };
       flow: { headline: string; sub: string };
       themes: { id: string; next: string }[];
@@ -160,6 +161,7 @@ describe("Watch projection", () => {
     const { template: _template, ...repositories } = legacy.briefing.repositories;
     const frozenFields = {
       ...legacy.briefing,
+      summary: frozen.summary,
       environment,
       repositories: {
         ...repositories,
@@ -167,8 +169,12 @@ describe("Watch projection", () => {
       },
       horizon: { headline: legacy.briefing.horizon.headline },
       focus: legacy.briefing.focus.map(ribItem),
-      rest: legacy.briefing.rest.map(ribItem),
+      rest: legacy.briefing.rest.filter(({ id }) => id !== "template-pr:248").map(ribItem),
     };
+    expect(legacy.briefing.rest.find(({ id }) => id === "template-pr:248")).toMatchObject({
+      title: "Release PR #248 chore: release 1.2.1",
+      next: "Review the release PR on GitHub; the rollout keeps its target.",
+    });
     // Bound time units change typography, not the frozen rib's words.
     const ribBriefing = {
       ...frozenFields,
@@ -488,21 +494,22 @@ describe("Watch projection", () => {
       "+14s item gate1:indexer",
       "+15s item gate1:storage",
       "+16s item gate1:indexer-queue",
-      "+17s item port:unit",
-      "+18s environment",
-      "+19s service partition",
-      "+20s service entitlements",
-      "+21s service legal",
-      "+22s service schema",
-      "+23s service file",
-      "+24s service storage",
-      "+25s service indexer",
-      "+26s service search",
-      "+27s service workflow",
-      "+28s service indexer-queue",
-      "+29s service unit",
-      "+30s service crs-catalog",
-      "+31s service crs-conversion",
+      "+17s item template-pr:263",
+      "+18s item port:unit",
+      "+19s environment",
+      "+20s service partition",
+      "+21s service entitlements",
+      "+22s service legal",
+      "+23s service schema",
+      "+24s service file",
+      "+25s service storage",
+      "+26s service indexer",
+      "+27s service search",
+      "+28s service workflow",
+      "+29s service indexer-queue",
+      "+30s service unit",
+      "+31s service crs-catalog",
+      "+32s service crs-conversion",
     ]);
   });
 });

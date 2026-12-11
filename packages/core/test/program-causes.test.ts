@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
+import { todayCounts } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { todayLines } from "../src/brief/lines";
 import { todaySummary } from "../src/brief/today-summary";
@@ -64,6 +65,21 @@ const objects = (row: { forks: { objects: { url: string }[] }[] }) =>
 const lineUrls = (lines: ReturnType<typeof project>["lines"]) =>
   new Set(lines.flatMap((line) => line.members.flatMap((m) => [m.subject, m.primary?.url])));
 const pull = (url: string) => `https://github.com/${url}`;
+const holding = (lines: ReturnType<typeof project>["lines"], url: string) =>
+  lines.find((line) => line.members.some((member) => member.primary?.url === url));
+const release309 = () => {
+  const release = recorded.prs.find(({ repo, number }) => repo === TEMPLATE_REPO && number === 309);
+  if (!release) throw new Error("8 Dec has #309");
+  return clone(release);
+};
+const templateCounts = (lines: ReturnType<typeof project>["lines"]) =>
+  todayCounts({
+    lines: lines.filter(
+      (line) =>
+        line.members.some(({ home }) => home === "engineering") &&
+        line.members.every(({ home }) => home === "engineering"),
+    ),
+  });
 
 describe("program repositories' own Backlog rows on 8 Dec", () => {
   test("osdu-spi-stack's release PR and two Dependabot PRs get rows of their own; the fork row counts forks only", () => {
@@ -96,6 +112,126 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     expect(forks.forks.every(({ group }) => group === "fork")).toBe(true);
     expect(forks.count).toBe(forks.forks.reduce((sum, { count }) => sum + count, 0));
     expect(objects(forks).some((url) => url.includes("osdu-spi-stack"))).toBe(false);
+  });
+
+  describe("osdu-spi's release PR gate", () => {
+    test("#309's review-required gate moves once from Backlog to To do on Template and Overview", () => {
+      const before = project(facts1208([release309()]));
+      const release = { ...release309(), reviewDecision: "REVIEW_REQUIRED" };
+      const after = project(facts1208([release]));
+      const line = holding(after.lines, release.url);
+      expect(line?.section).toBe("waiting");
+      expect(line?.members.filter(({ primary }) => primary?.url === release.url)).toHaveLength(1);
+      expect(after.causes.rows.flatMap(objects)).not.toContain(release.url);
+      expect(todayCounts({ lines: after.lines }).waiting).toBe(
+        todayCounts({ lines: before.lines }).waiting + 1,
+      );
+      expect(templateCounts(after.lines).waiting).toBe(templateCounts(before.lines).waiting + 1);
+    });
+
+    test("the forks' release Backlog row does not move", () => {
+      const before = project(facts1208());
+      const release = release309();
+      release.reviewDecision = "REVIEW_REQUIRED";
+      const after = project(
+        facts1208([...recorded.prs.filter(({ repo }) => repo !== TEMPLATE_REPO), release]),
+      );
+      const stackBefore = before.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
+      const stackAfter = after.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
+      expect(stackAfter).toEqual(stackBefore);
+    });
+
+    test("an own red check moves #309 to Blocked", () => {
+      const release = release309();
+      release.reviewDecision = "REVIEW_REQUIRED";
+      const check = release.checks[0];
+      if (!check) throw new Error("#309 has checks");
+      check.conclusion = "FAILURE";
+      const facts = facts1208([release]);
+      const data = facts.details.data;
+      if (!data) throw new Error("The fixture reads check details");
+      data[`${release.repo}#${check.id}`] = {
+        id: check.id,
+        name: check.name,
+        status: "completed",
+        conclusion: "failure",
+        url: check.url ?? "https://github.com/Azure/osdu-spi/actions",
+        steps: [],
+        failedStep: "Build",
+        reason: "unit test failed",
+      };
+      const { lines, causes } = project(facts);
+      expect(holding(lines, release.url)?.section).toBe("blocked");
+      expect(causes.rows.flatMap(objects)).not.toContain(release.url);
+    });
+
+    test("an environment check follows its gate instead of becoming its own failure", () => {
+      const release = release309();
+      release.reviewDecision = "REVIEW_REQUIRED";
+      const check = release.checks[0];
+      if (!check) throw new Error("#309 has checks");
+      Object.assign(check, {
+        name: "Deploy and Test",
+        workflow: "Validation",
+        conclusion: "FAILURE",
+      });
+      const facts = facts1208([release]);
+      const data = facts.details.data;
+      if (!data) throw new Error("The fixture reads check details");
+      data[`${release.repo}#${check.id}`] = {
+        id: check.id,
+        name: check.name,
+        status: "completed",
+        conclusion: "failure",
+        url: check.url ?? "https://github.com/Azure/osdu-spi/actions",
+        steps: [],
+        failedStep: "Borrow",
+        reason: "shared stack is not deployable",
+      };
+      const member = holding(project(facts).lines, release.url)?.members.find(
+        ({ primary }) => primary?.url === release.url,
+      );
+      expect(member?.blockedBy).toMatch(/^stack:/);
+    });
+
+    test.each([
+      [
+        "review decision",
+        (release: PrFact) => {
+          delete release.reviewDecision;
+          release.mergeState = "CLEAN";
+          return release;
+        },
+      ],
+      [
+        "checks",
+        (release: PrFact) => {
+          release.reviewDecision = "REVIEW_REQUIRED";
+          release.checks = [];
+          return release;
+        },
+      ],
+    ])("an unread %s leaves #309 uncounted with a not-read mark", (_kind, edit) => {
+      const release = edit(release309());
+      const { lines, causes } = project(facts1208([release]));
+      expect(holding(lines, release.url)).toBeUndefined();
+      const row = causes.rows.find(({ id }) => id === `release:${TEMPLATE_REPO}`);
+      expect(row?.count).toBe(1);
+      expect(row?.forks[0]?.notRead).toBe(true);
+    });
+
+    test("a partial #309 read keeps its one count with an at-least mark", () => {
+      const release = {
+        ...release309(),
+        reviewDecision: "REVIEW_REQUIRED",
+        checksCut: true as const,
+      };
+      const { lines, causes } = project(facts1208([release]));
+      const line = holding(lines, release.url);
+      expect(line?.section).toBe("waiting");
+      expect(line?.status).toEqual([{ n: 1, word: "to do", atLeast: true }]);
+      expect(causes.rows.flatMap(objects)).not.toContain(release.url);
+    });
   });
 
   test("the program PRs add nothing to To do, and no PR sits on two rows or on a row and a line", () => {
@@ -442,6 +578,7 @@ describe("a program repository's PRs no action holds", () => {
     const base = pr(TEMPLATE_REPO, 612, "feat/workflow");
     const change = {
       ...base,
+      reviewDecision: "REVIEW_REQUIRED",
       checks: base.checks.map((check, index) =>
         index === 0 ? { ...check, conclusion: "FAILURE" } : check,
       ),

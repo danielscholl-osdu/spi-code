@@ -8,7 +8,7 @@ import { workflowEvidence } from "../inspect/item-evidence.js";
 import { groupUrl } from "../inspect/repo.js";
 import type { Model } from "../model/index.js";
 import { classifyPr } from "../model/attribution.js";
-import type { ReleasePr } from "../model/queue.js";
+import { type ReleasePr, templatePrGateRead } from "../model/queue.js";
 import { type ListRead, programListRead } from "../model/read-freshness.js";
 import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
@@ -177,7 +177,13 @@ function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof tod
       continue;
     }
     const door: PrDoor = releases.has(pr.url) ? "release" : classifyPr(pr) === "dependabot" ? "dependabot" : "other";
-    objects[door].push(door === "dependabot" ? dependencyObject(r, pr, packages.get(pr.url)) : sourceObject(r, pr, "PR"));
+    const object = door === "dependabot"
+      ? dependencyObject(r, pr, packages.get(pr.url))
+      : sourceObject(r, pr, "PR");
+    objects[door].push(object);
+    if (door === "release" && r.repo === TEMPLATE_REPO && !templatePrGateRead(pr)) {
+      unproved.add(door);
+    }
   }
   for (const issue of issues.kind === "unread" ? [] : fact?.issues ?? []) {
     if (sources.has(issue.url)) continue;

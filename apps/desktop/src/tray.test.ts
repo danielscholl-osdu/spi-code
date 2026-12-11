@@ -695,20 +695,20 @@ it("badges the dock with the Today count, 9+ past nine, and clears it when the c
   expect(electron.trays[0]?.setTitle).not.toHaveBeenCalled();
 });
 
-it("tips the 6 Nov snapshot with 14 to do after its 13 unread rollout reviews, and badges a smaller count", () => {
+it("tips the 6 Nov snapshot with 15 to do after its release and 13 unread rollout reviews, and badges a smaller count", () => {
   const badge = vi.fn();
   const tray = createSweepTray(vi.fn(), vi.fn(), { badge });
   const fresh = read(["fresh"], at(8, 2));
   if (fresh.type !== "view.snapshot") throw new Error("expected a snapshot");
   const path = new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url);
   const body = ViewSnapshotSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-  expect(todayMembers(body.briefing)).toHaveLength(27);
+  expect(todayMembers(body.briefing)).toHaveLength(28);
   tray.observe({
     ...fresh,
     payload: { ...body, areas: fresh.payload.areas, sweptAt: fresh.payload.sweptAt },
   });
   expect(electron.trays[0]?.setToolTip).toHaveBeenLastCalledWith(
-    "SPI Code - 14 need you · swept 08:02",
+    "SPI Code - 15 need you · swept 08:02",
   );
   expect(badge).toHaveBeenLastCalledWith("9+");
 

@@ -2774,6 +2774,164 @@
     ]
   },
   {
+    "id": "template-pr:263",
+    "title": "osdu-spi · osdu-spi PR",
+    "class": "GATE",
+    "cause": "Release PR #263 chore: release 1.5.0 · review required.",
+    "effect": "This release stays on osdu-spi; the rollout keeps its target.",
+    "next": "Review the release PR on GitHub; the rollout keeps its target.",
+    "why": "Pull request: #263 · chore: release 1.5.0 · opened 2026-10-20T14:41:30.000Z; Head: 7e35c83",
+    "evidence": [],
+    "notRead": [],
+    "related": [],
+    "approval": null,
+    "actions": [],
+    "areas": [
+      {
+        "area": "fleet",
+        "envelope": {
+          "source": "fleet",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:03.561Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "github",
+        "envelope": {
+          "source": "github",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:10.929Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "runs",
+        "envelope": {
+          "source": "runs",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:14.914Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "approvals",
+        "envelope": {
+          "source": "approvals",
+          "state": "unread"
+        }
+      },
+      {
+        "area": "lifecycle",
+        "envelope": {
+          "source": "lifecycle",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:21.056Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "details",
+        "envelope": {
+          "source": "details",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:21.115Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "upstream",
+        "envelope": {
+          "source": "upstream",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:22.923Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "radar",
+        "envelope": {
+          "source": "radar",
+          "state": "failed",
+          "observedAt": "2026-11-06T13:31:37.502Z",
+          "completeness": {
+            "kind": "cut",
+            "reason": "12 reads cut in entitlements, file, partition, schema-service, search-service, storage: GitLab omitted oversized or collapsed classification hunks",
+            "read": 1353,
+            "total": 1433
+          },
+          "inferred": false
+        }
+      },
+      {
+        "area": "template",
+        "envelope": {
+          "source": "template",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:21.084Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "auth",
+        "envelope": {
+          "source": "auth",
+          "state": "fresh",
+          "observedAt": "2026-11-06T14:02:01.332Z",
+          "completeness": {
+            "kind": "complete"
+          },
+          "inferred": true
+        }
+      },
+      {
+        "area": "security",
+        "envelope": {
+          "source": "security",
+          "state": "unread"
+        }
+      }
+    ],
+    "provenance": [
+      {
+        "path": "",
+        "areas": [
+          "github",
+          "runs",
+          "approvals",
+          "lifecycle",
+          "details",
+          "upstream",
+          "radar",
+          "template",
+          "security"
+        ],
+        "attributed": "sweep"
+      }
+    ]
+  },
+  {
     "id": "port:unit",
     "title": "unit · upstream change owed a port",
     "class": "PORT",

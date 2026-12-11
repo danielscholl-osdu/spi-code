@@ -207,15 +207,13 @@ describe("review fixes", () => {
   test("a new head on a release PR changes the release item's fingerprint", () => {
     const facts = fixtureFacts();
     const before = buildModel(facts, FIXTURE_NOW, {}, context).queue.items.find(
-      (i) => i.id === "releases",
+      (i) => i.id === "template-pr:248",
     );
-    const pr = Object.values(facts.github.data?.repos ?? {})
-      .flatMap((r) => r.prs)
-      .find((p) => before?.url === p.url);
+    const pr = facts.github.data?.repos["Azure/osdu-spi"]?.prs.find((p) => p.number === 248);
     if (!before || !pr) throw new Error("fixture has a release PR");
     pr.headSha = "d".repeat(40);
     const after = buildModel(facts, FIXTURE_NOW, {}, context).queue.items.find(
-      (i) => i.id === "releases",
+      (i) => i.id === "template-pr:248",
     );
     expect(after?.fingerprint).not.toBe(before.fingerprint);
   });

@@ -117,15 +117,19 @@ const RELEASE_309 = "https://github.com/Azure/osdu-spi/pull/309";
 
 /** osdu-spi's own release row, holding #309 as core read it on 8 Dec. */
 function with309(body: ViewSnapshot = snapshot()) {
-  const cause = body.briefing.today?.causes?.rows.find(({ id }) => id === "release:Azure/osdu-spi");
-  const object = cause?.forks[0]?.objects[0];
-  if (!cause || !object) throw new Error("6 Nov holds osdu-spi's release PR on its own row");
-  Object.assign(object, { id: RELEASE_309, url: RELEASE_309, label: "PR #309" });
-  cause.detail = "chore: release 2.1.0";
+  const text = JSON.stringify(body)
+    .replaceAll("template-pr:263", "template-pr:309")
+    .replaceAll("https://github.com/Azure/osdu-spi/pull/263", RELEASE_309)
+    .replaceAll("PR #263", "PR #309")
+    .replaceAll("release 1.5.0", "release 2.1.0");
+  body = JSON.parse(text);
+  const line = body.briefing.lines?.find((entry) =>
+    entry.members.some(({ subject }) => subject === RELEASE_309),
+  );
+  if (!line) throw new Error("6 Nov holds osdu-spi's release PR in To do");
   const reading = body.readings.find(({ anchor }) => anchor.kind === "engineering")?.content;
   if (!reading) throw new Error("6 Nov has the engineering reading");
-  reading.folded = "On osdu-spi: PR #309 chore: release 2.1.0 · review required.";
-  return { body, cause, reading };
+  return { body, line, reading };
 }
 
 /** Every row on the Template tab that draws osdu-spi's #309. */
@@ -147,15 +151,28 @@ it.each([
   ["the Template tab", "template", ".template-own"],
   ["Overview", "overview", ".today-table"],
 ] as const)(
-  "draws osdu-spi's release PR #309 once, in Backlog where core put it, on %s",
+  "draws osdu-spi's release PR #309 once in To do on %s and raises that tab's chip once",
   async (_name, tab, table) => {
-    const { body, cause } = with309();
+    const { body, line } = with309();
+    const without = structuredClone(body);
+    without.briefing.lines = without.briefing.lines?.filter(({ id }) => id !== line.id);
+    const chip = () =>
+      container
+        .querySelector(`[data-today-tab="${tab === "overview" ? "yours" : "template"}"]`)
+        ?.querySelectorAll<HTMLElement>(".today-tab-count");
+    const todoCount = () =>
+      Number.parseInt(
+        [...(chip() ?? [])].find(({ textContent }) => textContent?.includes("to do"))
+          ?.textContent ?? "0",
+        10,
+      );
+    await mount(without, tab);
+    const before = todoCount();
     await mount(body, tab);
-    const rows = [
-      ...container.querySelectorAll<HTMLElement>(`${table} .yours-row[data-cause]`),
-    ].filter(({ dataset }) => dataset.repository === "Azure/osdu-spi");
-    expect(rows.map(({ dataset }) => dataset.row)).toEqual([cause.id]);
-    expect(rows[0]?.closest("[data-section]")?.getAttribute("data-section")).toBe("can-wait");
+    expect(todoCount()).toBe(before + 1);
+    const rows = holding(RELEASE_309).filter((row) => row.closest(table));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.closest("[data-section]")?.getAttribute("data-section")).toBe("waiting");
     await act(async () => rows[0]?.querySelector<HTMLElement>(".yours-what button")?.click());
     expect(holding(RELEASE_309)).toHaveLength(1);
     const links = [...container.querySelectorAll(`[href="${RELEASE_309}"]`)];
@@ -171,17 +188,11 @@ it.each([
       ).toBe(true);
     }
     if (tab === "template") expect(drawing309()).toEqual(holding(RELEASE_309));
-    if (tab === "template")
-      expect(
-        [...container.querySelectorAll<HTMLElement>(".template-own .yours-row[data-cause]")].every(
-          ({ dataset }) => dataset.repository === "Azure/osdu-spi",
-        ),
-      ).toBe(true);
   },
 );
 
 it("draws a request a thread opened on osdu-spi dashed here and on Overview, then hands its marker to the row that holds it", async () => {
-  const { body: swept, cause } = with309();
+  const { body: swept, line } = with309();
   const unswept: ViewSnapshot = JSON.parse(JSON.stringify(swept), (_key, value) =>
     value === RELEASE_309 ? "https://github.com/Azure/osdu-spi/pull/1309" : value,
   );
@@ -222,8 +233,8 @@ it("draws a request a thread opened on osdu-spi dashed here and on Overview, the
   expect(marks(own(), stack)).toEqual({ pending: 0, owned: 0 });
   await act(async () => store.setState({ snapshot: { cursor: swept.cursor + 1, body: swept } }));
   expect(own()?.querySelector('[data-section="pending"]')).toBeNull();
-  const row = own()?.querySelector<HTMLElement>(`.yours-row[data-row="${cause.id}"]`);
+  const row = own()?.querySelector<HTMLElement>(`.yours-row[data-line-id="${line.id}"]`);
   await act(async () => row?.querySelector<HTMLElement>(".yours-what button")?.click());
-  expect(marks(row?.nextElementSibling)).toEqual({ pending: 0, owned: 1 });
+  expect(marks(row)).toEqual({ pending: 0, owned: 1 });
   expect(marks(container)).toEqual({ pending: 0, owned: 1 });
 });

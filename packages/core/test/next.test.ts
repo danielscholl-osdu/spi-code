@@ -217,9 +217,7 @@ describe("the banner on the recorded sweep", () => {
     });
     const model = buildModel(f, FIXTURE_NOW, {}, fixtureContext);
     const releases = model.queue.items.find((i) => i.kind === "releases");
-    expect(releases?.text).toBe(
-      "2 release PRs · osdu-spi v1.2.1 and 1 first release · review required",
-    );
+    expect(releases?.text).toBe("1 release PR · 1 first release · review required");
     if (!releases) throw new Error("releases item");
     expect(releases.scope).toBe("fleet");
     expect([releases.rung, itemClass(releases), verbOf(releases)]).toEqual([
@@ -233,7 +231,7 @@ describe("the banner on the recorded sweep", () => {
 describe("next steps outside Detail", () => {
   test("keep the internal word cut out of every item's next step, the release row's included", () => {
     const model = buildModel(fixtureFacts(), FIXTURE_NOW, {}, fixtureContext);
-    expect(model.queue.items.map((i) => i.kind)).toContain("releases");
+    expect(model.queue.items.map((i) => i.id)).toContain("template-pr:248");
     for (const i of model.queue.items) {
       expect(nextText(i, [], fixtureContext.voice), i.id).not.toMatch(/\bcut\b/i);
       expect(readItem(model, i, FIXTURE_NOW, fixtureContext).next, i.id).not.toMatch(/\bcut\b/i);

@@ -100,11 +100,9 @@ describe("the fleet on 12 October", () => {
       reason: raw,
     };
     const item = buildModel(f, FIXTURE_NOW, {}, fixtureContext).queue.items.find(
-      (i) => i.kind === "release-red",
+      (i) => i.id === "template-pr:248",
     );
-    expect(item?.text).toBe(
-      "release PR #248 fails Java Build: 24 errors in CompoundWGS84TransformTests",
-    );
+    expect(item?.text).toBe("release PR #248 chore: release 1.2.1 · fails Java Build");
     expect(item?.cause.find((c) => c.label === "reason")?.value).toBe(raw);
   });
 
@@ -118,8 +116,8 @@ describe("the fleet on 12 October", () => {
   });
 
   test("release PRs read as the lines table reads them, ready only when nothing is owed", () => {
-    expect(model.queue.items.find((i) => i.id === "releases")?.text).toBe(
-      "1 release PR · osdu-spi v1.2.1 · review required",
+    expect(model.queue.items.find((i) => i.id === "template-pr:248")?.text).toBe(
+      "release PR #248 chore: release 1.2.1 · review required",
     );
     const f = fixtureFacts();
     const release = f.github.data?.repos["Azure/osdu-spi"]?.prs.find((p) =>
@@ -128,9 +126,10 @@ describe("the fleet on 12 October", () => {
     if (!release) throw new Error("fixture has the template release PR");
     release.reviewDecision = "APPROVED";
     expect(
-      buildModel(f, FIXTURE_NOW, {}, fixtureContext).queue.items.find((i) => i.id === "releases")
-        ?.text,
-    ).toBe("1 release PR · osdu-spi v1.2.1 · ready");
+      buildModel(f, FIXTURE_NOW, {}, fixtureContext).queue.items.find(
+        (i) => i.id === "template-pr:248",
+      )?.text,
+    ).toBe("release PR #248 chore: release 1.2.1 · ready to merge");
   });
 
   test("template-sync PRs at main read as one rollout, held by the stack", () => {

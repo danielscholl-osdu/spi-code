@@ -89,9 +89,16 @@ export function blockerOf(
   item: QueueItem,
   items: readonly QueueItem[],
 ): string | undefined {
-  if ((item.kind !== "gate1" && item.kind !== "gate2") || item.cls !== undefined) return undefined;
+  if (!["gate1", "gate2", "template-pr"].includes(item.kind) || item.cls !== undefined) {
+    return undefined;
+  }
   const line = model.lines.find((l) => l.fork.id === item.scope);
-  const pr = item.kind === "gate1" ? line?.syncPr : line?.cascadePr;
+  const pr =
+    item.kind === "gate1"
+      ? line?.syncPr
+      : item.kind === "gate2"
+        ? line?.cascadePr
+        : model.template.prs.find(({ pr }) => item.id === `template-pr:${pr.number}`);
   const urls = new Set(
     (pr?.failures ?? []).filter((f) => f.cls === "ENV").map((f) => f.url ?? f.prUrl),
   );

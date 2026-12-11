@@ -102,12 +102,12 @@ describe("Releases reading on the recorded 6 Nov sweep", () => {
     const reading = releases();
     const text = readingText(reading).join("\n");
     const queued = model.queue.items.find((i) => i.id === "releases");
-    expect(queued?.effects).toHaveLength(13);
+    expect(queued?.effects).toHaveLength(12);
     expect(reading.headline.startsWith("13 release PRs")).toBe(true);
     expect(reading.tiles[0].value).toBe("13");
 
     // Each waiting release PR the briefing counts is named with its tag, number and what it waits on.
-    expect(queued?.cause).toHaveLength(13);
+    expect(queued?.cause).toHaveLength(12);
     for (const row of queued?.cause ?? []) {
       const [tag, number, state] = row.value.split(" · ");
       expect(reading.folded).toContain(`${row.label} ${tag} ${number}`);

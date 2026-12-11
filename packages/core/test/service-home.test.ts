@@ -885,7 +885,7 @@ test("the Template door opens its filter while Yours holds a Template row, even 
   const { facts } = handBuilt();
   const { fleet, lines, homes, briefing, causes, model } = project(facts);
   const held = fleetLines(lines, "template").flatMap(({ members }) => members);
-  expect(held.map(({ fork }) => fork)).toEqual(["fleet"]);
+  expect(held.map(({ fork }) => fork)).toEqual(["fleet", "osdu-spi", "osdu-spi"]);
   const door = fleet.doors.find(({ id }) => id === "template");
   expect(door).toMatchObject({ count: 0, target: { kind: "station", station: "template" } });
   const quiet = todayFleet(

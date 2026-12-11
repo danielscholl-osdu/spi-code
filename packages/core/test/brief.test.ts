@@ -66,7 +66,7 @@ describe("the recorded sweep", () => {
   });
 
   test("the summary leaves the environment to the headline that already names it", () => {
-    expect(b.summary).toBe("2 forks have been stopped for 4 days. 1 PR is ready for review.");
+    expect(b.summary).toBe("2 forks have been stopped for 4 days.");
   });
 
   test("the template fact's figure is a count, never a status word", () => {
@@ -121,7 +121,7 @@ describe("the recorded sweep", () => {
       "gate1:legal",
       "approvals:Azure/osdu-spi-stack",
     ]);
-    const port = b.rest[0];
+    const port = b.rest.find(({ ids }) => ids.includes("port:entitlements"));
     if (!port) throw new Error("fixture has port");
     expect(port.ids).toEqual(["port:entitlements", "port:legal"]);
     expect(port.title).toBe("3 upstream provider changes not ported");

@@ -66,15 +66,15 @@ function snapshotAt(path: string) {
 }
 
 describe("Today's situation lines", () => {
-  test("16 Nov has 10 lines and 18 members, and all mornings put the same members in fork homes", () => {
-    expect(lines).toHaveLength(10);
-    expect(lines.flatMap((line) => line.members)).toHaveLength(17);
+  test("16 Nov has 12 lines and 19 members, and all mornings put the same members in fork homes", () => {
+    expect(lines).toHaveLength(12);
+    expect(lines.flatMap((line) => line.members)).toHaveLength(19);
     expect(
       lines.filter((line) => line.section === "blocked").flatMap((l) => l.members),
     ).toHaveLength(3);
     expect(
       lines.filter((line) => line.section === "waiting").flatMap((l) => l.members),
-    ).toHaveLength(14);
+    ).toHaveLength(16);
     expect(
       lines
         .flatMap(({ members }) => members)
@@ -1121,7 +1121,7 @@ describe("Today's situation lines", () => {
     if (!fixture) throw new Error("Missing the unverified watch fixture");
     const { briefing, services } = snapshotAt(fixture.path);
     const yours = todayMembers(briefing);
-    expect(yours).toHaveLength(16);
+    expect(yours).toHaveLength(17);
     const blocked = yours.filter(({ line }) => line.section === "blocked");
     expect(blocked).toHaveLength(3);
     const stop = briefing.focus.find(({ id }) => id === "rollout");

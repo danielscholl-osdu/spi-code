@@ -67,17 +67,18 @@ describe("the template rollout", () => {
     expect(step?.waiting).toHaveLength(3);
   });
 
-  test("a red PR on osdu-spi is a P1", () => {
+  test("a red PR on osdu-spi is a P0", () => {
     const m = model((f) => {
       f.github.data?.repos["Azure/osdu-spi"]?.prs.push({
         ...dependabotPr("Azure/osdu-spi", 263),
+        reviewDecision: "REVIEW_REQUIRED",
         checks: [
           { id: 9, name: "Lint", workflow: "CI", status: "COMPLETED", conclusion: "FAILURE" },
         ],
       });
     });
     const item = m.queue.items.find((i) => i.id === "template-pr:263");
-    expect(item?.rung).toBe(1);
+    expect(item?.rung).toBe(0);
     expect(item?.text).toMatch(/· fails Lint$/);
   });
 });

@@ -374,15 +374,15 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     ]);
     expect(piles.map((p) => p.counts.map((c) => [c.kind, c.count]))).toEqual([
       [
-        ["open", 14],
+        ["open", 13],
         ["ready", 1],
-        ["review", 13],
+        ["review", 12],
         ["failed", 0],
       ],
       [
         ["issues", 8],
         ["changes", 7],
-        ["dependabot", 27],
+        ["dependabot", 26],
       ],
       [
         ["vulnerabilities", 6],

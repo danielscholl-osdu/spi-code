@@ -767,7 +767,7 @@ export function todayProjection(
       headline,
       what: words.what ?? headline,
       ...(() => {
-        const status =
+        const base =
           words.status === undefined
             ? [
                 {
@@ -776,6 +776,13 @@ export function todayProjection(
                 },
               ]
             : words.status;
+        const atLeast = moves.some(
+          ({ queued, item }) => (queued?.atLeast || (!queued &&
+            model.queue.items.find(({ id }) => id === item.id)?.atLeast)) === true,
+        );
+        const status = atLeast
+          ? base.map((entry) => ({ ...entry, atLeast: true }))
+          : base;
         return status.length > 0 ? { status } : {};
       })(),
       forks: words.forks ?? namesOf(moves),

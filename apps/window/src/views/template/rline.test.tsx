@@ -130,16 +130,16 @@ it.each([
   },
 );
 
-/** osdu-spi's release PR #263, which its own Backlog row holds on the 6 Nov sweep. */
+/** osdu-spi's release PR #263, which its own To do row holds on the 6 Nov sweep. */
 const RELEASE = "osdu-spi|pr:Azure/osdu-spi:263";
 
 it("opens an osdu-spi line on the Template tab at the row that holds it, focused", async () => {
   setOpenSelection({ kind: "rline", id: RELEASE });
   await mountTemplate(loadFixture("snapshot-1106.json"));
   expect(window.location.hash).toBe("#today/template");
-  expect(openSelection()).toEqual({ kind: "cause", id: "release:Azure/osdu-spi" });
+  expect(openSelection()).toEqual({ kind: "item", id: "template-pr:263" });
   const row = container.querySelector(
-    '.template-own .yours-row[data-row="release:Azure/osdu-spi"]',
+    '.template-own .yours-row[data-line-id="waiting:template-pr:263"]',
   );
   expect(row?.hasAttribute("data-open")).toBe(true);
   expect(document.activeElement).toBe(row?.querySelector(".yours-head-button"));
