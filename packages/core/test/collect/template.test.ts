@@ -174,6 +174,87 @@ test("a missing CODEOWNERS plant is read from Actions variables and fork content
   });
 });
 
+test("content reads parse gh's JSON output through the exec boundary", async () => {
+  const input = repos();
+  const repoFact = input[fork.repo] as RepoFact;
+  repoFact.head = { sha: "fork-head", at: now };
+  const template = ["updates:", '  - "/provider/*-azure"', '  - "/testing/*-test-azure"', ""].join(
+    "\n",
+  );
+  const filter = ["fork_owned:", "  - provider/legal-azure", ""].join("\n");
+  const current = ["updates:", '  - "/provider/legal-azure"', ""].join("\n");
+  const exec = new RecordingExec(
+    async (_cmd, args) => {
+      const path = args[1] ?? "";
+      const jq = args[3];
+      let value: unknown;
+      let text: string | undefined;
+      if (path.includes("/compare/")) {
+        value = { ...compare([], 0), files: [] };
+      } else if (path.endsWith(`git/trees/head?recursive=1`)) {
+        value = {
+          truncated: false,
+          paths: [".github/fork-resources/dependabot.yml", ".github/CODEOWNERS", "NOTICE-OSDU-SPI"],
+        };
+      } else if (path.endsWith(`git/trees/fork-head?recursive=1`)) {
+        value = {
+          truncated: false,
+          paths: [
+            ".github/CODEOWNERS",
+            "NOTICE-OSDU-SPI",
+            ".github/upstream-filter.yml",
+            ".github/actions/upstream-filter/fork_resources.py",
+            ".github/dependabot.yml",
+            "provider/legal-azure/pom.xml",
+          ],
+        };
+      } else if (path.includes(".github/sync-config.json")) {
+        value = { dirs: [], files: [] };
+      } else if (path.includes("upstream-filter.yml")) {
+        text = filter;
+      } else if (path.includes("fork-resources/dependabot.yml")) {
+        text = template;
+      } else if (path.includes("dependabot.yml")) {
+        text = current;
+      } else {
+        throw new Error(`unexpected path ${path}`);
+      }
+      return {
+        stdout:
+          text === undefined
+            ? JSON.stringify(value)
+            : jq?.startsWith("{text:")
+              ? JSON.stringify({ text })
+              : text,
+        stderr: "",
+        exit: 0,
+      };
+    },
+    () => {},
+  );
+
+  const result = await readTemplate(ctx(), new Gh(exec), input);
+
+  expect(result.syncs?.[fork.repo]?.dependabot).toBe(false);
+});
+
+test("a cached compare without net paths is unread", async () => {
+  const input = repos();
+  const repoFact = input[fork.repo] as RepoFact;
+  repoFact.head = { sha: "fork-head", at: now };
+  const fake = routed((path) => baseRoute(path));
+  const first = await readTemplate(ctx(), new Gh(fake.exec), input);
+  const again = await readTemplate(
+    ctx("2026-10-14T18:00:00.000Z"),
+    new Gh(fake.exec),
+    input,
+    first.state,
+    first,
+  );
+
+  expect(again.syncs?.[fork.repo]?.pathRead).toBe("unread");
+});
+
 test("a commit is named by the newest release it contains, even from a cached compare (rib)", async () => {
   const marker = "ea9a2e10000000000000000000000000000000000";
   const target = "bb49a030000000000000000000000000000000000";

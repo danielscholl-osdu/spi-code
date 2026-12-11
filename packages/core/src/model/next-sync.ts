@@ -49,11 +49,11 @@ function under(path: string, dir: string): boolean {
 }
 
 function syncable(paths: readonly string[], synced: SyncedPaths | undefined): boolean {
-  if (!synced) return false;
   return paths.some(
     (path) =>
-      synced.files.includes(path) ||
-      synced.dirs.some((dir) => under(path, dir)) ||
+      path === ".github/sync-config.json" ||
+      synced?.files.includes(path) ||
+      synced?.dirs.some((dir) => under(path, dir)) ||
       under(path, ".github/fork-resources"),
   );
 }
@@ -172,6 +172,7 @@ function prediction(
   const complete =
     evidence.markerRead &&
     evidence.pathRead === "complete" &&
+    evidence.paths !== undefined &&
     evidence.treeRead === "complete" &&
     evidence.codeowners !== undefined &&
     evidence.notice !== undefined &&
@@ -248,14 +249,14 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
       ? "Sync schedule not read"
       : schedule.reason === "manual-only"
         ? "Sync Template is manual-only"
-        : rewrite.length
-          ? "An open template PR will get a new head and Validation will re-run"
-            : openPrs.length
-              ? "An open template PR keeps the clock hot"
-              : openers.length
-                ? `${openers.length} proved ${openers.length === 1 ? "opener" : "openers"}`
-                : unread
-                  ? "Some forks were not read; they are not counted"
+        : unread
+          ? "Some forks were not read; they are not counted"
+          : rewrite.length
+            ? "An open template PR will get a new head and Validation will re-run"
+              : openPrs.length
+                ? "An open template PR keeps the clock hot"
+                : openers.length
+                  ? `${openers.length} proved ${openers.length === 1 ? "opener" : "openers"}`
                   : inFlight
                     ? "Sync Template is in flight"
                     : "Next sync stages nothing";

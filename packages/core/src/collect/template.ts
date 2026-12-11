@@ -64,7 +64,8 @@ const COMPARE_JQ =
   "{status, ahead_by, behind_by, total_commits, files: [.files[]?.filename], commits: [.commits[] | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}]}";
 const POSITION_JQ = "{status, ahead_by, behind_by}";
 const TREE_JQ = "{truncated: (.truncated // false), paths: [.tree[]? | .path]}";
-const CONTENT_JQ = '.content | gsub("\\n"; "") | @base64d';
+const contentSchema = z.object({ text: z.string() });
+const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const LABEL_TAGS = 5;
 export const TEMPLATE_COMPARE_PAGES = 10;
 
@@ -299,7 +300,9 @@ export async function readTemplate(
     const tracked = forkTree?.paths ?? priorEvidence?.tracked;
     const treeRecord = reads.find((record) => record.object === forkTreePath);
     const treeRead = quality(treeRecord, forkTree?.truncated);
-    const pathRead = quality(compareRead, (compare?.netPaths?.length ?? 0) >= 300);
+    const pathRead = compare?.netPaths === undefined
+      ? "unread"
+      : quality(compareRead, compare.netPaths.length >= 300);
     const templateComplete = quality(
       reads.find((record) => record.object === templateTreePath),
       templateTree?.truncated,
@@ -406,17 +409,17 @@ export async function readTemplate(
         const dependabotObject = `repos/${fork.repo}/contents/.github/dependabot.yml?ref=${repo.head.sha}`;
         const templateObject = `${templateTreePath}:${resource}`;
         const filter = await read(filterObject, z.string(), async () => ({
-          value: await gh.rest(filterObject, CONTENT_JQ),
+          value: contentSchema.parse(await gh.rest(filterObject, CONTENT_JQ)).text,
         }), previous?.reads.find((record) => record.object === filterObject));
         const resourceRead = await read(templateObject, z.string(), async () => ({
-          value: await gh.rest(
+          value: contentSchema.parse(await gh.rest(
             `repos/${TEMPLATE_REPO}/contents/${resource}?ref=${head}`,
             CONTENT_JQ,
-          ),
+          )).text,
         }), previous?.reads.find((record) => record.object === templateObject));
         const current = tracked.includes(".github/dependabot.yml")
           ? await read(dependabotObject, z.string(), async () => ({
-              value: await gh.rest(dependabotObject, CONTENT_JQ),
+              value: contentSchema.parse(await gh.rest(dependabotObject, CONTENT_JQ)).text,
             }), previous?.reads.find((record) => record.object === dependabotObject))
           : undefined;
         const contentReads = [

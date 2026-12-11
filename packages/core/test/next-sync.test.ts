@@ -166,6 +166,29 @@ it("a capped or retained net read is unknown", () => {
   }
 });
 
+it("missing net paths are unknown", () => {
+  const result = predictNextSync(
+    input(["legal"], (_service, _repo, read) => {
+      delete read.paths;
+    }),
+  );
+  expect(result.forks[0]).toMatchObject({ state: "unknown", opener: false, reason: "not read" });
+  expect(result.opens).toBe(0);
+});
+
+it("sync config is syncable without an expanded sync rule", () => {
+  const result = predictNextSync(
+    input(["legal"], (_service, _repo, read) => {
+      read.paths = [".github/sync-config.json"];
+    }),
+  );
+  expect(result.forks[0]).toMatchObject({
+    state: "stage",
+    opener: true,
+    reason: "synced change",
+  });
+});
+
 it("rewrite only applies to the labelled main PR when the staged diff is proved non-empty", () => {
   const noDiff = predictNextSync(
     input(["legal"], (service, repo) => {
@@ -222,6 +245,16 @@ it("an open PR keeps an in-flight or unchanged clock hot with its PR reason", ()
     expect(result.reason).toBe("An open template PR keeps the clock hot");
     expect(result.opens).toBe(0);
   }
+});
+
+it("not-read warning wins over an open template PR reason", () => {
+  const result = predictNextSync(
+    input(["unknown", "open"], (service, repo, read) => {
+      if (service === "unknown") delete read.codeowners;
+      else repo.prs = [pr(service)];
+    }),
+  );
+  expect(result.reason).toBe("Some forks were not read; they are not counted");
 });
 
 it("claims approval dismissal only after approval and the dismissal rule are both read", () => {

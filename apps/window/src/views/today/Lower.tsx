@@ -215,6 +215,11 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
     ? fleet?.stations.find(({ id }) => id === "upstream")?.behind?.length
     : (nextSync?.opens ?? fleet?.doors.find(({ id }) => id === "template")?.owed?.dispatch);
   const word = sync ? "behind" : "to dispatch";
+  const predictionPartial =
+    !sync &&
+    nextSync !== undefined &&
+    (nextSync.at === undefined ||
+      nextSync.forks.some(({ state }) => state === "unknown" || state === "stale"));
   const gap =
     (!sync && nextSync?.hot ? nextSync.reason : undefined) ??
     cell?.gap?.text ??
@@ -236,7 +241,10 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
         <Status
           pairs={[
             {
-              n: n === undefined ? "?" : figure(n, !sync && nextSync ? false : gap !== undefined),
+              n:
+                n === undefined
+                  ? "?"
+                  : figure(n, predictionPartial || (!nextSync && gap !== undefined)),
               word,
             },
           ]}

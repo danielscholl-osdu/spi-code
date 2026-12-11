@@ -301,6 +301,45 @@ it.each([
 });
 
 it.each([
+  ["an unknown fork", "unknown", true],
+  ["a stale fork", "stale", true],
+  ["an unread schedule", "nothing", false],
+] as const)(
+  "Automation marks its Template figure partial for %s",
+  async (_case, state, scheduled) => {
+    const body = recorded();
+    const { fleet } = todayOf(body);
+    const door = fleet.doors.find(({ id }) => id === "template");
+    if (!door) throw new Error("The fleet has Template");
+    door.owed = { dispatch: 0, review: 0 };
+    const engineering = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+    if (engineering?.kind !== "rollout" || !engineering.projection)
+      throw new Error("6 Nov has its Template projection");
+    const reason = scheduled
+      ? "Some forks were not read; they are not counted"
+      : "Sync schedule not read";
+    engineering.projection.nextSync = {
+      ...(scheduled ? { at: "2026-11-07T08:00:00.000Z" } : {}),
+      hot: true,
+      opens: 0,
+      reason,
+      forks: [
+        {
+          service: "legal",
+          state,
+          opener: false,
+          reason:
+            state === "unknown" ? "not read" : state === "stale" ? "stale" : "nothing to stage",
+        },
+      ],
+    };
+    const { cells, tips } = await drawn(automationRows(body, new Set()).rows);
+    expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("?to dispatch");
+    expect(tips.some((tip) => tip?.includes(reason))).toBe(true);
+  },
+);
+
+it.each([
   ["every fork read", true, "0to dispatch"],
   ["a capped template compare", false, "?to dispatch"],
 ])("the scheduled Template sync keeps its row with no rollout: %s", async (_case, read, says) => {
