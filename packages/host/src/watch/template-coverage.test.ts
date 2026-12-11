@@ -41,7 +41,20 @@ const github = (files: readonly string[], commits = 1): Route => {
     if (!page) return files;
     const same = path.includes(`${OLD}...${OLD}`);
     return same
-      ? { status: "identical", ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] }
+      ? {
+          status: "identical",
+          ahead_by: 0,
+          behind_by: 0,
+          total_commits: 0,
+          commits: [],
+          base_commit: {
+            sha: OLD,
+            parents: [`${OLD}-parent`],
+            message: "docs: base",
+            date: "2026-11-05T16:31:10Z",
+            url: "",
+          },
+        }
       : {
           status: "ahead",
           ahead_by: commits,
@@ -49,6 +62,13 @@ const github = (files: readonly string[], commits = 1): Route => {
           total_commits: commits,
           files,
           commits: chain.slice((Number(page) - 1) * 100, Number(page) * 100),
+          base_commit: {
+            sha: OLD,
+            parents: [`${OLD}-parent`],
+            message: "docs: base",
+            date: "2026-11-05T16:31:10Z",
+            url: "",
+          },
         };
   };
 };

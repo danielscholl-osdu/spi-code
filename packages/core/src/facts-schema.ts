@@ -307,6 +307,7 @@ const templateFacts = z.object({
   mainAhead: z.number().optional(),
   compares: z.record(z.string(), templateCompare),
   targets: z.record(z.string(), z.string()).optional(),
+  markers: z.record(z.string(), templateChange).optional(),
   synced: z.object({ dirs: strings, files: strings }).optional(),
   files: z.record(z.string(), strings).optional(),
   templatePaths: strings.optional(),

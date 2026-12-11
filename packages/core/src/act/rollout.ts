@@ -8,6 +8,7 @@ import { type LaneLoad, laneRoom } from "../model/lanes.js";
 import {
   carriesTemplateTarget,
   heldBecause,
+  templatePosition,
   type TemplateModel,
   type TemplateRow,
 } from "../model/template.js";
@@ -105,6 +106,10 @@ function syncPlan(
       predicted?.state !== "stage"
     ) continue;
     if (!row.pr && t.nextSyncProjection && predicted?.state !== "stage") continue;
+    if (row.pr && templatePosition(
+      { target, history: t.history, ahead: t.ahead },
+      row.pr.headMarker,
+    ) === undefined) continue;
     if (row.pr?.headMarker && carriesTemplateTarget(
       { target, history: t.history, ahead: t.ahead },
       row.pr.headMarker,

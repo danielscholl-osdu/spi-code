@@ -7,9 +7,12 @@ import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
 import { rolloutMove } from "../src/brief/rollout.js";
+import { readTemplate } from "../src/collect/template.js";
 import { fleetOf, TEMPLATE_REPO } from "../src/config.js";
 import { createContext } from "../src/context.js";
+import type { Exec } from "../src/exec/index.js";
 import type { Facts, PrFact, RepoFact } from "../src/facts.js";
+import { Gh } from "../src/forge.js";
 import { buildModel } from "../src/model/index.js";
 import { effectiveTemplateTarget, templatePosition } from "../src/model/template.js";
 import { settled } from "./flow-states.js";
@@ -128,6 +131,11 @@ function capturedLiveFacts(): Facts {
   };
 
   templateRepo.head = head;
+  templateRepo.release = {
+    tag: "v2.0.0",
+    at: "2026-12-08T18:00:00.000Z",
+    url: `https://github.com/${TEMPLATE_REPO}/releases/tag/v2.0.0`,
+  };
   template.latestTag = "v2.0.0";
   template.mainAhead = 8;
   template.files = {
@@ -159,7 +167,7 @@ function capturedLiveFacts(): Facts {
   for (const service of FLEET) {
     const repoName = `Azure/osdu-spi-${service}`;
     const repo: RepoFact = structuredClone(baseRepo);
-    const marker = CURRENT.has(service) ? head.sha : baseMarker;
+    const marker = CURRENT.has(service) ? oldHead.sha : baseMarker;
     repo.repo = repoName;
     repo.url = `https://github.com/${repoName}`;
     repo.marker = marker;
@@ -234,9 +242,8 @@ function liveModel(facts = capturedLiveFacts()) {
 }
 
 describe("effective template target", () => {
-  test("the 2026-12-10 live capture resolves main +7 while main is +8", () => {
-    const facts = capturedLiveFacts();
-    const model = liveModel(facts);
+  test("the 2026-12-10 live capture resolves main +7 while main is +8", async () => {
+    const { facts, reads, model } = await collectedLiveModel(capturedLiveFacts());
     const rollout = required(model.rollout);
     const review = rollout.forks.filter(({ stage }) => stage === "Review");
     const current = rollout.forks.filter(({ stage }) => stage === "Current");
@@ -264,7 +271,8 @@ describe("effective template target", () => {
 
     const afterMerge = structuredClone(facts);
     mergeReleasePr(afterMerge);
-    const merged = liveModel(afterMerge).rollout;
+    const collectedAfterMerge = await collectedLiveModel(afterMerge);
+    const merged = collectedAfterMerge.model.rollout;
     expect(merged).toMatchObject({
       target: {
         sha: rollout.target.sha,
@@ -276,6 +284,35 @@ describe("effective template target", () => {
     });
     expect(merged?.forks.filter(({ stage }) => stage === "Review")).toHaveLength(14);
     expect(merged?.forks.filter(({ stage }) => stage === "Current")).toHaveLength(3);
+    expect(reads.template.length).toBeGreaterThan(0);
+    expect(collectedAfterMerge.reads.template.length).toBeGreaterThan(0);
+  });
+
+  test("the collector proves a target when every fork marker is that target", async () => {
+    const facts = capturedLiveFacts();
+    const target = required(templateBase(facts));
+    for (const service of FLEET) {
+      const repo = required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]);
+      repo.marker = target.sha;
+      repo.prs = [];
+      repo.openPrs = 0;
+    }
+    const { model, reads } = await collectedLiveModel(facts);
+    expect(model.template.target).toMatchObject({
+      sha: target.sha,
+      at: target.at,
+      label: "v2.0.0 +7",
+    });
+    expect(model.template.rows).toHaveLength(17);
+    expect(model.template.rows.every(({ behind }) => behind === 0)).toBe(true);
+    expect(model.template.unmeasured).toBe(0);
+    expect(
+      reads.template.some(
+        (record) =>
+          record.object.startsWith(`files:repos/${TEMPLATE_REPO}/compare/`) &&
+          record.object.endsWith(`...${target.sha}`),
+      ),
+    ).toBe(true);
   });
 
   test.each([
@@ -585,9 +622,15 @@ function mergeReleasePr(facts: Facts) {
     at: "2026-12-10T17:00:00.000Z",
   };
   repo.head = { sha: release.sha, at: release.at };
+  repo.release = {
+    tag: "v2.1.0",
+    at: release.at,
+    url: `https://github.com/${TEMPLATE_REPO}/releases/tag/v2.1.0`,
+  };
   repo.prs = repo.prs.filter((pr) => pr.number !== 309);
   repo.openPrs = repo.prs.length;
-  template.mainAhead = (template.mainAhead ?? 0) + 1;
+  template.latestTag = "v2.1.0";
+  template.mainAhead = 0;
   template.files = {
     ...template.files,
     [release.sha]: ["CHANGELOG.md"],
@@ -602,4 +645,118 @@ function mergeReleasePr(facts: Facts) {
     evidence.head = release.sha;
     evidence.observedAt = LIVE_NOW.toISOString();
   }
+}
+
+async function collectedLiveModel(input: Facts) {
+  const facts = structuredClone(input);
+  const github = required(facts.github.data);
+  const exec = liveCollectorExec(facts);
+  const result = await readTemplate(liveContext, new Gh(exec), github.repos);
+  const { state: _state, reads, ...data } = result;
+  facts.template = { ...facts.template, data };
+  delete facts.template.error;
+  const evidence = { github: githubEvidence(facts), template: reads };
+  return {
+    facts,
+    reads: evidence,
+    model: buildModel(facts, LIVE_NOW, { reads: evidence }, liveContext),
+  };
+}
+
+function liveCollectorExec(facts: Facts): Exec {
+  const source = required(facts.template.data);
+  const github = required(facts.github.data);
+  const head = required(github.repos[TEMPLATE_REPO]?.head).sha;
+  const latest = required(github.repos[TEMPLATE_REPO]?.release).tag;
+  const tags = latest === "v2.1.0" ? ["v2.1.0", "v2.0.0"] : ["v2.0.0"];
+  const changes = new Map(
+    Object.values(source.compares)
+      .flatMap(({ changes }) => changes)
+      .map((change) => [change.sha, change]),
+  );
+  const labels = new Map<string, string>([
+    ...Object.entries(source.targets ?? {}),
+    ...Object.values(source.compares).map((compare) => [compare.marker, compare.label] as const),
+    [head, source.mainAhead === 0 ? latest : `${latest} +${source.mainAhead ?? 0}`],
+  ]);
+  const raw = (sha: string) => {
+    const found = changes.get(sha);
+    return {
+      sha,
+      parents: found?.parent ? [found.parent] : [`${sha}-parent`],
+      message: found?.pr
+        ? `Merge pull request #${found.pr} from Azure/sync\n\n${found.title}`
+        : (found?.title ?? sha),
+      date:
+        found?.at ??
+        (sha === head
+          ? required(github.repos[TEMPLATE_REPO]?.head).at
+          : "2026-12-09T00:00:00.000Z"),
+      url: found?.url ?? `https://github.com/${TEMPLATE_REPO}/commit/${sha}`,
+    };
+  };
+  const between = (base: string) => {
+    const direct = source.compares[base];
+    if (direct?.head === head) return direct.changes;
+    const out = [];
+    let cursor = head;
+    while (cursor !== base) {
+      const change = changes.get(cursor);
+      if (!change?.parent) return [];
+      out.push(change);
+      cursor = change.parent;
+    }
+    return out;
+  };
+  const position = (tag: string, sha: string) => {
+    const label = labels.get(sha);
+    const match = label?.match(/^(v\d+\.\d+\.\d+)(?: \+(\d+))?$/);
+    if (!match || match[1] !== tag) {
+      return { status: "behind", ahead_by: 0, behind_by: 1 };
+    }
+    const aheadBy = Number(match[2] ?? 0);
+    return {
+      status: aheadBy === 0 ? "identical" : "ahead",
+      ahead_by: aheadBy,
+      behind_by: 0,
+    };
+  };
+  const route = (path: string) => {
+    if (path.includes("/tags?")) return tags;
+    if (path.includes(".github/sync-config.json")) return source.synced ?? { dirs: [], files: [] };
+    if (path.includes("/git/trees/")) {
+      return {
+        truncated: false,
+        paths: [".github/CODEOWNERS", "NOTICE-OSDU-SPI"],
+      };
+    }
+    if (!path.includes("/compare/")) throw new Error(`unexpected template collector path ${path}`);
+    const key = required(path.split("/compare/")[1]?.split("?")[0]);
+    const [base, target] = key.split("...");
+    if (!base || !target) throw new Error(`invalid compare path ${path}`);
+    if (!path.includes("?per_page=100")) {
+      if (tags.includes(base)) return position(base, target);
+      return source.files?.[target] ?? [];
+    }
+    const commits = between(base);
+    return {
+      ...(base === head
+        ? { status: "identical", ahead_by: 0, behind_by: 0 }
+        : { status: "ahead", ahead_by: commits.length, behind_by: 0 }),
+      total_commits: commits.length,
+      commits: commits.map(({ sha }) => raw(sha)),
+      base_commit: raw(base),
+      files: source.compares[base]?.netPaths ?? [],
+    };
+  };
+  return {
+    runJSON: async <T>(_cmd: string, args: string[]) => ({
+      ok: true,
+      data: route(args[1] ?? "") as T,
+    }),
+    runText: async (_cmd, args) => {
+      const path = args[2] ?? "";
+      return { ok: true, data: JSON.stringify(route(path)) };
+    },
+  };
 }

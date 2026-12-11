@@ -346,6 +346,7 @@ export interface TemplateFacts {
   mainAhead?: number;
   compares: Record<string, TemplateCompare>;
   targets?: Record<string, string>;
+  markers?: Record<string, TemplateChange>;
   synced?: SyncedPaths;
   files?: Record<string, string[]>;
   templatePaths?: string[];

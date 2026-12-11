@@ -22,6 +22,7 @@ const positionSchema = z.object({
 });
 const compareSchema = positionSchema.extend({
   total_commits: z.int().nonnegative(), commits: z.array(commitSchema),
+  base_commit: commitSchema,
   files: z.array(z.string()).optional(),
 });
 const pathsSchema = z.object({ dirs: z.array(z.string()), files: z.array(z.string()) });
@@ -61,7 +62,7 @@ export interface TemplateRead extends TemplateFacts {
 const SYNC_CONFIG_JQ =
   '.content | gsub("\\n"; "") | @base64d | fromjson | .sync_rules | {dirs: [.directories[]?.path], files: ([.files[]?.path] + [.workflows.template_workflows[]?.path])}';
 const COMPARE_JQ =
-  "{status, ahead_by, behind_by, total_commits, files: [.files[]?.filename], commits: [.commits[] | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}]}";
+  "{status, ahead_by, behind_by, total_commits, files: [.files[]?.filename], base_commit: .base_commit | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}, commits: [.commits[] | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}]}";
 const POSITION_JQ = "{status, ahead_by, behind_by}";
 const TREE_JQ = "{truncated: (.truncated // false), paths: [.tree[]? | .path]}";
 const contentSchema = z.object({ text: z.string() });
@@ -202,6 +203,7 @@ export async function readTemplate(
   }
 
   const markers = [...new Set(ctx.fleet.forks.map((f) => repos[f.repo]?.marker).filter((m): m is string => !!m))];
+  const markerChanges: Record<string, TemplateChange> = {};
   for (const marker of markers) {
     const path = comparePath(marker, head);
     const prior = previous?.compares[marker];
@@ -236,13 +238,19 @@ export async function readTemplate(
         changes: firstParentChanges(head, cmp.commits),
         ...(cmp.files ? { netPaths: cmp.files } : {}),
       };
+      if (cmp.base_commit) markerChanges[marker] = changeOf(cmp.base_commit);
     } else if (prior) {
       facts.compares[marker] = prior;
     }
+    if (previous?.markers?.[marker]) markerChanges[marker] ??= previous.markers[marker];
   }
+  if (Object.keys(markerChanges).length > 0) facts.markers = markerChanges;
 
   facts.files = {};
-  const changes = Object.values(facts.compares).flatMap((c) => c.changes);
+  const changes = [
+    ...Object.values(facts.compares).flatMap((c) => c.changes),
+    ...Object.values(markerChanges),
+  ];
   for (const c of new Map(changes.map((c) => [c.sha, c])).values()) {
     if (!c.parent) continue;
     const path = comparePath(c.parent, c.sha);

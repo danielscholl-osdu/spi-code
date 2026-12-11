@@ -78,6 +78,23 @@ describe("Sync all forks", () => {
     expect(targets.map((t) => t.label).sort()).toEqual(["entitlements", "partition", "schema"]);
     expect(skipped).toEqual(["file (Sync Template running)"]);
   });
+
+  test("an uncomparable PR marker supplies no sync target", () => {
+    const m = model((f) => {
+      const partition = f.github.data?.repos["Azure/osdu-spi-partition"]?.prs.find(
+        (p) => p.number === 174,
+      );
+      if (partition) partition.headMarker = "uncomparable";
+    });
+    expect(m.rollout?.forks.find(({ service }) => service === "partition")).toMatchObject({
+      stage: "Not read",
+      onTarget: false,
+    });
+    const { targets } = syncTargets(m.template, FORKS);
+    expect(targets.map((target) => target.label)).not.toContain("partition");
+    const [sync] = rolloutActions(m.template, SWEPT, FIXTURE_NOW, FORKS);
+    expect(sync?.label).toBe("Sync all forks · 4");
+  });
 });
 
 describe("Roll out", () => {

@@ -431,9 +431,11 @@ export function buildRollout(input: {
       !!row.marker &&
       (
         t.history.indexOf(row.marker) >= 0 &&
-        t.history.indexOf(row.marker) < targetAt ||
+        0 < t.history.indexOf(row.marker) &&
+        t.history.indexOf(row.marker) <= targetAt ||
         markerAhead !== undefined &&
-        markerAhead < targetAt
+        0 < markerAhead &&
+        markerAhead <= targetAt
       );
     const markerUnread =
       row.behind === undefined ||

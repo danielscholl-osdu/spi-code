@@ -228,7 +228,28 @@ function recording() {
       } else if (path.includes("/actions/")) {
         data = { total: 0, runs: [] };
       } else if (path.includes("/compare/")) {
-        data = { status: "identical", ahead_by: 0, behind_by: 0, total_commits: 0, commits: [] };
+        const jq = args[args.indexOf("--jq") + 1] ?? "";
+        if (jq.startsWith("[.files")) {
+          data = [];
+        } else if (path.includes("?per_page=100")) {
+          const marker = /\/compare\/([^?]+)\.\.\./.exec(path)?.[1] ?? "head";
+          data = {
+            status: "identical",
+            ahead_by: 0,
+            behind_by: 0,
+            total_commits: 0,
+            commits: [],
+            base_commit: {
+              sha: marker,
+              parents: [`${marker}-parent`],
+              message: "docs: base",
+              date: START,
+              url: "",
+            },
+          };
+        } else {
+          data = { status: "identical", ahead_by: 0, behind_by: 0 };
+        }
       } else if (path.includes("sync-config.json")) {
         data = { dirs: [], files: [] };
       } else if (path.includes("/contents/ops/environments/shared.yaml?ref=")) {

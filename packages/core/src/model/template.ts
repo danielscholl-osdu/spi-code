@@ -20,6 +20,7 @@ import {
   prVerdict,
 } from "./checks.js";
 import type { LineModel } from "./lines.js";
+import { short } from "../util.js";
 import type { NextSyncProjection } from "./next-sync.js";
 import { nextFire, toCrons } from "./schedule.js";
 import { semverCmp } from "./stack.js";
@@ -194,14 +195,17 @@ export function templateMarkerRead(
 }
 
 function targetLabel(
-  latestTag: string | undefined,
-  mainAhead: number | undefined,
+  facts: TemplateFacts,
+  sha: string,
   newer: number,
   fallback: string,
 ): string {
-  if (!latestTag || mainAhead === undefined) return fallback;
-  const ahead = mainAhead - newer;
-  return ahead > 0 ? `${latestTag} +${ahead}` : latestTag;
+  const collected = facts.targets?.[sha] ?? facts.compares[sha]?.label;
+  if (collected) return collected;
+  if (!facts.latestTag || facts.mainAhead === undefined) return fallback;
+  const ahead = facts.mainAhead - newer;
+  if (ahead < 0) return fallback;
+  return ahead > 0 ? `${facts.latestTag} +${ahead}` : facts.latestTag;
 }
 
 /** Resolve the newest proved reaching commit and the first-parent chain that proves its ancestry. */
@@ -241,7 +245,8 @@ export function effectiveTemplateTarget(
     } else if (compare.marker === head.sha) ahead[compare.marker] = 0;
   }
   const history = histories.sort((a, b) => b.length - a.length)[0] ?? [];
-  const cursor = (sha: string): TemplateChange | undefined => changes.get(sha);
+  const cursor = (sha: string): TemplateChange | undefined =>
+    changes.get(sha) ?? facts.markers?.[sha];
   for (let at = 0; at < history.length; at++) {
     const change = cursor(history[at] as string);
     if (!change) return { history };
@@ -261,12 +266,7 @@ export function effectiveTemplateTarget(
         target: {
           sha: change.sha,
           at: change.at,
-          label: targetLabel(
-            facts.latestTag,
-            facts.mainAhead,
-            at,
-            change.sha,
-          ),
+          label: targetLabel(facts, change.sha, at, short(change.sha)),
         },
         history,
         ahead,
@@ -502,7 +502,12 @@ export function buildTemplate(
     : {
         target: {
           ...exactHead,
-          label: targetLabel(latestTag, facts?.mainAhead, 0, exactHead.sha),
+          label: targetLabel(
+            facts ?? { compares: {} },
+            exactHead.sha,
+            0,
+            exactHead.sha,
+          ),
         },
         history: [exactHead.sha],
         ahead: { [exactHead.sha]: 0 },

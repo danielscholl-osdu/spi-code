@@ -57,6 +57,7 @@ const compare = (
   behind_by: 0,
   total_commits: total,
   commits,
+  base_commit: commit("marker", ["marker-parent"], "fix: base"),
 });
 function routed(route: (path: string, jq: string | undefined) => unknown) {
   const calls: string[] = [];
@@ -281,6 +282,7 @@ test("a commit is named by the newest release it contains, even from a cached co
     if (path.includes("/git/trees/")) return { truncated: false, paths: [] };
     if (path.includes("?per_page=100&page=")) return compare([], 0);
     if (path.includes("/contents/")) return { dirs: [], files: [] };
+    if (path.includes("marker-parent...marker")) return [];
     if (failPositions && (path.endsWith(`...${marker}`) || path.endsWith(`...${target}`))) {
       return new Error("label offline");
     }
@@ -380,7 +382,7 @@ test("an Exec recording replays the template facts, sync paths and file reads", 
   expect(await readTemplate(ctx(), new Gh(replay), repos())).toEqual(result);
   replay.assertExhausted();
   expect(result.compares.marker?.changes.map((c) => c.pr)).toEqual([251]);
-  expect(result.files).toEqual({ head: ["pom.xml"] });
+  expect(result.files).toEqual({ head: ["pom.xml"], marker: ["pom.xml"] });
   expect(result.synced).toEqual({ dirs: [".github"], files: ["pom.xml"] });
 });
 
@@ -572,7 +574,7 @@ test("an early empty page fails explicitly, with no retainedFrom on a cold read"
 test("pruning keeps reused and refreshed entries and evicts the least recently used", async () => {
   const good = await readTemplate(ctx(), new Gh(routed(baseRoute).exec), repos());
   const used = Object.keys(good.state);
-  expect(used).toHaveLength(4);
+  expect(used).toHaveLength(5);
   const sync = used.find((k) => k.includes("/contents/")) ?? "";
   const failedSync = good.state[sync];
   if (!failedSync) throw new Error("no sync entry");
@@ -602,7 +604,7 @@ test("pruning keeps reused and refreshed entries and evicts the least recently u
   }
   expect(kept).not.toContain("legacy");
   expect(kept.filter((k) => k.startsWith("old-"))).toEqual(
-    Array.from({ length: 36 }, (_, i) => `old-${i + 9}`),
+    Array.from({ length: 35 }, (_, i) => `old-${i + 10}`),
   );
 });
 
