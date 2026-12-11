@@ -232,12 +232,12 @@ describe("each open request is counted once, where its member or nothing puts it
       "6 Nov",
       "storage",
       [
-        "0 blocked, 2+ to do, 3 open",
+        "0 blocked, 1+ to do, 3 open",
         "To do",
         "  gate1:storage | os-core-common 8.5.0 | 1 to upgrade",
-        "  rollout:storage | 1 to review",
         "Backlog",
         "  pulls:57 | Review required | 1 open",
+        "  pulls:61 | 1 open",
       ],
     ],
     [
@@ -245,12 +245,12 @@ describe("each open request is counted once, where its member or nothing puts it
       "6 Nov",
       "indexer",
       [
-        "0 blocked, 2+ to do, 3 open",
+        "0 blocked, 1+ to do, 3 open",
         "To do",
         "  gate1:indexer | os-core-common 8.5.0 | 1 to upgrade",
-        "  rollout:indexer | 1 to review",
         "Backlog",
         "  pulls:33 | Review required | 1 open",
+        "  pulls:61 | 1 open",
       ],
     ],
     [
@@ -258,11 +258,10 @@ describe("each open request is counted once, where its member or nothing puts it
       "6 Nov",
       "unit",
       [
-        "0 blocked, 1+ to do, 2 open",
-        "To do",
-        "  rollout:unit | 1 to review",
+        "0 blocked, 0+ to do, 2 open",
         "Backlog",
         "  pulls:21 | Review required | 1 open",
+        "  pulls:43 | 1 open",
       ],
     ],
   ])("%s", (_, sweep, fork, expected) => {
@@ -270,13 +269,13 @@ describe("each open request is counted once, where its member or nothing puts it
     expect(got).toEqual(expected);
   });
 
-  test("the template fan-out is one action on each fork", () => {
+  test("unread-review template PRs are not actions on the forks", () => {
     const found = [...pages("6 Nov", "unit", []).views].map(([fork, { work }]) => [
       fork,
       work?.sections.flatMap(({ rows }) => rows).filter(({ id }) => id === `rollout:${fork}`)
         .length,
     ]);
-    expect(found.filter(([, count]) => count === 1)).toHaveLength(13);
+    expect(found.filter(([, count]) => count === 1)).toHaveLength(0);
   });
 
   test.each<Case>([

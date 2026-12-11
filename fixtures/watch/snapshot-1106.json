@@ -690,492 +690,6 @@
             }
           }
         ]
-      },
-      {
-        "id": "waiting:rollout",
-        "section": "waiting",
-        "subject": "13 forks",
-        "headline": "Template 7d269b5 not synced yet",
-        "what": "Template sync",
-        "status": [
-          {
-            "n": 13,
-            "word": "to review"
-          }
-        ],
-        "forks": [
-          "partition",
-          "entitlements",
-          "legal",
-          "schema",
-          "file",
-          "storage",
-          "indexer",
-          "search",
-          "workflow",
-          "indexer-queue",
-          "unit",
-          "crs-catalog",
-          "crs-conversion"
-        ],
-        "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
-        "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-        "steps": ["Merge 5 approved template PRs"],
-        "age": "5h",
-        "rollout": {
-          "withoutPr": [],
-          "tally": [
-            {
-              "state": "to-review",
-              "forks": [
-                "partition",
-                "entitlements",
-                "legal",
-                "schema",
-                "file",
-                "storage",
-                "indexer",
-                "search",
-                "workflow",
-                "indexer-queue",
-                "unit",
-                "crs-catalog",
-                "crs-conversion"
-              ]
-            }
-          ]
-        },
-        "members": [
-          {
-            "id": "rollout:partition",
-            "ids": ["rollout:partition"],
-            "fork": "partition",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-partition/pull/220",
-            "primary": {
-              "label": "PR #220",
-              "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:03:42Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:entitlements",
-            "ids": ["rollout:entitlements"],
-            "fork": "entitlements",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
-            "primary": {
-              "label": "PR #123",
-              "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:11:20Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:legal",
-            "ids": ["rollout:legal"],
-            "fork": "legal",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-legal/pull/66",
-            "primary": {
-              "label": "PR #66",
-              "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:11:14Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:schema",
-            "ids": ["rollout:schema"],
-            "fork": "schema",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-schema/pull/81",
-            "primary": {
-              "label": "PR #81",
-              "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:13:54Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:file",
-            "ids": ["rollout:file"],
-            "fork": "file",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-file/pull/93",
-            "primary": {
-              "label": "PR #93",
-              "url": "https://github.com/Azure/osdu-spi-file/pull/93",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:10:29Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:storage",
-            "ids": ["rollout:storage"],
-            "fork": "storage",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-storage/pull/61",
-            "primary": {
-              "label": "PR #61",
-              "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:08:35Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:indexer",
-            "ids": ["rollout:indexer"],
-            "fork": "indexer",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-indexer/pull/61",
-            "primary": {
-              "label": "PR #61",
-              "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:07:07Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:search",
-            "ids": ["rollout:search"],
-            "fork": "search",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-search/pull/61",
-            "primary": {
-              "label": "PR #61",
-              "url": "https://github.com/Azure/osdu-spi-search/pull/61",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:17:26Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:workflow",
-            "ids": ["rollout:workflow"],
-            "fork": "workflow",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-workflow/pull/51",
-            "primary": {
-              "label": "PR #51",
-              "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:15:40Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:indexer-queue",
-            "ids": ["rollout:indexer-queue"],
-            "fork": "indexer-queue",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
-            "primary": {
-              "label": "PR #61",
-              "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:04:55Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:unit",
-            "ids": ["rollout:unit"],
-            "fork": "unit",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-unit/pull/43",
-            "primary": {
-              "label": "PR #43",
-              "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:11:54Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:crs-catalog",
-            "ids": ["rollout:crs-catalog"],
-            "fork": "crs-catalog",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
-            "primary": {
-              "label": "PR #43",
-              "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:12:11Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "rollout:crs-conversion",
-            "ids": ["rollout:crs-conversion"],
-            "fork": "crs-conversion",
-            "station": "template",
-            "home": "engineering",
-            "subject": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
-            "primary": {
-              "label": "PR #30",
-              "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
-              "kind": "pr"
-            },
-            "since": "2026-11-06T08:13:48Z",
-            "age": "5h",
-            "cause": "Review the template sync PR.",
-            "effect": "",
-            "steps": [],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          }
-        ]
       }
     ],
     "today": {
@@ -1353,12 +867,11 @@
             "workflow",
             "indexer-queue",
             "unit",
-            "crs-catalog",
             "crs-conversion"
           ],
           "stopped": ["entitlements"],
           "rest": {
-            "forks": [],
+            "forks": ["crs-catalog"],
             "stations": [
               {
                 "count": 0,
@@ -1395,8 +908,8 @@
                 "waitingOnPerson": []
               },
               {
-                "count": 0,
-                "forks": [],
+                "count": 1,
+                "forks": ["crs-catalog"],
                 "notRead": [],
                 "id": "main",
                 "stopped": [],
@@ -1408,14 +921,14 @@
             ],
             "doors": [
               {
-                "count": 0,
-                "forks": [],
+                "count": 1,
+                "forks": ["crs-catalog"],
                 "notRead": [],
                 "id": "template"
               },
               {
-                "count": 0,
-                "forks": [],
+                "count": 1,
+                "forks": ["crs-catalog"],
                 "notRead": [],
                 "id": "release"
               },
@@ -2036,8 +1549,8 @@
         "sub": "0 of 13 merged · 0 of 5 lanes busy",
         "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
         "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-        "next": "Merge 5 approved template PRs",
-        "verb": "Merge",
+        "next": "Nothing ready yet",
+        "verb": "Watch",
         "evidence": [
           {
             "label": "main 7d269b5",
@@ -2064,7 +1577,7 @@
             "text": ".azuredevops/component-governance.yml · acceptance-resolver action · component-governance action · validate.yml"
           }
         ],
-        "actor": "operator",
+        "actor": "system",
         "attention": "surface",
         "owned": false
       },
@@ -9960,6 +9473,122 @@
               "excludedUnread": 13,
               "unreadTargets": 0,
               "reason": "every fork is on v1.4.0 +80 or its PR carries it"
+            },
+            "stages": [
+              {
+                "service": "partition",
+                "stage": "Review"
+              },
+              {
+                "service": "entitlements",
+                "stage": "Review"
+              },
+              {
+                "service": "legal",
+                "stage": "Review"
+              },
+              {
+                "service": "schema",
+                "stage": "Review"
+              },
+              {
+                "service": "file",
+                "stage": "Review"
+              },
+              {
+                "service": "storage",
+                "stage": "Review"
+              },
+              {
+                "service": "indexer",
+                "stage": "Review"
+              },
+              {
+                "service": "search",
+                "stage": "Review"
+              },
+              {
+                "service": "workflow",
+                "stage": "Review"
+              },
+              {
+                "service": "indexer-queue",
+                "stage": "Review"
+              },
+              {
+                "service": "unit",
+                "stage": "Review"
+              },
+              {
+                "service": "crs-catalog",
+                "stage": "Review"
+              },
+              {
+                "service": "crs-conversion",
+                "stage": "Review"
+              }
+            ],
+            "gates": [
+              {
+                "service": "partition",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "entitlements",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "legal",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "schema",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "file",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "storage",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "indexer",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "search",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "workflow",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "indexer-queue",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "unit",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "crs-catalog",
+                "gates": ["review not read"]
+              },
+              {
+                "service": "crs-conversion",
+                "gates": ["review not read"]
+              }
+            ],
+            "move": {
+              "next": "wait",
+              "headline": "Nothing ready yet",
+              "line": "",
+              "count": 0,
+              "forks": [],
+              "atLeast": false
             }
           },
           "runs": {
@@ -10083,7 +9712,7 @@
           "theme": "rollout",
           "scope": [],
           "itemIds": ["rollout"],
-          "verb": "Merge",
+          "verb": "Watch",
           "text": "Rollout to template 7d269b5"
         },
         {
@@ -10644,8 +10273,8 @@
             "sub": "0 of 13 merged · 0 of 5 lanes busy",
             "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
             "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-            "next": "Merge 5 approved template PRs",
-            "verb": "Merge",
+            "next": "Nothing ready yet",
+            "verb": "Watch",
             "evidence": [
               {
                 "label": "main 7d269b5",
@@ -10672,7 +10301,7 @@
                 "text": ".azuredevops/component-governance.yml · acceptance-resolver action · component-governance action · validate.yml"
               }
             ],
-            "actor": "operator",
+            "actor": "system",
             "attention": "surface",
             "owned": false,
             "group": "New"
@@ -12830,8 +12459,7 @@
                 "number": 220,
                 "url": "https://github.com/Azure/osdu-spi-partition/pull/220"
               }
-            ],
-            "row": "rollout:partition"
+            ]
           },
           {
             "id": "release",
@@ -12884,24 +12512,6 @@
             "next": "Add schemathesis-tests to top_level in .github/upstream-filter.yml before the next Sync Upstream."
           },
           {
-            "id": "rollout:partition",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #220",
-                "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:03:42Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "can:releases:https://github.com/Azure/osdu-spi-partition/pull/198",
             "section": "can-wait",
             "headline": "Chore: release 1.3.4",
@@ -12938,7 +12548,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -12989,12 +12599,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "partition's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:partition"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -13061,7 +12671,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -13111,29 +12721,6 @@
                   "next": "Add schemathesis-tests to top_level in .github/upstream-filter.yml before the next Sync Upstream.",
                   "item": "radar:partition",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:partition",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #220",
-                    "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:03:42Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -13396,7 +12983,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -13405,36 +12992,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:partition",
-                  "ids": ["pulls:220", "https://github.com/Azure/osdu-spi-partition/pull/220"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #220",
-                    "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:03:42Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -13468,6 +13025,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:220",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-partition/pull/220",
+                    "can:repositories:https://github.com/Azure/osdu-spi-partition/pull/220"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #220",
+                    "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:03:42Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 },
                 {
                   "id": "pulls:218",
@@ -14896,9 +14478,7 @@
                 "passed": 15,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 218,
@@ -16326,8 +15906,7 @@
                 "number": 123,
                 "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123"
               }
-            ],
-            "row": "rollout:entitlements"
+            ]
           },
           {
             "id": "release",
@@ -16397,29 +15976,11 @@
             "since": "2026-10-20T18:45:39Z",
             "age": "16d",
             "next": "Open the failed job (📊 Code Coverage, step Setup Maven); the reason is in the cause above."
-          },
-          {
-            "id": "rollout:entitlements",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #123",
-                "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:11:20Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
           }
         ],
         "mark": {
           "kind": "count",
-          "count": 3,
+          "count": 2,
           "tone": "error"
         }
       },
@@ -16472,12 +16033,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "entitlements's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:entitlements"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -16541,7 +16102,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -16642,29 +16203,6 @@
                   ],
                   "next": "Open the failed job (📊 Code Coverage, step Setup Maven).",
                   "item": "release-red:Azure/osdu-spi-entitlements#89"
-                },
-                {
-                  "id": "rollout:entitlements",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #123",
-                    "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:11:20Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -16951,7 +16489,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 2,
+              "n": 1,
               "atLeast": true
             },
             "open": {
@@ -17048,19 +16586,27 @@
                     }
                   ],
                   "item": "release-red:Azure/osdu-spi-entitlements#89"
-                },
+                }
+              ]
+            },
+            {
+              "id": "can-wait",
+              "label": "Backlog",
+              "rows": [
                 {
-                  "id": "rollout:entitlements",
-                  "ids": ["pulls:123", "https://github.com/Azure/osdu-spi-entitlements/pull/123"],
+                  "id": "pulls:123",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-entitlements/pull/123",
+                    "can:repositories:https://github.com/Azure/osdu-spi-entitlements/pull/123"
+                  ],
                   "icon": "layers",
-                  "tone": "warn",
                   "status": [
                     {
                       "count": {
                         "n": 1,
                         "atLeast": false
                       },
-                      "word": "to review"
+                      "word": "open"
                     }
                   ],
                   "link": {
@@ -17069,7 +16615,6 @@
                     "kind": "pr"
                   },
                   "at": "2026-11-06T08:11:20Z",
-                  "age": "5h",
                   "part": "Template PR",
                   "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
@@ -18384,9 +17929,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 89,
@@ -19796,8 +19339,7 @@
                 "number": 66,
                 "url": "https://github.com/Azure/osdu-spi-legal/pull/66"
               }
-            ],
-            "row": "rollout:legal"
+            ]
           },
           {
             "id": "release",
@@ -19854,24 +19396,6 @@
             "next": "Upgrade os-core-common 8.4.1-boot4-SNAPSHOT on the fork before the next Sync Upstream carries it."
           },
           {
-            "id": "rollout:legal",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #66",
-                "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:11:14Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "can:releases:https://github.com/Azure/osdu-spi-legal/pull/48",
             "section": "can-wait",
             "headline": "Chore: release 1.2.2",
@@ -19891,7 +19415,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -19942,12 +19466,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "legal's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:legal"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -20011,7 +19535,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -20097,29 +19621,6 @@
                   "next": "Upgrade os-core-common 8.4.1-boot4-SNAPSHOT on the fork before the next Sync Upstream carries it.",
                   "item": "radar:legal",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:legal",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #66",
-                    "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:11:14Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -20285,7 +19786,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -20294,36 +19795,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:legal",
-                  "ids": ["pulls:66", "https://github.com/Azure/osdu-spi-legal/pull/66"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #66",
-                    "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:11:14Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -20357,6 +19828,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:66",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-legal/pull/66",
+                    "can:repositories:https://github.com/Azure/osdu-spi-legal/pull/66"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #66",
+                    "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:11:14Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -21906,9 +21402,7 @@
                 "passed": 14,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 48,
@@ -22801,8 +22295,7 @@
                 "number": 81,
                 "url": "https://github.com/Azure/osdu-spi-schema/pull/81"
               }
-            ],
-            "row": "rollout:schema"
+            ]
           },
           {
             "id": "release",
@@ -22854,24 +22347,6 @@
             "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
           },
           {
-            "id": "rollout:schema",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #81",
-                "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:13:54Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "can:releases:https://github.com/Azure/osdu-spi-schema/pull/40",
             "section": "can-wait",
             "headline": "Chore: release 1.2.1",
@@ -22891,7 +22366,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -22942,12 +22417,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "schema's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:schema"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -23011,7 +22486,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -23092,29 +22567,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
                   "item": "radar:schema",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:schema",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #81",
-                    "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:13:54Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -23280,7 +22732,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -23289,36 +22741,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:schema",
-                  "ids": ["pulls:81", "https://github.com/Azure/osdu-spi-schema/pull/81"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #81",
-                    "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:13:54Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -23352,6 +22774,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:81",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-schema/pull/81",
+                    "can:repositories:https://github.com/Azure/osdu-spi-schema/pull/81"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #81",
+                    "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:13:54Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -24842,9 +24289,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 40,
@@ -25825,8 +25270,7 @@
                 "number": 93,
                 "url": "https://github.com/Azure/osdu-spi-file/pull/93"
               }
-            ],
-            "row": "rollout:file"
+            ]
           },
           {
             "id": "release",
@@ -25873,24 +25317,6 @@
             "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
           },
           {
-            "id": "rollout:file",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #93",
-                "url": "https://github.com/Azure/osdu-spi-file/pull/93",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:10:29Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "can:releases:https://github.com/Azure/osdu-spi-file/pull/55",
             "section": "can-wait",
             "headline": "Chore: release 1.2.1",
@@ -25909,7 +25335,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -25960,12 +25386,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "file's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:file"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -26029,7 +25455,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -26103,29 +25529,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
                   "item": "radar:file",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:file",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #93",
-                    "url": "https://github.com/Azure/osdu-spi-file/pull/93",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:10:29Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -26286,7 +25689,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -26295,36 +25698,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:file",
-                  "ids": ["pulls:93", "https://github.com/Azure/osdu-spi-file/pull/93"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #93",
-                    "url": "https://github.com/Azure/osdu-spi-file/pull/93",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:10:29Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -26353,6 +25726,31 @@
                   "at": "2026-10-14T00:40:38Z",
                   "part": "Release PR",
                   "what": "chore: release 1.2.1"
+                },
+                {
+                  "id": "pulls:93",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-file/pull/93",
+                    "can:repositories:https://github.com/Azure/osdu-spi-file/pull/93"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #93",
+                    "url": "https://github.com/Azure/osdu-spi-file/pull/93",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:10:29Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -27702,9 +27100,7 @@
                 "passed": 14,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 55,
@@ -28843,8 +28239,7 @@
                 "number": 61,
                 "url": "https://github.com/Azure/osdu-spi-storage/pull/61"
               }
-            ],
-            "row": "rollout:storage"
+            ]
           },
           {
             "id": "release",
@@ -28897,24 +28292,6 @@
             "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58. Review the sync PR on GitHub and merge it."
           },
           {
-            "id": "rollout:storage",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #61",
-                "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:08:35Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "can:releases:https://github.com/Azure/osdu-spi-storage/pull/57",
             "section": "can-wait",
             "headline": "Chore: release 1.4.2",
@@ -28934,7 +28311,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -28985,12 +28362,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "storage's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:storage"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -29054,7 +28431,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -29138,29 +28515,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
                   "item": "gate1:storage",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:storage",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:08:35Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -29326,7 +28680,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 2,
+              "n": 1,
               "atLeast": true
             },
             "open": {
@@ -29409,30 +28763,6 @@
                   ],
                   "item": "gate1:storage",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:storage",
-                  "ids": ["pulls:61", "https://github.com/Azure/osdu-spi-storage/pull/61"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:08:35Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -29469,6 +28799,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:61",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-storage/pull/61",
+                    "can:repositories:https://github.com/Azure/osdu-spi-storage/pull/61"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:08:35Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -31575,9 +30930,7 @@
                 "passed": 14,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 58,
@@ -32470,8 +31823,7 @@
                 "number": 61,
                 "url": "https://github.com/Azure/osdu-spi-indexer/pull/61"
               }
-            ],
-            "row": "rollout:indexer"
+            ]
           },
           {
             "id": "release",
@@ -32529,24 +31881,6 @@
             "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58. Review the sync PR on GitHub and merge it."
           },
           {
-            "id": "rollout:indexer",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #61",
-                "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:07:07Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "port:unit",
             "section": "shared",
             "headline": "12 upstream provider changes to port",
@@ -32598,7 +31932,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -32649,12 +31983,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "indexer's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:indexer"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -32718,7 +32052,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -32814,29 +32148,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
                   "item": "gate1:indexer",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:indexer",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:07:07Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -33045,7 +32356,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 2,
+              "n": 1,
               "atLeast": true
             },
             "open": {
@@ -33140,30 +32451,6 @@
                   ],
                   "item": "gate1:indexer",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:indexer",
-                  "ids": ["pulls:61", "https://github.com/Azure/osdu-spi-indexer/pull/61"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:07:07Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -33200,6 +32487,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:61",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-indexer/pull/61",
+                    "can:repositories:https://github.com/Azure/osdu-spi-indexer/pull/61"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:07:07Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -35118,9 +34430,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 58,
@@ -35997,8 +35307,7 @@
                 "number": 61,
                 "url": "https://github.com/Azure/osdu-spi-search/pull/61"
               }
-            ],
-            "row": "rollout:search"
+            ]
           },
           {
             "id": "release",
@@ -36043,24 +35352,6 @@
             "since": "2026-09-15T14:42:23.000+00:00",
             "age": "51d",
             "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
-          },
-          {
-            "id": "rollout:search",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #61",
-                "url": "https://github.com/Azure/osdu-spi-search/pull/61",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:17:26Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
           },
           {
             "id": "port:unit",
@@ -36114,7 +35405,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -36165,12 +35456,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "search's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:search"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -36234,7 +35525,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -36308,29 +35599,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
                   "item": "radar:search",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:search",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-search/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:17:26Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -36539,7 +35807,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -36548,36 +35816,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:search",
-                  "ids": ["pulls:61", "https://github.com/Azure/osdu-spi-search/pull/61"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-search/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:17:26Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -36611,6 +35849,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:61",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-search/pull/61",
+                    "can:repositories:https://github.com/Azure/osdu-spi-search/pull/61"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-search/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:17:26Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -38423,9 +37686,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 29,
@@ -39296,8 +38557,7 @@
                 "number": 51,
                 "url": "https://github.com/Azure/osdu-spi-workflow/pull/51"
               }
-            ],
-            "row": "rollout:workflow"
+            ]
           },
           {
             "id": "release",
@@ -39342,24 +38602,6 @@
             "since": "2026-09-23T14:35:24.000+00:00",
             "age": "43d",
             "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
-          },
-          {
-            "id": "rollout:workflow",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #51",
-                "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:15:40Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
           },
           {
             "id": "port:unit",
@@ -39413,7 +38655,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -39464,12 +38706,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "workflow's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:workflow"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -39533,7 +38775,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -39607,29 +38849,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
                   "item": "radar:workflow",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:workflow",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #51",
-                    "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:15:40Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -39838,7 +39057,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -39847,36 +39066,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:workflow",
-                  "ids": ["pulls:51", "https://github.com/Azure/osdu-spi-workflow/pull/51"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #51",
-                    "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:15:40Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -39910,6 +39099,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:51",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-workflow/pull/51",
+                    "can:repositories:https://github.com/Azure/osdu-spi-workflow/pull/51"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #51",
+                    "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:15:40Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -41366,9 +40580,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 38,
@@ -42118,8 +41330,7 @@
                 "number": 61,
                 "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61"
               }
-            ],
-            "row": "rollout:indexer-queue"
+            ]
           },
           {
             "id": "release",
@@ -42164,24 +41375,6 @@
             "next": "Review the sync PR on GitHub and merge it."
           },
           {
-            "id": "rollout:indexer-queue",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #61",
-                "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:04:55Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
-          {
             "id": "can:releases:https://github.com/Azure/osdu-spi-indexer-queue/pull/45",
             "section": "can-wait",
             "headline": "Chore: release 1.5.0",
@@ -42201,7 +41394,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -42245,12 +41438,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "indexer-queue's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:indexer-queue"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -42314,7 +41507,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -42358,29 +41551,6 @@
                   "what": "3 commits",
                   "item": "gate1:indexer-queue",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:indexer-queue",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:04:55Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -42589,7 +41759,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 2,
+              "n": 1,
               "atLeast": true
             },
             "open": {
@@ -42633,30 +41803,6 @@
                   "what": "Sync with upstream 606c103b",
                   "item": "gate1:indexer-queue",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:indexer-queue",
-                  "ids": ["pulls:61", "https://github.com/Azure/osdu-spi-indexer-queue/pull/61"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:04:55Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -42693,6 +41839,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:61",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
+                    "can:repositories:https://github.com/Azure/osdu-spi-indexer-queue/pull/61"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #61",
+                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:04:55Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -43620,9 +42791,7 @@
                 "passed": 14,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 58,
@@ -44514,8 +43683,7 @@
                 "number": 43,
                 "url": "https://github.com/Azure/osdu-spi-unit/pull/43"
               }
-            ],
-            "row": "rollout:unit"
+            ]
           },
           {
             "id": "release",
@@ -44565,24 +43733,6 @@
             "since": "2026-09-18T13:46:20.000+00:00",
             "age": "49d",
             "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
-          },
-          {
-            "id": "rollout:unit",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #43",
-                "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:11:54Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
           },
           {
             "id": "port:unit",
@@ -44636,7 +43786,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -44687,12 +43837,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "unit's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:unit"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -44756,7 +43906,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -44841,29 +43991,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
                   "item": "radar:unit",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:unit",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #43",
-                    "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:11:54Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -45072,7 +44199,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -45081,36 +44208,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:unit",
-                  "ids": ["pulls:43", "https://github.com/Azure/osdu-spi-unit/pull/43"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #43",
-                    "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:11:54Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -45144,6 +44241,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:43",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-unit/pull/43",
+                    "can:repositories:https://github.com/Azure/osdu-spi-unit/pull/43"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #43",
+                    "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:11:54Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -46450,9 +45572,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 21,
@@ -47138,8 +46258,7 @@
                 "number": 43,
                 "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43"
               }
-            ],
-            "row": "rollout:crs-catalog"
+            ]
           },
           {
             "id": "release",
@@ -47165,24 +46284,6 @@
         ],
         "openPrTotal": 2,
         "overview": [
-          {
-            "id": "rollout:crs-catalog",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #43",
-                "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:12:11Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
-          },
           {
             "id": "port:unit",
             "section": "shared",
@@ -47234,9 +46335,7 @@
           }
         ],
         "mark": {
-          "kind": "count",
-          "count": 1,
-          "tone": "warning"
+          "kind": "unread"
         }
       },
       "view": {
@@ -47286,12 +46385,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "crs-catalog's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:crs-catalog"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -47355,7 +46454,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 1,
+            "n": 0,
             "atLeast": true
           }
         },
@@ -47374,36 +46473,8 @@
           }
         ],
         "overview": {
+          "calm": "partial",
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:crs-catalog",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #43",
-                    "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:12:11Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
-                }
-              ]
-            },
             {
               "id": "moving",
               "label": "Automation",
@@ -47782,7 +46853,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -47791,36 +46862,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:crs-catalog",
-                  "ids": ["pulls:43", "https://github.com/Azure/osdu-spi-crs-catalog/pull/43"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #43",
-                    "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:12:11Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -47854,6 +46895,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:43",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
+                    "can:repositories:https://github.com/Azure/osdu-spi-crs-catalog/pull/43"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #43",
+                    "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:12:11Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -49194,9 +48260,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 19,
@@ -49880,8 +48944,7 @@
                 "number": 30,
                 "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30"
               }
-            ],
-            "row": "rollout:crs-conversion"
+            ]
           },
           {
             "id": "release",
@@ -49926,24 +48989,6 @@
             "since": "2026-09-17T15:59:17.000+00:00",
             "age": "49d",
             "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
-          },
-          {
-            "id": "rollout:crs-conversion",
-            "section": "waiting",
-            "headline": "Template 7d269b5 not synced yet",
-            "cause": "",
-            "effect": "",
-            "steps": [],
-            "links": [
-              {
-                "label": "PR #30",
-                "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
-                "kind": "pr"
-              }
-            ],
-            "since": "2026-11-06T08:13:48Z",
-            "age": "5h",
-            "next": "Review the template sync PR."
           },
           {
             "id": "port:unit",
@@ -49997,7 +49042,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 2,
+          "count": 1,
           "tone": "warning"
         }
       },
@@ -50048,12 +49093,12 @@
           },
           {
             "id": "template",
-            "value": "To review",
-            "tone": "warn",
+            "value": "?",
+            "unread": true,
             "gap": "crs-conversion's approvals",
             "target": {
-              "kind": "row",
-              "id": "rollout:crs-conversion"
+              "kind": "tab",
+              "id": "pulls"
             }
           },
           {
@@ -50117,7 +49162,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 2,
+            "n": 1,
             "atLeast": true
           }
         },
@@ -50195,29 +49240,6 @@
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
                   "item": "radar:crs-conversion",
                   "tabs": ["upstream"]
-                },
-                {
-                  "id": "rollout:crs-conversion",
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #30",
-                    "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:13:48Z",
-                  "age": "5h",
-                  "part": "Template sync",
-                  "what": "Template 7d269b5"
                 }
               ]
             },
@@ -50426,7 +49448,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 0,
               "atLeast": true
             },
             "open": {
@@ -50435,36 +49457,6 @@
             }
           },
           "sections": [
-            {
-              "id": "waiting",
-              "label": "To do",
-              "rows": [
-                {
-                  "id": "rollout:crs-conversion",
-                  "ids": ["pulls:30", "https://github.com/Azure/osdu-spi-crs-conversion/pull/30"],
-                  "icon": "layers",
-                  "tone": "warn",
-                  "status": [
-                    {
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "word": "to review"
-                    }
-                  ],
-                  "link": {
-                    "label": "PR #30",
-                    "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
-                    "kind": "pr"
-                  },
-                  "at": "2026-11-06T08:13:48Z",
-                  "age": "5h",
-                  "part": "Template PR",
-                  "what": "chore(template-sync): sync template updates 2026-11-06"
-                }
-              ]
-            },
             {
               "id": "can-wait",
               "label": "Backlog",
@@ -50498,6 +49490,31 @@
                       "text": "Review required"
                     }
                   ]
+                },
+                {
+                  "id": "pulls:30",
+                  "ids": [
+                    "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
+                    "can:repositories:https://github.com/Azure/osdu-spi-crs-conversion/pull/30"
+                  ],
+                  "icon": "layers",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "open"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #30",
+                    "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-06T08:13:48Z",
+                  "part": "Template PR",
+                  "what": "chore(template-sync): sync template updates 2026-11-06"
                 }
               ]
             },
@@ -51697,9 +50714,7 @@
                 "passed": 16,
                 "skipped": 6,
                 "failed": []
-              },
-              "gate": "Template 7d269b5 not synced yet",
-              "waiting": true
+              }
             },
             {
               "number": 17,
@@ -62745,216 +61760,6 @@
       "path": "/briefing/lines/6/members/0",
       "areas": ["github", "upstream"],
       "attributed": "item"
-    },
-    {
-      "path": "/briefing/lines/7",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/0",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/1",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/2",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/3",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/4",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/5",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/6",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/7",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/8",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/9",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/10",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/11",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/7/members/12",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
     },
     {
       "path": "/briefing/themes/0",

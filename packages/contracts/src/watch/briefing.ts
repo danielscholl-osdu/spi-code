@@ -693,6 +693,7 @@ export const TodayMemberSchema = z.strictObject({
 export const TodayStatusSchema = z.strictObject({
   n: z.int().nonnegative(),
   word: z.string(),
+  atLeast: z.boolean().optional(),
 });
 export const TodayLineSchema = z.strictObject({
   id: IdentifierSchema,

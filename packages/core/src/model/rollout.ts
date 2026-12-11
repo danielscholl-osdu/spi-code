@@ -154,8 +154,6 @@ export interface RolloutModel {
   };
 }
 
-// A main run started this long after a merge is the merge's own run.
-const MERGE_RUN_MS = 15 * 60_000;
 // A stop counts for merges this recent; older red mains are the line's own item.
 const STOP_WINDOW_MS = 7 * 86_400_000;
 // A finished rollout stays on the board this long, to offer Fleet Release.
@@ -173,12 +171,12 @@ function lastMerge(past: readonly PastPrFact[] | undefined): PastPrFact | undefi
     .sort((a, b) => Date.parse(b.mergedAt as string) - Date.parse(a.mergedAt as string))[0];
 }
 
-// The main run the merge pushed, while nothing has pushed to main since.
+// The newest main run since the merge; a later push may have superseded the merge run.
 function mergeRun(runs: ForkRuns | undefined, mergedAt: string): RunFact | undefined {
   const latest = runs?.main[0];
   if (!latest) return undefined;
   const lag = Date.parse(latest.createdAt) - Date.parse(mergedAt);
-  return lag >= -60_000 && lag <= MERGE_RUN_MS ? latest : undefined;
+  return lag >= -60_000 ? latest : undefined;
 }
 
 function lastGoodBefore(runs: ForkRuns | undefined, at: string): RolloutFork["lastGood"] {
@@ -592,10 +590,10 @@ export function buildRollout(input: {
           : retarget && stops.some((f) => !f.carries)
             ? "retarget"
             : "stopped"
-        : reviewNext.length > 0
-          ? "review"
-          : mergeNext.length > 0
-            ? "merge"
+        : mergeNext.length > 0
+          ? "merge"
+          : reviewNext.length > 0
+            ? "review"
           : dispatchNext.length > 0
             ? phase === "ready"
               ? "start"

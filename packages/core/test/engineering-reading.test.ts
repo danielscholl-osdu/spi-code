@@ -574,7 +574,7 @@ describe("Template reading", () => {
     const later = merged("completed", "success", true);
     expect(
       later.model.rollout?.forks.find((fork) => fork.service === "partition")?.mainRun,
-    ).toBeUndefined();
+    ).toMatchObject({ status: "completed", conclusion: "success" });
     expect(engineeringReading(later).tiles[0].value).toBe("1 of 13");
     expect(engineeringReading(later).verifiedTemplate?.verified).toBe(1);
     const stale = merged("completed", "success", true, true);

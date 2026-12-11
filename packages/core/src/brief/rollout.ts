@@ -267,7 +267,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
             ? `Held: ${r.held ?? "the environment is not ready"}`
             : r.next === "release"
               ? "Rollout done"
-              : "Nothing to press yet";
+              : "Nothing ready yet";
   return {
     next: r.next,
     headline,

@@ -163,7 +163,7 @@
     "class": "ROLLOUT",
     "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
     "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-    "next": "Merge 5 approved template PRs",
+    "next": "Nothing ready yet",
     "why": "Main: 7d269b5 · v1.4.0 +80; Forks on: 5398e93 · 1 merge behind",
     "evidence": [],
     "notRead": [],

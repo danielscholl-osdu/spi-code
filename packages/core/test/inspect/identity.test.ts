@@ -28,7 +28,7 @@ import { FIXTURE_NOW, fixtureFacts, laneFacts } from "../harness.js";
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
   models: "3cce8f0a6780ec992f157c89425ab061e994c26175aa87c73f0c03b61a3b31f9",
-  inspections: "4249a6d5dbcc58fa5165445f57c1e5ba507ab21bbc618f15f1270caffa0e944a",
+  inspections: "7bcbaf5374f10c3831f09c31af7600546d1a969a988f1fa7ee673125af360d2c",
   actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",
 };

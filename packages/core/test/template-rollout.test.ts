@@ -3,17 +3,19 @@
 
 import { describe, expect, test } from "vitest";
 import { flowActions } from "../src/act/flow.js";
+import { buildBriefing } from "../src/brief/index.js";
+import { todayLines } from "../src/brief/lines.js";
+import { rolloutVisual } from "../src/brief/place-visuals.js";
 import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
 import type { Facts } from "../src/facts.js";
 import { buildModel } from "../src/model/index.js";
 import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
 import { heldBecause, heldGates } from "../src/model/template.js";
 import { fixtureContext } from "./briefing-setup.js";
-import { merged, ready, settled } from "./flow-states.js";
+import { heldFacts, job, merged, ready, settled } from "./flow-states.js";
 import { FIXTURE_NOW, fixtureFacts } from "./harness.js";
 
-function exactMain(): Facts {
-  const facts = settled(fixtureFacts());
+function exactMain(facts = settled(fixtureFacts())): Facts {
   const head = facts.github.data?.repos["Azure/osdu-spi"]?.head?.sha;
   if (!head) throw new Error("fixture has a template head");
   for (const repo of Object.values(facts.github.data?.repos ?? {})) {
@@ -78,6 +80,16 @@ describe("template rollout stages and gates", () => {
       (facts: Facts) => {
         ready(facts, "legal");
         templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
+      },
+    ],
+    [
+      "Review",
+      "an unread review decision stays gated when merge state is BLOCKED",
+      (facts: Facts) => {
+        ready(facts, "legal");
+        const pr = templatePr(facts, "legal");
+        delete pr.reviewDecision;
+        pr.mergeState = "BLOCKED";
       },
     ],
     [
@@ -211,14 +223,36 @@ describe("template rollout stages and gates", () => {
       expect.arrayContaining(["checks not read", "review not read", "mergeability not read"]),
     );
   });
+
+  test("a later green main run makes an on-target fork Current", () => {
+    const facts = exactMain();
+    merged(facts, "legal", {}, 60);
+    const runs = facts.runs.data?.["Azure/osdu-spi-legal"]?.main;
+    const mergeRun = runs?.[0];
+    if (!runs || !mergeRun) throw new Error("fixture has legal's merge run");
+    const later = {
+      ...mergeRun,
+      id: mergeRun.id + 1,
+      createdAt: new Date(FIXTURE_NOW.getTime() - 30 * 60_000).toISOString(),
+      updatedAt: FIXTURE_NOW.toISOString(),
+      sha: "later-green-main",
+    };
+    runs.unshift(later);
+
+    expect(fork(rollout(facts), "legal")).toMatchObject({
+      stage: "Current",
+      mainRun: { id: later.id, conclusion: "success" },
+    });
+  });
 });
 
 describe("template rollout move", () => {
   test("review-only becomes the next move and offers no new write before M4", () => {
     const facts = exactMain();
-    for (const service of ["partition", "entitlements", "legal", "schema", "file"]) {
-      ready(facts, service);
+    for (const service of ["partition", "entitlements", "schema", "file"]) {
+      merged(facts, service);
     }
+    ready(facts, "legal");
     templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
     const found = rollout(facts);
     expect(found.next).toBe("review");
@@ -231,6 +265,46 @@ describe("template rollout move", () => {
       now: FIXTURE_NOW,
     }).primary;
     expect(action).toMatchObject({ disabled: true, label: "Approve 1 template PR on GitHub" });
+  });
+
+  test("move priority is stopped and env, then merge, review and dispatch", () => {
+    const greenOthers = (facts: Facts) => {
+      for (const service of ["partition", "entitlements", "schema", "file"]) {
+        merged(facts, service);
+      }
+    };
+    const merge = exactMain();
+    for (const service of ["partition", "entitlements", "file"]) {
+      merged(merge, service);
+    }
+    ready(merge, "legal");
+    ready(merge, "schema");
+    templatePr(merge, "schema").reviewDecision = "REVIEW_REQUIRED";
+
+    const review = exactMain();
+    greenOthers(review);
+    ready(review, "legal");
+    templatePr(review, "legal").reviewDecision = "REVIEW_REQUIRED";
+
+    const dispatch = exactMain();
+    greenOthers(dispatch);
+    repo(dispatch, "legal").prs = repo(dispatch, "legal").prs.filter(
+      (pr) => !pr.head.startsWith("template-sync/"),
+    );
+
+    const stopped = exactMain();
+    greenOthers(stopped);
+    merged(stopped, "legal", { conclusion: "failure", jobs: [job([])] }, 45);
+
+    const held = exactMain(heldFacts());
+
+    expect([
+      rollout(stopped).next,
+      rollout(held).next,
+      rollout(merge).next,
+      rollout(review).next,
+      rollout(dispatch).next,
+    ]).toEqual(["stopped", "env", "merge", "review", "dispatch"]);
   });
 
   test("a mixed review and merge move counts each fork once", () => {
@@ -342,4 +416,46 @@ describe("template rollout move", () => {
       status: { n: 1, word: "to do", atLeast: true },
     });
   });
+
+  test.each(["review", "stopped", "held"] as const)(
+    "briefing rollout Status matches the Template move for %s",
+    (state) => {
+      const facts = exactMain(state === "held" ? heldFacts() : undefined);
+      if (state !== "held") {
+        for (const service of ["partition", "entitlements", "schema", "file"]) {
+          merged(facts, service);
+        }
+      }
+      if (state === "review") {
+        ready(facts, "legal");
+        templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
+      } else if (state === "stopped") {
+        merged(facts, "legal", { conclusion: "failure", jobs: [job([])] }, 45);
+      }
+      const found = model(facts);
+      if (!found.rollout) throw new Error(`${state} has a rollout`);
+      const briefing = buildBriefing(
+        found,
+        { state: "clear", problems: [] },
+        FIXTURE_NOW,
+        fixtureContext,
+      );
+      const rolloutItem = [...briefing.focus, ...briefing.rest].find(({ id }) => id === "rollout");
+      if (!rolloutItem) throw new Error(`${state} has a rollout item`);
+      const [line] = todayLines(
+        found,
+        [{ ...rolloutItem, actor: "operator" }],
+        FIXTURE_NOW,
+        fixtureContext,
+        { facts },
+      );
+      const projection = rolloutVisual({
+        model: found,
+        facts,
+        context: fixtureContext,
+      })?.projection;
+      if (!projection?.move) throw new Error(`${state} has a Template move`);
+      expect(line?.status).toEqual(projection.move.status ? [projection.move.status] : undefined);
+    },
+  );
 });

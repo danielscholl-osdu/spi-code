@@ -19,7 +19,11 @@ import { sentenceHeadline } from "./headline.js";
 import type { LinkKind } from "./move.js";
 import { pullsComplete } from "./repo-today.js";
 import {
-  type ClassifiedRolloutFork, classifyRolloutForks, type RolloutForkState, rolloutTally,
+  type ClassifiedRolloutFork,
+  classifyRolloutForks,
+  type RolloutForkState,
+  rolloutMove,
+  rolloutTally,
 } from "./rollout.js";
 
 export interface TodayDeadline {
@@ -52,7 +56,7 @@ export interface TodayLine {
   headline: string;
   what?: string;
   detail?: string;
-  status?: { n: number; word: string }[];
+  status?: { n: number; word: string; atLeast?: boolean }[];
   forks?: string[];
   proved?: string;
   cause: string;
@@ -429,12 +433,13 @@ function describe(
         headline: "lane deploy failed",
       };
     case "rollout": {
-      const offTarget = model.rollout?.forks.filter((fork) => !fork.onTarget);
+      const move = model.rollout ? rolloutMove(model.rollout) : undefined;
       return {
         ...base,
-        ...words("Template sync", "to sync", undefined, offTarget?.length ?? n),
-        forks: offTarget?.map(({ service }) => service) ?? [],
-        subject: plural(offTarget?.length ?? 0, "fork"),
+        what: "Template sync",
+        status: move?.status ? [move.status] : [],
+        forks: move?.forks ?? [],
+        subject: plural(move?.count ?? 0, "fork"),
         headline: `template ${short(model.rollout?.target.sha ?? "")} not synced yet`,
       };
     }
@@ -526,6 +531,7 @@ function rolloutMembers(
   const rollout = model.rollout;
   const line = lines.find(({ members }) => members.some(({ id }) => id === "rollout"));
   if (!rollout || line?.section !== "waiting") return;
+  const move = rolloutMove(rollout);
   const operation = line.members.find(({ id }) => id === "rollout");
   const held = todaySources(model, items, lines.filter((other) => other !== line));
   const withPr = classified.filter(({ state }) => state === "to-review" || state === "checking");
@@ -552,17 +558,17 @@ function rolloutMembers(
     .map(({ fork }) => fork.service);
   const dispatch = classified.some(({ state }) => state === "to-dispatch");
   const tally = rolloutTally(classified);
-  const reviewForks = members.map(({ fork }) => fork);
   const dispatchForks = classified
     .filter(({ state }) => state === "to-dispatch")
     .map(({ fork }) => fork.service);
   if (members.length) {
-    line.subject = plural(members.length, "fork");
+    line.subject = plural(move.count, "fork");
     line.rollout = { withoutPr, tally };
     line.members = members;
     line.what = "Template sync";
-    line.status = [{ n: members.length, word: "to review" }];
-    line.forks = reviewForks;
+    if (move.status) line.status = [move.status];
+    else delete line.status;
+    line.forks = move.forks;
     if (dispatch) {
       lines.push({
         ...line,
@@ -570,8 +576,8 @@ function rolloutMembers(
         subject: "Template",
         rollout: { withoutPr, tally },
         what: "Template sync",
-        status: [{ n: dispatchForks.length, word: "to dispatch" }],
-        forks: dispatchForks,
+        status: move.status ? [move.status] : [{ n: dispatchForks.length, word: "to dispatch" }],
+        forks: move.forks.length > 0 ? move.forks : dispatchForks,
         members: operation ? [operation] : [],
       });
     }
@@ -581,8 +587,9 @@ function rolloutMembers(
     line.subject = "Template";
     line.rollout = { withoutPr, tally };
     line.what = "Template sync";
-    line.status = [{ n: dispatchForks.length, word: "to dispatch" }];
-    line.forks = dispatchForks;
+    if (move.status) line.status = [move.status];
+    else delete line.status;
+    line.forks = move.forks;
     return;
   }
   lines.splice(lines.indexOf(line), 1);
@@ -750,14 +757,18 @@ export function todayProjection(
       ...words,
       headline,
       what: words.what ?? headline,
-      status:
-        words.status ??
-        [
-          {
-            n: members.length,
-            word: moves[0].section === "blocked" ? "blocked" : "to do",
-          },
-        ],
+      ...(() => {
+        const status =
+          words.status === undefined
+            ? [
+                {
+                  n: members.length,
+                  word: moves[0].section === "blocked" ? "blocked" : "to do",
+                },
+              ]
+            : words.status;
+        return status.length > 0 ? { status } : {};
+      })(),
       forks: words.forks ?? namesOf(moves),
       ...(proved.length === 1 && proved[0] ? { proved: plain(proved[0]) } : {}),
       ...(!words.detail && proved.length === 1 && proved[0]
@@ -783,14 +794,17 @@ export function todayProjection(
       (member) => !inFlight(member) || (line.id === "blocked:main" && member.id.startsWith("main:")),
     );
     if (!members.length) return [];
+    const membersOwnForks =
+      line.forks?.length === line.members.length &&
+      line.forks.every((fork) => line.members.some((member) => member.fork === fork));
     const forks =
-      line.forks?.length === line.members.length
+      membersOwnForks && line.forks
         ? line.forks.filter((fork) => members.some((member) => member.fork === fork))
         : line.forks;
     const status =
       line.status?.length === 1 &&
       line.status[0]?.n === line.members.length &&
-      line.forks?.length === line.members.length
+      membersOwnForks
         ? line.status.map((pair) => ({ ...pair, n: members.length }))
         : line.status;
     const what =

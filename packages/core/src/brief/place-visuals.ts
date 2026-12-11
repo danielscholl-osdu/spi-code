@@ -16,6 +16,7 @@ import { verifiedForks } from "../model/verified.js";
 import type { SweepReads } from "../sweep/sweeper.js";
 import { horizonWaitServices } from "./horizon.js";
 import { groupName } from "./repos.js";
+import { rolloutProjection } from "./rollout.js";
 
 type PlaceId = "line" | "environment" | "engineering" | "security";
 type SlotState = "empty" | "occupied" | "done" | "waiting" | "broken" | "unknown";
@@ -64,6 +65,9 @@ interface TemplateProjection {
   forks: TemplateProjectionFork[];
   groups: TemplateProjectionGroup[];
   batch: TemplateProjectionBatch;
+  stages?: ReturnType<typeof rolloutProjection>["stages"];
+  gates?: ReturnType<typeof rolloutProjection>["gates"];
+  move?: ReturnType<typeof rolloutProjection>["move"];
 }
 interface TemplateRunRow {
   id: number;
@@ -471,6 +475,7 @@ export function rolloutVisual({
         excludedUnread,
         unreadTargets: unreadTargets.length,
       },
+      ...(model.rollout ? rolloutProjection(model.rollout) : {}),
     },
     runs: ownTemplateRuns(facts),
   };

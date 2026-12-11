@@ -161,7 +161,7 @@ describe("Today's situation lines", () => {
       ["gate1:unit", "Sync PRs", "to upgrade", "os-core-common"],
       ["gate1:crs-conversion", "Sync PR", "to review", undefined],
       ["gate2:search", "Integration PR", "to approve", undefined],
-      ["rollout", "Template sync", "to dispatch", undefined],
+      ["rollout", "Template sync", "to do", undefined],
     ] as const;
     for (const [member, what, word, detail] of expected) {
       expect(lineWith(member), member).toMatchObject({
@@ -173,8 +173,8 @@ describe("Today's situation lines", () => {
     }
     expect(lineWith("rollout")).toMatchObject({
       what: "Template sync",
-      status: [{ n: 7, word: "to dispatch" }],
-      forks: expect.arrayContaining(["indexer", "crs-conversion"]),
+      status: [{ n: 3, word: "to do" }],
+      forks: expect.arrayContaining(["indexer", "search"]),
     });
 
     const busy = watchFixtures().find(({ name }) => name === "snapshot-busy.json");
@@ -904,9 +904,9 @@ describe("Today's situation lines", () => {
     );
     expect(todayInFlight(retained, [focus], now, context, retainedPulls)).toEqual([]);
     expect(todayCounts({ lines: retainedLines })).toEqual({
-      total: 3,
+      total: 2,
       blocked: 0,
-      waiting: 3,
+      waiting: 2,
     });
     const { environment } = buildBriefing(changed, { state: "clear", problems: [] }, now, context);
     const none = { release: [], dependabot: [], other: [], issue: [], alert: [] };
@@ -1070,7 +1070,7 @@ describe("Today's situation lines", () => {
     });
   });
 
-  test("rollout counts only behind, read forks with open PRs and keeps a stopped rollout Blocked", () => {
+  test("unread review counts nothing and a stopped rollout counts only the blocked fork", () => {
     const facts = { ...emptyFacts(), ...(structuredClone(sweep1106) as unknown as Partial<Facts>) };
     const repo = facts.github.data?.repos["Azure/osdu-spi-partition"];
     const red = repo?.prs.find(({ head }) => head.startsWith("template-sync/"));
@@ -1098,19 +1098,7 @@ describe("Today's situation lines", () => {
     cutFacts.openPrs = cutFacts.prs.length + 1;
     const projected = todayLines(model, items, now, context, { facts });
     const visible = fleetLines(projected, "template");
-    const line = visible.find(({ rollout }) => rollout);
-    const expected = rollout.forks.filter(
-      ({ pr, onTarget }) => pr && pr.url !== red.url && !onTarget,
-    );
-    expect(expected.length).toBeGreaterThan(0);
-    expect(line).toMatchObject({
-      section: "waiting",
-      subject: `${expected.length} forks`,
-      rollout: { withoutPr: ["file"] },
-    });
-    expect(line?.members.map(({ id, fork, primary }) => [id, fork, primary?.url])).toEqual(
-      expected.map(({ service, pr }) => [`rollout:${service}`, service, pr?.url]),
-    );
+    expect(visible.find(({ rollout }) => rollout)).toBeUndefined();
     expect(
       visible
         .flatMap(({ members }) => members)
@@ -1135,19 +1123,7 @@ describe("Today's situation lines", () => {
     if (!stop) throw new Error("The unverified snapshot has a stopped rollout");
     const entry = blocked.find(({ line }) => line.id === "blocked:rollout");
     expect(entry?.line.members).toHaveLength(1);
-    expect(entry?.line.forks).toEqual([
-      "entitlements",
-      "schema",
-      "file",
-      "storage",
-      "indexer",
-      "search",
-      "workflow",
-      "indexer-queue",
-      "unit",
-      "crs-catalog",
-      "crs-conversion",
-    ]);
+    expect(entry?.line.forks).toEqual(["legal"]);
     expect(entry?.member).toMatchObject({
       id: "rollout",
       fork: "fleet",

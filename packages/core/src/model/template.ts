@@ -407,8 +407,7 @@ export function heldGates(row: TemplateRow): string[] {
   else if (pr.reviewDecision === "REVIEW_REQUIRED") gates.push("needs review");
   else if (
     pr.reviewDecision !== "APPROVED" &&
-    pr.mergeState !== "CLEAN" &&
-    pr.mergeState !== "BLOCKED"
+    pr.mergeState !== "CLEAN"
   ) {
     gates.push("review not read");
   }
