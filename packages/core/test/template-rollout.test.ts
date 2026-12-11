@@ -374,18 +374,17 @@ describe("template rollout move", () => {
       since: "2026-11-06T08:03:42Z",
       last: "The rollout started",
     });
-    expect(projection.move.links).toEqual([
-      {
-        label: "partition #220 files",
-        url: "https://github.com/Azure/osdu-spi-partition/pull/220/files",
-        kind: "pr",
-      },
-      {
-        label: "entitlements #123 files",
-        url: "https://github.com/Azure/osdu-spi-entitlements/pull/123/files",
-        kind: "pr",
-      },
+    // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
+    // a campaign merge fell outside it: the wave holds and no PR links are offered.
+    expect(reviewed.hold).toEqual([
+      { service: "partition", reason: "merge history not read", atLeast: true },
     ]);
+    expect(projection.move).toMatchObject({
+      next: "wait",
+      headline: "Held: partition, merge history not read",
+      atLeast: true,
+    });
+    expect(projection.move.links).toBeUndefined();
     expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +80" }]);
     expect(projection.rows).toEqual([
       {

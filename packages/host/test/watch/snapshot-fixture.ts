@@ -444,6 +444,9 @@ function morningInput(adopted: number): WatchInput {
     const main = runs.main[0];
     const merge = repo.pastPrs?.find((past) => past.head.startsWith("template-sync/"));
     if (merge && main) merge.mergeSha = main.sha;
+    for (const past of repo.pastPrs ?? []) {
+      past.updatedAt ??= past.closedAt ?? past.mergedAt ?? past.createdAt;
+    }
     runs.mainRunJobs = main
       ? {
           [main.id]: [

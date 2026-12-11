@@ -505,7 +505,7 @@ function mainRun(fork: RolloutFork): "running" | "green" | "red" | "not-read" | 
   if (settle.state === "settled") return settle.how === "green" ? "green" : undefined;
   if (settle.state === "red") return "red";
   if (settle.state === "pending") return settle.why === "running" ? "running" : undefined;
-  return "not-read";
+  return fork.onTarget ? "not-read" : undefined;
 }
 
 function rolloutRows(r: RolloutModel) {

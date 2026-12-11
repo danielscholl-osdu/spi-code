@@ -14,6 +14,7 @@ import {
   prBorrows,
   pushStartsRun,
 } from "../src/model/borrow.js";
+import { buildModel } from "../src/model/index.js";
 import { PATH_FILTER_GRACE_MS, settleMerge } from "../src/model/settled.js";
 import { templateReads } from "../src/readings/engineering.js";
 import {
@@ -22,6 +23,7 @@ import {
   FLEET,
   forkMergeSha,
   LIVE_NOW,
+  liveContext,
   type ProofRoute,
   required,
   type TemplateRead,
@@ -720,6 +722,164 @@ describe("the collector reads what each merge borrows", () => {
       );
       const { fork } = await read(past);
       expect(fork.settle).toMatchObject({ state: "held", reason: "merge history not read" });
+    });
+  });
+
+  describe("a fork's history must reach back to the campaign before a merge settles or is offered", () => {
+    const START = () => required(templateBase(capturedLiveFacts())).at;
+    const row = (index: number, updatedAt: string) => ({
+      number: 700 + index,
+      title: `chore(deps): bump lib-${index}`,
+      url: `https://github.com/Azure/osdu-spi-${SERVICE}/pull/${700 + index}`,
+      head: `dependabot/maven/lib-${index}`,
+      base: "main",
+      createdAt: "2026-12-01T08:00:00.000Z",
+      updatedAt,
+      mergedAt: updatedAt,
+      author: "dependabot[bot]",
+    });
+    // Newest first, as the read returns them; the last row is the page's oldest.
+    const page = (count: number, oldest: string, lead: PastPrFact[] = []): PastPrFact[] => [
+      ...lead,
+      ...Array.from({ length: count - lead.length }, (_, index) =>
+        row(index, index === count - lead.length - 1 ? oldest : "2026-12-10T12:00:00.000Z"),
+      ),
+    ];
+    const repoOf = (facts: Facts) =>
+      required(facts.github.data?.repos[`Azure/osdu-spi-${SERVICE}`]);
+
+    describe("a fork still behind", () => {
+      const read = (oldest: string, length = PAST_PR_PAGE) =>
+        collectedLiveModel(capturedLiveFacts(), proofs({ approved: true }), undefined, {
+          at: AFTER_GRACE,
+          setup: (facts) => {
+            for (const service of FLEET) {
+              for (const pr of required(facts.github.data?.repos[`Azure/osdu-spi-${service}`])
+                .prs) {
+                pr.reviewDecision = "APPROVED";
+              }
+            }
+            repoOf(facts).pastPrs = page(length, oldest);
+          },
+        });
+
+      test("a page that stops short of the campaign start offers no merge", async () => {
+        const control = required((await read("2026-12-09T00:00:00.000Z")).model.rollout);
+        expect(control.hold).toBeUndefined();
+        expect(control.mergeNext.map(({ service }) => service)).toContain(SERVICE);
+
+        const rollout = required((await read("2026-12-10T08:00:00.000Z")).model.rollout);
+        expect(rollout.hold).toEqual([
+          { service: SERVICE, reason: "merge history not read", atLeast: true },
+        ]);
+        expect(rollout.mergeNext).toEqual([]);
+        expect(rollout.next).toBe("wait");
+        expect(rolloutProjection(rollout).move.atLeast).toBe(true);
+        expect(
+          rolloutProjection(rollout).rows?.find(({ service }) => service === SERVICE)?.mainRun,
+        ).toBeUndefined();
+      });
+
+      test("a page whose oldest row was updated at the campaign start does not cover it", async () => {
+        const start = START();
+        const tied = required((await read(start)).model.rollout);
+        expect(tied.hold).toEqual([
+          { service: SERVICE, reason: "merge history not read", atLeast: true },
+        ]);
+        expect(tied.mergeNext).toEqual([]);
+
+        const before = new Date(Date.parse(start) - 1).toISOString();
+        expect(required((await read(before)).model.rollout).hold).toBeUndefined();
+      });
+
+      test("a short page covers it", async () => {
+        const rollout = required(
+          (await read("2026-12-10T08:00:00.000Z", PAST_PR_PAGE - 1)).model.rollout,
+        );
+        expect(rollout.hold).toBeUndefined();
+        expect(rollout.mergeNext.map(({ service }) => service)).toContain(SERVICE);
+      });
+    });
+
+    describe("a fork on the target with a green merge in sight", () => {
+      const read = (oldest: string, length = PAST_PR_PAGE) =>
+        campaign((facts) => {
+          merged(facts, SERVICE, { run: "success" });
+          const repo = repoOf(facts);
+          const merge = required(repo.pastPrs?.find((pr) => pr.head.startsWith("template-sync/")));
+          repo.pastPrs = page(length, oldest, [{ ...merge, updatedAt: MERGED_AT }]);
+        });
+
+      test("a newer red merge may have fallen off the page, so the green one does not settle", async () => {
+        const control = await read("2026-12-09T00:00:00.000Z");
+        expect(control.fork.settle).toMatchObject({ state: "settled", how: "green" });
+        expect(control.rollout.phase).toBe("done");
+
+        const { fork, rollout } = await read("2026-12-10T08:00:00.000Z");
+        expect(fork.settle).toEqual({
+          state: "held",
+          reason: "merge history not read",
+          atLeast: true,
+        });
+        expect(fork.stage).toBe("Verify");
+        expect(rollout.hold).toEqual([
+          { service: SERVICE, reason: "merge history not read", atLeast: true },
+        ]);
+        expect(rollout.phase).not.toBe("done");
+        expect(rollout.next).not.toBe("release");
+        expect(rolloutProjection(rollout).move.atLeast).toBe(true);
+      });
+
+      test("a page whose oldest row was updated at the campaign start does not settle it", async () => {
+        const start = START();
+        expect((await read(start)).fork.settle).toMatchObject({ state: "held" });
+        const before = new Date(Date.parse(start) - 1).toISOString();
+        expect((await read(before)).fork.settle).toMatchObject({ state: "settled" });
+      });
+    });
+
+    describe("a short page from a read that did not finish", () => {
+      const asRead = async (record: Partial<ReadRecord>) => {
+        const collected = await campaign((facts) => {
+          merged(facts, SERVICE, { run: "success" });
+          repoOf(facts).pastPrs = repoOf(facts).pastPrs?.map((pr) => ({
+            ...pr,
+            updatedAt: MERGED_AT,
+          }));
+        });
+        const reads = {
+          ...collected.reads,
+          github: [
+            ...collected.reads.github,
+            {
+              source: "github-list",
+              object: `Azure/osdu-spi-${SERVICE}@pastPrs`,
+              observedAt: AFTER_GRACE.toISOString(),
+              completeness: { kind: "complete" as const },
+              ...record,
+            },
+          ],
+        };
+        const rollout = required(
+          buildModel(collected.facts, AFTER_GRACE, { reads }, liveContext).rollout,
+        );
+        return required(rollout.forks.find((candidate) => candidate.service === SERVICE));
+      };
+
+      test("a whole read proves the short page", async () => {
+        expect((await asRead({})).settle).toMatchObject({ state: "settled", how: "green" });
+      });
+
+      test.each([
+        ["failed", { failure: "GraphQL did not return all pastPrs nodes" }],
+        ["held from an earlier sweep", { retainedFrom: "2026-12-10T09:00:00.000Z" }],
+      ])("a read that %s proves nothing", async (_name, record) => {
+        expect((await asRead(record)).settle).toEqual({
+          state: "held",
+          reason: "merge history not read",
+          atLeast: true,
+        });
+      });
     });
   });
 

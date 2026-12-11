@@ -774,7 +774,7 @@
         ],
         "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
         "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-        "steps": ["Nothing ready yet"],
+        "steps": ["Held: partition, merge history not read"],
         "age": "5h",
         "rollout": {
           "withoutPr": [],
@@ -2058,7 +2058,7 @@
         "sub": "0 of 13 merged · 0 of 5 lanes busy",
         "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
         "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-        "next": "Nothing ready yet",
+        "next": "Held: partition, merge history not read",
         "verb": "Watch",
         "evidence": [
           {
@@ -10119,7 +10119,7 @@
             ],
             "move": {
               "next": "wait",
-              "headline": "Nothing ready yet",
+              "headline": "Held: partition, merge history not read",
               "line": "",
               "count": 0,
               "forks": [],
@@ -10971,7 +10971,7 @@
             "sub": "0 of 13 merged · 0 of 5 lanes busy",
             "cause": "osdu-spi main 7d269b5 is on its way to the fleet: 0 of 13 forks merged.",
             "effect": "The change reaches actions, workflows and settings, so every PR and every merge takes a deploy lane: 13 lanes, 5 at a time still to go.",
-            "next": "Nothing ready yet",
+            "next": "Held: partition, merge history not read",
             "verb": "Watch",
             "evidence": [
               {

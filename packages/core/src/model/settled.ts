@@ -1,7 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
 import { PAST_PR_PAGE } from "../config.js";
+import type { ReadRecord } from "../evidence/index.js";
 import type { ForkRuns, PastPrFact, RunFact } from "../facts.js";
 import type { ForkBorrow } from "./borrow.js";
 
@@ -44,12 +46,33 @@ function covers(runs: ForkRuns, mergedAt: string): boolean {
   return !history && runs.main.length < MAIN_RUNS_READ;
 }
 
-/** A full page of past PRs holds every one updated since `since` only when its least recently updated row predates it. */
-export function pastCovers(past: readonly PastPrFact[] | undefined, since: number): boolean {
-  if (!past) return false;
+/**
+ * A fork's past PRs hold every merge updated since `since` when the read was whole and either the page is short
+ * or its least recently updated row predates `since`. Equality does not prove it: a merge at `since` may sit
+ * just past the page's end.
+ */
+export function pastCovers(
+  past: readonly PastPrFact[] | undefined,
+  since: number,
+  read = true,
+): boolean {
+  if (!past || !read) return false;
   if (past.length < PAST_PR_PAGE) return true;
   const times = past.map((pr) => (pr.updatedAt === undefined ? Number.NaN : Date.parse(pr.updatedAt)));
   return !times.some(Number.isNaN) && Math.min(...times) < since;
+}
+
+/** Whether a fork's past PR page came from a read that finished and returned every node, not a held or failed one. */
+export function pastPrsRead(records: readonly ReadRecord[] | undefined, repo: string): boolean {
+  if (!records) return true;
+  const key = githubListKey(repo, "pastPrs");
+  const listed = records.filter((r) => r.source === GITHUB_LIST_SOURCE && r.object === key);
+  const own = records.filter((r) => r.source === "github" && r.object === repo);
+  const deciding = listed.length > 0 ? listed : own;
+  return deciding.every(
+    (r) =>
+      r.failure === undefined && r.retainedFrom === undefined && r.completeness.kind === "complete",
+  );
 }
 
 export function settleMerge(input: {

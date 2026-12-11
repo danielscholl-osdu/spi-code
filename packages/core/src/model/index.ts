@@ -20,6 +20,7 @@ import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
+import { pastPrsRead } from "./settled.js";
 import { buildStack, heldText, type StackModel, upgradeNext } from "./stack.js";
 import { stationSubstateOf } from "./substate.js";
 import {
@@ -226,6 +227,9 @@ export function buildModel(
     borrows,
     runsRead: Object.fromEntries(
       forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
+    ),
+    historyRead: Object.fromEntries(
+      forks.map(({ repo }) => [repo, pastPrsRead(opts.reads?.github, repo)]),
     ),
     releases: Object.fromEntries(
       forks.map(({ repo }) => [repo, releaseOf({

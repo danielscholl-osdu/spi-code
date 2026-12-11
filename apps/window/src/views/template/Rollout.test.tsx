@@ -282,7 +282,9 @@ it("draws an old snapshot without the optional facts and without errors", async 
   expect(container.querySelector(".template-version")).toBeNull();
   expect(container.querySelector(".rollout-changes")).toBeNull();
   expect(rowsIn("Review")).toHaveLength(13);
-  expect(container.querySelector(".rollout-move h3")?.textContent).toBe("Nothing ready yet");
+  expect(container.querySelector(".rollout-move h3")?.textContent).toBe(
+    "Held: partition, merge history not read",
+  );
   expect(container.querySelector('[data-fork="legal"] .rollout-pr a')?.textContent).toBe("#66");
   await act(async () => root.unmount());
   root = createRoot(container);

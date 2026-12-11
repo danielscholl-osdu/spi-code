@@ -413,6 +413,8 @@ export function buildRollout(input: {
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
+  // Whether each fork's past PRs came from a read that finished and returned every node.
+  historyRead?: Record<string, boolean>;
   releases?: Record<string, ReleaseState>;
   pressed?: Record<string, string>;
   now: Date;
@@ -480,14 +482,13 @@ export function buildRollout(input: {
       (Date.parse(campaign.at) >= Date.parse(target.at) || (recent && judged?.state === "red"))
         ? judged
         : undefined;
-    // A fork on the target with no campaign merge found reads Current only if its history reaches back
-    // to the campaign to say there was none.
+    // An absent or green merge settles only when the history reaches back to the campaign start, behind
+    // or on target: a newer merge, red or green, may have fallen off the page.
     const historyUnread =
-      onTarget &&
-      !found &&
       !mirror &&
       mirror !== null &&
-      !pastCovers(line?.past, Date.parse(target.at));
+      (!found || found.state === "settled") &&
+      !pastCovers(line?.past, Date.parse(target.at), input.historyRead?.[row.repo] ?? true);
     if (historyUnread) unreadHistory.add(row.service);
     const settle: Settlement | undefined = historyUnread
       ? { state: "held", reason: "merge history not read", atLeast: true }
