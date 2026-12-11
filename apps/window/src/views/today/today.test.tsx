@@ -41,7 +41,10 @@ const GAP_EXPECTATIONS = {
     count: 4,
     tip: "Not read: Run approvals not read, Upstream radar read failed, Security alerts not read, Releases not read",
   },
-  bad: { count: 15, tip: `${BAD_GAP_TIP}, ${BAD_PROGRAM_GAPS}` },
+  bad: {
+    count: 16,
+    tip: `${BAD_GAP_TIP}, Template coverage not read, ${BAD_PROGRAM_GAPS}`,
+  },
 } as const;
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -205,9 +208,9 @@ describe("the header and the empty line", () => {
     security.envelope = { source: "security", state: "unread" };
     const { container, onOpenEvidence } = await mount(body);
     const gap = chip(container);
-    expect(gap?.textContent).toBe("17 not read");
+    expect(gap?.textContent).toBe("18 not read");
     expect(gap?.getAttribute("data-tip")).toBe(
-      `${BAD_GAP_TIP}, Upstream radar read only in part, Security alerts not read, ${BAD_PROGRAM_GAPS}`,
+      `${BAD_GAP_TIP}, Upstream radar read only in part, Security alerts not read, Template coverage not read, ${BAD_PROGRAM_GAPS}`,
     );
     expect(gap?.getAttribute("aria-label")).toContain("Opens Evidence for the whole sweep");
     await act(async () => gap?.click());
@@ -217,7 +220,7 @@ describe("the header and the empty line", () => {
   it("counts the bad fixture's 15 merged gaps once in the pill and Evidence", async () => {
     const body = morning("bad");
     const { container } = await mount(body);
-    expect(chip(container)?.textContent).toBe("15 not read");
+    expect(chip(container)?.textContent).toBe("16 not read");
     const evidence = document.createElement("div");
     document.body.append(evidence);
     const root = createRoot(evidence);
@@ -231,9 +234,10 @@ describe("the header and the empty line", () => {
       evidence.remove();
     });
     const rows = [...evidence.querySelectorAll(".evidence-not-read li")];
-    expect(rows).toHaveLength(15);
+    expect(rows).toHaveLength(16);
     expect(rows.map(({ textContent }) => textContent?.trim())).toEqual([
       ...(body.briefing.today?.fleet?.notRead?.map((text) => `⌀ ${text}`) ?? []),
+      "⌀ Template coverage not read",
       "⌀ osdu-spi's pull requests and issues not read",
       "⌀ osdu-spi-stack's pull requests and issues not read",
     ]);

@@ -299,6 +299,7 @@ export function unverifiedForkInput(): WatchInput {
     };
     repo.marker = target.sha;
     repo.prs = repo.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+    repo.openPrs = repo.prs.length;
     repo.pastPrs = [
       {
         number: 999,
@@ -403,6 +404,7 @@ function morningInput(adopted: number): WatchInput {
     },
     targets: {},
     synced: { dirs: [".github"], files: [] },
+    files: { [TARGET]: [".github/template-workflows/validate.yml"] },
   };
   for (const repo of Object.values(facts.github.data?.repos ?? {})) {
     repo.prs = [];

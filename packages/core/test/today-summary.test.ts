@@ -961,7 +961,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
         due?.rows
           .find((row) => row.workflow === workflow)
           ?.slots.find((entry) => entry.service === service)?.state,
-      ).toBe("due");
+      ).toBe(workflow === "sync" ? "due" : "unknown");
       expect(
         todayHistory(complete.model, complete.facts, due, now)
           .rows.find((row) => row.workflow === workflow)

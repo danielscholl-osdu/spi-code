@@ -930,14 +930,23 @@ describe("what a page claims stands on its own reads", () => {
         "file",
         cleared(edit),
         ["template"],
-        {
-          cells: [`template · ? ·  · file's ${gap}`],
-          rows: [],
-          chips: [blocked, "0+"],
-          mark: "unread",
-          gaps: [gap],
-          calm: "partial",
-        },
+        state === "the fork's template coverage was not read"
+          ? {
+              cells: ["template · 0 · ok · "],
+              rows: [],
+              chips: ["0", "0"],
+              mark: "check",
+              gaps: [],
+              calm: "clear",
+            }
+          : {
+              cells: [`template · ? ·  · file's ${gap}`],
+              rows: [],
+              chips: [blocked, "0+"],
+              mark: "unread",
+              gaps: [gap],
+              calm: "partial",
+            },
       ],
     ),
     [

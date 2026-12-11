@@ -123,6 +123,7 @@ export function buildModel(
         opts.reads?.github,
         fork.repo,
         repos[fork.repo]?.marker,
+        facts.template.data?.syncs !== undefined,
       ),
       dispatchedAt: opts.dispatched?.[fork.repo],
       details,

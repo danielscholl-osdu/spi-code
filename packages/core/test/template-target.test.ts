@@ -389,20 +389,12 @@ describe("effective template target", () => {
     const model = buildModel(facts, LIVE_NOW, { reads: { github: records } }, liveContext);
     const visual = rolloutVisual({ model, facts, context: liveContext });
     expect(visual?.projection.forks.every(({ stage }) => stage === "unread")).toBe(true);
-    const briefing = buildBriefing(model, { state: "clear", problems: [] }, LIVE_NOW, liveContext);
-    const lines = todayLines(model, [...briefing.focus, ...briefing.rest], LIVE_NOW, liveContext, {
-      facts,
-      reads: { github: records },
+    const projected = servicePages(facts, { github: records }, LIVE_NOW, liveContext);
+    expect(projected.fleet.doors.find(({ id }) => id === "template")?.coverage).toMatchObject({
+      read: false,
+      complete: false,
     });
-    expect(
-      lines.some(
-        (line) =>
-          line.what === "Template sync" && line.status?.some(({ word }) => word === "not read"),
-      ),
-    ).toBe(true);
-    const page = servicePages(facts, { github: records }, LIVE_NOW, liveContext).views.get(
-      "dataset",
-    );
+    const page = projected.views.get("dataset");
     expect(page?.cells.find(({ id }) => id === "template")).toMatchObject({
       value: "?",
       unread: true,

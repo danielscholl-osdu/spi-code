@@ -47,6 +47,7 @@ const github = (files: readonly string[], commits = 1): Route => {
           ahead_by: commits,
           behind_by: 0,
           total_commits: commits,
+          files,
           commits: chain.slice((Number(page) - 1) * 100, Number(page) * 100),
         };
   };
@@ -96,7 +97,7 @@ const CAPPED = Array.from({ length: 300 }, (_, i) => `docs/${i}.md`);
 
 it.each([
   ["every fork on template main", OLD, github(DOCS), true, true],
-  ["every fork behind by docs only", NEW, github(DOCS), true, false],
+  ["every fork behind by docs only", NEW, github(DOCS), false, false],
   ["a capped commit list", NEW, github(DOCS, 1_050), false, false],
   ["a capped file list", NEW, github(CAPPED), false, false],
 ] as const)(

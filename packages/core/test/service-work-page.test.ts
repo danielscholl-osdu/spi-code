@@ -394,7 +394,7 @@ describe("each open request is counted once, where its member or nothing puts it
         },
       ],
       [
-        "0 blocked, 1 to do, 2 open",
+        "0+ blocked, 1+ to do, 2 open",
         "To do",
         "  gate1:file | 1 to review",
         "Backlog",
@@ -448,7 +448,7 @@ describe("each open request is counted once, where its member or nothing puts it
       "a tracker whose merged pull requests were not read",
       [issue(6, TRACKED), lists({ pastPrs: "failed" })],
       [
-        "0 blocked, 0 to do, 0+ open",
+        "0+ blocked, 0+ to do, 0+ open",
         "Backlog",
         "  issues:6 | upstream-sync, human-required | 1 open",
       ],
@@ -530,7 +530,7 @@ describe("the newest proof of a request wins", () => {
         lists({ pastPrs: "failed", closedIssues: "failed" }),
       ],
       [
-        "0 blocked, 0 to do, 2 open",
+        "0+ blocked, 0+ to do, 2 open",
         "Backlog",
         "  pulls:5 | 1 open",
         "  issues:6 | 1 open",
@@ -554,7 +554,7 @@ describe("the newest proof of a request wins", () => {
     [
       "one open copy closed and reopened since the close was read",
       [open(5), closedPr(5), lists({ pastPrs: { at: KEPT } })],
-      ["0 blocked, 0 to do, 1 open", "Backlog", "  pulls:5 | 1 open"],
+      ["0+ blocked, 0+ to do, 1 open", "Backlog", "  pulls:5 | 1 open"],
     ],
     [
       "a page that leaves it out says nothing",
@@ -606,7 +606,7 @@ describe("what was not read is held out of every total", () => {
       "merged pull requests",
       [...all, lists({ pastPrs: "failed" })],
       [
-        "0 blocked, 0 to do, 2 open",
+        "0+ blocked, 0+ to do, 2 open",
         "Backlog",
         "  pulls:5 | 1 open",
         "  issues:6 | 1 open",
@@ -620,7 +620,7 @@ describe("what was not read is held out of every total", () => {
       "closed issues",
       [...all, lists({ closedIssues: "failed" })],
       [
-        "0 blocked, 0 to do, 2 open",
+        "0+ blocked, 0+ to do, 2 open",
         "Backlog",
         "  pulls:5 | 1 open",
         "  issues:6 | 1 open",
@@ -679,7 +679,7 @@ describe("what was not read is held out of every total", () => {
       "both of Activity's lists",
       [...all, lists({ pastPrs: "failed", closedIssues: "failed" })],
       [
-        "0 blocked, 0 to do, 2 open",
+        "0+ blocked, 0+ to do, 2 open",
         "Backlog",
         "  pulls:5 | 1 open",
         "  issues:6 | 1 open",
@@ -743,7 +743,7 @@ describe("what was not read is held out of every total", () => {
     [
       "merged pull requests, beside closed issues proved empty",
       [lists({ pastPrs: "failed" })],
-      ["0 blocked, 0 to do, 0 open", "Activity △ file's merged pull requests"],
+      ["0+ blocked, 0+ to do, 0 open", "Activity △ file's merged pull requests"],
     ],
     [
       "an action's own list",
@@ -949,7 +949,7 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       "a list that proves its own bound",
       [times(100, (n) => closedPr(1000 + n, ago(1))), lists({ pastPrs: { wholeSince: ago(20) } })],
       [
-        "0 blocked, 0 to do, 0 open",
+        "0+ blocked, 0+ to do, 0 open",
         "Activity 14d",
         "  activity:other | 100 closed",
         "    100 rows",
@@ -962,7 +962,7 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
         lists({ pastPrs: { wholeSince: undefined } }),
       ],
       [
-        "0 blocked, 0 to do, 0 open",
+        "0+ blocked, 0+ to do, 0 open",
         "Activity 23h △ file's older merged pull requests",
         "  activity:other | 100+ closed",
         "    100 rows",

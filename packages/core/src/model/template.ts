@@ -174,8 +174,10 @@ export function templateMarkerRead(
   records: readonly ReadRecord[] | undefined,
   repo: string,
   marker: string | undefined,
+  strict = true,
 ): boolean {
   if (!marker) return false;
+  if (!strict) return true;
   if (!records) return true;
   const own = records.filter(
     (record) => record.source === "github" && record.object === repo,
@@ -476,13 +478,43 @@ export function buildTemplate(
   } = {},
 ): TemplateModel {
   const compares = facts?.compares ?? {};
-  const target =
+  const resolved =
     opts.target ??
     effectiveTemplateTarget(templateRepo, facts, opts.reads?.github, opts.reads?.template);
   const latestTag = facts?.latestTag ?? templateRepo?.release?.tag;
+  const exactHead =
+    templateRepo?.head &&
+    lines.length > 0 &&
+    lines.every(
+      (line) =>
+        line.template.marker === templateRepo.head?.sha &&
+        templateMarkerRead(
+          opts.reads?.github,
+          line.fork.repo,
+          line.template.marker,
+          facts?.syncs !== undefined,
+        ),
+    )
+      ? templateRepo.head
+      : undefined;
+  const target: EffectiveTemplateTarget = resolved.target || !exactHead
+    ? resolved
+    : {
+        target: {
+          ...exactHead,
+          label: targetLabel(latestTag, facts?.mainAhead, 0, exactHead.sha),
+        },
+        history: [exactHead.sha],
+        ahead: { [exactHead.sha]: 0 },
+      };
   const rows: TemplateRow[] = lines.map((line) => {
     const marker = line.template.marker;
-    const markerRead = templateMarkerRead(opts.reads?.github, line.fork.repo, marker);
+    const markerRead = templateMarkerRead(
+      opts.reads?.github,
+      line.fork.repo,
+      marker,
+      facts?.syncs !== undefined,
+    );
     const row: TemplateRow = {
       service: line.fork.id,
       repo: line.fork.repo,

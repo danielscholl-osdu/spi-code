@@ -64,7 +64,7 @@ const fresh = (input: WatchInput): WatchInput => ({
 // Tiers straight from core, before the projection builds the horizon or Decisions waiting.
 function tiered(input: WatchInput) {
   const now = input.context.clock.now();
-  const model = buildModel(input.facts, now, {}, input.context);
+  const model = buildModel(input.facts, now, { reads: input.reads }, input.context);
   const briefing = buildBriefing(model, input.doctor, now, input.context);
   return [...briefing.focus, ...briefing.rest].map((item) => ({
     ...item,

@@ -36,6 +36,11 @@ export function releasedFacts(): Facts {
     change(2, "build(deps): bump actions/setup-java from 4 to 5 (#254)"),
     change(1, "fix(maven): pin the Maven version (#247)"),
   ];
+  fresh[0] = {
+    ...required(fresh[0]),
+    sha: NEW_HEAD,
+    parent: fresh[1]?.sha,
+  };
   repo.head = { sha: NEW_HEAD, at: "2026-10-12T20:55:00Z" };
   repo.release = {
     tag: "v1.3.0",
@@ -88,6 +93,7 @@ export function releasedFacts(): Facts {
   repo.prs = [];
   t.latestTag = "v1.3.0";
   t.mainAhead = 0;
+  t.files = { ...t.files, [NEW_HEAD]: ["build/Dockerfile"] };
   for (const c of Object.values(t.compares)) {
     c.head = NEW_HEAD;
     c.aheadBy += fresh.length;
@@ -99,6 +105,11 @@ export function releasedFacts(): Facts {
       fork.syncCrons = ["0 8 * * *"];
   }
   return f;
+}
+
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Missing released template fixture value");
+  return value;
 }
 
 export function laneFacts(down = false): Facts {

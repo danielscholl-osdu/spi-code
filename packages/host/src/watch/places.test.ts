@@ -462,7 +462,7 @@ describe("Today place cards speak compactly (draft 7, Words and visuals)", () =>
     bad: {
       line: "stations: sync, main",
       environment: "Place reading is incomplete.",
-      engineering: "verification pending",
+      engineering: "Place reading is incomplete.",
       security: "1 needs you",
     },
   } as const;
