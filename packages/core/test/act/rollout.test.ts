@@ -28,6 +28,15 @@ const FORKS = fixtureContext.fleet.forks;
 
 function model(edit?: (f: Facts) => void) {
   const f = settled(releasedFacts());
+  if (f.template.data?.files) f.template.data.files[NEW_HEAD] = ["build/Dockerfile"];
+  for (const compare of Object.values(f.template.data?.compares ?? {})) {
+    if (compare.shas[0]) compare.shas[0] = NEW_HEAD;
+    if (compare.changes[0])
+      compare.changes[0] = {
+        ...compare.changes[0],
+        sha: NEW_HEAD,
+      };
+  }
   edit?.(f);
   return buildModel(f, FIXTURE_NOW, {}, fixtureContext);
 }

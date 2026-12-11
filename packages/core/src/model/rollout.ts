@@ -14,8 +14,10 @@ import type { LineModel } from "./lines.js";
 import type { RadarModel } from "./radar.js";
 import { nextFire, toCrons } from "./schedule.js";
 import {
+  carriesTemplateTarget,
   type Consequence,
   heldGates,
+  templatePosition,
   type TemplateModel,
   type TemplateRow,
 } from "./template.js";
@@ -108,7 +110,7 @@ export interface RolloutModel {
   next: RolloutNext;
   held?: string;
   head?: { sha: string; tag?: string; ahead?: number };
-  target: { sha: string; label: string; url: string };
+  target: { sha: string; at: string; label: string; url: string };
   // The oldest position a fork still runs, when it is not the target.
   from?: { sha: string; label: string };
   // Every change past the oldest fork position, and how many of them touch synced paths.
@@ -154,6 +156,7 @@ export interface RolloutModel {
     upstreamHalts: string[];
     template?: string;
     templateOpens: number;
+    templateOpeners: string[];
   };
 }
 
@@ -354,8 +357,9 @@ export function buildRollout(input: {
 }, context: CoreContext): RolloutModel | undefined {
   const { template: t, lines, runs, lanes, now } = input;
   const head = t.head;
-  if (!head || t.rows.length === 0) return undefined;
-  const label = t.steps[0]?.label ?? t.headLabel;
+  const target = t.target;
+  if (!head || !target || t.rows.length === 0) return undefined;
+  const label = target.label;
   const changes = reachingChanges(t);
   const reaching = changes.filter((c) => c.consequences === null || c.consequences.length > 0);
   const found = new Set(reaching.flatMap((c) => c.consequences ?? []));
@@ -370,8 +374,21 @@ export function buildRollout(input: {
   const forks: RolloutFork[] = t.rows.map((row) => {
     const line = byService.get(row.service);
     const forkRuns = runs?.[row.repo];
-    const carries = !!row.pr && row.pr.headMarker === head.sha;
-    const onTarget = row.behind === 0;
+    const carries = !!row.pr && carriesTemplateTarget(
+      { target, history: t.history, ahead: t.ahead },
+      row.pr.headMarker,
+    );
+    const prediction = t.nextSyncProjection?.forks.find(
+      (candidate) => candidate.service === row.service,
+    );
+    const predictionUnread =
+      !!t.nextSyncProjection &&
+      (!prediction || prediction.state === "unknown" || prediction.state === "stale");
+    const onTarget =
+      row.behind === 0 &&
+      !row.pr &&
+      !row.prsIncomplete &&
+      (!t.nextSyncProjection || prediction?.state === "nothing");
     const merge = lastMerge(line?.past);
     const run = merge?.mergedAt ? mergeRun(forkRuns, merge.mergedAt) : undefined;
     const jobs = run ? forkRuns?.mainRunJobs?.[String(run.id)] : undefined;
@@ -400,18 +417,34 @@ export function buildRollout(input: {
     const env = v.env ?? mainEnv;
     const gates = heldGates(row);
     const marker = row.pr?.headMarker;
+    const targetAt = t.history.indexOf(target.sha);
+    const markerPosition = templatePosition(
+      { target, history: t.history, ahead: t.ahead },
+      marker,
+    );
     const olderTarget =
-      marker && marker !== head.sha
+      markerPosition !== undefined && markerPosition > 0
         ? row.target ?? (marker === row.marker ? row.label : undefined)
         : undefined;
-    const markerUnread = !!row.pr && !carries && !olderTarget;
+    const markerAhead = row.marker ? t.ahead[row.marker] : undefined;
+    const templateOnlyAhead =
+      !!row.marker &&
+      (
+        t.history.indexOf(row.marker) >= 0 &&
+        t.history.indexOf(row.marker) < targetAt ||
+        markerAhead !== undefined &&
+        markerAhead < targetAt
+      );
+    const markerUnread =
+      row.behind === undefined ||
+      !!row.pr && !carries && !olderTarget;
     const prsUnread = !row.pr && row.prsIncomplete === true;
     const stopped = !!red && judgement?.response !== "rerun-failed";
     const verified =
       onTarget && run?.status === "completed" && run.conclusion === "success";
     const stage: RolloutStage = stopped
       ? "Stopped"
-      : row.behind === undefined || markerUnread || prsUnread
+      : row.behind === undefined || markerUnread || prsUnread || predictionUnread
         ? "Not read"
         : onTarget
           ? merge?.mergedAt && !verified
@@ -427,6 +460,8 @@ export function buildRollout(input: {
         ? "Evidence"
         : olderTarget
           ? `PR carries ${/\+\d+$/.exec(olderTarget)?.[0] ?? olderTarget}`
+          : onTarget && templateOnlyAhead
+            ? "template only ahead"
           : undefined;
     const fork: RolloutFork = {
       service: row.service,
@@ -462,7 +497,7 @@ export function buildRollout(input: {
         !!merge?.mergedAt &&
         !!line?.release?.at &&
         Date.parse(line.release.at) > Date.parse(merge.mergedAt),
-      unread: row.behind === undefined || markerUnread,
+      unread: row.behind === undefined || markerUnread || predictionUnread,
       ...(() => {
         const mirror = forkOf(row.repo, context.fleet.forks)?.mirror;
         return mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {};
@@ -583,7 +618,7 @@ export function buildRollout(input: {
       !f.skip,
   );
   const retarget = stops.some(
-    (f) => t.rows.find((r) => r.service === f.service)?.marker !== head.sha,
+    (f) => t.rows.find((r) => r.service === f.service)?.marker !== target.sha,
   );
   const chosen: RolloutNext =
     phase === "done"
@@ -625,11 +660,12 @@ export function buildRollout(input: {
         : {}),
     },
     target: {
-      sha: head.sha,
+      sha: target.sha,
+      at: target.at,
       label,
-      url: githubUrl(TEMPLATE_REPO, `/commit/${head.sha}`),
+      url: githubUrl(TEMPLATE_REPO, `/commit/${target.sha}`),
     },
-    ...(stepFrom && stepFrom.marker !== head.sha
+    ...(stepFrom && stepFrom.marker !== target.sha
       ? { from: { sha: stepFrom.marker, label: stepFrom.label } }
       : {}),
     changes,
@@ -679,8 +715,14 @@ export function buildRollout(input: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
       ...upstreamOpens(lines.filter(sync), input.radar),
       ...(t.nextSync ? { template: t.nextSync } : {}),
-      templateOpens: forks.filter((f) => !f.onTarget && !f.pr && f.validation.tone !== "run")
-        .length,
+      templateOpens:
+        t.nextSyncProjection?.opens ??
+        forks.filter((f) => !f.onTarget && !f.pr && f.validation.tone !== "run").length,
+      templateOpeners:
+        t.nextSyncProjection?.opening ??
+        forks
+          .filter((f) => !f.onTarget && !f.pr && f.validation.tone !== "run")
+          .map(({ service }) => service),
     },
   };
 }

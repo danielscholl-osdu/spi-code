@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
+import type { ReadRecord } from "../evidence/index.js";
 import type {
   PrFact,
   RepoFact,
@@ -19,6 +20,7 @@ import {
   prVerdict,
 } from "./checks.js";
 import type { LineModel } from "./lines.js";
+import type { NextSyncProjection } from "./next-sync.js";
 import { nextFire, toCrons } from "./schedule.js";
 import { semverCmp } from "./stack.js";
 import { verifiedForks } from "./verified.js";
@@ -91,6 +93,10 @@ export interface TemplateStep {
 
 export interface TemplateModel {
   head?: { sha: string; at: string };
+  target?: { sha: string; at: string; label: string };
+  // First-parent template history from main back to the oldest proved commit.
+  history: string[];
+  ahead: Record<string, number>;
   latestTag?: string;
   release?: { tag: string; at: string; url: string };
   mainAhead?: number;
@@ -115,6 +121,184 @@ export interface TemplateModel {
   prs: TemplatePr[];
   merged?: TemplateMerged;
   nextSync?: string;
+  nextSyncProjection?: NextSyncProjection;
+}
+
+export interface EffectiveTemplateTarget {
+  target?: { sha: string; at: string; label: string };
+  history: string[];
+  ahead?: Record<string, number>;
+}
+
+function currentRead(
+  records: readonly ReadRecord[] | undefined,
+  area: string,
+  object: string,
+): boolean {
+  if (!records) return false;
+  const own = records.filter(
+    (record) => record.source === area && record.object === object,
+  );
+  const selected = own.length > 0
+    ? own
+    : records.filter(
+        (record) =>
+          record.source === area && record.object === area ||
+          area === TEMPLATE_REPO &&
+          (
+            record.source === "template" && record.object === "template" ||
+            record.source === TEMPLATE_REPO && record.object === "compare"
+          ),
+      );
+  if (selected.length === 0) return false;
+  const latest = Math.max(...selected.map((record) => Date.parse(record.observedAt)));
+  return selected
+    .filter((record) => Date.parse(record.observedAt) === latest)
+    .every((record) =>
+      record.failure === undefined &&
+      record.retainedFrom === undefined &&
+      record.completeness.kind === "complete",
+    );
+}
+
+function legacyOrRead(
+  records: readonly ReadRecord[] | undefined,
+  area: string,
+  object: string,
+  held: boolean,
+): boolean {
+  return held && (records === undefined || currentRead(records, area, object));
+}
+
+export function templateMarkerRead(
+  records: readonly ReadRecord[] | undefined,
+  repo: string,
+  marker: string | undefined,
+): boolean {
+  if (!marker) return false;
+  if (!records) return true;
+  const own = records.filter(
+    (record) => record.source === "github" && record.object === repo,
+  );
+  const aggregate = records.filter(
+    (record) => record.source === "github" && record.object === "github",
+  );
+  const selected = own.length > 0 ? own : aggregate;
+  return selected.length === 0 || selected.every((record) =>
+    record.failure === undefined &&
+    record.retainedFrom === undefined &&
+    record.completeness.kind === "complete",
+  );
+}
+
+function targetLabel(
+  latestTag: string | undefined,
+  mainAhead: number | undefined,
+  newer: number,
+  fallback: string,
+): string {
+  if (!latestTag || mainAhead === undefined) return fallback;
+  const ahead = mainAhead - newer;
+  return ahead > 0 ? `${latestTag} +${ahead}` : latestTag;
+}
+
+/** Resolve the newest proved reaching commit and the first-parent chain that proves its ancestry. */
+export function effectiveTemplateTarget(
+  templateRepo: RepoFact | undefined,
+  facts: TemplateFacts | undefined,
+  githubReads?: readonly ReadRecord[],
+  templateReads?: readonly ReadRecord[],
+): EffectiveTemplateTarget {
+  const head = templateRepo?.head;
+  if (!head || !facts?.synced || !legacyOrRead(githubReads, "github", TEMPLATE_REPO, true)) {
+    return { history: [] };
+  }
+  if (!legacyOrRead(
+    templateReads,
+    TEMPLATE_REPO,
+    `repos/${TEMPLATE_REPO}/contents/.github/sync-config.json?ref=${head.sha}`,
+    true,
+  )) {
+    return { history: [] };
+  }
+  const changes = new Map<string, TemplateChange>();
+  const histories: string[][] = [];
+  const ahead: Record<string, number> = {};
+  for (const compare of Object.values(facts.compares)) {
+    if (compare.head !== head.sha) continue;
+    if (!legacyOrRead(
+      templateReads,
+      TEMPLATE_REPO,
+      `repos/${TEMPLATE_REPO}/compare/${compare.marker}...${head.sha}`,
+      true,
+    )) continue;
+    for (const change of compare.changes) changes.set(change.sha, change);
+    if (compare.changes[0]?.sha === head.sha) {
+      histories.push([...compare.changes.map((change) => change.sha), compare.marker]);
+      ahead[compare.marker] = compare.aheadBy;
+    } else if (compare.marker === head.sha) ahead[compare.marker] = 0;
+  }
+  const history = histories.sort((a, b) => b.length - a.length)[0] ?? [];
+  const cursor = (sha: string): TemplateChange | undefined => changes.get(sha);
+  for (let at = 0; at < history.length; at++) {
+    const change = cursor(history[at] as string);
+    if (!change) return { history };
+    const files = facts.files?.[change.sha];
+    const fileRead =
+      change.parent
+        ? `files:repos/${TEMPLATE_REPO}/compare/${change.parent}...${change.sha}`
+        : "template";
+    if (!files || !legacyOrRead(
+      templateReads,
+      TEMPLATE_REPO,
+      fileRead,
+      true,
+    )) return { history };
+    if (files.some((path) => consequenceOf(path, facts.synced as SyncedPaths) !== null)) {
+      return {
+        target: {
+          sha: change.sha,
+          at: change.at,
+          label: targetLabel(
+            facts.latestTag,
+            facts.mainAhead,
+            at,
+            change.sha,
+          ),
+        },
+        history,
+        ahead,
+      };
+    }
+  }
+  return { history, ahead };
+}
+
+export function templatePosition(
+  target: EffectiveTemplateTarget,
+  marker: string | undefined,
+  markerRead = true,
+): number | undefined {
+  if (!markerRead || !marker || !target.target) return undefined;
+  const at = target.history.indexOf(marker);
+  const goal = target.history.indexOf(target.target.sha);
+  if (goal < 0) return undefined;
+  if (at < 0) {
+    const distance = target.ahead?.[marker];
+    return distance === undefined ? undefined : Math.max(0, distance - goal);
+  }
+  if (at <= goal) return 0;
+  return Math.max(0, (target.ahead?.[marker] ?? at) - goal);
+}
+
+export function carriesTemplateTarget(
+  target: EffectiveTemplateTarget,
+  marker: string | undefined,
+): boolean {
+  const position = templatePosition(target, marker);
+  return position === 0 &&
+    marker !== undefined &&
+    (target.history.includes(marker) || target.ahead?.[marker] !== undefined);
 }
 
 function under(path: string, dir: string): boolean {
@@ -284,20 +468,30 @@ export function buildTemplate(
     syncCrons?: readonly string[];
     now?: Date;
     details?: Parameters<typeof prFailures>[1];
+    target?: EffectiveTemplateTarget;
+    reads?: {
+      github?: readonly ReadRecord[];
+      template?: readonly ReadRecord[];
+    };
   } = {},
 ): TemplateModel {
   const compares = facts?.compares ?? {};
+  const target =
+    opts.target ??
+    effectiveTemplateTarget(templateRepo, facts, opts.reads?.github, opts.reads?.template);
   const latestTag = facts?.latestTag ?? templateRepo?.release?.tag;
   const rows: TemplateRow[] = lines.map((line) => {
     const marker = line.template.marker;
-    const compare = marker ? compares[marker] : undefined;
+    const markerRead = templateMarkerRead(opts.reads?.github, line.fork.repo, marker);
     const row: TemplateRow = {
       service: line.fork.id,
       repo: line.fork.repo,
       marker,
       label: line.template.label,
       target: line.template.target,
-      behind: compare?.aheadBy,
+      behind: target.target
+        ? templatePosition(target, marker, markerRead)
+        : undefined,
       ...(line.prsIncomplete ? { prsIncomplete: true as const } : {}),
       pr: line.templatePr?.pr,
       verdict: line.templatePr ? prVerdict(line.templatePr.pr) : undefined,
@@ -329,6 +523,10 @@ export function buildTemplate(
     }
   }
   const changes = [...allChanges.values()]
+    .filter((change) =>
+      !target.target ||
+      target.history.indexOf(change.sha) >= target.history.indexOf(target.target.sha),
+    )
     .map((c) => {
       const lacking = missing.get(c.sha) ?? [];
       return { ...c, forks: lacking.length, missing: lacking };
@@ -348,6 +546,9 @@ export function buildTemplate(
   const merged = mergedSince(templateRepo);
   return {
     head: templateRepo?.head,
+    ...(target.target ? { target: target.target } : {}),
+    history: target.history,
+    ahead: target.ahead ?? {},
     latestTag,
     release: templateRepo?.release,
     mainAhead: facts?.mainAhead,

@@ -98,6 +98,14 @@ function pastCovers(past: readonly PastPrFact[], start: number): boolean {
   return !times.some(Number.isNaN) && Math.min(...times) < start;
 }
 
+function templateDue(model: Model, service: string): boolean {
+  const rollout = model.rollout;
+  const fork = rollout?.forks.find((candidate) => candidate.service === service);
+  return !!rollout &&
+    !fork?.unread &&
+    rollout.schedule.templateOpeners.includes(service);
+}
+
 /** A successful sync run brought nothing only when reads after it show no sync PR it could have touched and lag 0. */
 function broughtNothing(line: LineModel, run: RunFact, facts: Facts, reads: AreaReads): boolean {
   const end = Date.parse(run.updatedAt);
@@ -156,9 +164,7 @@ function slotOf(
       : model.rollout?.schedule.template;
     const due = workflow === "sync"
       ? model.upstream.schedule.opens.includes(line.fork.id)
-      : model.rollout?.forks.some((fork) =>
-        fork.service === line.fork.id && !fork.onTarget && !fork.pr,
-      );
+      : templateDue(model, line.fork.id);
     if (at && Date.parse(at) > now.getTime() && due)
       return slot("due", `${subject} is due at the next scheduled sync.`);
     return slot("unknown", `${subject} ran, effect unknown.`);
@@ -172,9 +178,7 @@ function slotOf(
     const at = workflow === "sync" ? syncAt : templateAt;
     const due = workflow === "sync"
       ? model.upstream.schedule.opens.includes(line.fork.id)
-      : model.rollout?.forks.some((fork) =>
-        fork.service === line.fork.id && !fork.onTarget && !fork.pr,
-      );
+      : templateDue(model, line.fork.id);
     if (at && Date.parse(at) > now.getTime() && due)
       return slot("due", `${subject} is due at the next scheduled sync.`);
     return slot("no-run", `No ${label} run finished on ${line.fork.id} in this window.`);

@@ -10,10 +10,10 @@ import type { Facts } from "../facts.js";
 import type { ReadRecord } from "../evidence/index.js";
 import { rolloutActionItems } from "../inspect/actions.js";
 import type { Model } from "../model/index.js";
-import { predictNextSync } from "../model/next-sync.js";
 import type { AlertGroup } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { verifiedForks } from "../model/verified.js";
+import { carriesTemplateTarget, templatePosition } from "../model/template.js";
 import type { SweepReads } from "../sweep/sweeper.js";
 import { horizonWaitServices } from "./horizon.js";
 import { groupName } from "./repos.js";
@@ -356,7 +356,10 @@ export function rolloutVisual({
   reads = {},
   context = defaultContext,
 }: RolloutVisualInput): Extract<PlaceVisual, { kind: "rollout" }> | undefined {
-  const target = model.rollout?.target.sha ?? model.template.head?.sha;
+  const target =
+    model.rollout?.target.sha ??
+    model.template.target?.sha ??
+    model.template.head?.sha;
   if (!target) return undefined;
   const slots = model.lines.map((line): Slot => {
     const row = model.template.rows.find((row) => row.service === line.fork.id);
@@ -404,11 +407,16 @@ export function rolloutVisual({
       headPresent && present(reads.github, "github", row.repo) && !!row.marker;
     const compareRead =
       repoRead &&
-      current(
-        reads.template,
-        TEMPLATE_REPO,
-        `repos/${TEMPLATE_REPO}/compare/${row.marker}...${target}`,
-        true,
+      headRead &&
+      row.behind !== undefined &&
+      (
+        reads.template === undefined ||
+        current(
+          reads.template,
+          TEMPLATE_REPO,
+          `repos/${TEMPLATE_REPO}/compare/${row.marker}...${model.template.head?.sha}`,
+          true,
+        )
       );
     const runRead = current(reads.runs, row.repo, "fork-runs");
     const behind = compareRead ? row.behind : undefined;
@@ -424,13 +432,21 @@ export function rolloutVisual({
     const impact = templateImpact(model, row);
     let stage: TemplateStage = "unread";
     let detail: string | undefined;
-    if (behind !== undefined) {
+    if (fork?.unread) {
+      if (row.marker) detail = "template position not read";
+    } else if (behind !== undefined) {
       if (verified) stage = "verified";
-      else if (row.verdict === "red" || (runRead && fork?.red)) stage = "failed";
+      else if (fork?.stage === "Stopped" || (runRead && fork?.red) || row.verdict === "red")
+        stage = "failed";
+      else if (fork?.stage === "Verify") stage = "merged-verifying";
+      else if (fork?.onTarget) {
+        stage = "current";
+        detail = fork.note;
+      }
       else if (runRead && (row.dispatched || row.syncing)) stage = "dispatching";
       else if (row.pr)
         stage = row.verdict === "pending" ? "checking" : "pr-open";
-      else if (behind === 0) stage = "merged-verifying";
+      else if (behind === 0) stage = "current";
       else if (impact === "none") {
         stage = "current";
         detail = `${behind} ${behind === 1 ? "commit" : "commits"}, none synced`;
@@ -445,9 +461,25 @@ export function rolloutVisual({
     }
     const prTarget = repoRead && row.pr
       ? row.pr.headMarker
-        ? row.pr.headMarker === target
+        ? model.template.target && carriesTemplateTarget(
+            {
+              target: model.template.target,
+              history: model.template.history,
+              ahead: model.template.ahead,
+            },
+            row.pr.headMarker,
+          )
           ? "current"
-          : "older"
+          : templatePosition(
+              {
+                target: model.template.target,
+                history: model.template.history,
+                ahead: model.template.ahead,
+              },
+              row.pr.headMarker,
+            ) !== undefined
+            ? "older"
+            : "unread"
         : "unread"
       : undefined;
     return {
@@ -482,30 +514,15 @@ export function rolloutVisual({
     }
     group.services.push(fork.service);
   }
-  const repoReads = Object.fromEntries(
-    context.fleet.forks.map(({ repo }) => [repo, current(reads.github, "github", repo)]),
-  );
-  const repoReadAt = Object.fromEntries(
-    context.fleet.forks.flatMap(({ repo }) => {
-      const read = reads.github?.find(
-        (record) => record.source === "github" && record.object === repo,
-      );
-      return read ? [[repo, read.observedAt]] : [];
-    }),
-  );
-  const nextSync = facts.template.data?.syncs
-    ? predictNextSync({
-        head: model.template.head,
-        headRead: current(reads.github, "github", TEMPLATE_REPO),
-        facts: facts.template.data,
-        repos: facts.github.data?.repos ?? {},
-        repoReads,
-        repoReadAt,
-        rows: model.template.rows,
-        runs: facts.runs.data,
-        fleet: context.fleet.forks,
-        now: context.clock.now(),
-      })
+  const prediction = model.template.nextSyncProjection;
+  const nextSync = prediction
+    ? {
+        ...(prediction.at ? { at: prediction.at } : {}),
+        hot: prediction.hot,
+        opens: prediction.opens,
+        reason: prediction.reason,
+        forks: prediction.forks,
+      }
     : undefined;
   const templateHead = model.template.head
     ? {

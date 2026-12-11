@@ -39,6 +39,7 @@ function fixture(edit?: (facts: Facts) => void) {
 function withoutTemplatePrs(f: Facts) {
   for (const repo of Object.values(f.github.data?.repos ?? {})) {
     repo.prs = repo.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+    repo.openPrs = repo.prs.length;
   }
 }
 
@@ -62,6 +63,7 @@ function adopt(f: Facts, name: string, status: "in_progress" | "completed", conc
   };
   repo.marker = target.sha;
   repo.prs = repo.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+  repo.openPrs = repo.prs.length;
   repo.pastPrs = [
     {
       number: 999,
@@ -292,7 +294,7 @@ describe("Template reading", () => {
         reads: currentReads(f),
       })?.projection?.forks.find((candidate) => candidate.service === row.service)?.prTarget,
     ).toBe("unread");
-    pr.headMarker = "older-target";
+    pr.headMarker = row.marker;
     const older = buildModel(f, now, {}, context);
     expect(
       rolloutVisual({ model: older, facts: f, reads: currentReads(f) })?.projection?.forks.find(
@@ -381,7 +383,7 @@ describe("Template reading", () => {
     });
   });
 
-  it("reads template-only commits as current and unknown file changes as not read", () => {
+  it("does not infer a target from only template-only or unread file evidence", () => {
     const currentFacts = facts();
     withoutTemplatePrs(currentFacts);
     const head = currentFacts.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
@@ -396,17 +398,12 @@ describe("Template reading", () => {
       reads: currentReads(currentFacts),
       context,
     })?.projection;
-    expect(current?.forks.every(({ stage }) => stage === "current")).toBe(true);
-    expect(current?.forks[0]).toMatchObject({
-      behind: 8,
-      detail: "8 commits, none synced",
-      nextBatch: true,
-    });
+    expect(current?.forks.every(({ stage }) => stage === "unread")).toBe(true);
     expect(current).toMatchObject({
-      status: { state: "current" },
+      status: { state: "not-read" },
       head: { tag: "v1.4.0", ahead: 80 },
     });
-    expect(current?.batch).toMatchObject({ state: "ready", count: 13, unreadTargets: 0 });
+    expect(current?.batch).toMatchObject({ count: 0 });
 
     const unknownFacts = facts();
     withoutTemplatePrs(unknownFacts);
@@ -421,9 +418,11 @@ describe("Template reading", () => {
       context,
     })?.projection;
     expect(unknown?.forks.every(({ stage }) => stage === "unread")).toBe(true);
-    expect(unknown?.forks.every(({ detail }) => detail === "synced files not read")).toBe(true);
+    expect(unknown?.forks.every(({ detail }) => detail === "template position not read")).toBe(
+      true,
+    );
     expect(unknown?.status).toEqual({ state: "not-read" });
-    expect(unknown?.batch).toMatchObject({ unreadTargets: 13, excludedUnread: 0 });
+    expect(unknown?.batch).toMatchObject({ unreadTargets: 0, excludedUnread: 13 });
   });
 
   it("does not claim to dispatch while fork runs are retained", () => {

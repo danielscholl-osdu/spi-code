@@ -16,11 +16,17 @@ import { withoutNoise } from "./noise.js";
 import { buildQueue, type Queue } from "./queue.js";
 import { inFlightReadFresh, programListRead } from "./read-freshness.js";
 import { buildRadar, predictAll, type RadarModel } from "./radar.js";
+import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
 import { buildStack, heldText, type StackModel, upgradeNext } from "./stack.js";
 import { stationSubstateOf } from "./substate.js";
-import { buildTemplate, type TemplateModel } from "./template.js";
+import {
+  buildTemplate,
+  effectiveTemplateTarget,
+  type TemplateModel,
+  templateMarkerRead,
+} from "./template.js";
 import { buildUpstream, type UpstreamModel } from "./upstream.js";
 import { verifiedForks } from "./verified.js";
 import { buildWork, type WorkModel } from "./work.js";
@@ -95,6 +101,12 @@ export function buildModel(
   );
   if (next) stack.next = next;
   const templateRepo = repos[TEMPLATE_REPO];
+  const templateTarget = effectiveTemplateTarget(
+    templateRepo,
+    facts.template.data,
+    opts.reads?.github,
+    opts.reads?.template,
+  );
   const predictions = predictAll(facts.radar.data, context);
   const lines = forks.map((fork) =>
     buildLine({
@@ -106,6 +118,12 @@ export function buildModel(
       compares: facts.template.data?.compares ?? {},
       targets: facts.template.data?.targets ?? {},
       templateHead: templateRepo?.head,
+      templateTarget,
+      templateMarkerRead: templateMarkerRead(
+        opts.reads?.github,
+        fork.repo,
+        repos[fork.repo]?.marker,
+      ),
       dispatchedAt: opts.dispatched?.[fork.repo],
       details,
       stack,
@@ -125,7 +143,45 @@ export function buildModel(
       : undefined,
     now,
     details,
+    target: templateTarget,
+    reads: opts.reads,
   });
+  if (facts.template.data?.syncs) {
+    const githubRecords = opts.reads?.github;
+    const repoReadAt = Object.fromEntries(
+      forks.flatMap(({ repo }) => {
+        const records = opts.reads?.github?.filter(
+          (record) => record.object === repo || (record.source === "github" && record.object === "github"),
+        );
+        if (!records?.length) return [];
+        const at = records
+          .map((record) => record.observedAt)
+          .sort((a, b) => Date.parse(b) - Date.parse(a))[0] as string;
+        return [[repo, at]];
+      }),
+    );
+    template.nextSyncProjection = predictNextSync({
+      head: template.head,
+      headRead: templateMarkerRead(opts.reads?.github, TEMPLATE_REPO, template.head?.sha),
+      facts: facts.template.data,
+      repos,
+      ...(githubRecords
+        ? {
+            repoReads: Object.fromEntries(
+              forks.map(({ repo }) => [
+                repo,
+                templateMarkerRead(githubRecords, repo, "read"),
+              ]),
+            ),
+          }
+        : {}),
+      repoReadAt,
+      rows: template.rows,
+      runs: facts.runs.data,
+      fleet: forks,
+      now,
+    });
+  }
   const repositories = buildRepos({
     repos,
     alerts: facts.security,
@@ -149,7 +205,11 @@ export function buildModel(
     radar,
     now,
   }, context);
-  if (rollout) template.verified = verifiedForks(lines, rollout, facts.runs.data);
+  template.verified = rollout
+    ? verifiedForks(lines, rollout, facts.runs.data)
+    : template.target
+      ? verifiedForks(lines)
+      : 0;
   const upstream = buildUpstream({
     lines,
     radar,

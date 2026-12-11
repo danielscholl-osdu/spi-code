@@ -27,6 +27,7 @@ export interface NextSyncProjection {
   at?: string;
   hot: boolean;
   opens: number;
+  opening: string[];
   reason: string;
   forks: ForkNextSync[];
 }
@@ -264,6 +265,7 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
     ...(schedule.at ? { at: schedule.at } : {}),
     hot,
     opens: openers.length,
+    opening: openers.map(({ service }) => service),
     reason,
     forks,
   };

@@ -31,6 +31,10 @@ import { runFailedAt } from "./workflow-failure.js";
 import { type LineHistory, lineHistory, windowDays } from "./history.js";
 import { certainText, type Prediction, type Verdict } from "./radar.js";
 import type { StackModel } from "./stack.js";
+import {
+  type EffectiveTemplateTarget,
+  templatePosition,
+} from "./template.js";
 
 export type StationId = "upstream" | "sync" | "cascade" | "main" | "release" | "lane";
 export type StationState = "idle" | "moving" | "waiting" | "stopped" | "unknown";
@@ -283,6 +287,8 @@ export function buildLine(input: {
   compares: Record<string, TemplateCompare>;
   targets: Record<string, string>;
   templateHead?: { sha: string; at: string };
+  templateTarget?: EffectiveTemplateTarget;
+  templateMarkerRead?: boolean;
   dispatchedAt?: string;
   details: Record<string, JobDetail>;
   stack: StackModel;
@@ -338,7 +344,9 @@ export function buildLine(input: {
   const lag = upstream?.lag;
   const marker = repo?.marker;
   const compare = marker ? compares[marker] : undefined;
-  const templateBehind = compare?.aheadBy;
+  const templateBehind = input.templateTarget === undefined
+    ? compare?.aheadBy
+    : templatePosition(input.templateTarget, marker, input.templateMarkerRead);
   const templateDelivery = deliveryOf(templateRun, now);
   const targetSha = templatePr?.pr.headMarker;
   const templateFailure = templatePr?.failures.find(

@@ -5,7 +5,12 @@ import { type ForkDef, forkOf, SYNC_TEMPLATE_WORKFLOW } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { AreaName } from "../facts.js";
 import { type LaneLoad, laneRoom } from "../model/lanes.js";
-import { heldBecause, type TemplateModel, type TemplateRow } from "../model/template.js";
+import {
+  carriesTemplateTarget,
+  heldBecause,
+  type TemplateModel,
+  type TemplateRow,
+} from "../model/template.js";
 
 export { heldBecause };
 
@@ -86,13 +91,24 @@ function syncPlan(
   forks: readonly ForkDef[],
   load?: LaneLoad,
 ): Paced & { skipped: string[]; skippedFrom: Set<AreaName> } {
-  const head = t.head?.sha;
+  const target = t.target;
   const eligible: Target[] = [];
   const skipped: string[] = [];
   const skippedFrom = new Set<AreaName>(ROW_SOURCES);
   for (const row of t.rows) {
-    if (!head || !row.behind) continue;
-    if (row.pr?.headMarker === head) continue;
+    if (!t.head || !target || row.behind === undefined) continue;
+    const predicted = t.nextSyncProjection?.forks.find(
+      (fork) => fork.service === row.service,
+    );
+    if (
+      row.behind === 0 &&
+      predicted?.state !== "stage"
+    ) continue;
+    if (!row.pr && t.nextSyncProjection && predicted?.state !== "stage") continue;
+    if (row.pr?.headMarker && carriesTemplateTarget(
+      { target, history: t.history, ahead: t.ahead },
+      row.pr.headMarker,
+    )) continue;
     const mirror = mirrored(row.repo, forks);
     if (mirror) {
       skipped.push(`${row.service} (${mirror})`);
@@ -235,7 +251,7 @@ export function rolloutActions(
 ): ActionItem[] {
   const item = ROLLOUT_ITEM;
   const sync = syncPlan(t, forks, load);
-  const head = t.steps[0]?.label ?? "main";
+  const head = t.target?.label ?? "main";
   const nextAt = stamp(t.nextSync, now, context);
   const next = nextAt ? ` instead of at ${nextAt}` : "";
   const syncFull = sync.targets.length === 0 ? fullText(load, sync.waiting) : undefined;

@@ -443,6 +443,18 @@ function describe(
         headline: `template ${short(model.rollout?.target.sha ?? "")} not synced yet`,
       };
     }
+    case "template-set": {
+      const unread = model.template.rows.some(({ behind }) => behind === undefined);
+      return {
+        ...base,
+        what: "Template sync",
+        ...(unread ? { status: [{ n: 0, word: "not read", atLeast: true }] } : {}),
+        forks: model.template.rows
+          .filter(({ behind }) => behind === undefined)
+          .map(({ service }) => service),
+        headline: unread ? "Template rollout not read" : plain(item.title),
+      };
+    }
     case "port":
       return {
         ...base,

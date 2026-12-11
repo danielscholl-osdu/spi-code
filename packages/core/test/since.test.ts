@@ -145,7 +145,7 @@ describe("since pips", () => {
         carries: i >= 7,
         pr: i >= 7 ? { number: 50 + i } : undefined,
       })),
-    } as RolloutModel;
+    } as unknown as RolloutModel;
     const row = required(read().rows[1]);
     expect(row.countText).toBe("7/13 merged");
     expect(row.slots.map((s) => s.state)).toEqual([
@@ -307,6 +307,48 @@ describe("since pips", () => {
     };
     expect(read().rows[0]?.slots[0]).toMatchObject({ state: "due" });
   });
+  it.each(["completed", "missing"] as const)(
+    "a %s Template run is due only for a proved scheduled opener with a readable marker",
+    (kind) => {
+      const { history, line, model, read } = setup();
+      const open: RolloutModel = {
+        target: {
+          sha: "target",
+          at: "2026-10-12T00:00:00Z",
+          label: "target",
+          url: "https://example.com/target",
+        },
+        schedule: {
+          template: "2026-10-13T08:00:00.000Z",
+          templateOpens: 1,
+          templateOpeners: [line.fork.id],
+          upstreamForks: 0,
+          upstreamMaybe: 0,
+          upstreamHalts: [],
+        },
+        forks: [
+          {
+            service: line.fork.id,
+            onTarget: false,
+            carries: false,
+            unread: false,
+          },
+        ],
+      } as unknown as RolloutModel;
+      model.rollout = open;
+      if (kind === "missing") {
+        history.template = [];
+        required(history.history).template.complete = true;
+      }
+      expect(read().rows[1]?.slots[0]).toMatchObject({ state: "due" });
+      const fork = required(open.forks[0]);
+      fork.unread = true;
+      expect(read().rows[1]?.slots[0]?.state).not.toBe("due");
+      fork.unread = false;
+      open.schedule.templateOpeners = [];
+      expect(read().rows[1]?.slots[0]?.state).not.toBe("due");
+    },
+  );
   describe("a successful sync run that found nothing", () => {
     const after = "2026-10-12T21:50:00Z";
     const record = (source: string, object: string, observedAt = after): ReadRecord => ({

@@ -1574,7 +1574,12 @@ export function buildBriefing(model: Model, doctor: DoctorView, now: Date | unde
       repositories: { headline, facts: [], rows: [] },
     };
   }
-  const focusable = model.queue.items.filter((i) => i.rung <= 1);
+  const focusable = model.queue.items.filter(
+    (item) =>
+      item.rung <= 1 ||
+      item.kind === "template-set" &&
+      model.template.rows.some(({ behind }) => behind === undefined),
+  );
   const ready = readyCount(model);
   const focus = focusOf(model, focusable, nextIso, now, context.voice, context);
   const themes = themesOf(model, now, next);
