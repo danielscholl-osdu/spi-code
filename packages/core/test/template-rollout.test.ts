@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { fileURLToPath } from "node:url";
 import { todayCounts } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { flowActions } from "../src/act/flow.js";
@@ -8,13 +9,37 @@ import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
 import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
-import type { Facts } from "../src/facts.js";
+import { builtInFleet, fleetOf } from "../src/config.js";
+import { createContext } from "../src/context.js";
+import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel } from "../src/model/index.js";
 import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
 import { heldBecause, heldGates } from "../src/model/template.js";
 import { fixtureContext } from "./briefing-setup.js";
+import sweep1106 from "./fixtures/upstream-1106.json";
 import { heldFacts, job, merged, ready, settled } from "./flow-states.js";
 import { FIXTURE_NOW, fixtureFacts } from "./harness.js";
+
+const NOVEMBER_NOW = new Date("2026-11-06T14:02:00.133Z");
+const NOVEMBER_CONTEXT = createContext({
+  fleet: fleetOf(
+    builtInFleet(fileURLToPath(new URL("./fixtures/upstream-services.json", import.meta.url))),
+  ),
+  clock: { now: () => NOVEMBER_NOW },
+});
+
+function novemberFacts(): Facts {
+  return {
+    ...emptyFacts(),
+    ...(structuredClone(sweep1106) as unknown as Partial<Facts>),
+  };
+}
+
+function novemberRollout(facts = novemberFacts()): RolloutModel {
+  const found = buildModel(facts, NOVEMBER_NOW, {}, NOVEMBER_CONTEXT).rollout;
+  if (!found) throw new Error("6 Nov fixture has a rollout");
+  return found;
+}
 
 function exactMain(facts = settled(fixtureFacts())): Facts {
   const head = facts.github.data?.repos["Azure/osdu-spi"]?.head?.sha;
@@ -248,6 +273,105 @@ describe("template rollout stages and gates", () => {
 });
 
 describe("template rollout move", () => {
+  test("6 Nov projects readable status, head and changes without guessing unread timing", () => {
+    const projection = rolloutProjection(novemberRollout());
+
+    expect(projection).toMatchObject({
+      status: { state: "not-read" },
+      head: {
+        sha: "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
+        tag: "v1.4.0",
+        ahead: 80,
+      },
+      changes: [
+        {
+          step: "+80",
+          title: "feat(governance): register forks with Component Governance and generate NOTICE",
+          pr: {
+            number: 291,
+            url: "https://github.com/Azure/osdu-spi/pull/291",
+          },
+          target: true,
+          reaches: [
+            { text: "actions", tone: "hot" },
+            { text: "workflows", tone: "hot" },
+            { text: "settings", tone: "quiet" },
+          ],
+        },
+      ],
+      sections: [],
+      rows: [],
+    });
+    expect(projection.status).not.toHaveProperty("since");
+    expect(projection.status).not.toHaveProperty("last");
+  });
+
+  test("6 Nov projects the readable review group, shared section and row exceptions", () => {
+    const facts = novemberFacts();
+    for (const repo of Object.values(facts.github.data?.repos ?? {})) {
+      for (const pr of repo.prs) {
+        if (!pr.head.startsWith("template-sync/")) continue;
+        pr.reviewDecision = "REVIEW_REQUIRED";
+        pr.mergeState = "CLEAN";
+      }
+    }
+    const reviewed = novemberRollout(facts);
+    const projection = rolloutProjection(reviewed);
+
+    expect(projection.status).toEqual({
+      state: "rolling",
+      since: "2026-11-06T08:03:42Z",
+      last: "The rollout started",
+    });
+    expect(projection.move.links).toEqual([
+      {
+        label: "partition #220 files",
+        url: "https://github.com/Azure/osdu-spi-partition/pull/220/files",
+        kind: "pr",
+      },
+    ]);
+
+    const shared = structuredClone(reviewed);
+    for (const fork of shared.forks) fork.note = "from v1.4.0 +72 → +80";
+    expect(rolloutProjection(shared).sections).toEqual([
+      { stage: "Review", note: "from v1.4.0 +72 → +80" },
+    ]);
+
+    const exceptions = structuredClone(reviewed);
+    const first = exceptions.forks[0];
+    const second = exceptions.forks[1];
+    if (!first || !second) throw new Error("6 Nov fixture has review forks");
+    first.note = "from +72";
+    second.gates.push("own diff: Also re-renders .github/dependabot.yml");
+    expect(rolloutProjection(exceptions).rows).toEqual([
+      {
+        service: "partition",
+        tag: {
+          text: "from +72",
+          reason: "Moves from v1.4.0 +72: reviewed on its own",
+          off: false,
+        },
+      },
+      {
+        service: "entitlements",
+        tag: {
+          text: "own diff",
+          reason: "Also re-renders .github/dependabot.yml",
+          off: false,
+        },
+      },
+    ]);
+  });
+
+  test("6 Nov leaves changes absent when their paths are not read", () => {
+    const rollout = novemberRollout();
+    rollout.changes[0] = {
+      ...(rollout.changes[0] as (typeof rollout.changes)[number]),
+      consequences: null,
+    };
+    expect(rolloutProjection(rollout)).not.toHaveProperty("changes");
+  });
+
   test("review-only becomes the next move and offers no new write before M4", () => {
     const facts = exactMain();
     for (const service of ["partition", "entitlements", "schema", "file"]) {

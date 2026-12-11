@@ -10082,7 +10082,42 @@
                 "word": "not read",
                 "atLeast": true
               }
-            }
+            },
+            "status": {
+              "state": "not-read"
+            },
+            "head": {
+              "sha": "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
+              "tag": "v1.4.0",
+              "ahead": 80
+            },
+            "changes": [
+              {
+                "step": "+80",
+                "title": "feat(governance): register forks with Component Governance and generate NOTICE",
+                "pr": {
+                  "number": 291,
+                  "url": "https://github.com/Azure/osdu-spi/pull/291"
+                },
+                "target": true,
+                "reaches": [
+                  {
+                    "text": "actions",
+                    "tone": "hot"
+                  },
+                  {
+                    "text": "workflows",
+                    "tone": "hot"
+                  },
+                  {
+                    "text": "settings",
+                    "tone": "quiet"
+                  }
+                ]
+              }
+            ],
+            "sections": [],
+            "rows": []
           },
           "runs": {
             "state": "not-read",

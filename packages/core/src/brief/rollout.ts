@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { CoreContext } from "../context.js";
+import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
@@ -301,15 +302,240 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
   };
 }
 
-export function rolloutProjection(r: RolloutModel) {
+function labelPosition(label: string): { tag: string; ahead: number } | undefined {
+  const found = /^(v?\d+\.\d+\.\d+)(?: \+(\d+))?$/.exec(label);
+  return found
+    ? { tag: found[1] as string, ahead: Number(found[2] ?? 0) }
+    : undefined;
+}
+
+function rolloutStatus(r: RolloutModel) {
+  if (rolloutUnread(r)) return { state: "not-read" as const };
+  if (r.phase === "stopped") {
+    const stop = r.stops[0];
+    const since = stop?.red?.run.createdAt;
+    return {
+      state: "stopped" as const,
+      ...(since ? { since, last: `${stop.service}'s main run failed` } : {}),
+    };
+  }
+  if (r.next === "env")
+    return {
+      state: "held" as const,
+      ...(r.held ? { last: r.held } : {}),
+    };
+  if (r.phase === "ready") {
+    const target = r.changes.find(({ change }) => change.sha === r.target.sha)?.change;
+    return {
+      state: "ready" as const,
+      ...(target ? { since: target.at, last: target.title } : {}),
+    };
+  }
+  if (r.phase === "done") {
+    return {
+      state: "current" as const,
+      ...(r.finished
+        ? { since: r.finished, last: "The last fork became Current" }
+        : {}),
+    };
+  }
   return {
+    state: "rolling" as const,
+    ...(r.started ? { since: r.started, last: "The rollout started" } : {}),
+  };
+}
+
+function rolloutHead(r: RolloutModel) {
+  const target = labelPosition(r.target.label);
+  const targetAt = r.changes.findIndex(({ change }) => change.sha === r.target.sha);
+  const head = r.changes[0]?.change;
+  const position =
+    target && targetAt >= 0
+      ? { ...target, ahead: target.ahead + targetAt }
+      : target;
+  return {
+    sha: head?.sha ?? r.target.sha,
+    ...(position
+      ? {
+          tag: position.tag,
+          ahead: position.ahead,
+        }
+      : {}),
+  };
+}
+
+function rolloutChanges(r: RolloutModel) {
+  const target = labelPosition(r.target.label);
+  if (!target) return undefined;
+  if (r.changes.length === 0) return [];
+  const targetAt = r.changes.findIndex(({ change }) => change.sha === r.target.sha);
+  if (targetAt < 0 || r.changes.some(({ consequences }) => consequences === null))
+    return undefined;
+  return r.changes.map(({ change, consequences }, at) => {
+    const reaches: { text: string; tone: "quiet" | "hot" | "deploys" }[] = (
+      consequences ?? []
+    ).map((text) => ({
+      text,
+      tone: text === "images" || text === "actions" || text === "workflows"
+        ? "hot"
+        : "quiet",
+    }));
+    if (consequences?.includes("images"))
+      reaches.push({ text: "deploys", tone: "deploys" });
+    if (reaches.length === 0) reaches.push({ text: "template only", tone: "quiet" });
+    return {
+      step: `+${target.ahead + targetAt - at}`,
+      title: change.title,
+      ...(change.pr !== undefined
+        ? { pr: { number: change.pr, url: change.url } }
+        : {}),
+      ...(change.sha === r.target.sha ? { target: true } : {}),
+      reaches,
+    };
+  });
+}
+
+function rolloutSections(r: RolloutModel) {
+  return r.forks.flatMap((fork) => {
+    const members = r.forks.filter(({ stage }) => stage === fork.stage);
+    if (
+      members[0]?.service !== fork.service ||
+      fork.stage === "Current" ||
+      fork.stage === "Not read" ||
+      !fork.note ||
+      !members.every(({ note }) => note === fork.note)
+    )
+      return [];
+    return [{ stage: fork.stage, note: fork.note }];
+  });
+}
+
+function ownDiff(fork: RolloutFork): string | undefined {
+  const value = [fork.note, ...fork.gates].find((entry) => entry?.startsWith("own diff"));
+  if (!value) return undefined;
+  return value.slice("own diff".length).replace(/^:\s*/, "") || "PR delta differs from its review group";
+}
+
+function markerTag(r: RolloutModel, fork: RolloutFork) {
+  const marker = /^from (\+\d+)$/.exec(fork.note ?? "")?.[1];
+  if (marker) {
+    const position =
+      r.from?.label.endsWith(marker) ? r.from.label : marker;
+    return {
+      text: `from ${marker}`,
+      reason: `Moves from ${position}: reviewed on its own`,
+      off: false,
+    };
+  }
+  const carried = /^PR carries (\+\d+)$/.exec(fork.note ?? "")?.[1];
+  if (carried)
+    return {
+      text: `PR carries ${carried}`,
+      reason: `The PR carries ${carried}, not the rollout target`,
+      off: true,
+    };
+  return undefined;
+}
+
+function rolloutRows(r: RolloutModel) {
+  return r.forks.flatMap((fork) => {
+    const diff = ownDiff(fork);
+    const tag = diff
+      ? { text: "own diff", reason: diff, off: false }
+      : markerTag(r, fork);
+    const section = rolloutSections(r).find(({ stage }) => stage === fork.stage);
+    return tag && !(tag.text === section?.note)
+      ? [{ service: fork.service, tag }]
+      : [];
+  });
+}
+
+function prGroup(fork: RolloutFork): string {
+  if (ownDiff(fork)) return fork.service;
+  return fork.note ?? "shared";
+}
+
+function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
+  if (move.next === "review" || move.next === "merge") {
+    const groups = new Map<string, RolloutFork>();
+    for (const service of move.forks) {
+      const fork = r.forks.find((candidate) => candidate.service === service);
+      if (fork?.pr && !groups.has(prGroup(fork))) groups.set(prGroup(fork), fork);
+    }
+    return [...groups.values()].map((fork) => ({
+      label: `${fork.service} #${fork.pr?.number} files`,
+      url: `${fork.pr?.url}/files`,
+      kind: "pr" as const,
+    }));
+  }
+  if ((move.next === "start" || move.next === "dispatch" || move.next === "retarget") && r.from) {
+    const from = labelPosition(r.from.label)?.ahead;
+    const to = labelPosition(r.target.label)?.ahead;
+    return [
+      {
+        label: `Compare ${from === undefined ? short(r.from.sha) : `+${from}`}…${
+          to === undefined ? short(r.target.sha) : `+${to}`
+        }`,
+        url: githubUrl(TEMPLATE_REPO, `/compare/${r.from.sha}...${r.target.sha}`),
+        kind: "compare" as const,
+      },
+    ];
+  }
+  if (move.next === "stopped") {
+    const stop = r.stops[0];
+    const failed = stop?.red?.job?.url ?? stop?.red?.run.url;
+    return [
+      ...(failed
+        ? [
+            {
+              label: "Failed run",
+              url: failed,
+              kind: stop?.red?.job?.url ? ("job" as const) : ("run" as const),
+            },
+          ]
+        : []),
+      ...(stop?.lastGood
+        ? [
+            {
+              label: "Last good main",
+              url: stop.lastGood.url,
+              kind: "commit" as const,
+            },
+          ]
+        : []),
+    ];
+  }
+  if (move.next === "rerun") {
+    const failed = r.envReruns[0]?.url;
+    return failed
+      ? [{ label: "Failed run", url: failed, kind: "run" as const }]
+      : [];
+  }
+  return [];
+}
+
+export function rolloutProjection(r: RolloutModel) {
+  const move = rolloutMove(r);
+  const links = rolloutMoveLinks(r, move);
+  const changes = rolloutChanges(r);
+  const sections = rolloutSections(r);
+  const rows = rolloutRows(r);
+  return {
+    status: rolloutStatus(r),
+    head: rolloutHead(r),
     stages: r.forks.map((fork) => ({
       service: fork.service,
       stage: fork.stage,
       ...(fork.note ? { note: fork.note } : {}),
     })),
     gates: r.forks.map((fork) => ({ service: fork.service, gates: fork.gates })),
-    move: rolloutMove(r),
+    move: {
+      ...move,
+      ...(links.length > 0 ? { links } : {}),
+    },
+    ...(changes ? { changes } : {}),
+    sections,
+    rows,
   };
 }
 
