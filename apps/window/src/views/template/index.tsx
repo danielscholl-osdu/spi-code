@@ -20,7 +20,7 @@ import { watchStore } from "../../store/watch.js";
 import { focusForkPull } from "../today/Forks.js";
 import { homeLines } from "../today/Table.js";
 import { OwnWork } from "./Own.js";
-import { Rollout, rolloutProjection, StatusLine } from "./Rollout.js";
+import { Rollout, rolloutProjection, rolloutStages, StatusLine } from "./Rollout.js";
 import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
 import "./template.css";
 
@@ -80,18 +80,27 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
       selection: marked,
     });
   const head = projection?.head;
+  const version =
+    head &&
+    [head.tag, head.ahead ? `main +${head.ahead}` : head.tag ? "" : "main"]
+      .filter(Boolean)
+      .join(" · ");
   return (
     <div className="inbox template" data-view-pane="engineering-system" ref={pane}>
       <Place
         name="Template"
         actions={
           <>
-            <RepositoryMenu name={TEMPLATE_REPOSITORY} repo={repository?.repo} />
+            <RepositoryMenu name={TEMPLATE_REPOSITORY} repo={repository?.repo}>
+              {head && (
+                <p className="template-menu-head">
+                  {version} <code>{head.sha}</code>
+                </p>
+              )}
+            </RepositoryMenu>
             {head && (
               <span className="template-version" title={head.sha}>
-                {[head.tag, head.ahead ? `main +${head.ahead}` : head.tag ? "" : "main"]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {version}
               </span>
             )}
           </>
@@ -105,7 +114,10 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
         groups={[]}
         readingLead={projection ? <StatusLine projection={projection} /> : undefined}
         belowTiles={
-          snapshot && projection && <Rollout projection={projection} snapshot={snapshot} />
+          snapshot &&
+          (projection || rolloutStages(snapshot).length > 0) && (
+            <Rollout projection={projection} snapshot={snapshot} />
+          )
         }
       />
       {snapshot && <OwnWork snapshot={snapshot} />}

@@ -1,7 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Link, TemplateProjection, TodayMember, ViewSnapshot } from "@spi-code/contracts";
+import type {
+  Link,
+  SlotState,
+  TemplateProjection,
+  TodayMember,
+  ViewSnapshot,
+} from "@spi-code/contracts";
 import { useEffect, useRef } from "react";
 import {
   navigate,
@@ -49,10 +55,51 @@ const STATE_WORD: Readonly<Record<NonNullable<Projection["status"]>["state"], st
 
 export const sectionId = (stage: Stage) => `rollout-${stage.toLowerCase().replace(" ", "-")}`;
 
-/** The projection core supplied for the Template tab, or undefined before any rollout was read. */
-export function rolloutProjection({ briefing }: Pick<ViewSnapshot, "briefing">) {
+function rolloutVisual({ briefing }: Pick<ViewSnapshot, "briefing">) {
   const visual = briefing.places?.find(({ place }) => place === "engineering")?.visual;
-  return visual?.kind === "rollout" ? visual.projection : undefined;
+  return visual?.kind === "rollout" ? visual : undefined;
+}
+
+/** The projection core supplied for the Template tab, or undefined before any rollout was read. */
+export function rolloutProjection(snapshot: Pick<ViewSnapshot, "briefing">) {
+  return rolloutVisual(snapshot)?.projection;
+}
+
+/** An older sweep's stage as a rollout stage; one whose cause these stages do not read is Not read. */
+const LEGACY_STAGE: Readonly<Record<Projection["forks"][number]["stage"], Stage>> = {
+  dispatching: "Deliver",
+  "to-dispatch": "Deliver",
+  waiting: "Deliver",
+  "pr-open": "Review",
+  checking: "Review",
+  "merged-verifying": "Verify",
+  current: "Current",
+  verified: "Current",
+  failed: "Not read",
+  unread: "Not read",
+};
+const LEGACY_SLOT: Readonly<Partial<Record<SlotState, Stage>>> = {
+  empty: "Deliver",
+  waiting: "Review",
+  done: "Current",
+};
+
+/** Each fork's stage: core's, else read from an older sweep's projection or slots. */
+export function rolloutStages(
+  snapshot: Pick<ViewSnapshot, "briefing">,
+): readonly { service: string; stage: Stage; note?: string | undefined }[] {
+  const visual = rolloutVisual(snapshot);
+  if (!visual) return [];
+  if (visual.projection?.stages) return visual.projection.stages;
+  if (visual.projection)
+    return visual.projection.forks.map(({ service, stage }) => ({
+      service,
+      stage: LEGACY_STAGE[stage],
+    }));
+  return visual.slots.map(({ service, state }) => ({
+    service,
+    stage: LEGACY_SLOT[state] ?? "Not read",
+  }));
 }
 
 /** An icon whose word is its title and its accessible name (T17). */
@@ -65,12 +112,20 @@ function Mark({ icon, tone, word }: { icon: OcticonName; tone: Tone; word: strin
 }
 
 type Icon = { icon: OcticonName; tone: Tone; word: string };
+type MainRun = NonNullable<NonNullable<Projection["rows"]>[number]["mainRun"]>;
 const CHECKS_RED = /^(fails |checks red$)/;
+const MAIN_RUN: Readonly<Record<MainRun, Icon>> = {
+  running: { icon: "dotFill", tone: "run", word: "Main running" },
+  green: { icon: "check", tone: "ok", word: "Main green" },
+  red: { icon: "x", tone: "bad", word: "Main red" },
+  "not-read": { icon: "dotFill", tone: "muted", word: "Main not read" },
+};
 
-/** The checks a fork's row shows, from the gates core read for its PR. */
-function checksOf(stage: Stage, gates: readonly string[]): Icon | undefined {
+/** The checks a fork's row shows, from the gates core read for its PR or its main run. */
+function checksOf(stage: Stage, gates: readonly string[], main?: MainRun): Icon | undefined {
   if (stage === "Stopped") return { icon: "x", tone: "bad", word: "Main red" };
-  if (stage === "Verify") return { icon: "dotFill", tone: "run", word: "Main running" };
+  if (stage === "Verify")
+    return main ? MAIN_RUN[main] : { icon: "clock", tone: "muted", word: "Verify" };
   if (stage !== "Review" && stage !== "Merge") return undefined;
   const red = gates.find((gate) => CHECKS_RED.test(gate));
   if (red) return { icon: "x", tone: "bad", word: `Checks red: ${red}` };
@@ -108,16 +163,21 @@ export type Fork = {
   member?: TodayMember | undefined;
   tag?: { text: string; reason: string; off: boolean } | undefined;
   wave?: { n: number; after?: string | undefined } | undefined;
+  mainRun?: MainRun | undefined;
 };
 
+const GATES_NOT_READ = ["checks not read", "review not read"];
+
 /** Each fork once, with core's stage, note, gates, row tag and wave, and the PR the sweep read for it. */
-export function rolloutForks(snapshot: ViewSnapshot, projection: Projection): Fork[] {
+export function rolloutForks(snapshot: ViewSnapshot, projection: Projection | undefined): Fork[] {
   const members = (snapshot.briefing.lines ?? []).flatMap(({ rollout, members }) =>
     rollout ? members : [],
   );
-  return (projection.stages ?? []).map(({ service, stage, note }) => {
-    const gates = projection.gates?.find((entry) => entry.service === service)?.gates ?? [];
-    const row = projection.rows?.find((entry) => entry.service === service);
+  return rolloutStages(snapshot).map(({ service, stage, note }) => {
+    const gates = projection?.gates
+      ? (projection.gates.find((entry) => entry.service === service)?.gates ?? [])
+      : GATES_NOT_READ;
+    const row = projection?.rows?.find((entry) => entry.service === service);
     const member = members.find(({ fork }) => fork === service);
     const door = snapshot.services
       ?.find((entry) => entry.service === service)
@@ -134,9 +194,12 @@ export function rolloutForks(snapshot: ViewSnapshot, projection: Projection): Fo
         : other
           ? { text: other, reason: gates.join(", "), off: !other.endsWith("not read") }
           : undefined);
-    return { service, stage, note, gates, pr, member, tag, wave: row?.wave };
+    return { service, stage, note, gates, pr, member, tag, wave: row?.wave, mainRun: row?.mainRun };
   });
 }
+
+/** The most pips the lanes fact draws; its words carry the real count. */
+const PIPS = 10;
 
 function length(since: string, now: number): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
@@ -218,7 +281,7 @@ export function StatusLine({ projection }: { projection: Projection | undefined 
             >
               {lanes.borrows && lanes.cap !== null ? (
                 <span className="rollout-pips" aria-hidden="true">
-                  {Array.from({ length: lanes.cap }, (_, at) => (
+                  {Array.from({ length: Math.min(lanes.cap, PIPS) }, (_, at) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: a pip is its lane's place in the cap
                     <i key={at} data-on={at < lanes.busy || undefined} />
                   ))}
@@ -255,6 +318,20 @@ export function StatusLine({ projection }: { projection: Projection | undefined 
   );
 }
 
+/** A stage's count is a floor while core could not read some forks; Not read's own count is exact. */
+const partial = (stage: Stage, move: Projection["move"] | undefined) =>
+  !!move?.atLeast && stage !== "Not read";
+
+function Count({ n, atLeast }: { n: number; atLeast: boolean }) {
+  if (!atLeast) return <span className="rollout-count">{n}</span>;
+  return (
+    <span className="rollout-count" title={`At least ${n}`}>
+      <span aria-hidden="true">{n}+</span>
+      <span className="visually-hidden">at least {n}</span>
+    </span>
+  );
+}
+
 const jump = (stage: Stage) => {
   const section = document.getElementById(sectionId(stage));
   if (section instanceof HTMLDetailsElement) section.open = true;
@@ -264,7 +341,7 @@ const jump = (stage: Stage) => {
 };
 
 /** One segmented track, a mark per fork, names on hover; a segment jumps to its section (T5). */
-function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move"] }) {
+function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move"] | undefined }) {
   const segments = FLOW.flatMap((stage) => {
     const held = forks.filter((fork) => fork.stage === stage).map(({ service }) => service);
     return held.length ? [{ stage, held }] : [];
@@ -281,11 +358,15 @@ function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move
           data-move={held.some((fork) => move?.forks.includes(fork)) || undefined}
           style={{ flexGrow: held.length }}
           title={`${stage}: ${held.join(", ")}`}
-          aria-label={`${held.length} ${stage}: ${held.join(", ")}`}
+          aria-label={`${partial(stage, move) ? "At least " : ""}${held.length} ${stage}: ${held.join(", ")}`}
           onClick={() => jump(stage)}
         >
           <span className="rollout-seg-label">
-            <b>{held.length}</b> {stage}
+            <b>
+              {held.length}
+              {partial(stage, move) && "+"}
+            </b>{" "}
+            {stage}
           </span>
           <span className="rollout-seg-marks" aria-hidden="true">
             {held.map((fork) => (
@@ -327,7 +408,7 @@ function MoveCard({ move }: { move: NonNullable<Projection["move"]> }) {
       {move.line && <p>{plainTitle(move.line)}</p>}
       <div className="rollout-move-acts">
         {links.map((link) => (
-          <LinkPill key={link.url} link={link} />
+          <LinkPill key={link.url} link={link} label={link.label} />
         ))}
         {move.next === "env" && (
           <a
@@ -472,7 +553,7 @@ function ForkRow({
   const open = marked?.kind === "rung" && marked.id === fork.service;
   const head = useRef<HTMLButtonElement>(null);
   const pending = useForkPending(snapshot, fork.service, "github");
-  const checks = checksOf(fork.stage, fork.gates);
+  const checks = checksOf(fork.stage, fork.gates, fork.mainRun);
   const review = reviewOf(fork.stage, fork.gates);
   const note = fork.note && fork.note !== shared ? fork.note : undefined;
   const tag = fork.tag ?? (note ? { text: note, reason: note, off: false } : undefined);
@@ -588,7 +669,7 @@ function ForksTable({
   snapshot,
 }: {
   forks: readonly Fork[];
-  projection: Projection;
+  projection: Projection | undefined;
   snapshot: ViewSnapshot;
 }) {
   const current = forks.filter(({ stage }) => stage === "Current");
@@ -605,7 +686,7 @@ function ForksTable({
         {TABLE.map((stage) => {
           const held = forks.filter((fork) => fork.stage === stage);
           if (!held.length) return null;
-          const section = projection.sections?.find((entry) => entry.stage === stage);
+          const section = projection?.sections?.find((entry) => entry.stage === stage);
           const shared = sharedNote(held);
           const note = section?.note ?? shared;
           return (
@@ -613,7 +694,7 @@ function ForksTable({
               <h4 className="rollout-section" tabIndex={-1} data-head>
                 <i aria-hidden="true" />
                 <b>{stage}</b>
-                <span className="rollout-count">{held.length}</span>
+                <Count n={held.length} atLeast={partial(stage, projection?.move)} />
                 {note && (
                   <span className="rollout-section-note">
                     {section?.held && <Mark icon="pause" tone="muted" word="Held" />}
@@ -632,10 +713,12 @@ function ForksTable({
             <summary data-head>
               <i aria-hidden="true" />
               <b>Current</b>
-              <span className="rollout-count">{current.length}</span>
+              <Count n={current.length} atLeast={partial("Current", projection?.move)} />
               {fold && <span className="rollout-section-note">{fold}</span>}
             </summary>
-            <p>{current.map(({ service }) => service).join(" · ")}</p>
+            {current.map((fork) => (
+              <ForkRow key={fork.service} fork={fork} shared={undefined} snapshot={snapshot} />
+            ))}
           </details>
         )}
       </div>
@@ -648,7 +731,7 @@ export function Rollout({
   projection,
   snapshot,
 }: {
-  projection: Projection;
+  projection: Projection | undefined;
   snapshot: ViewSnapshot;
 }) {
   const forks = rolloutForks(snapshot, projection);
@@ -657,10 +740,8 @@ export function Rollout({
   const stage = forks.find(({ service }) => service === focusing)?.stage;
   useEffect(() => {
     if (!focusing || !stage) return;
-    if (stage === "Current") {
-      jump(stage);
-      return;
-    }
+    const fold = document.getElementById(sectionId("Current"));
+    if (stage === "Current" && fold instanceof HTMLDetailsElement) fold.open = true;
     const button = [...document.querySelectorAll<HTMLElement>(".rollout-fork")].find(
       ({ dataset }) => dataset.rung === focusing,
     );
@@ -669,9 +750,9 @@ export function Rollout({
   }, [focusing, stage]);
   return (
     <div className="rollout">
-      <Track forks={forks} move={projection.move} />
-      {projection.move && <MoveCard move={projection.move} />}
-      {projection.changes && <Changes changes={projection.changes} />}
+      <Track forks={forks} move={projection?.move} />
+      {projection?.move && <MoveCard move={projection.move} />}
+      {projection?.changes && <Changes changes={projection.changes} />}
       {forks.length > 0 && <ForksTable forks={forks} projection={projection} snapshot={snapshot} />}
     </div>
   );

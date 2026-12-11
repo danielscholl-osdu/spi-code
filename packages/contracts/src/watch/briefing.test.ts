@@ -87,9 +87,20 @@ describe("Briefing contract", () => {
       lanes: { borrows: false, busy: 0, cap: null },
       changes: [{ step: "+7", title: "fix", reaches: [{ text: "workflows", tone: "hot" }] }],
       sections: [{ stage: "Review", note: "from v1.5.0 +11" }],
-      rows: [{ service: "legal", tag: { text: "from +6", reason: "own group", off: false } }],
+      rows: [
+        { service: "legal", tag: { text: "from +6", reason: "own group", off: false } },
+        { service: "file", mainRun: "not-read" },
+      ],
     };
     expect(TemplateProjectionSchema.parse(drawn)).toEqual(drawn);
+  });
+  it.each([
+    { borrows: true, busy: 0, cap: 4294967296 },
+    { borrows: true, busy: 4294967296, cap: null },
+  ])("bounds a Template projection's lanes: %o", (lanes) => {
+    expect(TemplateProjectionSchema.safeParse({ ...templateProjection, lanes }).success).toBe(
+      false,
+    );
   });
   it("rejects a Template move whose count disagrees with its forks", () => {
     expect(

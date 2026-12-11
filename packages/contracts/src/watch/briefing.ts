@@ -333,6 +333,8 @@ const RolloutStageSchema = z.enum([
   "Stopped",
   "Not read",
 ]);
+/** The most deploy lanes the status line counts; the environment has a handful. */
+const LANES_MAX = 50;
 export const TemplateProjectionSchema = z.strictObject({
   forks: z.array(
     z.strictObject({
@@ -468,8 +470,8 @@ export const TemplateProjectionSchema = z.strictObject({
   lanes: z
     .strictObject({
       borrows: z.boolean(),
-      busy: z.int().nonnegative(),
-      cap: z.int().positive().nullable(),
+      busy: z.int().nonnegative().max(LANES_MAX),
+      cap: z.int().positive().max(LANES_MAX).nullable(),
     })
     .optional(),
   /** What the forks take: the changes past the oldest marker, newest first (T10). */
@@ -504,6 +506,8 @@ export const TemplateProjectionSchema = z.strictObject({
         service: IdentifierSchema,
         tag: z.strictObject({ text: z.string(), reason: z.string(), off: z.boolean() }).optional(),
         wave: z.strictObject({ n: z.int().positive(), after: z.string().optional() }).optional(),
+        /** A Verify row's main run on the target; absent until core reads it. */
+        mainRun: z.enum(["running", "green", "red", "not-read"]).optional(),
       }),
     )
     .optional(),

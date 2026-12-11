@@ -679,19 +679,22 @@
           "service": "indexer",
           "wave": {
             "n": 2
-          }
+          },
+          "mainRun": "running"
         },
         {
           "service": "workflow",
           "wave": {
             "n": 2
-          }
+          },
+          "mainRun": "running"
         },
         {
           "service": "indexer-queue",
           "wave": {
             "n": 2
-          }
+          },
+          "mainRun": "running"
         },
         {
           "service": "search",

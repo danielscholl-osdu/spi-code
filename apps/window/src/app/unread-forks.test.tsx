@@ -58,7 +58,7 @@ afterEach(async () => {
 it("names the 5 forks not read in the Template rollout's Not read stage", async () => {
   const place = await mount(unread, "#engineering-system");
   expect(place.stages).toEqual([
-    "8 Review: partition, entitlements, legal, schema, file, storage, indexer, search",
+    "At least 8 Review: partition, entitlements, legal, schema, file, storage, indexer, search",
     "5 Not read: workflow, indexer-queue, unit, crs-catalog, crs-conversion",
   ]);
 });
@@ -66,15 +66,15 @@ it("names the 5 forks not read in the Template rollout's Not read stage", async 
 it("draws no Not read stage when every fork is read", async () => {
   const place = await mount(november6, "#engineering-system");
   expect(place.stages).toEqual([
-    "13 Review: partition, entitlements, legal, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
+    "At least 13 Review: partition, entitlements, legal, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
   ]);
 });
 
 it("keeps a fork on 7d269b5 whose main is red out of Current", async () => {
   const place = await mount(unverified, "#engineering-system");
   expect(place.stages).toEqual([
-    "11 Review: entitlements, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
-    "1 Stopped: legal",
+    "At least 11 Review: entitlements, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
+    "At least 1 Stopped: legal",
     "1 Not read: partition",
   ]);
 });

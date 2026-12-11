@@ -412,10 +412,8 @@ a.rollout-tag {
 .rollout-current summary::-webkit-details-marker {
   display: none;
 }
-.rollout-current p {
-  margin: 0;
-  padding: 6px 14px 8px 34px;
-  font-size: var(--text-sm);
+.rollout-current[open] summary {
+  border-bottom: 1px solid var(--border-soft);
 }
 @media (max-width: 640px) {
   .rollout-track {

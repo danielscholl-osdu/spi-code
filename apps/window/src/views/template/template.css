@@ -5,6 +5,15 @@
   color: var(--text-muted);
   font-size: var(--text-md);
 }
+.template-menu-head {
+  margin: 4px 0;
+  padding: 0 8px 4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.template-menu-head code {
+  user-select: all;
+}
 .template-own {
   margin-top: 24px;
 }

@@ -97,6 +97,7 @@ export async function captureRollout(
         `document.querySelector(".rollout-move h3")?.textContent === ${JSON.stringify(move.headline)} && document.querySelector(".template-own [data-section]")`,
       );
       await js(scrollTo(".rollout-move", null));
+      await rendered('document.querySelector(".rollout-track").getBoundingClientRect().top >= 0');
       const stripped: boolean = await js(
         '[...document.querySelectorAll(".rollout-move button")].every((button) => button.classList.contains("ask-about"))',
       );

@@ -465,7 +465,7 @@ describe("the suite's own guards", () => {
   });
 
   it("rejects a click on a target hidden inside a closed details", async () => {
-    const step = ".rollout-current p";
+    const step = ".rollout-current .rollout-fork";
     const hidden = { name: "Template · Current fork", start: STARTS.engineering, step };
     await start(hidden, structuredClone(busySnapshot));
     expect(container.querySelector(step)?.closest("details")?.open).toBe(false);

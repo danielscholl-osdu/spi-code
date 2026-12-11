@@ -114,6 +114,46 @@ it("lets the keyboard reach each status fact and track segment, each with its wo
   expect(document.activeElement).toBe(container.querySelector(".rollout-current summary"));
 });
 
+it("caps the drawn lane pips and keeps the real count in the words", async () => {
+  await mount(
+    inState("waves", (projection) => {
+      projection.lanes = { borrows: true, busy: 3, cap: 50 };
+    }),
+  );
+  const lanes = container.querySelector<HTMLElement>('[data-fact="lanes"]');
+  expect(lanes?.querySelectorAll(".rollout-pips i")).toHaveLength(10);
+  expect(lanes?.textContent).toBe("3/50");
+  expect(lanes?.getAttribute("aria-label")).toBe("Lanes: 3 of 50 busy");
+});
+
+it("draws the track and section totals as at least while core could not read every fork", async () => {
+  await mount(
+    inState("waves", (projection) => {
+      if (projection.move) projection.move.atLeast = true;
+      projection.stages = projection.stages?.map((stage) =>
+        stage.service === "unit" ? { service: "unit", stage: "Not read" } : stage,
+      );
+    }),
+  );
+  expect(all(".rollout-seg").map((segment) => segment.getAttribute("aria-label"))).toEqual([
+    "At least 1 Deliver: crs-conversion",
+    "At least 6 Review: storage, indexer, search, workflow, indexer-queue, crs-catalog",
+    "At least 5 Current: partition, entitlements, legal, schema, file",
+    "1 Not read: unit",
+  ]);
+  expect(all(".rollout-seg b").map(({ textContent }) => textContent)).toEqual([
+    "1+",
+    "6+",
+    "5+",
+    "1",
+  ]);
+  const count = (stage: string) => section(stage)?.querySelector(".rollout-count");
+  expect(count("Review")?.querySelector("[aria-hidden]")?.textContent).toBe("6+");
+  expect(count("Review")?.querySelector(".visually-hidden")?.textContent).toBe("at least 6");
+  expect(count("Current")?.querySelector("[aria-hidden]")?.textContent).toBe("5+");
+  expect(count("Not read")?.textContent).toBe("1");
+});
+
 it("names every row icon by its word, and marks the wave an ordering rule holds", async () => {
   await mount(inState("stop"));
   const marks = all(".rollout-forks .rollout-mark");
@@ -128,6 +168,23 @@ it("names every row icon by its word, and marks the wave an ordering rule holds"
   expect(words("storage")).toEqual(["Main red", "Merged"]);
   expect(words("indexer")).toEqual(["Main running", "Merged"]);
   expect(words("search")).toEqual(["Required checks green", "Needs review"]);
+  for (const [mainRun, word] of [
+    ["not-read", "Main not read"],
+    [undefined, "Verify"],
+  ] as const) {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mount(
+      inState("stop", (projection) => {
+        for (const row of projection.rows ?? [])
+          if (row.service === "indexer") {
+            if (mainRun) row.mainRun = mainRun;
+            else delete row.mainRun;
+          }
+      }),
+    );
+    expect(words("indexer")).toEqual([word, "Merged"]);
+  }
   expect(words("crs-conversion")).toEqual([]);
   await act(async () => root.unmount());
   root = createRoot(container);
@@ -176,7 +233,8 @@ it("folds Current to one line with its count and its notes tallied", async () =>
   expect(fold?.querySelector(".rollout-section-note")?.textContent).toBe(
     "10 unvalidated · 3 template only ahead",
   );
-  expect(all(".rollout-row")).toHaveLength(0);
+  expect(all(".rollout-forks section .rollout-row")).toHaveLength(0);
+  expect(fold?.querySelectorAll(".rollout-row")).toHaveLength(13);
   expect(container.querySelector(".rollout-none")?.textContent).toBe(
     "Nothing past the forks' markers",
   );
@@ -220,36 +278,71 @@ it("draws an old snapshot without the optional facts and without errors", async 
   const visual = structuredClone(sweep1116.visual);
   engineering.visual = visual;
   await mount(ViewSnapshotSchema.parse(body));
-  expect(container.querySelector(".rollout")).toBeNull();
+  expect(container.querySelector(".rollout-move")).toBeNull();
+  expect(rowsIn("Not read")).toEqual(["partition", "entitlements", "legal", "schema", "storage"]);
   if (visual?.kind !== "rollout") throw new Error("16 Nov is a rollout");
   visual.projection = structuredClone(projection1116.projection);
   await act(async () => root.unmount());
   root = createRoot(container);
   await mount(ViewSnapshotSchema.parse(body));
-  expect(container.querySelector(".rollout-forks")).toBeNull();
+  expect(rowsIn("Deliver")).toEqual(expect.arrayContaining(["indexer", "unit"]));
+  expect(
+    all('.rollout-row[data-fork="indexer"], .rollout-row[data-fork="storage"]').map((row) =>
+      [...row.querySelectorAll(".rollout-mark")].map((mark) => mark.getAttribute("title")),
+    ),
+  ).toEqual([[], ["Verify", "Merged"]]);
   expect(container.querySelector(".template-own")).not.toBeNull();
   expect(errors).not.toHaveBeenCalled();
   errors.mockRestore();
 });
 
-it("opens an old rung route at that fork's row in place, and gives focus back when it closes", async () => {
+/** The 6 Nov snapshot with 16 Nov's slots, and with them 16 Nov's projection when asked. */
+function sweep16Nov(withProjection: boolean) {
+  const body = structuredClone(loadFixture("snapshot-1106.json"));
+  const engineering = body.briefing.places?.find(({ place }) => place === "engineering");
+  if (!engineering) throw new Error("6 Nov has the engineering place");
+  const visual = structuredClone(sweep1116.visual);
+  if (visual?.kind !== "rollout") throw new Error("16 Nov is a rollout");
+  if (withProjection) visual.projection = structuredClone(projection1116.projection);
+  engineering.visual = visual;
+  return ViewSnapshotSchema.parse(body);
+}
+
+it.each([
+  ["the mock's waves", () => inState("waves"), "indexer", false],
+  ["the mock's waves, a Current fork", () => inState("waves"), "partition", true],
+  ["16 Nov's slots alone", () => sweep16Nov(false), "indexer", false],
+  ["16 Nov's slots alone, a Current fork", () => sweep16Nov(false), "file", true],
+  ["16 Nov's projection", () => sweep16Nov(true), "indexer", false],
+  ["16 Nov's projection, a Current fork", () => sweep16Nov(true), "file", true],
+])(
+  "opens an old rung route on %s at that fork's row in place, and gives focus back when it closes",
+  async (_name, snapshot, fork, current) => {
+    setOpenSelection({ kind: "rung", id: fork });
+    await mount(snapshot());
+    const head = container.querySelector<HTMLElement>(`.rollout-fork[data-rung="${fork}"]`);
+    expect(head?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(head);
+    const fold = container.querySelector<HTMLDetailsElement>("details.rollout-current");
+    expect(fold?.contains(head ?? null)).toBe(current);
+    if (current) expect(fold?.open).toBe(true);
+    expect(container.querySelector(".rollout-body")?.previousElementSibling).toBe(
+      head?.closest(".rollout-row"),
+    );
+    expect(container.querySelectorAll(".popover")).toHaveLength(0);
+    await act(async () =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+    expect(openSelection()).toBeNull();
+    expect(container.querySelector(".rollout-body")).toBeNull();
+    expect(document.activeElement).toBe(head);
+  },
+);
+
+it("opens a row to its PR's body", async () => {
   setOpenSelection({ kind: "rung", id: "indexer" });
   await mount(inState("waves"));
-  const head = container.querySelector<HTMLElement>('.rollout-fork[data-rung="indexer"]');
-  expect(head?.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(head);
-  const body = container.querySelector(".rollout-body");
-  expect(body?.querySelector(".rollout-pull dd code")?.textContent).toBeTruthy();
-  expect(container.querySelectorAll(".popover")).toHaveLength(0);
-  await act(async () =>
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
-  );
-  expect(openSelection()).toBeNull();
-  expect(container.querySelector(".rollout-body")).toBeNull();
-  expect(document.activeElement).toBe(head);
-  setOpenSelection({ kind: "rung", id: "partition" });
-  await act(async () => {});
-  expect(container.querySelector<HTMLDetailsElement>("details.rollout-current")?.open).toBe(true);
+  expect(container.querySelector(".rollout-body .rollout-pull dd code")?.textContent).toBeTruthy();
 });
 
 it("draws the move with its links and Ask about this, and no button before M4", async () => {
@@ -262,6 +355,10 @@ it("draws the move with its links and Ask about this, and no button before M4", 
   expect([...(move?.querySelectorAll("a") ?? [])].map(({ href }) => href)).toEqual([
     "https://github.com/Azure/osdu-spi-storage/actions/runs/1",
     "https://github.com/Azure/osdu-spi-storage/commit/1a2b3c4",
+  ]);
+  expect([...(move?.querySelectorAll("a") ?? [])].map(({ textContent }) => textContent)).toEqual([
+    "Failed run↗",
+    "Last good main↗",
   ]);
   expect(
     [...(move?.querySelectorAll("button") ?? [])].map(({ textContent }) => textContent),
@@ -284,4 +381,15 @@ it("links Stack from a held move card and draws no button but Ask about this", a
       button.classList.contains("ask-about"),
     ),
   ).toBe(true);
+});
+
+it("carries osdu-spi main's SHA in the repository menu, as on the version line's hover", async () => {
+  await mount(inState("waves"));
+  const sha = "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+  expect(container.querySelector(".template-version")?.getAttribute("title")).toBe(sha);
+  await act(async () => container.querySelector<HTMLElement>(".repo-menu-trigger")?.click());
+  expect(document.querySelector(".template-menu-head code")?.textContent).toBe(sha);
+  await act(async () =>
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+  );
 });
