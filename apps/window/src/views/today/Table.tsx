@@ -162,7 +162,14 @@ function iconOf(line: TodayLine, member: TodayMember | undefined) {
 }
 
 function pairsOf(line: TodayLine) {
-  if (line.status) return line.status;
+  if (line.status)
+    return line.status.map((pair) =>
+      pair.n === 0 && pair.word === "not read"
+        ? { ...pair, n: "?" }
+        : pair.atLeast
+          ? { ...pair, n: `${pair.n}+` }
+          : pair,
+    );
   return [
     {
       n: todayCounts({ lines: [line] })[line.section],

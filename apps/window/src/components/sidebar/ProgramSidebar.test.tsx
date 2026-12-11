@@ -181,13 +181,13 @@ it("draws Today and Upstream with no grip and no pin control, and no row with an
 it("counts core line members independently of focus, rest, tier and acknowledgement", async () => {
   const { store } = await render(undefined, undefined, currentBody);
   const pip = () => row("today")?.querySelector(".sidebar-mark");
-  expect(pip()?.textContent).toBe("27+");
-  expect(pip()?.getAttribute("aria-label")).toBe("1 blocked, 26+ to do.");
+  expect(pip()?.textContent).toBe("14+");
+  expect(pip()?.getAttribute("aria-label")).toBe("1 blocked, 13+ to do.");
   const body = structuredClone(currentBody);
   body.briefing.focus = [];
   body.briefing.rest = [];
   await act(async () => store.setState({ snapshot: { cursor: body.cursor, body } }));
-  expect(pip()?.textContent).toBe("27+");
+  expect(pip()?.textContent).toBe("14+");
   for (const lines of [[], undefined]) {
     const next = structuredClone(body);
     next.briefing.lines = lines;
@@ -334,7 +334,7 @@ it("marks each service as its page reads", async () => {
     ids.map((service) => [`service/${service}`, serviceMark(currentBody, service)?.label ?? null]),
   );
   expect(serviceMarks().map(([, label]) => label)).toEqual(
-    expect.arrayContaining(["3+ blocked or waiting on you", "2+ waiting on you"]),
+    expect.arrayContaining(["2+ blocked or waiting on you", "1+ waiting on you"]),
   );
 });
 
@@ -639,10 +639,10 @@ it("draws each status mark on its own row, Today's and Upstream's above the rule
     storePins(["entitlements", "schema"]);
     await render(undefined, undefined, currentBody);
     expect(marks()).toEqual([
-      ["today", "count", "error", "27+"],
+      ["today", "count", "error", "14+"],
       ["upstream", "count", "warning", "3+"],
-      ["service/entitlements", "count", "error", "3+"],
-      ["service/schema", "count", "warning", "2+"],
+      ["service/entitlements", "count", "error", "2+"],
+      ["service/schema", "count", "warning", "1+"],
     ]);
   }));
 
@@ -663,11 +663,11 @@ it("keeps Today's count once the Interrupt is acknowledged", () =>
     unacknowledged.seen = { cursor: null, since: [interrupt.id] };
     const { store } = await render(undefined, undefined, unacknowledged);
     const pip = () => row("today")?.querySelector(".sidebar-mark")?.textContent;
-    expect(pip()).toBe("27+");
+    expect(pip()).toBe("14+");
     const acknowledged = ViewSnapshotSchema.parse(JSON.parse(acknowledgedText));
     expect(acknowledged.seen).toMatchObject({ cursor: currentBody.cursor, since: [] });
     await act(async () =>
       store.setState({ snapshot: { cursor: acknowledged.cursor, body: acknowledged } }),
     );
-    expect(pip()).toBe("27+");
+    expect(pip()).toBe("14+");
   }));

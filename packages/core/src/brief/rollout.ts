@@ -163,7 +163,7 @@ export interface RolloutMove {
   count: number;
   forks: string[];
   atLeast: boolean;
-  status: { n: number; word: "blocked" | "to do"; atLeast?: boolean } | undefined;
+  status?: { n: number; word: "blocked" | "to do" | "not read"; atLeast?: boolean };
 }
 
 function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[] {
@@ -177,17 +177,34 @@ function moveStatus(
   count: number,
   word: "blocked" | "to do",
 ): RolloutMove["status"] {
+  const unread = rolloutUnread(r);
+  if (count === 0 && unread) return { n: 0, word: "not read", atLeast: true };
   return count > 0
     ? {
         n: count,
         word,
-        ...(r.forks.some((fork) => fork.stage === "Not read") ? { atLeast: true } : {}),
+        ...(unread ? { atLeast: true } : {}),
       }
     : undefined;
 }
 
+function rolloutUnread(r: RolloutModel): boolean {
+  return r.forks.some(
+    (fork) => fork.stage === "Not read" || fork.gates.includes("review not read"),
+  );
+}
+
+function withStatus(
+  r: RolloutModel,
+  count: number,
+  word: "blocked" | "to do",
+): Pick<RolloutMove, "status"> {
+  const status = moveStatus(r, count, word);
+  return status ? { status } : {};
+}
+
 export function rolloutMove(r: RolloutModel): RolloutMove {
-  const atLeast = r.forks.some((fork) => fork.stage === "Not read");
+  const atLeast = rolloutUnread(r);
   const of = (forks: readonly RolloutFork[]) => ({
     count: forks.length,
     forks: forks.map(({ service }) => service),
@@ -211,7 +228,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
           ? `${merge} approved · ${review} ${review === 1 ? "needs" : "need"} review`
           : `${merge} of ${review} approved`,
       ...of(forks),
-      status: moveStatus(r, forks.length, "to do"),
+      ...withStatus(r, forks.length, "to do"),
     };
   }
   if (r.next === "merge") {
@@ -223,7 +240,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
           ? "All checks green"
           : `${r.lanes.room} ${r.lanes.room === 1 ? "lane" : "lanes"} free`,
       ...of(r.mergeNext),
-      status: moveStatus(r, r.mergeNext.length, "to do"),
+      ...withStatus(r, r.mergeNext.length, "to do"),
     };
   }
   if (r.next === "start" || r.next === "dispatch") {
@@ -235,7 +252,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
           ? "Unpaced rollout"
           : `${r.lanes.room} ${r.lanes.room === 1 ? "lane" : "lanes"} free`,
       ...of(r.dispatchNext),
-      status: moveStatus(r, r.dispatchNext.length, "to do"),
+      ...withStatus(r, r.dispatchNext.length, "to do"),
     };
   }
   if (r.next === "stopped") {
@@ -245,7 +262,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       headline: first ? `Fix ${first.service} forward in osdu-spi` : "Fix the rollout forward",
       line: "Merges and dispatches are paused",
       ...of(r.stops),
-      status: moveStatus(r, r.stops.length, "blocked"),
+      ...withStatus(r, r.stops.length, "blocked"),
     };
   }
   const verifying = r.forks.filter((fork) => fork.stage === "Verify");
@@ -280,7 +297,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     count: 0,
     forks: [],
     atLeast,
-    status: undefined,
+    ...withStatus(r, 0, "to do"),
   };
 }
 

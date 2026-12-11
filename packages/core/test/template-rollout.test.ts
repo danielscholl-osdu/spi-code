@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { todayCounts } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { flowActions } from "../src/act/flow.js";
 import { buildBriefing } from "../src/brief/index.js";
@@ -379,7 +380,8 @@ describe("template rollout move", () => {
   ] as const)("names the %s gate on wait", (_name, edit, headline) => {
     const found = structuredClone(rollout());
     edit(found);
-    expect(rolloutMove(found)).toMatchObject({ headline, count: 0, status: undefined });
+    expect(rolloutMove(found)).toMatchObject({ headline, count: 0 });
+    expect(rolloutMove(found)).not.toHaveProperty("status");
   });
 
   test("stopped counts blocked; held, wait and release count nothing", () => {
@@ -414,6 +416,46 @@ describe("template rollout move", () => {
       count: 1,
       atLeast: true,
       status: { n: 1, word: "to do", atLeast: true },
+    });
+  });
+
+  test("keeps unread template reviews on the rollout row without counting them as to do", () => {
+    const facts = exactMain();
+    for (const repo of Object.values(facts.github.data?.repos ?? {})) {
+      for (const pr of repo.prs) {
+        if (!pr.head.startsWith("template-sync/")) continue;
+        delete pr.reviewDecision;
+        pr.mergeState = "BLOCKED";
+      }
+    }
+    const found = model(facts);
+    if (!found.rollout) throw new Error("fixture has a rollout");
+    const unread = found.rollout.forks.filter(({ gates }) => gates.includes("review not read"));
+    expect(rolloutMove(found.rollout).status).toEqual({
+      n: 0,
+      word: "not read",
+      atLeast: true,
+    });
+    const briefing = buildBriefing(
+      found,
+      { state: "clear", problems: [] },
+      FIXTURE_NOW,
+      fixtureContext,
+    );
+    const item = [...briefing.focus, ...briefing.rest].find(({ id }) => id === "rollout");
+    if (!item) throw new Error("fixture has a rollout item");
+    const [line] = todayLines(found, [item], FIXTURE_NOW, fixtureContext, { facts }).filter(
+      ({ rollout }) => rollout,
+    );
+    expect(line).toMatchObject({
+      status: [{ n: 0, word: "not read", atLeast: true }],
+      forks: unread.map(({ service }) => service),
+      members: unread.map(({ service }) => ({ fork: service })),
+    });
+    expect(todayCounts({ lines: line ? [line] : [] })).toEqual({
+      total: 0,
+      blocked: 0,
+      waiting: 0,
     });
   });
 

@@ -977,13 +977,23 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       TODAY,
       `${head} .yours-what button`,
     );
-    line.status?.forEach(({ n, word }, status) => {
+    line.status?.forEach(({ n, word, atLeast }, status) => {
       const pair =
         status === 0
           ? `${head} .yours-status .yours-n1`
           : `${head} .yours-status .yours-n2:nth-of-type(${status + 1})`;
-      add(`${pointer}/status/${status}/n`, n, TODAY, `${pair} b`);
+      add(`${pointer}/status/${status}/n`, n, TODAY, `${pair} b`, {
+        read: (element) =>
+          element.textContent === "?" ? "0" : (element.textContent?.replace(/\+$/, "") ?? ""),
+      });
       add(`${pointer}/status/${status}/word`, word, TODAY, `${pair} > span`);
+      if (atLeast !== undefined)
+        add(`${pointer}/status/${status}/atLeast`, atLeast, TODAY, `${pair} b`, {
+          read: (element) =>
+            element.textContent === "?" || element.textContent?.endsWith("+") === true
+              ? "true"
+              : "false",
+        });
     });
     if (line.rollout) {
       const item = items.find(([, entry]) => entry.id === "rollout");

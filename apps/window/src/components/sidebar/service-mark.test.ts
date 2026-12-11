@@ -124,7 +124,7 @@ it.each([
     "crs-catalog",
     TRIANGLE,
   ],
-  ["a count beside an unread area", sixth, "unit", { ...AMBER(2), atLeast: true }],
+  ["a count beside an unread area", sixth, "unit", { ...AMBER(1), atLeast: true }],
 ] as const)("marks %s", (_, body, service, expected) => {
   const mark = serviceMark(body, service);
   if (expected === undefined) expect(mark).toBeUndefined();

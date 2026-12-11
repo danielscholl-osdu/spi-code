@@ -695,7 +695,7 @@ it("badges the dock with the Today count, 9+ past nine, and clears it when the c
   expect(electron.trays[0]?.setTitle).not.toHaveBeenCalled();
 });
 
-it("tips the 6 Nov snapshot with the same 27 members as Yours, and badges a smaller rollout", () => {
+it("tips the 6 Nov snapshot with 14 to do after its 13 unread rollout reviews, and badges a smaller count", () => {
   const badge = vi.fn();
   const tray = createSweepTray(vi.fn(), vi.fn(), { badge });
   const fresh = read(["fresh"], at(8, 2));
@@ -708,7 +708,7 @@ it("tips the 6 Nov snapshot with the same 27 members as Yours, and badges a smal
     payload: { ...body, areas: fresh.payload.areas, sweptAt: fresh.payload.sweptAt },
   });
   expect(electron.trays[0]?.setToolTip).toHaveBeenLastCalledWith(
-    "SPI Code - 27 need you · swept 08:02",
+    "SPI Code - 14 need you · swept 08:02",
   );
   expect(badge).toHaveBeenLastCalledWith("9+");
 

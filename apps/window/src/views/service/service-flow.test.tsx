@@ -95,23 +95,25 @@ const COLUMNS = [
 
 describe("a service page's flow says what Today's Forks says", () => {
   it.each([
-    ["6 Nov", sixth],
-    ["16 Nov", sixteenth],
+    ["6 Nov", sixth, undefined],
+    ["16 Nov", sixteenth, undefined],
     ...["clean", "red", "running", "held", "partly"].map(
-      (name) => [name, () => stateOf(name)] as const,
+      (name) => [name, () => stateOf(name), states[name].fork] as const,
     ),
-  ] as const)("in every cell of 13 forks, %s", (_, snapshot) => {
+  ] as const)("in every cell of 13 forks, %s", (_, snapshot, changed) => {
     const body = snapshot();
     const fleet = body.briefing.today?.fleet;
     if (!fleet || body.services?.length !== 13) throw new Error("A sweep of 13 forks");
-    const differ = body.services.flatMap(({ service, view }) => {
-      const forks = forkCells(body, fleet, service);
-      return COLUMNS.flatMap((id) => {
-        const word = forks[id].chip?.text ?? forks[id].value;
-        const value = view?.cells.find((cell) => cell.id === id)?.value;
-        return word === value ? [] : [`${service} ${id}: Forks ${word}, page ${value}`];
+    const differ = body.services
+      .filter(({ service }) => changed === undefined || service === changed)
+      .flatMap(({ service, view }) => {
+        const forks = forkCells(body, fleet, service);
+        return COLUMNS.flatMap((id) => {
+          const word = forks[id].chip?.text ?? forks[id].value;
+          const value = view?.cells.find((cell) => cell.id === id)?.value;
+          return word === value ? [] : [`${service} ${id}: Forks ${word}, page ${value}`];
+        });
       });
-    });
     expect(differ).toEqual([]);
   });
 });

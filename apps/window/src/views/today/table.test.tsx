@@ -212,13 +212,14 @@ it("a fork's name opens its service page and opens no row; a subject that is no 
   }
 });
 
-it("counts the 6 Nov rollout PRs in Yours and opens the group and each PR separately", async () => {
+it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do", async () => {
   const snapshot = loadFixture("snapshot-1106.json");
   const lines = snapshot.briefing.lines ?? [];
   const group = lines.find(({ rollout }) => rollout);
   if (!group) throw new Error("6 Nov has template sync PRs");
   await render(snapshot);
-  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 26+ to do"]);
+  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 13+ to do"]);
+  expect(row(group.id).querySelector(".yours-status")?.textContent).toBe("?not read");
   await expand(group.id);
   for (const member of group.members) {
     expect(todayRowOf(lines, member.id)).toEqual({ kind: "item", id: member.id });
@@ -716,7 +717,7 @@ it("has six tabs, and Overview holds every section in order", async () => {
   ).toBe("indexer, search, crs-conversion");
 });
 
-it("shows the 6 Nov complete shape as 13 to do on Template and no other tab chip", async () => {
+it("shows the 6 Nov complete shape as not read on Template and no count", async () => {
   const body = loadFixture("snapshot-1106.json");
   for (const area of body.areas) area.envelope.state = "fresh";
   if (body.security) {
@@ -726,7 +727,8 @@ it("shows the 6 Nov complete shape as 13 to do on Template and no other tab chip
   delete body.releases.forming;
   delete body.releases.today;
   await render(body);
-  expect(chips("template")).toEqual(["warn 13 to do"]);
+  expect(chips("template")).toEqual(["warn "]);
+  expect(tab("template")?.querySelector('[role="img"][aria-label="Not read"]')).not.toBeNull();
   for (const id of ["stack", "releases", "security"])
     expect(tab(id)?.querySelectorAll(".today-tab-count")).toHaveLength(0);
 });

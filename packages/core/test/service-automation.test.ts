@@ -350,10 +350,10 @@ describe("Automation holds what each state proves", () => {
       ],
     ],
     [
-      "search's failed sync says the retry and the scheduled template remains a system row",
+      "search's failed sync says the retry, with the active template move on Today",
       "search",
       [],
-      [`${TEMPLATE} | Sync Template | 1 to dispatch | due`],
+      [],
     ],
     [
       "crs-conversion's halt does not say the next sync",
@@ -375,7 +375,7 @@ describe("Automation holds what each state proves", () => {
       "a sync under To upgrade, beside the failed one",
       "search",
       [sync(500)],
-      [RUN(500, "Sync Upstream"), `${TEMPLATE} | Sync Template | 1 to dispatch | due`],
+      [RUN(500, "Sync Upstream")],
     ],
     [
       "a queued sync",
@@ -851,7 +851,7 @@ test("a wait says Upstream in its Open column alone", () => {
 test.each<[fork: string, edits: Edit[], blocked: number, todo: number]>([
   ["partition", [], 0, 1],
   ["storage", [noResets], 0, 1],
-  ["search", [sync(500)], 1, 2],
+  ["search", [sync(500)], 1, 3],
   ["crs-conversion", [], 1, 1],
   ["file", [sync(500), cascade(501), main(600), lane()], 0, 0],
   ["file", [merged, before], 0, 0],
@@ -940,14 +940,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "0",
     "0",
   ],
-  [
-    "have files not read",
-    "search",
-    [template((data) => void delete data.files)],
-    "scheduled 1",
-    "0",
-    "7",
-  ],
+  ["have files not read", "search", [template((data) => void delete data.files)], "", "To do", "7"],
   [
     "have files not read, put away",
     "search",
@@ -956,7 +949,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "0",
     "7",
   ],
-  ["are to dispatch", "search", [], "scheduled 1", "0", "7"],
+  ["are to dispatch", "search", [], "", "To do", "7"],
   ["are to dispatch, put away", "search", [putAway], "scheduled 1", "0", "7"],
   [
     "are to dispatch, put away beside cut pull requests",
@@ -1102,17 +1095,21 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     ({ row, n, atLeast, gaps }) => `${row} ${n}${atLeast ? "+" : ""}${gaps}`,
   );
   expect([said, found.cell("template")?.value, String(found.today ?? "not read")]).toEqual([
-    [row],
+    row ? [row] : [],
     cell,
     today,
   ]);
   const all = found.views.flatMap(dispatches);
+  const active = found.views
+    .flatMap(({ overview }) => overview.sections.flatMap(({ rows }) => rows))
+    .filter(({ id }) => id.startsWith("rollout:"))
+    .reduce((sum, { status: [pair] }) => sum + (pair?.count.n ?? 0), 0);
   const proven = all.reduce((sum, { n }) => sum + n, 0);
   const unproven = all.filter(({ atLeast }) => atLeast).length;
   if (found.today === undefined) expect([proven, unproven > 0]).toEqual([0, true]);
   else {
     expect(proven).toBeLessThanOrEqual(found.today);
-    expect(proven + unproven).toBeGreaterThanOrEqual(found.today);
+    expect(proven + unproven + active).toBeGreaterThanOrEqual(found.today);
   }
 });
 

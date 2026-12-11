@@ -115,6 +115,28 @@ const batchOf = (snapshot: Pick<ViewSnapshot, "briefing">, pointer: string) => {
 
 /** What the Template tab leaves undrawn of core's projection, each with its reason. */
 export const TEMPLATE_TAB_EXEMPTIONS: Readonly<Record<string, Exemption>> = {
+  "template-tab-rollout-projection": {
+    patterns: [
+      "/briefing/places/#/visual/projection/stages/#/service",
+      "/briefing/places/#/visual/projection/stages/#/stage",
+      "/briefing/places/#/visual/projection/stages/#/note",
+      "/briefing/places/#/visual/projection/gates/#/service",
+      "/briefing/places/#/visual/projection/gates/#/gates/#",
+      "/briefing/places/#/visual/projection/move/next",
+      "/briefing/places/#/visual/projection/move/headline",
+      "/briefing/places/#/visual/projection/move/line",
+      "/briefing/places/#/visual/projection/move/count",
+      "/briefing/places/#/visual/projection/move/forks/#",
+      "/briefing/places/#/visual/projection/move/atLeast",
+      "/briefing/places/#/visual/projection/move/status/n",
+      "/briefing/places/#/visual/projection/move/status/word",
+      "/briefing/places/#/visual/projection/move/status/atLeast",
+    ],
+    reason:
+      "spicode-0dp0.6: core now fills the rollout's stage, gate and move projection; the window bead draws the move card from it",
+    when: engineering,
+    pending: true,
+  },
   "template-tab-batch-membership": {
     patterns: [
       "/briefing/places/#/visual/projection/forks/#/nextBatch",

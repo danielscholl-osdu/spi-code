@@ -131,7 +131,7 @@ it.each([
     "busy",
     "search",
     "rollout:search",
-    ["Template", "Template sync", "1to dispatch", "Template ›", "in 6h"],
+    ["Template", "Template sync", "1to do", "Template ›", "in 6h"],
     "Template 1a4730d not synced yet",
   ],
   [

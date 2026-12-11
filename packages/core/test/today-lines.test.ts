@@ -1098,13 +1098,18 @@ describe("Today's situation lines", () => {
     cutFacts.openPrs = cutFacts.prs.length + 1;
     const projected = todayLines(model, items, now, context, { facts });
     const visible = fleetLines(projected, "template");
-    expect(visible.find(({ rollout }) => rollout)).toBeUndefined();
+    const rolloutLine = visible.find(({ rollout }) => rollout);
+    expect(rolloutLine).toMatchObject({
+      status: [{ n: 0, word: "not read", atLeast: true }],
+    });
+    expect(rolloutLine?.members).toHaveLength(10);
+    expect(todayCounts({ lines: rolloutLine ? [rolloutLine] : [] }).total).toBe(0);
     expect(
       visible
         .flatMap(({ members }) => members)
         .filter(({ primary }) => primary?.url === red.url)
         .map(({ id }) => id),
-    ).toEqual(["template-red:partition"]);
+    ).toEqual(["template-red:partition", "rollout:partition"]);
     expect(
       todayLines({ ...model, rollout: undefined }, items, now, context).some(({ id }) =>
         id.endsWith(":rollout"),

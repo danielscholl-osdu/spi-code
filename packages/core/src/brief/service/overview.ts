@@ -218,7 +218,7 @@ function commitLabelled(link: Link): Link {
 
 export function rowOf(input: ViewInput, entry: ForkMember, flying = false): ServiceRow {
   const { home, queue } = input;
-  const { line, member, word, n, held } = entry;
+  const { line, member, word, n, atLeast, held } = entry;
   const queued = queue.find((item) => item.id === entry.id);
   const row = home.overview.find(({ id }) => id === entry.id);
   const isRollout = entry.id.startsWith("rollout:");
@@ -256,7 +256,7 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
     what,
     ...(notes.length ? { notes } : {}),
     status: [
-      { count: { n, atLeast: false }, word: flying ? "running" : word },
+      { count: { n, atLeast }, word: flying ? "running" : word },
       ...(red ? [{ count: one, word: "failing" }]
         : again ? [{ count: one, word: "running" }] : []),
     ],

@@ -69,15 +69,16 @@ function unreadHides(snapshot: ViewSnapshot): Hides[] {
 }
 
 export function yoursCounts(snapshot: ViewSnapshot, station?: TodayFilter) {
-  const counts = todayCounts({
-    lines: filterLines(snapshot.briefing.lines ?? [], station),
-  });
+  const lines = filterLines(snapshot.briefing.lines ?? [], station);
+  const counts = todayCounts({ lines });
   const unread = unreadHides(snapshot);
   const shown = (section: CountSection): PresentedCount => ({
     n: counts[section],
-    atLeast: unread.some((hides) =>
-      station ? hides[section].includes(station) : hides[section].length > 0,
-    ),
+    atLeast:
+      unread.some((hides) =>
+        station ? hides[section].includes(station) : hides[section].length > 0,
+      ) ||
+      lines.some((line) => line.section === section && line.status?.some(({ atLeast }) => atLeast)),
   });
   return { blocked: shown("blocked"), todo: shown("waiting") };
 }
@@ -151,6 +152,7 @@ export function tabCounts(snapshot: ViewSnapshot, tab: Exclude<TodayTab, "forks"
         }
       }
       matching.push(proved);
+      if (proved.status?.some(({ atLeast }) => atLeast)) partial.add(proved.section);
       if (proved.members.some(({ evidence }) => evidence.notRead.length > 0))
         partial.add(line.section);
     }

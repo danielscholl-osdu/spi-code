@@ -68,7 +68,8 @@ function partOfToday({ briefing }: ViewSnapshot, fork: string) {
     if (members.length > 0 && members.every(({ ids }) => ids.some((id) => id.startsWith("port:"))))
       continue;
     const own = members.filter((member) => member.fork === fork);
-    if (own.length) count += members.length === 1 ? (status?.[0]?.n ?? 1) : own.length;
+    if (own.length)
+      count += status?.[0]?.n === 0 ? 0 : members.length === 1 ? (status?.[0]?.n ?? 1) : own.length;
     else if (forks?.includes(fork) && (rollout || status?.[0]?.n === 1)) count += 1;
   }
   return count;
@@ -76,8 +77,8 @@ function partOfToday({ briefing }: ViewSnapshot, fork: string) {
 
 describe.each(ZONES)("a fork's mark, chips, rows and part of Today agree in TZ=%s", (tz) => {
   it.each([
-    ["6 Nov", () => appStyle(recordedInput(), tz), [2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2], 1],
-    ["16 Nov", () => sweep1116Input(), [1, 1, 1, 1, 0, 1, 3, 4, 2, 2, 2, 2, 3], 3],
+    ["6 Nov", () => appStyle(recordedInput(), tz), [1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1], 1],
+    ["16 Nov", () => sweep1116Input(), [1, 1, 1, 1, 0, 1, 3, 4, 2, 1, 1, 1, 2], 3],
   ] as const)("%s", (_, input, counts, blocked) => {
     process.env.TZ = tz;
     const snapshot = projectWatch(input());
@@ -256,7 +257,7 @@ it.each<
       sub: [{ text: "due", at: "2026-11-17T00:00:00.000Z", as: "clock" }],
     },
   ],
-  ["owed a dispatch", "search", undefined, "template", { value: "To dispatch", tone: "warn" }],
+  ["owed a dispatch", "search", undefined, "template", { value: "To do", tone: "warn" }],
   ["merged everywhere", "file", undefined, "template", { value: "0", tone: "ok", spoken: " open" }],
   [
     "open, with its age",
@@ -579,7 +580,7 @@ it("gives each fork due a template dispatch one To do row that opens Template", 
     tone: "warn",
     what: "Template sync",
     notes: [{ text: "Template 1a4730d not synced yet" }],
-    status: [{ count: { n: 1, atLeast: false }, word: "to dispatch" }],
+    status: [{ count: { n: 1, atLeast: false }, word: "to do" }],
     place: "template",
     deadline: expect.objectContaining({ at: "2026-11-17T08:00:00.000Z" }),
   });
@@ -647,7 +648,7 @@ describe("what a page claims stands on its own reads", () => {
           "upstream · Stopped · bad · ",
           "sync · To upgrade · warn · ",
           "integration · To approve · warn · ",
-          "template · To dispatch · warn · ",
+          "template · To do · warn · ",
           "main · Passing · ok · ",
         ],
         rows: ["sync-run:search", "rollout:search", "gate2:search", "gate1:search"],
@@ -777,14 +778,9 @@ describe("what a page claims stands on its own reads", () => {
       ["upstream", "sync"],
       {
         cells: ["upstream · Stopped ·  · crs-conversion's issues", "sync · To review · warn · "],
-        rows: [
-          "halt:crs-conversion held",
-          `Issues not read · ${AT}`,
-          "rollout:crs-conversion",
-          "gate1:crs-conversion",
-        ],
-        chips: ["0+", "2+"],
-        mark: "2 warning",
+        rows: ["halt:crs-conversion held", `Issues not read · ${AT}`, "gate1:crs-conversion"],
+        chips: ["0+", "1+"],
+        mark: "1 warning",
         gaps: ["issues"],
       },
     ],
@@ -950,7 +946,7 @@ describe("what a page claims stands on its own reads", () => {
       (entry) => unreadBy(entry, "template"),
       ["template"],
       {
-        cells: ["template · To dispatch ·  · search's template"],
+        cells: ["template · To do ·  · search's template"],
         rows: [
           "sync-run:search",
           "gate2:search",

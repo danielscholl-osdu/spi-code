@@ -535,8 +535,9 @@ function rolloutMembers(
   const operation = line.members.find(({ id }) => id === "rollout");
   const held = todaySources(model, items, lines.filter((other) => other !== line));
   const withPr = classified.filter(({ state }) => state === "to-review" || state === "checking");
-  const members = withPr.flatMap(({ fork: { service, pr } }): TodayMember[] => {
-    if (!pr || held.has(pr.url)) return [];
+  const members = withPr.flatMap(({ fork: { service, pr }, gates }): TodayMember[] => {
+    const unreadReview = gates.includes("review not read");
+    if (!pr || (held.has(pr.url) && !unreadReview)) return [];
     held.set(pr.url, "waiting");
     const id = `rollout:${service}`;
     const opened = model.lines.find(({ fork }) => fork.id === service)?.templatePr?.pr;
@@ -561,6 +562,9 @@ function rolloutMembers(
   const dispatchForks = classified
     .filter(({ state }) => state === "to-dispatch")
     .map(({ fork }) => fork.service);
+  const unreadReviewForks = classified
+    .filter(({ gates }) => gates.includes("review not read"))
+    .map(({ fork }) => fork.service);
   if (members.length) {
     line.subject = plural(move.count, "fork");
     line.rollout = { withoutPr, tally };
@@ -568,7 +572,7 @@ function rolloutMembers(
     line.what = "Template sync";
     if (move.status) line.status = [move.status];
     else delete line.status;
-    line.forks = move.forks;
+    line.forks = move.forks.length > 0 ? move.forks : unreadReviewForks;
     if (dispatch) {
       lines.push({
         ...line,
@@ -699,7 +703,12 @@ export function todayProjection(
 ): { lines: TodayLine[]; flights: TodayFlight[] } {
   now ??= context.clock.now();
   const byId = new Map(items.map((item) => [item.id, item]));
-  const eligible = (item: Item) => item.actor === "operator" && item.attention !== "background";
+  const eligible = (item: Item) =>
+    item.attention !== "background" &&
+    (item.actor === "operator" ||
+      (item.id === "rollout" &&
+        !!model.rollout &&
+        rolloutMove(model.rollout).status?.word === "not read"));
   const governing = (item: Item): Item | undefined => {
     const seen = new Set([item.id]);
     let blocker = item.blockedBy ? byId.get(item.blockedBy) : undefined;

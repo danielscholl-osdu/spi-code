@@ -397,7 +397,7 @@ export const TemplateProjectionSchema = z.strictObject({
       status: z
         .strictObject({
           n: z.int().nonnegative(),
-          word: z.enum(["blocked", "to do"]),
+          word: z.enum(["blocked", "to do", "not read"]),
           atLeast: z.boolean().optional(),
         })
         .optional(),

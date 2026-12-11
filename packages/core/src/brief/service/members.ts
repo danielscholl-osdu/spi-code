@@ -11,6 +11,7 @@ export interface ForkMember {
   member?: TodayMember;
   n: number;
   word: string;
+  atLeast: boolean;
   /** What it was kept from, when the sweep did not read all it stands on. */
   held?: readonly HeldSource[];
 }
@@ -26,17 +27,32 @@ export function forkMembers(
   const add = (line: TodayLine, id: string, n: number, member?: TodayMember) => {
     if (found.has(id) || finished(member?.primary?.url)) return;
     const word = line.status?.[0]?.word ?? (line.section === "blocked" ? "blocked" : "to do");
+    const atLeast = line.status?.[0]?.atLeast ?? false;
     const held = heldFrom(id, member);
-    found.set(id, { id, line, n, word, ...(held.length ? { held } : {}), ...(member ? { member } : {}) });
+    found.set(id, {
+      id,
+      line,
+      n,
+      word,
+      atLeast,
+      ...(held.length ? { held } : {}),
+      ...(member ? { member } : {}),
+    });
   };
   for (const line of lines) {
     const members = line.members.filter((member) => !isPort(member));
     if (line.members.length > 0 && members.length === 0) continue;
     const first = line.status?.[0];
     const own = members.filter((member) => member.fork === fork);
-    for (const member of own) add(line, member.id, members.length === 1 ? (first?.n ?? 1) : 1, member);
+    for (const member of own)
+      add(
+        line,
+        member.id,
+        first?.n === 0 ? 0 : members.length === 1 ? (first?.n ?? 1) : 1,
+        member,
+      );
     if (own.length > 0 || !line.forks?.includes(fork)) continue;
-    if (line.rollout && first?.word === "to dispatch") add(line, `rollout:${fork}`, 1);
+    if (line.rollout) add(line, `rollout:${fork}`, first?.n === 0 ? 0 : 1);
     else if (first?.n === 1 && members[0]) add(line, members[0].id, 1, members[0]);
   }
   return [...found.values()];

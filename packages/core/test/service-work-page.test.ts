@@ -235,9 +235,9 @@ describe("each open request is counted once, where its member or nothing puts it
         "0 blocked, 1+ to do, 3 open",
         "To do",
         "  gate1:storage | os-core-common 8.5.0 | 1 to upgrade",
+        "  rollout:storage | 0+ not read",
         "Backlog",
         "  pulls:57 | Review required | 1 open",
-        "  pulls:61 | 1 open",
       ],
     ],
     [
@@ -248,9 +248,9 @@ describe("each open request is counted once, where its member or nothing puts it
         "0 blocked, 1+ to do, 3 open",
         "To do",
         "  gate1:indexer | os-core-common 8.5.0 | 1 to upgrade",
+        "  rollout:indexer | 0+ not read",
         "Backlog",
         "  pulls:33 | Review required | 1 open",
-        "  pulls:61 | 1 open",
       ],
     ],
     [
@@ -259,9 +259,10 @@ describe("each open request is counted once, where its member or nothing puts it
       "unit",
       [
         "0 blocked, 0+ to do, 2 open",
+        "To do",
+        "  rollout:unit | 0+ not read",
         "Backlog",
         "  pulls:21 | Review required | 1 open",
-        "  pulls:43 | 1 open",
       ],
     ],
   ])("%s", (_, sweep, fork, expected) => {
@@ -269,13 +270,14 @@ describe("each open request is counted once, where its member or nothing puts it
     expect(got).toEqual(expected);
   });
 
-  test("unread-review template PRs are not actions on the forks", () => {
+  test("unread-review template PRs remain named without becoming actions on the forks", () => {
     const found = [...pages("6 Nov", "unit", []).views].map(([fork, { work }]) => [
       fork,
-      work?.sections.flatMap(({ rows }) => rows).filter(({ id }) => id === `rollout:${fork}`)
-        .length,
+      work?.sections.flatMap(({ rows }) => rows).find(({ id }) => id === `rollout:${fork}`)
+        ?.status[0]?.count.n,
     ]);
-    expect(found.filter(([, count]) => count === 1)).toHaveLength(0);
+    expect(found).toHaveLength(13);
+    expect(found.every(([, count]) => count === 0)).toBe(true);
   });
 
   test.each<Case>([
