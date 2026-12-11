@@ -2,100 +2,291 @@
 // SPDX-License-Identifier: MIT
 
 import type { ViewSnapshot } from "@spi-code/contracts";
-import type { Exemption, Home, Reach } from "../../app/reachability.test-helper.js";
+import type { Exemption, Home, Reach, Selector } from "../../app/reachability.test-helper.js";
 
 const quote = (value: string) => JSON.stringify(value);
-const number = (text: string) => /\d+/.exec(text)?.[0] ?? "";
-const PR_TARGET: Readonly<Record<string, string>> = {
-  "older target": "older",
-  "target not read": "unread",
-};
+const TABLE_ONLY =
+  "spicode-0dp0.5: a fork's gates draw as its checks and review icons, each named on hover and to a screen reader (T17), or as its row tag";
 
-/** The Template tab's rollout stages, fork positions, batch and osdu-spi runs not read whole, as drawn there. */
+/** The Template tab's status line, track, move card, What the forks take and forks, and osdu-spi runs not read whole. */
 export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
   const places = snapshot.briefing.places ?? [];
   const index = places.findIndex(({ place }) => place === "engineering");
   const visual = places[index]?.visual;
   if (visual?.kind !== "rollout") return [];
   const cases: Reach[] = [];
-  const add = (pointer: string, value: unknown, selector: string, extra: Partial<Reach> = {}) => {
-    cases.push({ pointer, value: String(value), home, selector, ...extra });
+  const current: Home = { ...home, name: "Template · Current", step: ".rollout-current > summary" };
+  const add = (
+    pointer: string,
+    value: unknown,
+    selector: Selector,
+    extra: Partial<Reach> = {},
+    where = home,
+  ) => {
+    cases.push({ pointer, value: String(value), home: where, selector, ...extra });
   };
   const base = `/briefing/places/${index}/visual`;
   const { projection, runs } = visual;
   if (projection) {
-    const position = (service: string) => `.rollout-position [data-fork=${quote(service)}]`;
-    const row = (element: Element) => element.closest(".rollout-position");
-    const distance = (element: Element) =>
-      element.closest(".rollout-position-forks")?.getAttribute("data-behind") ?? "";
-    projection.forks.forEach((fork, at) => {
-      const pointer = `${base}/projection/forks/${at}`;
-      const rung = `.rollout-rung [data-rung=${quote(fork.service)}]`;
-      add(`${pointer}/service`, fork.service, `${rung} b`);
-      add(`${pointer}/stage`, fork.stage, rung, { attribute: "data-stage" });
-      if (fork.detail) add(`${pointer}/detail`, fork.detail, `${rung} [data-field="detail"]`);
-      if (fork.prTarget && fork.prTarget !== "current")
-        add(`${pointer}/prTarget`, fork.prTarget, `${rung} [data-field="pr-target"]`, {
-          read: (element) => PR_TARGET[element.textContent ?? ""] ?? "",
+    const p = `${base}/projection`;
+    const stages = projection.stages ?? [];
+    const row = (service: string) => `.rollout-row[data-fork=${quote(service)}]`;
+    const held = (stage: string) => stages.filter((entry) => entry.stage === stage);
+    const shared = (stage: string) => {
+      const [first, ...rest] = held(stage);
+      return first?.note && rest.every(({ note }) => note === first.note) ? first.note : undefined;
+    };
+    const section = (stage: string) => projection.sections?.find((entry) => entry.stage === stage);
+    stages.forEach(({ service, stage, note }, at) => {
+      const pointer = `${p}/stages/${at}`;
+      if (stage === "Current") {
+        add(`${pointer}/service`, service, ".rollout-current p", { contains: true }, current);
+        add(`${pointer}/stage`, stage, ".rollout-current", { attribute: "data-stage" }, current);
+        if (note)
+          add(
+            `${pointer}/note`,
+            note,
+            ".rollout-current .rollout-section-note",
+            { contains: true },
+            current,
+          );
+        return;
+      }
+      add(`${pointer}/service`, service, `${row(service)} .rollout-fork`);
+      add(`${pointer}/stage`, stage, row(service), { attribute: "data-stage" });
+      if (!note) return;
+      const own = section(stage)?.note;
+      const tagged = projection.rows?.find((entry) => entry.service === service)?.tag;
+      if (note === shared(stage) && (own === undefined || own === note))
+        add(`${pointer}/note`, note, `[data-stage=${quote(stage)}] > [data-head]`, {
+          contains: true,
         });
-      if (fork.behind !== undefined)
-        add(`${pointer}/behind`, fork.behind, position(fork.service), {
-          read: distance,
-        });
-      if (fork.adopted)
-        add(`${pointer}/adopted`, fork.adopted.slice(0, 7), position(fork.service), {
-          read: (element) => row(element)?.querySelector("code")?.textContent ?? "",
-          partial: { tail: fork.adopted.slice(7), reason: "a marker shows its short SHA" },
+      else if (note !== shared(stage) && !tagged && stage !== "Not read")
+        add(`${pointer}/note`, note, `${row(service)} .rollout-tag`);
+      else
+        add(`${pointer}/note`, note, "", {
+          exempt:
+            "spicode-0dp0.5: the section's own note, the row's tag or Not read's Evidence link stands in this note's place (T8)",
         });
     });
-    projection.groups.forEach((group, at) => {
-      const pointer = `${base}/projection/groups/${at}`;
-      const li = `.rollout-position[data-group="${at}"]`;
-      group.services.forEach((service, n) => {
-        add(`${pointer}/services/${n}`, service, `${li} [data-fork=${quote(service)}]`);
+    projection.gates?.forEach(({ service, gates }, at) => {
+      const stage = stages.find((entry) => entry.service === service)?.stage;
+      const drawn = stage !== undefined && stage !== "Current";
+      if (drawn) add(`${p}/gates/${at}/service`, service, row(service), { attribute: "data-fork" });
+      else add(`${p}/gates/${at}/service`, service, "", { exempt: TABLE_ONLY });
+      gates.forEach((gate, n) => {
+        add(`${p}/gates/${at}/gates/${n}`, gate, "", { exempt: TABLE_ONLY });
       });
-      const [first] = group.services;
-      if (group.adopted)
-        add(`${pointer}/adopted`, group.adopted.slice(0, 7), `${li} code`, {
-          partial: { tail: group.adopted.slice(7), reason: "a marker shows its short SHA" },
-        });
-      if (group.behind !== undefined && first)
-        add(`${pointer}/behind`, group.behind, `${li} [data-fork=${quote(first)}]`, {
-          read: distance,
-        });
     });
-    const { batch } = projection;
-    const line = ".rollout-batch";
-    add(`${base}/projection/batch/state`, batch.state, line, { attribute: "data-state" });
-    if (batch.state !== "unavailable") {
-      if (batch.label)
-        add(`${base}/projection/batch/label`, batch.label, `${line} [data-field="label"]`);
-      add(`${base}/projection/batch/count`, batch.count, `${line} strong`, {
-        read: (element) => number(element.textContent ?? ""),
+    const { move } = projection;
+    if (move) {
+      const card = ".rollout-move";
+      add(`${p}/move/next`, move.next, card, { attribute: "data-next" });
+      add(`${p}/move/headline`, move.headline, `${card} h3`);
+      if (move.line) add(`${p}/move/line`, move.line, `${card} p`);
+      else
+        add(`${p}/move/line`, move.line, "", {
+          exempt: "spicode-0dp0.5: a move with no line draws its headline alone",
+        });
+      const moving = (element: Element) =>
+        [...element.querySelectorAll("[data-move]")]
+          .map((segment) => segment.getAttribute("title") ?? "")
+          .join(" ");
+      move.forks.forEach((fork, n) => {
+        if (stages.some((entry) => entry.service === fork))
+          add(`${p}/move/forks/${n}`, fork, ".rollout-track", { read: moving, contains: true });
+        else
+          add(`${p}/move/forks/${n}`, fork, "", {
+            exempt: "spicode-0dp0.5: the track marks the segments that hold the move's forks",
+          });
+      });
+      for (const [key, value] of [
+        ["count", move.count],
+        ["atLeast", move.atLeast],
+        ...(move.status
+          ? [
+              ["status/n", move.status.n],
+              ["status/word", move.status.word],
+              ...(move.status.atLeast !== undefined
+                ? [["status/atLeast", move.status.atLeast]]
+                : []),
+            ]
+          : []),
+      ] as const)
+        add(`${p}/move/${key}`, value, "", {
+          exempt:
+            "spicode-0dp0.5: the move card's headline carries its count and word; the count's own status is Today's",
+        });
+      move.links?.forEach((link, n) => {
+        const pill = `${card} a.kit-link[href=${quote(link.url)}]`;
+        add(`${p}/move/links/${n}/url`, link.url, pill, { attribute: "href" });
+        add(`${p}/move/links/${n}/label`, link.label, pill, {
+          exempt: "spicode-0dp0.5: a link pill names its kind and number, its label is its hover",
+        });
+        if (link.kind)
+          add(`${p}/move/links/${n}/kind`, link.kind, pill, { attribute: "data-kind" });
       });
     }
-    if (batch.reason && batch.state !== "ready")
-      add(`${base}/projection/batch/reason`, batch.reason, `${line} [data-field="reason"]`);
-    batch.targets.forEach((target, at) => {
-      add(`${base}/projection/batch/targets/${at}`, target, line, {
+    const { status, head, target, lanes, nextSync, changes } = projection;
+    if (status) {
+      add(`${p}/status/state`, status.state, ".rollout-status", { attribute: "data-state" });
+      if (status.since)
+        add(`${p}/status/since`, status.since, "", {
+          exempt: "spicode-0dp0.5: the state's start draws as its length from now, or since a day",
+        });
+      if (status.last)
+        add(`${p}/status/last`, status.last, ".rollout-length", { attribute: "title" });
+    }
+    if (head) {
+      add(`${p}/head/sha`, head.sha, ".template-version", { attribute: "title" });
+      if (head.tag) add(`${p}/head/tag`, head.tag, ".template-version", { contains: true });
+      if (head.ahead)
+        add(`${p}/head/ahead`, `main +${head.ahead}`, ".template-version", { contains: true });
+      else if (head.ahead === 0)
+        add(`${p}/head/ahead`, head.ahead, "", {
+          exempt: "spicode-0dp0.5: main at its tag adds nothing to the tag",
+        });
+    }
+    const fact = (name: string) => `.rollout-fact[data-fact="${name}"]`;
+    if (target) {
+      add(`${p}/target/sha`, target.sha.slice(0, 7), fact("target"), {
         attribute: "title",
         contains: true,
+        partial: { tail: target.sha.slice(7), reason: "the target's hover shows its short SHA" },
+      });
+      add(`${p}/target/label`, target.label, fact("target"), {
+        attribute: "aria-label",
+        contains: true,
+      });
+      if (target.at)
+        add(`${p}/target/at`, target.at, "", {
+          exempt:
+            "spicode-0dp0.5: the target names its commit; when it landed is What the forks take's",
+        });
+    }
+    if (lanes) {
+      const lane = { attribute: "aria-label", contains: true } as const;
+      add(`${p}/lanes/borrows`, lanes.borrows, "", {
+        exempt: "spicode-0dp0.5: a rollout that borrows no lane reads no lanes, nothing deploys",
+      });
+      if (lanes.borrows) {
+        add(`${p}/lanes/busy`, lanes.busy, fact("lanes"), lane);
+        if (lanes.cap !== null) add(`${p}/lanes/cap`, lanes.cap, fact("lanes"), lane);
+      } else
+        for (const key of ["busy", "cap"] as const)
+          add(`${p}/lanes/${key}`, lanes[key], "", {
+            exempt: "spicode-0dp0.5: with no lane borrowed the fact reads no lanes",
+          });
+    }
+    if (nextSync) {
+      const sync = fact("sync");
+      add(`${p}/nextSync/reason`, nextSync.reason, sync, { attribute: "title" });
+      if (nextSync.hot) add(`${p}/nextSync/hot`, "true", sync, { attribute: "data-hot" });
+      else
+        add(`${p}/nextSync/hot`, false, "", {
+          exempt: "spicode-0dp0.5: only a hot next sync marks its fact",
+        });
+      if (nextSync.at)
+        add(`${p}/nextSync/at`, nextSync.at, "", {
+          exempt: "spicode-0dp0.5: the next sync draws as its day and clock",
+        });
+      const later =
+        "spicode-0dp0.5: the fact names when and why; which forks it opens shows as the rows' waves";
+      add(`${p}/nextSync/opens`, nextSync.opens, "", { exempt: later });
+      nextSync.forks.forEach((entry, at) => {
+        for (const [key, value] of Object.entries(entry))
+          add(`${p}/nextSync/forks/${at}/${key}`, value, "", { exempt: later });
+      });
+    }
+    changes?.forEach((change, at) => {
+      const pointer = `${p}/changes/${at}`;
+      const line: Selector = (root) => root.querySelectorAll(".rollout-change")[at];
+      const inside =
+        (selector: string): Selector =>
+        (root) =>
+          root.querySelectorAll(".rollout-change")[at]?.querySelector(selector);
+      add(`${pointer}/step`, change.step, inside(".rollout-step"));
+      add(`${pointer}/title`, change.title, inside(".rollout-change-title"), { contains: true });
+      if (change.pr) {
+        add(`${pointer}/pr/number`, `#${change.pr.number}`, inside(".rollout-change-title a"));
+        add(`${pointer}/pr/url`, change.pr.url, inside(".rollout-change-title a"), {
+          attribute: "href",
+        });
+      }
+      if (change.target !== undefined)
+        add(`${pointer}/target`, change.target, line, {
+          read: (element) => String(element.querySelector(".rollout-step .rollout-mark") !== null),
+        });
+      if (change.more) add(`${pointer}/more`, change.more, inside(".rollout-change-title small"));
+      change.reaches.forEach((reach, n) => {
+        const span = inside(`.rollout-reaches > span:nth-child(${n + 1})`);
+        add(`${pointer}/reaches/${n}/text`, reach.text, span);
+        add(`${pointer}/reaches/${n}/tone`, reach.tone, span, { attribute: "data-tone" });
       });
     });
-    if (batch.unreadTargets)
+    projection.sections?.forEach((entry, at) => {
+      const pointer = `${p}/sections/${at}`;
+      const drawn = entry.stage !== "Current" && held(entry.stage).length > 0;
+      const header = `.rollout-forks [data-stage=${quote(entry.stage)}] > [data-head]`;
+      if (!drawn) {
+        for (const [key, value] of Object.entries(entry))
+          add(`${pointer}/${key}`, value, "", {
+            exempt:
+              "spicode-0dp0.5: a section draws only when it holds forks; Current folds its notes",
+          });
+        return;
+      }
       add(
-        `${base}/projection/batch/unreadTargets`,
-        batch.unreadTargets,
-        `${line} [data-field="unread"]`,
-        { read: (element) => number(element.textContent ?? "") },
+        `${pointer}/stage`,
+        entry.stage,
+        `.rollout-forks section[data-stage=${quote(entry.stage)}]`,
+        {
+          attribute: "data-stage",
+        },
       );
-    if (batch.excludedUnread)
-      add(
-        `${base}/projection/batch/excludedUnread`,
-        batch.excludedUnread,
-        `${line} [data-field="excluded"]`,
-        { read: (element) => number(element.textContent ?? "") },
-      );
+      add(`${pointer}/note`, entry.note, `${header} .rollout-section-note`);
+      if (entry.held !== undefined)
+        add(`${pointer}/held`, entry.held, header, {
+          read: (element) => String(element.querySelector(".rollout-mark") !== null),
+        });
+    });
+    projection.rows?.forEach((entry, at) => {
+      const pointer = `${p}/rows/${at}`;
+      const stage = stages.find(({ service }) => service === entry.service)?.stage;
+      const drawn = stage !== undefined && stage !== "Current";
+      const hidden = {
+        exempt:
+          "spicode-0dp0.5: Current folds its forks to names and Not read shows its Evidence link",
+      };
+      add(`${pointer}/service`, entry.service, drawn ? row(entry.service) : "", {
+        ...(drawn ? { attribute: "data-fork" } : hidden),
+      });
+      if (entry.tag) {
+        const tagged = drawn && stage !== "Not read";
+        const tag = `${row(entry.service)} .rollout-tag`;
+        add(`${pointer}/tag/text`, entry.tag.text, tagged ? tag : "", tagged ? {} : hidden);
+        add(
+          `${pointer}/tag/reason`,
+          entry.tag.reason,
+          tagged ? tag : "",
+          tagged ? { attribute: "title" } : hidden,
+        );
+        add(`${pointer}/tag/off`, entry.tag.off, tagged ? tag : "", {
+          ...(tagged ? { read: (element) => String(element.hasAttribute("data-off")) } : hidden),
+        });
+      }
+      if (entry.wave) {
+        const wave = `${row(entry.service)} .rollout-wave`;
+        add(`${pointer}/wave/n`, entry.wave.n, drawn ? wave : "", drawn ? {} : hidden);
+        if (entry.wave.after)
+          add(
+            `${pointer}/wave/after`,
+            entry.wave.after,
+            drawn ? wave : "",
+            drawn ? { attribute: "aria-label" } : hidden,
+          );
+      }
+    });
   }
   if (runs?.state === "not-read" || runs?.state === "partial")
     add(`${base}/runs/state`, runs.state, '.template-own [data-own="runs"]', {
@@ -108,70 +299,31 @@ const engineering = (
   _value: unknown,
   { pointer, snapshot }: { pointer: string; snapshot: Pick<ViewSnapshot, "briefing"> },
 ) => snapshot.briefing.places?.[Number(pointer.split("/")[3])]?.place === "engineering";
-const batchOf = (snapshot: Pick<ViewSnapshot, "briefing">, pointer: string) => {
-  const visual = snapshot.briefing.places?.[Number(pointer.split("/")[3])]?.visual;
-  return visual?.kind === "rollout" ? visual.projection?.batch : undefined;
-};
 
 /** What the Template tab leaves undrawn of core's projection, each with its reason. */
 export const TEMPLATE_TAB_EXEMPTIONS: Readonly<Record<string, Exemption>> = {
-  "template-tab-rollout-projection": {
+  "template-tab-retired-ladder": {
     patterns: [
-      "/briefing/places/#/visual/projection/stages/#/service",
-      "/briefing/places/#/visual/projection/stages/#/stage",
-      "/briefing/places/#/visual/projection/stages/#/note",
-      "/briefing/places/#/visual/projection/gates/#/service",
-      "/briefing/places/#/visual/projection/gates/#/gates/#",
-      "/briefing/places/#/visual/projection/move/next",
-      "/briefing/places/#/visual/projection/move/headline",
-      "/briefing/places/#/visual/projection/move/line",
-      "/briefing/places/#/visual/projection/move/count",
-      "/briefing/places/#/visual/projection/move/forks/#",
-      "/briefing/places/#/visual/projection/move/atLeast",
-      "/briefing/places/#/visual/projection/move/status/n",
-      "/briefing/places/#/visual/projection/move/status/word",
-      "/briefing/places/#/visual/projection/move/status/atLeast",
+      ...["service", "stage", "behind", "adopted", "prTarget", "detail", "nextBatch"].map(
+        (field) => `/briefing/places/#/visual/projection/forks/#/${field}`,
+      ),
+      ...["adopted", "behind", "services/#"].map(
+        (field) => `/briefing/places/#/visual/projection/groups/#/${field}`,
+      ),
+      ...[
+        "state",
+        "verb",
+        "label",
+        "count",
+        "targets/#",
+        "excludedUnread",
+        "unreadTargets",
+        "reason",
+      ].map((field) => `/briefing/places/#/visual/projection/batch/${field}`),
     ],
     reason:
-      "spicode-0dp0.6: core now fills the rollout's stage, gate and move projection; the window bead draws the move card from it",
+      "spicode-0dp0.5: the ladder, fork positions and batch line are retired (design/spi-code-template.md, What goes); stages, the move card and What the forks take replace them",
     when: engineering,
-    pending: true,
-  },
-  "template-tab-batch-membership": {
-    patterns: [
-      "/briefing/places/#/visual/projection/forks/#/nextBatch",
-      "/briefing/places/#/visual/projection/batch/verb",
-    ],
-    reason:
-      "spicode-fs6m.7: the batch line names Sync all forks and lists its targets; a fork's own flag and the one verb add nothing to it",
-    when: engineering,
-  },
-  "template-tab-batch-unavailable": {
-    patterns: [
-      "/briefing/places/#/visual/projection/batch/label",
-      "/briefing/places/#/visual/projection/batch/count",
-    ],
-    reason:
-      "spicode-fs6m.7: with no batch to dispatch, the line says so and why; it names no action and no count",
-    when: (value, leaf) =>
-      engineering(value, leaf) && batchOf(leaf.snapshot, leaf.pointer)?.state === "unavailable",
-  },
-  "template-tab-batch-none-unread": {
-    patterns: ["/briefing/places/#/visual/projection/batch/unreadTargets"],
-    reason: "spicode-fs6m.7: the batch line names unread targets only when there are some",
-    when: (value, leaf) => engineering(value, leaf) && value === 0,
-  },
-  "template-tab-batch-none-left-out": {
-    patterns: ["/briefing/places/#/visual/projection/batch/excludedUnread"],
-    reason:
-      "spicode-fs6m.7: the batch line names unread forks it leaves out only when there are some",
-    when: (value, leaf) => engineering(value, leaf) && value === 0,
-    pending: true,
-  },
-  "template-tab-pr-target-current": {
-    patterns: ["/briefing/places/#/visual/projection/forks/#/prTarget"],
-    reason: "spicode-fs6m.7: an open PR on the current target is the PR open stage, with no note",
-    when: (value, leaf) => engineering(value, leaf) && value === "current",
     pending: true,
   },
   "template-tab-runs-in-actions": {

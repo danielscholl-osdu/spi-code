@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { ViewSnapshotSchema } from "@spi-code/contracts";
+import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
@@ -30,6 +30,10 @@ const sweepSchedule = {
 
 const loadFixture = fixtureLoader(readFixture);
 const snapshots = WATCH_SNAPSHOTS.map((name) => ({ name, body: loadFixture(name) }));
+const templateProjection = (body: ViewSnapshot | undefined) => {
+  const visual = body?.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  return visual?.kind === "rollout" ? visual.projection : undefined;
+};
 
 shellHooks();
 
@@ -193,17 +197,16 @@ it.each(snapshots.filter(({ name }) => name.startsWith("snapshot-1106")))(
   },
 );
 
-it("strips injected emoji from the template queue row", async () => {
+it("strips injected emoji from the Template move card", async () => {
   const body = structuredClone(snapshots[0]?.body);
-  const item =
-    body && [...body.briefing.focus, ...body.briefing.rest].find(({ id }) => id === "rollout");
-  if (!body || !item) throw new Error("Missing rollout");
-  item.title = "🐛 Refresh the template";
-  item.sub = "🚨 Review queued changes";
+  const move = templateProjection(body)?.move;
+  if (!body || !move) throw new Error("Missing the rollout's move");
+  move.headline = "🐛 Refresh the template";
+  move.line = "🚨 Review queued changes";
   await open(body, { kind: "engineering-system" });
-  expect(container.querySelector(".inbox-row-title")?.textContent).toBe("Refresh the template");
-  expect(container.querySelector(".inbox-sub")?.textContent).toBe("Review queued changes");
-  assertRules("Template queue row with emoji");
+  expect(container.querySelector(".rollout-move h3")?.textContent).toBe("Refresh the template");
+  expect(container.querySelector(".rollout-move p")?.textContent).toBe("Review queued changes");
+  assertRules("Template move card with emoji");
 });
 
 it("strips injected emoji from an environment repository line", async () => {
@@ -232,17 +235,16 @@ it.each([
 ])("rejects a rendered %s source mutation", async (kind, text) => {
   const body = structuredClone(snapshots[0]?.body);
   if (!body) throw new Error("Missing snapshot");
-  body.briefing.repositories.headline = text;
+  const move = templateProjection(body)?.move;
+  if (!move) throw new Error("Missing the rollout's move");
+  move.headline = text;
   await open(body, { kind: "engineering-system" });
-  await act(async () =>
-    container.querySelector<HTMLElement>(".template-details > summary")?.click(),
-  );
   expect(violations(container).some((failure) => failure.startsWith(`${kind}:`))).toBe(true);
 });
 
 it.each([
   ["empty", "<section><h3></h3><dl></dl></section>"],
-  ["emoji", '<span class="template-line-text">🐛 Fix the issue</span>'],
+  ["emoji", '<span class="rollout-change-title">🐛 Fix the issue</span>'],
   ["emoji", '<dd data-field="cause">📊 Code Coverage failed</dd>'],
   ["emoji", '<p class="place-item-sub">🚨 Check the build</p>'],
   ["emoji", '<span class="yours-what"><button>📊 Code Coverage failed</button></span>'],

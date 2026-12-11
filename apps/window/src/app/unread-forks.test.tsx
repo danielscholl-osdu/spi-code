@@ -31,12 +31,10 @@ async function mount(name: SnapshotName, hash: string) {
     await act(async () => root.unmount());
     container.remove();
   };
-  const text = (selector: string) => container.querySelector(selector)?.textContent ?? null;
   return {
-    tile: [
-      text("section.place .place-tile:first-child .place-tile-value"),
-      text("section.place .place-tile:first-child .place-tile-counts"),
-    ],
+    stages: [...container.querySelectorAll(".rollout-seg")].map((segment) =>
+      segment.getAttribute("aria-label"),
+    ),
   };
 }
 
@@ -57,17 +55,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("names the 5 forks not read in the Template place", async () => {
+it("names the 5 forks not read in the Template rollout's Not read stage", async () => {
   const place = await mount(unread, "#engineering-system");
-  expect(place.tile).toEqual(["0 of 13", "forks on 7d269b5 · 5 not read yet"]);
+  expect(place.stages).toEqual([
+    "8 Review: partition, entitlements, legal, schema, file, storage, indexer, search",
+    "5 Not read: workflow, indexer-queue, unit, crs-catalog, crs-conversion",
+  ]);
 });
 
-it("reads as before when every fork is read", async () => {
+it("draws no Not read stage when every fork is read", async () => {
   const place = await mount(november6, "#engineering-system");
-  expect(place.tile).toEqual(["0 of 13", "forks on 7d269b5"]);
+  expect(place.stages).toEqual([
+    "13 Review: partition, entitlements, legal, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
+  ]);
 });
 
-it("counts only the verified fork when another is on 7d269b5 but red", async () => {
+it("keeps a fork on 7d269b5 whose main is red out of Current", async () => {
   const place = await mount(unverified, "#engineering-system");
-  expect(place.tile).toEqual(["1 of 13", "forks on 7d269b5"]);
+  expect(place.stages).toEqual([
+    "11 Review: entitlements, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
+    "1 Stopped: legal",
+    "1 Not read: partition",
+  ]);
 });

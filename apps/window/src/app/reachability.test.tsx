@@ -465,11 +465,11 @@ describe("the suite's own guards", () => {
   });
 
   it("rejects a click on a target hidden inside a closed details", async () => {
-    const step = ".template-details .template-repo-lead";
-    const hidden = { name: "Template · Repository lead", start: STARTS.engineering, step };
-    await start(hidden);
+    const step = ".rollout-current p";
+    const hidden = { name: "Template · Current fork", start: STARTS.engineering, step };
+    await start(hidden, structuredClone(busySnapshot));
     expect(container.querySelector(step)?.closest("details")?.open).toBe(false);
-    await expect(openHome(hidden)).rejects.toThrow(/click/);
+    await expect(openHome(hidden, structuredClone(busySnapshot))).rejects.toThrow(/click/);
   });
 
   it("reports a route with no case", () => {

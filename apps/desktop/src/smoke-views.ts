@@ -1727,7 +1727,7 @@ export async function captureSmokeViews(
             (condition) => rendered(window, condition),
             (body) => fixture(window, "view.snapshot", body),
           );
-          section(`rollout rung ${appearance}`);
+          section(`template states ${appearance}`);
           fixture(window, "sweep.progress", progress.committed);
           await captureStatusStates(
             window,

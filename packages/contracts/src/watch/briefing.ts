@@ -324,6 +324,15 @@ export const TemplateStageSchema = z.enum([
   "verified",
   "unread",
 ]);
+const RolloutStageSchema = z.enum([
+  "Deliver",
+  "Review",
+  "Merge",
+  "Verify",
+  "Current",
+  "Stopped",
+  "Not read",
+]);
 export const TemplateProjectionSchema = z.strictObject({
   forks: z.array(
     z.strictObject({
@@ -362,7 +371,7 @@ export const TemplateProjectionSchema = z.strictObject({
     .array(
       z.strictObject({
         service: IdentifierSchema,
-        stage: z.enum(["Deliver", "Review", "Merge", "Verify", "Current", "Stopped", "Not read"]),
+        stage: RolloutStageSchema,
         note: z.string().optional(),
       }),
     )
@@ -401,6 +410,8 @@ export const TemplateProjectionSchema = z.strictObject({
           atLeast: z.boolean().optional(),
         })
         .optional(),
+      /** The card's links, after its one line: a group's review, the failed run, last good main. */
+      links: z.array(LinkSchema).optional(),
     })
     .refine(({ count, forks }) => count === forks.length, {
       message: "Move count differs from its forks",
@@ -431,6 +442,70 @@ export const TemplateProjectionSchema = z.strictObject({
         }),
       ),
     })
+    .optional(),
+  /** The status line's state and when it began (T4). */
+  status: z
+    .strictObject({
+      state: z.enum(["not-read", "stopped", "held", "ready", "rolling", "current"]),
+      since: ObservedAtSchema.optional(),
+      /** The last event, on the length's hover. */
+      last: z.string().optional(),
+    })
+    .optional(),
+  /** osdu-spi main for the name line: its latest tag and how far main is past it (T2). */
+  head: z
+    .strictObject({
+      sha: IdentifierSchema,
+      tag: z.string().optional(),
+      ahead: z.int().nonnegative().optional(),
+    })
+    .optional(),
+  /** The newest commit that reaches forks, as the campaign names it (T3). */
+  target: z
+    .strictObject({ sha: IdentifierSchema, label: z.string(), at: ObservedAtSchema.optional() })
+    .optional(),
+  /** The deploy lanes the rollout takes; none when nothing it delivers borrows one (T7). */
+  lanes: z
+    .strictObject({
+      borrows: z.boolean(),
+      busy: z.int().nonnegative(),
+      cap: z.int().positive().nullable(),
+    })
+    .optional(),
+  /** What the forks take: the changes past the oldest marker, newest first (T10). */
+  changes: z
+    .array(
+      z.strictObject({
+        step: z.string(),
+        title: z.string(),
+        pr: z.strictObject({ number: z.int().positive(), url: z.string() }).optional(),
+        target: z.boolean().optional(),
+        more: z.string().optional(),
+        reaches: z.array(
+          z.strictObject({ text: z.string(), tone: z.enum(["quiet", "hot", "deploys"]) }),
+        ),
+      }),
+    )
+    .optional(),
+  /** What a whole stage's members share, drawn once on its section's header (T15). */
+  sections: z
+    .array(
+      z.strictObject({
+        stage: RolloutStageSchema,
+        note: z.string(),
+        held: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  /** What sets one fork's row apart: its one tag and its wave (T15). */
+  rows: z
+    .array(
+      z.strictObject({
+        service: IdentifierSchema,
+        tag: z.strictObject({ text: z.string(), reason: z.string(), off: z.boolean() }).optional(),
+        wave: z.strictObject({ n: z.int().positive(), after: z.string().optional() }).optional(),
+      }),
+    )
     .optional(),
 });
 export const TemplateRunsSchema = z.strictObject({

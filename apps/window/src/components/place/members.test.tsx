@@ -82,19 +82,14 @@ it("claims no home without core's home field; absent lines have no Today count",
   expect(todayMembers(snapshot.briefing)).toEqual([]);
 });
 
-it("marks the Engineering member on its rollout rungs", async () => {
+it("opens no popover and no panel for the Engineering member, which the move card holds", async () => {
   const previous = watchStore.getState();
   const snapshot = body();
   try {
     watchStore.setState({ snapshot: { cursor: snapshot.cursor, body: snapshot } });
     await act(async () => root.render(<Template />));
     await act(async () => setOpenSelection({ kind: "item", id: "rollout" }));
-    expect(
-      container.querySelectorAll(".rollout-rung[data-member] button[data-member-marked]"),
-    ).toHaveLength(7);
-    expect(
-      container.querySelector('.popover[data-selection="item~rollout"] .opened-body'),
-    ).not.toBeNull();
+    expect(container.querySelector(".popover")).toBeNull();
     expect(harness.spi.postMessage).not.toHaveBeenCalled();
   } finally {
     await act(async () => watchStore.setState(previous, true));

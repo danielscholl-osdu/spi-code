@@ -21,6 +21,7 @@ import {
   lensFields,
   RETIRED_SERVICE_READING,
   RETIRED_SERVICE_REPOSITORY,
+  RETIRED_TEMPLATE_DETAILS,
 } from "./lens-fields.test-helper.js";
 import type { Destination, Registry } from "./navigation.js";
 import { placeFreshCases } from "./place-reachability.test-helper.js";
@@ -83,7 +84,6 @@ const activitiesOf = (env: Leaves["briefing"]["environment"]) =>
 
 const at = (pointer: string) => `[data-pointer="${pointer}"]`;
 const quote = (value: string) => JSON.stringify(value);
-const lastWord = (value: string) => value.trim().split(/\s+/).pop() ?? "";
 const nextSync = (value: string) => value.replace(/^Next sync /, "");
 const subText = (value: string) => timedText(plainTitle(value), { hint: false });
 const NOTES_STATE: Readonly<Record<string, string>> = {
@@ -139,6 +139,9 @@ function home(name: string, from: Start, step?: Selector): Home {
   return { name, start: from, ...(step ? { step } : {}) };
 }
 
+const MOVE_CARD =
+  "spicode-0dp0.5: the move card holds the rollout item (T8): it draws core's move, the next-sync fact draws Watch and What the forks take draws Reaches, and the card opens no popover";
+
 const TODAY = home("Today", STARTS.today);
 const EVIDENCE = home("Evidence", STARTS.evidence);
 const FORKS = home("Today, Forks", STARTS.forks);
@@ -164,13 +167,11 @@ function lensHome(name: string): Home {
   const step =
     target === "Stack repository"
       ? ".env-repository-name"
-      : target === "Details"
-        ? ".template-details > summary"
-        : target === "Repository"
-          ? '[data-section="repository"] > summary'
-          : target === "Upstream sync Detail"
-            ? "[data-service-detail='upstream']"
-            : undefined;
+      : target === "Repository"
+        ? '[data-section="repository"] > summary'
+        : target === "Upstream sync Detail"
+          ? "[data-service-detail='upstream']"
+          : undefined;
   return home(name, from, step);
 }
 
@@ -198,6 +199,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   }
 
   const { template } = briefing.repositories;
+  const engineering = home("Template", STARTS.engineering);
   const engineeringDetails = lensHome("Template · Details");
   const templateFact = at("/briefing/repositories/template");
   if (template)
@@ -211,7 +213,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         template[key],
         engineeringDetails,
         `${templateFact} ${selector}`,
-        { ...(key === "label" ? { canon: lastWord } : {}) },
+        { exempt: RETIRED_TEMPLATE_DETAILS },
       );
   add(
     "/briefing/sweptAt",
@@ -232,7 +234,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   );
 
   cases.push(...tableCases(snapshot), ...lowerCases(snapshot));
-  cases.push(...templateTabCases(snapshot, home("Template", STARTS.engineering)));
+  cases.push(...templateTabCases(snapshot, engineering));
 
   const readings = snapshot.readings.flatMap(({ anchor, content }) => {
     const place = PLACE_STARTS[anchor.kind];
@@ -255,7 +257,10 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   for (const [pointer, item] of items) {
     const title = plainTitle(item.title);
     const id = quote(item.id);
-    for (const reading of readings.filter(({ ids }) => ids.has(item.id))) {
+    const moveCard = item.id === "rollout";
+    for (const reading of readings.filter(
+      ({ ids, kind }) => ids.has(item.id) && !(moveCard && kind === "engineering"),
+    )) {
       const where = home(reading.from.name, reading.from);
       const li = `${placeBody(reading.name)} li.place-item[data-item-id=${id}]`;
       add(`${pointer}/title`, title, where, `${li} .place-item-title`, { canon: nextSync });
@@ -282,26 +287,24 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       }
       if (item.owned) add(`${pointer}/owned`, "Owned", where, `${li} .place-owned`);
     }
-    if (item.id === "rollout") {
-      const row = '[data-part="rollout"] .inbox-row';
-      add(`${pointer}/rung`, `P${item.rung}`, engineeringDetails, `${row} .inbox-priority`);
-      add(`${pointer}/scope`, item.scope, engineeringDetails, `${row} .inbox-scope`);
-      add(`${pointer}/title`, title, engineeringDetails, `${row} .inbox-row-title`, {
-        canon: nextSync,
-      });
-      add(`${pointer}/cls`, item.cls, engineeringDetails, `${row} .inbox-class`);
-      if (item.sub)
-        add(`${pointer}/sub`, plainTitle(item.sub), engineeringDetails, `${row} .inbox-sub`);
+    if (moveCard) {
+      const held = { exempt: MOVE_CARD };
+      for (const key of [
+        "rung",
+        "scope",
+        "title",
+        "cls",
+        "sub",
+        "next",
+        "cause",
+        "effect",
+      ] as const)
+        if (item[key] !== undefined) add(`${pointer}/${key}`, item[key], engineering, "", held);
       item.more?.forEach((entry, index) => {
-        const div = `dl.template-detail${at(`${pointer}/more`)} > div:nth-child(${index + 1})`;
-        add(`${pointer}/more/${index}/label`, entry.label, engineeringDetails, `${div} > dt`);
-        add(
-          `${pointer}/more/${index}/text`,
-          subText(entry.text),
-          engineeringDetails,
-          `${div} > dd`,
-        );
+        add(`${pointer}/more/${index}/label`, entry.label, engineering, "", held);
+        add(`${pointer}/more/${index}/text`, subText(entry.text), engineering, "", held);
       });
+      continue;
     }
 
     const reading = readings.find(
@@ -774,6 +777,9 @@ function repositoryCases(
     addCase(pointer, value, where, selector, {
       ...extra,
       ...(service ? { exempt: RETIRED_SERVICE_REPOSITORY } : {}),
+      ...(repo.name === "osdu-spi" && !pointer.endsWith("/repo")
+        ? { exempt: RETIRED_TEMPLATE_DETAILS }
+        : {}),
     });
   type Section = Repo["sections"][number];
   type Line = Section["lines"][number];

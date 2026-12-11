@@ -725,8 +725,8 @@ it("ranks the best match class first and keeps group order on ties", () => {
 });
 
 it("Escape closes only the palette above a place popover and returns focus inside it", async () => {
-  await act(async () => navigate({ kind: "engineering-system" }));
-  await act(async () => container.querySelector<HTMLButtonElement>(".place-item-content")?.click());
+  await act(async () => navigate({ kind: "environment" }));
+  await act(async () => container.querySelector<HTMLButtonElement>(".env-activity-mark")?.click());
   const popover = container.querySelector<HTMLElement>(".popover");
   const control = popover?.querySelector<HTMLButtonElement>("button");
   expect(control).toBeTruthy();

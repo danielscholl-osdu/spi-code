@@ -4,8 +4,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  type FocusItem,
-  type Since,
   type TemplateProjection,
   type TemplateRuns,
   type ViewSnapshot,
@@ -23,12 +21,14 @@ import Today from "../today/index.js";
 
 const loadFixture = fixtureLoader(readFixture);
 type Engineering = NonNullable<ViewSnapshot["briefing"]["places"]>[number];
-const sweep1116: { visual: Engineering["visual"]; since: Since; item: Partial<FocusItem> } =
-  JSON.parse(readFileSync(resolve("apps/window/src/views/template/rollout-1116.json"), "utf8"));
-const opened1116 = JSON.parse(
-  readFileSync(resolve("apps/window/src/components/opened-body/sweep-1116.json"), "utf8"),
-) as { lines: NonNullable<ViewSnapshot["briefing"]["lines"]> };
-/** An illustrative mid-rollout projection on the 16 Nov forks: the canvas board's shape. */
+type State = Partial<TemplateProjection> & { noPr?: string[] };
+/** The mock's six states on the 6 Nov fleet, with every optional field the tab draws. */
+const states: { states: Record<string, State> } = JSON.parse(
+  readFileSync(resolve("apps/window/src/views/template/states-1210.json"), "utf8"),
+);
+const sweep1116: { visual: Engineering["visual"] } = JSON.parse(
+  readFileSync(resolve("apps/window/src/views/template/rollout-1116.json"), "utf8"),
+);
 const projection1116 = JSON.parse(
   readFileSync(resolve("apps/window/src/views/template/projection-1116.json"), "utf8"),
 ) as { projection: TemplateProjection; runs: TemplateRuns };
@@ -45,31 +45,26 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await act(async () => setOpenSelection(null));
   await act(async () => root.unmount());
   container.remove();
   harness.restore();
 });
 
-/** The Nov 6 snapshot carrying core's rollout fields from the 16 Nov sweep behind the mock. */
-function snapshot1116(): ViewSnapshot {
+/** The 6 Nov snapshot with one of the mock's states as core's projection. */
+function inState(name: string, edit: (projection: TemplateProjection) => void = () => {}) {
   const body = structuredClone(loadFixture("snapshot-1106.json"));
-  const engineering = body.briefing.places?.find(({ place }) => place === "engineering");
-  if (!engineering) throw new Error("No engineering place in snapshot-1106.json");
-  engineering.visual = structuredClone(sweep1116.visual);
-  body.briefing.since = structuredClone(sweep1116.since);
-  body.provenance =
-    body.provenance?.filter(({ path }) => !path.startsWith("/briefing/lines/")) ?? [];
-  body.briefing.lines = body.briefing.lines?.map((line) =>
-    structuredClone(
-      opened1116.lines.find((next) => next.id === line.id && next.id === "waiting:rollout") ?? line,
-    ),
-  );
-  const replace = (items: typeof body.briefing.focus) =>
-    items.map((item) =>
-      item.id === "rollout" ? { ...item, ...structuredClone(sweep1116.item) } : item,
-    );
-  body.briefing.focus = replace(body.briefing.focus);
-  body.briefing.rest = replace(body.briefing.rest);
+  const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (visual?.kind !== "rollout" || !visual.projection) throw new Error("6 Nov has a projection");
+  const { noPr = [], ...state } = structuredClone(states.states[name] ?? {});
+  visual.projection = { ...visual.projection, ...state };
+  edit(visual.projection);
+  for (const service of body.services ?? [])
+    if (noPr.includes(service.service))
+      for (const door of service.home?.doors ?? []) if (door.id === "template") door.prs = [];
+  for (const line of body.briefing.lines ?? [])
+    for (const member of line.rollout ? line.members : [])
+      if (noPr.includes(member.fork)) delete member.primary;
   return ViewSnapshotSchema.parse(body);
 }
 
@@ -78,449 +73,215 @@ async function mount(body: ViewSnapshot) {
   const store = createWatchStore(vi.fn(), selection);
   store.setState({ snapshot: { cursor: body.cursor, body } });
   await act(async () => root.render(<Today store={store} tab="template" />));
-  return selection;
 }
 
-const rungs = () =>
-  [...container.querySelectorAll<HTMLElement>(".rollout-rung")].map((rung) => ({
-    service: rung.querySelector("b")?.textContent,
-    stage: rung.dataset.stage,
-    member: rung.dataset.member !== undefined,
-  }));
-const services = (stage: string) =>
-  rungs()
-    .filter((rung) => rung.stage === stage)
-    .map(({ service }) => service);
-const stageBoxes = () =>
-  [...container.querySelectorAll<HTMLElement>(".rollout-stage")].map((box) => [
-    box.querySelector(".rollout-stage-word")?.textContent,
-    Number(box.querySelector(".rollout-stage-count")?.textContent),
-  ]);
-
-it("ladders the 16 Nov rollout from an older sweep's slots: 1 verified, 5 merged and verifying, 7 to dispatch with the dot", async () => {
-  await mount(snapshot1116());
-  expect(container.querySelector(".rollout-title")?.textContent).toBe(
-    "Rollout of osdu-spi commit 1a4730d ↗",
+const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
+const section = (stage: string) =>
+  container.querySelector<HTMLElement>(
+    `.rollout-forks :is(section, details)[data-stage="${stage}"]`,
   );
-  expect(rungs()).toHaveLength(13);
-  expect(services("verified")).toEqual(["file"]);
-  expect(services("merged-verifying")).toEqual([
-    "partition",
-    "entitlements",
-    "legal",
-    "schema",
-    "storage",
+const rowsIn = (stage: string) =>
+  [...(section(stage)?.querySelectorAll<HTMLElement>(".rollout-row") ?? [])].map(
+    ({ dataset }) => dataset.fork,
+  );
+const focusable = (element: Element) =>
+  element instanceof HTMLButtonElement ||
+  element instanceof HTMLAnchorElement ||
+  element.getAttribute("tabindex") === "0";
+
+it("lets the keyboard reach each status fact and track segment, each with its words", async () => {
+  await mount(inState("waves"));
+  const facts = all(".rollout-fact");
+  expect(facts.map(({ dataset }) => dataset.fact)).toEqual(["sync", "lanes", "target"]);
+  for (const fact of facts) expect(focusable(fact)).toBe(true);
+  expect(facts.map((fact) => fact.getAttribute("aria-label"))).toEqual([
+    expect.stringMatching(/^Next sync \w{3} \d\d:\d\d\. Sync Template re-pushes/),
+    "Lanes: 0 of 5 busy",
+    "Target v2.0.0 +9",
   ]);
-  const todo = [
-    "indexer",
-    "search",
-    "workflow",
-    "indexer-queue",
-    "unit",
-    "crs-catalog",
-    "crs-conversion",
-  ];
-  expect(services("to-dispatch")).toEqual(todo);
+  expect(facts[0]?.hasAttribute("data-hot")).toBe(true);
+  const segments = all(".rollout-seg");
+  expect(segments.map((segment) => segment.getAttribute("aria-label"))).toEqual([
+    "1 Deliver: crs-conversion",
+    "7 Review: storage, indexer, search, workflow, indexer-queue, unit, crs-catalog",
+    "5 Current: partition, entitlements, legal, schema, file",
+  ]);
+  for (const segment of segments) expect(focusable(segment)).toBe(true);
+  await act(async () => segments[1]?.click());
+  expect(document.activeElement).toBe(section("Review")?.querySelector("[data-head]"));
+  await act(async () => segments[2]?.click());
+  expect(container.querySelector<HTMLDetailsElement>("details.rollout-current")?.open).toBe(true);
+  expect(document.activeElement).toBe(container.querySelector(".rollout-current summary"));
+});
+
+it("names every row icon by its word, and marks the wave an ordering rule holds", async () => {
+  await mount(inState("stop"));
+  const marks = all(".rollout-forks .rollout-mark");
+  expect(marks.length).toBeGreaterThan(0);
+  for (const mark of marks) {
+    expect(mark.getAttribute("role")).toBe("img");
+    expect(mark.getAttribute("aria-label")).toBe(mark.getAttribute("title"));
+    expect(mark.getAttribute("aria-label")).toBeTruthy();
+  }
+  const words = (fork: string) =>
+    all(`.rollout-row[data-fork="${fork}"] .rollout-mark`).map((mark) => mark.title);
+  expect(words("storage")).toEqual(["Main red", "Merged"]);
+  expect(words("indexer")).toEqual(["Main running", "Merged"]);
+  expect(words("search")).toEqual(["Required checks green", "Needs review"]);
+  expect(words("crs-conversion")).toEqual([]);
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await mount(inState("waves"));
+  const wave = container.querySelector<HTMLElement>('[data-fork="search"] .rollout-wave');
+  expect(wave?.hasAttribute("data-after")).toBe(true);
+  expect(wave?.getAttribute("aria-label")).toBe(
+    "Wave 3: merges after storage and indexer are settled",
+  );
   expect(
-    rungs()
-      .filter(({ member }) => member)
-      .map(({ service }) => service),
-  ).toEqual(todo);
-  expect(stageBoxes()).toEqual([
-    ["To dispatch", 7],
-    ["Merged · verifying", 5],
-    ["Verified", 1],
-  ]);
-  expect(container.querySelector(".rollout-batch, .rollout-positions")).toBeNull();
-  expect(container.querySelector(".rollout-member")?.textContent).toBe(
-    "on Today: the 7 forks the template hasn't reached",
+    container.querySelector('[data-fork="storage"] .rollout-wave')?.getAttribute("aria-label"),
+  ).toBe("Wave 2");
+});
+
+it("draws a section's shared note once on its header, not on each row", async () => {
+  await mount(
+    inState("deliver", (projection) => {
+      projection.sections = [];
+      projection.stages = projection.stages?.map((stage) => ({ ...stage, note: "PR carries +6" }));
+    }),
+  );
+  const head = section("Deliver")?.querySelector(".rollout-section-note");
+  expect(head?.textContent).toBe("PR carries +6");
+  expect(all('.rollout-row[data-stage="Deliver"] .rollout-tag')).toHaveLength(0);
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await mount(inState("stop"));
+  expect(section("Review")?.querySelector(".rollout-section-note")?.textContent).toBe(
+    "held by the stop",
+  );
+  expect(
+    section("Review")
+      ?.querySelector(".rollout-section-note [role=img]")
+      ?.getAttribute("aria-label"),
+  ).toBe("Held");
+  expect(
+    all('.rollout-row[data-stage="Review"] .rollout-tag').map(({ textContent }) => textContent),
+  ).toEqual(["own diff"]);
+});
+
+it("folds Current to one line with its count and its notes tallied", async () => {
+  await mount(inState("current"));
+  const fold = container.querySelector<HTMLDetailsElement>("details.rollout-current");
+  expect(fold?.open).toBe(false);
+  expect(fold?.querySelector(".rollout-count")?.textContent).toBe("13");
+  expect(fold?.querySelector(".rollout-section-note")?.textContent).toBe(
+    "10 unvalidated · 3 template only ahead",
+  );
+  expect(all(".rollout-row")).toHaveLength(0);
+  expect(container.querySelector(".rollout-none")?.textContent).toBe(
+    "Nothing past the forks' markers",
+  );
+  expect(container.querySelector(".rollout-move h3")?.textContent).toBe("Rollout done");
+  expect(container.querySelector(".rollout-move button.btn, .rollout-move [disabled]")).toBeNull();
+});
+
+it("sits a fork core could not read in Not read, never in Current", async () => {
+  await mount(
+    inState("current", (projection) => {
+      projection.stages = projection.stages?.map((stage) =>
+        stage.service === "legal"
+          ? { service: "legal", stage: "Not read", note: "Evidence" }
+          : stage,
+      );
+    }),
+  );
+  expect(rowsIn("Not read")).toEqual(["legal"]);
+  expect(section("Current")?.textContent).not.toContain("legal");
+  expect(section("Current")?.querySelector(".rollout-count")?.textContent).toBe("12");
+  expect(container.querySelector('[data-fork="legal"] .rollout-tag')?.textContent).toBe(
+    "not read · Evidence ›",
   );
 });
 
-it("shows not read, never merged, for an occupied fork whose Sync Template result was not read", async () => {
-  const unread = snapshot1116();
-  const row = unread.briefing.since?.rows.find(({ workflow }) => workflow === "template");
-  const partition = row?.slots.find(({ service }) => service === "partition");
-  if (!partition) throw new Error("No partition slot in the template row");
-  partition.state = "unknown";
-  await mount(unread);
-  expect(services("unread")).toEqual(["partition"]);
-  expect(services("merged-verifying")).toEqual(["entitlements", "legal", "schema", "storage"]);
-
-  const noSince = snapshot1116();
-  delete noSince.briefing.since;
-  await mount(noSince);
-  expect(services("merged-verifying")).toEqual([]);
-  expect(services("unread")).toEqual(["partition", "entitlements", "legal", "schema", "storage"]);
-  expect(services("verified")).toEqual(["file"]);
+it("draws an old snapshot without the optional facts and without errors", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const old = loadFixture("snapshot-1106.json");
+  await mount(old);
+  expect(container.querySelector(".rollout-status")).toBeNull();
+  expect(container.querySelector(".template-version")).toBeNull();
+  expect(container.querySelector(".rollout-changes")).toBeNull();
+  expect(rowsIn("Review")).toHaveLength(13);
+  expect(container.querySelector(".rollout-move h3")?.textContent).toBe("Nothing ready yet");
+  expect(container.querySelector('[data-fork="legal"] .rollout-pr a')?.textContent).toBe("#66");
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  const body = structuredClone(old);
+  const engineering = body.briefing.places?.find(({ place }) => place === "engineering");
+  if (!engineering) throw new Error("6 Nov has the engineering place");
+  const visual = structuredClone(sweep1116.visual);
+  engineering.visual = visual;
+  await mount(ViewSnapshotSchema.parse(body));
+  expect(container.querySelector(".rollout")).toBeNull();
+  if (visual?.kind !== "rollout") throw new Error("16 Nov is a rollout");
+  visual.projection = structuredClone(projection1116.projection);
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await mount(ViewSnapshotSchema.parse(body));
+  expect(container.querySelector(".rollout-forks")).toBeNull();
+  expect(container.querySelector(".template-own")).not.toBeNull();
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
 });
 
-it("draws no member dot when the dispatch is not the operator's move", async () => {
-  const body = snapshot1116();
-  for (const item of [...body.briefing.focus, ...body.briefing.rest])
-    if (item.id === "rollout") delete item.actor;
-  await mount(body);
-  expect(services("to-dispatch")).toHaveLength(7);
-  expect(rungs().some(({ member }) => member)).toBe(false);
-  expect(container.querySelector(".rollout-member")).toBeNull();
-});
-
-const clickRung = async (service: string) => {
-  const button = container.querySelector<HTMLButtonElement>(`[data-rung="${service}"]`);
-  if (!button) throw new Error(`Missing rung ${service}`);
-  await act(async () => button.click());
-  return button;
-};
-const dialog = () => container.querySelector<HTMLElement>('[role="dialog"]');
-
-it("opens indexer's dispatch member with its deadline, all seven forks and template change", async () => {
-  await mount(snapshot1116());
-  const button = await clickRung("indexer");
-  expect(dialog()?.querySelector("time")?.dateTime).toBe("2026-11-17T08:00:00.000Z");
-  expect(dialog()?.textContent).toContain(
-    "The template hasn't reached 7 forks: indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion.",
-  );
-  expect(dialog()?.querySelector('[data-kind="compare"]')?.getAttribute("href")).toContain(
-    `/compare/`,
-  );
-  expect(dialog()?.querySelectorAll("button")).toHaveLength(1);
-  expect(openSelection()).toEqual({ kind: "rung", id: "indexer" });
-  expect(document.activeElement).toBe(dialog());
+it("opens an old rung route at that fork's row in place, and gives focus back when it closes", async () => {
+  setOpenSelection({ kind: "rung", id: "indexer" });
+  await mount(inState("waves"));
+  const head = container.querySelector<HTMLElement>('.rollout-fork[data-rung="indexer"]');
+  expect(head?.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(head);
+  const body = container.querySelector(".rollout-body");
+  expect(body?.querySelector(".rollout-pull dd code")?.textContent).toBeTruthy();
+  expect(container.querySelectorAll(".popover")).toHaveLength(0);
   await act(async () =>
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
   );
-  expect(dialog()).toBeNull();
-  expect(document.activeElement).toBe(button);
-});
-
-it("opens a merged partition rung with the read result, pending verification and its latest template run", async () => {
-  const body = snapshot1116();
-  const runs = body.services?.find(({ service }) => service === "partition")?.runs;
-  if (!runs) throw new Error("No partition runs");
-  const source = "https://github.com/Azure/osdu-spi-partition/actions/runs/123456";
-  runs.push({
-    id: "run:template-new",
-    workflow: "Sync Template",
-    result: "success",
-    time: "2026-11-16T23:00:00Z",
-    url: source,
-  });
-  runs.push({
-    id: "run:template-old",
-    workflow: "Sync Template",
-    result: "failure",
-    time: "2026-11-15T23:00:00Z",
-    url: `${source}0`,
-  });
-  await mount(body);
-  await clickRung("partition");
-  expect(dialog()?.textContent).toContain("partition has merged v1.4.0 +94.");
-  expect(dialog()?.textContent).toContain(
-    "Verification of the new template on main has not been read as green yet.",
-  );
-  expect(dialog()?.querySelector('[data-kind="run"]')?.getAttribute("href")).toBe(source);
-  expect(dialog()?.querySelector('[data-kind="compare"]')).not.toBeNull();
-  expect(dialog()?.querySelector(".opened-body-place")).toBeNull();
-  await act(async () => dialog()?.querySelector<HTMLAnchorElement>('[data-kind="run"]')?.click());
-  expect(harness.spi.openExternal).toHaveBeenCalledWith(source);
-});
-
-it("opens a verified rung without claiming unread merges or inventing a run", async () => {
-  const body = snapshot1116();
-  delete body.briefing.since;
-  const file = body.services?.find(({ service }) => service === "file");
-  if (file) file.runs = [];
-  await mount(body);
-  await clickRung("file");
-  expect(dialog()?.textContent).toContain("No Sync Template result was read.");
-  expect(dialog()?.textContent).not.toContain("has merged");
-  expect(dialog()?.querySelector('[data-kind="run"]')).toBeNull();
-  await act(async () => document.body.click());
-  expect(dialog()).toBeNull();
-});
-
-const dialogs = () =>
-  [...container.querySelectorAll<HTMLElement>('[role="dialog"]')].map(
-    ({ dataset }) => dataset.selection,
-  );
-
-it("reopens a rung from its selection and anchors a stepped dispatch member at a pending fork", async () => {
+  expect(openSelection()).toBeNull();
+  expect(container.querySelector(".rollout-body")).toBeNull();
+  expect(document.activeElement).toBe(head);
   setOpenSelection({ kind: "rung", id: "partition" });
-  await mount(snapshot1116());
-  expect(dialogs()).toEqual(["rung~partition"]);
-  await act(async () => setOpenSelection(null));
-  const item = container.querySelector<HTMLButtonElement>(
-    '.place-item-content[data-selection-id="rollout"]',
-  );
-  await act(async () => item?.click());
-  expect(dialogs()).toEqual(["item~rollout"]);
-  expect(container.querySelector('[data-rung="indexer"]')?.getAttribute("aria-expanded")).toBe(
-    "true",
-  );
+  await act(async () => {});
+  expect(container.querySelector<HTMLDetailsElement>("details.rollout-current")?.open).toBe(true);
 });
 
-/** The 16 Nov sweep carrying core's projection and osdu-spi's runs, edited per case. */
-function projected(
-  edit: (projection: TemplateProjection, runs: TemplateRuns) => void = () => {},
-): ViewSnapshot {
-  const body = snapshot1116();
-  const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-  if (visual?.kind !== "rollout") throw new Error("No rollout visual");
-  const { projection, runs } = structuredClone(projection1116);
-  edit(projection, runs);
-  visual.projection = projection;
-  visual.runs = runs;
-  return ViewSnapshotSchema.parse(body);
-}
-
-const fork = (projection: TemplateProjection, service: string) => {
-  const found = projection.forks.find((fork) => fork.service === service);
-  if (!found) throw new Error(`No ${service} in the projection`);
-  return found;
-};
-const positionRows = () =>
-  [...container.querySelectorAll(".rollout-position")].map((li) => [
-    li.querySelector(".rollout-position-marker")?.textContent,
-    li.querySelector(".rollout-position-behind")?.textContent,
-    [...li.querySelectorAll("[data-fork]")].map((chip) => chip.textContent),
+it("draws the move with its links and Ask about this, and no button before M4", async () => {
+  await mount(inState("stop"));
+  const move = container.querySelector(".rollout-move");
+  expect(move?.querySelector("h3")?.textContent).toBe("Fix storage forward in osdu-spi");
+  expect(move?.querySelector("p")?.textContent).toBe(
+    "Deploy and Test failed in storage's own suite",
+  );
+  expect([...(move?.querySelectorAll("a") ?? [])].map(({ href }) => href)).toEqual([
+    "https://github.com/Azure/osdu-spi-storage/actions/runs/1",
+    "https://github.com/Azure/osdu-spi-storage/commit/1a2b3c4",
   ]);
-const batchLine = () => {
-  const line = container.querySelector(".rollout-batch");
-  return [
-    line?.querySelector("strong")?.textContent,
-    ...[...(line?.querySelectorAll("span") ?? [])].map((span) => span.textContent),
-  ];
-};
-const notes = (service: string) =>
-  [...container.querySelectorAll(`[data-rung="${service}"] .rollout-note`)].map(
-    (note) => note.textContent,
-  );
-
-it("draws each fork under core's own stage and word, whatever stage core gives it", async () => {
-  const stages = [
-    "to-dispatch",
-    "waiting",
-    "dispatching",
-    "pr-open",
-    "checking",
-    "merged-verifying",
-    "verified",
-    "current",
-    "failed",
-    "unread",
-  ] as const;
-  await mount(
-    projected((projection) => {
-      projection.forks.forEach((fork, at) => {
-        fork.stage = stages[at % stages.length] ?? "unread";
-      });
-    }),
-  );
-  expect(stageBoxes()).toEqual([
-    ["To dispatch", 2],
-    ["Waiting", 2],
-    ["Dispatching", 2],
-    ["PR open", 1],
-    ["Checking", 1],
-    ["Merged · verifying", 1],
-    ["Verified", 1],
-    ["Current", 1],
-    ["Failed", 1],
-    ["Not read", 1],
-  ]);
-  expect(services("unread")).toEqual(["indexer-queue"]);
-  expect(container.querySelector('[data-rung="indexer-queue"]')?.getAttribute("aria-label")).toBe(
-    "indexer-queue: not read",
-  );
+  expect(
+    [...(move?.querySelectorAll("button") ?? [])].map(({ textContent }) => textContent),
+  ).toEqual([expect.stringContaining("Ask about this")]);
+  expect(all(".rollout-seg[data-move]").map(({ dataset }) => dataset.stage)).toEqual(["Stopped"]);
+  await act(async () => setOpenSelection({ kind: "item", id: "rollout" }));
+  expect(move?.hasAttribute("data-selected")).toBe(true);
+  expect(container.querySelectorAll(".popover")).toHaveLength(0);
 });
 
-it("says not read, never to dispatch, for a fork core could not read", async () => {
-  await mount(
-    projected((projection) => {
-      const indexer = fork(projection, "indexer");
-      indexer.stage = "unread";
-      indexer.nextBatch = false;
-      delete indexer.behind;
-      delete indexer.adopted;
-      indexer.detail = "template position not read";
-      const [, moved] = projection.groups;
-      if (moved) moved.services = ["search", "workflow"];
-      projection.groups.push({ services: ["indexer"] });
-    }),
-  );
-  expect(services("unread")).toEqual(["indexer"]);
-  expect(services("to-dispatch")).toEqual(["search", "workflow"]);
-  expect(notes("indexer")).toEqual(["template position not read"]);
-  expect(positionRows().at(-1)).toEqual(["not read", "", ["indexer"]]);
-});
-
-it("groups forks by the marker core proved, two markers at the same distance on two rows", async () => {
-  await mount(projected());
-  expect(positionRows()).toEqual([
-    [
-      "1a4730d head",
-      "on the head",
-      ["partition", "entitlements", "legal", "schema", "file", "storage"],
-    ],
-    ["d3ddff5", "2 behind", ["indexer", "search", "workflow"]],
-    ["9e21b07", "2 behind", ["indexer-queue", "unit", "crs-catalog", "crs-conversion"]],
-  ]);
-});
-
-it("groups forks by how far behind only where core proved no marker: 0, 2 and 5", async () => {
-  await mount(
-    projected((projection) => {
-      for (const fork of projection.forks) {
-        delete fork.adopted;
-        fork.behind = fork.stage === "to-dispatch" ? 2 : fork.stage === "waiting" ? 5 : 0;
-      }
-      projection.groups = [{ behind: 0, services: projection.forks.map(({ service }) => service) }];
-    }),
-  );
-  expect(positionRows()).toEqual([
-    [
-      "marker not read",
-      "on the head",
-      ["partition", "entitlements", "legal", "schema", "file", "storage"],
-    ],
-    ["marker not read", "2 behind", ["indexer", "search", "workflow"]],
-    ["marker not read", "5 behind", ["indexer-queue", "unit", "crs-catalog", "crs-conversion"]],
-  ]);
-});
-
-it("names the next batch and its size where it is smaller than the forks the template hasn't reached", async () => {
-  await mount(projected());
-  expect(stageBoxes().slice(0, 2)).toEqual([
-    ["To dispatch", 3],
-    ["Waiting", 4],
-  ]);
-  const box = container.querySelector('.rollout-stage[data-stage="to-dispatch"]');
-  expect(box?.querySelector(".rollout-batch")).not.toBeNull();
-  expect(batchLine()).toEqual([
-    "Next batch: 3 forks",
-    "Sync all forks · indexer, search, workflow · 4 wait",
-  ]);
-  expect(container.querySelector(".rollout-batch")?.getAttribute("title")).toBe(
-    "indexer, search, workflow",
+it("links Stack from a held move card and draws no button but Ask about this", async () => {
+  await mount(inState("held"));
+  const card = container.querySelector(".rollout-move");
+  expect(card?.querySelector("h3")?.textContent).toBe("Held: the environment is in maintenance");
+  expect(card?.querySelector<HTMLAnchorElement>("a.rollout-place")?.getAttribute("href")).toBe(
+    "#today/stack",
   );
   expect(
-    container.querySelector(".rollout-batch button, .rollout-stage button.rollout-dispatch"),
-  ).toBeNull();
+    [...(card?.querySelectorAll("button") ?? [])].every((button) =>
+      button.classList.contains("ask-about"),
+    ),
+  ).toBe(true);
 });
-
-it.each([
-  [
-    "held, with a target not read",
-    (batch: TemplateProjection["batch"]) => {
-      batch.state = "held";
-      batch.reason = "the environment holds the lanes";
-      batch.unreadTargets = 1;
-    },
-    [
-      "Next batch held: 3 forks",
-      "Sync all forks · indexer, search, workflow · 4 wait",
-      "the environment holds the lanes",
-      "1 not read",
-    ],
-  ],
-  [
-    "unavailable, with unread forks left out",
-    (batch: TemplateProjection["batch"]) => {
-      Object.assign(batch, {
-        state: "unavailable",
-        label: "Sync all forks · 0",
-        count: 0,
-        targets: [],
-        excludedUnread: 13,
-        reason: "every fork is on v1.4.0 +80 or its PR carries it",
-      });
-    },
-    [
-      "No batch to dispatch",
-      "every fork is on v1.4.0 +80 or its PR carries it",
-      "13 forks not read, left out",
-    ],
-  ],
-])("words a batch %s as core gives it", async (_case, edit, words) => {
-  await mount(projected(({ batch }) => edit(batch)));
-  expect(batchLine()).toEqual(words);
-});
-
-it.each([
-  ["an open PR on an older target", { stage: "pr-open", prTarget: "older" }, ["older target"]],
-  [
-    "an open PR whose target was not read",
-    { stage: "pr-open", prTarget: "unread" },
-    ["target not read"],
-  ],
-  ["an open PR on the current target", { stage: "pr-open", prTarget: "current" }, []],
-  [
-    "new commits that change no synced file",
-    { stage: "current", detail: "8 commits, none synced" },
-    ["8 commits, none synced"],
-  ],
-  ["runs not read", { stage: "unread", detail: "runs not read" }, ["runs not read"]],
-] as const)("notes %s on the fork", async (_case, change, words) => {
-  await mount(
-    projected((projection) => {
-      Object.assign(fork(projection, "crs-catalog"), change);
-    }),
-  );
-  expect(services(change.stage)).toContain("crs-catalog");
-  expect(notes("crs-catalog")).toEqual(words);
-});
-
-it("says a proved marker's distance is not read when core could not read it now", async () => {
-  await mount(
-    projected((projection) => {
-      for (const service of ["indexer", "search", "workflow"]) {
-        const found = fork(projection, service);
-        found.stage = "unread";
-        delete found.behind;
-      }
-      const group = projection.groups[1];
-      if (group) delete group.behind;
-    }),
-  );
-  expect(positionRows()[1]).toEqual([
-    "d3ddff5",
-    "distance not read",
-    ["indexer", "search", "workflow"],
-  ]);
-});
-
-it.each([
-  ["a fresh fork first", ["search", "workflow", "indexer"], 2],
-  ["the retained fork first", ["indexer", "search", "workflow"], undefined],
-])(
-  "gives each fork in a marker group its own distance, with %s",
-  async (_case, members, groupBehind) => {
-    await mount(
-      projected((projection) => {
-        const indexer = fork(projection, "indexer");
-        indexer.stage = "unread";
-        delete indexer.behind;
-        const group = projection.groups[1];
-        if (!group) throw new Error("No d3ddff5 group");
-        group.services = members;
-        if (groupBehind === undefined) delete group.behind;
-        else group.behind = groupBehind;
-      }),
-    );
-    const rows = [...container.querySelectorAll(".rollout-position")];
-    expect(rows.filter((row) => row.querySelector("code")?.textContent === "d3ddff5")).toHaveLength(
-      1,
-    );
-    const distances = Object.fromEntries(
-      [...(rows[1]?.querySelectorAll("[data-fork]") ?? [])].map((chip) => [
-        chip.textContent,
-        chip.closest(".rollout-position-forks")?.previousElementSibling?.textContent,
-      ]),
-    );
-    expect(distances).toEqual({
-      search: "2 behind",
-      workflow: "2 behind",
-      indexer: "distance not read",
-    });
-  },
-);

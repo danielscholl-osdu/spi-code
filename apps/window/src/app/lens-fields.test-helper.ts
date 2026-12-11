@@ -28,6 +28,10 @@ export const RETIRED_SERVICE_REPOSITORY =
 export const RETIRED_STACK_COUNTS =
   "spicode-fs6m.25: Stack draws no repository counts line; osdu-spi-stack's pull requests and issues are rows of its one table";
 
+/** Template's one rollout (spicode-0dp0.5) retired its Details fold. */
+export const RETIRED_TEMPLATE_DETAILS =
+  "spicode-0dp0.5: Template's Details fold is retired (design/spi-code-template.md, What goes); the fleet facts are the Forks tab's and osdu-spi's own work is the osdu-spi table's (T16)";
+
 /** The service home (spicode-mw0.6) retired the service page's reading and Attention part. */
 export const RETIRED_SERVICE_READING =
   "spicode-mw0.6: the service page's reading and Attention part are retired; the fork's Overview lists its rows from its home in Today's words, and Today keeps the item's member";
@@ -90,12 +94,11 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
     repositories.headline,
     "Template · Details",
     at("/briefing/repositories/headline"),
+    { exempt: RETIRED_TEMPLATE_DETAILS },
   );
   repositories.facts.forEach((fact, index) => {
     const pointer = `/briefing/repositories/facts/${index}`;
-    const extra = ["?", "not read yet"].includes(fact.figure)
-      ? { exempt: "Unread figure: draws nothing" }
-      : {};
+    const extra = { exempt: RETIRED_TEMPLATE_DETAILS };
     for (const [key, selector] of [
       ["label", "dt"],
       ["figure", "strong"],
@@ -119,9 +122,11 @@ export function lensFields({ briefing }: ViewSnapshot): LensField[] {
           ? "Environment · Stack repository"
           : `Service ${repo.name} · Repository`;
     const retired =
-      repo.name === "osdu-spi" || repo.name === "osdu-spi-stack"
-        ? {}
-        : { exempt: RETIRED_SERVICE_REPOSITORY };
+      repo.name === "osdu-spi"
+        ? { exempt: RETIRED_TEMPLATE_DETAILS }
+        : repo.name === "osdu-spi-stack"
+          ? {}
+          : { exempt: RETIRED_SERVICE_REPOSITORY };
     const stack = repo.name === "osdu-spi-stack";
     add(
       "Repositories",

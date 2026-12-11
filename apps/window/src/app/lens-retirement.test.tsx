@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import type { ViewSnapshot } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -59,13 +58,11 @@ async function openHome(home: string, body = fixture()) {
   const selector =
     target === "Stack repository"
       ? ".env-repository-name"
-      : target === "Details"
-        ? ".template-details > summary"
-        : target === "Repository"
-          ? '[data-section="repository"] > summary'
-          : target === "Upstream sync Detail"
-            ? "[data-service-detail='upstream']"
-            : undefined;
+      : target === "Repository"
+        ? '[data-section="repository"] > summary'
+        : target === "Upstream sync Detail"
+          ? "[data-service-detail='upstream']"
+          : undefined;
   if (!selector) return;
   const button = container.querySelector<HTMLElement>(selector);
   expect(button, home).not.toBeNull();
@@ -107,32 +104,6 @@ it("keeps the explicit unread exemptions out of the resting window", async () =>
   }
 });
 
-it.each([
-  [
-    "/briefing/repositories/facts/0/figure",
-    "Template · Details",
-    (body: ViewSnapshot) => {
-      const fact = body.briefing.repositories.facts[0];
-      if (!fact) throw new Error("Missing Issues fact");
-      fact.figure = "15";
-    },
-  ],
-  [
-    "/briefing/repositories/headline",
-    "Template · Details",
-    (body: ViewSnapshot) => {
-      body.briefing.repositories.headline = "Changed repository verdict";
-    },
-  ],
-] as const)("detects a source mutation at %s", async (pointer, home, mutate) => {
-  const body = fixture();
-  mutate(body);
-  await openHome(home, body);
-  const row = table.find((row) => row.pointer === pointer);
-  if (!row) throw new Error(`Missing coverage for ${pointer}`);
-  expect(() => assertField(row)).toThrow();
-});
-
 const drawnRepositories = fixture()
   .briefing.repositories.rows.map((repo, index) => [repo.name, index] as const)
   .filter(([, index]) =>
@@ -157,22 +128,3 @@ it.each(drawnRepositories)(
     expect(() => assertField(row)).toThrow();
   },
 );
-
-it("draws newly readable security fleet facts and hides either unread marker", async () => {
-  const body = fixture();
-  const fact = body.briefing.repositories.facts[3];
-  if (!fact) throw new Error("Missing vulnerability fact");
-  fact.figure = "7";
-  fact.sub = "7 critical or high in shipped code";
-  await openHome("Template · Details", body);
-  const selector = '[data-pointer="/briefing/repositories/facts/3"]';
-  expect(container.querySelector(selector)?.textContent).toContain("Vulnerabilities · ours");
-  expect(container.querySelector(`${selector} strong`)?.textContent).toBe("7");
-  for (const figure of ["?", "not read yet"]) {
-    fact.figure = figure;
-    await act(async () =>
-      watchStore.setState({ snapshot: { cursor: body.cursor, body: structuredClone(body) } }),
-    );
-    expect(container.querySelector(selector)).toBeNull();
-  }
-});

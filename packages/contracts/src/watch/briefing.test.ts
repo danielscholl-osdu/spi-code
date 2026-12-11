@@ -78,6 +78,18 @@ describe("Briefing contract", () => {
       },
     };
     expect(TemplateProjectionSchema.parse(current)).toEqual(current);
+    const drawn = {
+      ...current,
+      move: { ...current.move, links: [{ label: "legal #110 files", url: "https://x/110" }] },
+      status: { state: "rolling", since: "2026-12-09T02:00:00Z" },
+      head: { sha: "abc1234", tag: "v2.0.0", ahead: 8 },
+      target: { sha: "abc1233", label: "v2.0.0 +7" },
+      lanes: { borrows: false, busy: 0, cap: null },
+      changes: [{ step: "+7", title: "fix", reaches: [{ text: "workflows", tone: "hot" }] }],
+      sections: [{ stage: "Review", note: "from v1.5.0 +11" }],
+      rows: [{ service: "legal", tag: { text: "from +6", reason: "own group", off: false } }],
+    };
+    expect(TemplateProjectionSchema.parse(drawn)).toEqual(drawn);
   });
   it("rejects a Template move whose count disagrees with its forks", () => {
     expect(

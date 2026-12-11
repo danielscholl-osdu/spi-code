@@ -1,372 +1,678 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { FocusItem, Link, TemplateProjection, ViewSnapshot } from "@spi-code/contracts";
-import { Fragment, useCallback, useState } from "react";
-import { setOpenSelection, useOpenSelection } from "../../app/navigation.js";
-import { type OpenedContent, todayContent } from "../../components/opened-body/content.js";
-import { placeMembers } from "../../components/place/members.js";
-import { Popover } from "../../components/popover/Popover.js";
+import type { Link, TemplateProjection, TodayMember, ViewSnapshot } from "@spi-code/contracts";
+import { useEffect, useRef } from "react";
+import {
+  navigate,
+  openEvidence,
+  routeHash,
+  setOpenSelection,
+  useOpenSelection,
+} from "../../app/navigation.js";
+import { useNow } from "../../components/evidence/useNow.js";
+import { Octicon, type OcticonName } from "../../components/icons/Octicon.js";
+import { LinkPill } from "../../components/kit/LinkPill.js";
+import type { OpenedContent } from "../../components/opened-body/content.js";
+import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
+import { plainTitle } from "../../text.js";
+import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
+import { useForkPending } from "../../threads/PendingRequests.js";
+import { RequestOwner } from "../../threads/RequestOwner.js";
+import { dayClock } from "../../time.js";
+import { Ago } from "../today/parts.js";
 import "./rollout.css";
 
 type Projection = TemplateProjection;
-type Batch = Projection["batch"];
-export type RolloutStage = Projection["forks"][number]["stage"];
+export type Stage = NonNullable<Projection["stages"]>[number]["stage"];
+type Tone = "ok" | "bad" | "warn" | "run" | "muted";
 
-/** Core's stages in the order the tab draws them, each with its word. */
-const STAGES: Readonly<Record<RolloutStage, string>> = {
-  "to-dispatch": "To dispatch",
-  waiting: "Waiting",
-  dispatching: "Dispatching",
-  "pr-open": "PR open",
-  checking: "Checking",
-  "merged-verifying": "Merged · verifying",
-  verified: "Verified",
+/** Stages as the track and the table order them: Stopped and Not read lead the table. */
+const FLOW: readonly Stage[] = [
+  "Deliver",
+  "Review",
+  "Merge",
+  "Verify",
+  "Current",
+  "Stopped",
+  "Not read",
+];
+const TABLE: readonly Stage[] = ["Stopped", "Not read", "Deliver", "Review", "Merge", "Verify"];
+const STATE_WORD: Readonly<Record<NonNullable<Projection["status"]>["state"], string>> = {
+  "not-read": "Not read",
+  stopped: "Stopped",
+  held: "Held",
+  ready: "Ready to deliver",
+  rolling: "Rolling out",
   current: "Current",
-  failed: "Failed",
-  unread: "Not read",
-};
-const ORDER = Object.keys(STAGES) as RolloutStage[];
-
-const PR_TARGET = { older: "older target", unread: "target not read" } as const;
-
-export type Rung = {
-  service: string;
-  stage: RolloutStage;
-  member: boolean;
-  detail?: string | undefined;
-  /** The open PR's target, when core read it as not the current one. */
-  target?: string | undefined;
 };
 
-export type RolloutLadder = {
-  target: string;
-  commit?: string | undefined;
-  rungs: Rung[];
-  member?: FocusItem | undefined;
-  projection?: Projection | undefined;
-};
+export const sectionId = (stage: Stage) => `rollout-${stage.toLowerCase().replace(" ", "-")}`;
 
-/** Forks the template has yet to reach, in a batch or waiting for one. */
-const owed = (stage: RolloutStage) => stage === "to-dispatch" || stage === "waiting";
-
-/**
- * Core's per-fork stages when the sweep carries them. An older sweep has only the generic slots:
- * merged is Sync Template's own merge result, and an occupied fork whose result was not read stays
- * not read.
- */
-export function rolloutLadder({ briefing }: ViewSnapshot): RolloutLadder | undefined {
+/** The projection core supplied for the Template tab, or undefined before any rollout was read. */
+export function rolloutProjection({ briefing }: Pick<ViewSnapshot, "briefing">) {
   const visual = briefing.places?.find(({ place }) => place === "engineering")?.visual;
-  if (visual?.kind !== "rollout") return undefined;
-  const item = [...briefing.focus, ...briefing.rest].find(({ id }) => id === "rollout");
-  const member = item?.actor === "operator" ? item : undefined;
-  const commit = item?.evidence.find(
-    ({ kind, url }) => kind === "commit" && url.endsWith(`/commit/${visual.target}`),
-  )?.url;
-  const rung = (service: string, stage: RolloutStage, more: Partial<Rung> = {}): Rung => ({
-    service,
-    stage,
-    member: owed(stage) && member !== undefined,
-    ...more,
-  });
-  const { projection } = visual;
-  if (projection) {
-    const rungs = projection.forks.map(({ service, stage, detail, prTarget }) =>
-      rung(service, stage, {
-        ...(detail ? { detail } : {}),
-        ...(prTarget && prTarget !== "current" ? { target: PR_TARGET[prTarget] } : {}),
-      }),
-    );
-    return { target: visual.target, commit, rungs, member, projection };
-  }
-  const merged = new Set(
-    (briefing.since?.rows.find(({ workflow }) => workflow === "template")?.slots ?? [])
-      .filter(({ state }) => state === "done")
-      .map(({ service }) => service),
-  );
-  const rungs = visual.slots.map(({ service, state }) =>
-    rung(
-      service,
-      state === "done"
-        ? "verified"
-        : state === "occupied" && merged.has(service)
-          ? "merged-verifying"
-          : state === "empty"
-            ? "to-dispatch"
-            : state === "broken"
-              ? "failed"
-              : "unread",
-    ),
-  );
-  return { target: visual.target, commit, rungs, member };
+  return visual?.kind === "rollout" ? visual.projection : undefined;
 }
 
-function rungContent(snapshot: ViewSnapshot, ladder: RolloutLadder, rung: Rung): OpenedContent {
-  const { service, stage } = rung;
-  const place = {
-    label: `Template › Rollout › ${service}`,
-    destination: { kind: "engineering-system" } as const,
-    selection: { kind: "rung", id: service },
-  };
-  const items = [...snapshot.briefing.focus, ...snapshot.briefing.rest];
-  const dispatch = placeMembers(snapshot, "engineering").find(
-    ({ member }) => member.id === "rollout",
-  );
-  const change = items
-    .find(({ id }) => id === "rollout")
-    ?.evidence.find(({ kind, url }) => kind === "compare" && url.endsWith(ladder.target));
-  const templateChange = change && { ...change, label: "Template change" };
-  if (owed(stage) && dispatch) {
-    const content = todayContent({ ...dispatch, items, place });
-    const forks = ladder.rungs.filter(({ stage }) => owed(stage)).map(({ service }) => service);
-    return {
-      ...content,
-      title: dispatch.line.headline,
-      cause: `${content.cause ? `${content.cause} ` : ""}The template hasn't reached ${forks.length} forks: ${forks.join(", ")}.`,
-      ...(templateChange ? { primary: templateChange, links: [templateChange] } : {}),
-    };
-  }
-  const slot = snapshot.briefing.since?.rows
-    .find(({ workflow }) => workflow === "template")
-    ?.slots.find((slot) => slot.service === service);
-  const run = snapshot.services
-    ?.find((row) => row.service === service)
-    ?.runs.filter(({ workflow }) => workflow === "Sync Template")
-    .sort((a, b) => b.time.localeCompare(a.time))[0];
-  const source: Link | undefined = run && { kind: "run", label: "Sync Template run", url: run.url };
-  return {
-    title: `${service}: template ${ladder.target.slice(0, 7)} ${STAGES[stage].toLowerCase()}`,
-    place,
-    subject: null,
-    cause: `What SPI Code read: ${slot?.text ?? "No Sync Template result was read."}${stage === "merged-verifying" ? " Verification of the new template on main has not been read as green yet." : ""}`,
-    ...(source ? { primary: source } : templateChange ? { primary: templateChange } : {}),
-    links: [...(source ? [source] : []), ...(templateChange ? [templateChange] : [])],
-  };
-}
-
-const forksWord = (n: number) => `${n} ${n === 1 ? "fork" : "forks"}`;
-
-/** The batch Sync all forks would send, as core names it; an operation takes no space until it can be sent. */
-function BatchLine({ batch }: { batch: Batch }) {
-  const head =
-    batch.state === "ready"
-      ? `Next batch: ${forksWord(batch.count)}`
-      : batch.state === "held"
-        ? `Next batch held: ${forksWord(batch.count)}`
-        : "No batch to dispatch";
-  const notes = [
-    ["label", batch.state !== "unavailable" && batch.label],
-    ["reason", batch.state !== "ready" && batch.reason],
-    ["unread", !!batch.unreadTargets && `${batch.unreadTargets} not read`],
-    ["excluded", !!batch.excludedUnread && `${forksWord(batch.excludedUnread)} not read, left out`],
-  ].filter((note): note is [string, string] => !!note[1]);
+/** An icon whose word is its title and its accessible name (T17). */
+function Mark({ icon, tone, word }: { icon: OcticonName; tone: Tone; word: string }) {
   return (
-    <p
-      className="rollout-batch"
-      data-state={batch.state}
-      {...(batch.targets.length ? { title: batch.targets.join(", ") } : {})}
-    >
-      <strong>{head}</strong>
-      {notes.map(([field, note]) => (
-        <span key={field} data-field={field}>
-          {note}
-        </span>
-      ))}
-    </p>
+    <span className="rollout-mark" data-tone={tone} role="img" aria-label={word} title={word}>
+      <Octicon name={icon} size={14} />
+    </span>
   );
 }
 
-type Distance = { behind?: number; services: string[] };
+type Icon = { icon: OcticonName; tone: Tone; word: string };
+const CHECKS_RED = /^(fails |checks red$)/;
 
-type Position = { key: string; group: number; marker?: string; distances: Distance[] };
-
-/** Forks bucketed by how far behind core read each one, nearest first and unread last. */
-function byDistance(services: string[], forks: Projection["forks"]): Distance[] {
-  const by = new Map<number | undefined, string[]>();
-  for (const service of services) {
-    const n = forks.find((fork) => fork.service === service)?.behind;
-    by.set(n, [...(by.get(n) ?? []), service]);
-  }
-  return [...by.entries()]
-    .sort(([a], [b]) => (a ?? Number.POSITIVE_INFINITY) - (b ?? Number.POSITIVE_INFINITY))
-    .map(([n, services]) => ({ ...(n !== undefined ? { behind: n } : {}), services }));
+/** The checks a fork's row shows, from the gates core read for its PR. */
+function checksOf(stage: Stage, gates: readonly string[]): Icon | undefined {
+  if (stage === "Stopped") return { icon: "x", tone: "bad", word: "Main red" };
+  if (stage === "Verify") return { icon: "dotFill", tone: "run", word: "Main running" };
+  if (stage !== "Review" && stage !== "Merge") return undefined;
+  const red = gates.find((gate) => CHECKS_RED.test(gate));
+  if (red) return { icon: "x", tone: "bad", word: `Checks red: ${red}` };
+  if (gates.includes("environment failure"))
+    return { icon: "x", tone: "warn", word: "Environment failure" };
+  const running = gates.find((gate) => gate.startsWith("checks running"));
+  if (running) return { icon: "dotFill", tone: "run", word: `Checks running${running.slice(14)}` };
+  if (gates.includes("checks not read"))
+    return { icon: "dotFill", tone: "muted", word: "Checks not read" };
+  return { icon: "check", tone: "ok", word: "Required checks green" };
 }
 
-/**
- * Core's groups by the proved marker, each fork at its own distance; forks with no marker fall
- * apart by how far behind core read them.
- */
-export function positions({ groups, forks }: Projection): Position[] {
-  return groups.flatMap(({ adopted, services }, group): Position[] => {
-    const distances = byDistance(services, forks);
-    if (adopted) return [{ key: `marker:${adopted}`, group, marker: adopted, distances }];
-    return distances.map((distance) => ({
-      key: `behind:${distance.behind ?? "unread"}`,
-      group,
-      distances: [distance],
-    }));
+/** The review a fork's row shows, from the same gates. */
+function reviewOf(stage: Stage, gates: readonly string[]): Icon | undefined {
+  if (stage === "Stopped" || stage === "Verify")
+    return { icon: "gitMerge", tone: "muted", word: "Merged" };
+  if (stage !== "Review" && stage !== "Merge") return undefined;
+  if (gates.includes("changes requested"))
+    return { icon: "x", tone: "bad", word: "Changes requested" };
+  if (gates.includes("needs review")) return { icon: "eye", tone: "warn", word: "Needs review" };
+  if (gates.includes("review not read"))
+    return { icon: "eye", tone: "muted", word: "Review not read" };
+  return { icon: "checkCircle", tone: "ok", word: "Approved" };
+}
+
+const DRAWN =
+  /^(fails |checks |environment failure$|changes requested$|needs review$|review not read$)/;
+
+export type Fork = {
+  service: string;
+  stage: Stage;
+  note?: string | undefined;
+  gates: readonly string[];
+  pr?: Link | undefined;
+  member?: TodayMember | undefined;
+  tag?: { text: string; reason: string; off: boolean } | undefined;
+  wave?: { n: number; after?: string | undefined } | undefined;
+};
+
+/** Each fork once, with core's stage, note, gates, row tag and wave, and the PR the sweep read for it. */
+export function rolloutForks(snapshot: ViewSnapshot, projection: Projection): Fork[] {
+  const members = (snapshot.briefing.lines ?? []).flatMap(({ rollout, members }) =>
+    rollout ? members : [],
+  );
+  return (projection.stages ?? []).map(({ service, stage, note }) => {
+    const gates = projection.gates?.find((entry) => entry.service === service)?.gates ?? [];
+    const row = projection.rows?.find((entry) => entry.service === service);
+    const member = members.find(({ fork }) => fork === service);
+    const door = snapshot.services
+      ?.find((entry) => entry.service === service)
+      ?.home?.doors.find(({ id }) => id === "template")?.prs[0];
+    const pr: Link | undefined =
+      member?.primary?.kind === "pr"
+        ? member.primary
+        : door && { kind: "pr", label: `PR #${door.number}`, url: door.url };
+    const other = gates.find((gate) => !DRAWN.test(gate));
+    const tag =
+      row?.tag ??
+      (gates.includes("changes requested")
+        ? { text: "changes requested", reason: gates.join(", "), off: true }
+        : other
+          ? { text: other, reason: gates.join(", "), off: !other.endsWith("not read") }
+          : undefined);
+    return { service, stage, note, gates, pr, member, tag, wave: row?.wave };
   });
 }
 
-const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
-
-function distanceWords(behind: number | undefined, marker: string | undefined) {
-  if (behind === undefined) return marker ? "distance not read" : "";
-  return behind === 0 ? "on the head" : `${behind} behind`;
+function length(since: string, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  return hours % 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${Math.floor(hours / 24)} d`;
 }
 
-function Positions({ projection, target }: { projection: Projection; target: string }) {
-  const rows = positions(projection);
-  if (!rows.length) return null;
+/** The state and its length, then the next sync, the lanes and the target, each focusable (T4). */
+export function StatusLine({ projection }: { projection: Projection | undefined }) {
+  const now = useNow(60_000);
+  const status = projection?.status;
+  const sync = projection?.nextSync;
+  const lanes = projection?.lanes;
+  const target = projection?.target;
+  if (!status && !sync && !lanes && !target) return null;
+  const syncAt = sync?.at ? dayClock(sync.at) : "not read";
+  const lanesWord = !lanes
+    ? ""
+    : !lanes.borrows
+      ? "no lanes, nothing deploys"
+      : lanes.cap === null
+        ? `${lanes.busy} busy, unpaced`
+        : `${lanes.busy} of ${lanes.cap} busy`;
   return (
-    <section className="rollout-positions" aria-label="Where each fork's template is">
-      <h3>Where each fork's template is</h3>
-      <ul>
-        {rows.map(({ key, group, marker, distances }) => (
-          <li key={key} className="rollout-position" data-group={group} data-marker={marker}>
-            <span className="rollout-position-marker">
-              {marker ? (
-                <>
-                  <code>{marker.slice(0, 7)}</code>
-                  {sameCommit(marker, target) && <span> head</span>}
-                </>
-              ) : distances[0]?.behind !== undefined ? (
-                "marker not read"
-              ) : (
-                "not read"
-              )}
+    <div className="rollout-status" data-state={status?.state}>
+      <h2>
+        {status && (
+          <span className="rollout-state">
+            <i aria-hidden="true" />
+            {STATE_WORD[status.state]}
+          </span>
+        )}
+        {status?.since && (
+          <span className="rollout-length" title={status.last}>
+            {status.state === "current"
+              ? `since ${dayClock(status.since)}`
+              : length(status.since, now)}
+          </span>
+        )}
+        {status?.state === "not-read" && (
+          <a
+            className="rollout-evidence"
+            href={routeHash({ kind: "evidence" })}
+            onClick={(event) => {
+              event.preventDefault();
+              openEvidence({ kind: "item", id: "rollout" });
+            }}
+          >
+            Evidence ›
+          </a>
+        )}
+        <span className="rollout-facts">
+          {sync && (
+            <span
+              className="rollout-fact"
+              role="note"
+              data-fact="sync"
+              data-hot={sync.hot || undefined}
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the fact's words show on focus as on hover
+              tabIndex={0}
+              title={sync.reason}
+              aria-label={`Next sync ${syncAt}. ${sync.reason}`}
+            >
+              <Octicon name="clock" size={13} />
+              {syncAt}
             </span>
-            {distances.map(({ behind, services }) => (
-              <Fragment key={behind ?? "unread"}>
-                <span
-                  className="rollout-position-behind"
-                  data-tone={behind === 0 ? "ok" : behind !== undefined ? "warn" : undefined}
-                >
-                  {distanceWords(behind, marker)}
-                </span>
-                <span className="rollout-position-forks" data-behind={behind}>
-                  {services.map((service) => (
-                    <span key={service} data-fork={service}>
-                      {service}
-                    </span>
+          )}
+          {lanes && (
+            <span
+              className="rollout-fact"
+              role="note"
+              data-fact="lanes"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the fact's words show on focus as on hover
+              tabIndex={0}
+              title={`Lanes: ${lanesWord}`}
+              aria-label={`Lanes: ${lanesWord}`}
+            >
+              {lanes.borrows && lanes.cap !== null ? (
+                <span className="rollout-pips" aria-hidden="true">
+                  {Array.from({ length: lanes.cap }, (_, at) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a pip is its lane's place in the cap
+                    <i key={at} data-on={at < lanes.busy || undefined} />
                   ))}
                 </span>
-              </Fragment>
+              ) : (
+                <span className="rollout-pips" data-none aria-hidden="true">
+                  <i />
+                </span>
+              )}
+              {!lanes.borrows
+                ? "no lanes"
+                : lanes.cap === null
+                  ? `${lanes.busy} busy`
+                  : `${lanes.busy}/${lanes.cap}`}
+            </span>
+          )}
+          {target && (
+            <span
+              className="rollout-fact"
+              role="note"
+              data-fact="target"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the fact's words show on focus as on hover
+              tabIndex={0}
+              title={`The rollout's target: the newest commit that reaches forks, ${target.sha.slice(0, 7)}`}
+              aria-label={`Target ${target.label}`}
+            >
+              <Octicon name="goal" size={13} />
+              {target.label}
+            </span>
+          )}
+        </span>
+      </h2>
+    </div>
+  );
+}
+
+const jump = (stage: Stage) => {
+  const section = document.getElementById(sectionId(stage));
+  if (section instanceof HTMLDetailsElement) section.open = true;
+  const head = section?.querySelector<HTMLElement>("[data-head]") ?? section;
+  head?.focus({ preventScroll: true });
+  head?.scrollIntoView?.({ block: "nearest" });
+};
+
+/** One segmented track, a mark per fork, names on hover; a segment jumps to its section (T5). */
+function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move"] }) {
+  const segments = FLOW.flatMap((stage) => {
+    const held = forks.filter((fork) => fork.stage === stage).map(({ service }) => service);
+    return held.length ? [{ stage, held }] : [];
+  });
+  if (!segments.length) return null;
+  return (
+    <nav className="rollout-track" aria-label="Stages">
+      {segments.map(({ stage, held }) => (
+        <button
+          key={stage}
+          type="button"
+          className="rollout-seg"
+          data-stage={stage}
+          data-move={held.some((fork) => move?.forks.includes(fork)) || undefined}
+          style={{ flexGrow: held.length }}
+          title={`${stage}: ${held.join(", ")}`}
+          aria-label={`${held.length} ${stage}: ${held.join(", ")}`}
+          onClick={() => jump(stage)}
+        >
+          <span className="rollout-seg-label">
+            <b>{held.length}</b> {stage}
+          </span>
+          <span className="rollout-seg-marks" aria-hidden="true">
+            {held.map((fork) => (
+              <i key={fork} />
             ))}
-          </li>
+          </span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** The one move from core: headline, one muted line, links and Ask about this; no button before M4. */
+function MoveCard({ move }: { move: NonNullable<Projection["move"]> }) {
+  const marked = useOpenSelection();
+  const selected = marked?.kind === "item" && marked.id === "rollout";
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
+  const links = move.links ?? [];
+  const ask = useAskAbout({
+    subject: "rollout",
+    label: move.headline,
+    scope: "template",
+    urls: links.map(({ url }) => url),
+    origin: `Started from Template › ${move.headline}`,
+  });
+  return (
+    <section
+      ref={card}
+      className="card rollout-move"
+      aria-label="Next move"
+      data-item-id="rollout"
+      data-next={move.next}
+      data-selected={selected || undefined}
+    >
+      <h3>{plainTitle(move.headline)}</h3>
+      {move.line && <p>{plainTitle(move.line)}</p>}
+      <div className="rollout-move-acts">
+        {links.map((link) => (
+          <LinkPill key={link.url} link={link} />
         ))}
-      </ul>
+        {move.next === "env" && (
+          <a
+            className="rollout-place"
+            href={routeHash({ kind: "today", tab: "stack" })}
+            onClick={(event) => {
+              event.preventDefault();
+              navigate({ kind: "today", tab: "stack" });
+            }}
+          >
+            Open Stack ›
+          </a>
+        )}
+        {ask && <AskAboutThis ask={ask} />}
+      </div>
     </section>
   );
 }
 
-export function Rollout({ ladder, snapshot }: { ladder: RolloutLadder; snapshot: ViewSnapshot }) {
-  const marked = useOpenSelection();
-  const selected =
-    marked?.kind === "rung"
-      ? marked.id
-      : marked?.kind === "item" && marked.id === "rollout"
-        ? ladder.rungs.find(({ member }) => member)?.service
-        : undefined;
-  const rung = ladder.rungs.find(({ service }) => service === selected);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const close = useCallback(() => setOpenSelection(null), []);
-  const short = ladder.target.slice(0, 7);
-  const dotted = ladder.rungs.filter(({ member }) => member).length;
-  const batch = ladder.projection?.batch;
-  const stages = ORDER.flatMap((stage) => {
-    const rungs = ladder.rungs.filter((rung) => rung.stage === stage);
-    return rungs.length ? [{ stage, rungs }] : [];
-  });
-  const batchBox = batch && stages.some(({ stage }) => stage === "to-dispatch");
+/** The changes past the oldest marker, newest first, with what each reaches (T10). */
+function Changes({ changes }: { changes: NonNullable<Projection["changes"]> }) {
   return (
-    <section className="rollout" aria-label="Rollout">
-      <h2 className="rollout-title">
-        Rollout of osdu-spi{" "}
-        {ladder.commit ? (
-          <button
-            type="button"
-            className="rollout-commit"
-            onClick={() => ladder.commit && void window.spi.openExternal(ladder.commit)}
-          >
-            commit {short} ↗
-          </button>
-        ) : (
-          <span className="rollout-commit">commit {short}</span>
-        )}
-      </h2>
-      <div className="rollout-stages">
-        {stages.map(({ stage, rungs }) => (
-          <div key={stage} className="rollout-stage" data-stage={stage}>
-            <h3>
-              <span className="rollout-stage-word">{STAGES[stage]}</span>
-              <span className="rollout-stage-count">{rungs.length}</span>
-            </h3>
-            <ul className="rollout-ladder">
-              {rungs.map(({ service, detail, target, member }) => (
-                <li
-                  key={service}
-                  className="rollout-rung"
-                  data-stage={stage}
-                  data-member={member || undefined}
+    <section className="rollout-changes" aria-label="What the forks take">
+      <h3>What the forks take</h3>
+      <div className="rollout-box">
+        {changes.length === 0 && <p className="rollout-none">Nothing past the forks' markers</p>}
+        {changes.map((change) => (
+          <div className="rollout-change" key={`${change.step} ${change.title}`}>
+            <span className="rollout-step">
+              {change.step}
+              {change.target && <Mark icon="goal" tone="muted" word="The target" />}
+            </span>
+            <span className="rollout-change-title">
+              {plainTitle(change.title)}
+              {change.pr && (
+                <a
+                  href={change.pr.url}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void window.spi?.openExternal(change.pr?.url ?? "");
+                  }}
                 >
-                  <button
-                    ref={selected === service ? setAnchor : undefined}
-                    type="button"
-                    data-rung={service}
-                    data-stage={stage}
-                    aria-label={[
-                      `${service}: ${STAGES[stage].toLowerCase()}`,
-                      detail,
-                      target,
-                      member && "on Today",
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
-                    aria-haspopup="dialog"
-                    aria-expanded={selected === service}
-                    data-member-marked={
-                      (member && marked?.kind === "item" && marked.id === "rollout") || undefined
-                    }
-                    data-selected={selected === service || undefined}
-                    onClick={() =>
-                      setOpenSelection(selected === service ? null : { kind: "rung", id: service })
-                    }
-                  >
-                    <b>{service}</b>
-                    {detail && (
-                      <span className="rollout-note" data-field="detail">
-                        {detail}
-                      </span>
-                    )}
-                    {target && (
-                      <span className="rollout-note" data-field="pr-target">
-                        {target}
-                      </span>
-                    )}
-                  </button>
-                </li>
+                  #{change.pr.number}
+                </a>
+              )}
+              {change.more && <small>{change.more}</small>}
+            </span>
+            <span className="rollout-reaches">
+              {change.reaches.map(({ text, tone }) => (
+                <span key={text} data-tone={tone}>
+                  {text}
+                </span>
               ))}
-            </ul>
-            {stage === "to-dispatch" && batch && <BatchLine batch={batch} />}
+            </span>
           </div>
         ))}
       </div>
-      {batch && !batchBox && <BatchLine batch={batch} />}
-      {dotted > 0 && (
-        <p className="rollout-member">
-          on Today: the {dotted} {dotted === 1 ? "fork" : "forks"} the template hasn't reached
-        </p>
-      )}
-      {ladder.projection && <Positions projection={ladder.projection} target={ladder.target} />}
-      {rung && marked && anchor?.isConnected && anchor.dataset.rung === rung.service && (
-        <Popover
-          anchor={anchor}
-          selection={marked}
-          content={rungContent(snapshot, ladder, rung)}
-          onClose={close}
-        />
-      )}
     </section>
+  );
+}
+
+/** Notes every member of a section shares, which its header says once instead of each row. */
+function sharedNote(forks: readonly Fork[]): string | undefined {
+  const [first] = forks;
+  return first?.note && forks.every(({ note }) => note === first.note) ? first.note : undefined;
+}
+
+function rowContent(fork: Fork, snapshot: ViewSnapshot): OpenedContent {
+  const run = snapshot.services
+    ?.find((entry) => entry.service === fork.service)
+    ?.runs.filter(({ workflow }) => workflow === "Sync Template")
+    .sort((a, b) => b.time.localeCompare(a.time))[0];
+  const delivery: Link | undefined = run && {
+    kind: "run",
+    label: "Sync Template run",
+    url: run.url,
+  };
+  const links = [fork.pr, delivery].filter((link): link is Link => link !== undefined);
+  return {
+    title: `${fork.service}: ${fork.stage}`,
+    place: {
+      label: `Template › ${fork.service}`,
+      destination: { kind: "engineering-system" },
+      selection: { kind: "rung", id: fork.service },
+    },
+    subject: { kind: "item", id: fork.member?.id ?? `rollout:${fork.service}` },
+    scope: fork.service,
+    ...(fork.pr ? { primary: fork.pr } : {}),
+    links,
+    ...(fork.member?.evidence.notRead.length ? { notRead: fork.member.evidence.notRead } : {}),
+  };
+}
+
+/** The PR's body: author, branch, reviewers and checks, as the sweep read them. */
+function PullBody({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
+  const number = Number(/#(\d+)/.exec(fork.pr?.label ?? "")?.[1]);
+  const pull = snapshot.services
+    ?.find((entry) => entry.service === fork.service)
+    ?.work?.pulls.rows.find((row) => row.number === number);
+  if (!pull) return null;
+  const checks =
+    pull.state === "open"
+      ? `${pull.checks.state ?? "not read"} · ${pull.checks.passed} passed${pull.checks.failed.length ? ` · ${pull.checks.failed.join(", ")} failed` : ""}`
+      : pull.state;
+  const reviewers = pull.state === "open" ? pull.reviewers : undefined;
+  return (
+    <dl className="rollout-pull">
+      <dt>Title</dt>
+      <dd>{pull.title}</dd>
+      {pull.author && (
+        <>
+          <dt>Author</dt>
+          <dd>{pull.author}</dd>
+        </>
+      )}
+      <dt>Branch</dt>
+      <dd>
+        <code>{pull.head}</code>
+      </dd>
+      {reviewers && (
+        <>
+          <dt>Reviewers</dt>
+          <dd>{reviewers.length ? reviewers.join(", ") : "none requested"}</dd>
+        </>
+      )}
+      <dt>Checks</dt>
+      <dd>{checks}</dd>
+    </dl>
+  );
+}
+
+function ForkRow({
+  fork,
+  shared,
+  snapshot,
+}: {
+  fork: Fork;
+  shared: string | undefined;
+  snapshot: ViewSnapshot;
+}) {
+  const marked = useOpenSelection();
+  const open = marked?.kind === "rung" && marked.id === fork.service;
+  const head = useRef<HTMLButtonElement>(null);
+  const pending = useForkPending(snapshot, fork.service, "github");
+  const checks = checksOf(fork.stage, fork.gates);
+  const review = reviewOf(fork.stage, fork.gates);
+  const note = fork.note && fork.note !== shared ? fork.note : undefined;
+  const tag = fork.tag ?? (note ? { text: note, reason: note, off: false } : undefined);
+  const unread = fork.stage === "Not read";
+  return (
+    <>
+      <div
+        className="rollout-row"
+        data-fork={fork.service}
+        data-stage={fork.stage}
+        data-open={open || undefined}
+        data-pending={pending.length > 0 || undefined}
+      >
+        <button
+          ref={head}
+          type="button"
+          className="rollout-fork"
+          data-rung={fork.service}
+          aria-expanded={open}
+          onClick={() => setOpenSelection(open ? null : { kind: "rung", id: fork.service })}
+        >
+          {fork.service}
+        </button>
+        <span className="rollout-pr">
+          {fork.pr ? (
+            <a
+              href={fork.pr.url}
+              onClick={(event) => {
+                event.preventDefault();
+                void window.spi?.openExternal(fork.pr?.url ?? "");
+              }}
+            >
+              #{/#(\d+)/.exec(fork.pr.label)?.[1] ?? ""}
+            </a>
+          ) : (
+            <span title={unread ? "Not read" : "No PR yet"}>–</span>
+          )}
+        </span>
+        <span>{checks && <Mark {...checks} />}</span>
+        <span>{review && <Mark {...review} />}</span>
+        <span>
+          {fork.wave && (
+            <span
+              className="rollout-wave"
+              data-after={fork.wave.after ? "" : undefined}
+              title={fork.wave.after ?? `Wave ${fork.wave.n}`}
+              role="img"
+              aria-label={fork.wave.after ?? `Wave ${fork.wave.n}`}
+            >
+              {fork.wave.n}
+            </span>
+          )}
+        </span>
+        <span className="rollout-tag-slot">
+          {unread ? (
+            <a
+              className="rollout-tag"
+              href={routeHash({ kind: "evidence" })}
+              onClick={(event) => {
+                event.preventDefault();
+                openEvidence({ kind: "item", id: fork.member?.id ?? "rollout" });
+              }}
+            >
+              not read · Evidence ›
+            </a>
+          ) : (
+            tag && (
+              <span className="rollout-tag" data-off={tag.off || undefined} title={tag.reason}>
+                {plainTitle(tag.text)}
+              </span>
+            )
+          )}
+          {fork.pr && <RequestOwner url={fork.pr.url} compact />}
+          {pending.map(({ thread, request }) => (
+            <button
+              key={request.url}
+              type="button"
+              className="request-owner"
+              data-state="pending"
+              title={`${thread.thread.title ?? "Untitled thread"} opened #${request.requestNumber}`}
+              onClick={() => navigate({ kind: "thread", id: thread.id })}
+            >
+              ✦ #{request.requestNumber}
+            </button>
+          ))}
+        </span>
+        <span className="rollout-age">
+          <Ago age={fork.member?.age} since={fork.member?.since} />
+        </span>
+      </div>
+      {open && (
+        <div className="rollout-body" data-open="">
+          <PullBody fork={fork} snapshot={snapshot} />
+          <OpenedBody
+            content={rowContent(fork, snapshot)}
+            selection={{ kind: "rung", id: fork.service }}
+            origin="today"
+            onClose={() => {
+              setOpenSelection(null);
+              head.current?.focus();
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The forks sectioned by stage, Stopped and Not read first; Current folds to one line (T15). */
+function ForksTable({
+  forks,
+  projection,
+  snapshot,
+}: {
+  forks: readonly Fork[];
+  projection: Projection;
+  snapshot: ViewSnapshot;
+}) {
+  const current = forks.filter(({ stage }) => stage === "Current");
+  const notes = new Map<string, number>();
+  for (const { note } of current) if (note) notes.set(note, (notes.get(note) ?? 0) + 1);
+  const fold =
+    notes.size === 1 && [...notes.values()][0] === current.length
+      ? [...notes.keys()][0]
+      : [...notes].map(([note, n]) => `${n} ${note}`).join(" · ");
+  return (
+    <section className="rollout-forks" aria-label="Forks">
+      <h3>Forks</h3>
+      <div className="rollout-box">
+        {TABLE.map((stage) => {
+          const held = forks.filter((fork) => fork.stage === stage);
+          if (!held.length) return null;
+          const section = projection.sections?.find((entry) => entry.stage === stage);
+          const shared = sharedNote(held);
+          const note = section?.note ?? shared;
+          return (
+            <section key={stage} id={sectionId(stage)} aria-label={stage} data-stage={stage}>
+              <h4 className="rollout-section" tabIndex={-1} data-head>
+                <i aria-hidden="true" />
+                <b>{stage}</b>
+                <span className="rollout-count">{held.length}</span>
+                {note && (
+                  <span className="rollout-section-note">
+                    {section?.held && <Mark icon="pause" tone="muted" word="Held" />}
+                    {note}
+                  </span>
+                )}
+              </h4>
+              {held.map((fork) => (
+                <ForkRow key={fork.service} fork={fork} shared={shared} snapshot={snapshot} />
+              ))}
+            </section>
+          );
+        })}
+        {current.length > 0 && (
+          <details className="rollout-current" id={sectionId("Current")} data-stage="Current">
+            <summary data-head>
+              <i aria-hidden="true" />
+              <b>Current</b>
+              <span className="rollout-count">{current.length}</span>
+              {fold && <span className="rollout-section-note">{fold}</span>}
+            </summary>
+            <p>{current.map(({ service }) => service).join(" · ")}</p>
+          </details>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The rollout under the status line: the track, the move, what the forks take and the forks. */
+export function Rollout({
+  projection,
+  snapshot,
+}: {
+  projection: Projection;
+  snapshot: ViewSnapshot;
+}) {
+  const forks = rolloutForks(snapshot, projection);
+  const marked = useOpenSelection();
+  const focusing = marked?.kind === "rung" ? marked.id : undefined;
+  const stage = forks.find(({ service }) => service === focusing)?.stage;
+  useEffect(() => {
+    if (!focusing || !stage) return;
+    if (stage === "Current") {
+      jump(stage);
+      return;
+    }
+    const button = [...document.querySelectorAll<HTMLElement>(".rollout-fork")].find(
+      ({ dataset }) => dataset.rung === focusing,
+    );
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }, [focusing, stage]);
+  return (
+    <div className="rollout">
+      <Track forks={forks} move={projection.move} />
+      {projection.move && <MoveCard move={projection.move} />}
+      {projection.changes && <Changes changes={projection.changes} />}
+      {forks.length > 0 && <ForksTable forks={forks} projection={projection} snapshot={snapshot} />}
+    </div>
   );
 }

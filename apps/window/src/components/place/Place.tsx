@@ -247,7 +247,11 @@ export function Place({
         </section>
       )}
       {place && (
-        <FreshItems snapshot={snapshot} place={place} shown={content?.items.map(({ id }) => id)} />
+        <FreshItems
+          snapshot={snapshot}
+          place={place}
+          shown={groups.flatMap(({ items }) => items.map(({ id }) => id))}
+        />
       )}
     </Frame>
   );

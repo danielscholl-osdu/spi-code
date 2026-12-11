@@ -1,0 +1,1344 @@
+{
+  "anchor": "2026-11-06T14:02:00.000Z",
+  "states": {
+    "review": {
+      "status": {
+        "state": "rolling",
+        "since": "2026-11-04T23:02:00.000Z"
+      },
+      "head": {
+        "sha": "8e2f1c0a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f",
+        "tag": "v2.0.0",
+        "ahead": 8
+      },
+      "target": {
+        "sha": "7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b",
+        "label": "v2.0.0 +7"
+      },
+      "lanes": {
+        "borrows": false,
+        "busy": 0,
+        "cap": null
+      },
+      "nextSync": {
+        "at": "2026-11-07T02:00:00.000Z",
+        "hot": true,
+        "opens": 0,
+        "reason": "Sync Template re-pushes every open template PR each night: approvals are dismissed and Validation re-runs.",
+        "forks": []
+      },
+      "stages": [
+        {
+          "service": "partition",
+          "stage": "Review"
+        },
+        {
+          "service": "entitlements",
+          "stage": "Review"
+        },
+        {
+          "service": "legal",
+          "stage": "Review"
+        },
+        {
+          "service": "schema",
+          "stage": "Review"
+        },
+        {
+          "service": "file",
+          "stage": "Review"
+        },
+        {
+          "service": "storage",
+          "stage": "Review"
+        },
+        {
+          "service": "indexer",
+          "stage": "Review"
+        },
+        {
+          "service": "search",
+          "stage": "Review"
+        },
+        {
+          "service": "workflow",
+          "stage": "Review"
+        },
+        {
+          "service": "indexer-queue",
+          "stage": "Review"
+        },
+        {
+          "service": "unit",
+          "stage": "Current",
+          "note": "template only ahead"
+        },
+        {
+          "service": "crs-catalog",
+          "stage": "Current",
+          "note": "template only ahead"
+        },
+        {
+          "service": "crs-conversion",
+          "stage": "Current",
+          "note": "template only ahead"
+        }
+      ],
+      "gates": [
+        {
+          "service": "partition",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "entitlements",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "legal",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "schema",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "file",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "storage",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "indexer",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "search",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "workflow",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "indexer-queue",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "unit",
+          "gates": []
+        },
+        {
+          "service": "crs-catalog",
+          "gates": []
+        },
+        {
+          "service": "crs-conversion",
+          "gates": []
+        }
+      ],
+      "move": {
+        "next": "review",
+        "headline": "Approve 10 template PRs on GitHub",
+        "line": "0 of 10 approved",
+        "count": 10,
+        "forks": [
+          "partition",
+          "entitlements",
+          "legal",
+          "schema",
+          "file",
+          "storage",
+          "indexer",
+          "search",
+          "workflow",
+          "indexer-queue"
+        ],
+        "atLeast": false,
+        "status": {
+          "n": 10,
+          "word": "to do"
+        },
+        "links": [
+          {
+            "label": "partition #220 files",
+            "url": "https://github.com/Azure/osdu-spi-partition/pull/220/files",
+            "kind": "pr"
+          },
+          {
+            "label": "workflow #51 files",
+            "url": "https://github.com/Azure/osdu-spi-workflow/pull/51/files",
+            "kind": "pr"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "step": "+8",
+          "title": "docs(adr): improve ADR readability",
+          "pr": {
+            "number": 314,
+            "url": "https://github.com/Azure/osdu-spi/pull/314"
+          },
+          "reaches": [
+            {
+              "text": "template only",
+              "tone": "quiet"
+            }
+          ]
+        },
+        {
+          "step": "+7",
+          "title": "fix(cascade): match release PRs by branch prefix",
+          "pr": {
+            "number": 313,
+            "url": "https://github.com/Azure/osdu-spi/pull/313"
+          },
+          "target": true,
+          "reaches": [
+            {
+              "text": "workflows",
+              "tone": "hot"
+            }
+          ]
+        },
+        {
+          "step": "+6",
+          "title": "feat(resolver): add role:<ROLE> binding sources",
+          "pr": {
+            "number": 311,
+            "url": "https://github.com/Azure/osdu-spi/pull/311"
+          },
+          "more": "+4 template only",
+          "reaches": [
+            {
+              "text": "actions",
+              "tone": "hot"
+            },
+            {
+              "text": "workflows",
+              "tone": "hot"
+            }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "stage": "Review",
+          "note": "from v1.5.0 +11 → +8"
+        }
+      ],
+      "rows": [
+        {
+          "service": "workflow",
+          "tag": {
+            "text": "from +6",
+            "reason": "Moves from v2.0.0 +6: reviewed on its own",
+            "off": false
+          }
+        }
+      ]
+    },
+    "waves": {
+      "status": {
+        "state": "rolling",
+        "since": "2026-11-06T10:52:00.000Z"
+      },
+      "head": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "tag": "v2.0.0",
+        "ahead": 9
+      },
+      "target": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "label": "v2.0.0 +9"
+      },
+      "lanes": {
+        "borrows": true,
+        "busy": 0,
+        "cap": 5
+      },
+      "nextSync": {
+        "at": "2026-11-07T02:00:00.000Z",
+        "hot": true,
+        "opens": 0,
+        "reason": "Sync Template re-pushes every open template PR each night: approvals are dismissed and Validation re-runs.",
+        "forks": []
+      },
+      "stages": [
+        {
+          "service": "partition",
+          "stage": "Current"
+        },
+        {
+          "service": "entitlements",
+          "stage": "Current"
+        },
+        {
+          "service": "legal",
+          "stage": "Current"
+        },
+        {
+          "service": "schema",
+          "stage": "Current"
+        },
+        {
+          "service": "file",
+          "stage": "Current"
+        },
+        {
+          "service": "storage",
+          "stage": "Review"
+        },
+        {
+          "service": "indexer",
+          "stage": "Review"
+        },
+        {
+          "service": "search",
+          "stage": "Review"
+        },
+        {
+          "service": "workflow",
+          "stage": "Review"
+        },
+        {
+          "service": "indexer-queue",
+          "stage": "Review"
+        },
+        {
+          "service": "unit",
+          "stage": "Review"
+        },
+        {
+          "service": "crs-catalog",
+          "stage": "Review"
+        },
+        {
+          "service": "crs-conversion",
+          "stage": "Deliver"
+        }
+      ],
+      "gates": [
+        {
+          "service": "partition",
+          "gates": []
+        },
+        {
+          "service": "entitlements",
+          "gates": []
+        },
+        {
+          "service": "legal",
+          "gates": []
+        },
+        {
+          "service": "schema",
+          "gates": []
+        },
+        {
+          "service": "file",
+          "gates": []
+        },
+        {
+          "service": "storage",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "indexer",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "search",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "workflow",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "indexer-queue",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "unit",
+          "gates": ["needs review", "conflicts"]
+        },
+        {
+          "service": "crs-catalog",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "crs-conversion",
+          "gates": []
+        }
+      ],
+      "move": {
+        "next": "review",
+        "headline": "Approve 4 template PRs on GitHub",
+        "line": "0 of 4 approved",
+        "count": 4,
+        "forks": ["storage", "indexer", "workflow", "indexer-queue"],
+        "atLeast": false,
+        "status": {
+          "n": 4,
+          "word": "to do"
+        },
+        "links": [
+          {
+            "label": "storage #61 files",
+            "url": "https://github.com/Azure/osdu-spi-storage/pull/61/files",
+            "kind": "pr"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "step": "+9",
+          "title": "fix(build): pin the JRE base image",
+          "pr": {
+            "number": 317,
+            "url": "https://github.com/Azure/osdu-spi/pull/317"
+          },
+          "target": true,
+          "reaches": [
+            {
+              "text": "images",
+              "tone": "hot"
+            },
+            {
+              "text": "deploys",
+              "tone": "deploys"
+            }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "stage": "Deliver",
+          "note": "waits for a lane"
+        }
+      ],
+      "rows": [
+        {
+          "service": "storage",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "indexer",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "workflow",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "indexer-queue",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "search",
+          "wave": {
+            "n": 3,
+            "after": "Wave 3: merges after storage and indexer are settled"
+          }
+        },
+        {
+          "service": "unit",
+          "wave": {
+            "n": 3
+          },
+          "tag": {
+            "text": "conflicts",
+            "reason": "Conflicts with fork main: off the card until the next sync rebuilds it",
+            "off": true
+          }
+        },
+        {
+          "service": "crs-catalog",
+          "wave": {
+            "n": 3
+          },
+          "tag": {
+            "text": "own diff",
+            "reason": "Also re-renders .github/dependabot.yml",
+            "off": false
+          }
+        }
+      ],
+      "noPr": ["crs-conversion"]
+    },
+    "stop": {
+      "status": {
+        "state": "stopped",
+        "since": "2026-11-06T13:27:00.000Z"
+      },
+      "head": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "tag": "v2.0.0",
+        "ahead": 9
+      },
+      "target": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "label": "v2.0.0 +9"
+      },
+      "lanes": {
+        "borrows": true,
+        "busy": 4,
+        "cap": 5
+      },
+      "nextSync": {
+        "at": "2026-11-07T02:00:00.000Z",
+        "hot": true,
+        "opens": 0,
+        "reason": "Sync Template re-pushes every open template PR each night: approvals are dismissed and Validation re-runs.",
+        "forks": []
+      },
+      "stages": [
+        {
+          "service": "partition",
+          "stage": "Current"
+        },
+        {
+          "service": "entitlements",
+          "stage": "Current"
+        },
+        {
+          "service": "legal",
+          "stage": "Current"
+        },
+        {
+          "service": "schema",
+          "stage": "Current"
+        },
+        {
+          "service": "file",
+          "stage": "Current"
+        },
+        {
+          "service": "storage",
+          "stage": "Stopped"
+        },
+        {
+          "service": "indexer",
+          "stage": "Verify"
+        },
+        {
+          "service": "search",
+          "stage": "Review"
+        },
+        {
+          "service": "workflow",
+          "stage": "Verify"
+        },
+        {
+          "service": "indexer-queue",
+          "stage": "Verify"
+        },
+        {
+          "service": "unit",
+          "stage": "Review"
+        },
+        {
+          "service": "crs-catalog",
+          "stage": "Review"
+        },
+        {
+          "service": "crs-conversion",
+          "stage": "Deliver"
+        }
+      ],
+      "gates": [
+        {
+          "service": "partition",
+          "gates": []
+        },
+        {
+          "service": "entitlements",
+          "gates": []
+        },
+        {
+          "service": "legal",
+          "gates": []
+        },
+        {
+          "service": "schema",
+          "gates": []
+        },
+        {
+          "service": "file",
+          "gates": []
+        },
+        {
+          "service": "storage",
+          "gates": []
+        },
+        {
+          "service": "indexer",
+          "gates": []
+        },
+        {
+          "service": "search",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "workflow",
+          "gates": []
+        },
+        {
+          "service": "indexer-queue",
+          "gates": []
+        },
+        {
+          "service": "unit",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "crs-catalog",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "crs-conversion",
+          "gates": []
+        }
+      ],
+      "move": {
+        "next": "stopped",
+        "headline": "Fix storage forward in osdu-spi",
+        "line": "Deploy and Test failed in storage's own suite",
+        "count": 1,
+        "forks": ["storage"],
+        "atLeast": false,
+        "status": {
+          "n": 1,
+          "word": "blocked"
+        },
+        "links": [
+          {
+            "label": "Failed run",
+            "url": "https://github.com/Azure/osdu-spi-storage/actions/runs/1",
+            "kind": "run"
+          },
+          {
+            "label": "Last good main",
+            "url": "https://github.com/Azure/osdu-spi-storage/commit/1a2b3c4",
+            "kind": "commit"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "step": "+9",
+          "title": "fix(build): pin the JRE base image",
+          "pr": {
+            "number": 317,
+            "url": "https://github.com/Azure/osdu-spi/pull/317"
+          },
+          "target": true,
+          "reaches": [
+            {
+              "text": "images",
+              "tone": "hot"
+            },
+            {
+              "text": "deploys",
+              "tone": "deploys"
+            }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "stage": "Review",
+          "note": "held by the stop",
+          "held": true
+        },
+        {
+          "stage": "Deliver",
+          "note": "held by the stop",
+          "held": true
+        }
+      ],
+      "rows": [
+        {
+          "service": "storage",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "indexer",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "workflow",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "indexer-queue",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "search",
+          "wave": {
+            "n": 3
+          }
+        },
+        {
+          "service": "unit",
+          "wave": {
+            "n": 3
+          }
+        },
+        {
+          "service": "crs-catalog",
+          "wave": {
+            "n": 3
+          },
+          "tag": {
+            "text": "own diff",
+            "reason": "Also re-renders .github/dependabot.yml",
+            "off": false
+          }
+        }
+      ],
+      "noPr": ["crs-conversion"]
+    },
+    "held": {
+      "status": {
+        "state": "held",
+        "since": "2026-11-06T12:57:00.000Z"
+      },
+      "head": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "tag": "v2.0.0",
+        "ahead": 9
+      },
+      "target": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "label": "v2.0.0 +9"
+      },
+      "lanes": {
+        "borrows": true,
+        "busy": 0,
+        "cap": 5
+      },
+      "nextSync": {
+        "at": "2026-11-07T02:00:00.000Z",
+        "hot": true,
+        "opens": 1,
+        "reason": "Sync Template opens a PR for crs-conversion, whose Validation would deploy into the environment in maintenance.",
+        "forks": []
+      },
+      "stages": [
+        {
+          "service": "partition",
+          "stage": "Current"
+        },
+        {
+          "service": "entitlements",
+          "stage": "Current"
+        },
+        {
+          "service": "legal",
+          "stage": "Current"
+        },
+        {
+          "service": "schema",
+          "stage": "Current"
+        },
+        {
+          "service": "file",
+          "stage": "Current"
+        },
+        {
+          "service": "storage",
+          "stage": "Review"
+        },
+        {
+          "service": "indexer",
+          "stage": "Review"
+        },
+        {
+          "service": "search",
+          "stage": "Review"
+        },
+        {
+          "service": "workflow",
+          "stage": "Review"
+        },
+        {
+          "service": "indexer-queue",
+          "stage": "Review"
+        },
+        {
+          "service": "unit",
+          "stage": "Review"
+        },
+        {
+          "service": "crs-catalog",
+          "stage": "Review"
+        },
+        {
+          "service": "crs-conversion",
+          "stage": "Deliver"
+        }
+      ],
+      "gates": [
+        {
+          "service": "partition",
+          "gates": []
+        },
+        {
+          "service": "entitlements",
+          "gates": []
+        },
+        {
+          "service": "legal",
+          "gates": []
+        },
+        {
+          "service": "schema",
+          "gates": []
+        },
+        {
+          "service": "file",
+          "gates": []
+        },
+        {
+          "service": "storage",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "indexer",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "search",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "workflow",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "indexer-queue",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "unit",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "crs-catalog",
+          "gates": ["needs review"]
+        },
+        {
+          "service": "crs-conversion",
+          "gates": []
+        }
+      ],
+      "move": {
+        "next": "env",
+        "headline": "Held: the environment is in maintenance",
+        "line": "The move returns when the environment is ready",
+        "count": 0,
+        "forks": [],
+        "atLeast": false
+      },
+      "changes": [
+        {
+          "step": "+9",
+          "title": "fix(build): pin the JRE base image",
+          "pr": {
+            "number": 317,
+            "url": "https://github.com/Azure/osdu-spi/pull/317"
+          },
+          "target": true,
+          "reaches": [
+            {
+              "text": "images",
+              "tone": "hot"
+            },
+            {
+              "text": "deploys",
+              "tone": "deploys"
+            }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "stage": "Review",
+          "note": "held: environment",
+          "held": true
+        },
+        {
+          "stage": "Deliver",
+          "note": "held: environment",
+          "held": true
+        }
+      ],
+      "rows": [
+        {
+          "service": "storage",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "indexer",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "workflow",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "indexer-queue",
+          "wave": {
+            "n": 2
+          }
+        },
+        {
+          "service": "search",
+          "wave": {
+            "n": 3
+          }
+        },
+        {
+          "service": "unit",
+          "wave": {
+            "n": 3
+          }
+        },
+        {
+          "service": "crs-catalog",
+          "wave": {
+            "n": 3
+          }
+        }
+      ],
+      "noPr": ["crs-conversion"]
+    },
+    "deliver": {
+      "status": {
+        "state": "ready",
+        "since": "2026-11-06T13:22:00.000Z"
+      },
+      "head": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "tag": "v2.0.0",
+        "ahead": 9
+      },
+      "target": {
+        "sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+        "label": "v2.0.0 +9"
+      },
+      "lanes": {
+        "borrows": true,
+        "busy": 0,
+        "cap": 5
+      },
+      "nextSync": {
+        "at": "2026-11-07T02:00:00.000Z",
+        "hot": true,
+        "opens": 13,
+        "reason": "The scheduled Sync Template opens all 13 PRs at once, and each PR's Validation deploys.",
+        "forks": []
+      },
+      "stages": [
+        {
+          "service": "partition",
+          "stage": "Deliver"
+        },
+        {
+          "service": "entitlements",
+          "stage": "Deliver"
+        },
+        {
+          "service": "legal",
+          "stage": "Deliver"
+        },
+        {
+          "service": "schema",
+          "stage": "Deliver"
+        },
+        {
+          "service": "file",
+          "stage": "Deliver"
+        },
+        {
+          "service": "storage",
+          "stage": "Deliver"
+        },
+        {
+          "service": "indexer",
+          "stage": "Deliver"
+        },
+        {
+          "service": "search",
+          "stage": "Deliver"
+        },
+        {
+          "service": "workflow",
+          "stage": "Deliver"
+        },
+        {
+          "service": "indexer-queue",
+          "stage": "Deliver"
+        },
+        {
+          "service": "unit",
+          "stage": "Deliver"
+        },
+        {
+          "service": "crs-catalog",
+          "stage": "Deliver"
+        },
+        {
+          "service": "crs-conversion",
+          "stage": "Deliver"
+        }
+      ],
+      "gates": [
+        {
+          "service": "partition",
+          "gates": []
+        },
+        {
+          "service": "entitlements",
+          "gates": []
+        },
+        {
+          "service": "legal",
+          "gates": []
+        },
+        {
+          "service": "schema",
+          "gates": []
+        },
+        {
+          "service": "file",
+          "gates": []
+        },
+        {
+          "service": "storage",
+          "gates": []
+        },
+        {
+          "service": "indexer",
+          "gates": []
+        },
+        {
+          "service": "search",
+          "gates": []
+        },
+        {
+          "service": "workflow",
+          "gates": []
+        },
+        {
+          "service": "indexer-queue",
+          "gates": []
+        },
+        {
+          "service": "unit",
+          "gates": []
+        },
+        {
+          "service": "crs-catalog",
+          "gates": []
+        },
+        {
+          "service": "crs-conversion",
+          "gates": []
+        }
+      ],
+      "move": {
+        "next": "dispatch",
+        "headline": "Sync 5 forks to v2.0.0 +9",
+        "line": "5 lanes free",
+        "count": 5,
+        "forks": ["partition", "entitlements", "legal", "schema", "file"],
+        "atLeast": false,
+        "status": {
+          "n": 5,
+          "word": "to do"
+        },
+        "links": [
+          {
+            "label": "Compare +7…+9",
+            "url": "https://github.com/Azure/osdu-spi/compare/a...b",
+            "kind": "compare"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "step": "+9",
+          "title": "fix(build): pin the JRE base image",
+          "pr": {
+            "number": 317,
+            "url": "https://github.com/Azure/osdu-spi/pull/317"
+          },
+          "target": true,
+          "reaches": [
+            {
+              "text": "images",
+              "tone": "hot"
+            },
+            {
+              "text": "deploys",
+              "tone": "deploys"
+            }
+          ]
+        }
+      ],
+      "sections": [
+        {
+          "stage": "Deliver",
+          "note": "5 per wave"
+        }
+      ],
+      "rows": [
+        {
+          "service": "partition",
+          "wave": {
+            "n": 1
+          }
+        },
+        {
+          "service": "entitlements",
+          "wave": {
+            "n": 1
+          }
+        },
+        {
+          "service": "legal",
+          "wave": {
+            "n": 1
+          }
+        },
+        {
+          "service": "schema",
+          "wave": {
+            "n": 1
+          }
+        },
+        {
+          "service": "file",
+          "wave": {
+            "n": 1
+          }
+        }
+      ],
+      "noPr": [
+        "partition",
+        "entitlements",
+        "legal",
+        "schema",
+        "file",
+        "storage",
+        "indexer",
+        "search",
+        "workflow",
+        "indexer-queue",
+        "unit",
+        "crs-catalog",
+        "crs-conversion"
+      ]
+    },
+    "current": {
+      "status": {
+        "state": "current",
+        "since": "2026-11-05T19:40:00.000Z"
+      },
+      "head": {
+        "sha": "8e2f1c0a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f",
+        "tag": "v2.0.0",
+        "ahead": 8
+      },
+      "target": {
+        "sha": "7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b",
+        "label": "v2.0.0 +7"
+      },
+      "lanes": {
+        "borrows": false,
+        "busy": 0,
+        "cap": null
+      },
+      "nextSync": {
+        "at": "2026-11-07T02:00:00.000Z",
+        "hot": false,
+        "opens": 0,
+        "reason": "Nothing to sync",
+        "forks": []
+      },
+      "stages": [
+        {
+          "service": "partition",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "entitlements",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "legal",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "schema",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "file",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "storage",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "indexer",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "search",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "workflow",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "indexer-queue",
+          "stage": "Current",
+          "note": "unvalidated"
+        },
+        {
+          "service": "unit",
+          "stage": "Current",
+          "note": "template only ahead"
+        },
+        {
+          "service": "crs-catalog",
+          "stage": "Current",
+          "note": "template only ahead"
+        },
+        {
+          "service": "crs-conversion",
+          "stage": "Current",
+          "note": "template only ahead"
+        }
+      ],
+      "gates": [
+        {
+          "service": "partition",
+          "gates": []
+        },
+        {
+          "service": "entitlements",
+          "gates": []
+        },
+        {
+          "service": "legal",
+          "gates": []
+        },
+        {
+          "service": "schema",
+          "gates": []
+        },
+        {
+          "service": "file",
+          "gates": []
+        },
+        {
+          "service": "storage",
+          "gates": []
+        },
+        {
+          "service": "indexer",
+          "gates": []
+        },
+        {
+          "service": "search",
+          "gates": []
+        },
+        {
+          "service": "workflow",
+          "gates": []
+        },
+        {
+          "service": "indexer-queue",
+          "gates": []
+        },
+        {
+          "service": "unit",
+          "gates": []
+        },
+        {
+          "service": "crs-catalog",
+          "gates": []
+        },
+        {
+          "service": "crs-conversion",
+          "gates": []
+        }
+      ],
+      "move": {
+        "next": "release",
+        "headline": "Rollout done",
+        "line": "0 of 13 released",
+        "count": 0,
+        "forks": [],
+        "atLeast": false
+      },
+      "changes": [],
+      "noPr": [
+        "partition",
+        "entitlements",
+        "legal",
+        "schema",
+        "file",
+        "storage",
+        "indexer",
+        "search",
+        "workflow",
+        "indexer-queue",
+        "unit",
+        "crs-catalog",
+        "crs-conversion"
+      ]
+    }
+  }
+}
