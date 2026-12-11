@@ -460,7 +460,7 @@ export function buildRollout(input: {
         !!merge?.mergedAt &&
         !!line?.release?.at &&
         Date.parse(line.release.at) > Date.parse(merge.mergedAt),
-      unread: row.behind === undefined || markerUnread || prsUnread,
+      unread: row.behind === undefined || markerUnread,
       ...(() => {
         const mirror = forkOf(row.repo, context.fleet.forks)?.mirror;
         return mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {};
@@ -523,6 +523,7 @@ export function buildRollout(input: {
           (f) =>
             !f.onTarget &&
             !f.unread &&
+            f.stage !== "Not read" &&
             !f.skip &&
             !f.carries &&
             f.validation.tone !== "run" &&

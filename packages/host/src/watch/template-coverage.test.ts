@@ -56,7 +56,10 @@ function steady(head: string): WatchInput {
   const repos = input.facts.github.data?.repos;
   const template = repos?.[TEMPLATE_REPO];
   if (!repos || !template) throw new Error("6 Nov read its repositories");
-  for (const repo of Object.values(repos)) Object.assign(repo, { prs: [], pastPrs: [] });
+  for (const repo of Object.values(repos)) {
+    Object.assign(repo, { prs: [], openPrs: 0, pastPrs: [] });
+    delete repo.prsUnread;
+  }
   for (const fork of input.context.fleet.forks) {
     const repo = repos[fork.repo];
     if (repo) repo.marker = OLD;

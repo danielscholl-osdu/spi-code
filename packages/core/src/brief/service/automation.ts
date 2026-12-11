@@ -160,7 +160,11 @@ function toDispatch(input: ViewInput): number | undefined {
   if (evidence.pulls && line.templatePr) return 0;
   if (!templateRead(input) || !model.template.head) return undefined;
   if (!model.rollout) return 0;
-  const state = classifyRolloutForks(model.rollout).find(({ fork }) => fork.repo === line.fork.repo)?.state;
+  const classified = classifyRolloutForks(model.rollout).find(
+    ({ fork }) => fork.repo === line.fork.repo,
+  );
+  if (classified?.stage === "Not read") return undefined;
+  const state = classified?.state;
   if (state === "merged" || state === "not-started") return 0;
   return state === "to-dispatch" && evidence.pulls ? 1 : undefined;
 }

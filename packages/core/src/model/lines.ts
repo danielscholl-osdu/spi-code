@@ -506,9 +506,9 @@ export function buildLine(input: {
     mainRun: proof?.run,
     runsRead: runs !== undefined,
     repoRead: repo !== undefined,
-    ...(!repo ||
-    repo.prsUnread ||
-    (repo.openPrs !== undefined && repo.openPrs !== repo.prs.length)
+    ...(repo &&
+    (repo.prsUnread ||
+      (repo.openPrs !== undefined && repo.openPrs !== repo.prs.length))
       ? { prsIncomplete: true as const }
       : {}),
     cascadeRunning,

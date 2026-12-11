@@ -167,7 +167,6 @@ describe("template rollout stages and gates", () => {
     expect(fork(rollout(facts), "legal")).toMatchObject({
       stage: "Not read",
       note: "Evidence",
-      unread: true,
     });
   });
 
