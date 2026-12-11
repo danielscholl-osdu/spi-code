@@ -52217,77 +52217,197 @@
       {
         "name": "partition",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-partition"
+        "url": "https://github.com/Azure/osdu-spi-partition",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "entitlements",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-entitlements"
+        "url": "https://github.com/Azure/osdu-spi-entitlements",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "legal",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-legal"
+        "url": "https://github.com/Azure/osdu-spi-legal",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "schema",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-schema"
+        "url": "https://github.com/Azure/osdu-spi-schema",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "file",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-file"
+        "url": "https://github.com/Azure/osdu-spi-file",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "storage",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-storage"
+        "url": "https://github.com/Azure/osdu-spi-storage",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "indexer",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-indexer"
+        "url": "https://github.com/Azure/osdu-spi-indexer",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "search",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-search"
+        "url": "https://github.com/Azure/osdu-spi-search",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "workflow",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-workflow"
+        "url": "https://github.com/Azure/osdu-spi-workflow",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "indexer-queue",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-indexer-queue"
+        "url": "https://github.com/Azure/osdu-spi-indexer-queue",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "unit",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-unit"
+        "url": "https://github.com/Azure/osdu-spi-unit",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "crs-catalog",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-crs-catalog"
+        "url": "https://github.com/Azure/osdu-spi-crs-catalog",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "crs-conversion",
         "program": false,
-        "url": "https://github.com/Azure/osdu-spi-crs-conversion"
+        "url": "https://github.com/Azure/osdu-spi-crs-conversion",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "osdu-spi",
         "program": true,
-        "url": "https://github.com/Azure/osdu-spi"
+        "url": "https://github.com/Azure/osdu-spi",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       },
       {
         "name": "osdu-spi-stack",
         "program": true,
-        "url": "https://github.com/Azure/osdu-spi-stack"
+        "url": "https://github.com/Azure/osdu-spi-stack",
+        "open": {
+          "n": 0,
+          "atLeast": true
+        },
+        "high": {
+          "n": 0,
+          "atLeast": true
+        }
       }
     ],
     "unread": [
