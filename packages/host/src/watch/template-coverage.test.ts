@@ -117,11 +117,11 @@ const CAPPED = Array.from({ length: 300 }, (_, i) => `docs/${i}.md`);
 
 it.each([
   ["every fork on template main", OLD, github(DOCS), true, true],
-  ["every fork behind by docs only", NEW, github(DOCS), false, false],
+  ["every fork behind by docs only", NEW, github(DOCS), true, true],
   ["a capped commit list", NEW, github(DOCS, 1_050), false, false],
   ["a capped file list", NEW, github(CAPPED), false, false],
 ] as const)(
-  "with no rollout, Template's coverage from the collector: %s",
+  "Template's coverage from the collector: %s",
   async (_case, head, route, read, complete) => {
     const { door, row } = await sent(head, route);
     expect(door?.coverage).toMatchObject({ of: 13, read, complete });

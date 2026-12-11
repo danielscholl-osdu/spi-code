@@ -9,6 +9,7 @@ import type { RepoFact, TemplateChange, TemplateFacts } from "../facts.js";
 import type { Gh } from "../forge.js";
 import { dependabotChanged } from "../model/next-sync.js";
 import { semverCmp } from "../model/stack.js";
+import { consequenceOf } from "../model/template.js";
 import { usedAtSchema } from "./recency.js";
 import { errorText, short } from "../util.js";
 
@@ -464,11 +465,18 @@ export async function readTemplate(
     };
   }
 
-  const moved = new Set(ctx.fleet.forks.flatMap((f) =>
+  const labelShas = new Set(ctx.fleet.forks.flatMap((f) =>
     (repos[f.repo]?.prs ?? []).map((p) => p.headMarker).filter((m): m is string => !!m && m !== repos[f.repo]?.marker)));
+  const syncedPaths = facts.synced;
+  if (syncedPaths) {
+    const reaching = changes.find((change) =>
+      facts.files?.[change.sha]?.some((path) =>
+        consequenceOf(path, syncedPaths) !== null));
+    if (reaching) labelShas.add(reaching.sha);
+  }
   const targets: Record<string, string> = {};
-  for (const sha of moved) targets[sha] = await label(sha, previous?.targets?.[sha]);
-  if (moved.size > 0) facts.targets = targets;
+  for (const sha of labelShas) targets[sha] = await label(sha, previous?.targets?.[sha]);
+  if (labelShas.size > 0) facts.targets = targets;
   facts.reads = [...new Map(reads.map((r) => [`${r.source}:${r.object}`, r])).values()];
   return facts;
 }

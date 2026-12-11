@@ -247,6 +247,7 @@ export function effectiveTemplateTarget(
   const history = histories.sort((a, b) => b.length - a.length)[0] ?? [];
   const cursor = (sha: string): TemplateChange | undefined =>
     changes.get(sha) ?? facts.markers?.[sha];
+  let oldest: TemplateChange | undefined;
   for (let at = 0; at < history.length; at++) {
     const change = cursor(history[at] as string);
     if (!change) return { history };
@@ -261,6 +262,7 @@ export function effectiveTemplateTarget(
       fileRead,
       true,
     )) return { history };
+    oldest = change;
     if (files.some((path) => consequenceOf(path, facts.synced as SyncedPaths) !== null)) {
       return {
         target: {
@@ -273,7 +275,16 @@ export function effectiveTemplateTarget(
       };
     }
   }
-  return { history, ahead };
+  if (!oldest) return { history, ahead };
+  return {
+    target: {
+      sha: oldest.sha,
+      at: oldest.at,
+      label: targetLabel(facts, oldest.sha, history.length - 1, short(oldest.sha)),
+    },
+    history,
+    ahead,
+  };
 }
 
 export function templatePosition(

@@ -315,6 +315,54 @@ describe("effective template target", () => {
     ).toBe(true);
   });
 
+  test("the collector keeps the reaching target label after a release moves every PR head", async () => {
+    const facts = capturedLiveFacts();
+    const target = required(templateBase(facts));
+    const baseRepo = required(facts.github.data?.repos["Azure/osdu-spi-legal"]);
+    const base = required(baseRepo.marker);
+    const basePr = required(baseRepo.prs.find((pr) => pr.head.startsWith("template-sync/")));
+    for (const service of FLEET) {
+      const repo = required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]);
+      repo.marker = base;
+      repo.prs = [livePr(basePr, repo.repo, service, target.sha)];
+      repo.openPrs = 1;
+    }
+    mergeReleasePr(facts);
+    const head = required(required(facts.github.data?.repos[TEMPLATE_REPO]).head).sha;
+    for (const service of FLEET) {
+      const repo = required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]);
+      for (const pr of repo.prs) pr.headMarker = head;
+    }
+
+    const collected = await collectedLiveModel(facts);
+    expect(collected.facts.template.data?.targets?.[target.sha]).toBe("v2.0.0 +7");
+    expect(collected.model.template.target).toMatchObject({
+      sha: target.sha,
+      label: "v2.0.0 +7",
+    });
+  });
+
+  test("the oldest fork marker is Current when every later commit is template-only", async () => {
+    const facts = capturedLiveFacts();
+    const marker = required(required(facts.github.data?.repos[TEMPLATE_REPO]).head).sha;
+    for (const service of FLEET) {
+      const repo = required(facts.github.data?.repos[`Azure/osdu-spi-${service}`]);
+      repo.marker = marker;
+      repo.prs = [];
+      repo.openPrs = 0;
+    }
+    mergeReleasePr(facts);
+
+    const { model } = await collectedLiveModel(facts);
+    expect(model.template.target).toMatchObject({
+      sha: marker,
+      label: "v2.0.0 +8",
+    });
+    expect(model.template.rows.every(({ behind }) => behind === 0)).toBe(true);
+    expect(model.rollout?.forks).toHaveLength(FLEET.length);
+    expect(model.rollout?.forks.every(({ stage }) => stage === "Current")).toBe(true);
+  });
+
   test.each([
     [
       "head history is missing",

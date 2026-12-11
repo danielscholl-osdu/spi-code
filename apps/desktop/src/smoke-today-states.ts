@@ -659,7 +659,7 @@ export async function captureTodayShared(
           'document.querySelector(".today-read-gap").click()',
         );
         await context.rendered(
-          'location.hash === "#evidence?from=today" && document.querySelectorAll(".evidence-not-read li").length === 15',
+          'location.hash === "#evidence?from=today" && document.querySelectorAll(".evidence-not-read li").length === 16',
         );
       } else {
         window.webContents.focus();

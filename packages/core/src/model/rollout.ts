@@ -530,7 +530,17 @@ export function buildRollout(input: {
   const lastMerged = latest(forks.map((f) => f.merged?.at));
   const recentDone =
     allOn && !!lastMerged && now.getTime() - Date.parse(lastMerged) <= DONE_WINDOW_MS;
-  if (reaching.length === 0 && stops.length === 0 && !recentDone) return undefined;
+  const provedTemplateOnly =
+    allOn &&
+    t.steps.some((step) => step.changes.length > 0) &&
+    t.steps.every((step) =>
+      step.unread === 0 && step.templateOnly === step.changes.length);
+  if (
+    reaching.length === 0 &&
+    stops.length === 0 &&
+    !recentDone &&
+    !provedTemplateOnly
+  ) return undefined;
 
   const moving = forks.some((f) => f.carries || (!f.onTarget && f.validation.tone === "run"));
   const phase: RolloutPhase =
