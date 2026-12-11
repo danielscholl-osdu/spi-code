@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
-import { rolloutMove } from "../src/brief/rollout.js";
+import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
 import { readTemplate } from "../src/collect/template.js";
 import { fleetOf, TEMPLATE_REPO } from "../src/config.js";
 import { createContext } from "../src/context.js";
@@ -207,6 +207,20 @@ function capturedLiveFacts(): Facts {
       dropped: [],
     };
   }
+  const secretMarker = "secret-from-plus-six".padEnd(40, "0");
+  const secretCompare = structuredClone(required(template.compares[baseMarker]));
+  const targetChange = required(secretCompare.changes.find(({ sha }) => sha === oldHead.sha));
+  targetChange.parent = secretMarker;
+  secretCompare.marker = secretMarker;
+  secretCompare.label = "v2.0.0 +6";
+  secretCompare.aheadBy = 2;
+  secretCompare.shas = [head.sha, oldHead.sha];
+  secretCompare.changes = [required(secretCompare.changes[0]), targetChange];
+  template.compares[secretMarker] = secretCompare;
+  const secretRepo = required(github.repos["Azure/osdu-spi-secret"]);
+  secretRepo.marker = secretMarker;
+  const secretSync = required(template.syncs[secretRepo.repo]);
+  secretSync.marker = secretMarker;
 
   const release: PrFact = {
     ...structuredClone(basePr),
@@ -253,6 +267,34 @@ describe("effective template target", () => {
     expect(rollout.target.at).toBe(required(templateBase(facts)).at);
     expect(model.template.headLabel).toBe("v2.0.0 +8");
     expect(review).toHaveLength(14);
+    expect(rollout.reviewNext).toHaveLength(14);
+    expect(
+      rollout.reviewNext.filter(({ position }) => position?.label === "v2.0.0 +6"),
+    ).toHaveLength(1);
+    expect(
+      rollout.reviewNext.filter(({ position }) => position?.label !== "v2.0.0 +6"),
+    ).toHaveLength(13);
+    expect(
+      rolloutProjection(rollout).rows.find(({ service }) => service === "secret")?.tag,
+    ).toEqual({
+      text: "from +6",
+      reason: "Moves from v2.0.0 +6: reviewed on its own",
+      off: false,
+    });
+    expect(rolloutProjection(rollout).target).toEqual({
+      sha: rollout.target.sha,
+      label: "v2.0.0 +7",
+      at: rollout.target.at,
+    });
+    const withoutRollout = structuredClone(model);
+    withoutRollout.rollout = undefined;
+    expect(
+      rolloutVisual({ model: withoutRollout, facts, context: liveContext })?.projection.target,
+    ).toEqual({
+      sha: rollout.target.sha,
+      label: "v2.0.0 +7",
+      at: rollout.target.at,
+    });
     expect(current).toHaveLength(3);
     expect(model.template.verified).toBe(3);
     expect(current.every(({ note }) => note === "template only ahead")).toBe(true);
@@ -602,6 +644,449 @@ describe("effective template target", () => {
   });
 });
 
+function proofRepo(path: string, service: string): boolean {
+  return path.startsWith(`repos/Azure/osdu-spi-${service}/`);
+}
+
+function legalFrom(model: Awaited<ReturnType<typeof collectedLiveModel>>["model"]) {
+  return required(required(model.rollout).forks.find(({ service }) => service === "legal"));
+}
+
+function pendingChecks(path: string, service: string) {
+  if (!proofRepo(path, service) || !path.includes("/check-runs?")) return undefined;
+  return {
+    total_count: 2,
+    check_runs: [
+      {
+        name: "Validation Summary",
+        status: "IN_PROGRESS",
+        conclusion: null,
+        app: { id: 101 },
+      },
+      {
+        name: "CodeQL",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        app: { id: 202 },
+      },
+    ],
+  };
+}
+
+describe("template review proof", () => {
+  test("the passing row is conjunctive for review and merge", async () => {
+    const review = await collectedLiveModel(capturedLiveFacts());
+    expect(legalFrom(review.model).gates).toEqual(["needs review"]);
+    expect(review.model.rollout?.reviewNext.map(({ service }) => service)).toContain("legal");
+
+    const approvedFacts = capturedLiveFacts();
+    const approved = required(
+      required(required(approvedFacts.github.data).repos["Azure/osdu-spi-legal"]).prs.find(
+        ({ number }) => number === 110,
+      ),
+    );
+    approved.reviewDecision = "APPROVED";
+    const merged = await collectedLiveModel(approvedFacts, (path) => {
+      if (!proofRepo(path, "legal") || !path.includes("/reviews?")) return undefined;
+      return [{ commit_id: approved.headSha, state: "APPROVED" }];
+    });
+    expect(merged.model.rollout?.mergeNext.map(({ service }) => service)).toContain("legal");
+
+    const blocked = await collectedLiveModel(approvedFacts, (path) => {
+      if (proofRepo(path, "legal") && path.includes("/pulls/") && !path.includes("/reviews"))
+        return {
+          head: { sha: approved.headSha },
+          base: {
+            sha: required(required(approvedFacts.github.data).repos["Azure/osdu-spi-legal"]).marker,
+          },
+          auto_merge: {},
+        };
+      if (proofRepo(path, "legal") && path.includes("/reviews?"))
+        return [{ commit_id: approved.headSha, state: "APPROVED" }];
+      return undefined;
+    });
+    expect(legalFrom(blocked.model).gates).toContain("auto-merge on");
+    expect(blocked.model.rollout?.mergeNext.map(({ service }) => service)).not.toContain("legal");
+  });
+
+  test("crs-catalog's dependabot re-render is an own diff and off the review list", async () => {
+    const facts = capturedLiveFacts();
+    const repo = required(facts.github.data?.repos["Azure/osdu-spi-crs-catalog"]);
+    const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
+    const collected = await collectedLiveModel(facts, (path) => {
+      if (
+        proofRepo(path, "crs-catalog") &&
+        path.includes(`/compare/${repo.marker}...${pr.headSha}`)
+      ) {
+        return {
+          merge_base_commit: { sha: required(repo.marker) },
+          files: [
+            {
+              filename: ".github/template-workflows/sync.yml",
+              status: "modified",
+            },
+            { filename: ".github/dependabot.yml", status: "added" },
+          ],
+        };
+      }
+      if (proofRepo(path, "crs-catalog") && path.includes(`/git/trees/${pr.headSha}?`)) {
+        return {
+          truncated: false,
+          tree: [
+            {
+              path: ".github/template-workflows/sync.yml",
+              type: "blob",
+              sha: "sync-after",
+            },
+            {
+              path: ".github/dependabot.yml",
+              type: "blob",
+              sha: "dependabot-after",
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+    const crs = required(
+      collected.model.rollout?.forks.find(({ service }) => service === "crs-catalog"),
+    );
+    expect(crs.gates).toEqual(expect.arrayContaining(["needs review", "own diff"]));
+    expect(crs.gateReasons?.["own diff"]).toBe("also re-renders .github/dependabot.yml");
+    expect(collected.model.rollout?.reviewNext.map(({ service }) => service)).not.toContain(
+      "crs-catalog",
+    );
+    expect(
+      rolloutProjection(required(collected.model.rollout)).rows.find(
+        ({ service }) => service === "crs-catalog",
+      )?.tag,
+    ).toMatchObject({
+      text: "own diff",
+      reason: "also re-renders .github/dependabot.yml",
+      off: true,
+    });
+  });
+
+  test.each(["unread", "capped"] as const)(
+    "an %s PR delta leaves its group not read, never mismatched",
+    async (state) => {
+      const facts = capturedLiveFacts();
+      const marker = required(required(facts.github.data).repos["Azure/osdu-spi-legal"]?.marker);
+      const collected = await collectedLiveModel(facts, (path) => {
+        if (!proofRepo(path, "legal") || !path.includes("/compare/")) return undefined;
+        return state === "unread"
+          ? new Error("files offline")
+          : {
+              merge_base_commit: {
+                sha: marker,
+              },
+              files: Array.from({ length: 300 }, (_, i) => ({
+                filename: `file-${i}`,
+                status: "modified",
+              })),
+            };
+      });
+      const legal = legalFrom(collected.model);
+      expect(legal.gates).toContain("not read");
+      expect(legal.gates).not.toContain("own diff");
+      expect(collected.model.rollout?.reviewNext).not.toContainEqual(legal);
+    },
+  );
+
+  test.each([
+    ["not read", () => new Error("rules offline"), "rules not read"],
+    [
+      "not strict",
+      () => [
+        {
+          type: "pull_request",
+          parameters: {
+            require_code_owner_review: true,
+            dismiss_stale_reviews_on_push: true,
+            require_last_push_approval: true,
+          },
+        },
+        {
+          type: "required_status_checks",
+          parameters: {
+            strict_required_status_checks_policy: false,
+            required_status_checks: [
+              { context: "Validation Summary", integration_id: 101 },
+              { context: "CodeQL", integration_id: 202 },
+            ],
+          },
+        },
+      ],
+      "not strict",
+    ],
+    [
+      "unsafe",
+      () => [
+        {
+          type: "pull_request",
+          parameters: {
+            require_code_owner_review: false,
+            dismiss_stale_reviews_on_push: true,
+            require_last_push_approval: true,
+          },
+        },
+        {
+          type: "required_status_checks",
+          parameters: {
+            strict_required_status_checks_policy: true,
+            required_status_checks: [
+              { context: "Validation Summary", integration_id: 101 },
+              { context: "CodeQL", integration_id: 202 },
+            ],
+          },
+        },
+      ],
+      "rules not safe",
+    ],
+  ] as const)("rules %s keeps the PR off review", async (_name, answer, gate) => {
+    const collected = await collectedLiveModel(capturedLiveFacts(), (path) =>
+      proofRepo(path, "legal") && path.includes("/rules/branches/") ? answer() : undefined,
+    );
+    expect(legalFrom(collected.model).gates).toContain(gate);
+  });
+
+  test("retained rules are not current proof", async () => {
+    const facts = capturedLiveFacts();
+    const good = await collectedLiveModel(facts);
+    const failed = await collectedLiveModel(
+      facts,
+      (path) =>
+        proofRepo(path, "legal") && path.includes("/rules/branches/")
+          ? new Error("rules offline again")
+          : undefined,
+      good.templateRead,
+    );
+    expect(legalFrom(failed.model).gates).toContain("rules not read");
+    expect(
+      failed.reads.template.find(
+        (record) =>
+          record.object.includes("osdu-spi-legal") && record.object.endsWith(":rules:main"),
+      ),
+    ).toMatchObject({
+      failure: expect.stringContaining("rules offline again"),
+      retainedFrom: LIVE_NOW.toISOString(),
+    });
+  });
+
+  test.each([
+    ["auto-merge on", { auto_merge: { enabled_at: LIVE_NOW.toISOString() } }, "auto-merge on"],
+    ["auto-merge unread", {}, "not read"],
+  ] as const)("%s stays off the review list", async (_name, update, gate) => {
+    const facts = capturedLiveFacts();
+    const repo = required(facts.github.data?.repos["Azure/osdu-spi-legal"]);
+    const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
+    const collected = await collectedLiveModel(facts, (path) => {
+      if (!proofRepo(path, "legal") || !path.endsWith(`/pulls/${pr.number}`)) return undefined;
+      return { head: { sha: pr.headSha }, base: { sha: repo.marker }, ...update };
+    });
+    expect(legalFrom(collected.model).gates).toContain(gate);
+    expect(collected.model.rollout?.reviewNext.map(({ service }) => service)).not.toContain(
+      "legal",
+    );
+  });
+
+  test.each([
+    ["wrong author", { author: "human" }, "not the sync branch"],
+    ["wrong branch", { head: "feature/not-template-sync" }, "not the sync branch"],
+  ] as const)("%s stays off review", async (_name, update, gate) => {
+    const facts = capturedLiveFacts();
+    const pr = required(
+      required(required(facts.github.data).repos["Azure/osdu-spi-legal"]).prs.find(({ head }) =>
+        head.startsWith("template-sync/"),
+      ),
+    );
+    Object.assign(pr, update);
+    const collected = await collectedLiveModel(facts);
+    expect(legalFrom(collected.model).gates).toContain(gate);
+  });
+
+  test("unread author or branch is not treated as automation", async () => {
+    const collected = await collectedLiveModel(capturedLiveFacts());
+    const records = collected.reads.github.map((record) =>
+      record.object === "Azure/osdu-spi-legal"
+        ? { ...record, failure: "repo offline", retainedFrom: LIVE_NOW.toISOString() }
+        : record,
+    );
+    const model = buildModel(
+      collected.facts,
+      LIVE_NOW,
+      { reads: { ...collected.reads, github: records } },
+      liveContext,
+    );
+    expect(legalFrom(model).gates).toContain("not read");
+  });
+
+  test.each(["unread", "capped", "pending", "wrong source"] as const)(
+    "required checks that are %s stay off review",
+    async (state) => {
+      const collected = await collectedLiveModel(capturedLiveFacts(), (path) => {
+        if (!proofRepo(path, "legal") || !path.includes("/check-runs?")) return undefined;
+        if (state === "unread") return new Error("checks offline");
+        const runs =
+          state === "pending"
+            ? [
+                {
+                  name: "Validation Summary",
+                  status: "IN_PROGRESS",
+                  conclusion: null,
+                  app: { id: 101 },
+                },
+                {
+                  name: "CodeQL",
+                  status: "COMPLETED",
+                  conclusion: "SUCCESS",
+                  app: { id: 202 },
+                },
+              ]
+            : [
+                {
+                  name: "Validation Summary",
+                  status: "completed",
+                  conclusion: "success",
+                  app: { id: state === "wrong source" ? 999 : 101 },
+                },
+                {
+                  name: "CodeQL",
+                  status: "completed",
+                  conclusion: "success",
+                  app: { id: 202 },
+                },
+              ];
+        return { total_count: state === "capped" ? 101 : runs.length, check_runs: runs };
+      });
+      expect(legalFrom(collected.model).gates).toContain(
+        state === "unread" || state === "capped" ? "checks not read" : "checks not green",
+      );
+    },
+  );
+
+  test("a push clears approval, keeps the proof stale while checks run, then returns to review", async () => {
+    const facts = capturedLiveFacts();
+    const repo = required(facts.github.data?.repos["Azure/osdu-spi-legal"]);
+    const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
+    const oldHead = pr.headSha;
+    pr.reviewDecision = "APPROVED";
+    const approved = await collectedLiveModel(facts, (path) =>
+      proofRepo(path, "legal") && path.includes("/reviews?")
+        ? [{ commit_id: oldHead, state: "APPROVED" }]
+        : undefined,
+    );
+    expect(approved.model.rollout?.mergeNext.map(({ service }) => service)).toContain("legal");
+
+    const pushed = capturedLiveFacts();
+    const pushedRepo = required(pushed.github.data?.repos["Azure/osdu-spi-legal"]);
+    const pushedPr = required(pushedRepo.prs.find(({ head }) => head.startsWith("template-sync/")));
+    pushedPr.headSha = "new-head".padEnd(40, "0");
+    pushedPr.reviewDecision = "REVIEW_REQUIRED";
+    const pending = await collectedLiveModel(
+      pushed,
+      (path) =>
+        pendingChecks(path, "legal") ??
+        (proofRepo(path, "legal") && path.includes("/reviews?")
+          ? [{ commit_id: oldHead, state: "APPROVED" }]
+          : undefined),
+      approved.templateRead,
+    );
+    expect(legalFrom(pending.model).gates).toEqual(
+      expect.arrayContaining(["needs review", "checks not green"]),
+    );
+    expect(pending.model.rollout?.reviewNext.map(({ service }) => service)).not.toContain("legal");
+
+    const restored = await collectedLiveModel(
+      pushed,
+      (path) =>
+        proofRepo(path, "legal") && path.includes("/reviews?")
+          ? [{ commit_id: oldHead, state: "APPROVED" }]
+          : undefined,
+      pending.templateRead,
+    );
+    expect(legalFrom(restored.model).gates).toEqual(["needs review"]);
+    expect(restored.model.rollout?.reviewNext.map(({ service }) => service)).toContain("legal");
+  });
+
+  test.each(["head", "base", "merge base"] as const)(
+    "a moved %s is stale until the next read",
+    async (part) => {
+      const facts = capturedLiveFacts();
+      const repo = required(facts.github.data?.repos["Azure/osdu-spi-legal"]);
+      const pr = required(repo.prs.find(({ head }) => head.startsWith("template-sync/")));
+      const collected = await collectedLiveModel(facts, (path) => {
+        if (!proofRepo(path, "legal")) return undefined;
+        if (path.endsWith(`/pulls/${pr.number}`)) {
+          return {
+            head: { sha: part === "head" ? "old-head".padEnd(40, "0") : pr.headSha },
+            base: { sha: part === "base" ? "old-base".padEnd(40, "0") : repo.marker },
+            auto_merge: null,
+          };
+        }
+        if (part === "merge base" && path.includes(`/compare/${repo.marker}...${pr.headSha}`)) {
+          return {
+            merge_base_commit: { sha: "old-merge-base".padEnd(40, "0") },
+            files: [
+              {
+                filename: ".github/template-workflows/sync.yml",
+                status: "modified",
+              },
+            ],
+          };
+        }
+        return undefined;
+      });
+      expect(legalFrom(collected.model).gates).toContain("stale");
+    },
+  );
+
+  test("an operator without a proved code-owner membership keeps the list and links for a code owner", async () => {
+    const collected = await collectedLiveModel(capturedLiveFacts(), (path) =>
+      proofRepo(path, "legal") && path.includes("/contents/.github/CODEOWNERS")
+        ? { text: "* @someone-else\n" }
+        : undefined,
+    );
+    expect(collected.model.rollout?.reviewNext).toHaveLength(14);
+    expect(rolloutMove(required(collected.model.rollout)).headline).toContain(
+      "A code owner approves",
+    );
+    expect(rolloutMove(required(collected.model.rollout)).forks).toContain("legal");
+    expect(legalFrom(collected.model).pr?.url).toBe(
+      "https://github.com/Azure/osdu-spi-legal/pull/110",
+    );
+    expect(rolloutProjection(required(collected.model.rollout)).move.links).toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: "secret #35 files" })]),
+    );
+  });
+
+  test("an amber gate outranks a from-marker tag, which outranks a quiet unread tag", async () => {
+    const facts = capturedLiveFacts();
+    const secret = required(
+      required(required(facts.github.data).repos["Azure/osdu-spi-secret"]).prs.find(({ head }) =>
+        head.startsWith("template-sync/"),
+      ),
+    );
+    secret.draft = true;
+    const draft = rolloutProjection(required((await collectedLiveModel(facts)).model.rollout));
+    expect(draft.rows.find(({ service }) => service === "secret")?.tag?.text).toBe("draft");
+
+    secret.draft = false;
+    const unread = rolloutProjection(
+      required(
+        (
+          await collectedLiveModel(facts, (path) =>
+            proofRepo(path, "secret") && path.includes("/compare/")
+              ? new Error("delta offline")
+              : undefined,
+          )
+        ).model.rollout,
+      ),
+    );
+    expect(unread.rows.find(({ service }) => service === "secret")?.tag?.text).toBe("from +6");
+  });
+});
+
 function templateBase(facts: Facts) {
   const current = required(facts.github.data?.repos[TEMPLATE_REPO]?.head);
   return Object.values(required(facts.template.data).compares)
@@ -695,11 +1180,20 @@ function mergeReleasePr(facts: Facts) {
   }
 }
 
-async function collectedLiveModel(input: Facts) {
+type ProofRoute = (path: string) => unknown;
+type TemplateRead = Awaited<ReturnType<typeof readTemplate>>;
+
+async function collectedLiveModel(input: Facts, proofRoute?: ProofRoute, previous?: TemplateRead) {
   const facts = structuredClone(input);
   const github = required(facts.github.data);
-  const exec = liveCollectorExec(facts);
-  const result = await readTemplate(liveContext, new Gh(exec), github.repos);
+  const exec = liveCollectorExec(facts, proofRoute);
+  const result = await readTemplate(
+    liveContext,
+    new Gh(exec),
+    github.repos,
+    previous?.state,
+    previous,
+  );
   const { state: _state, reads, ...data } = result;
   facts.template = { ...facts.template, data };
   delete facts.template.error;
@@ -708,10 +1202,11 @@ async function collectedLiveModel(input: Facts) {
     facts,
     reads: evidence,
     model: buildModel(facts, LIVE_NOW, { reads: evidence }, liveContext),
+    templateRead: result,
   };
 }
 
-function liveCollectorExec(facts: Facts): Exec {
+function liveCollectorExec(facts: Facts, proofRoute?: ProofRoute): Exec {
   const source = required(facts.template.data);
   const github = required(facts.github.data);
   const head = required(github.repos[TEMPLATE_REPO]?.head).sha;
@@ -770,12 +1265,106 @@ function liveCollectorExec(facts: Facts): Exec {
     };
   };
   const route = (path: string) => {
+    const proof = proofRoute?.(path);
+    if (proof !== undefined) return proof;
+    if (path === "user") return { login: "template-reviewer" };
     if (path.includes("/tags?")) return tags;
     if (path.includes(".github/sync-config.json")) return source.synced ?? { dirs: [], files: [] };
+    const forkPath = /^repos\/(Azure\/osdu-spi-[^/]+)\//.exec(path)?.[1];
+    const forkRepo = forkPath ? github.repos[forkPath] : undefined;
+    if (path.includes("/rules/branches/")) {
+      return [
+        {
+          type: "pull_request",
+          parameters: {
+            require_code_owner_review: true,
+            dismiss_stale_reviews_on_push: true,
+            require_last_push_approval: true,
+          },
+        },
+        {
+          type: "required_status_checks",
+          parameters: {
+            strict_required_status_checks_policy: true,
+            required_status_checks: [
+              { context: "Validation Summary", integration_id: 101 },
+              { context: "CodeQL", integration_id: 202 },
+            ],
+          },
+        },
+      ];
+    }
+    if (path.includes("/pulls/") && path.includes("/reviews?")) return [];
+    if (path.includes("/pulls/")) {
+      const number = Number(/\/pulls\/(\d+)$/.exec(path)?.[1]);
+      const pr = forkRepo?.prs.find((candidate) => candidate.number === number);
+      if (!pr || !forkRepo) throw new Error(`unknown proof PR ${path}`);
+      return {
+        head: { sha: pr.headSha },
+        base: { sha: forkRepo.marker },
+        auto_merge: null,
+      };
+    }
+    if (path.includes("/check-runs?")) {
+      return {
+        total_count: 2,
+        check_runs: [
+          {
+            name: "Validation Summary",
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+            app: { id: 101 },
+          },
+          {
+            name: "CodeQL",
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+            app: { id: 202 },
+          },
+        ],
+      };
+    }
+    if (path.includes("/status?")) return { total_count: 0, statuses: [] };
+    if (path.includes("/contents/.github/CODEOWNERS")) {
+      return { text: "* @template-reviewer\n" };
+    }
+    if (path.includes("/git/trees/") && forkRepo) {
+      const sha = path.split("/git/trees/")[1]?.split("?")[0];
+      const pr = forkRepo.prs.find((candidate) => candidate.head.startsWith("template-sync/"));
+      if (sha === forkRepo.head?.sha) {
+        return {
+          truncated: false,
+          paths: [".github/CODEOWNERS", "NOTICE-OSDU-SPI"],
+        };
+      }
+      const isHead = pr?.headSha === sha;
+      return {
+        truncated: false,
+        tree: [
+          {
+            path: ".github/template-workflows/sync.yml",
+            type: "blob",
+            sha: isHead ? "sync-after" : "sync-before",
+          },
+        ],
+      };
+    }
     if (path.includes("/git/trees/")) {
       return {
         truncated: false,
         paths: [".github/CODEOWNERS", "NOTICE-OSDU-SPI"],
+      };
+    }
+    if (path.includes("/compare/") && forkRepo) {
+      const [base = ""] = (path.split("/compare/")[1] ?? "").split("...");
+      return {
+        merge_base_commit: { sha: base },
+        files: [
+          {
+            filename: ".github/template-workflows/sync.yml",
+            status: "modified",
+          },
+        ],
       };
     }
     if (!path.includes("/compare/")) throw new Error(`unexpected template collector path ${path}`);
@@ -798,13 +1387,18 @@ function liveCollectorExec(facts: Facts): Exec {
     };
   };
   return {
-    runJSON: async <T>(_cmd: string, args: string[]) => ({
-      ok: true,
-      data: route(args[1] ?? "") as T,
-    }),
+    runJSON: async <T>(_cmd: string, args: string[]) => {
+      const value = route(args[1] ?? "");
+      return value instanceof Error
+        ? { ok: false, error: value.message, code: 1 }
+        : { ok: true, data: value as T };
+    },
     runText: async (_cmd, args) => {
       const path = args[2] ?? "";
-      return { ok: true, data: JSON.stringify(route(path)) };
+      const value = route(path);
+      return value instanceof Error
+        ? { ok: false, error: value.message, code: 1 }
+        : { ok: true, data: JSON.stringify(value) };
     },
   };
 }

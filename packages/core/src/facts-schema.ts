@@ -311,6 +311,64 @@ const templateFacts = z.object({
   synced: z.object({ dirs: strings, files: strings }).optional(),
   files: z.record(z.string(), strings).optional(),
   templatePaths: strings.optional(),
+  proofs: z.record(
+    z.string(),
+    z.object({
+      repo: z.string(),
+      number: z.number(),
+      headSha: z.string(),
+      baseSha: z.string(),
+      mergeBaseSha: z.string(),
+      autoMerge: z.boolean().optional(),
+      delta: z
+        .array(
+          z.object({
+            path: z.string(),
+            status: z.string(),
+            before: z.string().optional(),
+            after: z.string().optional(),
+            previousPath: z.string().optional(),
+          }),
+        )
+        .optional(),
+      rules: z
+        .object({
+          codeOwnerReview: z.boolean(),
+          dismissStaleReviews: z.boolean(),
+          lastPushApproval: z.boolean(),
+          strict: z.boolean(),
+          requiredChecks: z.array(
+            z.object({ context: z.string(), integrationId: z.number().optional() }),
+          ),
+        })
+        .optional(),
+      reviews: z
+        .array(z.object({ headSha: z.string(), state: z.string() }))
+        .optional(),
+      checks: z
+        .object({
+          runs: z.array(
+            z.object({
+              context: z.string(),
+              conclusion: z.string().optional(),
+              status: z.string(),
+              appId: z.number().optional(),
+            }),
+          ),
+          statuses: z.array(z.object({ context: z.string(), state: z.string() })),
+        })
+        .optional(),
+      operatorCodeOwner: z.boolean().optional(),
+      reads: z.object({
+        pull: z.string(),
+        delta: strings,
+        rules: z.string(),
+        reviews: z.string(),
+        checks: strings,
+        owner: strings,
+      }),
+    }),
+  ).optional(),
   syncs: z.record(
     z.string(),
     z.object({

@@ -84,7 +84,14 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
       stray: [],
       drawn: [],
       stale: [],
-      partial: [],
+      partial: [
+        {
+          pointer: "/briefing/places/2/visual/projection/target/sha",
+          misfit: [
+            "7d269b5|7e9b114711a7de9d0052b5ae4fd261e97|the target's hover shows its short SHA",
+          ],
+        },
+      ],
     });
   });
 

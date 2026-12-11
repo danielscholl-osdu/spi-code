@@ -86,6 +86,9 @@ export interface RolloutFork {
   ready: boolean;
   stage: RolloutStage;
   gates: string[];
+  gateReasons?: Record<string, string>;
+  operatorCodeOwner?: boolean;
+  reviewProof?: true;
   note?: string;
   // Forks it merges after that have not merged with a green main run yet.
   heldBy: string[];
@@ -485,6 +488,11 @@ export function buildRollout(input: {
       ready: carries && gates.length === 0,
       stage,
       gates,
+      ...(row.proof?.reasons ? { gateReasons: row.proof.reasons } : {}),
+      ...(row.proof?.operatorCodeOwner !== undefined
+        ? { operatorCodeOwner: row.proof.operatorCodeOwner }
+        : {}),
+      ...(row.proof ? { reviewProof: true as const } : {}),
       ...(note ? { note } : {}),
       heldBy: [],
       ...(env ? { env: { service: row.service, repo: row.repo, ...env } } : {}),

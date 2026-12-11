@@ -68,6 +68,7 @@ interface TemplateProjection {
   batch: TemplateProjectionBatch;
   status?: ReturnType<typeof rolloutProjection>["status"];
   head?: ReturnType<typeof rolloutProjection>["head"];
+  target?: ReturnType<typeof rolloutProjection>["target"];
   stages?: ReturnType<typeof rolloutProjection>["stages"];
   gates?: ReturnType<typeof rolloutProjection>["gates"];
   move?: ReturnType<typeof rolloutProjection>["move"];
@@ -532,6 +533,13 @@ export function rolloutVisual({
           : {}),
       }
     : undefined;
+  const templateTarget = model.template.target
+    ? {
+        sha: model.template.target.sha,
+        label: model.template.target.label,
+        at: model.template.target.at,
+      }
+    : undefined;
   const projection = model.rollout
     ? rolloutProjection(model.rollout)
     : {
@@ -557,6 +565,7 @@ export function rolloutVisual({
       },
       ...projection,
       ...(templateHead ? { head: templateHead } : {}),
+      ...(templateTarget ? { target: templateTarget } : {}),
       ...(nextSync ? { nextSync } : {}),
     },
     runs: ownTemplateRuns(facts),

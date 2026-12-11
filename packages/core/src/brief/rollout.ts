@@ -215,12 +215,21 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     const forks = distinctForks([r.reviewNext, r.mergeNext]);
     const merge = r.mergeNext.length;
     const review = r.reviewNext.length;
+    const reviewWords = `${review} template ${review === 1 ? "PR" : "PRs"}`;
+    const approval =
+      r.reviewNext.length > 0 &&
+      r.reviewNext.some(
+        ({ reviewProof, operatorCodeOwner }) =>
+          reviewProof && operatorCodeOwner !== true,
+      )
+        ? `A code owner approves ${review === 1 ? "this" : "these"} ${reviewWords} on GitHub`
+        : `Approve ${reviewWords} on GitHub`;
     const headline =
       merge > 0
         ? review > 0
-          ? `Approve ${review} template ${review === 1 ? "PR" : "PRs"} on GitHub and merge ${merge} approved`
+          ? `${approval} and merge ${merge} approved`
           : `Merge ${merge} approved template ${merge === 1 ? "PR" : "PRs"}`
-        : `Approve ${review} template ${review === 1 ? "PR" : "PRs"} on GitHub`;
+        : approval;
     return {
       next: r.next,
       headline,
@@ -457,19 +466,36 @@ function markerTag(r: RolloutModel, fork: RolloutFork) {
 
 const DRAWN_GATES =
   /^(fails |checks |environment failure$|changes requested$|needs review$|review not read$)/;
+const AMBER_GATES: readonly string[] = Object.freeze([
+  "draft",
+  "conflicts",
+  "behind main",
+  "changes requested",
+  "own diff",
+  "auto-merge on",
+  "not the sync branch",
+]);
+const PROOF_GATES: readonly string[] = Object.freeze([
+  "not read",
+  "stale",
+  "own diff",
+  "rules not read",
+  "not strict",
+  "rules not safe",
+  "checks not read",
+  "checks not green",
+  "auto-merge on",
+  "not the sync branch",
+]);
 
 function gateTag(fork: RolloutFork) {
-  if (fork.gates.includes("changes requested"))
-    return {
-      text: "changes requested",
-      reason: fork.gates.join(", "),
-      off: true,
-    };
-  const text = fork.gates.find((gate) => !DRAWN_GATES.test(gate));
+  const text =
+    fork.gates.find((gate) => AMBER_GATES.includes(gate)) ??
+    fork.gates.find((gate) => PROOF_GATES.includes(gate) || !DRAWN_GATES.test(gate));
   return text
     ? {
         text,
-        reason: fork.gates.join(", "),
+        reason: fork.gateReasons?.[text] ?? fork.gates.join(", "),
         off: !text.endsWith("not read"),
       }
     : undefined;
@@ -485,7 +511,9 @@ function mainRun(fork: RolloutFork): "running" | "green" | "red" | undefined {
 function rolloutRows(r: RolloutModel) {
   const sections = rolloutSections(r);
   return r.forks.flatMap((fork) => {
-    const found = markerTag(r, fork) ?? gateTag(fork);
+    const gate = gateTag(fork);
+    const found =
+      gate && AMBER_GATES.includes(gate.text) ? gate : markerTag(r, fork) ?? gate;
     const section = sections.find(({ stage }) => stage === fork.stage);
     const tag = found && found.text !== section?.note ? found : undefined;
     const run = mainRun(fork);
@@ -579,6 +607,7 @@ export function rolloutProjection(r: RolloutModel) {
   return {
     status: rolloutStatus(r),
     head: rolloutHead(r),
+    target: { sha: r.target.sha, label: r.target.label, at: r.target.at },
     stages: r.forks.map((fork) => ({
       service: fork.service,
       stage: fork.stage,

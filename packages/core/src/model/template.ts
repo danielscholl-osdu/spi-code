@@ -24,6 +24,10 @@ import { short } from "../util.js";
 import type { NextSyncProjection } from "./next-sync.js";
 import { nextFire, toCrons } from "./schedule.js";
 import { semverCmp } from "./stack.js";
+import {
+  assessTemplateProofs,
+  type TemplateProofAssessment,
+} from "./template-proof.js";
 import { verifiedForks } from "./verified.js";
 
 export interface TemplateRow {
@@ -43,6 +47,7 @@ export interface TemplateRow {
   dispatched?: string;
   // Approved, green and not a draft: what Roll out would merge.
   ready: boolean;
+  proof?: TemplateProofAssessment;
   dependabot: PrFact[];
 }
 
@@ -551,9 +556,14 @@ export function buildTemplate(
       ready: false,
       dependabot: line.prs.filter((p) => p.prClass === "dependabot").map((p) => p.pr),
     };
-    row.ready = !!row.pr && !heldBecause(row);
     return row;
   });
+  const proofs = assessTemplateProofs(rows, facts?.proofs, opts.reads ?? {});
+  for (const row of rows) {
+    const proof = proofs[row.service];
+    if (proof) row.proof = proof;
+    row.ready = !!row.pr && !heldBecause(row);
+  }
 
   // A change is unadopted by every fork whose marker compare still lists it.
   const allChanges = new Map<string, TemplateChange>();
@@ -675,6 +685,7 @@ export function heldGates(row: TemplateRow): string[] {
   ) {
     gates.push("merge blocked");
   }
+  if (row.proof) gates.push(...row.proof.gates);
   return [...new Set(gates)];
 }
 
@@ -709,5 +720,7 @@ function gateReason(gate: string): string {
 // Why Roll out leaves a fork's PR alone, or undefined when it is ready to merge.
 export function heldBecause(row: TemplateRow): string | undefined {
   const gates = heldGates(row);
-  return gates.length > 0 ? gates.map(gateReason).join("; ") : undefined;
+  return gates.length > 0
+    ? gates.map((gate) => row.proof?.reasons[gate] ?? gateReason(gate)).join("; ")
+    : undefined;
 }

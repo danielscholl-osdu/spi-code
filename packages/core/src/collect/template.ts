@@ -5,11 +5,18 @@ import { z } from "zod";
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
-import type { RepoFact, TemplateChange, TemplateFacts } from "../facts.js";
-import type { Gh } from "../forge.js";
+import type {
+  RepoFact,
+  TemplateChange,
+  TemplateDeltaFile,
+  TemplateFacts,
+  TemplateProofFact,
+} from "../facts.js";
+import { ForgeError, type Gh } from "../forge.js";
 import { dependabotChanged } from "../model/next-sync.js";
 import { semverCmp } from "../model/stack.js";
 import { consequenceOf } from "../model/template.js";
+import { templateProofKey, templateProofObject } from "../model/template-proof.js";
 import { usedAtSchema } from "./recency.js";
 import { errorText, short } from "../util.js";
 
@@ -28,6 +35,44 @@ const compareSchema = positionSchema.extend({
 });
 const pathsSchema = z.object({ dirs: z.array(z.string()), files: z.array(z.string()) });
 const treeSchema = z.object({ truncated: z.boolean(), paths: z.array(z.string()) });
+const proofPullSchema = z.object({
+  headSha: z.string(),
+  baseSha: z.string(),
+  autoMerge: z.boolean().optional(),
+});
+const proofCompareSchema = z.object({
+  mergeBaseSha: z.string(),
+  files: z.array(
+    z.object({
+      filename: z.string(),
+      previous_filename: z.string().optional(),
+      status: z.string(),
+    }),
+  ),
+});
+const proofBlobTreeSchema = z.object({
+  truncated: z.boolean(),
+  blobs: z.array(z.object({ path: z.string(), sha: z.string() })),
+});
+const proofRulesSchema = z.object({
+  codeOwnerReview: z.boolean(),
+  dismissStaleReviews: z.boolean(),
+  lastPushApproval: z.boolean(),
+  strict: z.boolean(),
+  requiredChecks: z.array(
+    z.object({ context: z.string(), integrationId: z.number().optional() }),
+  ),
+});
+const proofReviewsSchema = z.array(z.object({ headSha: z.string(), state: z.string() }));
+const proofRunsSchema = z.array(
+  z.object({
+    name: z.string(),
+    status: z.string(),
+    conclusion: z.string().nullable(),
+    app: z.object({ id: z.number() }).nullable().optional(),
+  }),
+);
+const proofStatusesSchema = z.array(z.object({ context: z.string(), state: z.string() }));
 const variablesSchema = z.object({
   total: z.int().nonnegative(),
   values: z.record(z.string(), z.string()),
@@ -48,8 +93,16 @@ export const templateStateSchema: z.ZodType<TemplateState> = z.record(z.string()
     positionSchema,
     pathsSchema,
     treeSchema,
+    proofPullSchema,
+    proofCompareSchema,
+    proofBlobTreeSchema,
+    proofRulesSchema,
+    proofReviewsSchema,
+    proofRunsSchema,
+    proofStatusesSchema,
     variablesSchema,
     z.string(),
+    z.boolean(),
     z.array(z.string()),
   ]),
   record: recordSchema,
@@ -70,6 +123,68 @@ const contentSchema = z.object({ text: z.string() });
 const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const LABEL_TAGS = 5;
 export const TEMPLATE_COMPARE_PAGES = 10;
+
+function proofDelta(
+  files: z.infer<typeof proofCompareSchema>["files"],
+  base: z.infer<typeof proofBlobTreeSchema>,
+  head: z.infer<typeof proofBlobTreeSchema>,
+): TemplateDeltaFile[] | undefined {
+  const before = new Map(base.blobs.map(({ path, sha }) => [path, sha]));
+  const after = new Map(head.blobs.map(({ path, sha }) => [path, sha]));
+  const delta: TemplateDeltaFile[] = [];
+  for (const file of files) {
+    const path = file.filename;
+    const previousPath = file.previous_filename;
+    const oldPath = previousPath ?? path;
+    const entry: TemplateDeltaFile = {
+      path,
+      status: file.status,
+      ...(previousPath ? { previousPath } : {}),
+    };
+    if (file.status !== "added") {
+      const sha = before.get(oldPath);
+      if (!sha) return undefined;
+      entry.before = sha;
+    }
+    if (file.status !== "removed") {
+      const sha = after.get(path);
+      if (!sha) return undefined;
+      entry.after = sha;
+    }
+    delta.push(entry);
+  }
+  return delta.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function codeownersFor(text: string, paths: readonly string[]): string[][] | undefined {
+  const rules = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .flatMap((line) => {
+      const [pattern, ...owners] = line.split(/\s+/);
+      return pattern && owners.length > 0 ? [{ pattern, owners }] : [];
+    });
+  const matches = (pattern: string, path: string) => {
+    const anywhere = !pattern.includes("/");
+    let source = pattern.startsWith("/") ? pattern.slice(1) : pattern;
+    if (source.endsWith("/")) source += "**";
+    const escaped = source
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replaceAll("**", "__DOUBLESTAR__")
+      .replaceAll("*", "[^/]*")
+      .replaceAll("?", "[^/]")
+      .replaceAll("__DOUBLESTAR__", ".*");
+    const prefix = anywhere ? "(?:^|.*/)" : "^";
+    return new RegExp(`${prefix}${escaped}$`).test(path);
+  };
+  if (rules.length === 0) return undefined;
+  return paths.map((path) => {
+    let owners: string[] = [];
+    for (const rule of rules) if (matches(rule.pattern, path)) owners = rule.owners;
+    return owners;
+  });
+}
 
 export function changeOf(c: RawCommit): TemplateChange {
   const lines = c.message.split(/\r?\n/);
@@ -477,6 +592,318 @@ export async function readTemplate(
   const targets: Record<string, string> = {};
   for (const sha of labelShas) targets[sha] = await label(sha, previous?.targets?.[sha]);
   if (labelShas.size > 0) facts.targets = targets;
+
+  const proofPrs = ctx.fleet.forks.flatMap(({ repo }) =>
+    (repos[repo]?.prs ?? [])
+      .filter((pr) => pr.head.startsWith("template-sync/") || pr.labels.includes("template-sync"))
+      .map((pr) => ({ repo, pr })),
+  );
+  if (proofPrs.length > 0) {
+    facts.proofs = {};
+    const viewerObject = templateProofObject(TEMPLATE_REPO, "viewer", "viewer");
+    const viewer = await read(viewerObject, z.string(), async () => ({
+      value: z.object({ login: z.string() }).parse(await gh.rest("user")).login,
+    }), undefined, viewerObject, false, true);
+
+    for (const { repo, pr } of proofPrs) {
+      const pullObject = templateProofObject(repo, pr.number, "pull");
+      const pull = await read(pullObject, proofPullSchema, async () => {
+        const raw = z.object({
+          head: z.object({ sha: z.string() }),
+          base: z.object({ sha: z.string() }),
+          auto_merge: z.unknown().optional(),
+        }).parse(await gh.rest(`repos/${repo}/pulls/${pr.number}`));
+        return {
+          value: {
+            headSha: raw.head.sha,
+            baseSha: raw.base.sha,
+            ...(Object.hasOwn(raw, "auto_merge") ? { autoMerge: raw.auto_merge !== null } : {}),
+          },
+        };
+      }, undefined, pullObject, false, true);
+      if (!pull) continue;
+
+      const deltaObject = templateProofObject(
+        repo,
+        pr.number,
+        "delta",
+        pull.baseSha,
+        pull.headSha,
+      );
+      const compared = await read(deltaObject, proofCompareSchema, async () => {
+        const raw = z.object({
+          merge_base_commit: z.object({ sha: z.string() }),
+          files: proofCompareSchema.shape.files,
+        }).parse(await gh.rest(`repos/${repo}/compare/${pull.baseSha}...${pull.headSha}`));
+        const value = { mergeBaseSha: raw.merge_base_commit.sha, files: raw.files };
+        return {
+          value,
+          ...(value.files.length >= 300
+            ? {
+                completeness: {
+                  kind: "cut" as const,
+                  reason: "GitHub compare file limit",
+                  read: value.files.length,
+                  total: value.files.length,
+                },
+              }
+            : {}),
+        };
+      });
+      if (!compared) continue;
+      const baseObject = templateProofObject(repo, pr.number, "tree", compared.mergeBaseSha);
+      const headObject = templateProofObject(repo, pr.number, "tree", pull.headSha);
+      const tree = async (object: string, sha: string) => read(
+        object,
+        proofBlobTreeSchema,
+        async () => {
+          const raw = z.object({
+            truncated: z.boolean().default(false),
+            tree: z.array(z.object({
+              path: z.string(),
+              sha: z.string(),
+              type: z.string(),
+            })),
+          }).parse(await gh.rest(`repos/${repo}/git/trees/${sha}?recursive=1`));
+          const value = {
+            truncated: raw.truncated,
+            blobs: raw.tree
+              .filter(({ type }) => type === "blob")
+              .map(({ path, sha: blob }) => ({ path, sha: blob })),
+          };
+          return {
+            value,
+            ...(raw.truncated
+              ? {
+                  completeness: {
+                    kind: "cut" as const,
+                    reason: "Git tree truncated",
+                    read: value.blobs.length,
+                    total: value.blobs.length,
+                  },
+                }
+              : {}),
+          };
+        },
+      );
+      const baseTree = await tree(baseObject, compared.mergeBaseSha);
+      const headTree = await tree(headObject, pull.headSha);
+      const delta = baseTree && headTree ? proofDelta(compared.files, baseTree, headTree) : undefined;
+
+      const rulesObject = templateProofObject(repo, pr.number, "rules", pr.base);
+      const rules = await read(rulesObject, proofRulesSchema, async () => {
+        const raw = z.array(
+          z.object({
+            type: z.string(),
+            parameters: z.record(z.string(), z.unknown()).optional(),
+          }),
+        ).parse(await gh.rest(`repos/${repo}/rules/branches/${pr.base}`));
+        const pullRules = raw.filter(({ type }) => type === "pull_request");
+        const checkRules = raw.filter(({ type }) => type === "required_status_checks");
+        const bool = (parameters: Record<string, unknown> | undefined, name: string) =>
+          parameters?.[name] === true;
+        const requiredChecks = checkRules.flatMap(({ parameters }) => {
+          const checks = z
+            .array(
+              z.object({
+                context: z.string(),
+                integration_id: z.number().nullable().optional(),
+              }),
+            )
+            .catch([])
+            .parse(parameters?.required_status_checks);
+          return checks.map(({ context, integration_id }) => ({
+            context,
+            ...(integration_id === null || integration_id === undefined
+              ? {}
+              : { integrationId: integration_id }),
+          }));
+        });
+        return {
+          value: {
+            codeOwnerReview: pullRules.some(({ parameters }) =>
+              bool(parameters, "require_code_owner_review")),
+            dismissStaleReviews: pullRules.some(({ parameters }) =>
+              bool(parameters, "dismiss_stale_reviews_on_push")),
+            lastPushApproval: pullRules.some(({ parameters }) =>
+              bool(parameters, "require_last_push_approval")),
+            strict: checkRules.length > 0 && checkRules.every(({ parameters }) =>
+              bool(parameters, "strict_required_status_checks_policy")),
+            requiredChecks: [
+              ...new Map(
+                requiredChecks.map(
+                  (check) =>
+                    [`${check.context}\0${check.integrationId ?? ""}`, check] as const,
+                ),
+              ).values(),
+            ],
+          },
+        };
+      }, undefined, rulesObject, false, true);
+
+      const reviewsObject = templateProofObject(repo, pr.number, "reviews", pull.headSha);
+      const reviews = await read(reviewsObject, proofReviewsSchema, async () => {
+        const raw = z.array(
+          z.object({
+            commit_id: z.string(),
+            state: z.string(),
+          }),
+        ).parse(await gh.rest(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100&page=1`));
+        return {
+          value: raw.map((review) => ({ headSha: review.commit_id, state: review.state })),
+          ...(raw.length >= 100
+            ? {
+                completeness: {
+                  kind: "cut" as const,
+                  reason: "GitHub review page limit",
+                  read: raw.length,
+                  total: raw.length,
+                },
+              }
+            : {}),
+        };
+      }, undefined, reviewsObject, false, true);
+
+      const checksObject = templateProofObject(repo, pr.number, "checks", pull.headSha);
+      const statusesObject = templateProofObject(repo, pr.number, "statuses", pull.headSha);
+      const runs = await read(checksObject, proofRunsSchema, async () => {
+        const raw = z.object({
+          total_count: z.number(),
+          check_runs: z.array(
+            z.object({
+              name: z.string(),
+              status: z.string(),
+              conclusion: z.string().nullable(),
+              app: z.object({ id: z.number() }).nullable().optional(),
+            }),
+          ),
+        }).parse(await gh.rest(
+          `repos/${repo}/commits/${pull.headSha}/check-runs?filter=latest&per_page=100&page=1`,
+        ));
+        return {
+          value: raw.check_runs,
+          ...(raw.total_count > raw.check_runs.length
+            ? {
+                completeness: {
+                  kind: "cut" as const,
+                  reason: "GitHub check-run page limit",
+                  read: raw.check_runs.length,
+                  total: raw.total_count,
+                },
+              }
+            : {}),
+        };
+      }, undefined, checksObject, false, true);
+      const statuses = await read(statusesObject, proofStatusesSchema, async () => {
+        const raw = z.object({
+          statuses: z.array(z.object({ context: z.string(), state: z.string() })),
+          total_count: z.number().optional(),
+        }).parse(await gh.rest(
+          `repos/${repo}/commits/${pull.headSha}/status?per_page=100&page=1`,
+        ));
+        return {
+          value: raw.statuses,
+          ...((raw.total_count ?? raw.statuses.length) > raw.statuses.length
+            ? {
+                completeness: {
+                  kind: "cut" as const,
+                  reason: "GitHub commit status page limit",
+                  read: raw.statuses.length,
+                  total: raw.total_count as number,
+                },
+              }
+            : {}),
+        };
+      }, undefined, statusesObject, false, true);
+      const checks = runs && statuses
+        ? {
+            runs: runs.map((run) => ({
+              context: run.name,
+              status: run.status.toUpperCase(),
+              ...(run.conclusion ? { conclusion: run.conclusion.toUpperCase() } : {}),
+              ...(run.app?.id !== undefined ? { appId: run.app.id } : {}),
+            })),
+            statuses: statuses.map((status) => ({
+              ...status,
+              state: status.state.toUpperCase(),
+            })),
+          }
+        : undefined;
+
+      const codeownersObject = templateProofObject(repo, pr.number, "codeowners", pull.baseSha);
+      const codeowners = await read(codeownersObject, z.string(), async () => ({
+        value: contentSchema.parse(
+          await gh.rest(`repos/${repo}/contents/.github/CODEOWNERS?ref=${pull.baseSha}`, CONTENT_JQ),
+        ).text,
+      }));
+      const owned = delta && codeowners ? codeownersFor(codeowners, delta.map(({ path }) => path)) : undefined;
+      const memberships = new Map<string, boolean | undefined>();
+      const membershipObjects: string[] = [];
+      const teams = new Set(
+        (owned ?? []).flatMap((owners) =>
+          owners.flatMap((owner) => {
+            const match = /^@([^/]+)\/([^/\s]+)$/.exec(owner);
+            return match ? [`${match[1]}/${match[2]}`] : [];
+          }),
+        ),
+      );
+      for (const team of viewer ? teams : []) {
+        const [org = "", slug = ""] = team.split("/");
+        const object = templateProofObject(repo, pr.number, "membership", team, viewer ?? "");
+        membershipObjects.push(object);
+        const member = await read(object, z.boolean(), async () => {
+          try {
+            const raw = z.object({ state: z.string() }).parse(
+              await gh.rest(`orgs/${org}/teams/${slug}/memberships/${viewer ?? ""}`),
+            );
+            return { value: raw.state === "active" };
+          } catch (error) {
+            if (
+              error instanceof ForgeError &&
+              (error.code === 404 || /HTTP 404|not found/i.test(error.message))
+            ) return { value: false };
+            throw error;
+          }
+        }, undefined, object, false, true);
+        memberships.set(team, member);
+      }
+      const operatorCodeOwner =
+        viewer && owned && owned.length > 0 && owned.every((owners) =>
+          owners.some((owner) =>
+            owner.toLowerCase() === `@${viewer.toLowerCase()}` ||
+            [...memberships].some(
+              ([team, member]) => member && owner.toLowerCase() === `@${team.toLowerCase()}`,
+            ),
+          ),
+        ) ? true
+          : viewer && owned
+            ? false
+            : undefined;
+
+      const proof: TemplateProofFact = {
+        repo,
+        number: pr.number,
+        headSha: pull.headSha,
+        baseSha: pull.baseSha,
+        mergeBaseSha: compared.mergeBaseSha,
+        ...(pull.autoMerge === undefined ? {} : { autoMerge: pull.autoMerge }),
+        ...(delta ? { delta } : {}),
+        ...(rules ? { rules } : {}),
+        ...(reviews ? { reviews } : {}),
+        ...(checks ? { checks } : {}),
+        ...(operatorCodeOwner !== undefined ? { operatorCodeOwner } : {}),
+        reads: {
+          pull: pullObject,
+          delta: [deltaObject, baseObject, headObject],
+          rules: rulesObject,
+          reviews: reviewsObject,
+          checks: [checksObject, statusesObject],
+          owner: [viewerObject, codeownersObject, ...membershipObjects],
+        },
+      };
+      facts.proofs[templateProofKey(repo, pr.number)] = proof;
+    }
+  }
   facts.reads = [...new Map(reads.map((r) => [`${r.source}:${r.object}`, r])).values()];
   return facts;
 }

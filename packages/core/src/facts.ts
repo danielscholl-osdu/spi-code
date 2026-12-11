@@ -335,6 +335,50 @@ export interface TemplateSyncEvidence {
   dismissesApproval?: boolean;
 }
 
+export interface TemplateDeltaFile {
+  path: string;
+  status: string;
+  before?: string;
+  after?: string;
+  previousPath?: string;
+}
+
+export interface TemplateRequiredCheck {
+  context: string;
+  integrationId?: number;
+}
+
+export interface TemplateProofFact {
+  repo: string;
+  number: number;
+  headSha: string;
+  baseSha: string;
+  mergeBaseSha: string;
+  autoMerge?: boolean;
+  delta?: TemplateDeltaFile[];
+  rules?: {
+    codeOwnerReview: boolean;
+    dismissStaleReviews: boolean;
+    lastPushApproval: boolean;
+    strict: boolean;
+    requiredChecks: TemplateRequiredCheck[];
+  };
+  reviews?: { headSha: string; state: string }[];
+  checks?: {
+    runs: { context: string; conclusion?: string; status: string; appId?: number }[];
+    statuses: { context: string; state: string }[];
+  };
+  operatorCodeOwner?: boolean;
+  reads: {
+    pull: string;
+    delta: string[];
+    rules: string;
+    reviews: string;
+    checks: string[];
+    owner: string[];
+  };
+}
+
 // The template paths .github/sync-config.json copies into every fork.
 export interface SyncedPaths {
   dirs: string[];
@@ -351,6 +395,7 @@ export interface TemplateFacts {
   files?: Record<string, string[]>;
   templatePaths?: string[];
   syncs?: Record<string, TemplateSyncEvidence>;
+  proofs?: Record<string, TemplateProofFact>;
 }
 
 export interface AuthFacts {
