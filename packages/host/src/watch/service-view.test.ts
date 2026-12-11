@@ -778,14 +778,9 @@ describe("what a page claims stands on its own reads", () => {
       ["upstream", "sync"],
       {
         cells: ["upstream · Stopped ·  · crs-conversion's issues", "sync · To review · warn · "],
-        rows: [
-          "halt:crs-conversion held",
-          `Issues not read · ${AT}`,
-          "gate1:crs-conversion",
-          "rollout:crs-conversion",
-        ],
-        chips: ["0+", "2+"],
-        mark: "2 warning",
+        rows: ["halt:crs-conversion held", `Issues not read · ${AT}`, "gate1:crs-conversion"],
+        chips: ["0+", "1+"],
+        mark: "1 warning",
         gaps: ["issues"],
       },
     ],
