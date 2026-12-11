@@ -159,6 +159,18 @@ describe("template rollout stages and gates", () => {
     });
   });
 
+  test("no PR is Not read while the open pull request page is capped", () => {
+    const facts = exactMain();
+    const legal = repo(facts, "legal");
+    legal.prs = legal.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+    legal.openPrs = legal.prs.length + 1;
+    expect(fork(rollout(facts), "legal")).toMatchObject({
+      stage: "Not read",
+      note: "Evidence",
+      unread: true,
+    });
+  });
+
   test("a carrying PR reports every known gate and none leaves the review list", () => {
     const facts = exactMain();
     ready(facts, "legal");

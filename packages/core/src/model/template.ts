@@ -30,6 +30,7 @@ export interface TemplateRow {
   label?: string;
   target?: string;
   behind?: number;
+  prsIncomplete?: true;
   pr?: PrFact;
   verdict?: PrVerdict;
   failures: Failure[];
@@ -297,6 +298,7 @@ export function buildTemplate(
       label: line.template.label,
       target: line.template.target,
       behind: compare?.aheadBy,
+      ...(line.prsIncomplete ? { prsIncomplete: true as const } : {}),
       pr: line.templatePr?.pr,
       verdict: line.templatePr ? prVerdict(line.templatePr.pr) : undefined,
       failures: line.templatePr?.failures ?? [],

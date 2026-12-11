@@ -956,7 +956,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     [putAway, pullsCut],
     "scheduled 0+ △ what search has to dispatch",
     "?",
-    "7",
+    "6",
   ],
   [
     "are not started",

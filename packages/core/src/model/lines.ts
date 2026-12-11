@@ -127,6 +127,8 @@ export interface LineModel {
   runsRead: boolean;
   // Whether this fork's PRs and issues were read; a missing halt means nothing until then.
   repoRead: boolean;
+  // No-PR template states stay unread when the open pull request page is incomplete.
+  prsIncomplete?: true;
   cascadeRunning: boolean;
   cascadeStop: boolean;
   syncRun?: RunFact;
@@ -504,6 +506,11 @@ export function buildLine(input: {
     mainRun: proof?.run,
     runsRead: runs !== undefined,
     repoRead: repo !== undefined,
+    ...(!repo ||
+    repo.prsUnread ||
+    (repo.openPrs !== undefined && repo.openPrs !== repo.prs.length)
+      ? { prsIncomplete: true as const }
+      : {}),
     cascadeRunning,
     cascadeStop,
     syncRun,

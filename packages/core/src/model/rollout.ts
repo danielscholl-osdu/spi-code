@@ -404,12 +404,13 @@ export function buildRollout(input: {
         ? row.target ?? (marker === row.marker ? row.label : undefined)
         : undefined;
     const markerUnread = !!row.pr && !carries && !olderTarget;
+    const prsUnread = !row.pr && row.prsIncomplete === true;
     const stopped = !!red && judgement?.response !== "rerun-failed";
     const verified =
       onTarget && run?.status === "completed" && run.conclusion === "success";
     const stage: RolloutStage = stopped
       ? "Stopped"
-      : row.behind === undefined || markerUnread
+      : row.behind === undefined || markerUnread || prsUnread
         ? "Not read"
         : onTarget
           ? merge?.mergedAt && !verified
@@ -421,7 +422,7 @@ export function buildRollout(input: {
               ? "Merge"
               : "Review";
     const note =
-      markerUnread
+      markerUnread || prsUnread
         ? "Evidence"
         : olderTarget
           ? `PR carries ${/\+\d+$/.exec(olderTarget)?.[0] ?? olderTarget}`
@@ -459,7 +460,7 @@ export function buildRollout(input: {
         !!merge?.mergedAt &&
         !!line?.release?.at &&
         Date.parse(line.release.at) > Date.parse(merge.mergedAt),
-      unread: row.behind === undefined || markerUnread,
+      unread: row.behind === undefined || markerUnread || prsUnread,
       ...(() => {
         const mirror = forkOf(row.repo, context.fleet.forks)?.mirror;
         return mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {};
