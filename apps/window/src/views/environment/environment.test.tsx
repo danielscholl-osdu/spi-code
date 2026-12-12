@@ -572,11 +572,84 @@ it("ends the place with the timeline, then one table and no thread list", async 
     expect(view.page.querySelector(".env-day")?.nextElementSibling).toBeNull();
     expect(view.page.querySelector(".place-groups, .place-item, .place-folded")).toBeNull();
     const below = view.page.querySelector(".place-in-tab")?.nextElementSibling;
-    expect(below?.className).toBe("today-table today-table--own");
+    expect(below?.className).toBe("today-table-own");
+    expect(below?.querySelector("h2")?.textContent).toBe("osdu-spi-stack");
+    expect(below?.querySelectorAll(".today-table")).toHaveLength(1);
     expect(below?.nextElementSibling).toBeNull();
     expect(view.page.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
   } finally {
     await view.done();
+  }
+});
+
+it("does not draw the stack heading or an empty table", async () => {
+  const body = mixedSnapshot(mixed);
+  body.briefing.lines = [];
+  if (body.briefing.today?.causes) body.briefing.today.causes.rows = [];
+  const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
+  if (!reading) throw new Error("Missing environment reading");
+  reading.items = [];
+  const view = await renderRecorded(body);
+  try {
+    expect(view.page.querySelector(".today-table-own")).toBeNull();
+    expect(view.page.querySelector(".today-table")).toBeNull();
+  } finally {
+    await view.done();
+  }
+});
+
+it("draws core result parts in their tones and old plain strings unchanged", async () => {
+  const body = mixedSnapshot(mixed);
+  const environment = body.briefing.environment;
+  environment.status = {
+    state: "idle",
+    label: "Idle",
+    reason: "last: failed, green 11:30",
+    reasonParts: ["last: failed, ", { text: "green", tone: "ok" }, " 11:30"],
+  };
+  environment.line = "smoke failed today";
+  environment.lineParts = ["smoke ", { text: "failed", tone: "bad" }, " today"];
+  const lane = environment.lanes[0];
+  if (!lane) throw new Error("Missing environment lane");
+  lane.events = [];
+  lane.last = {
+    text: "Refresh running",
+    parts: ["Refresh ", { text: "running", tone: "run" }],
+  };
+  const view = await renderRecorded(body);
+  try {
+    expect(view.page.querySelector(".env-why")?.textContent).toBe("last: failed, green 11:30");
+    expect(view.page.querySelector(".env-line")?.textContent).toBe("smoke failed today");
+    expect(view.page.querySelector(".env-last")?.textContent).toBe("‹ Refresh running");
+    expect(view.page.querySelector(".env-why .env-result-word")?.getAttribute("data-tone")).toBe(
+      "ok",
+    );
+    expect(view.page.querySelector(".env-line .env-result-word")?.getAttribute("data-tone")).toBe(
+      "bad",
+    );
+    expect(view.page.querySelector(".env-last .env-result-word")?.getAttribute("data-tone")).toBe(
+      "run",
+    );
+  } finally {
+    await view.done();
+  }
+
+  delete environment.status.reasonParts;
+  delete environment.lineParts;
+  delete lane.last.parts;
+  const old = await renderRecorded(body);
+  try {
+    expect(old.page.querySelector(".env-why")?.textContent).toBe("last: failed, green 11:30");
+    expect(old.page.querySelector(".env-line")?.textContent).toBe("smoke failed today");
+    const oldLast = [...old.page.querySelectorAll<HTMLElement>(".env-last")].find(
+      ({ textContent }) => textContent === "‹ Refresh running",
+    );
+    expect(oldLast).not.toBeUndefined();
+    expect(old.page.querySelector(".env-why .env-result-word")).toBeNull();
+    expect(old.page.querySelector(".env-line .env-result-word")).toBeNull();
+    expect(oldLast?.querySelector(".env-result-word")).toBeNull();
+  } finally {
+    await old.done();
   }
 });
 

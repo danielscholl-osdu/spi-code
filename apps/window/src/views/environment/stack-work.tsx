@@ -93,6 +93,7 @@ export function StackTable({
     <TodayTable
       snapshot={snapshot}
       home="environment"
+      heading={STACK}
       calm={null}
       notes={notes || undefined}
       own={{ waits: paired?.waits ? { url: paired.pr.url, text: paired.waits } : undefined }}

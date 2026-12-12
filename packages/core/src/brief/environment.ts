@@ -33,10 +33,34 @@ export interface EnvStatus {
   label: string;
   length?: string;
   reason?: string;
+  reasonParts?: EnvTextParts;
   live?: { fork: string; id: string }[];
 }
 
+export type EnvTextPart =
+  | string
+  | { text: string; tone: "bad" | "ok" | "neutral" | "run" };
+export type EnvTextParts = EnvTextPart[];
+
 const DAY = 86_400_000;
+
+function resultPart(word: string): EnvTextPart {
+  return {
+    text: word,
+    tone:
+      word === "green" ? "ok"
+        : word === "failed" || word === "timed out" ? "bad"
+          : word === "running" ? "run"
+            : "neutral",
+  };
+}
+
+function composed(...parts: EnvTextPart[]): { text: string; parts: EnvTextParts } {
+  return {
+    text: parts.map((part) => typeof part === "string" ? part : part.text).join(""),
+    parts,
+  };
+}
 
 function dateKeyIn(context: CoreContext) {
   return new Intl.DateTimeFormat("sv-SE", {
@@ -223,14 +247,26 @@ function statusOf(
     const live = model.stack.inflight;
     const run = live?.run ?? model.stack.maintenance.run;
     const what = run?.kind === "upgrade" ? "Upgrade" : run?.kind === "reset" ? "Reset" : "Refresh";
+    const target = run?.target ? ` ${run.target}` : "";
+    const liveResult = live ? liveState(live.run) : undefined;
+    const why = live && run
+      ? composed(
+        `${what}${target} `,
+        liveResult === "running" ? resultPart(liveResult) : (liveResult ?? ""),
+        ` since ${at(run.createdAt)}${live.current ? `, at ${live.current}` : ""}`,
+      )
+      : run
+        ? composed(
+          `${what}${target} `,
+          resultPart(runResult(run)),
+          ` ${at(run.updatedAt)}${failedJob(model, run)}`,
+        )
+        : undefined;
     return {
       state: "maintenance",
       label: "In maintenance",
       length: usageLength(to - Date.parse(hold.start)),
-      ...(run ? { reason: `${what}${run.target ? ` ${run.target}` : ""} ${
-        live ? `${liveState(live.run)} since ${at(run.createdAt)}${live.current ? `, at ${live.current}` : ""}`
-          : `${runResult(run)} ${at(run.updatedAt)}${failedJob(model, run)}`
-      }`.trim() } : {}),
+      ...(why ? { reason: why.text.trim(), reasonParts: why.parts } : {}),
     };
   }
   const live = borrows.filter(({ result }) => result === "running");
@@ -265,29 +301,44 @@ function statusOf(
         (start < latestBeforeEnd || Date.parse(deploy.statusAt ?? "") <= last.end));
     });
   });
+  const reason = last && !unresolved && last.borrow.end
+    ? composed(`last: ${last.borrow.fork}, `, resultPart(last.borrow.result), ` ${at(last.borrow.end)}`)
+    : undefined;
   return {
     state: "idle",
     label: "Idle",
-    ...(last && !unresolved && last.borrow.end
-      ? { length: usageLength(to - last.end), reason: `last: ${last.borrow.fork}, ${last.borrow.result} ${at(last.borrow.end)}` }
+    ...(reason && last
+      ? { length: usageLength(to - last.end), reason: reason.text, reasonParts: reason.parts }
       : { reason: "last borrow unknown" }),
   };
 }
 
-function factsLine(model: Model, now: Date, context: CoreContext): string | undefined {
+function factsLine(
+  model: Model,
+  now: Date,
+  context: CoreContext,
+): { text: string; parts: EnvTextParts } | undefined {
   const { stack } = model;
   const ready = deployableWords(model, now, context).figure;
   const latest = stack.lifecycle.smoke.runs.at(-1);
   const at = (run: NonNullable<typeof latest>) => environmentAt(run.updatedAt, now, context);
   const previous = stack.lifecycle.smoke.runs.at(-2);
   const rerun = latest?.status === "in_progress" && previous?.status === "completed" && runResult(previous) === "failed";
-  const words = [
-    ready ? `ready ${ready} of ${timeUnit(HISTORY_DAYS, "d")}` : undefined,
-    rerun ? `smoke failed ${at(previous)}, rerunning`
-      : latest ? `smoke ${runResult(latest)}${latest.status === "completed" ? ` ${at(latest)}` : ""}`
-      : undefined,
-  ].filter(Boolean).map((word) => word?.trim());
-  return words.length ? words.join(" · ") : undefined;
+  const readyWords = ready ? [`ready ${ready} of ${timeUnit(HISTORY_DAYS, "d")}`] : [];
+  const smokeWords = rerun
+    ? ["smoke ", resultPart("failed"), ` ${at(previous)}, rerunning`]
+    : latest
+      ? [
+        "smoke ",
+        resultPart(runResult(latest)),
+        latest.status === "completed" ? ` ${at(latest)}` : "",
+      ]
+      : [];
+  const parts = [
+    ...(readyWords.length && smokeWords.length ? [...readyWords, " · "] : readyWords),
+    ...smokeWords,
+  ];
+  return parts.length ? composed(...parts) : undefined;
 }
 
 const ACTIVITY_WORDS = Object.freeze({
@@ -470,7 +521,8 @@ export function environmentUsage(
   return {
     words: ENVIRONMENT_WORDS, status, borrows, activity,
     ...(model.stack.running ? { version: model.stack.running.version } : {}),
-    ...(forksNote ? { forksNote } : {}), ...(line ? { line } : {}),
+    ...(forksNote ? { forksNote } : {}),
+    ...(line ? { line: line.text, lineParts: line.parts } : {}),
   };
 }
 
@@ -487,7 +539,7 @@ export function runEnd(view: RunView): string | undefined {
   return ends.at(-1) ?? view.run.updatedAt;
 }
 
-type LastRun = { text: string; note?: string; late?: true };
+type LastRun = { text: string; parts?: EnvTextParts; note?: string; late?: true };
 type LaneLast = LastRun & { from: string; to: string };
 
 /**
@@ -507,7 +559,11 @@ export function lastRun(
   const run = runs.filter((item) => Date.parse(item.createdAt) < before).at(-1);
   if (!run) return undefined;
   const date = wallClock(Date.parse(run.createdAt), context.timeZone ?? "UTC").date;
-  const last: LastRun = { text: [run.target, date, runResult(run)].filter(Boolean).join(" \u00b7 ") };
+  const result = runResult(run);
+  const prefix = [run.target, date].filter(Boolean).join(" \u00b7 ");
+  const last: LastRun = {
+    ...composed(prefix ? `${prefix} \u00b7 ` : "", resultPart(result)),
+  };
   if (!atNow) return last;
   const age = Math.floor((to - endOf(run)) / DAY);
   const current = stack.declared ?? stack.running?.version;

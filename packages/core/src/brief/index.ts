@@ -52,7 +52,7 @@ import {
 } from "../model/stack.js";
 import { age, clip, firstAndMore, fitHeadline, plural, short, span, stamp, timeClause, whose } from "../util.js";
 import {
-  type EnvActivity, type EnvBorrow, type EnvStatus, type EnvWords, environmentUsage, environmentDays, environmentFrom, holdAttribution, laneRhythm, runEnd,
+  type EnvActivity, type EnvBorrow, type EnvStatus, type EnvTextParts, type EnvWords, environmentUsage, environmentDays, environmentFrom, holdAttribution, laneRhythm, runEnd,
   runMeaning, runTrigger,
 } from "./environment.js";
 import { type Horizon, type Origin, itemOrigin, upstreamHorizon } from "./horizon.js";
@@ -175,8 +175,8 @@ export interface EnvLane {
   label: string;
   events: EnvEvent[];
   cadence?: string;
-  last?: { text: string; note?: string; late?: true };
-  lasts?: { from: string; to: string; text: string; note?: string; late?: true }[];
+  last?: { text: string; parts?: EnvTextParts; note?: string; late?: true };
+  lasts?: { from: string; to: string; text: string; parts?: EnvTextParts; note?: string; late?: true }[];
   missed?: string[];
   next?: { version: string; pr: { number: number; url: string }; text: string; waits?: string };
 }
@@ -193,6 +193,7 @@ export interface Environment {
   status?: EnvStatus;
   version?: string;
   line?: string;
+  lineParts?: EnvTextParts;
   borrows?: EnvBorrow[];
   forksNote?: string;
   activity?: EnvActivity;

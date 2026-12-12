@@ -245,7 +245,7 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Backlog once, here and on Ov
   ]);
   expect(release529()).toHaveLength(1);
   expect(
-    container.querySelector(".place-in-tab")?.nextElementSibling?.matches(OWN.split(" ")[1] ?? ""),
+    container.querySelector(".place-in-tab")?.nextElementSibling?.matches(".today-table-own"),
   ).toBe(true);
 
   window.location.hash = "#today";
@@ -487,6 +487,7 @@ it.each([
   const clock = when(at, { now });
   expect(clock).toMatch(shape);
   status.reason = `Refresh v2.2.1 failed ${at}, at Refresh fork-sourced canonicals`;
+  delete status.reasonParts;
   await render(body);
   expect(container.querySelector(".env-status h2")?.textContent).toBe("In maintenance12\u00a0min");
   expect(container.querySelector(".env-status .env-why")?.textContent).toBe(
