@@ -165,10 +165,7 @@ function prediction(
   repo: RepoFact,
   input: NextSyncInput,
 ): ForkNextSync {
-  if (row.syncing)
-    return input.runReads?.[repo.repo] === false
-      ? { service, state: "unknown", opener: false, reason: "run not read" }
-      : { service, state: "in-flight", opener: false, reason: "sync in flight" };
+  if (row.syncing) return { service, state: "in-flight", opener: false, reason: "sync in flight" };
   if (input.headRead === false || input.repoReads?.[repo.repo] === false)
     return { service, state: "unknown", opener: false, reason: "not read" };
   const evidence = input.facts?.syncs?.[repo.repo];
@@ -257,6 +254,11 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
   });
   const proof = schedule.at
     ? (() => {
+        const runsNotRead = new Set(
+          input.fleet.flatMap(({ id, repo }) =>
+            input.runReads?.[repo] === false ? [id] : [],
+          ),
+        );
         const unsettled = forks.filter(
           (fork) =>
             inSlot.has(fork.service) &&
@@ -274,7 +276,12 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
             ? "all opener evidence read"
             : [
                 ...(scheduleUnknown.length ? ["schedule not all read"] : []),
-                ...unsettled.map(({ service, reason }) => `${service}: ${reason}`),
+                ...unsettled.map(
+                  ({ service, state, reason }) =>
+                    `${service}: ${
+                      state === "in-flight" && runsNotRead.has(service) ? "run not read" : reason
+                    }`,
+                ),
                 ...missing.map((service) => `${service}: not read`),
               ].join("; ");
         const proved = scheduleUnknown.length ? 0 : openers.length;
