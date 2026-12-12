@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   type Message,
@@ -174,6 +175,12 @@ export function startHost(options: HostOptions) {
         exec,
         budget,
         factsSchema,
+        ...(ctx.paths.servicesFile
+          ? {
+              fleetFiles: { services: ctx.paths.servicesFile },
+              readFile: (path: string) => readFileSync(path, "utf8"),
+            }
+          : {}),
         doctor: () => setup.doctor(),
         onError: console.error,
         onProgress: (progress) => watch.publishProgress(progress),

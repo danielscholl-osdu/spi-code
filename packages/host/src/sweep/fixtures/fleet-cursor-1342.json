@@ -1,0 +1,2164 @@
+{
+  "facts": {
+    "sweep": {
+      "at": "2026-12-12T01:21:52.516Z",
+      "ms": 44710,
+      "calls": 230,
+      "errors": 0
+    },
+    "fleet": {
+      "at": "2026-12-12T01:21:58.563Z",
+      "data": {
+        "forks": [
+          {
+            "service": "partition",
+            "repo": "Azure/osdu-spi-partition"
+          },
+          {
+            "service": "entitlements",
+            "repo": "Azure/osdu-spi-entitlements"
+          },
+          {
+            "service": "legal",
+            "repo": "Azure/osdu-spi-legal"
+          },
+          {
+            "service": "schema",
+            "repo": "Azure/osdu-spi-schema"
+          },
+          {
+            "service": "file",
+            "repo": "Azure/osdu-spi-file"
+          },
+          {
+            "service": "storage",
+            "repo": "Azure/osdu-spi-storage"
+          },
+          {
+            "service": "indexer",
+            "repo": "Azure/osdu-spi-indexer"
+          },
+          {
+            "service": "search",
+            "repo": "Azure/osdu-spi-search"
+          },
+          {
+            "service": "workflow",
+            "repo": "Azure/osdu-spi-workflow"
+          },
+          {
+            "service": "indexer-queue",
+            "repo": "Azure/osdu-spi-indexer-queue"
+          },
+          {
+            "service": "unit",
+            "repo": "Azure/osdu-spi-unit"
+          },
+          {
+            "service": "crs-catalog",
+            "repo": "Azure/osdu-spi-crs-catalog"
+          },
+          {
+            "service": "crs-conversion",
+            "repo": "Azure/osdu-spi-crs-conversion"
+          },
+          {
+            "service": "dataset",
+            "repo": "Azure/osdu-spi-dataset"
+          },
+          {
+            "service": "secret",
+            "repo": "Azure/osdu-spi-secret"
+          },
+          {
+            "service": "register",
+            "repo": "Azure/osdu-spi-register"
+          },
+          {
+            "service": "notification",
+            "repo": "Azure/osdu-spi-notification"
+          }
+        ],
+        "vars": {
+          "Azure/osdu-spi-partition": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/partition"
+          },
+          "Azure/osdu-spi-entitlements": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/entitlements"
+          },
+          "Azure/osdu-spi-legal": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/legal"
+          },
+          "Azure/osdu-spi-schema": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/schema"
+          },
+          "Azure/osdu-spi-file": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/file"
+          },
+          "Azure/osdu-spi-storage": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/storage"
+          },
+          "Azure/osdu-spi-indexer": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/indexer"
+          },
+          "Azure/osdu-spi-search": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/search"
+          },
+          "Azure/osdu-spi-workflow": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/workflow"
+          },
+          "Azure/osdu-spi-indexer-queue": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/indexer-queue"
+          },
+          "Azure/osdu-spi-unit": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/unit"
+          },
+          "Azure/osdu-spi-crs-catalog": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/crs-catalog"
+          },
+          "Azure/osdu-spi-crs-conversion": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/crs-conversion"
+          },
+          "Azure/osdu-spi-dataset": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/dataset"
+          },
+          "Azure/osdu-spi-secret": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/secret"
+          },
+          "Azure/osdu-spi-register": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/register"
+          },
+          "Azure/osdu-spi-notification": {
+            "upstreamUrl": "https://community.opengroup.org/replay/forks/notification"
+          }
+        }
+      }
+    },
+    "github": {
+      "at": "2026-12-12T01:22:07.344Z",
+      "data": {
+        "repos": {
+          "Azure/osdu-spi": {
+            "repo": "Azure/osdu-spi",
+            "url": "https://github.com/Azure/osdu-spi",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi",
+                "number": 1,
+                "title": "Release 1.2.3",
+                "url": "https://github.com/Azure/osdu-spi/pull/1",
+                "createdAt": "2026-12-01T03:51:02Z",
+                "updatedAt": "2026-12-10T00:47:11Z",
+                "draft": false,
+                "head": "release-please--branches--main",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": ["autorelease: pending"],
+                "checks": [
+                  {
+                    "id": 1,
+                    "name": "Validation",
+                    "workflow": "Validation",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS"
+                  }
+                ],
+                "reviewDecision": "REVIEW_REQUIRED"
+              }
+            ],
+            "openPrs": 1,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [],
+            "deploymentRead": "unread"
+          },
+          "Azure/osdu-spi-stack": {
+            "repo": "Azure/osdu-spi-stack",
+            "url": "https://github.com/Azure/osdu-spi-stack",
+            "prs": [],
+            "openPrs": 0,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [],
+            "deploymentRead": "unread"
+          },
+          "Azure/osdu-spi-partition": {
+            "repo": "Azure/osdu-spi-partition",
+            "url": "https://github.com/Azure/osdu-spi-partition",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-partition",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-partition/pull/1",
+                "createdAt": "2026-12-09T08:04:11Z",
+                "updatedAt": "2026-12-11T08:04:21Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 1,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-20T14:24:45Z",
+                "statusAt": "2026-11-02T20:42:37Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-entitlements": {
+            "repo": "Azure/osdu-spi-entitlements",
+            "url": "https://github.com/Azure/osdu-spi-entitlements",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-entitlements",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-entitlements/pull/1",
+                "createdAt": "2026-12-09T08:13:31Z",
+                "updatedAt": "2026-12-11T08:13:36Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-entitlements",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-entitlements/pull/2",
+                "createdAt": "2026-12-07T09:27:50Z",
+                "updatedAt": "2026-12-07T09:30:08Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-entitlements",
+                "number": 3,
+                "title": "Change 3",
+                "url": "https://github.com/Azure/osdu-spi-entitlements/pull/3",
+                "createdAt": "2026-12-02T00:15:21Z",
+                "updatedAt": "2026-12-04T00:16:53Z",
+                "draft": false,
+                "head": "change-3",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000003",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 3,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-22T06:14:51Z",
+                "statusAt": "2026-11-05T21:21:47Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-legal": {
+            "repo": "Azure/osdu-spi-legal",
+            "url": "https://github.com/Azure/osdu-spi-legal",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-legal",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-legal/pull/1",
+                "createdAt": "2026-12-09T08:13:32Z",
+                "updatedAt": "2026-12-11T08:13:28Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-legal",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-legal/pull/2",
+                "createdAt": "2026-12-02T00:05:44Z",
+                "updatedAt": "2026-12-04T00:06:09Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-16T15:08:08Z",
+                "statusAt": "2026-11-30T20:15:53Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-schema": {
+            "repo": "Azure/osdu-spi-schema",
+            "url": "https://github.com/Azure/osdu-spi-schema",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-schema",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-schema/pull/1",
+                "createdAt": "2026-12-09T08:16:21Z",
+                "updatedAt": "2026-12-11T08:16:50Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-schema",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-schema/pull/2",
+                "createdAt": "2026-12-02T00:05:49Z",
+                "updatedAt": "2026-12-04T00:06:25Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-20T20:23:45Z",
+                "statusAt": "2026-11-05T14:22:04Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-file": {
+            "repo": "Azure/osdu-spi-file",
+            "url": "https://github.com/Azure/osdu-spi-file",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-file",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-file/pull/1",
+                "createdAt": "2026-12-09T08:11:42Z",
+                "updatedAt": "2026-12-11T08:11:59Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 1,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-25T01:26:29Z",
+                "statusAt": "2026-11-23T21:43:39Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-storage": {
+            "repo": "Azure/osdu-spi-storage",
+            "url": "https://github.com/Azure/osdu-spi-storage",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-storage",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-storage/pull/1",
+                "createdAt": "2026-12-10T18:48:50Z",
+                "updatedAt": "2026-12-11T17:56:25Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-storage",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-storage/pull/2",
+                "createdAt": "2026-12-02T00:37:05Z",
+                "updatedAt": "2026-12-11T00:32:21Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-28T18:50:26Z",
+                "statusAt": "2026-11-04T16:23:39Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-indexer": {
+            "repo": "Azure/osdu-spi-indexer",
+            "url": "https://github.com/Azure/osdu-spi-indexer",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-indexer",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-indexer/pull/1",
+                "createdAt": "2026-12-09T08:08:16Z",
+                "updatedAt": "2026-12-11T08:08:48Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-indexer",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-indexer/pull/2",
+                "createdAt": "2026-12-08T00:30:50Z",
+                "updatedAt": "2026-12-10T00:35:55Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-indexer",
+                "number": 3,
+                "title": "Change 3",
+                "url": "https://github.com/Azure/osdu-spi-indexer/pull/3",
+                "createdAt": "2026-12-07T09:27:32Z",
+                "updatedAt": "2026-12-07T09:29:40Z",
+                "draft": false,
+                "head": "change-3",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000003",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-indexer",
+                "number": 4,
+                "title": "Change 4",
+                "url": "https://github.com/Azure/osdu-spi-indexer/pull/4",
+                "createdAt": "2026-12-01T04:12:02Z",
+                "updatedAt": "2026-12-01T17:34:07Z",
+                "draft": false,
+                "head": "change-4",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000004",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 4,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-31T13:26:55Z",
+                "statusAt": "2026-10-31T13:32:16Z",
+                "state": "FAILURE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-search": {
+            "repo": "Azure/osdu-spi-search",
+            "url": "https://github.com/Azure/osdu-spi-search",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-search",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-search/pull/1",
+                "createdAt": "2026-12-09T08:19:09Z",
+                "updatedAt": "2026-12-11T08:19:35Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-search",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-search/pull/2",
+                "createdAt": "2026-12-07T09:27:34Z",
+                "updatedAt": "2026-12-07T09:29:47Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-search",
+                "number": 3,
+                "title": "Change 3",
+                "url": "https://github.com/Azure/osdu-spi-search/pull/3",
+                "createdAt": "2026-12-07T06:19:18Z",
+                "updatedAt": "2026-12-07T06:20:00Z",
+                "draft": true,
+                "head": "change-3",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000003",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-search",
+                "number": 4,
+                "title": "Change 4",
+                "url": "https://github.com/Azure/osdu-spi-search/pull/4",
+                "createdAt": "2026-12-02T00:09:03Z",
+                "updatedAt": "2026-12-04T00:09:32Z",
+                "draft": false,
+                "head": "change-4",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000004",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 4,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-11-02T17:45:26Z",
+                "statusAt": "2026-11-07T01:57:34Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-workflow": {
+            "repo": "Azure/osdu-spi-workflow",
+            "url": "https://github.com/Azure/osdu-spi-workflow",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-workflow",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-workflow/pull/1",
+                "createdAt": "2026-12-09T08:18:05Z",
+                "updatedAt": "2026-12-11T08:17:50Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 1,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-23T19:08:57Z",
+                "statusAt": "2026-11-09T18:53:52Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-indexer-queue": {
+            "repo": "Azure/osdu-spi-indexer-queue",
+            "url": "https://github.com/Azure/osdu-spi-indexer-queue",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-indexer-queue",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/1",
+                "createdAt": "2026-12-09T08:06:11Z",
+                "updatedAt": "2026-12-11T08:06:38Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-indexer-queue",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/2",
+                "createdAt": "2026-12-07T09:28:30Z",
+                "updatedAt": "2026-12-07T09:32:28Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-25T08:16:45Z",
+                "statusAt": "2026-10-25T08:18:51Z",
+                "state": "SUCCESS"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-unit": {
+            "repo": "Azure/osdu-spi-unit",
+            "url": "https://github.com/Azure/osdu-spi-unit",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-unit",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-unit/pull/1",
+                "createdAt": "2026-12-09T08:14:03Z",
+                "updatedAt": "2026-12-11T08:14:07Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-unit",
+                "number": 2,
+                "title": "Release 1.2.3",
+                "url": "https://github.com/Azure/osdu-spi-unit/pull/2",
+                "createdAt": "2026-12-01T17:33:47Z",
+                "updatedAt": "2026-12-01T17:36:11Z",
+                "draft": false,
+                "head": "release-please--branches--main",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": ["autorelease: pending"],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-22T22:41:21Z",
+                "statusAt": "2026-10-22T22:52:29Z",
+                "state": "FAILURE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-crs-catalog": {
+            "repo": "Azure/osdu-spi-crs-catalog",
+            "url": "https://github.com/Azure/osdu-spi-crs-catalog",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-crs-catalog",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/1",
+                "createdAt": "2026-12-09T08:14:11Z",
+                "updatedAt": "2026-12-11T08:14:26Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 1,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-25T02:20:13Z",
+                "statusAt": "2026-10-27T15:46:34Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-crs-conversion": {
+            "repo": "Azure/osdu-spi-crs-conversion",
+            "url": "https://github.com/Azure/osdu-spi-crs-conversion",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-crs-conversion",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/1",
+                "createdAt": "2026-12-11T00:09:59Z",
+                "updatedAt": "2026-12-11T00:10:27Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-crs-conversion",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/2",
+                "createdAt": "2026-12-09T08:16:21Z",
+                "updatedAt": "2026-12-11T08:16:15Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [
+              {
+                "createdAt": "2026-10-14T22:44:59Z",
+                "statusAt": "2026-11-07T00:20:29Z",
+                "state": "INACTIVE"
+              }
+            ],
+            "deploymentRead": "capped"
+          },
+          "Azure/osdu-spi-dataset": {
+            "repo": "Azure/osdu-spi-dataset",
+            "url": "https://github.com/Azure/osdu-spi-dataset",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-dataset",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-dataset/pull/1",
+                "createdAt": "2026-12-10T00:23:27Z",
+                "updatedAt": "2026-12-10T00:23:56Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-dataset",
+                "number": 2,
+                "title": "Release 1.2.3",
+                "url": "https://github.com/Azure/osdu-spi-dataset/pull/2",
+                "createdAt": "2026-12-01T20:49:01Z",
+                "updatedAt": "2026-12-12T01:01:04Z",
+                "draft": false,
+                "head": "release-please--branches--main",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": ["autorelease: pending"],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [],
+            "deploymentRead": "complete"
+          },
+          "Azure/osdu-spi-secret": {
+            "repo": "Azure/osdu-spi-secret",
+            "url": "https://github.com/Azure/osdu-spi-secret",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-secret",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-secret/pull/1",
+                "createdAt": "2026-12-12T00:31:11Z",
+                "updatedAt": "2026-12-12T00:33:29Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-secret",
+                "number": 2,
+                "title": "Change 2",
+                "url": "https://github.com/Azure/osdu-spi-secret/pull/2",
+                "createdAt": "2026-12-10T08:13:43Z",
+                "updatedAt": "2026-12-11T08:13:55Z",
+                "draft": false,
+                "head": "change-2",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-secret",
+                "number": 3,
+                "title": "Release 1.2.3",
+                "url": "https://github.com/Azure/osdu-spi-secret/pull/3",
+                "createdAt": "2026-12-01T20:50:17Z",
+                "updatedAt": "2026-12-12T01:02:35Z",
+                "draft": false,
+                "head": "release-please--branches--main",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000003",
+                "labels": ["autorelease: pending"],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-secret",
+                "number": 4,
+                "title": "Change 4",
+                "url": "https://github.com/Azure/osdu-spi-secret/pull/4",
+                "createdAt": "2026-12-01T17:57:59Z",
+                "updatedAt": "2026-12-01T17:57:59Z",
+                "draft": false,
+                "head": "change-4",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000004",
+                "labels": [],
+                "checks": []
+              }
+            ],
+            "openPrs": 4,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [],
+            "deploymentRead": "complete"
+          },
+          "Azure/osdu-spi-register": {
+            "repo": "Azure/osdu-spi-register",
+            "url": "https://github.com/Azure/osdu-spi-register",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-register",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-register/pull/1",
+                "createdAt": "2026-12-12T00:31:17Z",
+                "updatedAt": "2026-12-12T00:33:35Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-register",
+                "number": 2,
+                "title": "Release 1.2.3",
+                "url": "https://github.com/Azure/osdu-spi-register/pull/2",
+                "createdAt": "2026-12-01T20:50:59Z",
+                "updatedAt": "2026-12-12T01:01:37Z",
+                "draft": false,
+                "head": "release-please--branches--main",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": ["autorelease: pending"],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [],
+            "deploymentRead": "complete"
+          },
+          "Azure/osdu-spi-notification": {
+            "repo": "Azure/osdu-spi-notification",
+            "url": "https://github.com/Azure/osdu-spi-notification",
+            "prs": [
+              {
+                "repo": "Azure/osdu-spi-notification",
+                "number": 1,
+                "title": "Change 1",
+                "url": "https://github.com/Azure/osdu-spi-notification/pull/1",
+                "createdAt": "2026-12-12T00:31:13Z",
+                "updatedAt": "2026-12-12T00:34:07Z",
+                "draft": false,
+                "head": "change-1",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000001",
+                "labels": [],
+                "checks": []
+              },
+              {
+                "repo": "Azure/osdu-spi-notification",
+                "number": 2,
+                "title": "Release 1.2.3",
+                "url": "https://github.com/Azure/osdu-spi-notification/pull/2",
+                "createdAt": "2026-12-01T20:50:46Z",
+                "updatedAt": "2026-12-12T01:01:29Z",
+                "draft": false,
+                "head": "release-please--branches--main",
+                "base": "main",
+                "headSha": "0000000000000000000000000000000000000002",
+                "labels": ["autorelease: pending"],
+                "checks": []
+              }
+            ],
+            "openPrs": 2,
+            "issues": [],
+            "openIssues": 0,
+            "deployments": [],
+            "deploymentRead": "complete"
+          }
+        },
+        "planned": {},
+        "programReads": {
+          "Azure/osdu-spi": {
+            "pullRequests": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi@pullRequests",
+              "observedAt": "2026-12-12T01:22:00.401Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            },
+            "issues": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi@issues",
+              "observedAt": "2026-12-12T01:22:00.401Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            },
+            "pastPrs": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi@pastPrs",
+              "observedAt": "2026-12-12T01:22:00.401Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          },
+          "Azure/osdu-spi-stack": {
+            "pullRequests": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-stack@pullRequests",
+              "observedAt": "2026-12-12T01:22:00.401Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            },
+            "issues": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-stack@issues",
+              "observedAt": "2026-12-12T01:22:00.401Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          }
+        }
+      }
+    },
+    "runs": {
+      "at": "2026-12-12T01:22:11.476Z",
+      "data": {
+        "Azure/osdu-spi-partition": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:11:40Z",
+              "updatedAt": "2026-12-01T02:17:42Z",
+              "attempt": 1,
+              "id": 1,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000001",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-partition/actions/runs/1"
+            }
+          ],
+          "mainRunJobs": {
+            "1": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-partition/actions/runs/1/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-entitlements": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:11:47Z",
+              "updatedAt": "2026-12-01T02:18:38Z",
+              "attempt": 1,
+              "id": 2,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000002",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-entitlements/actions/runs/2"
+            }
+          ],
+          "mainRunJobs": {
+            "2": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-entitlements/actions/runs/2/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-legal": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:11:54Z",
+              "updatedAt": "2026-12-01T02:17:26Z",
+              "attempt": 1,
+              "id": 3,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000003",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-legal/actions/runs/3"
+            }
+          ],
+          "mainRunJobs": {
+            "3": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-legal/actions/runs/3/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-schema": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:05Z",
+              "updatedAt": "2026-12-01T02:19:51Z",
+              "attempt": 1,
+              "id": 4,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000004",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-schema/actions/runs/4"
+            }
+          ],
+          "mainRunJobs": {
+            "4": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-schema/actions/runs/4/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-file": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:13Z",
+              "updatedAt": "2026-12-01T02:20:22Z",
+              "attempt": 1,
+              "id": 5,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000005",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-file/actions/runs/5"
+            }
+          ],
+          "mainRunJobs": {
+            "5": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-file/actions/runs/5/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-storage": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:19Z",
+              "updatedAt": "2026-12-01T02:18:58Z",
+              "attempt": 1,
+              "id": 6,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000006",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-storage/actions/runs/6"
+            }
+          ],
+          "mainRunJobs": {
+            "6": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-storage/actions/runs/6/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-indexer": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:26Z",
+              "updatedAt": "2026-12-01T02:19:25Z",
+              "attempt": 1,
+              "id": 7,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000007",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/7"
+            }
+          ],
+          "mainRunJobs": {
+            "7": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/7/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-search": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:54Z",
+              "updatedAt": "2026-12-01T02:18:31Z",
+              "attempt": 1,
+              "id": 8,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000008",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-search/actions/runs/8"
+            }
+          ],
+          "mainRunJobs": {
+            "8": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-search/actions/runs/8/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-workflow": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:47Z",
+              "updatedAt": "2026-12-01T02:19:58Z",
+              "attempt": 1,
+              "id": 9,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000009",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-workflow/actions/runs/9"
+            }
+          ],
+          "mainRunJobs": {
+            "9": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-workflow/actions/runs/9/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-indexer-queue": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:12:32Z",
+              "updatedAt": "2026-12-01T02:22:05Z",
+              "attempt": 1,
+              "id": 10,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "000000000000000000000000000000000000000a",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-indexer-queue/actions/runs/10"
+            }
+          ],
+          "mainRunJobs": {
+            "10": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-indexer-queue/actions/runs/10/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-unit": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T17:33:10Z",
+              "updatedAt": "2026-12-01T17:41:16Z",
+              "attempt": 1,
+              "id": 11,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "000000000000000000000000000000000000000b",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-unit/actions/runs/11"
+            }
+          ],
+          "mainRunJobs": {
+            "11": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-unit/actions/runs/11/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-crs-catalog": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T01:22:44Z",
+              "updatedAt": "2026-12-01T01:30:13Z",
+              "attempt": 1,
+              "id": 12,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "000000000000000000000000000000000000000c",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/12"
+            }
+          ],
+          "mainRunJobs": {
+            "12": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/12/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-crs-conversion": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-01T02:13:01Z",
+              "updatedAt": "2026-12-01T02:19:43Z",
+              "attempt": 1,
+              "id": 13,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "000000000000000000000000000000000000000d",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/13"
+            }
+          ],
+          "mainRunJobs": {
+            "13": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/13/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-dataset": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-12T00:55:52Z",
+              "updatedAt": "2026-12-12T01:07:20Z",
+              "attempt": 1,
+              "id": 14,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "000000000000000000000000000000000000000e",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-dataset/actions/runs/14"
+            }
+          ],
+          "mainRunJobs": {
+            "14": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-dataset/actions/runs/14/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-secret": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-12T00:57:27Z",
+              "updatedAt": "2026-12-12T01:06:31Z",
+              "attempt": 1,
+              "id": 15,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "000000000000000000000000000000000000000f",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-secret/actions/runs/15"
+            }
+          ],
+          "mainRunJobs": {
+            "15": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-secret/actions/runs/15/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-register": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-12T00:57:01Z",
+              "updatedAt": "2026-12-12T01:04:06Z",
+              "attempt": 1,
+              "id": 16,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000010",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-register/actions/runs/16"
+            }
+          ],
+          "mainRunJobs": {
+            "16": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-register/actions/runs/16/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        },
+        "Azure/osdu-spi-notification": {
+          "sync": [],
+          "template": [],
+          "cascade": [],
+          "main": [
+            {
+              "status": "completed",
+              "conclusion": "success",
+              "createdAt": "2026-12-12T00:56:23Z",
+              "updatedAt": "2026-12-12T01:05:29Z",
+              "attempt": 1,
+              "id": 17,
+              "name": "Main",
+              "path": ".github/workflows/main.yml",
+              "event": "push",
+              "branch": "main",
+              "sha": "0000000000000000000000000000000000000011",
+              "title": "Main",
+              "url": "https://github.com/Azure/osdu-spi-notification/actions/runs/17"
+            }
+          ],
+          "mainRunJobs": {
+            "17": [
+              {
+                "id": 1,
+                "name": "Java Build",
+                "url": "https://github.com/Azure/osdu-spi-notification/actions/runs/17/job/1",
+                "steps": [],
+                "status": "completed",
+                "conclusion": "success"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "upstream": {
+      "at": "2026-12-12T01:22:17.698Z",
+      "data": {
+        "partition": {
+          "service": "partition",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "entitlements": {
+          "service": "entitlements",
+          "branch": "main",
+          "lag": 4,
+          "commits": []
+        },
+        "legal": {
+          "service": "legal",
+          "branch": "main",
+          "lag": 5,
+          "commits": []
+        },
+        "schema": {
+          "service": "schema",
+          "branch": "main",
+          "lag": 6,
+          "commits": []
+        },
+        "file": {
+          "service": "file",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "storage": {
+          "service": "storage",
+          "branch": "main",
+          "lag": 6,
+          "commits": []
+        },
+        "indexer": {
+          "service": "indexer",
+          "branch": "main",
+          "lag": 7,
+          "commits": []
+        },
+        "search": {
+          "service": "search",
+          "branch": "main",
+          "lag": 4,
+          "commits": []
+        },
+        "workflow": {
+          "service": "workflow",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "indexer-queue": {
+          "service": "indexer-queue",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "unit": {
+          "service": "unit",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "crs-catalog": {
+          "service": "crs-catalog",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "crs-conversion": {
+          "service": "crs-conversion",
+          "branch": "main",
+          "lag": 2,
+          "commits": []
+        },
+        "dataset": {
+          "service": "dataset",
+          "branch": "main",
+          "lag": 3,
+          "commits": []
+        },
+        "secret": {
+          "service": "secret",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "register": {
+          "service": "register",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        },
+        "notification": {
+          "service": "notification",
+          "branch": "main",
+          "lag": 0,
+          "commits": []
+        }
+      }
+    },
+    "lifecycle": {
+      "at": "2026-12-12T01:22:16.514Z",
+      "data": {
+        "refresh": [],
+        "upgrade": [
+          {
+            "kind": "upgrade",
+            "status": "completed",
+            "conclusion": "success",
+            "createdAt": "2026-12-11T19:22:19Z",
+            "updatedAt": "2026-12-11T19:46:09Z",
+            "attempt": 1,
+            "id": 1,
+            "name": "Lifecycle",
+            "path": ".github/workflows/env-upgrade.yml",
+            "event": "workflow_dispatch",
+            "sha": "1111111111111111111111111111111111111111",
+            "title": "Lifecycle",
+            "url": "https://github.com/Azure/osdu-spi-stack/actions/runs/1",
+            "jobs": [
+              {
+                "id": 1,
+                "name": "Lifecycle",
+                "status": "completed",
+                "conclusion": "success",
+                "url": "https://github.com/Azure/osdu-spi-stack/actions/runs/1/job/1",
+                "steps": [
+                  {
+                    "number": 1,
+                    "name": "Clear maintenance",
+                    "status": "completed",
+                    "conclusion": "success"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "reset": [],
+        "sweeper": []
+      }
+    },
+    "security": {
+      "at": "2026-12-12T01:04:24.169Z",
+      "data": {
+        "Azure/osdu-spi": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-stack": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-partition": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-entitlements": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-legal": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-schema": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-file": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-storage": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-indexer": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-search": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-workflow": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-indexer-queue": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-unit": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-crs-catalog": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-crs-conversion": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-dataset": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-secret": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-register": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-notification": {
+          "dependabot": [],
+          "code": []
+        }
+      }
+    },
+    "auth": {
+      "at": "2026-12-12T01:21:53.753Z",
+      "data": {
+        "gh": {
+          "ok": true,
+          "detail": "Signed in"
+        },
+        "glab": {
+          "ok": true,
+          "detail": "Signed in"
+        }
+      }
+    }
+  },
+  "reads": {
+    "auth": [
+      {
+        "source": "auth",
+        "object": "auth",
+        "observedAt": "2026-12-12T01:21:53.752Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "fleet": [
+      {
+        "source": "fleet",
+        "object": "fleet",
+        "observedAt": "2026-12-12T01:21:53.805Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "github": [
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi",
+        "observedAt": "2026-12-12T01:22:00.401Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-stack",
+        "observedAt": "2026-12-12T01:22:00.401Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-partition",
+        "observedAt": "2026-12-12T01:22:00.369Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-entitlements",
+        "observedAt": "2026-12-12T01:22:00.511Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-legal",
+        "observedAt": "2026-12-12T01:22:00.514Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-schema",
+        "observedAt": "2026-12-12T01:22:02.231Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-file",
+        "observedAt": "2026-12-12T01:22:02.077Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-storage",
+        "observedAt": "2026-12-12T01:22:02.218Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-indexer",
+        "observedAt": "2026-12-12T01:22:02.794Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-search",
+        "observedAt": "2026-12-12T01:22:03.954Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-workflow",
+        "observedAt": "2026-12-12T01:22:03.881Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-indexer-queue",
+        "observedAt": "2026-12-12T01:22:03.868Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-unit",
+        "observedAt": "2026-12-12T01:22:04.907Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-crs-catalog",
+        "observedAt": "2026-12-12T01:22:05.389Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-crs-conversion",
+        "observedAt": "2026-12-12T01:22:05.639Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-dataset",
+        "observedAt": "2026-12-12T01:22:05.423Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-secret",
+        "observedAt": "2026-12-12T01:22:06.563Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-register",
+        "observedAt": "2026-12-12T01:22:07.329Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-notification",
+        "observedAt": "2026-12-12T01:22:06.856Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "runs": [
+      {
+        "source": "runs",
+        "object": "runs",
+        "observedAt": "2026-12-12T01:22:07.390Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "approvals": [
+      {
+        "source": "approvals",
+        "object": "approvals",
+        "observedAt": "2026-12-12T01:22:11.539Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "lifecycle": [
+      {
+        "source": "lifecycle",
+        "object": "lifecycle",
+        "observedAt": "2026-12-12T01:22:14.224Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "template": [
+      {
+        "source": "template",
+        "object": "template",
+        "observedAt": "2026-12-02T20:33:07.209Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "details": [
+      {
+        "source": "details",
+        "object": "details",
+        "observedAt": "2026-12-02T20:33:18.380Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "upstream": [
+      {
+        "source": "upstream",
+        "object": "upstream",
+        "observedAt": "2026-12-12T00:57:45.862Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "radar": [
+      {
+        "source": "radar",
+        "object": "radar",
+        "observedAt": "2026-12-12T00:57:49.773Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "security": [
+      {
+        "source": "security",
+        "object": "security",
+        "observedAt": "2026-12-12T01:04:19.432Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ]
+  },
+  "releases": {
+    "at": "2026-12-12T01:22:37.225Z",
+    "records": [
+      {
+        "source": "releases",
+        "object": "releases",
+        "observedAt": "2026-12-12T01:22:35.467Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "bodies": {
+      "Azure/osdu-spi#1@0000000000000000000000000000000000000001": {
+        "state": "read",
+        "repo": "Azure/osdu-spi",
+        "number": 1,
+        "sha": "0000000000000000000000000000000000000001",
+        "at": "2026-12-12T01:22:35.467Z",
+        "body": ""
+      },
+      "Azure/osdu-spi-unit#2@0000000000000000000000000000000000000002": {
+        "state": "read",
+        "repo": "Azure/osdu-spi-unit",
+        "number": 2,
+        "sha": "0000000000000000000000000000000000000002",
+        "at": "2026-12-12T01:22:35.467Z",
+        "body": ""
+      },
+      "Azure/osdu-spi-dataset#2@0000000000000000000000000000000000000002": {
+        "state": "read",
+        "repo": "Azure/osdu-spi-dataset",
+        "number": 2,
+        "sha": "0000000000000000000000000000000000000002",
+        "at": "2026-12-12T01:22:35.467Z",
+        "body": ""
+      },
+      "Azure/osdu-spi-secret#3@0000000000000000000000000000000000000003": {
+        "state": "read",
+        "repo": "Azure/osdu-spi-secret",
+        "number": 3,
+        "sha": "0000000000000000000000000000000000000003",
+        "at": "2026-12-12T01:22:35.467Z",
+        "body": ""
+      },
+      "Azure/osdu-spi-register#2@0000000000000000000000000000000000000002": {
+        "state": "read",
+        "repo": "Azure/osdu-spi-register",
+        "number": 2,
+        "sha": "0000000000000000000000000000000000000002",
+        "at": "2026-12-12T01:22:35.467Z",
+        "body": ""
+      },
+      "Azure/osdu-spi-notification#2@0000000000000000000000000000000000000002": {
+        "state": "read",
+        "repo": "Azure/osdu-spi-notification",
+        "number": 2,
+        "sha": "0000000000000000000000000000000000000002",
+        "at": "2026-12-12T01:22:35.467Z",
+        "body": ""
+      }
+    }
+  }
+}

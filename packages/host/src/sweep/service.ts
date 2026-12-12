@@ -43,6 +43,7 @@ import { z } from "zod";
 import { createLeaseStore, type LeaseIdentity } from "../store/leases.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { type AttentionInput, previousAttention, projectedAttention } from "../watch/attention.js";
+import { snapshotContext } from "../watch/context.js";
 import { projectWatch } from "../watch/project.js";
 import { sweepEvidence } from "./evidence.js";
 import { SweepProgressFeed } from "./progress.js";
@@ -606,7 +607,7 @@ export class SweepService {
                 }),
               ),
               doctor: this.options.doctor(),
-              context: this.options.ctx,
+              context: snapshotContext(this.options.ctx, state.resolvedServices),
               appData: this.options.appData,
               intervalMs: this.interval,
               cursor: 0,

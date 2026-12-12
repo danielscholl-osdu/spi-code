@@ -54,6 +54,26 @@ export interface CollectorOptions {
   readonly progress?: SweepProgressHook;
 }
 
+export function resolveSweepContext(
+  { ctx, fleetFiles, readFile }: Pick<CollectorOptions, "ctx" | "fleetFiles" | "readFile">,
+  facts: Facts,
+  previous?: FleetView,
+): { context: CoreContext; view?: FleetView } {
+  const data = facts.fleet.data;
+  if (!data?.forks && !fleetFiles?.services && !data?.rollout) return { context: ctx };
+  const view = fleetView(data, fleetFiles ?? {}, {
+    now: ctx.clock.now(), readFile, previous, voice: ctx.voice,
+  });
+  return {
+    view,
+    context: createContext({ ...ctx,
+      fleet: data?.forks || fleetFiles?.services
+        ? fleetOf(view.fleet.services, ctx.stackRepo, ctx.fleet.coreLib)
+        : ctx.fleet,
+      rollout: view.rollout.rollout ?? ctx.rollout }),
+  };
+}
+
 // Failed subreads retain their own prior observation, never the area's newest timestamp.
 function retain<T>(data: Record<string, T>, previous: Record<string, T> | undefined,
   reads: readonly ReadRecord[], prior: readonly ReadRecord[], key: (r: ReadRecord) => string) {
@@ -445,16 +465,9 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
     ...options, areas, cacheSchema, emptyCache, inflight: collectorInflight,
     prune: (facts, cache) => pruneCache(facts, cache, options.ctx),
     context: (facts) => {
-      if (!facts.fleet.data?.forks && !options.fleetFiles?.services && !facts.fleet.data?.rollout)
-        return options.ctx;
-      view = fleetView(facts.fleet.data, options.fleetFiles ?? {}, {
-        now: options.ctx.clock.now(), readFile: options.readFile, previous: view, voice: options.ctx.voice,
-      });
-      return createContext({ ...options.ctx,
-        fleet: facts.fleet.data?.forks || options.fleetFiles?.services
-          ? fleetOf(view.fleet.services, options.ctx.stackRepo, options.ctx.fleet.coreLib)
-          : options.ctx.fleet,
-        rollout: view.rollout.rollout ?? options.ctx.rollout });
+      const resolved = resolveSweepContext(options, facts, view);
+      view = resolved.view ?? view;
+      return resolved.context;
     },
     beforeSweep: ({ cache }) => {
       baseline = account.snapshot();

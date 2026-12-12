@@ -631,6 +631,7 @@ describe("Sweeper shell", () => {
       facts: sweeper.facts,
       cache: sweeper.cache,
       reads: sweeper.reads,
+      resolvedServices: h.options.ctx.fleet.services,
     });
     expect(sweeper.facts.sweep).toMatchObject({ calls: 1, errors: 0 });
     expect(sweeper.reads.github?.[0]?.completeness.kind).toBe("cut");
@@ -826,7 +827,13 @@ describe("Sweeper shell", () => {
     const saved = structuredClone(h.stored());
     const second = new Sweeper({ ...h.options, areas: [] });
     await second.sweep();
-    expect({ facts: second.facts, cache: second.cache, reads: second.reads }).toEqual(saved);
+    expect(h.stored()).toEqual(saved);
+    expect(saved).toEqual({
+      facts: second.facts,
+      cache: second.cache,
+      reads: second.reads,
+      resolvedServices: h.options.ctx.fleet.services,
+    });
     second.cache.entries.push("new");
     expect(first.cache.entries).toEqual(["cached"]);
     expect(second.model.measured).toBe(true);
