@@ -115,6 +115,11 @@ export function smokeEnvironment(source: ViewSnapshot): ViewSnapshot {
     },
     ...(env.borrows ?? []),
   ];
+  const result = env.lineParts?.findIndex((part) => typeof part !== "string") ?? -1;
+  if (result < 0 || !env.lineParts)
+    throw new Error("The Environment smoke scene needs a toned smoke result");
+  env.lineParts = [...env.lineParts.slice(0, result), { text: "running", tone: "run" }];
+  env.line = env.lineParts.map((part) => (typeof part === "string" ? part : part.text)).join("");
   // The recorded range ends in idle time. Put the synthetic borrows into that gap.
   const segments = env.activity?.segments;
   const last = segments?.at(-1);
@@ -193,8 +198,13 @@ function stackLanes(env: ViewSnapshot["briefing"]["environment"]) {
   const to = Date.parse(env.to);
   const at = (hours: number) => new Date(to - hours * 3_600_000).toISOString();
   const refresh = env.lanes.findIndex(({ id }) => id === "refresh");
-  const text = "Thu 22 Oct \u00b7 green";
-  const late = { text, note: "15 days ago", late: true as const };
+  const text = "Thu 22 Oct \u00b7 cancelled";
+  const late = {
+    text,
+    parts: ["Thu 22 Oct \u00b7 ", { text: "cancelled", tone: "neutral" as const }],
+    note: "15 days ago",
+    late: true as const,
+  };
   const days = (env.days ?? []).map(({ from }, index, all) => ({
     from,
     to: all[index + 1]?.from ?? env.to,
