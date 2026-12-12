@@ -17,6 +17,7 @@ import {
   useOpenSelection,
 } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
+import { Icon as Glyph } from "../../components/icons/Icon.js";
 import { Octicon, type OcticonName } from "../../components/icons/Octicon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import type { OpenedContent } from "../../components/opened-body/content.js";
@@ -695,6 +696,7 @@ function ForksTable({
         {current.length > 0 && (
           <details className="rollout-current" id={sectionId("Current")} data-stage="Current">
             <summary data-head>
+              <Glyph name="chevR" size={13} stroke={2.25} className="rollout-chevron" />
               <i aria-hidden="true" />
               <b>Current</b>
               <Count n={current.length} atLeast={partial("Current", projection?.move, forks)} />

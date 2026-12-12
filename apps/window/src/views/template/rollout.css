@@ -415,6 +415,20 @@ a.rollout-tag {
 .rollout-current[open] summary {
   border-bottom: 1px solid var(--border-soft);
 }
+.rollout-chevron {
+  flex: none;
+  margin-right: -2px;
+  color: var(--text-muted);
+  transition: transform 0.12s ease-out;
+}
+.rollout-current[open] .rollout-chevron {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rollout-chevron {
+    transition: none;
+  }
+}
 @media (max-width: 640px) {
   .rollout-track {
     flex-wrap: wrap;
