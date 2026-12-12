@@ -56,6 +56,7 @@ export interface TodayLine {
   headline: string;
   what?: string;
   detail?: string;
+  icon?: "tag" | "bot" | "pr";
   status?: { n: number; word: string; atLeast?: boolean }[];
   forks?: string[];
   proved?: string;
@@ -255,7 +256,7 @@ function groupKey(model: Model, move: ObjectMove, pulls?: PullReads): string {
   return move.item.id;
 }
 
-type RowWords = Pick<TodayLine, "what" | "detail" | "status" | "forks">;
+type RowWords = Pick<TodayLine, "what" | "detail" | "icon" | "status" | "forks">;
 type Described = Pick<TodayLine, "subject" | "headline" | "cause" | "effect" | "steps"> &
   Partial<RowWords>;
 
@@ -531,6 +532,32 @@ function describe(
       return queued.words && member.steps[0]
         ? { ...base, headline: plain(item.title), detail: member.steps[0] }
         : { ...base, headline: plain(item.title) };
+    case "template-pr": {
+      if (!queued.prClass || !queued.prTitle)
+        return { ...base, headline: plain(item.title) };
+      const version = queued.prClass === "release"
+        ? /\brelease\s+v?(\d+(?:\.\d+)+(?:[-+][\dA-Za-z.-]+)?)/i.exec(queued.prTitle)?.[1]
+        : undefined;
+      const what = queued.prClass === "release"
+        ? version
+          ? `Release ${version}`
+          : "Release PR"
+        : queued.prClass === "dependabot"
+          ? "Dependabot PR"
+          : "Other PR";
+      const icon = queued.prClass === "release"
+        ? "tag" as const
+        : queued.prClass === "dependabot"
+          ? "bot" as const
+          : "pr" as const;
+      return {
+        ...base,
+        what,
+        detail: queued.prTitle,
+        icon,
+        headline: what,
+      };
+    }
     default:
       return { ...base, headline: plain(item.title) };
   }

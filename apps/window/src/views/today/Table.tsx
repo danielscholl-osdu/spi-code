@@ -152,6 +152,7 @@ type Tally = NonNullable<NonNullable<TodayLine["rollout"]>["tally"]>;
 
 function iconOf(line: TodayLine, member: TodayMember | undefined) {
   const held = member ?? line.members[0];
+  if (line.icon) return line.icon;
   if (line.what === "Main") return "branch" as const;
   if (held?.station) return FIGURE_ICONS[held.station];
   if (held?.home === "security") return "shield" as const;

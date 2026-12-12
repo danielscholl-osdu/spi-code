@@ -822,6 +822,7 @@ export const TodayLineSchema = z.strictObject({
   headline: z.string(),
   what: z.string().optional(),
   detail: z.string().optional(),
+  icon: z.enum(["tag", "bot", "pr"]).optional(),
   status: z.array(TodayStatusSchema).min(1).max(2).optional(),
   forks: z.array(z.string()).optional(),
   /** A short cause the read proved, beside the headline. */
