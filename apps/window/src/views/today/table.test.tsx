@@ -2409,7 +2409,7 @@ describe("Forks on the 16 Nov sweep", () => {
     "1 · 8h ›",
     "0 open",
     "0 open",
-    "· none open",
+    "0 open",
   ];
   const but = (changes: Record<number, string>) => FILE.map((text, at) => changes[at] ?? text);
   it.each([

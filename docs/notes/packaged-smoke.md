@@ -175,8 +175,8 @@ The supervision step pins services under the legacy `spi-code.sidebar.pins` key 
 start; the pins store reads that key live while `.v4`, `.v3` and `.v2` are absent and migrates
 its services into `.v4` once, so it must never persist the seed on read, and every smoke step that
 writes `.v4` restores it (removes it when it was absent).
-After the captures, `smoke-contrast.ts` measures every visible text on Today (Nov 6, its sweep popover
-and the three mornings), Upstream, the Line sheet, both Detail forms and Settings' three sections at
+After the captures, `smoke-contrast.ts` measures every visible text on Today (Nov 6, its Forks tab,
+its sweep popover and the three mornings), Upstream, the Line sheet, both Detail forms and Settings' three sections at
 1440 px, in Warm and Neutral, light and dark, at rest and with every `:hover` target in the style
 sheets forced through CDP. It composites each text's ancestors and fails under AA, on unmeasured
 text, and on a view that measured nothing of its own; the exclusions are listed in the file and
@@ -222,3 +222,7 @@ The history keys are sent with Electron's `webContents.sendInputEvent`, which re
 Today's flow draws its narrow rail, turn and arrows as real aria-hidden elements, not pseudo-elements, so the smoke's rail rule (`smoke-flow-rail.ts`) can measure them with getBoundingClientRect. A CSS-only arrow would be invisible to it.
 
 At a fractional display scale (`--force-device-scale-factor=1.25` or 1.5, which proves a scale without changing Windows settings) a 1 px border reads back as 0.8 or 0.667 px, because Chromium draws it in whole device pixels; the header rule is checked as `rule * devicePixelRatio`. `innerWidth` is rounded while `visualViewport.width` is not (1441.6 at 125%), and DOMRect edges carry float32 noise, so geometry edges allow 0.02 px. Windows sizes the window in whole device pixels, so `innerWidth` reads up to 2 px off the size asked for (902 for 900 at 125%) and the resize waits use `viewportNear`; `setContentSize` throws "conversion failure" on a fractional size, so a flow-width correction goes through `flowViewport`; a pane's CSS bottom can round a device row past the capture, which `stitchPane` clamps; and at 125% a whole window size may never draw Today's 520 centre or Upstream's 840 flow exactly, so the window takes the first size not under it. `pnpm smoke -- --force-device-scale-factor=1.25` runs the whole smoke at 125% unpackaged.
+
+The unbundled smoke writes its report and `views/` beside `$TMPDIR/spi-code-smoke.json`, which every
+worktree on the machine shares; set `SPI_CODE_SMOKE_REPORT` to a path of your own before reading its
+captures, or you may be looking at another worktree's run.

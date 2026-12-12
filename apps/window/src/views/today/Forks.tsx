@@ -290,12 +290,12 @@ function stationCell(
   if (!unread && station?.state === "in-progress") return chip(RUNNING);
   if (unread || !station) return { value: station?.pr ? "1+" : "?", unread: true };
   const word = station.word.trim();
-  if (id === "upstream")
-    return {
-      value: /^sync current$/i.test(word) ? "0 behind" : (/^\d+ behind/.exec(word)?.[0] ?? word),
-      quiet: true,
-      unread,
-    };
+  if (id === "upstream") {
+    const value = /^sync current$/i.test(word)
+      ? "0 behind"
+      : (/^\d+ behind/.exec(word)?.[0] ?? word);
+    return { value, quiet: !/^[1-9]\d* behind$/.test(value), unread };
+  }
   if (id === "main")
     return station.state === "green"
       ? chip({ tone: "ok", glyph: "✓", text: "Passing" })
@@ -342,9 +342,12 @@ function issuesCell(fork: string, issues: ForkIssues): ForkCell {
   const text = (figure: IssueFigure) => (figure ? `${figure.n}${figure.atLeast ? "+" : ""}` : "?");
   const none = !issues.partial && !issues.human?.n && !issues.other?.n;
   const retained = issues.source === "retained";
+  if (none)
+    return retained
+      ? { value: "?", unread: true, gap: `${fork}'s issues this sweep` }
+      : { value: "0", quiet: true, unread: false };
   return {
-    value: none ? "·" : `${text(issues.human)} · ${text(issues.other)}`,
-    quiet: !issues.human?.n,
+    value: `${text(issues.human)} · ${text(issues.other)}`,
     unread: retained || issues.partial,
     ...(retained
       ? {
@@ -419,10 +422,14 @@ function Cell({
       {chip.text}
     </span>
   ) : (
-    <span className={quiet ? "forks-quiet" : undefined} title={title}>
-      {value === "·" ? <span aria-hidden="true">·</span> : value}
+    <span
+      className={
+        quiet ? "forks-quiet" : !unread && /[1-9]/.test(value ?? "") ? "forks-count" : undefined
+      }
+      title={title}
+    >
+      {value}
       {value === "0" && <span className="visually-hidden"> open</span>}
-      {value === "·" && <span className="visually-hidden"> none open</span>}
     </span>
   );
   if (column === "release" && !unread && !quiet)

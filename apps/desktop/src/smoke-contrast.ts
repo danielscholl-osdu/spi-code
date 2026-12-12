@@ -820,6 +820,11 @@ const UPSTREAM_STAGES = [
   ["synced", "upstream-synced"],
   ["queued", "upstream-queued"],
 ] as const;
+const FORKS_QUIET = [
+  { selector: "span.forks-quiet", text: "0" },
+  { selector: "span.forks-chip[data-tone=ok]", text: "Passing" },
+];
+const FORKS: Required = { rest: FORKS_QUIET, hover: FORKS_QUIET };
 const FIND_UNPINNED = "partition";
 const SHORTCUT = process.platform === "darwin" ? "⌘⇧P" : "Ctrl+Shift+P";
 /** The pin control, measured as a graphic by its name. */
@@ -1113,6 +1118,11 @@ export async function assertRenderedContrast(
     );
     await shade({ palette: "warm", theme: "light" });
     await everyShade("today", ".today", PINNED);
+    await js('location.hash = "#today/forks"');
+    await rendered(window, 'document.querySelector("[data-section=forks] tr[data-fork]")');
+    await everyShade("forks", "[data-section=forks]", FORKS);
+    await js('location.hash = "#today"');
+    await rendered(window, '!document.querySelector("[data-section=forks]")');
     const sweepRequired = { selector: "capsule-sweep-text", text: "1 failed" };
     await everyShade("footer-sweep", "[data-slot=sidebar-footer] [data-sweep-line]", {
       rest: [sweepRequired],

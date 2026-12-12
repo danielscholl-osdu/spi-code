@@ -30,16 +30,19 @@
 .forks-chip { padding: 1px 5px; border-radius: 4px; }
 .forks-chip[data-tone="bad"] { background: var(--error-surface); color: var(--error-text); }
 .forks-chip[data-tone="warn"] { background: var(--warning-surface); color: var(--warning-text); }
-.forks-chip[data-tone="ok"] { background: var(--success-surface); color: var(--success-text); }
+.forks-chip[data-tone="ok"] { padding: 0; color: var(--success-text); }
 .forks-chip[data-tone="work"] { background: var(--work-surface); color: var(--work); }
-.forks-quiet { color: var(--text-muted); }
+.forks-quiet { color: var(--placeholder); }
+.forks-count { color: var(--text-strong); font-weight: 600; }
 .forks-unread { display: inline-flex; align-items: center; gap: 4px; color: var(--warning-text); }
 .forks-reading { padding: 1px 4px; border-radius: 4px; font-size: var(--text-sm); }
 .forks-reading[data-state="stopped"] { color: var(--error-text); background: var(--error-surface); }
 .forks-reading[data-state="waiting-on-person"] { color: var(--warning-text); background: var(--warning-surface); }
-.forks-go { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.forks-go { padding: 0; border: 0; background: transparent; color: var(--text-strong); font: inherit; font-weight: 600; cursor: pointer; }
+.forks-go .forks-quiet { font-weight: 400; }
 .forks-go:hover { text-decoration: underline; }
 .forks-scroll [data-dim] .forks-chip { color: var(--text-muted); background: none; }
+.forks-scroll [data-dim] :is(.forks-count, .forks-go) { color: var(--text-muted); }
 .forks-scroll thead [data-column]:not([data-dim]) { color: var(--text-strong); }
 .forks-col-sub { display: block; color: var(--text-muted); font-weight: 400; }
 .forks-fold { display: flex; align-items: center; gap: 5px; width: 100%; padding: 0 6px; border: 0; background: transparent; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
