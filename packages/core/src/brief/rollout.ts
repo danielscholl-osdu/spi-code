@@ -5,6 +5,7 @@ import type { CoreContext } from "../context.js";
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
 import { settledDone } from "../model/settled.js";
+import { SINGLETON_REASON } from "../model/template-proof.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
 
@@ -214,6 +215,18 @@ function withStatus(
   return status ? { status } : {};
 }
 
+// A stopped fork's fix PR alone at the shared marker: it can only be reviewed on its own on GitHub.
+function loneRecovery(r: RolloutModel): (RolloutFork & { pr: NonNullable<RolloutFork["pr"]> }) | undefined {
+  const lone = r.forks.filter(
+    (fork) => fork.stop?.state === "recovering" && fork.gateReasons?.["not read"] === SINGLETON_REASON,
+  );
+  const [fork] = lone;
+  return lone.length === 1 && fork?.pr ? { ...fork, pr: fork.pr } : undefined;
+}
+
+const loneHeadline = ({ service, pr }: { service: string; pr: { number: number } }) =>
+  `Review ${service} #${pr.number} on its own on GitHub`;
+
 export function rolloutMove(r: RolloutModel): RolloutMove {
   const atLeast = lowerBound(r);
   const of = (forks: readonly RolloutFork[]) => ({
@@ -323,15 +336,18 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
             : r.next === "release"
               ? "Rollout done"
               : "Nothing ready yet";
+  const lone = r.next === "wait" && headline === "Nothing ready yet" ? loneRecovery(r) : undefined;
   return {
     next: r.next,
-    headline,
+    headline: lone ? loneHeadline(lone) : headline,
     line:
       r.next === "env"
         ? "The move returns when the environment is ready"
         : r.next === "release"
           ? `${releasedText(r)} of ${r.total} released`
-          : "",
+          : lone
+            ? "Its fix PR is the only one from its marker, so no group proves its diff: review it on its own"
+            : "",
     count: 0,
     forks: [],
     atLeast,
@@ -411,7 +427,7 @@ function rolloutChanges(r: RolloutModel) {
   const targetAt = r.changes.findIndex(({ change }) => change.sha === r.target.sha);
   if (targetAt < 0 || r.changes.some(({ consequences }) => consequences === null))
     return undefined;
-  return r.changes.map(({ change, consequences }, at) => {
+  const rows = r.changes.map(({ change, consequences }, at) => {
     const reaches: { text: string; tone: "quiet" | "hot" | "deploys" }[] = (
       consequences ?? []
     ).map((text) => ({
@@ -431,8 +447,19 @@ function rolloutChanges(r: RolloutModel) {
         : {}),
       ...(change.sha === r.target.sha ? { target: true } : {}),
       reaches,
+      templateOnly: consequences?.length === 0,
     };
   });
+  // Below the target, a run of template-only changes folds into the change before it, as "+n template only".
+  const shown: (Omit<(typeof rows)[number], "templateOnly"> & { folded?: number; more?: string })[] = [];
+  for (const [at, { templateOnly, ...row }] of rows.entries()) {
+    const anchor = shown.at(-1);
+    if (at > targetAt && templateOnly && anchor) anchor.folded = (anchor.folded ?? 0) + 1;
+    else shown.push(row);
+  }
+  return shown.map(({ folded, ...row }) =>
+    folded ? { ...row, more: `+${folded} template only` } : row,
+  );
 }
 
 function rolloutSections(r: RolloutModel) {
@@ -467,7 +494,9 @@ function markerTag(r: RolloutModel, fork: RolloutFork) {
     ) {
       const position = labelPosition(fork.position.label);
       if (!position) return undefined;
-      const marker = `+${position.ahead}`;
+      const reviewed = labelPosition(review.label);
+      const marker =
+        reviewed && reviewed.tag !== position.tag ? fork.position.label : `+${position.ahead}`;
       return {
         text: `from ${marker}`,
         reason: `Moves from ${fork.position.label}: reviewed on its own`,
@@ -615,6 +644,9 @@ function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
         : []),
     ];
   }
+  const lone = move.next === "wait" ? loneRecovery(r) : undefined;
+  if (lone && move.headline === loneHeadline(lone))
+    return [{ label: `${lone.service} #${lone.pr.number} files`, url: `${lone.pr.url}/files`, kind: "pr" as const }];
   if (move.next === "rerun") {
     const failed = r.envReruns[0]?.url;
     return failed

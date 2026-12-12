@@ -58,6 +58,9 @@ const githubCurrent = (reads: readonly ReadRecord[] | undefined, repo: string) =
 const allCurrent = (reads: readonly ReadRecord[] | undefined, objects: readonly string[]) =>
   objects.every((object) => templateReadCurrent(reads, object));
 
+/** Why a fork's PR alone at its marker stays off the review list: no group proves its delta. */
+export const SINGLETON_REASON = "a singleton cannot prove a shared delta";
+
 function add(gates: string[], reasons: Record<string, string>, gate: string, reason = gate) {
   if (!gates.includes(gate)) gates.push(gate);
   reasons[gate] ??= reason;
@@ -287,7 +290,7 @@ export function assessTemplateProofs(
     for (const item of deltas) {
       const { row, assessment } = item;
       if (complete && !tied && group.length === 1 && !singleton) {
-        add(assessment.gates, assessment.reasons, "not read", "a singleton cannot prove a shared delta");
+        add(assessment.gates, assessment.reasons, "not read", SINGLETON_REASON);
       }
       out[row.service] = assessment;
     }

@@ -129,12 +129,13 @@ function with309(body: ViewSnapshot = snapshot()) {
   if (!line) throw new Error("6 Nov holds osdu-spi's release PR in To do");
   const reading = body.readings.find(({ anchor }) => anchor.kind === "engineering")?.content;
   if (!reading) throw new Error("6 Nov has the engineering reading");
+  reading.folded = "On osdu-spi: PR #309 chore: release 2.1.0 · review required.";
   return { body, line, reading };
 }
 
 /** Every row on the Template tab that draws osdu-spi's #309. */
 const drawing309 = () =>
-  [...container.querySelectorAll<HTMLElement>(".template .yours-row")].filter(
+  [...container.querySelectorAll<HTMLElement>(".template :is(.yours-row, .place-folded)")].filter(
     (row) => row.textContent?.includes("PR #309") || holding(RELEASE_309).includes(row),
   );
 

@@ -470,6 +470,13 @@ describe("template review proof", () => {
     });
     expect(merged.model.rollout?.mergeNext.map(({ service }) => service)).toContain("legal");
 
+    const stale = await collectedLiveModel(approvedFacts, (path) => {
+      if (!proofRepo(path, "legal") || !path.includes("/reviews?")) return undefined;
+      return [{ commit_id: "old-head".padEnd(40, "0"), state: "APPROVED" }];
+    });
+    expect(legalFrom(stale.model).gates).toContain("stale");
+    expect(stale.model.rollout?.mergeNext.map(({ service }) => service)).not.toContain("legal");
+
     const blocked = await collectedLiveModel(approvedFacts, (path) => {
       if (proofRepo(path, "legal") && path.includes("/pulls/") && !path.includes("/reviews"))
         return {

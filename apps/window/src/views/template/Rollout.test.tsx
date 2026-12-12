@@ -296,12 +296,22 @@ it("draws an old snapshot without the optional facts and without errors", async 
   await mount(ViewSnapshotSchema.parse(body));
   expect(container.querySelector(".rollout-move")).toBeNull();
   expect(rowsIn("Not read")).toEqual(["partition", "entitlements", "legal", "schema", "storage"]);
+  const count = (stage: string) => section(stage)?.querySelector(".rollout-count");
+  expect(count("Deliver")?.querySelector("[aria-hidden]")?.textContent).toBe("7+");
+  expect(count("Not read")?.textContent).toBe("5");
   if (visual?.kind !== "rollout") throw new Error("16 Nov is a rollout");
   visual.projection = structuredClone(projection1116.projection);
+  for (const fork of visual.projection.forks) {
+    if (fork.service === "partition") Object.assign(fork, { stage: "pr-open", prTarget: "older" });
+    if (fork.service === "entitlements")
+      Object.assign(fork, { stage: "pr-open", prTarget: "current" });
+  }
   await act(async () => root.unmount());
   root = createRoot(container);
   await mount(ViewSnapshotSchema.parse(body));
-  expect(rowsIn("Deliver")).toEqual(expect.arrayContaining(["indexer", "unit"]));
+  expect(rowsIn("Deliver")).toEqual(expect.arrayContaining(["partition", "indexer", "unit"]));
+  expect(rowsIn("Review")).toEqual(["entitlements"]);
+  expect(count("Deliver")?.textContent).toBe(String(rowsIn("Deliver").length));
   expect(
     all('.rollout-row[data-fork="indexer"], .rollout-row[data-fork="storage"]').map((row) =>
       [...row.querySelectorAll(".rollout-mark")].map((mark) => mark.getAttribute("title")),

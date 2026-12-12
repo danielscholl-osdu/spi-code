@@ -92,9 +92,10 @@ export function rolloutStages(
   if (!visual) return [];
   if (visual.projection?.stages) return visual.projection.stages;
   if (visual.projection)
-    return visual.projection.forks.map(({ service, stage }) => ({
+    return visual.projection.forks.map(({ service, stage, prTarget }) => ({
       service,
-      stage: LEGACY_STAGE[stage],
+      stage:
+        prTarget === "older" && LEGACY_STAGE[stage] === "Review" ? "Deliver" : LEGACY_STAGE[stage],
     }));
   return visual.slots.map(({ service, state }) => ({
     service,
@@ -318,8 +319,8 @@ export function StatusLine({ projection }: { projection: Projection | undefined 
 }
 
 /** A stage's count is a floor while core could not read some forks; Not read's own count is exact. */
-const partial = (stage: Stage, move: Projection["move"] | undefined) =>
-  !!move?.atLeast && stage !== "Not read";
+const partial = (stage: Stage, move: Projection["move"] | undefined, forks: readonly Fork[]) =>
+  stage !== "Not read" && (move ? move.atLeast : forks.some((fork) => fork.stage === "Not read"));
 
 function Count({ n, atLeast }: { n: number; atLeast: boolean }) {
   if (!atLeast) return <span className="rollout-count">{n}</span>;
@@ -357,13 +358,13 @@ function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move
           data-move={held.some((fork) => move?.forks.includes(fork)) || undefined}
           style={{ flexGrow: held.length }}
           title={`${stage}: ${held.join(", ")}`}
-          aria-label={`${partial(stage, move) ? "At least " : ""}${held.length} ${stage}: ${held.join(", ")}`}
+          aria-label={`${partial(stage, move, forks) ? "At least " : ""}${held.length} ${stage}: ${held.join(", ")}`}
           onClick={() => jump(stage)}
         >
           <span className="rollout-seg-label">
             <b>
               {held.length}
-              {partial(stage, move) && "+"}
+              {partial(stage, move, forks) && "+"}
             </b>{" "}
             {stage}
           </span>
@@ -677,7 +678,7 @@ function ForksTable({
               <h4 className="rollout-section" tabIndex={-1} data-head>
                 <i aria-hidden="true" />
                 <b>{stage}</b>
-                <Count n={held.length} atLeast={partial(stage, projection?.move)} />
+                <Count n={held.length} atLeast={partial(stage, projection?.move, forks)} />
                 {note && (
                   <span className="rollout-section-note">
                     {section?.held && <Mark icon="pause" tone="muted" word="Held" />}
@@ -696,7 +697,7 @@ function ForksTable({
             <summary data-head>
               <i aria-hidden="true" />
               <b>Current</b>
-              <Count n={current.length} atLeast={partial("Current", projection?.move)} />
+              <Count n={current.length} atLeast={partial("Current", projection?.move, forks)} />
               {fold && <span className="rollout-section-note">{fold}</span>}
             </summary>
             {current.map((fork) => (

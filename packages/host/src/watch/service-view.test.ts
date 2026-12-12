@@ -580,7 +580,7 @@ it("gives each fork due a template dispatch one To do row that opens Template", 
     tone: "warn",
     what: "Template sync",
     notes: [{ text: "Template 1a4730d not synced yet" }],
-    status: [{ count: { n: 1, atLeast: true }, word: "to do" }],
+    status: [{ count: { n: 1, atLeast: false }, word: "to do" }],
     place: "template",
     deadline: expect.objectContaining({ at: "2026-11-17T08:00:00.000Z" }),
   });

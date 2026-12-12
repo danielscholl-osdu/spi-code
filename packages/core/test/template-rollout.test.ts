@@ -13,7 +13,7 @@ import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel } from "../src/model/index.js";
-import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
+import type { ReachingChange, RolloutFork, RolloutModel } from "../src/model/rollout.js";
 import { heldBecause, heldGates } from "../src/model/template.js";
 import { fixtureContext } from "./briefing-setup.js";
 import sweep1106 from "./fixtures/upstream-1106.json";
@@ -342,61 +342,67 @@ describe("template rollout move", () => {
     expect(projection.status).not.toHaveProperty("last");
   });
 
-  test("6 Nov keys review sections, rows and links to each fork's marker position", () => {
-    const facts = novemberFacts();
-    for (const repo of Object.values(facts.github.data?.repos ?? {})) {
-      for (const pr of repo.prs) {
-        if (!pr.head.startsWith("template-sync/")) continue;
-        pr.reviewDecision = "REVIEW_REQUIRED";
-        pr.mergeState = "CLEAN";
+  test.each([
+    ["v1.5.0 +3", "from +3"],
+    ["v1.3.0 +5", "from v1.3.0 +5"],
+  ])(
+    "6 Nov keys review sections, rows and links to each fork's marker position, from %s",
+    (label, text) => {
+      const facts = novemberFacts();
+      for (const repo of Object.values(facts.github.data?.repos ?? {})) {
+        for (const pr of repo.prs) {
+          if (!pr.head.startsWith("template-sync/")) continue;
+          pr.reviewDecision = "REVIEW_REQUIRED";
+          pr.mergeState = "CLEAN";
+        }
       }
-    }
-    const template = facts.template.data;
-    const marker = repo(facts, "partition").marker;
-    const compare = marker ? template?.compares[marker] : undefined;
-    if (!template || !marker || !compare) throw new Error("6 Nov has a template position");
-    template.latestTag = "v2.0.0";
-    template.mainAhead = 8;
-    compare.label = "v1.5.0 +11";
-    const otherMarker = "another-template-position";
-    template.compares[otherMarker] = {
-      ...structuredClone(compare),
-      marker: otherMarker,
-      label: "v1.5.0 +3",
-      aheadBy: 11,
-    };
-    repo(facts, "partition").marker = otherMarker;
-    const reviewed = novemberRollout(facts, true);
-    const projection = rolloutProjection(reviewed);
+      const template = facts.template.data;
+      const marker = repo(facts, "partition").marker;
+      const compare = marker ? template?.compares[marker] : undefined;
+      if (!template || !marker || !compare) throw new Error("6 Nov has a template position");
+      template.latestTag = "v2.0.0";
+      template.mainAhead = 8;
+      compare.label = "v1.5.0 +11";
+      const otherMarker = "another-template-position";
+      template.compares[otherMarker] = {
+        ...structuredClone(compare),
+        marker: otherMarker,
+        label,
+        aheadBy: 11,
+      };
+      repo(facts, "partition").marker = otherMarker;
+      const reviewed = novemberRollout(facts, true);
+      const projection = rolloutProjection(reviewed);
 
-    expect(projection.status).toEqual({
-      state: "rolling",
-      since: "2026-11-06T08:03:42Z",
-      last: "The rollout started",
-    });
-    // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
-    // a campaign merge fell outside it: the wave holds and no PR links are offered.
-    expect(reviewed.hold).toEqual([
-      { service: "partition", reason: "merge history not read", atLeast: true },
-    ]);
-    expect(projection.move).toMatchObject({
-      next: "wait",
-      headline: "Held: partition, merge history not read",
-      atLeast: true,
-    });
-    expect(projection.move.links).toBeUndefined();
-    expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +80" }]);
-    expect(projection.rows).toEqual([
-      {
-        service: "partition",
-        tag: {
-          text: "from +3",
-          reason: "Moves from v1.5.0 +3: reviewed on its own",
-          off: false,
+      expect(projection.status).toEqual({
+        state: "rolling",
+        since: "2026-11-06T08:03:42Z",
+        last: "The rollout started",
+      });
+      // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
+      // a campaign merge fell outside it: the wave holds and no PR links are offered.
+      expect(reviewed.hold).toEqual([
+        { service: "partition", reason: "merge history not read", atLeast: true },
+      ]);
+      expect(projection.move).toMatchObject({
+        next: "wait",
+        headline: "Held: partition, merge history not read",
+        atLeast: true,
+      });
+      expect(projection.move.links).toBeUndefined();
+      expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +80" }]);
+      expect(projection.rows).toEqual([
+        {
+          service: "partition",
+          tag: {
+            text,
+            reason: `Moves from ${label}: reviewed on its own`,
+            off: false,
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    },
+  );
 
   test("Compare names the full positions when their tags differ", () => {
     const rollout = structuredClone(novemberRollout());
@@ -464,6 +470,41 @@ describe("template rollout move", () => {
     const value = structuredClone(novemberRollout());
     edit(value);
     verify(rolloutProjection(value));
+  });
+
+  test("folds each run of template-only changes below the target into the change before it", () => {
+    const rollout = structuredClone(novemberRollout());
+    const [target] = rollout.changes;
+    if (!target || !rollout.head) throw new Error("6 Nov has a target change and a head");
+    const change = (n: number, consequences: ReachingChange["consequences"]): ReachingChange => ({
+      change: { ...target.change, sha: `change-${n}`, title: `change ${n}`, pr: n },
+      consequences,
+      paths: [],
+    });
+    rollout.head.ahead = 81;
+    rollout.changes = [
+      change(81, []),
+      target,
+      change(79, []),
+      change(78, []),
+      change(77, ["workflows"]),
+      change(76, []),
+      change(75, ["images"]),
+    ];
+
+    expect(
+      rolloutProjection(rollout).changes?.map(({ step, title, target, more }) => ({
+        step,
+        title,
+        ...(target ? { target } : {}),
+        ...(more ? { more } : {}),
+      })),
+    ).toEqual([
+      { step: "+81", title: "change 81" },
+      { step: "+80", title: target.change.title, target: true, more: "+2 template only" },
+      { step: "+77", title: "change 77", more: "+1 template only" },
+      { step: "+75", title: "change 75" },
+    ]);
   });
 
   test("6 Nov leaves changes absent when their paths are not read", () => {

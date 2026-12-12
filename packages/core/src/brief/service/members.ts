@@ -24,10 +24,10 @@ export function forkMembers(
   finished: (url: string | undefined) => boolean = () => false,
 ): ForkMember[] {
   const found = new Map<string, ForkMember>();
-  const add = (line: TodayLine, id: string, n: number, member?: TodayMember) => {
+  const add = (line: TodayLine, id: string, n: number, member?: TodayMember, exact = false) => {
     if (found.has(id) || finished(member?.primary?.url)) return;
     const word = line.status?.[0]?.word ?? (line.section === "blocked" ? "blocked" : "to do");
-    const atLeast = line.status?.[0]?.atLeast ?? false;
+    const atLeast = !exact && (line.status?.[0]?.atLeast ?? false);
     const held = heldFrom(id, member);
     found.set(id, {
       id,
@@ -52,7 +52,7 @@ export function forkMembers(
         member,
       );
     if (own.length > 0 || !line.forks?.includes(fork)) continue;
-    if (line.rollout) add(line, `rollout:${fork}`, first?.n === 0 ? 0 : 1);
+    if (line.rollout) add(line, `rollout:${fork}`, first?.n === 0 ? 0 : 1, undefined, first?.n !== 0);
     else if (first?.n === 1 && members[0]) add(line, members[0].id, 1, members[0]);
   }
   return [...found.values()];

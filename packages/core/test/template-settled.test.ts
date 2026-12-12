@@ -1968,7 +1968,15 @@ describe("a stopped rollout recovers forward", () => {
     expect(lone.rollout.reviewNext).toEqual([]);
     expect(lone.rollout.dispatchNext).toEqual([]);
     expect(lone.rollout.next).toBe("wait");
-    expect(rolloutMove(lone.rollout).headline).toBe("Nothing ready yet");
+    const fix = required(lone.at(SERVICE).pr);
+    expect(rolloutProjection(lone.rollout).move).toMatchObject({
+      next: "wait",
+      headline: `Review ${SERVICE} #${fix.number} on its own on GitHub`,
+      line: "Its fix PR is the only one from its marker, so no group proves its diff: review it on its own",
+      count: 0,
+      forks: [],
+      links: [{ label: `${SERVICE} #${fix.number} files`, url: `${fix.url}/files`, kind: "pr" }],
+    });
   });
 
   test("several stopped forks recover on their own, keeping the stop's time and the wave numbers", async () => {
