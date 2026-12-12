@@ -121,7 +121,7 @@ export interface TemplateModel {
   waiting: number;
   behindNoPr: number;
   unmeasured: number;
-  changes: (TemplateChange & { forks: number; missing: string[] })[];
+  changes: (TemplateChange & { forks: number; label?: string; missing: string[] })[];
   commits: number;
   steps: TemplateStep[];
   // Forks on the newest release or past it, of the forks whose position was read.
@@ -202,15 +202,16 @@ export function templateMarkerRead(
   );
 }
 
-function targetLabel(
+export function targetLabel(
   facts: TemplateFacts,
   sha: string,
-  newer: number,
+  newer: number | undefined,
   fallback: string,
 ): string {
   const collected = facts.targets?.[sha] ?? facts.compares[sha]?.label;
   if (collected) return collected;
-  if (!facts.latestTag || facts.mainAhead === undefined) return fallback;
+  if (newer === undefined || newer < 0 || !facts.latestTag || facts.mainAhead === undefined)
+    return fallback;
   const ahead = facts.mainAhead - newer;
   if (ahead < 0) return fallback;
   return ahead > 0 ? `${facts.latestTag} +${ahead}` : facts.latestTag;
@@ -596,7 +597,19 @@ export function buildTemplate(
     )
     .map((c) => {
       const lacking = missing.get(c.sha) ?? [];
-      return { ...c, forks: lacking.length, missing: lacking };
+      const at = target.history.indexOf(c.sha);
+      const label = targetLabel(
+        facts ?? { compares: {} },
+        c.sha,
+        at >= 0 ? at : undefined,
+        "",
+      );
+      return {
+        ...c,
+        forks: lacking.length,
+        ...(label ? { label } : {}),
+        missing: lacking,
+      };
     })
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 

@@ -439,8 +439,12 @@ function Changes({ changes }: { changes: NonNullable<Projection["changes"]> }) {
         {changes.map((change) => (
           <div className="rollout-change" key={`${change.step} ${change.title}`}>
             <span className="rollout-step">
-              {change.step}
-              {change.target && <Mark icon="goal" tone="muted" word="The target" />}
+              {change.step && (
+                <>
+                  {change.step}
+                  {change.target && <Mark icon="goal" tone="muted" word="The target" />}
+                </>
+              )}
             </span>
             <span className="rollout-change-title">
               {plainTitle(change.title)}
