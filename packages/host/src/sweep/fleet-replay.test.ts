@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -77,7 +78,7 @@ afterEach(async () => {
   await service?.stop();
   service = undefined;
   db.close();
-  rmSync(appData, { recursive: true, force: true });
+  await rm(appData, { recursive: true, force: true });
 });
 
 const onError = (error: unknown) => {
@@ -167,6 +168,7 @@ function release(view: ViewSnapshot) {
 it("saves and inspects 17 discovered forks from a 13-fork startup fleet", async () => {
   expect(startup.fleet.forks).toHaveLength(13);
   const { view, routes } = await replay();
+  expect(view.services).toHaveLength(17);
   expect(view.services?.map(({ service }) => service)).toEqual(
     discovered.map(({ service }) => service),
   );
