@@ -326,7 +326,7 @@
   text-align: right;
   white-space: nowrap;
 }
-.yours-when > .today-gap {
+.yours-when > .today-gap:not(:last-child) {
   margin-right: 6px;
 }
 .today .yours-when > .today-gap:is(:hover, :focus-visible)::after {
