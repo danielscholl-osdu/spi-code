@@ -7,8 +7,7 @@ import { assertSmokeGeometry, type SmokeGeometry } from "./smoke-geometry.js";
 import {
   assertDrawnMembers,
   assertMorningEvidence,
-  EXPECTED_SIDEBAR_COUNTS,
-  EXPECTED_TODAY_COUNTS,
+  expectedSidebarCount,
   MORNING_SURFACES,
   type MorningEvidence,
 } from "./smoke-mornings.js";
@@ -492,12 +491,23 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
 }
 
 /**
- * Qualifiers 2 to 7: Today's calm sentence, the sidebar's Today count, the member rows Blocked and
- * To do draw, the members of the fixture's lines, and "acknowledged <cursor> · seen
- * <cursor> · since <n>" from the acknowledgement and the snapshot, then core's count.
+ * Qualifiers 2 to 8: Today's calm sentence, the sidebar's Today count, the member rows Blocked and
+ * To do draw, the members of the fixture's lines, "acknowledged <cursor> · seen <cursor> · since
+ * <n>" from the acknowledgement and the snapshot, core's count, and the snapshot's independent
+ * Status count.
  */
 function assertAcknowledgedToday(qualifiers: readonly string[]): void {
-  const [, , verdict = "", pip = "", drawn = "", members = "", seen = "", core = ""] = qualifiers;
+  const [
+    ,
+    ,
+    verdict = "",
+    pip = "",
+    drawn = "",
+    members = "",
+    seen = "",
+    core = "",
+    expected = "",
+  ] = qualifiers;
   assert(
     /^acknowledged (\d+) · seen \1 · since 0$/.test(seen),
     `Today is not after an acknowledgement with nothing new: ${seen}`,
@@ -505,15 +515,15 @@ function assertAcknowledgedToday(qualifiers: readonly string[]): void {
   assert.equal(verdict, "", `Today says nothing is yours above its rows: ${verdict}`);
   assert(/^(?:\d+\+?)?$/.test(pip), `Missing Today count: ${pip}`);
   assertDrawnMembers(drawn, members, "today-acknowledged");
-  assert(/^\d+$/.test(core), `Missing core Today count: ${core}`);
-  const drawnCount = EXPECTED_SIDEBAR_COUNTS.acknowledged;
+  assert(/^[1-9]\d*$/.test(core), `Missing core Today count: ${core}`);
+  assert(/^[1-9]\d*$/.test(expected), `Missing expected Today count: ${expected}`);
+  const drawnCount = expectedSidebarCount(Number(expected), true);
   assert.equal(
     pip,
     drawnCount,
-    `Sidebar Today count ${pip} differs from literal Status ${drawnCount}`,
+    `Sidebar Today count ${pip} differs from snapshot Status ${drawnCount}`,
   );
-  const expected = String(EXPECTED_TODAY_COUNTS.acknowledged);
-  assert.equal(core, expected, `Core Today count ${core} differs from literal Status ${expected}`);
+  assert.equal(core, expected, `Core Today count ${core} differs from snapshot Status ${expected}`);
 }
 
 export function assertSmokeViews(value: unknown): asserts value is SmokeShot[] {

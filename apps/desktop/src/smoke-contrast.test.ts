@@ -283,3 +283,14 @@ it.each([
   expect(measures(needed, { selector: "span.service-result-running", text })).toBe(matched);
   expect(measures(needed, { selector: "span.service-result", text })).toBe(false);
 });
+
+it.each([
+  ["3+", true],
+  ["14", true],
+  ["none", false],
+  ["", false],
+])("matches a pattern-based required badge text: %s", (text, matched) => {
+  const needed = { selector: "sidebar-mark[data-tone=error]", text: /^\d+\+?$/ };
+  expect(measures(needed, { selector: "span.sidebar-mark[data-tone=error]", text })).toBe(matched);
+  expect(measures(needed, { selector: "span.sidebar-mark[data-tone=warning]", text })).toBe(false);
+});

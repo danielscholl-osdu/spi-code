@@ -17,13 +17,13 @@ import { type SmokeGeometry, viewportNear, widthNotUnder } from "./smoke-geometr
 import {
   assertMorningEvidence,
   DRAWN_MEMBERS,
-  EXPECTED_TODAY_COUNTS,
   lineMembersText,
   MORNING_SURFACES,
   type Morning,
   type MorningEvidence,
   membersText,
   morningSections,
+  snapshotTodayCount,
   TODAY_HASHES,
 } from "./smoke-mornings.js";
 import { assertSmokeImage, type SmokeShot } from "./smoke-report.js";
@@ -432,7 +432,7 @@ export async function captureMornings(
             pressed: pressed ?? "",
             todayCount: todayCount ?? "",
             coreTodayCount: todayCounts(snapshot.briefing).total,
-            expectedTodayCount: EXPECTED_TODAY_COUNTS[surface.morning],
+            expectedTodayCount: snapshotTodayCount(snapshot.briefing.lines),
             viewportHeight: page.height,
             scrollHeight: page.scrollHeight,
             clientHeight: page.clientHeight,

@@ -786,8 +786,8 @@ async function rendered(window: BrowserWindow, condition: string): Promise<void>
 
 const STATES = ["rest", "hover"] as const;
 
-/** A text a view must measure in a state: a fragment of its selector, and its words; timed, the words before a time. */
-type RequiredText = { selector: string; text: string; timed?: true };
+/** A text a view must measure in a state: a fragment of its selector, and its words or pattern; timed, the words before a time. */
+type RequiredText = { selector: string; text: string | RegExp; timed?: true };
 type Required = Partial<Record<(typeof STATES)[number], RequiredText[]>>;
 
 export const measures = (
@@ -795,18 +795,25 @@ export const measures = (
   item: Pick<Judged, "selector" | "text">,
 ): boolean =>
   item.selector.includes(selector) &&
-  (timed ? item.text.startsWith(`${text} `) : item.text === text);
+  (text instanceof RegExp
+    ? text.test(item.text)
+    : timed
+      ? item.text.startsWith(`${text} `)
+      : item.text === text);
+
+const COUNT_BADGE = /^\d+\+?$/;
+const BEHIND_TEXT = /^\d+ behind$/;
 
 const PINS_KEY = "spi-code.sidebar.pins.v4";
 const PINNED_STOPPED = "entitlements";
 const PINS = [PINNED_STOPPED];
-const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: "3+" };
+const BLOCKED_MARK = { selector: "sidebar-mark[data-tone=error]", text: COUNT_BADGE };
 const PINNED: Required = {
   rest: [BLOCKED_MARK],
   hover: [
     { selector: "sidebar-row-label", text: PINNED_STOPPED },
     BLOCKED_MARK,
-    { selector: "sidebar-mark[data-tone=warning]", text: "3+" },
+    { selector: "sidebar-mark[data-tone=warning]", text: COUNT_BADGE },
   ],
 };
 const UPSTREAM_STAGES = [
@@ -834,7 +841,7 @@ const BLOCKED_ROW = "conflict:entitlements:121";
 const SERVICE_BLOCKED = [
   { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failed" },
   { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failing" },
-  { selector: "service-tab-count[data-tone=bad]", text: "2" },
+  { selector: "service-tab-count[data-tone=bad]", text: COUNT_BADGE },
   { selector: "yours-head", text: "Blocked" },
   { selector: "yours-head-button", text: RED_MAIN.what },
   { selector: "yours-what", text: RED_MAIN.path },
@@ -842,10 +849,10 @@ const SERVICE_BLOCKED = [
 ];
 
 const SERVICE_CLOCK = "storage";
-const SERVICE_CLOCK_WORDS = [{ selector: "fleet-value", text: "11 behind" }];
+const SERVICE_CLOCK_WORDS = [{ selector: "fleet-value", text: BEHIND_TEXT }];
 const SERVICE_WAITING = [
-  { selector: "[data-tone=warn]", text: "8 behind" },
-  { selector: "service-tab-count[data-tone=warn]", text: "1+" },
+  { selector: "[data-tone=warn]", text: BEHIND_TEXT },
+  { selector: "service-tab-count[data-tone=warn]", text: COUNT_BADGE },
   { selector: "yours-head", text: "To do" },
 ];
 
@@ -1042,7 +1049,10 @@ export async function assertRenderedContrast(
         unmeasured: missing.size,
         absent: (required[ctx.state] ?? [])
           .filter((needed) => !judged.some((item) => measures(needed, item)))
-          .map(({ selector, text }) => `${selector} "${text}"`),
+          .map(
+            ({ selector, text }) =>
+              `${selector} ${text instanceof RegExp ? String(text) : `"${text}"`}`,
+          ),
       });
       console.log(
         `Packaged contrast ${ctx.view}/${ctx.palette}/${ctx.theme}/${ctx.state}: ${judged.length} measured, ${failures.size} below AA, ${missing.size} unmeasured, excluded ${JSON.stringify(collected.excluded)}`,

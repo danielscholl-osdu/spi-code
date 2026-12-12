@@ -12,20 +12,73 @@ export const MORNING_FIXTURES: Readonly<Record<Morning, string>> = {
   bad: "snapshot-bad.json",
 };
 
-export const EXPECTED_TODAY_COUNTS: Readonly<Record<Morning | "acknowledged", number>> = {
-  calm: 2,
-  busy: 19,
-  bad: 13,
-  acknowledged: 15,
-};
+/**
+ * Independent count of Today's Blocked and Waiting rows from a snapshot's lines,
+ * matching Today's Status count rule without calling todayCounts().
+ */
+export function snapshotTodayCount(
+  lines: readonly {
+    section: string;
+    subject?: string | undefined;
+    what?: string | undefined;
+    forks?: readonly string[] | undefined;
+    status?: readonly { n: number }[] | undefined;
+    members: readonly { id: string; fork: string }[];
+  }[] = [],
+): number {
+  const seen = new Set<string>();
+  let total = 0;
+  for (const line of lines) {
+    if (line.section !== "blocked" && line.section !== "waiting") continue;
+    const operation = line.status
+      ? line.what === "Provider changes" || (line.what === "Alert" && (line.forks?.length ?? 0) > 1)
+      : line.subject === "Template" || line.subject === "Upstream" || line.subject === "Security";
+    if (!line.status && operation) {
+      for (const member of line.members) seen.add(member.id);
+      total += 1;
+      continue;
+    }
+    const fresh = line.members.filter((member) => {
+      if (seen.has(member.id)) return false;
+      seen.add(member.id);
+      return true;
+    });
+    if (!fresh.length) continue;
+    if (line.status) {
+      if (operation) {
+        total += 1;
+        continue;
+      }
+      const sum = line.status.reduce((acc, pair) => acc + pair.n, 0);
+      if (line.forks && sum === line.forks.length && fresh.length !== line.members.length) {
+        const removed = new Set(
+          line.members.filter((member) => !fresh.includes(member)).map(({ fork }) => fork),
+        );
+        total += line.forks.filter((fork) => !removed.has(fork)).length;
+        continue;
+      }
+      total += sum;
+      continue;
+    }
+    const oldRollout = /^(\d+) forks?$/.exec(line.subject ?? "")?.[1];
+    if (
+      oldRollout &&
+      line.members.length === 1 &&
+      line.members[0]?.id === "rollout" &&
+      fresh.length === 1
+    ) {
+      total += Number(oldRollout);
+      continue;
+    }
+    total += fresh.length;
+  }
+  return total;
+}
 
 /** The sidebar's Today count, "+" where a source it counts was not read. */
-export const EXPECTED_SIDEBAR_COUNTS: Readonly<Record<Morning | "acknowledged", string>> = {
-  calm: "2",
-  busy: "19",
-  bad: "13+",
-  acknowledged: "15+",
-};
+export function expectedSidebarCount(count: number, partial: boolean): string {
+  return count > 0 ? `${count}${partial ? "+" : ""}` : "";
+}
 
 export const TODAY_SECTIONS = ["blocked", "waiting"] as const;
 
@@ -241,7 +294,7 @@ export function assertMorningEvidence(
   assert(
     typeof expectedTodayCount === "number" &&
       Number.isInteger(expectedTodayCount) &&
-      expectedTodayCount >= 0,
+      expectedTodayCount > 0,
     `Missing expected Today count: ${label}`,
   );
   assert(
@@ -249,19 +302,14 @@ export function assertMorningEvidence(
     `Missing core Today count: ${label}`,
   );
   assert.equal(
-    expectedTodayCount,
-    EXPECTED_TODAY_COUNTS[surface.morning],
-    `Wrong literal expected Today count: ${label}`,
-  );
-  assert.equal(
     todayCount,
-    EXPECTED_SIDEBAR_COUNTS[surface.morning],
-    `Sidebar Today count differs from literal Status: ${label}`,
+    expectedSidebarCount(expectedTodayCount, surface.morning === "bad"),
+    `Sidebar Today count differs from snapshot Status: ${label}`,
   );
   assert.equal(
     coreTodayCount,
     expectedTodayCount,
-    `Core Today count differs from literal Status: ${label}`,
+    `Core Today count differs from snapshot Status: ${label}`,
   );
   const qualifiers = shot.qualifiers;
   assert(

@@ -40,11 +40,11 @@ import { captureForks } from "./smoke-forks.js";
 import { assertSmokeGeometry, type SmokeGeometry, viewportNear } from "./smoke-geometry.js";
 import {
   DRAWN_MEMBERS,
-  EXPECTED_TODAY_COUNTS,
   lineMembersText,
   MORNING_SURFACES,
   type Morning,
   membersText,
+  snapshotTodayCount,
 } from "./smoke-mornings.js";
 import { withRedMain } from "./smoke-red-main.js";
 import {
@@ -1550,10 +1550,11 @@ export async function captureSmokeViews(
           ]`);
           if (seen !== undefined) {
             const coreTodayCount = todayCounts(acknowledged.briefing).total;
+            const expectedTodayCount = snapshotTodayCount(acknowledged.briefing.lines);
             assert.equal(
               coreTodayCount,
-              EXPECTED_TODAY_COUNTS.acknowledged,
-              "Today core Status differs from the acknowledged fixture's literal count",
+              expectedTodayCount,
+              "Today core Status differs from the acknowledged snapshot's count",
             );
             qualifiers.push(
               ...(await window.webContents.executeJavaScript(`[
@@ -1564,6 +1565,7 @@ export async function captureSmokeViews(
               lineMembersText(acknowledged.briefing.lines),
               seen,
               String(coreTodayCount),
+              String(expectedTodayCount),
             );
           }
           if (surface.id === "environment")

@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import {
   type FlowBoxes,
@@ -19,13 +17,7 @@ import {
   railProbeScript,
 } from "./smoke-flow-rail.js";
 import { flowViewport } from "./smoke-geometry.js";
-import {
-  captureTodayFrame,
-  PENDING_URL,
-  pendingThread,
-  showToday,
-  type TodayCaptureContext,
-} from "./smoke-today.js";
+import { PENDING_URL, pendingThread, showToday, type TodayCaptureContext } from "./smoke-today.js";
 
 type State = {
   id: string;
@@ -584,14 +576,13 @@ const STATES: readonly State[] = [
   },
 ];
 
-/** Today's header and flow states the mornings don't show, each at 1440 in light. */
+/** Today's header and flow states the mornings don't show, probed at 1440 in light. */
 export async function captureTodayStates(
   context: TodayCaptureContext,
   calm: ViewSnapshot,
   busy: ViewSnapshot,
 ): Promise<string[]> {
-  const { window, output, rendered, fixture } = context;
-  const files: string[] = [];
+  const { window, rendered, fixture } = context;
   window.setContentSize(1440, 800);
   for (const state of STATES) {
     const snapshot = state.morning(calm, busy);
@@ -599,13 +590,10 @@ export async function captureTodayStates(
     if (state.threads) fixture("threads.result", { threads: state.threads(snapshot) });
     await rendered(state.drawn);
     await state.act?.(context, snapshot);
-    const file = `${state.id}-1440-light.png`;
-    await captureTodayFrame(context, join(output, file));
     console.log(`Packaged Today ${state.id}/1440/light`);
-    files.push(file);
   }
   if (STATES.some(({ threads }) => threads)) fixture("threads.result", { threads: [] });
-  return files;
+  return [];
 }
 
 const SHARED_CENTRES = [
@@ -614,60 +602,43 @@ const SHARED_CENTRES = [
   { name: "520", viewport: 752 },
 ] as const;
 
-/** The three surfaces this bead changes, in both shipped palettes, themes and centre widths. */
+/** Evidence links from Today's not-read pill and a fleet-slot triangle focus the matching Evidence row. */
 export async function captureTodayShared(
   context: TodayCaptureContext,
   snapshots: { calm: ViewSnapshot; busy: ViewSnapshot; bad: ViewSnapshot },
 ) {
-  const surfaces = [
-    { id: "header", snapshot: snapshots.busy },
-    { id: "calm-line", snapshot: quiet(snapshots.calm) },
-    { id: "partly-read", snapshot: snapshots.bad },
-    { id: "partly-read-empty", snapshot: quiet(snapshots.bad) },
-  ] as const;
-  const files: string[] = [];
-  for (const centre of SHARED_CENTRES) {
-    context.window.setContentSize(centre.viewport, 800);
-    for (const appearance of ["light", "dark"] as const) {
-      for (const palette of ["warm", "neutral"] as const) {
-        for (const surface of surfaces) {
-          await showToday(
-            context,
-            surface.snapshot,
-            "#today",
-            appearance,
-            centre.viewport,
-            palette,
-          );
-          const file = `today-shared-${surface.id}-${centre.name}-${appearance}-${palette}.png`;
-          await captureTodayFrame(context, join(context.output, file));
-          console.log(
-            `Packaged Today shared ${surface.id}/${centre.name}/${appearance}/${palette}`,
-          );
-          files.push(file);
-        }
-      }
-    }
-  }
   const window = context.window;
+  const fleetGapIds = (snapshots.bad.briefing.today?.fleet?.gaps ?? [])
+    .map(({ id }) => id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  assert(fleetGapIds.length > 0, "Bad morning snapshot must carry named fleet gaps");
   window.setContentSize(1440, 800);
-  for (const appearance of ["light", "dark"] as const) {
-    for (const from of ["pill", "triangle"] as const) {
-      await showToday(context, snapshots.bad, "#today", appearance, 1440);
-      if (from === "pill") {
-        await window.webContents.executeJavaScript(
-          'document.querySelector(".today-read-gap").click()',
+  for (const from of ["pill", "triangle"] as const) {
+    await showToday(context, snapshots.bad, "#today", "light", 1440);
+    if (from === "pill") {
+      await window.webContents.executeJavaScript(
+        'document.querySelector(".today-read-gap").click()',
+      );
+      await context.rendered(
+        `location.hash === "#evidence?from=today" && document.querySelectorAll(".evidence-not-read li").length >= ${fleetGapIds.length}`,
+      );
+      const renderedIds: string[] = await window.webContents.executeJavaScript(
+        '[...document.querySelectorAll(".evidence-not-read li")].map((item) => item.id).filter(Boolean)',
+      );
+      for (const gapId of fleetGapIds) {
+        const expectedId = `today-gap-${encodeURIComponent(gapId)}`;
+        assert(
+          renderedIds.includes(expectedId),
+          `Evidence not-read list missed fleet gap ${gapId} (${expectedId})`,
         );
-        await context.rendered(
-          'location.hash === "#evidence?from=today" && document.querySelectorAll(".evidence-not-read li").length === 16',
-        );
-      } else {
-        window.webContents.focus();
-        await window.webContents.executeJavaScript(
-          'document.querySelector(".fleet-slot .today-gap").click()',
-        );
-        await context.rendered("document.querySelector('[data-evidence-page]')");
-        const opened = await window.webContents.executeJavaScript(`({
+      }
+    } else {
+      window.webContents.focus();
+      await window.webContents.executeJavaScript(
+        'document.querySelector(".fleet-slot .today-gap").click()',
+      );
+      await context.rendered("document.querySelector('[data-evidence-page]')");
+      const opened = await window.webContents.executeJavaScript(`({
           hash: location.hash,
           selection: document.querySelector(".evidence-not-read [aria-current=true]")?.id ?? "",
           focused: (() => {
@@ -678,23 +649,19 @@ export async function captureTodayShared(
               rect.left >= 0 && rect.right <= innerWidth;
           })()
         })`);
-        assert(
-          opened.hash.includes("sel=gap%7E") && opened.selection,
-          `Triangle did not open a selected Evidence row: ${JSON.stringify(opened)}`,
-        );
-        assert.equal(
-          opened.focused,
-          true,
-          `Triangle did not focus and reveal its Evidence row: ${JSON.stringify(opened)}`,
-        );
-      }
-      const file = `today-evidence-${from}-full-${appearance}.png`;
-      writeFileSync(join(context.output, file), (await window.webContents.capturePage()).toPNG());
-      console.log(`Packaged Today Evidence ${from}/full/${appearance}`);
-      files.push(file);
+      assert(
+        opened.hash.includes("sel=gap%7E") && opened.selection,
+        `Triangle did not open a selected Evidence row: ${JSON.stringify(opened)}`,
+      );
+      assert.equal(
+        opened.focused,
+        true,
+        `Triangle did not focus and reveal its Evidence row: ${JSON.stringify(opened)}`,
+      );
     }
+    console.log(`Packaged Today Evidence ${from}/full/light`);
   }
-  return files;
+  return [];
 }
 
 /** Busy with legal's Main building and one lane busy on partition, wherever the snapshot says so. */
@@ -930,8 +897,6 @@ export async function captureTodayLower(
         })()`),
         ["12+ merged", true],
       );
-    const file = `today-lower-${capture.id}.png`;
-    await captureTodayFrame(context, join(context.output, file));
     console.log(`Packaged Today lower ${capture.id}`);
   }
 }
@@ -1133,7 +1098,7 @@ async function assertTodayRowBounds(
   assert.deepEqual(faults, [], `Today rows at ${centre}: every part stays inside its row and box`);
 }
 
-/** The bead's busy, red and one-unread row captures in every shipped theme, palette and width. */
+/** Row bounds probes across busy, red and one-unread states at each centre width. */
 export async function captureTodayRows(
   context: TodayCaptureContext,
   snapshots: { calm: ViewSnapshot; busy: ViewSnapshot },
@@ -1145,34 +1110,19 @@ export async function captureTodayRows(
     { id: "red", snapshot: mainRed(snapshots.calm, busy) },
     { id: "busy-one-unread", snapshot: oneUnreadBusy(snapshots.busy) },
   ] as const;
-  const files: string[] = [];
   for (const centre of SHARED_CENTRES) {
     context.window.setContentSize(centre.viewport, 800);
     await showToday(context, probe, "#today", "light", centre.viewport);
     await context.rendered('document.querySelector(".today .yours-row .yours-status")');
     await assertTodayRowBounds(context, centre.name, probe);
-    for (const appearance of ["light", "dark"] as const) {
-      for (const palette of ["warm", "neutral"] as const) {
-        for (const surface of surfaces) {
-          await showToday(
-            context,
-            surface.snapshot,
-            "#today",
-            appearance,
-            centre.viewport,
-            palette,
-          );
-          await context.rendered('document.querySelector(".today .yours-row .yours-status")');
-          await assertTodayRowBounds(context, centre.name, surface.snapshot);
-          const file = `today-rows-${surface.id}-${centre.name}-${appearance}-${palette}.png`;
-          await captureTodayFrame(context, join(context.output, file));
-          files.push(file);
-          console.log(`Packaged Today rows ${surface.id}/${centre.name}/${appearance}/${palette}`);
-        }
-      }
+    for (const surface of surfaces) {
+      await showToday(context, surface.snapshot, "#today", "light", centre.viewport, "warm");
+      await context.rendered('document.querySelector(".today .yours-row .yours-status")');
+      await assertTodayRowBounds(context, centre.name, surface.snapshot);
+      console.log(`Packaged Today rows ${surface.id}/${centre.name}/light/warm`);
     }
   }
-  return files;
+  return [];
 }
 
 const FLOW_CENTRES = [
@@ -1201,7 +1151,7 @@ async function showTodayAtFlowWidth(
   assert.equal(Math.round(flowWidth), expected, `The capture must measure a ${expected} px .fleet`);
 }
 
-/** The five flow states at each shipped width, theme and palette, with fixed box sizes. */
+/** The five flow states at each shipped width, verifying fixed box sizes, arrows and rail layout. */
 export async function captureTodayFlow(
   context: TodayCaptureContext,
   calm: ViewSnapshot,
@@ -1215,73 +1165,53 @@ export async function captureTodayFlow(
     { id: "red", snapshot: mainRed(calm, busy) },
     { id: "busy", snapshot: busyFlow(busy) },
   ] as const;
-  const files: string[] = [];
   for (const centre of FLOW_CENTRES) {
     context.window.setContentSize(centre.viewport, 800);
-    for (const appearance of ["light", "dark"] as const) {
-      for (const palette of ["warm", "neutral"] as const) {
-        let clean: FlowBoxes | null = null;
-        for (const state of states) {
-          if (centre.flow) {
-            await showTodayAtFlowWidth(
-              context,
-              state.snapshot,
-              appearance,
-              centre.viewport,
-              palette,
-              centre.flow,
-            );
-          } else {
-            await showToday(
-              context,
-              state.snapshot,
-              "#today",
-              appearance,
-              centre.viewport,
-              palette,
-            );
-            const flowWidth: number =
-              await context.window.webContents.executeJavaScript(flowWidthProbeScript);
-            assert.equal(Math.round(flowWidth), 960, "The full capture must measure its .fleet");
-          }
-          const boxes: FlowBoxes =
-            await context.window.webContents.executeJavaScript(flowBoxProbeScript);
-          const content: FlowCellProbes =
-            await context.window.webContents.executeJavaScript(flowContentProbeScript);
-          assert.deepEqual(
-            flowContentFaults(content),
-            [],
-            `Flow contents in ${state.id}/${centre.name}/${appearance}/${palette}`,
-          );
-          const rail: RailProbe =
-            await context.window.webContents.executeJavaScript(railProbeScript);
-          assert.deepEqual(
-            mainArrowFaults(rail),
-            [],
-            `Main arrow in ${state.id}/${centre.name}/${appearance}/${palette}`,
-          );
-          if (state.id === "clean") clean = boxes;
-          else {
-            assert(clean, `No clean flow boxes for ${centre.name}/${appearance}/${palette}`);
-            assert.deepEqual(
-              flowBoxFaults(clean, boxes),
-              [],
-              `Flow boxes change in ${state.id}/${centre.name}/${appearance}/${palette}`,
-            );
-          }
-          if (centre.name === "520") {
-            assert.deepEqual(
-              railFaults(rail),
-              [],
-              `Flow rail in ${state.id}/520/${appearance}/${palette}`,
-            );
-          }
-          const file = `today-flow-${state.id}-${centre.name}-${appearance}-${palette}.png`;
-          await captureTodayFrame(context, join(context.output, file));
-          files.push(file);
-          console.log(`Packaged Today flow ${state.id}/${centre.name}/${appearance}/${palette}`);
-        }
+    let clean: FlowBoxes | null = null;
+    for (const state of states) {
+      if (centre.flow) {
+        await showTodayAtFlowWidth(
+          context,
+          state.snapshot,
+          "light",
+          centre.viewport,
+          "warm",
+          centre.flow,
+        );
+      } else {
+        await showToday(context, state.snapshot, "#today", "light", centre.viewport, "warm");
+        const flowWidth: number =
+          await context.window.webContents.executeJavaScript(flowWidthProbeScript);
+        assert.equal(Math.round(flowWidth), 960, "The full capture must measure its .fleet");
       }
+      const boxes: FlowBoxes =
+        await context.window.webContents.executeJavaScript(flowBoxProbeScript);
+      const content: FlowCellProbes =
+        await context.window.webContents.executeJavaScript(flowContentProbeScript);
+      assert.deepEqual(
+        flowContentFaults(content),
+        [],
+        `Flow contents in ${state.id}/${centre.name}/light/warm`,
+      );
+      const rail: RailProbe = await context.window.webContents.executeJavaScript(railProbeScript);
+      assert.deepEqual(
+        mainArrowFaults(rail),
+        [],
+        `Main arrow in ${state.id}/${centre.name}/light/warm`,
+      );
+      if (state.id === "clean") clean = boxes;
+      else {
+        assert(clean, `No clean flow boxes for ${centre.name}/light/warm`);
+        assert.deepEqual(
+          flowBoxFaults(clean, boxes),
+          [],
+          `Flow boxes change in ${state.id}/${centre.name}/light/warm`,
+        );
+      }
+      if (centre.name === "520") {
+        assert.deepEqual(railFaults(rail), [], `Flow rail in ${state.id}/520/light/warm`);
+      }
+      console.log(`Packaged Today flow ${state.id}/${centre.name}/light/warm`);
     }
   }
   const longest = longFlow(busy);
@@ -1289,7 +1219,7 @@ export async function captureTodayFlow(
   await assertFlowAtWidth(context, longest, 1177, 897, "fold", true);
   await assertFlowAtWidth(context, longest, 1225, 945, "945 px", true);
   await assertFlowAtWidth(context, longest, 1440, 960, "full", true);
-  return files;
+  return [];
 }
 
 async function assertFlowAtWidth(

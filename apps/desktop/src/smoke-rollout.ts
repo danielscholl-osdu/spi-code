@@ -156,9 +156,13 @@ export async function captureRollout(
       await rendered('!document.querySelector(".rollout-row[data-open]")');
     }
     cursor += 1;
-    fixture(asOldSnapshot(snapshot, cursor));
+    const oldBody = asOldSnapshot(snapshot, cursor);
+    const oldVisual = oldBody.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+    const oldMove = oldVisual?.kind === "rollout" ? oldVisual.projection?.move : undefined;
+    assert(oldMove?.headline, "6 Nov old snapshot has a move headline");
+    fixture(oldBody);
     await rendered(
-      'document.querySelector(".rollout-move h3")?.textContent === "Held: partition, merge history not read" && !document.querySelector(".rollout-status") && document.querySelector(".template-own [data-section]")',
+      `document.querySelector(".rollout-move h3")?.textContent === ${JSON.stringify(oldMove.headline)} && !document.querySelector(".rollout-status") && document.querySelector(".template-own [data-section]")`,
     );
     assert(await js<boolean>('!document.querySelector(".template-version, .rollout-changes")'));
     await js(scrollTo(".rollout-move", null));

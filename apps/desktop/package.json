@@ -16,7 +16,7 @@
   "scripts": {
     "build": "tsc -b && pnpm --filter @spi-code/window build",
     "start": "pnpm run build && node ../../scripts/start-desktop.mjs",
-    "smoke": "pnpm run build && node dist/smoke-launch.js",
+    "smoke": "pnpm --dir ../.. run build && pnpm --filter @spi-code/window build && node ../../scripts/watch-generated.mjs && node dist/smoke-launch.js",
     "typecheck": "tsc -b"
   },
   "dependencies": {
