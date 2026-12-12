@@ -368,6 +368,17 @@ const cause = (change: Partial<CanWaitCause>): CanWaitCause => ({
   ...change,
 });
 
+it("keeps a Chore PR noun and its conventional title prefix in the detail", () => {
+  const title = "chore(notice): refresh NOTICE from Component Governance";
+  const row = cause({
+    kind: "other",
+    headline: title,
+    count: 1,
+    forks: [held("legal", { objects: [opened("2026-11-05T08:00:00Z")] })],
+  });
+  expect(causeRow(row, [])).toMatchObject({ what: "Chore PR", detail: title });
+});
+
 it.each([
   ["all read", {}, [], "2 forks", "4open"],
   ["a fork not read", {}, ["storage"], "2+ forks", "4+open"],

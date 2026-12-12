@@ -2787,7 +2787,7 @@ describe("Can wait by cause", () => {
   };
 
   it.each([1, 2])(
-    "osdu-spi's own row with %i release PRs names the repository and opens its home",
+    "osdu-spi's own row with %i release PRs names the repository and opens its one PR or home",
     async (prs) => {
       const snapshot = current();
       const cause = programRelease(snapshot);
@@ -2806,7 +2806,9 @@ describe("Can wait by cause", () => {
       expect(row?.querySelector(".yours-what")?.textContent).toBe(
         `${prs === 1 ? "Release PR" : "Release PRs"}chore: release 1.5.0`,
       );
-      expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${prs}open`);
+      expect(row?.querySelector(".yours-n1")?.textContent).toBe(
+        prs === 1 ? undefined : `${prs}open`,
+      );
       expect(row?.querySelector(".yours-gap, .today-gap")).toBeNull();
       await click(row?.querySelector(".yours-what button"));
       const body = row?.nextElementSibling;
@@ -2815,8 +2817,13 @@ describe("Can wait by cause", () => {
           (entry) => entry.textContent,
         ),
       ).toEqual([`osdu-spi ${prs === 1 ? "16d" : 2}↗`]);
-      await click(row?.querySelector(".yours-place"));
-      expect(route()).toEqual({ kind: "today", tab: "template" });
+      if (prs === 1) {
+        await click(row?.querySelector(".yours-open .kit-link"));
+        expect(harness.spi.openExternal).toHaveBeenCalledExactlyOnceWith(pull.url);
+      } else {
+        await click(row?.querySelector(".yours-place"));
+        expect(route()).toEqual({ kind: "today", tab: "template" });
+      }
     },
   );
 
@@ -3043,6 +3050,52 @@ describe("Can wait by cause", () => {
     await render(body);
     for (const entry of doors) expect(door(entry.id)?.tagName).toBe("SPAN");
   });
+
+  it("a one-PR Backlog cause opens its exact PR pill and has no place door", async () => {
+    const snapshot = current();
+    const cause = snapshot.briefing.today?.causes?.rows.find(
+      ({ id }) =>
+        id === "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
+    );
+    const url = cause?.forks[0]?.objects[0]?.url;
+    if (!cause || !url) throw new Error("6 Nov has its one-PR NOTICE chore");
+    await render(snapshot);
+    const open = causeRow(cause.id)?.querySelector(".yours-open");
+    const pill = open?.querySelector<HTMLAnchorElement>(".kit-link");
+    expect(pill?.getAttribute("href")).toBe(url);
+    expect(pill?.textContent).toBe("#218↗");
+    expect(open?.querySelector(".yours-place")).toBeNull();
+    await click(pill);
+    expect(harness.spi.openExternal).toHaveBeenCalledExactlyOnceWith(url);
+  });
+
+  it.each(["a gap", "more than one PR"])(
+    "a Backlog cause with %s keeps its Forks door",
+    async (state) => {
+      const snapshot = current();
+      const causes = snapshot.briefing.today?.causes;
+      const cause = causes?.rows.find(
+        ({ id }) =>
+          id === "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
+      );
+      const fork = cause?.forks[0];
+      const pull = fork?.objects[0];
+      if (!causes || !cause || !fork || !pull) throw new Error("6 Nov has its one-PR NOTICE chore");
+      if (state === "a gap") causes.notRead.other = [fork.fork];
+      else {
+        fork.objects = [
+          ...fork.objects,
+          { ...pull, id: `${pull.id}-second`, url: `${pull.url}0`, label: "PR #2180" },
+        ];
+        fork.count = 2;
+        cause.count = 2;
+      }
+      await render(snapshot);
+      const open = causeRow(cause.id)?.querySelector(".yours-open");
+      expect(open?.querySelector(".kit-link")).toBeNull();
+      expect(open?.querySelector(".yours-place")?.textContent).toBe("Forks ›");
+    },
+  );
 
   it("a cause kind core could not read says so, never zero", async () => {
     const body = current();

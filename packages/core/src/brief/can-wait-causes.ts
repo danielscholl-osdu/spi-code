@@ -46,6 +46,7 @@ const MARKED: ReadonlySet<CauseKind> = new Set(["dependabot", "other"]);
 /** A program repository's row marks its release PRs too. */
 const PROGRAM_MARKED: ReadonlySet<CauseKind> = new Set(["release", "dependabot", "other"]);
 const PROGRAM_NAMES = Object.freeze({ release: "Release PRs", dependabot: "Dependabot PRs", other: "Other PRs", issue: "Issues" } as const);
+const CONVENTIONAL_PREFIX = /^[\p{L}][\p{L}\d_-]*(?:\([^()\r\n]+\))?!?:\s/u;
 
 const GROUP_BUMP = /\bbump the (\S+) group\b/i;
 /** What a program row's objects are: a bump's package or group, else the title. */
@@ -78,7 +79,9 @@ function grouped<T>(objects: readonly T[], keyOf: (object: T) => string): Map<st
 }
 
 function headline(title: string): string {
-  const words = plainText(title).split(/\s+/);
+  const text = plainText(title);
+  if (CONVENTIONAL_PREFIX.test(text)) return text;
+  const words = text.split(/\s+/);
   return sentenceHeadline(words.length > 12 ? `${words.slice(0, 11).join(" ")}…` : words.join(" "));
 }
 
