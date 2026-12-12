@@ -78,7 +78,14 @@ describe("Briefing contract", () => {
       },
     };
     expect(TemplateProjectionSchema.parse(current)).toEqual(current);
-    for (const word of ["to review", "to merge", "to dispatch", "not read"] as const) {
+    for (const word of [
+      "to review",
+      "to merge",
+      "to dispatch",
+      "not read",
+      "waiting",
+      "held",
+    ] as const) {
       const next = {
         ...current,
         move: { ...current.move, status: { ...current.move.status, word } },

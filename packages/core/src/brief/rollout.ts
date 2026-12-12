@@ -172,7 +172,15 @@ export interface RolloutMove {
   atLeast: boolean;
   status?: {
     n: number;
-    word: "blocked" | "to do" | "to review" | "to merge" | "to dispatch" | "not read";
+    word:
+      | "blocked"
+      | "to do"
+      | "to review"
+      | "to merge"
+      | "to dispatch"
+      | "not read"
+      | "waiting"
+      | "held";
     atLeast?: boolean;
   };
 }
@@ -189,6 +197,9 @@ function moveStatus(
   word: Exclude<NonNullable<RolloutMove["status"]>["word"], "not read">,
 ): RolloutMove["status"] {
   const unread = lowerBound(r);
+  if (word === "waiting" || word === "held") {
+    return { n: 0, word, ...(unread ? { atLeast: true } : {}) };
+  }
   if (count === 0 && unread) return { n: 0, word: "not read", atLeast: true };
   return count > 0
     ? {
@@ -355,7 +366,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     count: 0,
     forks: [],
     atLeast,
-    ...withStatus(r, 0, "to do"),
+    ...withStatus(r, 0, r.next === "env" ? "held" : "waiting"),
   };
 }
 

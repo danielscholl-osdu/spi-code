@@ -1100,7 +1100,7 @@ describe("Today's situation lines", () => {
     const visible = fleetLines(projected, "template");
     const rolloutLine = visible.find(({ rollout }) => rollout);
     expect(rolloutLine).toMatchObject({
-      status: [{ n: 0, word: "not read", atLeast: true }],
+      status: [{ n: 0, word: "waiting", atLeast: true }],
     });
     expect(rolloutLine?.members).toHaveLength(10);
     expect(todayCounts({ lines: rolloutLine ? [rolloutLine] : [] }).total).toBe(0);

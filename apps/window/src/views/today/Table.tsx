@@ -163,13 +163,18 @@ function iconOf(line: TodayLine, member: TodayMember | undefined) {
 
 function pairsOf(line: TodayLine) {
   if (line.status)
-    return line.status.map((pair) =>
-      pair.n === 0 && pair.word === "not read"
-        ? { ...pair, n: "?" }
-        : pair.atLeast
-          ? { ...pair, n: `${pair.n}+` }
-          : pair,
-    );
+    return line.status.map((pair) => {
+      const next =
+        pair.n === 0 && pair.word === "not read"
+          ? { ...pair, n: "?" }
+          : pair.atLeast
+            ? { ...pair, n: `${pair.n}+` }
+            : pair;
+      if (line.rollout && (pair.word === "waiting" || pair.word === "held") && line.steps[0]) {
+        return { ...next, title: line.steps[0], label: line.steps[0] };
+      }
+      return next;
+    });
   return [
     {
       n: todayCounts({ lines: [line] })[line.section],

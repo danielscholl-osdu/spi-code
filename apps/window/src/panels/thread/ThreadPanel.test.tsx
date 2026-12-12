@@ -278,7 +278,8 @@ describe("Reading", () => {
       "partition",
     );
     expect(body?.querySelector("[aria-label='How code reaches partition main']")).not.toBeNull();
-    expect(body?.textContent).toContain("not read");
+    expect(body?.querySelector(".today-gap")).not.toBeNull();
+    expect(body?.textContent).toContain("waiting");
     expect(shell.title()).toBe("Fix the blob retry test");
   });
 

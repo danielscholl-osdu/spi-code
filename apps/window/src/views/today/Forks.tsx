@@ -251,7 +251,12 @@ function actionWords(lines: readonly TodayLine[]) {
     const cells = line.rollout
       ? (line.forks ?? []).map((fork) => `${fork}/template`)
       : line.members.flatMap(({ fork, station }) => (station ? [`${fork}/${station}`] : []));
-    for (const cell of cells) if (!words.has(cell)) words.set(cell, wordChip(word, blocked));
+    for (const cell of cells) {
+      if (words.has(cell)) continue;
+      const chip = wordChip(word, blocked);
+      if (word === "waiting" || word === "held") Reflect.deleteProperty(chip, "tone");
+      words.set(cell, chip);
+    }
   }
   return words;
 }

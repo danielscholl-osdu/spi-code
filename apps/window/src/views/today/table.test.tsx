@@ -4,6 +4,7 @@
 import {
   type CanWaitCause,
   type TodaySummary,
+  todayCounts,
   todayMembers,
   type ViewSnapshot,
   ViewSnapshotSchema,
@@ -220,7 +221,9 @@ it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do",
   if (!group) throw new Error("6 Nov has template sync PRs");
   await render(snapshot);
   expect(chips("yours")).toEqual(["bad 1 blocked", "warn 14+ to do"]);
-  expect(row(group.id).querySelector(".yours-status")?.textContent).toBe("?not read");
+  const status = row(group.id).querySelector(".yours-status");
+  expect(status?.textContent).toBe("0+waiting");
+  expect(status?.querySelector(".today-gap")).not.toBeNull();
   await expand(group.id);
   for (const member of group.members) {
     expect(todayRowOf(lines, member.id)).toEqual({ kind: "item", id: member.id });
@@ -578,11 +581,12 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     expect(head.querySelector(".yours-what small")?.textContent).toBe("partition");
   });
 
-  it("keeps an older to-do move word readable", async () => {
+  it("keeps an older status-less move readable as to do", async () => {
     const { body, line } = rollout([]);
-    line.status = [{ n: 8, word: "to do" }];
+    delete line.status;
+    const n = todayCounts({ lines: [line] }).waiting;
     await render(body);
-    expect(row(line.id).querySelector(".yours-status")?.textContent).toBe("8to do");
+    expect(row(line.id).querySelector(".yours-status")?.textContent).toBe(`${n}to do`);
   });
 
   it("each Template row keeps its tally, while the group names the forks to dispatch", async () => {
@@ -2086,6 +2090,37 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(
       fork(rollout.forks[0] ?? "")?.querySelector('[data-column="template"]')?.textContent,
     ).toBe("To review");
+  });
+
+  it("uses a waiting move's gate without changing the rollout count", async () => {
+    const body = loadFixture("snapshot-busy.json");
+    const rollout = body.briefing.lines?.find(({ rollout }) => rollout);
+    if (!rollout?.rollout || !rollout.steps[0]) throw new Error("The busy snapshot has a rollout");
+    const old = structuredClone(rollout);
+    delete old.status;
+    expect(todayCounts({ lines: [rollout] })).toEqual(todayCounts({ lines: [old] }));
+    expect(todayCounts({ lines: [rollout] }).waiting).toBe(6);
+    const member = rollout.members[0];
+    if (!member) throw new Error("The busy rollout has members");
+    member.evidence.notRead = ["the template read"];
+
+    await render(body);
+    const status = row(rollout.id).querySelector(".yours-status");
+    const pair = status?.querySelector(".yours-n1");
+    expect(status?.textContent).toBe("6waiting");
+    expect(pair?.getAttribute("title")).toBe(rollout.steps[0]);
+    expect(pair?.getAttribute("aria-label")).toBe(rollout.steps[0]);
+    expect(pair?.querySelector('[class^="yours-word"]')).toBeNull();
+    expect(status?.querySelector(".today-gap")).not.toBeNull();
+
+    await act(async () => navigate({ kind: "today", tab: "forks" }));
+    for (const fork of rollout.forks ?? []) {
+      const cell = section("forks")
+        ?.querySelector(`tr[data-fork="${fork}"]`)
+        ?.querySelector('[data-column="template"] .forks-chip');
+      expect(cell?.textContent).toBe("Waiting");
+      expect(cell?.getAttribute("data-tone")).toBeNull();
+    }
   });
 
   it("shows exactly the forks with Yours rows in fleet order and folds the rest", async () => {

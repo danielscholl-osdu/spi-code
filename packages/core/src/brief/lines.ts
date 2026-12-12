@@ -578,13 +578,24 @@ function rolloutMembers(
     .filter(({ gates }) => gates.includes("review not read"))
     .map(({ fork }) => fork.service);
   if (members.length) {
+    const neutral = move.status?.word === "waiting" || move.status?.word === "held";
+    const status =
+      neutral && move.status
+        ? { ...move.status, n: move.status.atLeast ? 0 : members.length }
+        : move.status;
     line.subject = plural(move.count, "fork");
     line.rollout = { withoutPr, tally };
     line.members = members;
     line.what = "Template sync";
-    if (move.status) line.status = [move.status];
+    if (status) line.status = [status];
     else delete line.status;
-    line.forks = move.forks.length > 0 ? move.forks : unreadReviewForks;
+    line.forks = neutral
+      ? move.status?.atLeast
+        ? unreadReviewForks
+        : members.map(({ fork }) => fork)
+      : move.forks.length > 0
+        ? move.forks
+        : unreadReviewForks;
     if (dispatch) {
       lines.push({
         ...line,
@@ -715,12 +726,16 @@ export function todayProjection(
 ): { lines: TodayLine[]; flights: TodayFlight[] } {
   now ??= context.clock.now();
   const byId = new Map(items.map((item) => [item.id, item]));
-  const eligible = (item: Item) =>
-    item.attention !== "background" &&
-    (item.actor === "operator" ||
-      (item.id === "rollout" &&
-        !!model.rollout &&
-        rolloutMove(model.rollout).status?.word === "not read"));
+  const eligible = (item: Item) => {
+    if (item.attention === "background") return false;
+    if (item.actor === "operator") return true;
+    if (item.id !== "rollout" || !model.rollout) return false;
+    const status = rolloutMove(model.rollout).status;
+    return (
+      status?.word === "not read" ||
+      (status?.atLeast === true && (status.word === "waiting" || status.word === "held"))
+    );
+  };
   const governing = (item: Item): Item | undefined => {
     const seen = new Set([item.id]);
     let blocker = item.blockedBy ? byId.get(item.blockedBy) : undefined;

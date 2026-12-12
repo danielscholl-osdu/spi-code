@@ -754,7 +754,9 @@ describe("template rollout move", () => {
     const found = structuredClone(rollout());
     edit(found);
     expect(rolloutMove(found)).toMatchObject({ headline, count: 0 });
-    expect(rolloutMove(found)).not.toHaveProperty("status");
+    expect(rolloutMove(found)).toMatchObject({
+      status: { n: 0, word: "waiting" },
+    });
   });
 
   test("stopped counts blocked; held, wait and release count nothing", () => {
@@ -769,7 +771,10 @@ describe("template rollout move", () => {
       status: { n: 2, word: "blocked" },
     });
     for (const next of ["env", "wait", "release"] as const) {
-      expect(rolloutMove({ ...base, next }).count).toBe(0);
+      expect(rolloutMove({ ...base, next })).toMatchObject({
+        count: 0,
+        status: { n: 0, word: next === "env" ? "held" : "waiting" },
+      });
     }
   });
 
@@ -827,7 +832,7 @@ describe("template rollout move", () => {
     const unread = found.rollout.forks.filter(({ gates }) => gates.includes("review not read"));
     expect(rolloutMove(found.rollout).status).toEqual({
       n: 0,
-      word: "not read",
+      word: "waiting",
       atLeast: true,
     });
     const briefing = buildBriefing(
@@ -842,7 +847,7 @@ describe("template rollout move", () => {
       ({ rollout }) => rollout,
     );
     expect(line).toMatchObject({
-      status: [{ n: 0, word: "not read", atLeast: true }],
+      status: [{ n: 0, word: "waiting", atLeast: true }],
       forks: unread.map(({ service }) => service),
       members: unread.map(({ service }) => ({ fork: service })),
     });
@@ -891,7 +896,20 @@ describe("template rollout move", () => {
         context: fixtureContext,
       })?.projection;
       if (!projection?.move) throw new Error(`${state} has a Template move`);
-      expect(line?.status).toEqual(projection.move.status ? [projection.move.status] : undefined);
+      const status = projection.move.status;
+      expect(line?.status).toEqual(
+        status
+          ? [
+              {
+                ...status,
+                n:
+                  status.word === "waiting" || status.word === "held"
+                    ? (line?.members.length ?? 0)
+                    : status.n,
+              },
+            ]
+          : undefined,
+      );
     },
   );
 });
