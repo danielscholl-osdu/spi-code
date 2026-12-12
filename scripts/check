@@ -68,7 +68,7 @@ if [[ -f package.json ]]; then
     node scripts/watch-generated.mjs
     quick_tmp=$(mktemp)
     trap 'rm -f "${quick_tmp:-}"' EXIT
-    { git diff --name-only -z "$base"; git ls-files -z --others --exclude-standard; } >"$quick_tmp"
+    { git diff --no-renames --name-only -z "$base"; git ls-files -z --others --exclude-standard; } >"$quick_tmp"
     changed=()
     while IFS= read -r -d '' path; do
       [[ -n $path ]] && changed+=("$path")

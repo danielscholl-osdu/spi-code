@@ -19,7 +19,7 @@ const FULL_SUITE_INPUTS = new Set([
   "pnpm-lock.yaml",
   "tsconfig.base.json",
 ]);
-const WATCH_SCRIPT = /^scripts\/watch-[^/]+\.mjs$/;
+const WATCH_SCRIPT = /^scripts\/watch-[^/]*\.mjs$/;
 
 const GENERATED_FIXTURE_PREFIX = ["fixtures", "watch", "generated", ""].join("/");
 const WATCH_GENERATOR_MODULES = new Set([
