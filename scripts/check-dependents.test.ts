@@ -71,6 +71,7 @@ it("runs every package and the script tests whole when generator scripts, lockfi
   for (const path of [
     "packages/host/test/tsconfig.json",
     "pnpm-lock.yaml",
+    "scripts/watch-.mjs",
     "scripts/watch-extra.mjs",
     "scripts/watch-generated.mjs",
     "scripts/watch-inputs.mjs",

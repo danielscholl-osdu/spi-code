@@ -166,36 +166,44 @@ it("--quick lints, typechecks, checks headers and runs once the tests the diff a
   expect(result.stdout).toContain("CI runs every test");
 }, 90_000);
 
-it("--quick runs disk-reading tests like upstream-boundary.test.tsx when a CSS file under apps/window/src changes, including non-ASCII paths and deletions", () => {
+it("--quick runs disk-reading tests like upstream-boundary.test.tsx for a changed non-ASCII CSS file under apps/window/src", () => {
   const repo = fixture();
   repo.write("apps/window/package.json", JSON.stringify({ name: "@fixture/window" }));
   repo.write(
     "apps/window/src/views/today/upstream-boundary.test.tsx",
     'import { directoryPaths } from "../../test-utils/directory-paths.js";\nconst files = directoryPaths("apps/window/src");\n',
   );
-  repo.write(
-    "apps/window/src/components/resize/PaneSeparator.test.tsx",
-    'import { readFileSync } from "node:fs";\nreadFileSync("apps/window/src/components/resize/pane-separator.css", "utf8");\n',
-  );
-  repo.write("apps/window/src/components/resize/pane-separator.css", ".sep {}\n");
   repo.write("apps/window/src/views/today/évidence.css", ".today { color: inherit; }\n");
   const base = repo.land();
   repo.write("apps/window/src/views/today/évidence.css", ".today { color: var(--fg); }\n");
-  rmSync(join(repo.directory, "apps/window/src/components/resize/pane-separator.css"));
 
   const result = repo.check("--quick");
 
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(repo.calls().slice(5)).toEqual([
     { args: ["test", "--changed", base, "--passWithNoTests"], shifted: "" },
-    {
-      args: [
-        "test",
-        "apps/window/src/components/resize/PaneSeparator.test.tsx",
-        "apps/window/src/views/today/upstream-boundary.test.tsx",
-      ],
-      shifted: "",
-    },
+    { args: ["test", "apps/window/src/views/today/upstream-boundary.test.tsx"], shifted: "" },
+  ]);
+}, 90_000);
+
+it("--quick runs direct disk readers when their target file is deleted or renamed", () => {
+  const repo = fixture();
+  repo.write(
+    "scripts/release-notes.test.ts",
+    'import { readFileSync } from "node:fs";\nreadFileSync("../docs/release-notes-limits.md", "utf8");\n',
+  );
+  repo.write("docs/release-notes-limits.md", "limits\n");
+  const base = repo.land();
+  rmSync(join(repo.directory, "docs/release-notes-limits.md"));
+  repo.write("docs/release-notes-moved.md", "limits\n");
+  repo.commit();
+
+  const result = repo.check("--quick");
+
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(repo.calls().slice(5)).toEqual([
+    { args: ["test", "--changed", base, "--passWithNoTests"], shifted: "" },
+    { args: ["test", "scripts/release-notes.test.ts"], shifted: "" },
   ]);
 }, 90_000);
 
