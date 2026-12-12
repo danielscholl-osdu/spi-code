@@ -21,6 +21,7 @@ import {
 } from "@spi-code/core";
 import { z } from "zod";
 import { sweepEvidence } from "../sweep/evidence.js";
+import { snapshotContext } from "./context.js";
 import type { WatchInput } from "./project.js";
 
 /** What the operator last acknowledged: the briefing items of the snapshot at `cursor`. */
@@ -178,7 +179,12 @@ export function sinceFromSweep(
   if (!state.success) return undefined;
   const now = new Date(view.sweptAt);
   const { reads } = sweepEvidence(state.data, SWEEP_MS, now);
-  const model = buildModel(state.data.facts, now, {}, context);
+  const model = buildModel(
+    state.data.facts,
+    now,
+    {},
+    snapshotContext(context, state.data.resolvedServices),
+  );
   const since = sinceOf(model, state.data.facts, now, SWEEP_MS, at, reads);
   return since
     ? { ...since, todayHistory: todayHistory(model, state.data.facts, since, now) }

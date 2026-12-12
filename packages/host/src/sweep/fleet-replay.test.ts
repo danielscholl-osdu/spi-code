@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { PROTOCOL_VERSION, type ViewSnapshot } from "@spi-code/contracts";
+import { PROTOCOL_VERSION, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import {
   builtInFleet,
   cacheSchema,
@@ -23,8 +23,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { WatchRoutes } from "../process/routes.js";
 import { createLeaseStore } from "../store/leases.js";
+import { createSeenStore } from "../store/seen.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
+import { baselineItems } from "../watch/seen.js";
 import { SweepService } from "./service.js";
 
 const raw = z
@@ -85,12 +87,28 @@ const onError = (error: unknown) => {
   throw error;
 };
 
-async function replay(mode?: "pinned" | "unknown" | "missed" | "capped") {
+async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHistory = false) {
   const state = structuredClone(captured);
   const { facts, reads } = state;
   const discovery = facts.fleet.data;
   const dataset = facts.github.data?.repos[repo];
   if (!discovery || !dataset) throw new Error("Missing captured membership or repository");
+  if (withHistory) {
+    for (const repository of [repo, "Azure/osdu-spi-unit"]) {
+      const runs = facts.runs.data?.[repository];
+      const run = runs?.main[0];
+      if (!runs || !run) throw new Error(`Missing captured run for ${repository}`);
+      runs.sync = [
+        {
+          ...run,
+          name: "Sync Upstream",
+          path: ".github/workflows/sync.yml",
+          createdAt: new Date(now.getTime() - 2 * 3_600_000).toISOString(),
+          updatedAt: new Date(now.getTime() - 3_600_000).toISOString(),
+        },
+      ];
+    }
+  }
   if (mode === "unknown") discovery.vars[repo] = null;
   if (mode === "missed") {
     dataset.prs = [];
@@ -164,6 +182,56 @@ function release(view: ViewSnapshot) {
   if (!row) throw new Error("Replay did not project the release row");
   return { row, notRead: causes.notRead.release, flow };
 }
+
+async function flushSince(routes: WatchRoutes, view: ViewSnapshot) {
+  const at = Date.parse(view.sweptAt) - 6 * 3_600_000;
+  expect(
+    createSeenStore(db).acknowledge(fleet, view.cursor, baselineItems(view.briefing), at),
+  ).toBe(true);
+  const send = vi.fn();
+  await routes.routes["view.subscribe"]?.(
+    {
+      version: PROTOCOL_VERSION,
+      id: "subscribe",
+      kind: "request",
+      type: "view.subscribe",
+      payload: { fromCursor: 0 },
+    },
+    send,
+  );
+  const message = send.mock.calls.find(([message]) => message.type === "view.snapshot")?.[0];
+  if (!message) throw new Error("Replay did not deliver a snapshot");
+  const delivered = ViewSnapshotSchema.parse(message.payload);
+  expect(delivered.briefing.since).toMatchObject({
+    basis: "seen",
+    from: new Date(at).toISOString(),
+  });
+  return delivered;
+}
+
+it.each(["discovered", "pinned"] as const)(
+  "delivers since slots and history for the saved %s roster after a seen baseline",
+  async (mode) => {
+    const { view, routes } = await replay(mode === "pinned" ? mode : undefined, true);
+    const delivered = await flushSince(routes, view);
+    const services = view.services?.map(({ service }) => service);
+    expect(delivered.services).toEqual(view.services);
+    const since = delivered.briefing.since;
+    const history = delivered.briefing.today?.history;
+    const sync = history?.rows.find(({ workflow }) => workflow === "sync");
+    const savedSync = view.briefing.today?.history?.rows.find(
+      ({ workflow }) => workflow === "sync",
+    );
+    expect(history?.from).toBe(since?.from);
+    const historyServices = sync?.counts.flatMap(({ names }) => names).sort();
+    expect(historyServices).toEqual(services?.slice().sort());
+    expect(sync).toEqual(savedSync);
+    expect(since?.rows.map(({ slots }) => slots.map(({ service }) => service))).toEqual([
+      services,
+      services,
+    ]);
+  },
+);
 
 it("saves and inspects 17 discovered forks from a 13-fork startup fleet", async () => {
   expect(startup.fleet.forks).toHaveLength(13);
@@ -259,6 +327,10 @@ it("loads an older saved view without changing its projection or inspection rost
   );
   const routes = new WatchRoutes({ db: () => db, fleet, ctx: startup, appData, exec, onError });
   expect(routes.savedSweep()?.view).toEqual({ ...view, cursor });
+  const delivered = await flushSince(routes, { ...view, cursor });
+  expect(delivered.briefing.since?.rows[0]?.slots.map(({ service }) => service)).toEqual(
+    startup.fleet.forks.map(({ id }) => id),
+  );
   expect(await routes.savedSweep()?.inspect("station:partition:main")).toBeDefined();
   expect(await routes.savedSweep()?.inspect("station:dataset:main")).toBeUndefined();
 });
