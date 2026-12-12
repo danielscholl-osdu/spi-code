@@ -100,6 +100,17 @@ export const DoctorViewSchema = z.strictObject({
   problems: z.array(z.string()),
 });
 export const EnvStateSchema = z.enum(["ok", "failed", "cancelled", "running", "held"]);
+/** A result word core has classified, or the plain words around it. */
+export const EnvTextPartsSchema = z.array(
+  z.union([
+    z.string(),
+    z.strictObject({
+      text: z.string(),
+      tone: z.enum(["bad", "ok", "neutral", "run"]),
+    }),
+  ]),
+);
+export type EnvTextParts = z.infer<typeof EnvTextPartsSchema>;
 export const EnvEventSchema = z.strictObject({
   id: z.string(),
   start: ObservedAtSchema,
@@ -128,6 +139,7 @@ export const EnvLaneSchema = z.strictObject({
   last: z
     .strictObject({
       text: z.string(),
+      parts: EnvTextPartsSchema.optional(),
       note: z.string().optional(),
       late: z.literal(true).optional(),
     })
@@ -139,6 +151,7 @@ export const EnvLaneSchema = z.strictObject({
         from: ObservedAtSchema,
         to: ObservedAtSchema,
         text: z.string(),
+        parts: EnvTextPartsSchema.optional(),
         note: z.string().optional(),
         late: z.literal(true).optional(),
       }),
@@ -176,6 +189,7 @@ const EnvStatusSchema = z.strictObject({
   label: z.string(),
   length: z.string().optional(),
   reason: z.string().optional(),
+  reasonParts: EnvTextPartsSchema.optional(),
   live: z.array(z.strictObject({ fork: z.string(), id: z.string() })).optional(),
 });
 export type EnvBorrow = z.infer<typeof EnvBorrowSchema>;
@@ -254,6 +268,7 @@ export const EnvironmentSchema = z.strictObject({
   /** The running version, drawn beside the stack repository's name. */
   version: z.string().optional(),
   line: z.string().optional(),
+  lineParts: EnvTextPartsSchema.optional(),
   borrows: z.array(EnvBorrowSchema).optional(),
   forksNote: z.string().optional(),
   activity: EnvActivitySchema.optional(),

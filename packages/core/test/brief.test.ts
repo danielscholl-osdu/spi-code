@@ -1094,6 +1094,7 @@ describe("Environment borrow status in the app context", () => {
       state: "idle",
       length: "30\u00a0min",
       reason: "last: indexer, green 11:30",
+      reasonParts: ["last: indexer, ", { text: "green", tone: "ok" }, " 11:30"],
     });
     model.forkDeployments.push(history("file", [deployment("4", -15, "FAILURE")]));
     expect(brief(model).status).toEqual({
@@ -1334,6 +1335,27 @@ describe("Environment borrow status in the app context", () => {
     ];
     expect(brief(model).line).toContain("smoke failed 11:43, rerunning");
     expect(brief(model).line).toMatch(/^ready |^smoke /);
+    expect(brief(model).lineParts).toEqual(
+      expect.arrayContaining([{ text: "failed", tone: "bad" }]),
+    );
+    model.stack.lifecycle.smoke.runs = [
+      { ...smoke, id: 3, status: "in_progress", createdAt: at(-2), updatedAt: at(-1) },
+    ];
+    expect(brief(model).lineParts).toEqual([
+      "ready 63% of 21\u00a0d",
+      " · ",
+      "smoke ",
+      { text: "running", tone: "run" },
+      "",
+    ]);
+  });
+
+  test("keeps fork names plain while marking their borrow result", () => {
+    const model = modelFor([history("failed", [deployment("1", -45, "SUCCESS", -30)])]);
+    expect(brief(model).status).toMatchObject({
+      reason: "last: failed, green 11:30",
+      reasonParts: ["last: failed, ", { text: "green", tone: "ok" }, " 11:30"],
+    });
   });
 
   test.each([
@@ -1454,11 +1476,31 @@ describe("Stack lanes in the app context", () => {
 
   test("an empty lane names its last run even when the day before it is empty", () => {
     const model = modelWith({ refresh: [run("refresh", -100), run("refresh", -74)] });
-    expect(lane(model, "refresh")?.last).toEqual({ text: "Sat 7 Mar · green" });
+    expect(lane(model, "refresh")?.last).toEqual({
+      text: "Sat 7 Mar · green",
+      parts: ["Sat 7 Mar · ", { text: "green", tone: "ok" }],
+    });
     model.stack.lifecycle.refresh.runs.push(run("refresh", -3, { conclusion: "failure" }));
     expect(lane(model, "refresh")?.last).toBeUndefined();
     expect(lane(model, "smoke")?.last).toBeUndefined();
   });
+
+  test.each([
+    ["success", "green", "ok"],
+    ["failure", "failed", "bad"],
+    ["cancelled", "cancelled", "neutral"],
+  ] as const)(
+    "marks a %s empty-lane result without toning its version",
+    (conclusion, word, tone) => {
+      const model = modelWith({
+        refresh: [run("refresh", -100, { target: "failed", conclusion })],
+      });
+      expect(lane(model, "refresh")?.last).toEqual({
+        text: expect.stringContaining(`failed · `),
+        parts: [expect.stringMatching(/^failed · .+ · $/), { text: word, tone }],
+      });
+    },
+  );
 
   test("a run whose last stage ended before the day is its last run, though updated inside it", () => {
     const step = { number: 1, name: "spi reconcile", status: "completed", conclusion: "success" };
@@ -1475,7 +1517,10 @@ describe("Stack lanes in the app context", () => {
     const model = modelWith({
       refresh: [run("refresh", -26, { updatedAt: at(-24 + 1 / 60), jobs })],
     });
-    expect(lane(model, "refresh")?.last).toEqual({ text: "Mon 9 Mar · green" });
+    expect(lane(model, "refresh")?.last).toEqual({
+      text: "Mon 9 Mar · green",
+      parts: ["Mon 9 Mar · ", { text: "green", tone: "ok" }],
+    });
   });
 
   test.each([
@@ -1485,7 +1530,11 @@ describe("Stack lanes in the app context", () => {
     const model = modelWith({
       reset: [run("reset", -24 * days - 0.5, { event: "workflow_dispatch" })],
     });
-    expect(lane(model, "reset")?.last).toEqual({ text: expect.any(String), ...expected });
+    expect(lane(model, "reset")?.last).toEqual({
+      text: expect.any(String),
+      parts: [expect.any(String), { text: "green", tone: "ok" }],
+      ...expected,
+    });
   });
 
   test("Upgrade names a release not adopted at now, and a past day adds neither age nor version", () => {
@@ -1497,6 +1546,7 @@ describe("Stack lanes in the app context", () => {
     model.stack.declared = "v0.35.5";
     expect(lane(model, "upgrade")?.last).toEqual({
       text: "v0.35.5 · Sun 1 Mar · green",
+      parts: ["v0.35.5 · Sun 1 Mar · ", { text: "green", tone: "ok" }],
       note: "v0.35.6 not adopted",
     });
     const dayStart = now.getTime() - 3 * 86_400_000;

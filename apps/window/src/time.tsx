@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { timeUnit, when } from "@spi-code/contracts";
+import { type EnvTextParts, timeUnit, when } from "@spi-code/contracts";
 import type React from "react";
+import { Fragment } from "react";
 import { useNow } from "./components/evidence/useNow.js";
 
 export { timeUnit, when };
@@ -203,22 +204,46 @@ export function whenText(text: string, now: number): string {
   return out + text.slice(last);
 }
 
-/** Composed text with each standalone ISO instant on the one clock, read against `now`. */
-export function WhenText({ text, now }: { text: string; now: number }) {
+function whenParts(text: string, now: number, key: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let last = 0;
   for (const match of instants(text)) {
     parts.push(
       text.slice(last, match.index),
-      <time key={match.index} dateTime={match[0]}>
+      <time key={`${key}:${match.index}`} dateTime={match[0]}>
         {when(match[0], { now })}
       </time>,
     );
     last = (match.index ?? 0) + match[0].length;
   }
-  if (last === 0) return text;
+  if (last === 0) return [text];
   parts.push(text.slice(last));
-  return <>{parts}</>;
+  return parts;
+}
+
+/** Composed text with each standalone ISO instant on the one clock, read against `now`. */
+export function WhenText({
+  text,
+  parts,
+  now,
+}: {
+  text: string;
+  parts?: EnvTextParts | undefined;
+  now: number;
+}) {
+  if (!parts) return <>{whenParts(text, now, "text")}</>;
+  return parts.map((part, index) => {
+    const content = whenParts(typeof part === "string" ? part : part.text, now, String(index));
+    return typeof part === "string" ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: core's text parts never reorder.
+      <Fragment key={index}>{content}</Fragment>
+    ) : (
+      // biome-ignore lint/suspicious/noArrayIndexKey: core's text parts never reorder.
+      <span className="env-result-word" data-tone={part.tone} key={index}>
+        {content}
+      </span>
+    );
+  });
 }
 
 /** Text another layer composed, with each standalone ISO instant in it read through {@link Time}. */

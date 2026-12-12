@@ -4063,12 +4063,26 @@
             {
               "from": "2026-10-31T00:00:00.000Z",
               "to": "2026-11-01T00:00:00.000Z",
-              "text": "v0.33.2 · Fri 30 Oct · green"
+              "text": "v0.33.2 · Fri 30 Oct · green",
+              "parts": [
+                "v0.33.2 · Fri 30 Oct · ",
+                {
+                  "text": "green",
+                  "tone": "ok"
+                }
+              ]
             },
             {
               "from": "2026-11-01T00:00:00.000Z",
               "to": "2026-11-02T00:00:00.000Z",
-              "text": "v0.33.2 · Fri 30 Oct · green"
+              "text": "v0.33.2 · Fri 30 Oct · green",
+              "parts": [
+                "v0.33.2 · Fri 30 Oct · ",
+                {
+                  "text": "green",
+                  "tone": "ok"
+                }
+              ]
             }
           ]
         },
@@ -4144,18 +4158,39 @@
           ],
           "cadence": "on version bump",
           "last": {
-            "text": "v0.35.3 · Wed 4 Nov · green"
+            "text": "v0.35.3 · Wed 4 Nov · green",
+            "parts": [
+              "v0.35.3 · Wed 4 Nov · ",
+              {
+                "text": "green",
+                "tone": "ok"
+              }
+            ]
           },
           "lasts": [
             {
               "from": "2026-11-05T00:00:00.000Z",
               "to": "2026-11-06T00:00:00.000Z",
-              "text": "v0.35.3 · Wed 4 Nov · green"
+              "text": "v0.35.3 · Wed 4 Nov · green",
+              "parts": [
+                "v0.35.3 · Wed 4 Nov · ",
+                {
+                  "text": "green",
+                  "tone": "ok"
+                }
+              ]
             },
             {
               "from": "2026-11-06T00:00:00.000Z",
               "to": "2026-11-06T14:02:00.133Z",
-              "text": "v0.35.3 · Wed 4 Nov · green"
+              "text": "v0.35.3 · Wed 4 Nov · green",
+              "parts": [
+                "v0.35.3 · Wed 4 Nov · ",
+                {
+                  "text": "green",
+                  "tone": "ok"
+                }
+              ]
             }
           ]
         },
@@ -4369,10 +4404,28 @@
         "state": "idle",
         "label": "Idle",
         "length": "16 h 40 min",
-        "reason": "last: entitlements, green 2026-11-05T21:21:38.000Z"
+        "reason": "last: entitlements, green 2026-11-05T21:21:38.000Z",
+        "reasonParts": [
+          "last: entitlements, ",
+          {
+            "text": "green",
+            "tone": "ok"
+          },
+          " 2026-11-05T21:21:38.000Z"
+        ]
       },
       "version": "v0.35.3",
       "line": "ready 89% of 21 d · smoke green 2026-11-06T08:42:09.000Z",
+      "lineParts": [
+        "ready 89% of 21 d",
+        " · ",
+        "smoke ",
+        {
+          "text": "green",
+          "tone": "ok"
+        },
+        " 2026-11-06T08:42:09.000Z"
+      ],
       "borrows": [
         {
           "id": "entitlements:2026-11-05T21:15:34Z:7facb1fedc1dbb9fff0448a4c5742d8985e31d92:59",

@@ -365,6 +365,24 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   const to = now.getTime();
   const base = "/briefing/environment";
   const status = environment.status;
+  const addParts = (
+    pointer: string,
+    parts: NonNullable<typeof environment.lineParts>,
+    where: Home,
+    selector: Selector,
+  ) => {
+    parts.forEach((part, index) => {
+      if (typeof part === "string") {
+        add(`${pointer}/${index}`, whenText(plainTitle(part), to), where, selector, {
+          contains: true,
+        });
+      } else {
+        const result = `${selector} .env-result-word`;
+        add(`${pointer}/${index}/text`, part.text, where, result);
+        add(`${pointer}/${index}/tone`, part.tone, where, result, { attribute: "data-tone" });
+      }
+    });
+  };
   if (status) {
     add(`${base}/status/state`, status.state, environmentHome, ".env-status", {
       attribute: "data-state",
@@ -384,6 +402,8 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         environmentHome,
         ".env-why",
       );
+    if (status.reasonParts)
+      addParts(`${base}/status/reasonParts`, status.reasonParts, environmentHome, ".env-why");
     status.live?.forEach(({ id, fork }, index) => {
       add(
         `${base}/status/live/${index}/fork`,
@@ -395,6 +415,8 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   }
   if (environment.line)
     add(`${base}/line`, whenText(plainTitle(environment.line), to), environmentHome, ".env-line");
+  if (environment.lineParts)
+    addParts(`${base}/lineParts`, environment.lineParts, environmentHome, ".env-line");
   if (environment.version)
     add(`${base}/version`, environment.version, environmentHome, ".env-version");
   if (environment.forksNote)
@@ -576,6 +598,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
           : `${pointer}/lasts/${lane.lasts?.indexOf(last as NonNullable<Lane["lasts"]>[number])}`;
       if (last && first(lastPointer)) {
         add(`${lastPointer}/text`, last.text, place, `${row} .env-last`, { contains: true });
+        if (last.parts) addParts(`${lastPointer}/parts`, last.parts, place, `${row} .env-last`);
         if (last.note) add(`${lastPointer}/note`, last.note, place, `${row} .env-last-note`);
         if (last.late)
           add(`${lastPointer}/late`, "true", place, `${row} .env-last-note`, {

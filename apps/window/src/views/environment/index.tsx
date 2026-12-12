@@ -493,7 +493,7 @@ export default function Environment({
                     (last ? (
                       <span className="env-none env-last" data-pointer={`${pointer}/last`}>
                         <span aria-hidden="true">{"‹ "}</span>
-                        {last.text}
+                        <WhenText text={last.text} parts={last.parts} now={now.getTime()} />
                         {last.note && (
                           <>
                             {" · "}
@@ -556,7 +556,11 @@ export default function Environment({
                 <p className="env-why">
                   {status.reason && (
                     <span>
-                      <WhenText text={status.reason} now={now.getTime()} />
+                      <WhenText
+                        text={status.reason}
+                        parts={status.reasonParts}
+                        now={now.getTime()}
+                      />
                     </span>
                   )}
                   {status.live?.map(({ id, fork }) => {
@@ -580,7 +584,7 @@ export default function Environment({
             </div>
             {env.line && (
               <p className="env-line">
-                <WhenText text={env.line} now={now.getTime()} />
+                <WhenText text={env.line} parts={env.lineParts} now={now.getTime()} />
               </p>
             )}
             <SectionEvidence evidence={body} prefixes={["/briefing/environment/line"]} />

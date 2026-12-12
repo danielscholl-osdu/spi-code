@@ -161,6 +161,17 @@
   padding: 0; border: 0; background: transparent; text-decoration: underline; cursor: pointer;
 }
 .environment .env-line { margin: 4px 0 14px; }
+.environment .today-table-own { margin-top: 24px; }
+.environment .today-table-own > h2 {
+  margin: 0 0 8px;
+  color: var(--text-strong);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.environment .env-result-word[data-tone="bad"] { color: var(--error-text); }
+.environment .env-result-word[data-tone="ok"] { color: var(--success-text); }
+.environment .env-result-word[data-tone="neutral"] { color: var(--text-muted); }
+.environment .env-result-word[data-tone="run"] { color: var(--work); }
 .environment .env-borrows h4 { margin: 0; padding-bottom: 6px; }
 .environment .env-forks-note {
   position: sticky; left: var(--env-after-label); justify-self: start; margin: 7px 0 3px 6px;
