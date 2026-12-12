@@ -186,6 +186,15 @@ it("restores the shifted ticking clock after useRealTimers", async () => {
   expect(new Date().getTime()).toBeGreaterThan(start);
   expectDateString();
   expect(Date.parse("2040-01-01T00:00:00Z")).toBe(Date.UTC(2040, 0, 1));
+  class SubDate extends Date {
+    tag() { return "sub"; }
+  }
+  for (const instance of [new SubDate(), new SubDate(0), new SubDate(2040, 0, 1)]) {
+    expect(instance).toBeInstanceOf(SubDate);
+    expect(instance).toBeInstanceOf(Date);
+    expect(instance.tag()).toBe("sub");
+  }
+  expect(Math.abs(new SubDate().getTime() - real - offset)).toBeLessThan(5000);
 });
 it("accepts Date text sampled before or across a simulated second boundary", () => {
   const start = Date.parse(${JSON.stringify(boundary)});
