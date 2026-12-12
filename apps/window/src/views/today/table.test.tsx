@@ -2096,6 +2096,8 @@ describe("Forks on the 16 Nov sweep", () => {
     const body = loadFixture("snapshot-busy.json");
     const rollout = body.briefing.lines?.find(({ rollout }) => rollout);
     if (!rollout?.rollout || !rollout.steps[0]) throw new Error("The busy snapshot has a rollout");
+    const forks = ["search", "workflow", "indexer-queue", "unit", "crs-catalog", "crs-conversion"];
+    expect(rollout.forks).toEqual(forks);
     const old = structuredClone(rollout);
     delete old.status;
     expect(todayCounts({ lines: [rollout] })).toEqual(todayCounts({ lines: [old] }));
@@ -2115,7 +2117,7 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(row(rollout.id).querySelector(".yours-when .today-gap")).not.toBeNull();
 
     await act(async () => navigate({ kind: "today", tab: "forks" }));
-    for (const fork of rollout.forks ?? []) {
+    for (const fork of forks) {
       const cell = section("forks")
         ?.querySelector(`tr[data-fork="${fork}"]`)
         ?.querySelector('[data-column="template"] .forks-chip');

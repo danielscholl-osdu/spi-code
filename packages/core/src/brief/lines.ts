@@ -589,7 +589,11 @@ function rolloutMembers(
     line.what = "Template sync";
     if (status) line.status = [status];
     else delete line.status;
-    line.forks = move.forks.length > 0 ? move.forks : unreadReviewForks;
+    line.forks = neutral
+      ? members.map(({ fork }) => fork)
+      : move.forks.length > 0
+        ? move.forks
+        : unreadReviewForks;
     if (dispatch) {
       lines.push({
         ...line,
