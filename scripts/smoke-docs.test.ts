@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { modelOutputRedactor } from "../packages/threads/src/redaction.js";
 import { designReaders } from "./check-dependents.mjs";
 import { docsOnlyParent, isDocs } from "./smoke-docs.mjs";
@@ -20,10 +20,13 @@ afterEach(() => {
 function fixture() {
   const cwd = mkdtempSync(join(tmpdir(), "spi-docs-diff-"));
   directories.push(cwd);
-  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", ...args],
+      { cwd, encoding: "utf8" },
+    );
   git("init", "--quiet");
-  git("config", "user.name", "Fixture");
-  git("config", "user.email", "fixture@example.com");
   const stage = (path: string, content = "seed\n") => {
     const file = join(cwd, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -50,52 +53,147 @@ function fixture() {
   return { git, stage, commit, parentOf, symlink };
 }
 
+const PROBE_CASES = [
+  ["README.md", true],
+  ["CLAUDE.md", true],
+  ["docs/install.md", true],
+  ["docs/a b ü.md", true],
+  ["design/spi-code-design.pdf", true],
+  ["design/spi-code-today.html", true],
+  ["design/mock/note.md", true],
+  ["design/mock/card.png", true],
+  ["design/mock/card.svg", true],
+  ["design/mock/card.jpg", true],
+  ["design/mock/card.webp", true],
+  ["src/a.ts", false],
+  ["docs/notes/x.mjs", false, "export {};\n"],
+  ["docs/release-notes-limits.md", false],
+  ["scripts/smoke-docs.mjs", false],
+  [".github/workflows/packaged-smoke.yml", false],
+  ["package.json", false],
+  ["pnpm-lock.yaml", false, "lockfileVersion: '9.0'\n"],
+  ["AGENTS.md", false],
+  [".agents/rules.md", false],
+  [".github/workflows/notes.md", false, "# Workflow notes\n"],
+  ["apps/window/src/prompt.md", false, "# Prompt\n"],
+  ["apps/window/src/components/place/members-1116.md", false],
+  ["packages/host/src/copilot/README.md", false],
+  ["scripts/rib-baseline/README.md", false],
+  ["packages/core/README.md", false],
+  ["Packages/Core/README.md", false],
+  ["DOCS/release-notes-limits.md", false],
+  ["apps/window/src/x.MD", false],
+  ["README.MD", false, "# Readme\n"],
+  ["Design/x.mjs", false, "export {};\n"],
+  ["design/new-reader.json", false],
+  ["design/tool.mjs", false, "export const answer = 1;\n"],
+  ["design/run.sh", false, "#!/usr/bin/env bash\nexit 0\n"],
+  ["design/x.test.ts", false, "export {};\n"],
+  ["design/spi-code-service-home.html", false],
+] as const;
+
+const namedDocs = [
+  ...new Set(
+    [
+      ...execFileSync(
+        "git",
+        ["grep", "-h", "-E", "`(docs|design)/", "--", "AGENTS.md", "docs/sdlc.md", ".agents"],
+        { cwd: root, encoding: "utf8" },
+      ).matchAll(/`((?:docs|design)\/[\w./-]+)`/gu),
+    ]
+      .map((match) => match[1] as string)
+      .filter((path) => statSync(join(root, path), { throwIfNoEntry: false })?.isFile()),
+  ),
+];
+
+function fastImportLine(text: string): string {
+  return `data ${Buffer.byteLength(text, "utf8")}\n${text}`;
+}
+
+let sharedCwd: string;
+const sharedCommits = new Map<string, { sha: string; parent: string }>();
+
+beforeAll(() => {
+  sharedCwd = mkdtempSync(join(tmpdir(), "spi-docs-shared-"));
+  execFileSync("git", ["init", "--quiet"], { cwd: sharedCwd, encoding: "utf8" });
+  const lines: string[] = [];
+  let mark = 1;
+  const addPair = (
+    ref: string,
+    parentFile: [string, string] | undefined,
+    childOp: { kind: "write"; path: string; content: string } | { kind: "delete"; path: string },
+  ) => {
+    const parentMark = mark++;
+    lines.push(
+      `commit refs/heads/${ref}`,
+      `mark :${parentMark}`,
+      "committer Fixture <fixture@example.com> 1700000000 +0000",
+      fastImportLine("Fixture"),
+    );
+    if (parentFile) {
+      lines.push(`M 100644 inline ${parentFile[0]}`, fastImportLine(parentFile[1]));
+    }
+    const childMark = mark++;
+    lines.push(
+      `commit refs/heads/${ref}`,
+      `mark :${childMark}`,
+      "committer Fixture <fixture@example.com> 1700000001 +0000",
+      fastImportLine("Fixture"),
+      `from :${parentMark}`,
+    );
+    if (childOp.kind === "write") {
+      lines.push(`M 100644 inline ${childOp.path}`, fastImportLine(childOp.content));
+    } else {
+      lines.push(`D ${childOp.path}`);
+    }
+  };
+  for (const [index, entry] of PROBE_CASES.entries()) {
+    const [path, , addedContent] = entry;
+    addPair(`probe-${index}`, addedContent === undefined ? [path, "seed\n"] : undefined, {
+      kind: "write",
+      path,
+      content: addedContent ?? "updated\n",
+    });
+  }
+  for (const [index, path] of namedDocs.entries()) {
+    addPair(`del-${index}`, [path, "seed\n"], { kind: "delete", path });
+  }
+  lines.push("done\n");
+  execFileSync("git", ["fast-import", "--quiet", "--done"], {
+    cwd: sharedCwd,
+    input: lines.join("\n"),
+    encoding: "utf8",
+  });
+  const refs = execFileSync(
+    "git",
+    ["for-each-ref", "--format=%(refname:short) %(objectname) %(parent)", "refs/heads"],
+    { cwd: sharedCwd, encoding: "utf8" },
+  );
+  for (const line of refs.trim().split("\n")) {
+    const [ref, sha, parent] = line.split(" ");
+    if (ref && sha && parent) sharedCommits.set(ref, { sha, parent });
+  }
+});
+
+afterAll(() => {
+  rmSync(sharedCwd, { recursive: true, force: true });
+});
+
+function sharedParentOf(sha: string) {
+  return docsOnlyParent((file, args) => {
+    expect(file).toBe("git");
+    return execFileSync("git", args, { cwd: sharedCwd, encoding: "utf8" });
+  }, sha);
+}
+
 describe("docs-only path probes", () => {
-  it.each([
-    ["README.md", true],
-    ["CLAUDE.md", true],
-    ["docs/install.md", true],
-    ["docs/a b ü.md", true],
-    ["design/spi-code-design.pdf", true],
-    ["design/spi-code-today.html", true],
-    ["design/mock/note.md", true],
-    ["design/mock/card.png", true],
-    ["design/mock/card.svg", true],
-    ["design/mock/card.jpg", true],
-    ["design/mock/card.webp", true],
-    ["src/a.ts", false],
-    ["docs/notes/x.mjs", false, "export {};\n"],
-    ["docs/release-notes-limits.md", false],
-    ["scripts/smoke-docs.mjs", false],
-    [".github/workflows/packaged-smoke.yml", false],
-    ["package.json", false],
-    ["pnpm-lock.yaml", false, "lockfileVersion: '9.0'\n"],
-    ["AGENTS.md", false],
-    [".agents/rules.md", false],
-    [".github/workflows/notes.md", false, "# Workflow notes\n"],
-    ["apps/window/src/prompt.md", false, "# Prompt\n"],
-    ["apps/window/src/components/place/members-1116.md", false],
-    ["packages/host/src/copilot/README.md", false],
-    ["scripts/rib-baseline/README.md", false],
-    ["packages/core/README.md", false],
-    ["Packages/Core/README.md", false],
-    ["DOCS/release-notes-limits.md", false],
-    ["apps/window/src/x.MD", false],
-    ["README.MD", false, "# Readme\n"],
-    ["Design/x.mjs", false, "export {};\n"],
-    ["design/new-reader.json", false],
-    ["design/tool.mjs", false, "export const answer = 1;\n"],
-    ["design/run.sh", false, "#!/usr/bin/env bash\nexit 0\n"],
-    ["design/x.test.ts", false, "export {};\n"],
-    ["design/spi-code-service-home.html", false],
-  ] as const)(
+  it.each(PROBE_CASES.map((entry, index) => [entry[0], entry[1], entry[2], index] as const))(
     "classifies a change to %s as docs-only = %s",
-    (path, eligible, addedContent?: string) => {
-      const repo = fixture();
-      if (addedContent === undefined) repo.stage(path);
-      const parent = repo.commit();
-      repo.stage(path, addedContent ?? "updated\n");
-      expect(repo.parentOf(repo.commit())).toBe(eligible ? parent : undefined);
+    (_path, eligible, _addedContent, index) => {
+      const pair = sharedCommits.get(`probe-${index}`);
+      expect(pair).toBeDefined();
+      if (!pair) return;
+      expect(sharedParentOf(pair.sha)).toBe(eligible ? pair.parent : undefined);
     },
   );
 
@@ -190,27 +288,15 @@ describe("docs-only path probes", () => {
   });
 });
 
-const namedDocs = [
-  ...new Set(
-    [
-      ...execFileSync(
-        "git",
-        ["grep", "-h", "-E", "`(docs|design)/", "--", "AGENTS.md", "docs/sdlc.md", ".agents"],
-        { cwd: root, encoding: "utf8" },
-      ).matchAll(/`((?:docs|design)\/[\w./-]+)`/gu),
-    ]
-      .map((match) => match[1] as string)
-      .filter((path) => statSync(join(root, path), { throwIfNoEntry: false })?.isFile()),
-  ),
-];
-
-it.each(namedDocs)("requires full smoke to delete the process doc input %s", (path) => {
-  const repo = fixture();
-  repo.stage(path);
-  repo.commit();
-  repo.git("rm", "--quiet", "--", path);
-  expect(repo.parentOf(repo.commit())).toBeUndefined();
-});
+it.each(namedDocs.map((path, index) => [path, index] as const))(
+  "requires full smoke to delete the process doc input %s",
+  (_path, index) => {
+    const pair = sharedCommits.get(`del-${index}`);
+    expect(pair).toBeDefined();
+    if (!pair) return;
+    expect(sharedParentOf(pair.sha)).toBeUndefined();
+  },
+);
 
 it("gates every docs or design input read by workspace code and scripts", () => {
   const sources = execFileSync(

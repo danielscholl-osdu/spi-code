@@ -23,7 +23,17 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import type { ExecResult } from "@spi-code/core";
 import { KNOWN_SERVICES } from "@spi-code/core";
-import { afterEach, beforeEach, describe, expect, it, type TestContext, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type TestContext,
+  vi,
+} from "vitest";
 import { type ConfinedResult, loadMxc, type MxcApi } from "./confined.js";
 import {
   type GitOptions,
@@ -65,6 +75,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const exec = promisify(execFile);
+let templateRoot: string;
 let root: string;
 let appData: string;
 let seed: string;
@@ -79,7 +90,7 @@ const identity = { name: "Fixture Operator", email: "operator@example.invalid" }
 const helperToken = "fixture-helper-secret";
 
 async function fixtureGit(cwd: string, ...args: string[]): Promise<string> {
-  const { stdout } = await exec("git", args, {
+  const { stdout } = await exec("git", ["-c", "core.logAllRefUpdates=false", ...args], {
     cwd,
     windowsHide: true,
     env: {
@@ -133,17 +144,34 @@ async function commit(text: string): Promise<string> {
   return fixtureGit(seed, "rev-parse", "HEAD");
 }
 
+beforeAll(async () => {
+  templateRoot = await realpath(await mkdtemp(join(tmpdir(), "spi-scope-template-")));
+  root = templateRoot;
+  seed = join(templateRoot, "seed");
+  origin = join(templateRoot, "github.git");
+  upstream = join(templateRoot, "gitlab.git");
+  await fixtureGit(templateRoot, "init", "--initial-branch", "main", seed);
+  await commit("first");
+  for (const bare of [origin, upstream]) {
+    await fixtureGit(templateRoot, "clone", "--bare", seed, bare);
+  }
+});
+
+afterAll(async () => {
+  await rm(templateRoot, { recursive: true, force: true });
+});
+
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "spi-scope-test-")));
   appData = join(root, "app data");
   seed = join(root, "seed");
   origin = join(root, "github.git");
   upstream = join(root, "gitlab.git");
-  await fixtureGit(root, "init", "--initial-branch", "main", seed);
-  await commit("first");
-  for (const bare of [origin, upstream]) {
-    await fixtureGit(root, "clone", "--bare", seed, bare);
-  }
+  await Promise.all(
+    ["seed", "github.git", "gitlab.git"].map((name) =>
+      cp(join(templateRoot, name), join(root, name), { recursive: true }),
+    ),
+  );
 });
 
 afterEach(async () => {

@@ -49,12 +49,25 @@ type PastPr = NonNullable<RepoFact["pastPrs"]>[number];
 type Edit = (entry: Entry) => void;
 type Sweep = "6 Nov" | "16 Nov";
 
+const basePages = new Map<
+  Sweep,
+  {
+    views: ReturnType<typeof servicePages>["views"];
+    homes: ReturnType<typeof servicePages>["homes"];
+    readonly place: ReturnType<typeof classifyUpstream>;
+  }
+>();
+
 function pages(
   sweep: Sweep,
   fork = "search",
   edits: readonly Edit[] = [],
   amend?: Parameters<typeof servicePages>[5],
 ) {
+  if (edits.length === 0 && amend === undefined) {
+    const cached = basePages.get(sweep);
+    if (cached) return cached;
+  }
   const nov16 = sweep === "16 Nov";
   const facts: Facts = nov16
     ? sweep1116Facts()
@@ -71,10 +84,26 @@ function pages(
   const now = nov16 ? SWEEP_1116_NOW : new Date(facts.sweep?.at ?? NOW);
   const context = { ...sweep1116Context, words: "app" as const, clock: { now: () => now } };
   const { views, homes, lines } = servicePages(facts, reads, now, context, undefined, amend);
-  const place = classifyUpstream({
-    ...{ model: sweep1116Model(facts), facts, reads, context, now, lines },
-  });
-  return { views, homes, place };
+  let computedPlace: ReturnType<typeof classifyUpstream> | undefined;
+  const result = {
+    views,
+    homes,
+    get place() {
+      if (!computedPlace) {
+        computedPlace = classifyUpstream({
+          model: sweep1116Model(facts),
+          facts,
+          reads,
+          context,
+          now,
+          lines,
+        });
+      }
+      return computedPlace;
+    },
+  };
+  if (edits.length === 0 && amend === undefined) basePages.set(sweep, result);
+  return result;
 }
 function view(sweep: Sweep, fork: string, ...edits: Edit[]): ServiceView {
   const found = pages(sweep, fork, edits).views.get(fork);

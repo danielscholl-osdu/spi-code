@@ -2,22 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ViewSnapshot } from "@spi-code/contracts";
 import {
   AREAS,
   type AreaName,
+  builtInFleet,
+  createContext,
   type DependencyAlertFact,
   emptyFacts,
   type Facts,
   type ForkRuns,
+  fleetOf,
   type GithubLists,
+  parseRollout,
   type ReadRecord,
   type RepoFact,
   type RunFact,
 } from "@spi-code/core";
 import { projectWatch, type WatchInput } from "../../src/watch/project.js";
-import { appStyle, recordedInput, recordedRoot } from "./snapshot-fixture.js";
+import { appStyle, fixtureRoot, recordedRoot } from "./snapshot-fixture.js";
 
 const generated = (name: string) =>
   fileURLToPath(
@@ -29,12 +34,24 @@ export const serviceStatesPath = generated("states");
 const NOW = "2026-11-17T01:06:12.682Z";
 const MERGED_AT = "2026-11-16T23:20:00Z";
 
+let raw1116: string | undefined;
+let raw1116Reads: string | undefined;
+let baseFleet: ReturnType<typeof fleetOf> | undefined;
+let baseRollout: NonNullable<ReturnType<typeof parseRollout>["rollout"]> | undefined;
+
 /** The 16 Nov sweep as the app would project it, given a reset listing that found none. */
 export function sweep1116Input(now = NOW): WatchInput {
-  const base = recordedInput();
+  raw1116 ??= readFileSync(`${recordedRoot}/upstream-1116.json`, "utf8");
+  raw1116Reads ??= readFileSync(`${recordedRoot}/upstream-1116-reads.json`, "utf8");
+  baseFleet ??= fleetOf(builtInFleet(join(recordedRoot, "upstream-services.json")));
+  if (!baseRollout) {
+    const { rollout } = parseRollout(readFileSync(join(fixtureRoot, "rollout.json"), "utf8"));
+    if (!rollout) throw new Error("Pinned rollout must parse");
+    baseRollout = rollout;
+  }
   const facts: Facts = {
     ...emptyFacts(),
-    ...JSON.parse(readFileSync(`${recordedRoot}/upstream-1116.json`, "utf8")),
+    ...JSON.parse(raw1116),
   };
   if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
   const reads = Object.fromEntries(
@@ -46,11 +63,26 @@ export function sweep1116Input(now = NOW): WatchInput {
         : [];
     }),
   );
-  const { radar, upstream } = JSON.parse(
-    readFileSync(`${recordedRoot}/upstream-1116-reads.json`, "utf8"),
-  ) as Record<"radar" | "upstream", ReadRecord[]>;
-  const context = { ...base.context, clock: { now: () => new Date(now) } };
-  return appStyle({ ...base, facts, reads: { ...reads, radar, upstream }, context });
+  const { radar, upstream } = JSON.parse(raw1116Reads) as Record<
+    "radar" | "upstream",
+    ReadRecord[]
+  >;
+  const context = createContext({
+    fleet: baseFleet,
+    rollout: baseRollout,
+    clock: { now: () => new Date(now) },
+  });
+  return appStyle({
+    facts,
+    releases: { releases: {}, created: {}, pins: {}, errors: {} },
+    context,
+    cursor: 1,
+    appData: recordedRoot,
+    doctor: { state: "clear", problems: [] },
+    intervalMs: 300_000,
+    reads: { ...reads, radar, upstream },
+    releaseRecords: [],
+  });
 }
 
 export interface Fork {

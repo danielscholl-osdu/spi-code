@@ -59,6 +59,8 @@ import { attachHostPort, type HostPort } from "./port.js";
 import { WatchRoutes, watchFleet } from "./routes.js";
 
 const input = fixtureInput();
+const projectedInput = projectWatch(input);
+const { cursor: _baseCursor, ...baseStoredView } = projectedInput;
 const ctx = input.context;
 const fleet = watchFleet(ctx);
 const now = ctx.clock.now().getTime();
@@ -100,13 +102,12 @@ type StoredView = Omit<ViewSnapshot, "cursor">;
 function writeSnapshot(
   remaining = 4321.5,
   floor?: number,
-  areas = projectWatch(input).areas,
-  edit: (view: StoredView) => StoredView = (view) => view,
+  areas = projectedInput.areas,
+  edit?: (view: StoredView) => StoredView,
 ): number {
   fence ??= createLeaseStore(db).acquire(fleet, "sweeper", 60_000, now);
   if (fence === undefined) throw new Error("lease not acquired");
-  const { cursor: _, ...projected } = projectWatch(input);
-  const view = edit(projected);
+  const view = edit ? edit(structuredClone(baseStoredView)) : baseStoredView;
   return createSnapshotStore(db).writeSnapshot(
     { fleet, owner: "sweeper", fence },
     {
@@ -444,7 +445,7 @@ describe("view.subscribe", () => {
     const port = host(routes());
     port.request("view.subscribe", { fromCursor: 0 });
     await settle();
-    const { cursor: _, ...stored } = projectWatch(input);
+    const { cursor: _, ...stored } = projectedInput;
     expect(port.sent.map((m) => m.type)).toEqual(["host.hello", "view.snapshot", "sweep.status"]);
     expect(port.sent[1]).toMatchObject({
       kind: "event",
@@ -465,7 +466,7 @@ describe("view.subscribe", () => {
       writeSnapshot();
       db.close();
       db = new DatabaseSync(path);
-      const snapshot = projectWatch(input);
+      const snapshot = projectedInput;
       const targets = [
         ...snapshot.stations.flatMap((service) => [
           ...service.stations.map((station) => ({
@@ -1381,7 +1382,7 @@ describe("view.subscribe from the last look", () => {
 
 describe("inspect.request", () => {
   const model = buildModel(input.facts, ctx.clock.now(), {}, ctx);
-  const areas = projectWatch(input).areas;
+  const areas = projectedInput.areas;
   const steps = model.template.steps.map((step) => `${STEP_PREFIX}${step.marker}`);
   const documents = projectReleases(input.releases, input.appData, ctx.clock.now(), ctx).documents;
 
@@ -1926,7 +1927,7 @@ describe("inspect.request", () => {
       });
     }
     const results = replies.flatMap((m) => (m.type === "inspect.result" ? [m.payload] : []));
-    const stored = projectWatch(input).areas;
+    const stored = projectedInput.areas;
     for (const result of results) {
       expect(result.areas).toEqual(stored);
       expect(result.provenance?.length).toBeGreaterThan(0);
@@ -1942,7 +1943,7 @@ describe("inspect.request", () => {
 
   it("resolves every selection Repositories, Environment, Flow, Horizon and the tree hand over", async () => {
     writeSnapshot();
-    const { briefing, tree } = projectWatch(input);
+    const { briefing, tree } = projectedInput;
     const selections: [string, string][] = [
       ...briefing.repositories.rows.map((row): [string, string] => ["repositories", row.id]),
       ...briefing.environment.lanes.flatMap((lane) =>
@@ -2004,7 +2005,7 @@ describe("inspect.request", () => {
 
   it("answers not_found for loose spellings of run, hold, theme and service ids", async () => {
     writeSnapshot();
-    const { briefing, tree } = projectWatch(input);
+    const { briefing, tree } = projectedInput;
     const run = Object.values(input.facts.runs.data ?? {}).flatMap((w) => w.sync)[0]?.id;
     const hold = briefing.environment.lanes.find((lane) => lane.id === "holds")?.events[0]?.id;
     const theme = briefing.themes[0]?.id;
