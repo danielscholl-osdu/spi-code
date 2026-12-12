@@ -13,11 +13,22 @@ import {
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
+import { DatabaseSync } from "node:sqlite";
+import { type Message, PROTOCOL_VERSION, ViewSnapshotSchema } from "@spi-code/contracts";
+import {
+  cacheSchema,
+  createContext,
+  emptyCache,
+  emptyFacts,
+  factsSchema,
+  resolveSweepContext,
+  Sweeper,
+} from "@spi-code/core";
 import { expect, it, vi } from "vitest";
 import type { HostConnection } from "./process/connections.js";
 import type { ConversationBackend } from "./process/conversation.js";
 import type { SetupService, SetupServiceOptions } from "./setup/service.js";
+import { createSnapshotStore } from "./store/snapshots.js";
 import type { SweepServiceOptions } from "./sweep/service.js";
 import { emptySweepStatus } from "./sweep/status.js";
 
@@ -611,6 +622,78 @@ it.skipIf(process.platform === "win32")(
   },
   60_000,
 );
+
+it("saves only the services file roster when the host sweep has discovered more forks", async () => {
+  const { startHost } = await import("./host.js");
+  const { WatchRoutes, watchFleet } = await import("./process/routes.js");
+  const pin = [{ id: "unit", repo: "Azure/osdu-spi-unit", upstream: "osdu/unit" }];
+  const capture = JSON.parse(
+    readFileSync(new URL("./sweep/fixtures/fleet-cursor-1342.json", import.meta.url), "utf8"),
+  );
+  const facts = factsSchema.parse({ ...emptyFacts(), fleet: capture.facts.fleet });
+  expect(facts.fleet.data?.forks).toHaveLength(17);
+  const directory = await mkdtemp(join(tmpdir(), "spi-host-fleet-"));
+  const servicesFile = join(directory, "services.json");
+  const storePath = join(directory, "runs.sqlite");
+  const wrap = WatchRoutes.prototype.sweeper;
+  const replay = vi.spyOn(WatchRoutes.prototype, "sweeper").mockImplementation(function (
+    this: InstanceType<typeof WatchRoutes>,
+  ) {
+    return wrap.call(
+      this,
+      (opts) =>
+        new Sweeper({
+          ...opts,
+          areas: [],
+          cacheSchema,
+          emptyCache,
+          context: (facts) => resolveSweepContext(opts, facts).context,
+          persist: {
+            ...opts.persist,
+            load: async () => ({ facts, cache: emptyCache(), reads: {} }),
+          },
+        }),
+    );
+  });
+  try {
+    await writeFile(servicesFile, JSON.stringify(pin));
+    const host = startHost({
+      storePath,
+      stub: true,
+      smoke: true,
+      parentPort: { on() {} },
+      env: { RIB_SPI_SERVICES_FILE: servicesFile },
+      platform: process.platform,
+      pid: process.pid,
+      lifecycle: { once: vi.fn(), exit: vi.fn<() => never>() },
+    });
+    try {
+      const sweep = mocks.setupOptions.at(-1)?.createSweep();
+      if (!sweep) throw new Error("Host did not wire its sweep");
+      try {
+        expect(await sweep.start()).toBe(true);
+        const db = new DatabaseSync(storePath, { readOnly: true });
+        try {
+          const saved = createSnapshotStore(db).latestSnapshot(watchFleet(createContext()));
+          if (!saved?.envelope || typeof saved.envelope !== "object") {
+            throw new Error("Host did not save a snapshot envelope");
+          }
+          const view = ViewSnapshotSchema.parse({ ...saved.envelope, cursor: saved.cursor });
+          expect(view.services?.map(({ service }) => service)).toEqual(["unit"]);
+        } finally {
+          db.close();
+        }
+      } finally {
+        await sweep.stop();
+      }
+    } finally {
+      await host.stop();
+    }
+  } finally {
+    replay.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 async function composedHost() {
   vi.resetModules();
