@@ -45,6 +45,7 @@ const tabState = `(() => {
           .map((element) => element.tagName.toLowerCase() + "." + String(element.className).replace(/s+/g, ".") + " " + Math.round(element.getBoundingClientRect().right))
       : [],
     inView: !!(s && t && t.left >= s.left - 1 && t.right <= s.right + 1),
+    newThreadRight: document.querySelector(".today .today-tabrow .ask-in")?.getBoundingClientRect().right ?? null,
   };
 })()`;
 
@@ -60,6 +61,7 @@ export async function captureTodayTabs(
   const files: string[] = [];
   const figures: string[] = [];
   for (const width of TODAY_TAB_WIDTHS) {
+    const newThreadRight = new Map<string, number | null>();
     window.setContentSize(width, 800);
     await window.webContents.executeJavaScript(`{
       localStorage.removeItem("spi-code.panes");
@@ -96,7 +98,9 @@ export async function captureTodayTabs(
         wide: string[];
         widths: string;
         inView: boolean;
+        newThreadRight: number | null;
       } = await window.webContents.executeJavaScript(tabState);
+      newThreadRight.set(tab, state.newThreadRight);
       const where = `Today ${tab} at ${width}`;
       assert.equal(state.tab, tab, `${where}: the tab is selected`);
       assert.equal(state.title, "Today", `${where}: the title row says Today and nothing else`);
@@ -115,6 +119,15 @@ export async function captureTodayTabs(
         `<figure><figcaption>${tab}, ${width} px window, ${state.centre} px centre</figcaption><img src="${file}" alt="Today ${tab} at ${width}"></figure>`,
       );
       console.log(`Packaged Today tab ${tab}/${width}: centre ${state.centre}`);
+    }
+    if (width === 1440) {
+      const [overview, forks] = [newThreadRight.get("yours"), newThreadRight.get("forks")];
+      assert.ok(
+        typeof overview === "number" &&
+          typeof forks === "number" &&
+          Math.abs(overview - forks) <= 1,
+        `Today at 1440: New thread keeps its right edge on Overview and Forks (${overview}, ${forks})`,
+      );
     }
   }
   writeFileSync(

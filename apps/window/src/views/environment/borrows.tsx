@@ -32,7 +32,7 @@ function forkRows(env: Environment, from: number, to: number) {
 function ForksHeading({ env }: { env: Environment }) {
   return (
     <div className="env-row">
-      <h4 className="env-lane-label">{env.words?.forks}</h4>
+      <h4 className="env-lane-label env-group-label">{env.words?.forks}</h4>
       {env.forksNote && <p className="env-forks-note">{env.forksNote}</p>}
     </div>
   );

@@ -77,7 +77,7 @@ function Alerts({ security }: { security: SecurityPane | undefined }) {
         <Status
           pairs={[
             { n: alerts.n, word: "open" },
-            ...(alerts.high ? [{ n: alerts.high, word: "high", tone: "bad" as const }] : []),
+            ...(alerts.high ? [{ n: alerts.high, word: "high" }] : []),
           ]}
           gap={alerts.unread ? "osdu-spi's alerts" : undefined}
         />

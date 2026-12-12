@@ -546,8 +546,11 @@ export default function Environment({
           <>
             <div className="env-status" data-state={status.state}>
               <h2>
-                <span className="env-status-label">{status.label}</span>
-                {status.length && <span>{status.length}</span>}
+                <span className="env-status-label">
+                  <i aria-hidden="true" />
+                  {status.label}
+                </span>
+                {status.length && <span className="env-status-length">{status.length}</span>}
               </h2>
               {(status.reason || status.live?.length) && (
                 <p className="env-why">
