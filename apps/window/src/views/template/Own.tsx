@@ -18,12 +18,8 @@ function RunsGap({ runs }: { runs: TemplateRuns | undefined }) {
       where=""
       what="Runs"
       detail={state === "partial" ? "Older runs not read" : "Not read"}
-      status={
-        <Status
-          pairs={[{ n: "?", word: "runs" }]}
-          gap={state === "partial" ? "older osdu-spi runs" : "osdu-spi's runs"}
-        />
-      }
+      status={<Status pairs={[{ n: "?", word: "runs" }]} />}
+      gap={{ what: state === "partial" ? "older osdu-spi runs" : "osdu-spi's runs" }}
     />
   );
 }
@@ -79,9 +75,9 @@ function Alerts({ security }: { security: SecurityPane | undefined }) {
             { n: alerts.n, word: "open" },
             ...(alerts.high ? [{ n: alerts.high, word: "high" }] : []),
           ]}
-          gap={alerts.unread ? "osdu-spi's alerts" : undefined}
         />
       }
+      gap={alerts.unread ? { what: "osdu-spi's alerts" } : undefined}
       open={<PlaceLink label="Security" onOpen={openOwnAlerts} />}
     />
   );

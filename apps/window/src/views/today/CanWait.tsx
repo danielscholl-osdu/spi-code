@@ -441,8 +441,6 @@ export function CanWait({
               status={
                 <Status
                   pairs={own && cause.repository && pull ? pairs.slice(1) : pairs}
-                  gap={missed?.what}
-                  selection={missed?.selection}
                   tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
                 />
               }
@@ -456,6 +454,7 @@ export function CanWait({
                   placeLink(cause.place, cause.home)
                 )
               }
+              gap={missed}
               when={kept ? <Relative at={kept} /> : <Ago age={cause.age} />}
             />
             {opened && (
@@ -482,7 +481,8 @@ export function CanWait({
             icon={ICONS[kind]}
             where={forks.length ? forksWord(forks.length) : "Not read"}
             what={KIND_NAMES[kind]}
-            status={<Status pairs={[{ n: "?", word: "open" }]} gap={what} selection={selection} />}
+            status={<Status pairs={[{ n: "?", word: "open" }]} />}
+            gap={{ what, selection }}
             open={placeLink(
               kind === "alert" ? "security" : kind === "release" ? "releases" : undefined,
             )}

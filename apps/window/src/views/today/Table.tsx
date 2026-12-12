@@ -329,15 +329,7 @@ function LineRow({
           </>
         )
       }
-      status={
-        row.sub ? null : (
-          <Status
-            pairs={pairsOf(line)}
-            gap={row.gaps.length ? row.gaps.join("; ") : undefined}
-            selection={row.selection}
-          />
-        )
-      }
+      status={row.sub ? null : <Status pairs={pairsOf(line)} />}
       open={
         row.pill ? (
           <>
@@ -354,6 +346,11 @@ function LineRow({
             <PlaceLink label="Template" onOpen={() => navigate({ kind: "engineering-system" })} />
           )
         )
+      }
+      gap={
+        !row.sub && row.gaps.length
+          ? { what: row.gaps.join("; "), selection: row.selection }
+          : undefined
       }
       when={
         row.deadline ? (

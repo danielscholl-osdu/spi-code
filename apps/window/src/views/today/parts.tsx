@@ -159,6 +159,9 @@ export function MemberPill({
   );
 }
 
+/** A row's own not-read mark, drawn before When rather than inside Status. */
+export type RowGap = { what: string; selection?: EvidenceSelection | null | undefined };
+
 export type RowProps = {
   icon: IconName;
   tone?: Tone | undefined;
@@ -170,6 +173,7 @@ export type RowProps = {
   status?: ReactNode;
   open?: ReactNode;
   when?: ReactNode;
+  gap?: RowGap | undefined;
   className?: string | undefined;
   data?: Record<string, string | undefined>;
 };
@@ -190,7 +194,8 @@ export function NewDot({ words }: { words: string }) {
 
 /** One row under the six columns: icon, Where, What, Status, Open, When. */
 export function Row(props: RowProps) {
-  const { icon, tone, where, strong, fresh, what, detail, status, open, when, className } = props;
+  const { icon, tone, where, strong, fresh, what, detail, status, open, when, gap, className } =
+    props;
   return (
     <div className={className ? `yours-row ${className}` : "yours-row"} {...props.data}>
       {fresh}
@@ -202,7 +207,10 @@ export function Row(props: RowProps) {
       </span>
       <span className="yours-status">{status}</span>
       <span className="yours-open">{open}</span>
-      <span className="yours-when">{when}</span>
+      <span className="yours-when">
+        {gap?.what && <GapMark what={gap.what} selection={gap.selection ?? null} />}
+        {when}
+      </span>
     </div>
   );
 }

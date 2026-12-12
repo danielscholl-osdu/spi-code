@@ -34,7 +34,7 @@ async function drawn(rows: React.ReactNode) {
   const cells = [...container.querySelectorAll(".yours-row")].map((row) =>
     [...row.children].slice(-5).map(({ textContent }) => textContent),
   );
-  const tips = [...container.querySelectorAll(".yours-status [data-tip]")].map((tip) =>
+  const tips = [...container.querySelectorAll(".yours-row [data-tip]")].map((tip) =>
     tip.getAttribute("data-tip"),
   );
   await act(async () => root.unmount());

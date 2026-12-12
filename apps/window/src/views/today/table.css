@@ -326,6 +326,13 @@
   text-align: right;
   white-space: nowrap;
 }
+.yours-when > .today-gap {
+  margin-right: 6px;
+}
+.today .yours-when > .today-gap:is(:hover, :focus-visible)::after {
+  right: -10px;
+  left: auto;
+}
 .yours-due {
   display: inline-flex;
   align-items: center;

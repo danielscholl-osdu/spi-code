@@ -188,13 +188,8 @@ function JobRow({ job, services }: { job: Job; services: Services }) {
       where={<ForkName fork={job.where} services={services} />}
       what={job.what}
       detail={job.detail}
-      status={
-        <Status
-          pairs={[{ n: figure(job.n, gap !== undefined), word: "running" }]}
-          gap={gap?.text}
-          selection={gap?.selection ?? undefined}
-        />
-      }
+      status={<Status pairs={[{ n: figure(job.n, gap !== undefined), word: "running" }]} />}
+      gap={gap && { what: gap.text, selection: gap.selection }}
       open={job.link ? <LinkPill link={job.link} /> : <Place id={job.place} />}
       when={<Ago age={job.age} />}
     />
@@ -248,10 +243,9 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
               word,
             },
           ]}
-          gap={gap}
-          selection={cell?.gap?.selection ?? undefined}
         />
       }
+      gap={gap ? { what: gap, selection: cell?.gap?.selection } : undefined}
       open={<Place id={row.place} />}
       when={row.at ? <Relative at={row.at} /> : null}
     />
@@ -344,7 +338,8 @@ export function activityRows(snapshot: Today): ReactNode[] {
         icon={sync ? "upstream" : "layers"}
         where={where}
         what={sync ? "Upstream sync" : "Template sync"}
-        status={<Status pairs={pairs} gap={gap} selection={selection} />}
+        status={<Status pairs={pairs} />}
+        gap={gap ? { what: gap, selection } : undefined}
         open={<Place id={sync ? "upstream" : "engineering"} />}
         when={at ? <Relative at={at} /> : null}
       />

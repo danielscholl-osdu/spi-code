@@ -556,7 +556,7 @@ const STATES: readonly State[] = [
       const row = document.querySelector('.today [data-section=moving] .yours-row[data-row="smoke-now"]');
       return document.querySelector('.today .yours-row[data-state=pending][data-request="${PENDING_URL}"]') &&
         row?.querySelector(".yours-n1")?.textContent === "1+running" &&
-        row.querySelector(".yours-open a") && row.querySelector(".yours-status .today-gap") &&
+        row.querySelector(".yours-open a") && row.querySelector(".yours-when .today-gap") &&
         row.querySelector(".yours-when")?.textContent === "25m ago";
     })()`,
   },
@@ -803,11 +803,12 @@ async function assertLowerRows(
         const name = id + " " + (row.querySelector(".yours-what")?.textContent ?? "");
         for (const part of [".today-tile svg", ".yours-where", ".yours-what", ".yours-n1 b", ".yours-n1 > span", ".yours-open > *"])
           if (!visible(row.querySelector(part))) faults.push(name + " does not draw " + part);
-        const mark = row.querySelector(".yours-status .today-gap");
+        const mark = row.querySelector(".yours-when > .today-gap");
         const pair = row.querySelector(".yours-n1")?.getBoundingClientRect();
         const box = mark?.getBoundingClientRect();
+        if (row.querySelector(".yours-status .today-gap")) faults.push(name + " puts its not-read mark in Status");
         if (box && pair && (box.top < pair.top - 1 || box.bottom > pair.bottom + 1))
-          faults.push(name + " puts its not-read mark off its Status line");
+          faults.push(name + " puts its not-read mark off its first line");
         const lines = new Set([...row.querySelectorAll(".yours-open > *")].flatMap(part => {
           const range = document.createRange();
           range.selectNodeContents(part);
@@ -892,7 +893,7 @@ export async function captureTodayLower(
       assert.deepEqual(
         await context.window.webContents.executeJavaScript(`(() => {
           const row = document.querySelector('.today [data-row="history:template"]');
-          const mark = row?.querySelector(".yours-status .today-gap");
+          const mark = row?.querySelector(".yours-when > .today-gap");
           return [row?.querySelector(".yours-n1")?.innerText.replace(/\\s+/g, " "), !!mark?.checkVisibility({ visibilityProperty: true, opacityProperty: true })];
         })()`),
         ["12+ merged", true],
@@ -993,17 +994,19 @@ async function assertTodayRowBounds(
       if (row.pairs > 1 && !drawn.querySelector(".yours-status .yours-n2"))
         faults.push(row.id + " second Status pair is missing");
       const open = drawn.querySelector(":scope > .yours-open")?.querySelector("a,button");
-      const mark = drawn.querySelector(".yours-status .today-gap");
+      const mark = drawn.querySelector(":scope > .yours-when > .today-gap");
       const firstPair = drawn.querySelector(".yours-status .yours-n1");
       if (row.gap !== !!mark) faults.push(row.id + " not-read mark is " + (mark ? "unexpected" : "missing"));
+      if (drawn.querySelector(".yours-status .today-gap")) faults.push(row.id + " not-read mark is in Status");
       if (mark && firstPair) {
         const markBox = mark.getBoundingClientRect();
         const line = firstPair.getBoundingClientRect();
-        const word = textRanges(firstPair.querySelector(":scope > span")).at(-1);
+        const time = mark.nextElementSibling?.getBoundingClientRect();
+        const edge = time ? time.left : mark.parentElement.getBoundingClientRect().right;
         if (markBox.top < line.top - .5 || markBox.bottom > line.bottom + .5)
           faults.push(row.id + " not-read mark is not on the first pair's line");
-        if (!word || markBox.left < word.right || markBox.left > word.right + 10)
-          faults.push(row.id + " not-read mark is not right after the first pair's word");
+        if (markBox.right > edge + .5 || markBox.right < edge - 10)
+          faults.push(row.id + " not-read mark is not right before When");
       }
       const pill = drawn.querySelector(":scope > .yours-open > .kit-link");
       if (pill) {

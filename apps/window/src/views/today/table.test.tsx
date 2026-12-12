@@ -328,11 +328,11 @@ it("keeps a fleet operation's subject as Where instead of saying 0 forks", () =>
   expect(rowWhere(line)).toBe("7 forks");
 });
 
-it("one triangle opens Evidence for a row's own source, and a member repeats no group gap", async () => {
+it("one triangle beside When opens Evidence for a row's own source, and a member repeats no group gap", async () => {
   await render();
   const storage = row("waiting:gate2:storage");
-  expect(storage.querySelector(".yours-status .today-gap svg")).not.toBeNull();
-  expect(storage.querySelector(".yours-when .today-gap")).toBeNull();
+  expect(storage.querySelector(".yours-when")?.firstElementChild?.matches(".today-gap")).toBe(true);
+  expect(storage.querySelector(".yours-status .today-gap")).toBeNull();
   expect(storage.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
     /^Not read: Validation Summary job/,
   );
@@ -1057,26 +1057,26 @@ it.each([
   },
 );
 
-it("draws the not-read mark after the first status pair, before the second", async () => {
+it("draws a row's not-read mark before When, and Status keeps its pairs and their +", async () => {
   const body = whole();
   const rollout = body.briefing.lines?.find(({ id }) => id === "waiting:rollout");
   if (!rollout?.members[0]) throw new Error("16 Nov has its rollout");
   rollout.status = [
-    { n: 12, word: "to dispatch" },
+    { n: 12, word: "to dispatch", atLeast: true },
     { n: 4, word: "to review" },
   ];
   rollout.members[0].evidence.notRead = ["the template read"];
   await render(body);
   const status = container.querySelector('[data-line-id="waiting:rollout"] > .yours-status');
-  expect(
-    [...(status?.children ?? [])].map(
-      (part) => part.getAttribute("aria-label") ?? part.textContent,
-    ),
-  ).toEqual([
-    "12to dispatch",
-    expect.stringMatching(/^Not read: the template read\./),
+  const when = container.querySelector('[data-line-id="waiting:rollout"] > .yours-when');
+  expect([...(status?.children ?? [])].map(({ textContent }) => textContent)).toEqual([
+    "12+to dispatch",
     "4to review",
   ]);
+  expect(when?.firstElementChild?.getAttribute("aria-label")).toMatch(
+    /^Not read: the template read\./,
+  );
+  expect(when?.querySelector(".today-gap + .yours-due")).not.toBeNull();
 });
 
 it("says an Open pill's whole label on hover", async () => {
