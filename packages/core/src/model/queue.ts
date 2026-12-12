@@ -1199,7 +1199,7 @@ function templatePrItems(
       rung,
       scope: repoName(pr.repo, context),
       text: `${CLASS_LABEL[prClass]} #${pr.number} ${pr.title} · ${templatePrState(pr, failures)}`,
-      prTitle: pr.title,
+      ...(!pr.labelsCut || prClass === "release" ? { prTitle: pr.title } : {}),
       since: pr.createdAt,
       url: pr.url,
       effects: [
