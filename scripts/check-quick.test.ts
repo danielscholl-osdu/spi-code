@@ -25,7 +25,9 @@ afterEach(() => {
 });
 
 // A repository whose package scripts only record that they ran, and with what.
-function fixture() {
+// Most tests intercept `pnpm run` via BASH_ENV to avoid booting the pnpm CLI ~100 times;
+// pass { realPnpm: true } to exercise real pnpm script dispatch end to end.
+function fixture(options: { realPnpm?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "spi code quick-"));
   directories.push(directory);
   const git = (...args: string[]) =>
@@ -52,7 +54,22 @@ function fixture() {
     cpSync(join(root, "scripts", script), join(directory, "scripts", script));
   mkdirSync(join(directory, "apps"));
   mkdirSync(join(directory, "packages"));
-  writeFileSync(join(directory, ".gitignore"), "node_modules\ncalls.log\n");
+  writeFileSync(join(directory, ".gitignore"), "node_modules\ncalls.log\npnpm-shim.sh\n");
+  const shim = join(directory, "pnpm-shim.sh");
+  if (!options.realPnpm) {
+    writeFileSync(
+      shim,
+      `pnpm() {
+  if [[ \${1:-} == run ]]; then
+    shift
+    node record.mjs "$@"
+  else
+    command pnpm "$@"
+  fi
+}
+`,
+    );
+  }
   writeFileSync(
     join(directory, "record.mjs"),
     `import { appendFileSync } from "node:fs";
@@ -89,6 +106,7 @@ if (process.env.RECORD_FAILS && process.env.RECORD_FAILS === process.argv[2]) pr
       encoding: "utf8",
       env: {
         ...process.env,
+        ...(options.realPnpm ? {} : { BASH_ENV: shim.replaceAll("\\", "/") }),
         SPI_TEST_CLOCK_SHIFT: "",
         SPI_TEST_ZONE: "",
         SPI_CHECK_REPORT_DIR: "",
@@ -130,7 +148,7 @@ if (process.env.RECORD_FAILS && process.env.RECORD_FAILS === process.argv[2]) pr
 }
 
 it("--quick lints, typechecks, checks headers and runs once the tests the diff against main reaches", () => {
-  const repo = fixture();
+  const repo = fixture({ realPnpm: true });
   repo.write("scripts/tool.ts");
   repo.commit();
 
@@ -146,6 +164,26 @@ it("--quick lints, typechecks, checks headers and runs once the tests the diff a
     { args: ["test", "--changed", repo.base, "--passWithNoTests"], shifted: "" },
   ]);
   expect(result.stdout).toContain("CI runs every test");
+}, 90_000);
+
+it("--quick runs disk-reading tests like upstream-boundary.test.tsx when a CSS file under apps/window/src changes", () => {
+  const repo = fixture();
+  repo.write("apps/window/package.json", JSON.stringify({ name: "@fixture/window" }));
+  repo.write(
+    "apps/window/src/views/today/upstream-boundary.test.tsx",
+    'import { directoryPaths } from "../../test-utils/directory-paths.js";\nconst files = directoryPaths("apps/window/src");\n',
+  );
+  repo.write("apps/window/src/views/today/today.css", ".today { color: inherit; }\n");
+  const base = repo.land();
+  repo.write("apps/window/src/views/today/today.css", ".today { color: var(--fg); }\n");
+
+  const result = repo.check("--quick");
+
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(repo.calls().slice(5)).toEqual([
+    { args: ["test", "--changed", base, "--passWithNoTests"], shifted: "" },
+    { args: ["test", "apps/window/src/views/today/upstream-boundary.test.tsx"], shifted: "" },
+  ]);
 }, 90_000);
 
 it("--quick runs the scripts project whole for a changed script, and the test beside any other file no test imports", () => {

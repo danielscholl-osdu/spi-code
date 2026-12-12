@@ -88,19 +88,30 @@ if [[ -f package.json ]]; then
       fi
       pnpm run test "${whole[@]}"
     fi
-    beside=()
+    extra=()
+    files=$(node scripts/check-dependents.mjs --files <<<"$changed")
+    while IFS= read -r file; do
+      [[ -n $file ]] && extra+=("$file")
+    done <<<"$files"
     while IFS= read -r path; do
       [[ $path == *.ts || $path == *.tsx ]] && continue
-      test=${path%.*}.test.ts
-      [[ -f $test ]] || continue
-      # A project that runs whole has already run it.
-      for project in ${whole[@]+"${whole[@]}"}; do
-        [[ $test == "$project"/* ]] && continue 2
+      for ext in .test.ts .test.tsx; do
+        test=${path%.*}$ext
+        [[ -f $test ]] || continue
+        # A project that runs whole has already run it.
+        for project in ${whole[@]+"${whole[@]}"}; do
+          [[ $test == "$project"/* ]] && continue 2
+        done
+        for existing in ${extra[@]+"${extra[@]}"}; do
+          [[ $test == "$existing" ]] && continue 2
+        done
+        extra+=("$test")
       done
-      beside+=("$test")
     done <<<"$changed"
-    if ((${#beside[@]})); then
-      pnpm run test "${beside[@]}"
+    if ((${#extra[@]})); then
+      for ((i = 0; i < ${#extra[@]}; i += 50)); do
+        pnpm run test "${extra[@]:i:50}"
+      done
     fi
     echo "check: quick pass only; CI runs every test, twice, before scripts/land moves main"
     exit 0
