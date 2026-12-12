@@ -860,6 +860,10 @@ const SERVICE_WAITING = [
   { selector: "service-tab-count[data-tone=warn]", text: COUNT_BADGE },
   { selector: "yours-head", text: "To do" },
 ];
+const resultWord = (tone: "ok" | "bad" | "neutral" | "run", text: string): Required => {
+  const required = [{ selector: `env-result-word[data-tone=${tone}]`, text }];
+  return { rest: required, hover: required };
+};
 
 const ROOT_STATE = `(() => {
   const root = document.documentElement;
@@ -1143,8 +1147,14 @@ export async function assertRenderedContrast(
     await js('location.hash = "#today/stack"');
     await rendered(window, liveBorrow);
     await everyShade("environment", ".environment .env-status");
+    await everyShade("environment-facts", ".environment .env-line", resultWord("run", "running"));
     await everyShade("environment-activity", ENVIRONMENT_ACTIVITY);
-    await everyShade("environment-stack", ENVIRONMENT_STACK);
+    await everyShade(
+      "environment-upgrade",
+      '.environment [data-lane="upgrade"] .env-last',
+      resultWord("ok", "green"),
+    );
+    await everyShade("environment-stack", ENVIRONMENT_STACK, resultWord("neutral", "cancelled"));
     await js(`${liveBorrow}.click()`);
     await rendered(window, `document.querySelector(${JSON.stringify(ENVIRONMENT_LINK)})`);
     await everyShade("environment-borrow", ENVIRONMENT_BORROW);
@@ -1155,6 +1165,7 @@ export async function assertRenderedContrast(
       label: "In maintenance",
       length: "1 d 4 h",
       reason: "Refresh v0.35.3 failed 22:08",
+      reasonParts: ["Refresh v0.35.3 ", { text: "failed", tone: "bad" }, " 22:08"],
     };
     delete maintenance.briefing.environment.line;
     maintenance.provenance = maintenance.provenance.filter(
@@ -1162,7 +1173,11 @@ export async function assertRenderedContrast(
     );
     fixture(window, "view.snapshot", { ...maintenance, cursor: cursor++ });
     await rendered(window, 'document.querySelector(".env-status[data-state=maintenance]")');
-    await everyShade("environment-maintenance", ".environment .env-status");
+    await everyShade(
+      "environment-maintenance",
+      ".environment .env-status",
+      resultWord("bad", "failed"),
+    );
     const unknown = structuredClone(maintenance);
     unknown.briefing.environment.status = {
       state: "unknown",
