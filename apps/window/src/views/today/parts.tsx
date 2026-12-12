@@ -68,8 +68,6 @@ export type StatusPair = {
   word: string;
   tone?: "ok" | "bad" | "work" | undefined;
   title?: string | undefined;
-  label?: string | undefined;
-  atLeast?: boolean | undefined;
 };
 
 function Word({ pair }: { pair: StatusPair }) {
@@ -91,18 +89,13 @@ export function Status({
   const [first, ...rest] = pairs;
   if (!first) return null;
   const lead = (
-    <span
-      className="yours-n1"
-      title={first.title}
-      {...(first.label ? { role: "note", "aria-label": first.label } : {})}
-    >
+    <span className="yours-n1" title={first.title}>
       <b data-unknown={first.n === "?" || undefined}>{first.n}</b>
       <span>
         <Word pair={first} />
       </span>
     </span>
   );
-  const mark = gap ?? (first.atLeast && first.label ? first.label : undefined);
   return (
     <>
       {tip ? (
@@ -119,14 +112,9 @@ export function Status({
       ) : (
         lead
       )}
-      {mark && <GapMark what={mark} selection={selection ?? null} />}
+      {gap && <GapMark what={gap} selection={selection ?? null} />}
       {rest.map((pair) => (
-        <span
-          key={pair.word}
-          className="yours-n2"
-          title={pair.title}
-          {...(pair.label ? { role: "note", "aria-label": pair.label } : {})}
-        >
+        <span key={pair.word} className="yours-n2" title={pair.title}>
           <b>{pair.n}</b>
           <span>
             <Word pair={pair} />

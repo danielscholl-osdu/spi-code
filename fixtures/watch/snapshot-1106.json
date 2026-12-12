@@ -753,7 +753,7 @@
         "status": [
           {
             "n": 0,
-            "word": "waiting",
+            "word": "not read",
             "atLeast": true
           }
         ],
@@ -10179,7 +10179,7 @@
               "atLeast": true,
               "status": {
                 "n": 0,
-                "word": "waiting",
+                "word": "not read",
                 "atLeast": true
               }
             },
@@ -13396,7 +13396,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "partition's approvals",
             "target": {
@@ -13529,7 +13529,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -13828,7 +13828,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -16880,7 +16880,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "entitlements's approvals",
             "target": {
@@ -17061,7 +17061,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -17469,7 +17469,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -20351,7 +20351,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "legal's approvals",
             "target": {
@@ -20517,7 +20517,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -20719,7 +20719,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -23352,7 +23352,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "schema's approvals",
             "target": {
@@ -23513,7 +23513,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -23715,7 +23715,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -26371,7 +26371,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "file's approvals",
             "target": {
@@ -26525,7 +26525,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -26722,7 +26722,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -29397,7 +29397,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "storage's approvals",
             "target": {
@@ -29561,7 +29561,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -29834,7 +29834,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -33062,7 +33062,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "indexer's approvals",
             "target": {
@@ -33238,7 +33238,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -33566,7 +33566,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -36579,7 +36579,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "search's approvals",
             "target": {
@@ -36733,7 +36733,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -36978,7 +36978,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -39879,7 +39879,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "workflow's approvals",
             "target": {
@@ -40033,7 +40033,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -40278,7 +40278,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -42661,7 +42661,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "indexer-queue's approvals",
             "target": {
@@ -42785,7 +42785,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -43062,7 +43062,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -45104,7 +45104,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "unit's approvals",
             "target": {
@@ -45269,7 +45269,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -45514,7 +45514,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -47703,7 +47703,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "crs-catalog's approvals",
             "target": {
@@ -47806,7 +47806,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -48224,7 +48224,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -50466,7 +50466,7 @@
           },
           {
             "id": "template",
-            "value": "Waiting",
+            "value": "Not read",
             "tone": "warn",
             "gap": "crs-conversion's approvals",
             "target": {
@@ -50624,7 +50624,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {
@@ -50869,7 +50869,7 @@
                         "n": 0,
                         "atLeast": true
                       },
-                      "word": "waiting"
+                      "word": "not read"
                     }
                   ],
                   "link": {

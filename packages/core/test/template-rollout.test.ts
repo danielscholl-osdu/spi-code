@@ -818,6 +818,57 @@ describe("template rollout move", () => {
     });
   });
 
+  test.each([
+    ["with PR members", true, 2],
+    ["without PR members", false, 1],
+  ] as const)("a full lane keeps main's Today count %s", (_name, withMembers, expected) => {
+    const found = model();
+    const rollout = found.rollout;
+    if (!rollout) throw new Error("fixture has a rollout");
+    const member = fork(rollout, "legal");
+    const dispatch = fork(rollout, "schema");
+    for (const entry of rollout.forks) {
+      entry.onTarget = true;
+      entry.unread = false;
+      entry.gates = [];
+      entry.stage = "Current";
+    }
+    if (!member.pr) throw new Error("legal has a template PR");
+    member.onTarget = !withMembers;
+    member.pr = { ...member.pr };
+    member.validation = { ...member.validation, text: "green", tone: "ok" };
+    dispatch.onTarget = false;
+    delete dispatch.pr;
+    rollout.next = "wait";
+    rollout.lanes = { ...rollout.lanes, cap: 1, busy: 1, room: 0 };
+    rollout.reviewNext = withMembers ? [member] : [];
+    rollout.mergeNext = [];
+    rollout.mergeWaits = [];
+    rollout.dispatchNext = [];
+    rollout.dispatchWaits = [dispatch];
+    rollout.hold = [];
+
+    const briefing = buildBriefing(
+      found,
+      { state: "clear", problems: [] },
+      FIXTURE_NOW,
+      fixtureContext,
+    );
+    const item = [...briefing.focus, ...briefing.rest].find(({ id }) => id === "rollout");
+    if (!item) throw new Error("fixture has a rollout item");
+    const lines = todayLines(found, [item], FIXTURE_NOW, fixtureContext, {
+      facts: exactMain(),
+    }).filter(({ rollout: isRollout }) => isRollout);
+    const template = lines.find(({ subject }) => subject === "Template");
+
+    expect(template?.status).toEqual([{ n: 1, word: "waiting" }]);
+    expect(todayCounts({ lines })).toEqual({
+      total: expected,
+      blocked: 0,
+      waiting: expected,
+    });
+  });
+
   test("keeps unread template reviews on the rollout row without counting them as to do", () => {
     const facts = exactMain();
     for (const repo of Object.values(facts.github.data?.repos ?? {})) {
@@ -830,10 +881,13 @@ describe("template rollout move", () => {
     const found = model(facts);
     if (!found.rollout) throw new Error("fixture has a rollout");
     const unread = found.rollout.forks.filter(({ gates }) => gates.includes("review not read"));
-    expect(rolloutMove(found.rollout).status).toEqual({
-      n: 0,
-      word: "waiting",
-      atLeast: true,
+    expect(rolloutMove(found.rollout)).toMatchObject({
+      next: "wait",
+      status: {
+        n: 0,
+        word: "not read",
+        atLeast: true,
+      },
     });
     const briefing = buildBriefing(
       found,
@@ -847,7 +901,7 @@ describe("template rollout move", () => {
       ({ rollout }) => rollout,
     );
     expect(line).toMatchObject({
-      status: [{ n: 0, word: "waiting", atLeast: true }],
+      status: [{ n: 0, word: "not read", atLeast: true }],
       forks: unread.map(({ service }) => service),
       members: unread.map(({ service }) => ({ fork: service })),
     });

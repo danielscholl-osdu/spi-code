@@ -171,7 +171,7 @@ function pairsOf(line: TodayLine) {
             ? { ...pair, n: `${pair.n}+` }
             : pair;
       if (line.rollout && (pair.word === "waiting" || pair.word === "held") && line.steps[0]) {
-        return { ...next, title: line.steps[0], label: line.steps[0] };
+        return { ...next, title: line.steps[0] };
       }
       return next;
     });
@@ -286,6 +286,11 @@ function LineRow({
         port && <span key="port">counted on Upstream</span>,
         paired && <span key="waits">{waits.text}</span>,
       ].filter(Boolean);
+  const pair = line.status?.[0];
+  const gate =
+    line.rollout && pair && (pair.word === "waiting" || pair.word === "held") && line.steps[0]
+      ? line.steps[0]
+      : undefined;
   return (
     <RowBox
       className={row.sub ? "yours-row--sub" : undefined}
@@ -334,7 +339,15 @@ function LineRow({
           </>
         )
       }
-      status={row.sub ? null : <Status pairs={pairsOf(line)} />}
+      status={
+        row.sub ? null : gate ? (
+          <span role="note" aria-label={gate}>
+            <Status pairs={pairsOf(line)} />
+          </span>
+        ) : (
+          <Status pairs={pairsOf(line)} />
+        )
+      }
       open={
         row.pill ? (
           <>

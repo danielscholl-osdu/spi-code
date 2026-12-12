@@ -222,8 +222,8 @@ it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do",
   await render(snapshot);
   expect(chips("yours")).toEqual(["bad 1 blocked", "warn 14+ to do"]);
   const status = row(group.id).querySelector(".yours-status");
-  expect(status?.textContent).toBe("0+waiting");
-  expect(status?.querySelector(".today-gap")).not.toBeNull();
+  expect(status?.textContent).toBe("?not read");
+  expect(status?.querySelector(".today-gap")).toBeNull();
   await expand(group.id);
   for (const member of group.members) {
     expect(todayRowOf(lines, member.id)).toEqual({ kind: "item", id: member.id });
@@ -2109,9 +2109,12 @@ describe("Forks on the 16 Nov sweep", () => {
     const pair = status?.querySelector(".yours-n1");
     expect(status?.textContent).toBe("6waiting");
     expect(pair?.getAttribute("title")).toBe(rollout.steps[0]);
-    expect(pair?.getAttribute("aria-label")).toBe(rollout.steps[0]);
+    expect(status?.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe(
+      rollout.steps[0],
+    );
     expect(pair?.querySelector('[class^="yours-word"]')).toBeNull();
-    expect(status?.querySelector(".today-gap")).not.toBeNull();
+    expect(status?.querySelector(".today-gap")).toBeNull();
+    expect(row(rollout.id).querySelector(".yours-when .today-gap")).not.toBeNull();
 
     await act(async () => navigate({ kind: "today", tab: "forks" }));
     for (const fork of rollout.forks ?? []) {

@@ -581,7 +581,7 @@ function rolloutMembers(
     const neutral = move.status?.word === "waiting" || move.status?.word === "held";
     const status =
       neutral && move.status
-        ? { ...move.status, n: move.status.atLeast ? 0 : members.length }
+        ? { ...move.status, n: members.length }
         : move.status;
     line.subject = plural(move.count, "fork");
     line.rollout = { withoutPr, tally };
@@ -589,13 +589,7 @@ function rolloutMembers(
     line.what = "Template sync";
     if (status) line.status = [status];
     else delete line.status;
-    line.forks = neutral
-      ? move.status?.atLeast
-        ? unreadReviewForks
-        : members.map(({ fork }) => fork)
-      : move.forks.length > 0
-        ? move.forks
-        : unreadReviewForks;
+    line.forks = move.forks.length > 0 ? move.forks : unreadReviewForks;
     if (dispatch) {
       lines.push({
         ...line,
@@ -603,7 +597,13 @@ function rolloutMembers(
         subject: "Template",
         rollout: { withoutPr, tally },
         what: "Template sync",
-        status: move.status ? [move.status] : [{ n: dispatchForks.length, word: "to dispatch" }],
+        status: move.status
+          ? [
+              neutral && move.status
+                ? { ...move.status, n: dispatchForks.length }
+                : move.status,
+            ]
+          : [{ n: dispatchForks.length, word: "to dispatch" }],
         forks: move.forks.length > 0 ? move.forks : dispatchForks,
         members: operation ? [operation] : [],
       });
@@ -614,7 +614,8 @@ function rolloutMembers(
     line.subject = "Template";
     line.rollout = { withoutPr, tally };
     line.what = "Template sync";
-    if (move.status) line.status = [move.status];
+    const neutral = move.status?.word === "waiting" || move.status?.word === "held";
+    if (move.status) line.status = [{ ...move.status, n: neutral ? 1 : move.status.n }];
     else delete line.status;
     line.forks = move.forks;
     return;
@@ -726,16 +727,12 @@ export function todayProjection(
 ): { lines: TodayLine[]; flights: TodayFlight[] } {
   now ??= context.clock.now();
   const byId = new Map(items.map((item) => [item.id, item]));
-  const eligible = (item: Item) => {
-    if (item.attention === "background") return false;
-    if (item.actor === "operator") return true;
-    if (item.id !== "rollout" || !model.rollout) return false;
-    const status = rolloutMove(model.rollout).status;
-    return (
-      status?.word === "not read" ||
-      (status?.atLeast === true && (status.word === "waiting" || status.word === "held"))
-    );
-  };
+  const eligible = (item: Item) =>
+    item.attention !== "background" &&
+    (item.actor === "operator" ||
+      (item.id === "rollout" &&
+        !!model.rollout &&
+        rolloutMove(model.rollout).status?.word === "not read"));
   const governing = (item: Item): Item | undefined => {
     const seen = new Set([item.id]);
     let blocker = item.blockedBy ? byId.get(item.blockedBy) : undefined;

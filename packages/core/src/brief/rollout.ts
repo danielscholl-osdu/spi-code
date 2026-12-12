@@ -197,10 +197,10 @@ function moveStatus(
   word: Exclude<NonNullable<RolloutMove["status"]>["word"], "not read">,
 ): RolloutMove["status"] {
   const unread = lowerBound(r);
+  if (count === 0 && unread) return { n: 0, word: "not read", atLeast: true };
   if (word === "waiting" || word === "held") {
     return { n: 0, word, ...(unread ? { atLeast: true } : {}) };
   }
-  if (count === 0 && unread) return { n: 0, word: "not read", atLeast: true };
   return count > 0
     ? {
         n: count,
