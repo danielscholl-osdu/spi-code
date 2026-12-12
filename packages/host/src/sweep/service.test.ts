@@ -9,7 +9,6 @@ import {
   fsyncSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -17,6 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,7 +39,7 @@ import {
   type SweepArea,
   type SweepInput,
 } from "@spi-code/core";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ForgeError } from "../../../core/src/forge.js";
 import { Sweeper } from "../../../core/src/sweep/sweeper.js";
@@ -65,6 +65,8 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+let templateDirectory: string;
+let templatePath: string;
 let directory: string;
 let db: DatabaseSync;
 let path: string;
@@ -77,13 +79,29 @@ const exec: Exec = {
   runJSON: async <T>() => ({ ok: true, data: {} as T }),
 };
 
+function openTestDb(dbPath: string): DatabaseSync {
+  const conn = new DatabaseSync(dbPath);
+  conn.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = OFF;");
+  return conn;
+}
+
+beforeAll(() => {
+  templateDirectory = realFs.mkdtempSync(join(tmpdir(), "spi-sweep-template-"));
+  templatePath = join(templateDirectory, "store.sqlite");
+  openRunStore(templatePath).close();
+});
+
+afterAll(async () => {
+  await rm(templateDirectory, { recursive: true, force: true });
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(epoch);
-  directory = mkdtempSync(join(tmpdir(), "spi-sweep-"));
+  directory = realFs.mkdtempSync(join(tmpdir(), "spi-sweep-"));
   path = join(directory, "store.sqlite");
-  openRunStore(path).close();
-  db = new DatabaseSync(path);
+  realFs.copyFileSync(templatePath, path);
+  db = openTestDb(path);
 });
 
 afterEach(async () => {

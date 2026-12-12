@@ -129,7 +129,7 @@ it("keeps the Packaged smoke job matrices", () => {
     pass: ["as-is", "shifted"],
     include: [
       { os: "macos-latest", arch: "arm64", workers: 4 },
-      { os: "windows-latest", arch: "x64", workers: 2 },
+      { os: "windows-latest", arch: "x64", workers: 4 },
     ],
   });
 });

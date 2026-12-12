@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -41,7 +42,7 @@ import {
   Sweeper,
   UPSTREAM_PREFIX,
 } from "@spi-code/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { mrBoard } from "../../../core/src/inspect/mr.js";
 import { fixtureInput, oracle } from "../../test/watch/snapshot-fixture.js";
@@ -66,6 +67,8 @@ const fleet = watchFleet(ctx);
 const now = ctx.clock.now().getTime();
 const resetAt = "2026-01-01T01:00:00.000Z";
 
+let templateDirectory: string;
+let templatePath: string;
 let directory: string;
 let path: string;
 let db: DatabaseSync;
@@ -81,13 +84,29 @@ const failing: Exec = {
   },
 };
 
+function openTestDb(dbPath: string): DatabaseSync {
+  const conn = new DatabaseSync(dbPath);
+  conn.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = OFF;");
+  return conn;
+}
+
+beforeAll(() => {
+  templateDirectory = mkdtempSync(join(tmpdir(), "spi-routes-template-"));
+  templatePath = join(templateDirectory, "store.sqlite");
+  openRunStore(templatePath).close();
+});
+
+afterAll(async () => {
+  await rm(templateDirectory, { recursive: true, force: true });
+});
+
 beforeEach(() => {
   calls = 0;
   fence = undefined;
   directory = mkdtempSync(join(tmpdir(), "spi-routes-"));
   path = join(directory, "store.sqlite");
-  openRunStore(path).close();
-  db = new DatabaseSync(path);
+  copyFileSync(templatePath, path);
+  db = openTestDb(path);
 });
 
 afterEach(() => {
@@ -441,7 +460,7 @@ describe("view.subscribe", () => {
   it("serves a fresh host the last persisted snapshot and cursor without reading the network", async () => {
     const cursor = writeSnapshot();
     db.close();
-    db = new DatabaseSync(path);
+    db = openTestDb(path);
     const port = host(routes());
     port.request("view.subscribe", { fromCursor: 0 });
     await settle();
@@ -465,7 +484,7 @@ describe("view.subscribe", () => {
     it("resolves every projected station, service run and repository-line id after reopening", async () => {
       writeSnapshot();
       db.close();
-      db = new DatabaseSync(path);
+      db = openTestDb(path);
       const snapshot = projectedInput;
       const targets = [
         ...snapshot.stations.flatMap((service) => [
@@ -926,7 +945,7 @@ describe("view.acknowledge", () => {
     expect(before.port.sent).toHaveLength(sent);
 
     db.close();
-    db = new DatabaseSync(path);
+    db = openTestDb(path);
     const third = write(withBriefing([arrived]));
     const after = await subscribe();
     expect(after.view.cursor).toBe(third);
@@ -1197,7 +1216,7 @@ describe("view.subscribe from the last look", () => {
     await noon.look();
     expect(seenStore().baseline(fleet)?.at).toBe(clock.getTime());
     db.close();
-    db = new DatabaseSync(path);
+    db = openTestDb(path);
     expect((await newFrom()).at).toBe(morning.at);
 
     clock = new Date("2026-10-16T08:00:00Z");
@@ -1399,7 +1418,7 @@ describe("inspect.request", () => {
     }));
     writeSnapshot(undefined, undefined, storedAreas);
     db.close();
-    db = new DatabaseSync(path);
+    db = openTestDb(path);
     const port = host(routes());
     for (const id of ids) {
       expect(model.queue.items.some((item) => item.id === id)).toBe(false);
@@ -1522,7 +1541,7 @@ describe("inspect.request", () => {
     }));
     writeSnapshot(undefined, undefined, storedAreas);
     db.close();
-    db = new DatabaseSync(path);
+    db = openTestDb(path);
     const port = host(routes());
     port.request("inspect.request", { id: "upstream" });
     await settle();
@@ -1564,7 +1583,7 @@ describe("inspect.request", () => {
     }));
     writeSnapshot(undefined, undefined, storedAreas);
     db.close();
-    db = new DatabaseSync(path);
+    db = openTestDb(path);
     const port = host(routes());
     for (const f of forks) {
       port.request("inspect.request", { id: `${UPSTREAM_PREFIX}${f.service}` }, f.service);
@@ -1610,7 +1629,7 @@ describe("inspect.request", () => {
       }));
       writeSnapshot(undefined, undefined, storedAreas);
       db.close();
-      db = new DatabaseSync(path);
+      db = openTestDb(path);
       const port = host(routes());
       for (const id of ids) {
         expect(model.queue.items.some((item) => item.id === id)).toBe(false);
