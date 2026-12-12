@@ -1350,7 +1350,7 @@ describe("the 2026-12-10 fixture", () => {
     expect(rollout.borrows).toBe(false);
     expect(rollout.lanes.waves).toBe(1);
     expect(rollout.reviewNext).toHaveLength(14);
-    expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to do" });
+    expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to review" });
     const projection = rolloutProjection(rollout);
     expect(projection.lanes).toMatchObject({ borrows: false });
     expect(projection.rows.every(({ wave }) => wave === undefined)).toBe(true);

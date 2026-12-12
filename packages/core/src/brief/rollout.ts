@@ -56,11 +56,11 @@ export function classifyRolloutForks(
 }
 
 const TALLY: readonly RolloutForkState[] = Object.freeze([
-  "merged",
-  "to-review",
-  "checking",
   "to-dispatch",
   "not-started",
+  "to-review",
+  "checking",
+  "merged",
   "not-read",
 ]);
 
@@ -170,7 +170,11 @@ export interface RolloutMove {
   count: number;
   forks: string[];
   atLeast: boolean;
-  status?: { n: number; word: "blocked" | "to do" | "not read"; atLeast?: boolean };
+  status?: {
+    n: number;
+    word: "blocked" | "to do" | "to review" | "to merge" | "to dispatch" | "not read";
+    atLeast?: boolean;
+  };
 }
 
 function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[] {
@@ -182,7 +186,7 @@ function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[
 function moveStatus(
   r: RolloutModel,
   count: number,
-  word: "blocked" | "to do",
+  word: Exclude<NonNullable<RolloutMove["status"]>["word"], "not read">,
 ): RolloutMove["status"] {
   const unread = lowerBound(r);
   if (count === 0 && unread) return { n: 0, word: "not read", atLeast: true };
@@ -209,7 +213,7 @@ function lowerBound(r: RolloutModel): boolean {
 function withStatus(
   r: RolloutModel,
   count: number,
-  word: "blocked" | "to do",
+  word: Exclude<NonNullable<RolloutMove["status"]>["word"], "not read">,
 ): Pick<RolloutMove, "status"> {
   const status = moveStatus(r, count, word);
   return status ? { status } : {};
@@ -261,7 +265,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
           ? `${merge} approved · ${review} ${review === 1 ? "needs" : "need"} review`
           : `${merge} of ${review} approved`,
       ...of(forks),
-      ...withStatus(r, forks.length, "to do"),
+      ...withStatus(r, forks.length, "to review"),
     };
   }
   if (r.next === "merge") {
@@ -273,7 +277,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
           ? "All checks green"
           : `${r.lanes.room} ${r.lanes.room === 1 ? "lane" : "lanes"} free`,
       ...of(r.mergeNext),
-      ...withStatus(r, r.mergeNext.length, "to do"),
+      ...withStatus(r, r.mergeNext.length, "to merge"),
     };
   }
   if (r.next === "start" || r.next === "dispatch") {
@@ -285,7 +289,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
           ? "Unpaced rollout"
           : `${r.lanes.room} ${r.lanes.room === 1 ? "lane" : "lanes"} free`,
       ...of(r.dispatchNext),
-      ...withStatus(r, r.dispatchNext.length, "to do"),
+      ...withStatus(r, r.dispatchNext.length, "to dispatch"),
     };
   }
   if (r.next === "retarget") {
@@ -295,7 +299,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       headline: `Sync ${n} stopped ${n === 1 ? "fork" : "forks"} to ${r.target.label}`,
       line: "Every other fork holds",
       ...of(r.dispatchNext),
-      ...withStatus(r, n, "to do"),
+      ...withStatus(r, n, "to dispatch"),
     };
   }
   if (r.next === "stopped") {

@@ -158,7 +158,7 @@
         "atLeast": false,
         "status": {
           "n": 10,
-          "word": "to do"
+          "word": "to review"
         },
         "links": [
           {
@@ -383,7 +383,7 @@
         "atLeast": false,
         "status": {
           "n": 4,
-          "word": "to do"
+          "word": "to review"
         },
         "links": [
           {
@@ -1086,7 +1086,7 @@
         "atLeast": false,
         "status": {
           "n": 5,
-          "word": "to do"
+          "word": "to dispatch"
         },
         "links": [
           {

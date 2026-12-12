@@ -280,7 +280,7 @@ it.each<
       sub: [{ text: "due", at: "2026-11-17T00:00:00.000Z", as: "clock" }],
     },
   ],
-  ["owed a dispatch", "search", undefined, "template", { value: "To do", tone: "warn" }],
+  ["owed a dispatch", "search", undefined, "template", { value: "To dispatch", tone: "warn" }],
   ["merged everywhere", "file", undefined, "template", { value: "0", tone: "ok", spoken: " open" }],
   [
     "open, with its age",
@@ -594,7 +594,7 @@ it.each(["unknown", "2026-11"])("decodes a sweep whose alerts opened at %j", (cr
   );
 });
 
-it("gives each fork due a template dispatch one To do row that opens Template", () => {
+it("gives each fork due a template dispatch one To dispatch row that opens Template", () => {
   const { view } = page("workflow");
   expect(rowsOf(view)[0]).toEqual({
     id: "rollout:workflow",
@@ -603,7 +603,7 @@ it("gives each fork due a template dispatch one To do row that opens Template", 
     tone: "warn",
     what: "Template sync",
     notes: [{ text: "Template 1a4730d not synced yet" }],
-    status: [{ count: { n: 1, atLeast: false }, word: "to do" }],
+    status: [{ count: { n: 1, atLeast: false }, word: "to dispatch" }],
     place: "template",
     deadline: expect.objectContaining({ at: "2026-11-17T08:00:00.000Z" }),
   });
@@ -671,7 +671,7 @@ describe("what a page claims stands on its own reads", () => {
           "upstream · Stopped · bad · ",
           "sync · To upgrade · warn · ",
           "integration · To approve · warn · ",
-          "template · To do · warn · ",
+          "template · To dispatch · warn · ",
           "main · Passing · ok · ",
         ],
         rows: ["sync-run:search", "rollout:search", "gate2:search", "gate1:search"],
@@ -978,7 +978,7 @@ describe("what a page claims stands on its own reads", () => {
       (entry) => unreadBy(entry, "template"),
       ["template"],
       {
-        cells: ["template · To do ·  · search's template"],
+        cells: ["template · To dispatch ·  · search's template"],
         rows: [
           "sync-run:search",
           "gate2:search",

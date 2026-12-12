@@ -161,7 +161,7 @@ describe("Today's situation lines", () => {
       ["gate1:unit", "Sync PRs", "to upgrade", "os-core-common"],
       ["gate1:crs-conversion", "Sync PR", "to review", undefined],
       ["gate2:search", "Integration PR", "to approve", undefined],
-      ["rollout", "Template sync", "to do", undefined],
+      ["rollout", "Template sync", "to dispatch", undefined],
     ] as const;
     for (const [member, what, word, detail] of expected) {
       expect(lineWith(member), member).toMatchObject({
@@ -173,7 +173,7 @@ describe("Today's situation lines", () => {
     }
     expect(lineWith("rollout")).toMatchObject({
       what: "Template sync",
-      status: [{ n: 3, word: "to do" }],
+      status: [{ n: 3, word: "to dispatch" }],
       forks: expect.arrayContaining(["indexer", "search"]),
     });
 
@@ -826,11 +826,11 @@ describe("Today's situation lines", () => {
     ]);
     const tally = rolloutTally(states);
     expect(tally).toEqual([
-      { state: "merged", forks: ["merged"] },
-      { state: "to-review", forks: ["review", "older-pr", "unread", "checks-unread"] },
-      { state: "checking", forks: ["checking"] },
       { state: "to-dispatch", forks: ["dispatch"] },
       { state: "not-started", forks: ["not-started"] },
+      { state: "to-review", forks: ["review", "older-pr", "unread", "checks-unread"] },
+      { state: "checking", forks: ["checking"] },
+      { state: "merged", forks: ["merged"] },
       { state: "not-read", forks: ["never-read"] },
     ]);
     expect(tally.flatMap(({ forks }) => forks).sort()).toEqual(

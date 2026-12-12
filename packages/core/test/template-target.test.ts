@@ -77,7 +77,7 @@ describe("effective template target", () => {
     expect(model.template.verified).toBe(3);
     expect(current.every(({ note }) => note === "template only ahead")).toBe(true);
     expect(rollout.schedule.templateOpens).toBe(0);
-    expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to do" });
+    expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to review" });
     expect(rolloutVisual({ model, facts, context: liveContext })?.projection.batch.count).toBe(0);
 
     const briefing = buildBriefing(model, { state: "clear", problems: [] }, LIVE_NOW, liveContext);
@@ -86,7 +86,7 @@ describe("effective template target", () => {
     const lines = todayLines(model, owned, LIVE_NOW, liveContext, { facts });
     expect(todayCounts({ lines }).waiting).toBe(14);
     expect(lines.find((line) => line.id.includes("rollout"))?.status).toEqual([
-      { n: 14, word: "to do" },
+      { n: 14, word: "to review" },
     ]);
 
     const afterMerge = structuredClone(facts);

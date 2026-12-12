@@ -914,11 +914,12 @@ const pullsCut: Edit = ({ github }) =>
 const dispatches = ({ overview }: ReturnType<typeof page>["views"][number]) =>
   overview.sections
     .flatMap(({ rows }) => rows)
-    .flatMap(({ id, status, gaps = [] }) =>
+    .filter(({ id }) => id.startsWith("automation:"))
+    .flatMap(({ status, gaps = [] }) =>
       status
         .filter(({ word }) => word === "to dispatch")
         .map(({ count: { n, atLeast } }) => ({
-          row: id.startsWith("automation:") ? "scheduled" : "to do",
+          row: "scheduled",
           n,
           atLeast,
           gaps: gaps.map(({ text }) => ` △ ${text}`).join(""),
@@ -956,7 +957,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "?",
     "not read",
   ],
-  ["are to dispatch", "search", [], "", "To do", "7"],
+  ["are to dispatch", "search", [], "", "To dispatch", "7"],
   ["are to dispatch, put away", "search", [putAway], "scheduled 1", "0", "7"],
   [
     "are to dispatch, put away beside cut pull requests",
@@ -1015,7 +1016,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "?",
     "not read",
   ],
-  ["are in an open pull request", "search", [templatePr], "scheduled 0", "To do", "6"],
+  ["are in an open pull request", "search", [templatePr], "scheduled 0", "To dispatch", "6"],
   [
     "reach no fork up to a head kept from before",
     "search",
@@ -1093,7 +1094,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "search",
     [templatePr, pullsCut],
     "scheduled 0+ △ what search has to dispatch",
-    "To do",
+    "To dispatch",
     "6",
   ],
 ])("a template whose changes %s", (_, fork, edits, row, cell, today) => {

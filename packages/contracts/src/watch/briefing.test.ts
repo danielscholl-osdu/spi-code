@@ -61,7 +61,7 @@ describe("Briefing contract", () => {
     };
     expect(BriefingSchema.parse(withChips)).toEqual(withChips);
   });
-  it("keeps older Template projections valid and accepts rollout stages, gates and a move", () => {
+  it("keeps older Template move words valid and accepts rollout stages, gates and new words", () => {
     expect(TemplateProjectionSchema.parse(templateProjection)).toEqual(templateProjection);
     const current = {
       ...templateProjection,
@@ -78,6 +78,13 @@ describe("Briefing contract", () => {
       },
     };
     expect(TemplateProjectionSchema.parse(current)).toEqual(current);
+    for (const word of ["to review", "to merge", "to dispatch", "not read"] as const) {
+      const next = {
+        ...current,
+        move: { ...current.move, status: { ...current.move.status, word } },
+      };
+      expect(TemplateProjectionSchema.parse(next)).toEqual(next);
+    }
     const drawn = {
       ...current,
       move: { ...current.move, links: [{ label: "legal #110 files", url: "https://x/110" }] },
