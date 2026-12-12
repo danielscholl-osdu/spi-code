@@ -127,7 +127,7 @@ export function startHost(options: HostOptions) {
     },
   };
   const fleet = watchFleet(ctx);
-  const knownServices = createKnownServiceStore(db);
+  const knownServices = createKnownServiceStore(db, console.error);
   const scopes = new ScopeRegistry(ctx.fleet.services, knownServices.list(fleet));
   const watch = new WatchRoutes({
     db: () => db,

@@ -401,7 +401,13 @@ it("starts in the saved roster and keeps dropped threads usable through a restar
     await expect(start("dataset")).rejects.toThrow("Thread scope is unavailable.");
 
     const expected = scopes.lookup("dataset");
-    const restartedKnownServices = createKnownServiceStore(db);
+    db.prepare("INSERT INTO known_services (fleet, id, definition) VALUES (?, ?, ?)").run(
+      fleet,
+      "bad",
+      JSON.stringify({ id: "bad" }),
+    );
+    const errors: unknown[] = [];
+    const restartedKnownServices = createKnownServiceStore(db, (error) => errors.push(error));
     const restartedScopes = new ScopeRegistry(
       startup.fleet.services,
       restartedKnownServices.list(fleet),
@@ -418,6 +424,8 @@ it("starts in the saved roster and keeps dropped threads usable through a restar
         restartedScopes.replaceServices(next);
       },
     });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(z.ZodError);
     expect(restartedScopes.lookup("dataset")).toEqual(expected);
     const nextTurn = threadContext({
       scopes: restartedScopes,
