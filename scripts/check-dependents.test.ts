@@ -10,7 +10,10 @@ import { expect, it } from "vitest";
 import config from "../vitest.config.js";
 import {
   designReaders,
+  diskReaders,
+  extraTestFiles,
   restProjects,
+  watchFixtureReaders,
   wholeProjects,
   workspaceDependencies,
 } from "./check-dependents.mjs";
@@ -64,20 +67,113 @@ it("runs every package and the script tests whole when a fixture changes", () =>
   );
 });
 
-it("runs every package and the script tests whole when a file the watch fixture generator loads or reads changes", () => {
+it("runs every package and the script tests whole when generator scripts, lockfile or base config change", () => {
   for (const path of [
-    "packages/core/src/brief/places.ts",
-    "packages/core/package.json",
-    "packages/core/test/fixtures/rib-59d6895/facts.json",
-    "packages/host/src/watch/project.ts",
-    "packages/host/test/watch/snapshot-fixture.ts",
+    "packages/host/test/tsconfig.json",
     "pnpm-lock.yaml",
+    "scripts/watch-generated.mjs",
+    "scripts/watch-inputs.mjs",
     "scripts/watch-snapshot.mjs",
+    "tsconfig.base.json",
   ]) {
     expect(wholeProjects([path], dependencies), path).toEqual(
       [...dependencies.keys(), "scripts"].sort(),
     );
   }
+});
+
+it("narrows workspace generator inputs to dependents, watch-heavy projects and watch-fixture readers", () => {
+  for (const path of [
+    "packages/core/src/brief/places.ts",
+    "packages/core/package.json",
+    "packages/core/test/fixtures/rib-59d6895/facts.json",
+  ]) {
+    const whole = wholeProjects([path], dependencies);
+    expect(whole, path).toEqual(["apps/desktop", "apps/window", "packages/host"]);
+    const extra = extraTestFiles([path], whole);
+    expect(extra, path).toEqual(
+      expect.arrayContaining([
+        "packages/contracts/src/watch/snapshot.test.ts",
+        "packages/contracts/src/watch/today.test.ts",
+        "packages/core/test/readings.test.ts",
+        "packages/core/test/today-lines.test.ts",
+        "scripts/land-generated.test.ts",
+        "scripts/watch-generated.test.ts",
+      ]),
+    );
+    expect(extra, path).not.toContain("scripts/release-preflight.test.ts");
+    expect(extra, path).not.toContain("scripts/smoke-docs.test.ts");
+    if (path !== "packages/core/package.json") {
+      expect(extra, path).not.toContain("scripts/check-quick.test.ts");
+    }
+    expect(
+      extra.filter((file) => file.startsWith("apps/window/")),
+      path,
+    ).toEqual([]);
+  }
+  for (const path of [
+    "packages/host/src/watch/project.ts",
+    "packages/host/test/watch/snapshot-fixture.ts",
+  ]) {
+    const whole = wholeProjects([path], dependencies);
+    expect(whole, path).toEqual(["apps/desktop", "apps/window"]);
+    const extra = extraTestFiles([path], whole);
+    expect(extra, path).toEqual(
+      expect.arrayContaining([
+        "packages/contracts/src/watch/today.test.ts",
+        "packages/core/test/readings.test.ts",
+        "packages/host/src/watch/snapshot-1106.test.ts",
+        "scripts/land-generated.test.ts",
+        "scripts/watch-generated.test.ts",
+      ]),
+    );
+    expect(extra, path).not.toContain("packages/host/src/scopes/git.test.ts");
+    expect(extra, path).not.toContain("scripts/check-quick.test.ts");
+  }
+});
+
+it("selects disk-reading tests for changed CSS, source, doc and workflow files", () => {
+  const css = ["apps/window/src/views/today/today.css"];
+  expect(wholeProjects(css, dependencies)).toEqual([]);
+  expect(extraTestFiles(css, [])).toEqual(
+    expect.arrayContaining([
+      "apps/window/src/app/layout.test.tsx",
+      "apps/window/src/app/time-sources.test.ts",
+      "apps/window/src/views/today/upstream-boundary.test.tsx",
+      "packages/contracts/src/import-boundary.test.ts",
+      "scripts/workspace-imports.test.ts",
+    ]),
+  );
+  expect(extraTestFiles(css, [])).not.toContain("scripts/package-mac.test.ts");
+
+  expect(extraTestFiles(["apps/window/src/theme/tokens.css"], [])).toEqual(
+    expect.arrayContaining([
+      "apps/window/src/components/resize/PaneSeparator.test.tsx",
+      "apps/window/src/theme/palette.test.ts",
+      "apps/window/src/views/today/upstream-boundary.test.tsx",
+    ]),
+  );
+  expect(extraTestFiles(["apps/window/src/style.css"], [])).toContain(
+    "apps/desktop/src/window-chrome.test.ts",
+  );
+  expect(extraTestFiles(["docs/sdlc.md"], [])).toEqual(
+    expect.arrayContaining(["scripts/process-docs.test.ts", "scripts/smoke-docs.test.ts"]),
+  );
+  expect(extraTestFiles([".github/workflows/packaged-smoke.yml"], [])).toEqual(
+    expect.arrayContaining(["scripts/workflows.test.ts", "scripts/check-quick.test.ts"]),
+  );
+  expect(extraTestFiles(["packages/core/src/notes.ts"], ["apps/desktop", "packages/host"])).toEqual(
+    expect.arrayContaining([
+      "packages/contracts/src/import-boundary.test.ts",
+      "packages/core/src/dependencies.test.ts",
+      "packages/core/test/context-boundary.test.ts",
+      "scripts/workspace-imports.test.ts",
+    ]),
+  );
+  expect(watchFixtureReaders(fileURLToPath(new URL("..", import.meta.url))).length).toBeGreaterThan(
+    50,
+  );
+  expect(diskReaders(fileURLToPath(new URL("..", import.meta.url))).size).toBeGreaterThan(15);
 });
 
 it("runs only the dependents of a package file the watch fixture generator neither loads nor reads", () => {
