@@ -113,9 +113,9 @@ function causeWords({ kind, headline }: CanWaitCause, single: boolean) {
   const title = plainTitle(headline);
   const one = (name: string) => (single ? name.replace(/s$/, "") : name);
   if (kind === "other") {
-    const chore = /^chore(?:\([^)]*\))?:\s*(.+)$/i.exec(title);
+    const chore = /^chore(?:\([^)]*\))?!?:/i.test(title);
     return chore
-      ? { what: one("Chore PRs"), detail: chore[1] }
+      ? { what: one("Chore PRs"), detail: title }
       : { what: one("Other PRs"), detail: title };
   }
   if (kind === "issue") return { what: one("Issues"), detail: title };
@@ -392,7 +392,7 @@ export function CanWait({
         const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
         const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
         const kept = cause.retainedFrom;
-        const pull = own && cause.repository ? onePull(cause, count, gap) : undefined;
+        const pull = onePull(cause, count, gap);
         const waits =
           own?.waits &&
           cause.forks.some(({ objects }) => objects.some(({ url }) => url === own.waits?.url))

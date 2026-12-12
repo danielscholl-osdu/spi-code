@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { watchFixtures } from "../../../scripts/watch-generated.mjs";
+import { canWaitCauses } from "../src/brief/can-wait-causes";
 import { todayLines } from "../src/brief/lines";
 import { releasesToday } from "../src/brief/releases-today";
 import { serviceHome } from "../src/brief/service-home";
@@ -31,6 +32,52 @@ const since = sinceOf(model, facts, now, 300_000);
 const summary = () => todaySummary({ model, facts, items, lines, since, now, context });
 const objectsIn = (row: ReturnType<typeof summary>["causes"]["rows"][number]) =>
   row.forks.flatMap(({ objects }) => objects);
+
+test.each([
+  [
+    "ci(spi): run the collaboration acceptance test",
+    "ci(spi): run the collaboration acceptance test",
+  ],
+  [
+    "fix(azure): reject x-collaboration unless the partition opts in",
+    "fix(azure): reject x-collaboration unless the partition opts in",
+  ],
+  [
+    "chore(notice): refresh NOTICE from Component Governance",
+    "chore(notice): refresh NOTICE from Component Governance",
+  ],
+  ["feat!: drop the v1 route", "feat!: drop the v1 route"],
+  ["build(deps): bump log4j", "build(deps): bump log4j"],
+  ["run the collaboration test", "Run the collaboration test"],
+])("a Backlog PR title keeps its written conventional prefix: %s", (title, headline) => {
+  const { rows } = canWaitCauses(
+    {
+      release: [],
+      dependabot: [],
+      other: [
+        {
+          id: "https://github.com/Azure/osdu-spi-test/pull/111",
+          repo: "Azure/osdu-spi-test",
+          fork: "test",
+          group: "fork",
+          label: "PR #111",
+          url: "https://github.com/Azure/osdu-spi-test/pull/111",
+          title,
+        },
+      ],
+      issue: [],
+      alert: [],
+    },
+    { release: [], dependabot: [], other: [], issue: [], alert: [] },
+    {
+      release: { blocked: 0, waiting: 0 },
+      dependabot: { blocked: 0, waiting: 0 },
+    },
+    now,
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.headline).toBe(headline);
+});
 
 test("Release, Dependabot and Other reconcile by PR URL on every complete fork in the watch mornings", () => {
   const recorded = new URL(
@@ -626,8 +673,8 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       forks: [{ fork: "osdu-spi-stack", group: "program", objects: [{ url: programPr }] }],
     });
     expect(rows.slice(4, 6)).toMatchObject([
-      { headline: "Chore: audit manifests", forks: [{ fork: first }] },
-      { headline: "Chore: clean tests", forks: [{ fork: first }] },
+      { headline: "chore: audit manifests", forks: [{ fork: first }] },
+      { headline: "chore: clean tests", forks: [{ fork: first }] },
     ]);
     expect(rows.at(-1)).toMatchObject({
       place: "security",
