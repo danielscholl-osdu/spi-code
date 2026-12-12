@@ -171,6 +171,8 @@ export interface RolloutModel {
   stops: RolloutFork[];
   // The stops the next sweep keeps, by fork repository.
   stopRecords: Record<string, StopRecord>;
+  // A campaign start older than the target the next sweep keeps while a merge since it is unsettled.
+  campaignFrom?: string;
   // What the next press of each verb would touch, in board order, after merges take their room.
   mergeNext: RolloutFork[];
   mergeWaits: RolloutFork[];
@@ -426,6 +428,8 @@ export function buildRollout(input: {
   radar?: RadarModel;
   // The stops the last sweep proved, by fork repository.
   stops?: Record<string, StopRecord>;
+  // The campaign start the last sweep kept for a wave still unsettled when its stops cleared.
+  campaign?: { from: string };
   // Failed PR jobs by "repo#check id", and whether this sweep read each one itself.
   details?: Record<string, JobDetail>;
   detailRead?: (repo: string, id: number) => boolean;
@@ -455,8 +459,8 @@ export function buildRollout(input: {
   ).filter((c) => found.has(c));
 
   const byService = new Map(lines.map((l) => [l.fork.id, l]));
-  // A retarget keeps the campaign's start while a stop it proved is kept.
-  const from = Date.parse(campaignFrom(target.at, input.stops));
+  // A retarget keeps the campaign's start while a stop it proved, or a merge made since, is unsettled.
+  const from = Date.parse(campaignFrom(target.at, input.stops, input.campaign));
   const unreadHistory = new Set<string>();
   const unreadFailure = new Set<string>();
   const staleEvidence = new Set<string>();
@@ -989,6 +993,9 @@ export function buildRollout(input: {
         return [f.repo, record];
       }),
     ),
+    ...(from < Date.parse(target.at) && hold.length > 0
+      ? { campaignFrom: new Date(from).toISOString() }
+      : {}),
     mergeNext,
     mergeWaits,
     dispatchNext,

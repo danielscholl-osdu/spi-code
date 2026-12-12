@@ -637,6 +637,8 @@ export interface Facts {
   securitySources?: Record<string, AlertSources> | undefined;
   /** The template rollout's proved stops by fork repository, kept until each fork settles on its fix. */
   rolloutStops?: Record<string, RolloutStopFact> | undefined;
+  /** A retargeted campaign's start, kept after its stops clear until the merges made since it settle. */
+  rolloutCampaign?: { from: string } | undefined;
   sweep?: { at: string; ms: number; calls: number; errors: number };
 }
 

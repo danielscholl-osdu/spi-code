@@ -1554,6 +1554,41 @@ describe("a stopped rollout recovers forward", () => {
 
   const services = (forks: readonly { service: string }[]) => forks.map(({ service }) => service);
 
+  // One offline sweep by the real Sweeper from saved state, returning its model and what it saved.
+  async function resweep(state: SweepState<ReturnType<typeof emptyCache>>) {
+    let saved: SweepState<ReturnType<typeof emptyCache>> | undefined;
+    const sweeper = new Sweeper({
+      ctx: createContext({ fleet: fleetOf(liveServices), clock: { now: () => NOW } }),
+      clock: { now: () => NOW },
+      exec: {
+        runJSON: async () => ({ ok: false, error: "offline", code: null }),
+        runText: async () => ({ ok: false, error: "offline", code: null }),
+      },
+      persist: {
+        load: async () => structuredClone(state),
+        save: async (next) => {
+          saved = structuredClone(next);
+        },
+      },
+      areas: [],
+      factsSchema,
+      cacheSchema,
+      emptyCache,
+    });
+    await sweeper.sweep();
+    const { model } = sweeper;
+    return {
+      model,
+      saved: required(saved),
+      get rollout() {
+        return required(model.rollout);
+      },
+      get bound() {
+        return agrees({ model, rollout: this.rollout } as Awaited<ReturnType<typeof sweep>>).bound;
+      },
+    };
+  }
+
   test("a merged fork's real red main stops the rollout: fix forward, no wave or sync", async () => {
     const control = await sweep((facts) => {
       mergedAt(facts, SERVICE, "success");
@@ -2223,6 +2258,84 @@ describe("a stopped rollout recovers forward", () => {
     expect(agrees(settledStorage).bound).toEqual([SERVICE]);
   });
 
+  test("a retarget's start outlives its last stop until the merges made since it settle", async () => {
+    const route = proofs({ approved: true }, () => DEPLOYING);
+    const start = (facts: Facts) => {
+      mergedAt(facts, SERVICE, "failure", { jobs: [failedJob(1)] });
+      mergedAt(facts, "storage", "running", { at: "2026-12-10T10:45:00.000Z" });
+    };
+    const stopped = await sweep(start, undefined, { route });
+    const retarget = await sweep(
+      (facts) => {
+        start(facts);
+        landFix(facts, FIX_AT);
+        pr(facts, SERVICE, "green", { marker: "e".repeat(40), approved: true });
+      },
+      stopped.kept,
+      { route },
+    );
+    // legal's fix lands by hand on its own merge, which settles green: its last stop clears.
+    const repair = await sweep(
+      (facts) => {
+        start(facts);
+        landFix(facts, FIX_AT);
+        const legal = required(facts.github.data?.repos[repoOf(SERVICE)]);
+        const runs = required(facts.runs.data?.[repoOf(SERVICE)]);
+        const [failed, failedRun] = [required(legal.pastPrs?.[0]), required(runs.main[0])];
+        const run = mergedAt(facts, SERVICE, "success", { at: FIX_MERGED_AT });
+        const sha = "f".repeat(40);
+        required(legal.head).sha = sha;
+        Object.assign(required(legal.pastPrs?.[0]), { number: failed.number + 1, mergeSha: sha });
+        Object.assign(run, { id: run.id + 2_000, sha });
+        legal.pastPrs?.splice(1, 0, failed);
+        runs.main.splice(1, 0, failedRun);
+        for (const service of ["search", "indexer", "schema", "file"])
+          pr(facts, service, "green", { marker: "e".repeat(40), approved: true });
+      },
+      retarget.kept,
+      { route },
+    );
+    const storageRunning = { service: "storage", reason: "main run running" };
+    expect(repair.kept).toBeUndefined();
+    expect(repair.rollout.hold).toContainEqual(storageRunning);
+    expect(repair.facts.rolloutCampaign).toEqual({ from: stopped.rollout.target.at });
+
+    // The next sweep, from the saved state alone, still holds the four merges behind storage.
+    const state = { facts: repair.facts, cache: emptyCache(), reads: repair.reads };
+    const next = await resweep(state);
+    expect(next.rollout.hold).toContainEqual(storageRunning);
+    expect(next.rollout.mergeNext).toEqual([]);
+    const four = ["file", "indexer", "schema", "search"];
+    expect(services(next.rollout.mergeWaits).sort()).toEqual(four);
+    expect(next.rollout.next).toBe("dispatch");
+    expect(next.bound).toEqual(services(next.rollout.dispatchNext));
+    expect(next.bound).not.toEqual(expect.arrayContaining(["file"]));
+    expect(next.saved.facts.rolloutCampaign).toEqual(repair.facts.rolloutCampaign);
+    // Losing storage's runs proves nothing settled: the hold and the kept start stay.
+    const lost = structuredClone(next.saved);
+    delete lost.facts.runs.data?.[repoOf("storage")];
+    const unread = await resweep(lost);
+    expect(unread.rollout.hold).toEqual([
+      { service: "storage", reason: "main runs not read", atLeast: true },
+    ]);
+    expect(unread.rollout.mergeNext).toEqual([]);
+    expect(unread.saved.facts.rolloutCampaign).toEqual(repair.facts.rolloutCampaign);
+    delete lost.facts.template.data;
+    const blind = await resweep(lost);
+    expect(blind.model.rollout).toBeUndefined();
+    expect(blind.saved.facts.rolloutCampaign).toEqual(repair.facts.rolloutCampaign);
+
+    // storage settles green: the four merge, and the kept start is gone for whatever comes after.
+    const green = structuredClone(next.saved);
+    const storageRun = required(green.facts.runs.data?.[repoOf("storage")]?.main[0]);
+    Object.assign(storageRun, { status: "completed", conclusion: "success" });
+    const control = await resweep(green);
+    expect(control.rollout.hold).toBeUndefined();
+    expect(control.rollout.next).toBe("merge");
+    expect(control.bound.sort()).toEqual(four);
+    expect(control.saved.facts.rolloutCampaign).toBeUndefined();
+  });
+
   test("two stopped forks repair their own red merges together, but a press not yet seen still holds", async () => {
     const STORAGE_RED = "2026-12-10T10:20:00.000Z";
     const both = (facts: Facts) => {
@@ -2267,42 +2380,21 @@ describe("a stopped rollout recovers forward", () => {
         setup: (seed) => mergedAt(seed, SERVICE, "failure", { jobs: [failedJob(1)] }),
       },
     );
-    let saved: SweepState<ReturnType<typeof emptyCache>> | undefined;
-    const sweeper = (state: unknown) =>
-      new Sweeper({
-        ctx: createContext({ fleet: fleetOf(liveServices), clock: { now: () => NOW } }),
-        clock: { now: () => NOW },
-        exec: {
-          runJSON: async () => ({ ok: false, error: "offline", code: null }),
-          runText: async () => ({ ok: false, error: "offline", code: null }),
-        },
-        persist: {
-          load: async () => structuredClone(state),
-          save: async (next) => {
-            saved = structuredClone(next);
-          },
-        },
-        areas: [],
-        factsSchema,
-        cacheSchema,
-        emptyCache,
-      });
-    await sweeper({ facts, cache: emptyCache(), reads }).sweep();
-    expect(saved?.facts.rolloutStops?.[repoOf(SERVICE)]).toMatchObject({
+    const first = await resweep({ facts, cache: emptyCache(), reads });
+    expect(first.saved.facts.rolloutStops?.[repoOf(SERVICE)]).toMatchObject({
       where: "main",
       why: "real",
       at: RED_AT,
     });
 
-    const lost = required(saved);
+    const lost = first.saved;
     const runs = required(lost.facts.runs.data?.[repoOf(SERVICE)]);
     delete runs.mainRunJobs;
-    const later = sweeper(lost);
-    await later.sweep();
+    const later = await resweep(lost);
     const legal = required(later.model.rollout?.forks.find((f) => f.service === SERVICE));
     expect(legal).toMatchObject({ stage: "Stopped", stop: { at: RED_AT, state: "stopped" } });
     expect(later.model.rollout?.phase).toBe("stopped");
-    expect(saved?.facts.rolloutStops?.[repoOf(SERVICE)]).toMatchObject({ at: RED_AT });
+    expect(later.saved.facts.rolloutStops?.[repoOf(SERVICE)]).toMatchObject({ at: RED_AT });
   });
 
   test("the held environment's length runs from when it stopped reading deployable", async () => {

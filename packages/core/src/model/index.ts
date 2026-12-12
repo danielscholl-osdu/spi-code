@@ -203,7 +203,7 @@ export function buildModel(
     const merge = template.target
       ? latestTemplateMerge(
           history[row.repo]?.rows,
-          Date.parse(campaignFrom(template.target.at, facts.rolloutStops)),
+          Date.parse(campaignFrom(template.target.at, facts.rolloutStops, facts.rolloutCampaign)),
         )
       : undefined;
     return [row.repo, borrowOf({
@@ -241,6 +241,7 @@ export function buildModel(
     radar,
     borrows,
     ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
+    ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),
     details,
     detailRead: detailsRead(opts.reads?.details),
     prsRead: Object.fromEntries(

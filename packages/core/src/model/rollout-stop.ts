@@ -121,24 +121,40 @@ export function mainEvidence(input: {
   return judged(rerun, { where: "main", at: run.updatedAt, run: run.id }, run.url);
 }
 
-/** When the campaign began: the target's time, or the earliest a kept stop recorded, so a retarget keeps it. */
-export function campaignFrom(targetAt: string, stops: Record<string, StopRecord> | undefined): string {
-  return [targetAt, ...Object.values(stops ?? {}).flatMap((s) => (s.from ? [s.from] : []))].sort(
-    (a, b) => Date.parse(a) - Date.parse(b),
-  )[0] as string;
+/** When the campaign began: the target's time, or the earliest a kept stop or kept start recorded. */
+export function campaignFrom(
+  targetAt: string,
+  stops: Record<string, StopRecord> | undefined,
+  kept?: { from: string },
+): string {
+  return [
+    targetAt,
+    ...Object.values(stops ?? {}).flatMap((s) => (s.from ? [s.from] : [])),
+    ...(kept ? [kept.from] : []),
+  ].sort((a, b) => Date.parse(a) - Date.parse(b))[0] as string;
 }
 
 /**
- * The stops a sweep leaves for the next one, so a gap in what it reads never clears a proved stop: with no
- * rollout drawn because the template was not read, the last sweep's stops stay as they were.
+ * The stops and campaign start a sweep leaves for the next one, so a gap in what it reads never clears a
+ * proved stop or an unsettled wave: with no rollout drawn because the template was not read, both stay.
  */
 export function keepStops(
   facts: Facts,
-  model: { rollout?: { stopRecords: Record<string, StopRecord> }; template: TemplateModel },
+  model: {
+    rollout?: { stopRecords: Record<string, StopRecord>; campaignFrom?: string };
+    template: TemplateModel;
+  },
 ): void {
   const { head, target, rows } = model.template;
   const read = !!head && !!target && rows.length > 0;
   const kept = model.rollout?.stopRecords ?? (read ? {} : facts.rolloutStops);
   if (kept && Object.keys(kept).length > 0) facts.rolloutStops = kept;
   else delete facts.rolloutStops;
+  const from = model.rollout
+    ? model.rollout.campaignFrom
+    : read
+      ? undefined
+      : facts.rolloutCampaign?.from;
+  if (from) facts.rolloutCampaign = { from };
+  else delete facts.rolloutCampaign;
 }

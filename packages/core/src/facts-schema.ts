@@ -592,6 +592,7 @@ const schema = z.strictObject({
     target: z.string().optional(), from: z.string().optional(), fix: z.string().optional(),
     recovering: z.literal(true).optional(),
   })).optional(),
+  rolloutCampaign: z.object({ from: z.string() }).optional(),
   sweep: z
     .object({ at: z.string(), ms: z.number(), calls: z.number(), errors: z.number() })
     .optional(),
