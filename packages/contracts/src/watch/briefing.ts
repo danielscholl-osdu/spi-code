@@ -256,6 +256,8 @@ export type EnvWords = z.infer<typeof EnvWordsSchema>;
 export const EnvironmentSchema = z.strictObject({
   headline: z.string(),
   facts: z.array(BriefFactSchema),
+  /** Positive proof that this sweep read osdu-spi-stack and the environment with no own work. */
+  ownEmpty: z.literal(true).optional(),
   /** Whether the last lifecycle reading proves the stack deployable; no while a run is in flight or maintenance is set. */
   deployable: z.enum(["yes", "no", "unknown"]),
   lanes: z.array(EnvLaneSchema),

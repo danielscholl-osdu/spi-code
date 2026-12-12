@@ -193,6 +193,7 @@ export function briefingProvenance(
   each(flow.also, "/briefing/flow/also", FLOW);
 
   const { environment } = briefing;
+  if (environment.ownEmpty) add("/briefing/environment/ownEmpty", STACK);
   add("/briefing/environment/headline", LIFECYCLE);
   for (const [i, fact] of environment.facts.entries()) {
     add(`/briefing/environment/facts/${i}/figure`, environmentFactAreas(fact.label, stack));

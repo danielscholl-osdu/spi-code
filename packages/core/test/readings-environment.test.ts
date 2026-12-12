@@ -4,6 +4,7 @@
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildBriefing, type FocusItem } from "../src/brief/index.js";
+import { GITHUB_LIST_SOURCE, githubListKey } from "../src/collect/github-read.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import type { ReadRecord } from "../src/evidence/index.js";
@@ -11,6 +12,7 @@ import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel, type Model } from "../src/model/index.js";
 import { environmentReading } from "../src/readings/environment.js";
 import { internalNames, NOT_READ, readingText, wordCount } from "../src/readings/index.js";
+import type { SweepReads } from "../src/sweep/index.js";
 import sweep from "./fixtures/upstream-1106.json";
 
 const previous = process.env.TZ;
@@ -161,6 +163,126 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       ["stack:extra-5", "Ready to move"],
     ]);
     expect(reading.folded).toMatch(/^2 more items: Environment environment item 6, /);
+  });
+
+  it("publishes ownEmpty only from fresh whole list records and empty full membership", () => {
+    const at = "2026-11-06T14:02:30.000Z";
+    const record = (list: "pullRequests" | "issues"): ReadRecord => ({
+      source: GITHUB_LIST_SOURCE,
+      object: githubListKey(stackRepo, list),
+      observedAt: at,
+      completeness: { kind: "complete" },
+    });
+    const proved = structuredClone(facts);
+    const stack = proved.github.data?.repos[stackRepo];
+    if (!stack || !proved.github.data) throw new Error("The recorded sweep has Stack");
+    proved.sweep = { at: now.toISOString(), ms: 30_000, calls: 1, errors: 0 };
+    proved.github = {
+      ...proved.github,
+      at,
+      data: {
+        ...proved.github.data,
+        repos: {
+          ...proved.github.data.repos,
+          [stackRepo]: { ...stack, prs: [], issues: [], openPrs: 0, openIssues: 0 },
+        },
+        programReads: {
+          ...proved.github.data.programReads,
+          [stackRepo]: { pullRequests: record("pullRequests"), issues: record("issues") },
+        },
+      },
+    };
+    proved.lifecycle = { ...proved.lifecycle, at, error: undefined };
+    const emptyModel: Model = {
+      ...model,
+      queue: { ...model.queue, items: [], dismissed: [] },
+    };
+    const reads: SweepReads = {
+      lifecycle: [
+        {
+          source: "lifecycle",
+          object: "lifecycle",
+          observedAt: at,
+          completeness: { kind: "complete" },
+        },
+      ],
+    };
+    const provedRepo = () => {
+      const repo = proved.github.data?.repos[stackRepo];
+      if (!repo) throw new Error("The proof has a Stack repository");
+      return repo;
+    };
+    const provedLists = () => {
+      const lists = proved.github.data?.programReads?.[stackRepo];
+      if (!lists) throw new Error("The proof has Stack list records");
+      return lists;
+    };
+    const lifecycleRead = () => {
+      const read = reads.lifecycle?.[0];
+      if (!read) throw new Error("The proof has a lifecycle read");
+      return read;
+    };
+    const briefingOf = (evidence = true) =>
+      buildBriefing(
+        emptyModel,
+        { state: "clear", problems: [] },
+        now,
+        context,
+        evidence ? { facts: proved, reads } : undefined,
+      );
+    expect(briefingOf().environment.ownEmpty).toBe(true);
+    expect(briefingOf(false).environment).not.toHaveProperty("ownEmpty");
+
+    for (const change of [
+      () => {
+        delete proved.sweep;
+      },
+      () => {
+        delete proved.github.data?.programReads?.[stackRepo]?.issues;
+      },
+      () => {
+        provedRepo().openIssues = 1;
+      },
+      () => {
+        provedLists().issues = {
+          ...record("issues"),
+          completeness: { kind: "cut", reason: "issues", read: 0, total: 1 },
+        };
+      },
+      () => {
+        provedLists().issues = {
+          ...record("issues"),
+          retainedFrom: "2026-11-05T14:02:30.000Z",
+        };
+      },
+      () => {
+        provedLists().issues = {
+          ...record("issues"),
+          observedAt: "2026-11-05T14:02:30.000Z",
+        };
+      },
+      () => {
+        reads.lifecycle = [
+          {
+            ...lifecycleRead(),
+            failure: "GitHub did not read lifecycle work",
+            retainedFrom: "2026-11-05T14:02:30.000Z",
+          },
+        ];
+      },
+      () => {
+        const member = model.queue.items[0];
+        if (!member) throw new Error("The recorded sweep has a queue member");
+        emptyModel.queue.items = [{ ...member, scope: "Environment" }];
+      },
+    ]) {
+      const before = structuredClone({ proved, reads, model: emptyModel });
+      change();
+      expect(briefingOf().environment).not.toHaveProperty("ownEmpty");
+      Object.assign(proved, before.proved);
+      Object.assign(reads, before.reads);
+      emptyModel.queue.items = before.model.queue.items;
+    }
   });
 
   it("qualifies itself only on failed or cut reads of the environment", () => {

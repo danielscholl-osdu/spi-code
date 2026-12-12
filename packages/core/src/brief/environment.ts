@@ -3,13 +3,16 @@
 
 import { inRange, timeUnit } from "@spi-code/contracts";
 import { when } from "@spi-code/contracts";
-import { HISTORY_DAYS, type LifecycleKind } from "../config.js";
+import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
+import { HISTORY_DAYS, type LifecycleKind, shortRepo } from "../config.js";
 import type { CoreContext } from "../context.js";
-import type { DeploymentFact, LifecycleRun } from "../facts.js";
+import type { ReadRecord } from "../evidence/index.js";
+import type { DeploymentFact, Facts, LifecycleRun } from "../facts.js";
 import { MISSED_AFTER_MS, median } from "../model/history.js";
 import type { ForkDeployments, Model } from "../model/index.js";
 import { cadence, firesBetween, wallClock } from "../model/schedule.js";
 import { replayHolds, type RunView, runResult, runWhere, semverCmp, viewRun } from "../model/stack.js";
+import type { SweepReads } from "../sweep/index.js";
 import { span, stamp } from "../util.js";
 import type { EnvLane, EnvState, Environment, Link } from "./index.js";
 import { deployableWords } from "./words.js";
@@ -43,6 +46,83 @@ export type EnvTextPart =
 export type EnvTextParts = EnvTextPart[];
 
 const DAY = 86_400_000;
+
+function readFresh(read: ReadRecord, sweptAt: string): boolean {
+  return (
+    read.failure === undefined &&
+    read.retainedFrom === undefined &&
+    read.inferred !== true &&
+    read.completeness.kind === "complete" &&
+    Date.parse(read.observedAt) >= Date.parse(sweptAt)
+  );
+}
+
+function listEmpty(
+  facts: Facts,
+  reads: SweepReads,
+  stackRepo: string,
+  list: "pullRequests" | "issues",
+  sweptAt: string,
+): boolean {
+  const key = githubListKey(stackRepo, list);
+  const repo = facts.github.data?.repos[stackRepo];
+  const stored = facts.github.data?.programReads?.[stackRepo]?.[list];
+  const record =
+    stored ??
+    reads.github?.find(({ source, object }) => source === GITHUB_LIST_SOURCE && object === key);
+  if (
+    !record ||
+    record.source !== GITHUB_LIST_SOURCE ||
+    record.object !== key ||
+    !readFresh(record, sweptAt) ||
+    !repo
+  )
+    return false;
+  return list === "pullRequests"
+    ? repo.openPrs === 0 && repo.prs.length === 0 && repo.prsUnread === undefined
+    : repo.openIssues === 0 && repo.issues.length === 0 && repo.issuesUnread === undefined;
+}
+
+function aboutStack(read: ReadRecord, stackRepo: string): boolean {
+  return (
+    read.source === stackRepo ||
+    read.object === stackRepo ||
+    read.object.includes(`${stackRepo}/`)
+  );
+}
+
+/** Positive evidence that this sweep read both stack lists and the environment's work whole and empty. */
+export function environmentOwnEmpty(
+  model: Model,
+  facts: Facts,
+  reads: SweepReads,
+  stackRepo: string,
+): true | undefined {
+  const sweptAt = facts.sweep?.at;
+  if (
+    !sweptAt ||
+    facts.github.error !== undefined ||
+    facts.lifecycle.error !== undefined ||
+    Date.parse(facts.github.at ?? "") < Date.parse(sweptAt) ||
+    Date.parse(facts.lifecycle.at ?? "") < Date.parse(sweptAt) ||
+    !listEmpty(facts, reads, stackRepo, "pullRequests", sweptAt) ||
+    !listEmpty(facts, reads, stackRepo, "issues", sweptAt)
+  )
+    return undefined;
+  const scopes = new Set(["Environment", shortRepo(stackRepo)]);
+  const members = [
+    ...model.queue.items,
+    ...model.queue.dismissed.map(({ item }) => item),
+  ].filter(({ scope }) => scopes.has(scope));
+  if (members.length > 0) return undefined;
+  const lifecycle = reads.lifecycle ?? [];
+  const work = [
+    ...lifecycle,
+    ...Object.values(reads).flatMap((area) => area ?? []).filter((read) => aboutStack(read, stackRepo)),
+  ];
+  if (lifecycle.length === 0 || work.some((read) => !readFresh(read, sweptAt))) return undefined;
+  return true;
+}
 
 function resultPart(word: string): EnvTextPart {
   return {

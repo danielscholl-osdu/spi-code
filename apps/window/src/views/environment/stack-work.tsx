@@ -3,9 +3,13 @@
 
 import type { CanWaitCause, Reading, TodayLine, ViewSnapshot } from "@spi-code/contracts";
 import type { OpenSelection } from "../../app/navigation.js";
+import { usePendingRequests } from "../../threads/PendingRequests.js";
+import { onRepository } from "../../threads/request-ownership.js";
 import { NotRead } from "../today/CanWait.js";
-import { TodayTable } from "../today/Table.js";
+import { homeLines, TodayTable } from "../today/Table.js";
 import { STACK } from "./opening.js";
+
+const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
 
 /** osdu-spi-stack's own Backlog rows, as core homes them on the environment. */
 const stackCauses = (snapshot: ViewSnapshot): CanWaitCause[] =>
@@ -78,6 +82,7 @@ export function StackTable({
   const environmentUnread = reading.content === null && !placeUnread;
   const unread = stackUnread(snapshot);
   const paired = snapshot.briefing.environment.lanes.find(({ id }) => id === "upgrade")?.next;
+  const extra = unlined(snapshot, reading);
   const notes = (environmentUnread || unread) && (
     <>
       {environmentUnread && (
@@ -89,15 +94,29 @@ export function StackTable({
       {unread && <NotRead what="Pull requests" forks={[STACK]} />}
     </>
   );
+  const pending = usePendingRequests(snapshot).some(
+    ({ request }) =>
+      request.repository.split("/")[1] === STACK && onRepository(request.repository, request),
+  );
+  const calm =
+    snapshot.briefing.environment.ownEmpty === true &&
+    snapshot.briefing.lines !== undefined &&
+    homeLines(snapshot.briefing.lines, "environment").length === 0 &&
+    extra.length === 0 &&
+    !pending &&
+    stackCauses(snapshot).length === 0 &&
+    !notes
+      ? NOTHING_OPEN
+      : null;
   return (
     <TodayTable
       snapshot={snapshot}
       home="environment"
       heading={STACK}
-      calm={null}
+      calm={calm}
       notes={notes || undefined}
       own={{ waits: paired?.waits ? { url: paired.pr.url, text: paired.waits } : undefined }}
-      more={unlined(snapshot, reading)}
+      more={extra}
     />
   );
 }

@@ -646,7 +646,7 @@ export function TodayTable({
     { id: "history", held: ran.length > 0 },
   ];
   const first = drawn.find(({ held }) => held)?.id;
-  if (heading && !first) return null;
+  if (heading && !first && calm == null) return null;
   const rendered = (
     <div ref={table} className={own ? "today-table today-table--own" : "today-table"}>
       {lines && shown.length === 0 && <YoursCalm calm={calm} />}
