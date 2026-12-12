@@ -36,8 +36,17 @@ export const snapshotPath = fileURLToPath(
   new URL("../../../../fixtures/watch/generated/snapshot-59d6895.json", import.meta.url),
 );
 
+const fileText = new Map<string, string>();
+function readText(path: string): string {
+  const cached = fileText.get(path);
+  if (cached !== undefined) return cached;
+  const text = readFileSync(path, "utf8");
+  fileText.set(path, text);
+  return text;
+}
+
 function json<T>(path: string): T {
-  return JSON.parse(readFileSync(path, "utf8"));
+  return JSON.parse(readText(path));
 }
 
 export const mixedSnapshotPath = fileURLToPath(

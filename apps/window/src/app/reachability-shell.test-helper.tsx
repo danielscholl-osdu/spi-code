@@ -66,11 +66,12 @@ vi.hoisted(() => {
 const previous = watchStore.getState();
 let harness: ReturnType<typeof installSpi>;
 export let container: HTMLDivElement;
-let root: Root;
+let root: Root | undefined;
 
 export function shellHooks(read: Read) {
   load(read);
   beforeEach(() => {
+    visibleAncestors = new WeakSet();
     vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-06T14:02:00Z") });
     relaunch();
     localStorage.clear();
@@ -79,11 +80,15 @@ export function shellHooks(read: Read) {
     selectionStore.getState().clear();
     container = document.createElement("div");
     document.body.append(container);
-    root = createRoot(container);
+    root = undefined;
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
+    if (root) {
+      const mounted = root;
+      root = undefined;
+      await act(async () => mounted.unmount());
+    }
     container.remove();
     selectionStore.getState().clear();
     watchStore.setState(previous, true);
@@ -103,30 +108,45 @@ const find = (selector: Selector) => {
   return findIn(container, selector) ?? (menu && findIn(menu, selector));
 };
 
+// Ancestors already confirmed visible in the current render (cleared on start/click/beforeEach).
+let visibleAncestors = new WeakSet<Element>();
+
 /** Fails unless a person could see the element: no closed details, hidden or undisplayed ancestor. */
 function visible(element: Element | null, where: string) {
   expect(element, where).not.toBeNull();
+  const checked: Element[] = [];
+  let sawClosedDetails = false;
   for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
-    if (
-      ancestor instanceof HTMLDetailsElement &&
-      !ancestor.querySelector(":scope > summary")?.contains(element)
-    )
-      expect(ancestor.open, where).toBe(true);
+    if (visibleAncestors.has(ancestor)) break;
+    if (ancestor instanceof HTMLDetailsElement && !ancestor.open) {
+      if (!ancestor.querySelector(":scope > summary")?.contains(element)) {
+        expect(ancestor.open, where).toBe(true);
+      }
+      sawClosedDetails = true;
+    }
     expect(ancestor.hasAttribute("hidden"), where).toBe(false);
-    expect(getComputedStyle(ancestor).display, where).not.toBe("none");
-    expect(getComputedStyle(ancestor).visibility, where).not.toBe("hidden");
+    const style = getComputedStyle(ancestor);
+    expect(style.display, where).not.toBe("none");
+    expect(style.visibility, where).not.toBe("hidden");
+    if (!sawClosedDetails) checked.push(ancestor);
+  }
+  if (!sawClosedDetails) {
+    for (const node of checked) visibleAncestors.add(node);
   }
   return element as Element;
 }
 
 export async function start(home: Home, body = fixture()) {
-  await act(async () => root.render(null));
+  visibleAncestors = new WeakSet();
+  root ??= createRoot(container);
+  const mounted = root;
+  await act(async () => mounted.render(null));
   if (home.clock !== undefined) vi.useFakeTimers({ toFake: ["Date"], now: home.clock });
   selectionStore.getState().clear();
   await act(async () => {
     watchStore.setState({ snapshot: { cursor: body.cursor, body }, setup: null });
     navigate(home.start.route);
-    root.render(<Shell />);
+    mounted.render(<Shell />);
   });
 }
 
@@ -134,6 +154,7 @@ export async function start(home: Home, body = fixture()) {
 export async function click(selector: Selector, where: string) {
   const target = visible(find(selector), `${where}: click ${String(selector)}`);
   if (target.tagName === "SUMMARY" && target.closest("details")?.open) return 0;
+  visibleAncestors = new WeakSet();
   await act(async () => (target as HTMLElement).click());
   if (target.tagName === "SUMMARY") expect(target.closest("details")?.open, where).toBe(true);
   return 1;
@@ -250,12 +271,37 @@ export function dealProblems(sources: Readonly<Record<string, string>>): string[
 
 export function sweepFields(deal: ReturnType<typeof dealt>, read: Read) {
   shellHooks(read);
+  const homeReadings = new Map<string, Map<Reach, string>>();
+  const record = (row: Reach, value: string, target: Map<Reach, string>) => {
+    target.set(row, row.contains && !row.read && value.includes(row.value) ? row.value : value);
+  };
+  const readHome = async (home: Home) => {
+    const cached = homeReadings.get(home.name);
+    if (cached) return cached;
+    await openHome(home, recordedSnapshot);
+    const map = new Map<Reach, string>();
+    for (const row of drawn) {
+      if (row.home.name !== home.name) continue;
+      record(row, raw(row, shown(row)), map);
+    }
+    homeReadings.set(home.name, map);
+    return map;
+  };
   describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
     it.each(deal(homes).map((home) => [home.name, home] as const))(
       "is reachable at %s within one click",
       async (_name, home) => {
-        await openHome(home);
-        for (const row of drawn.filter((row) => row.home.name === home.name)) assertReach(row);
+        await openHome(home, recordedSnapshot);
+        const map = new Map<Reach, string>();
+        for (const row of drawn) {
+          if (row.home.name !== home.name) continue;
+          const value = raw(row, shown(row));
+          const where = `${row.pointer} at ${row.home.name}`;
+          if (row.contains) expect(value, where).toContain(row.value);
+          else expect(value, where).toBe(row.blank ? "" : row.value);
+          record(row, value, map);
+        }
+        homeReadings.set(home.name, map);
       },
     );
 
@@ -264,13 +310,12 @@ export function sweepFields(deal: ReturnType<typeof dealt>, read: Read) {
       const rows = [...new Set(pairs.flatMap(({ first, row }) => [first, row]))];
       const reached = [...new Map(rows.map(({ home }) => [home.name, home])).values()];
       for (const home of reached) {
-        await openHome(home);
-        for (const row of rows.filter((row) => row.home.name === home.name)) {
-          const value = raw(row, shown(row));
-          readings.set(
-            row,
-            row.contains && !row.read && value.includes(row.value) ? row.value : value,
-          );
+        const map = await readHome(home);
+        for (const row of rows) {
+          if (row.home.name !== home.name) continue;
+          const value = map.get(row);
+          expect(value, `${row.pointer} at ${row.home.name}`).toBeDefined();
+          readings.set(row, value ?? "");
         }
       }
       for (const { first, row, group } of pairs) {

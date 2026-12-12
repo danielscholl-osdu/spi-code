@@ -443,6 +443,12 @@ function fixedArgs(runtime: Runtime): string[] {
     "--no-pager",
     "-c",
     `core.hooksPath=${runtime.empty}`,
+    // PrivilegedGit uses an empty global config with no user identity and never reads reflogs;
+    // disabling reflog writes avoids Git's hostname DNS/mDNS lookup on every clone, fetch and worktree.
+    "-c",
+    "core.logAllRefUpdates=false",
+    "-c",
+    "advice.graftFileDeprecated=false",
     "-c",
     "maintenance.auto=false",
     "-c",

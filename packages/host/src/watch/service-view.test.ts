@@ -51,10 +51,33 @@ const viewOf = (snapshot: ViewSnapshot, fork: string): ServiceView => {
 const rowsOf = (view: ServiceView) =>
   view.overview.sections.filter(({ id }) => id !== "moving").flatMap(({ rows }) => rows);
 
+const base1116 = new Map<string, ViewSnapshot>();
+const base1106 = new Map<string, ViewSnapshot>();
+function recordedSnapshot(tz = "UTC"): ViewSnapshot {
+  const key = `${tz}|${process.env.TZ ?? ""}`;
+  const cached = base1106.get(key);
+  if (cached) return cached;
+  const snapshot = projectWatch(appStyle(recordedInput(), tz));
+  base1106.set(key, snapshot);
+  return snapshot;
+}
+
 /** One fork's page on the 16 Nov sweep after an edit, or with the input the edit gives back. */
-function page(fork: string, edit: Edit = () => undefined, at?: string) {
-  const entry = forkOf(sweep1116Input(at), fork);
-  const snapshot = projectWatch(edit(entry) ?? entry.input);
+function page(fork: string, edit?: Edit, at?: string) {
+  let snapshot: ViewSnapshot;
+  if (!edit && at === undefined) {
+    const key = process.env.TZ ?? "";
+    const cached = base1116.get(key);
+    if (cached) {
+      snapshot = cached;
+    } else {
+      snapshot = projectWatch(sweep1116Input());
+      base1116.set(key, snapshot);
+    }
+  } else {
+    const entry = forkOf(sweep1116Input(at), fork);
+    snapshot = projectWatch((edit ? edit(entry) : undefined) ?? entry.input);
+  }
   const view = viewOf(snapshot, fork);
   const home = snapshot.services?.find(({ service }) => service === fork)?.home;
   const cell = (id: ServiceCellId) => view.cells.find((found) => found.id === id);
@@ -77,11 +100,11 @@ function partOfToday({ briefing }: ViewSnapshot, fork: string) {
 
 describe.each(ZONES)("a fork's mark, chips, rows and part of Today agree in TZ=%s", (tz) => {
   it.each([
-    ["6 Nov", () => appStyle(recordedInput(), tz), [1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1], 1],
-    ["16 Nov", () => sweep1116Input(), [1, 1, 1, 1, 0, 1, 3, 4, 2, 1, 1, 1, 2], 3],
-  ] as const)("%s", (_, input, counts, blocked) => {
+    ["6 Nov", () => recordedSnapshot(tz), [1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1], 1],
+    ["16 Nov", () => page("search").snapshot, [1, 1, 1, 1, 0, 1, 3, 4, 2, 1, 1, 1, 2], 3],
+  ] as const)("%s", (_, load, counts, blocked) => {
     process.env.TZ = tz;
-    const snapshot = projectWatch(input());
+    const snapshot = load();
     const read = FORKS.map((fork) => {
       const { chips } = viewOf(snapshot, fork);
       const mark = snapshot.services?.find(({ service }) => service === fork)?.home?.mark;
@@ -103,7 +126,7 @@ describe.each(ZONES)("a fork's mark, chips, rows and part of Today agree in TZ=%
 });
 
 it("reads 0 behind on two forks and a count on the other eleven on 6 Nov", () => {
-  const snapshot = projectWatch(appStyle(recordedInput()));
+  const snapshot = recordedSnapshot();
   const behind = FORKS.map((fork) => viewOf(snapshot, fork).cells[0]?.value);
   expect(behind).toEqual(
     [8, 0, 17, 16, 5, 11, 25, 6, 7, 3, 7, 0, 5].map((count) => `${count} behind`),
@@ -438,7 +461,7 @@ it("reads the environment ready with no lane on 6 Nov, and in maintenance while 
 });
 
 it("gives a red Integration PR's cell its member's Failed and its age on 6 Nov", () => {
-  const cell = viewOf(projectWatch(appStyle(recordedInput())), "entitlements").cells.find(
+  const cell = viewOf(recordedSnapshot(), "entitlements").cells.find(
     ({ id }) => id === "integration",
   );
   expect(cell).toMatchObject({
@@ -1046,7 +1069,7 @@ it("leaves a fork's place in Today's fleet to Today's own reading", () => {
 });
 
 it("asks only about a row core's inspector opens", () => {
-  const snapshot = projectWatch(appStyle(recordedInput()));
+  const snapshot = recordedSnapshot();
   const items = FORKS.flatMap((fork) =>
     rowsOf(viewOf(snapshot, fork)).flatMap(({ item }) => item ?? []),
   );

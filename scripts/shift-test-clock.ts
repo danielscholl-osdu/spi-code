@@ -9,21 +9,19 @@ if (process.env.SPI_TEST_ZONE) process.env.TZ = process.env.SPI_TEST_ZONE;
 const RealDate = globalThis.Date;
 const offset = 400 * 24 * 60 * 60 * 1_000;
 
-// Keep real timers and a ticking clock; explicit dates and test-owned fake clocks stay intact.
-const ShiftedDate = new Proxy(RealDate, {
-  construct(target, args, newTarget) {
-    return Reflect.construct(target, args.length ? args : [target.now() + offset], newTarget);
-  },
-  apply() {
-    return new RealDate(RealDate.now() + offset).toString();
-  },
-  get(target, key, receiver) {
-    return key === "now" ? () => RealDate.now() + offset : Reflect.get(target, key, receiver);
-  },
-});
+// Keep real timers and a ticking clock without a Proxy trap on every Date call.
+function ShiftedDate(this: unknown, ...args: unknown[]): Date | string {
+  if (!new.target) return new RealDate(RealDate.now() + offset).toString();
+  if (args.length === 0) return new RealDate(RealDate.now() + offset);
+  if (args.length === 1) return new RealDate(args[0] as string | number | Date);
+  return Reflect.construct(RealDate, args, new.target === ShiftedDate ? RealDate : new.target);
+}
+Object.setPrototypeOf(ShiftedDate, RealDate);
+ShiftedDate.prototype = RealDate.prototype;
+ShiftedDate.now = () => RealDate.now() + offset;
 
-globalThis.Date = ShiftedDate;
+globalThis.Date = ShiftedDate as unknown as DateConstructor;
 beforeEach(() => {
   // Vitest's useRealTimers/unstubAllGlobals can restore the original Date between tests.
-  if (globalThis.Date === RealDate) globalThis.Date = ShiftedDate;
+  if (globalThis.Date === RealDate) globalThis.Date = ShiftedDate as unknown as DateConstructor;
 });
