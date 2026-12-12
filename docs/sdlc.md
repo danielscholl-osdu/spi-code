@@ -18,7 +18,7 @@ This file is the process and nothing else. What a builder learned about the prod
 | **bd** (beads) | Source of truth for work: epics, beads, dependencies, claims, stage labels, review results, the merge slot. Prefix `spicode`. Lives in `.beads/`, git-ignored, one copy per machine; every worktree finds it through git's common directory. `bd sync` shares the copies through a private Dolt remote. |
 | **Orchestrator** | One agent that dispatches builders and reviewers, rules on disputes and lands. `.agents/orchestration/README.md` is its guide. |
 | **`.agents/orchestration/rules.md`** | What every agent follows: where to work, secrets, commits, checks and load. |
-| **`scripts/check --quick`** | The builder's and reviewer's pass: lint, typecheck, license headers and, once, the tests the diff reaches. |
+| **`scripts/check --quick`** | The builder's pass: lint, typecheck, license headers and, once, the tests the diff reaches (imports, workspace dependents, disk-reading tests and generated watch-fixture readers). |
 | **`scripts/check`** | Everything: lint, a strict TypeScript build, every test twice (the second time 400 days ahead in another time zone), license headers and third-party notices. CI runs it as two jobs side by side on each platform: `--shifted` is the second test pass, `--as-is` the rest. |
 | **CI** | Packaged smoke reports six checks on macOS and Windows for pushes to `bead/**` and `land/**`. It runs the full checks and smoke unless the commit qualifies to inherit them. The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires those six checks on the commit before `main` moves. |
 | **`scripts/land`** | The only way onto `main`. It is deterministic, so it behaves the same whichever harness or model calls it. |
@@ -61,7 +61,7 @@ Every bead in flight carries one stage label, swapped by the orchestrator as it 
 
 Skill: `bead-build`. Work happens only in the bead's worktree, on branch `bead/<id>`, never in the main checkout. Commit messages come from the aipr skill when the harness has it; otherwise write a conventional-commit message by hand. Put it in a file and run `git commit -F <message file> --trailer "Bead: <id>"`, with no `-s` or AI attribution.
 
-The builder runs `scripts/check --quick`, pushes the branch so CI reports its checks on both platforms, and hands off with evidence: for each acceptance line, the test and its result, or the capture or command that proves it. Break-and-restore evidence is required only for stores, state machines, parsing and gates. Anything outside the bead's acceptance is a follow-up.
+The builder runs `scripts/check --quick`, pushes the branch so CI reports its checks on both platforms, and hands off with evidence: for each acceptance line, the test and its result, or the capture or command that proves it. Break-and-restore evidence is required only for stores, state machines, parsing and gates. After a red packaged UI run on the branch, the builder runs `pnpm --filter @spi-code/desktop smoke` locally before pushing again. Anything outside the bead's acceptance is a follow-up.
 
 ## 5. Review
 
