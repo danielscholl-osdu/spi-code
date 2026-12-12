@@ -17,11 +17,9 @@ const repository = fileURLToPath(new URL("..", import.meta.url));
 const FULL_SUITE_INPUTS = new Set([
   "packages/host/test/tsconfig.json",
   "pnpm-lock.yaml",
-  "scripts/watch-generated.mjs",
-  "scripts/watch-inputs.mjs",
-  "scripts/watch-snapshot.mjs",
   "tsconfig.base.json",
 ]);
+const WATCH_SCRIPT = /^scripts\/watch-[^/]+\.mjs$/;
 
 const GENERATED_FIXTURE_PREFIX = ["fixtures", "watch", "generated", ""].join("/");
 const WATCH_GENERATOR_MODULES = new Set([
@@ -47,32 +45,35 @@ function projectOf(path) {
 
 /** @param {string} path */
 export function isFullSuiteInput(path) {
-  return path.startsWith("fixtures/") || FULL_SUITE_INPUTS.has(path);
+  return path.startsWith("fixtures/") || FULL_SUITE_INPUTS.has(path) || WATCH_SCRIPT.test(path);
 }
 
 /**
  * @param {string} root
- * @returns {{ listed: string[], files: Set<string>, dirs: Set<string> }}
+ * @param {readonly string[]} [extraPaths] additional repository-relative paths (e.g. deleted files in a diff)
+ * @returns {{ existing: string[], files: Set<string>, dirs: Set<string> }}
  */
-function repoIndex(root) {
-  const listed = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
-    cwd: root,
-    encoding: "utf8",
-  })
-    .split("\n")
-    .filter((path) => path.length > 0 && existsSync(join(root, path)));
+function repoIndex(root, extraPaths = []) {
+  const listed = execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: root, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean);
+  const existing = listed.filter((path) => existsSync(join(root, path)));
   /** @type {Set<string>} */
-  const files = new Set(listed);
+  const files = new Set([...listed, ...extraPaths]);
   /** @type {Set<string>} */
   const dirs = new Set();
-  for (const file of listed) {
+  for (const file of files) {
     let dir = posix.dirname(file);
     while (dir && dir !== ".") {
       dirs.add(dir);
       dir = posix.dirname(dir);
     }
   }
-  return { listed, files, dirs };
+  return { existing, files, dirs };
 }
 
 /**
@@ -125,10 +126,10 @@ export function workspaceDependencies(root) {
  * @returns {Map<string, string[]>} each design/ file a workspace test names to the projects of those tests
  */
 export function designReaders(root) {
-  const { listed } = repoIndex(root);
+  const { existing } = repoIndex(root);
   /** @type {Map<string, Set<string>>} */
   const readers = new Map();
-  for (const test of listed.filter((path) => /^(?:apps|packages)\/.*\.test\.tsx?$/.test(path))) {
+  for (const test of existing.filter((path) => /^(?:apps|packages)\/.*\.test\.tsx?$/.test(path))) {
     const project = projectOf(test);
     for (const [read] of readFileSync(join(root, test), "utf8").matchAll(/\bdesign\/[\w.-]+/g)) {
       readers.set(read, (readers.get(read) ?? new Set()).add(project));
@@ -144,8 +145,8 @@ export function designReaders(root) {
  * @returns {string[]} sorted repository-relative test paths
  */
 export function watchFixtureReaders(root) {
-  const { listed, files } = repoIndex(root);
-  const sources = listed.filter((path) =>
+  const { existing, files } = repoIndex(root);
+  const sources = existing.filter((path) =>
     /^(?:apps|packages|scripts)\/.*\.(?:tsx?|mjs)$/.test(path),
   );
   /** @type {Set<string>} */
@@ -182,13 +183,14 @@ export function watchFixtureReaders(root) {
  * Every test file that reads repository files or directories from disk (source, styles, docs,
  * workflows, rulesets, manifests) mapped to the exact file paths and "dir/" prefixes it reads.
  * @param {string} root
+ * @param {readonly string[]} [extraPaths] additional paths (e.g. deleted files from a diff) to keep matchable
  * @returns {Map<string, string[]>}
  */
-export function diskReaders(root) {
-  const { listed, files, dirs } = repoIndex(root);
+export function diskReaders(root, extraPaths = []) {
+  const { existing, files, dirs } = repoIndex(root, extraPaths);
   /** @type {Map<string, string[]>} */
   const readers = new Map();
-  for (const test of listed) {
+  for (const test of existing) {
     if (!/^(?:apps|packages|scripts)\/.*\.test\.tsx?$/.test(test)) continue;
     const source = readFileSync(join(root, test), "utf8");
     if (!DISK_READ.test(source)) continue;
@@ -223,8 +225,14 @@ export function diskReaders(root) {
       }
       for (const candidate of candidates) {
         if (candidate === test) continue;
-        if (files.has(candidate)) targets.add(candidate);
-        else if ((scansDir || candidate === ".agents") && dirs.has(candidate)) {
+        if (files.has(candidate)) {
+          targets.add(candidate);
+          // Tests like packages/threads/src/import-boundary.test.ts locate their package root via
+          // dirname(fileURLToPath(new URL("../package.json", import.meta.url))) and scan it.
+          if (scansDir && candidate.endsWith("/package.json")) {
+            targets.add(`${posix.dirname(candidate)}/`);
+          }
+        } else if ((scansDir || candidate === ".agents") && dirs.has(candidate)) {
           targets.add(`${candidate}/`);
         }
       }
@@ -239,10 +247,10 @@ export function diskReaders(root) {
  * @returns {Map<string, number>}
  */
 function projectTestCounts(root) {
-  const { listed } = repoIndex(root);
+  const { existing } = repoIndex(root);
   /** @type {Map<string, number>} */
   const counts = new Map();
-  for (const path of listed) {
+  for (const path of existing) {
     if (!/^(?:apps|packages|scripts)\/.*\.test\.tsx?$/.test(path)) continue;
     const project = projectOf(path);
     counts.set(project, (counts.get(project) ?? 0) + 1);
@@ -330,7 +338,7 @@ export function extraTestFiles(
   changed,
   whole,
   isGeneratorInput = generatorInputs(repository),
-  readersOfDisk = diskReaders(repository),
+  readersOfDisk = diskReaders(repository, changed),
   readersOfWatch = watchFixtureReaders(repository),
 ) {
   const wholeSet = new Set(whole);
@@ -357,7 +365,9 @@ export function extraTestFiles(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const changed = readFileSync(0, "utf8").split("\n").filter(Boolean);
+  const args = new Set(process.argv.slice(2));
+  const delimiter = args.has("-z") || args.has("--nul") ? "\0" : "\n";
+  const changed = [...new Set(readFileSync(0, "utf8").split(delimiter).filter(Boolean))];
   const dependencies = workspaceDependencies(repository);
   const isGeneratorInput = generatorInputs(repository);
   const readersOfWatch = watchFixtureReaders(repository);
@@ -369,13 +379,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     readersOfWatch,
     projectTestCounts(repository),
   );
-  const output =
-    process.argv[2] === "--rest"
-      ? restProjects(whole, dependencies)
-      : process.argv[2] === "--files"
-        ? extraTestFiles(changed, whole, isGeneratorInput, diskReaders(repository), readersOfWatch)
-        : whole;
+  const output = args.has("--rest")
+    ? restProjects(whole, dependencies)
+    : args.has("--files")
+      ? extraTestFiles(
+          changed,
+          whole,
+          isGeneratorInput,
+          diskReaders(repository, changed),
+          readersOfWatch,
+        )
+      : whole;
   for (const item of output) {
-    console.log(item);
+    process.stdout.write(`${item}${delimiter}`);
   }
 }

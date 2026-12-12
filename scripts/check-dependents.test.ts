@@ -71,6 +71,7 @@ it("runs every package and the script tests whole when generator scripts, lockfi
   for (const path of [
     "packages/host/test/tsconfig.json",
     "pnpm-lock.yaml",
+    "scripts/watch-extra.mjs",
     "scripts/watch-generated.mjs",
     "scripts/watch-inputs.mjs",
     "scripts/watch-snapshot.mjs",
@@ -170,10 +171,66 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
       "scripts/workspace-imports.test.ts",
     ]),
   );
+  expect(extraTestFiles(["packages/threads/src/new-unimported.ts"], [])).toEqual(
+    expect.arrayContaining([
+      "packages/contracts/src/import-boundary.test.ts",
+      "packages/threads/src/import-boundary.test.ts",
+      "scripts/workspace-imports.test.ts",
+    ]),
+  );
   expect(watchFixtureReaders(fileURLToPath(new URL("..", import.meta.url))).length).toBeGreaterThan(
     50,
   );
   expect(diskReaders(fileURLToPath(new URL("..", import.meta.url))).size).toBeGreaterThan(15);
+});
+
+it("keeps direct disk readers matchable when their target file is deleted", () => {
+  const root = mkdtempSync(join(tmpdir(), "disk-readers-deleted-"));
+  try {
+    mkdirSync(join(root, "docs"), { recursive: true });
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    writeFileSync(join(root, "docs/release-notes-limits.md"), "limits\n");
+    writeFileSync(
+      join(root, "scripts/release-notes.test.ts"),
+      'import { readFileSync } from "node:fs";\nreadFileSync("../docs/release-notes-limits.md", "utf8");\n',
+    );
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "."], { cwd: root });
+    execFileSync(
+      "git",
+      ["-c", "user.name=Fixture", "-c", "user.email=f@example.test", "commit", "-q", "-m", "base"],
+      { cwd: root },
+    );
+    // Uncommitted working-tree deletion:
+    rmSync(join(root, "docs/release-notes-limits.md"));
+    expect(
+      extraTestFiles(
+        ["docs/release-notes-limits.md"],
+        [],
+        () => false,
+        diskReaders(root, ["docs/release-notes-limits.md"]),
+        [],
+      ),
+    ).toEqual(["scripts/release-notes.test.ts"]);
+    // Committed deletion (gone from git ls-files too):
+    execFileSync("git", ["rm", "-q", "docs/release-notes-limits.md"], { cwd: root });
+    execFileSync(
+      "git",
+      ["-c", "user.name=Fixture", "-c", "user.email=f@example.test", "commit", "-q", "-m", "rm"],
+      { cwd: root },
+    );
+    expect(
+      extraTestFiles(
+        ["docs/release-notes-limits.md"],
+        [],
+        () => false,
+        diskReaders(root, ["docs/release-notes-limits.md"]),
+        [],
+      ),
+    ).toEqual(["scripts/release-notes.test.ts"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it("runs only the dependents of a package file the watch fixture generator neither loads nor reads", () => {

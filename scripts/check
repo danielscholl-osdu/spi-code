@@ -66,40 +66,56 @@ if [[ -f package.json ]]; then
     pnpm run check:headers
     node scripts/check-sync-delete.mjs
     node scripts/watch-generated.mjs
-    changed=$({ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)
+    quick_tmp=$(mktemp)
+    trap 'rm -f "${quick_tmp:-}"' EXIT
+    { git diff --name-only -z "$base"; git ls-files -z --others --exclude-standard; } >"$quick_tmp"
+    changed=()
+    while IFS= read -r -d '' path; do
+      [[ -n $path ]] && changed+=("$path")
+    done <"$quick_tmp"
+    dependents() {
+      if ((${#changed[@]} == 0)); then
+        node scripts/check-dependents.mjs -z "$@" </dev/null >"$quick_tmp"
+      else
+        printf '%s\0' "${changed[@]}" | node scripts/check-dependents.mjs -z "$@" >"$quick_tmp"
+      fi
+    }
     # Vitest follows imports. It does not follow one package into another's built output, a
-    # fixture, or a script a test reads from disk, so those projects run whole, and the
-    # import-following run covers only the rest: no test runs twice.
+    # fixture, or a file a test reads from disk, so those projects or test files run explicitly,
+    # and the import-following run covers only the rest.
     whole=()
-    projects=$(node scripts/check-dependents.mjs <<<"$changed")
-    while IFS= read -r project; do
-      [[ -n $project ]] && whole+=(--project "$project")
-    done <<<"$projects"
+    whole_names=()
+    dependents
+    while IFS= read -r -d '' project; do
+      [[ -n $project ]] || continue
+      whole+=(--project "$project")
+      whole_names+=("$project")
+    done <"$quick_tmp"
     if ((${#whole[@]} == 0)); then
       pnpm run test --changed "$base" --passWithNoTests
     else
       rest=()
-      projects=$(node scripts/check-dependents.mjs --rest <<<"$changed")
-      while IFS= read -r project; do
+      dependents --rest
+      while IFS= read -r -d '' project; do
         [[ -n $project ]] && rest+=(--project "$project")
-      done <<<"$projects"
+      done <"$quick_tmp"
       if ((${#rest[@]})); then
         pnpm run test --changed "$base" --passWithNoTests "${rest[@]}"
       fi
       pnpm run test "${whole[@]}"
     fi
     extra=()
-    files=$(node scripts/check-dependents.mjs --files <<<"$changed")
-    while IFS= read -r file; do
+    dependents --files
+    while IFS= read -r -d '' file; do
       [[ -n $file ]] && extra+=("$file")
-    done <<<"$files"
-    while IFS= read -r path; do
+    done <"$quick_tmp"
+    for path in ${changed[@]+"${changed[@]}"}; do
       [[ $path == *.ts || $path == *.tsx ]] && continue
       for ext in .test.ts .test.tsx; do
         test=${path%.*}$ext
         [[ -f $test ]] || continue
         # A project that runs whole has already run it.
-        for project in ${whole[@]+"${whole[@]}"}; do
+        for project in ${whole_names[@]+"${whole_names[@]}"}; do
           [[ $test == "$project"/* ]] && continue 2
         done
         for existing in ${extra[@]+"${extra[@]}"}; do
@@ -107,11 +123,23 @@ if [[ -f package.json ]]; then
         done
         extra+=("$test")
       done
-    done <<<"$changed"
+    done
     if ((${#extra[@]})); then
-      for ((i = 0; i < ${#extra[@]}; i += 50)); do
-        pnpm run test "${extra[@]:i:50}"
+      # Keep each test invocation well below Windows cmd.exe's 8,191-character command-line limit.
+      batch=()
+      batch_chars=0
+      for file in "${extra[@]}"; do
+        if ((${#batch[@]} > 0 && batch_chars + ${#file} + 1 > 4000)); then
+          pnpm run test "${batch[@]}"
+          batch=()
+          batch_chars=0
+        fi
+        batch+=("$file")
+        ((batch_chars += ${#file} + 1))
       done
+      if ((${#batch[@]})); then
+        pnpm run test "${batch[@]}"
+      fi
     fi
     echo "check: quick pass only; CI runs every test, twice, before scripts/land moves main"
     exit 0
