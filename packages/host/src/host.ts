@@ -48,6 +48,7 @@ import { windowsConfinementEnabled } from "./scopes/windows-confinement.js";
 import { ScopeWorkspaces } from "./scopes/workspace.js";
 import { probeCopilotSeat } from "./setup/seat.js";
 import { type SetupGit, SetupService } from "./setup/service.js";
+import { createKnownServiceStore } from "./store/known-services.js";
 import { openStore } from "./store/open.js";
 import { createRunStore } from "./store/store.js";
 import { SweepService } from "./sweep/service.js";
@@ -125,17 +126,22 @@ export function startHost(options: HostOptions) {
       return (await resolveExec()).runText(cmd, args, opts);
     },
   };
-  const scopes = new ScopeRegistry(ctx.fleet.services);
+  const fleet = watchFleet(ctx);
+  const knownServices = createKnownServiceStore(db);
+  const scopes = new ScopeRegistry(ctx.fleet.services, knownServices.list(fleet));
   const watch = new WatchRoutes({
     db: () => db,
-    fleet: watchFleet(ctx),
+    fleet,
     ctx,
     appData,
     exec,
     onError: console.error,
     requestSweep: (request) => setup.requestSweep(request),
     sweepProgress: () => setup.progress,
-    onResolvedServices: (services) => scopes.replaceServices(services),
+    onResolvedServices: (services) => {
+      knownServices.remember(fleet, services);
+      scopes.replaceServices(services);
+    },
   });
   const budget = new GraphqlBudget(ctx.clock);
   // Setup gates Watch: the SweepService writes through watch.sweeper() so commits reach the subscriber.

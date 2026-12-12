@@ -23,10 +23,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { WatchRoutes } from "../process/routes.js";
 import { ScopeRegistry } from "../scopes/registry.js";
+import { createKnownServiceStore } from "../store/known-services.js";
 import { createLeaseStore } from "../store/leases.js";
 import { createSeenStore } from "../store/seen.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
+import { threadContext } from "../threads/context/provider.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { baselineItems } from "../watch/seen.js";
 import { SweepService } from "./service.js";
@@ -90,7 +92,8 @@ const onError = (error: unknown) => {
 };
 
 async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHistory = false) {
-  const scopes = new ScopeRegistry(startup.fleet.services);
+  const knownServices = createKnownServiceStore(db);
+  const scopes = new ScopeRegistry(startup.fleet.services, knownServices.list(fleet));
   const pinned = startup.fleet.forks.filter(({ id }) => id === "unit");
   const options = {
     ctx: startup,
@@ -105,7 +108,10 @@ async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHis
   const routes = new WatchRoutes({
     ...options,
     db: () => db,
-    onResolvedServices: (services) => scopes.replaceServices(services),
+    onResolvedServices: (services) => {
+      knownServices.remember(fleet, services);
+      scopes.replaceServices(services);
+    },
   });
   const rerun = async (
     nextMode: "pinned" | "unknown" | "missed" | "capped" | undefined = mode,
@@ -285,7 +291,7 @@ it("saves and inspects 17 discovered forks from a 13-fork startup fleet", async 
   expect(await routes.savedSweep()?.inspect(id)).toMatchObject({ kind: "station", result: { id } });
 });
 
-it("starts in the saved roster, keeps dropped threads readable, and follows later sweeps", async () => {
+it("starts in the saved roster and keeps dropped threads usable through a restart", async () => {
   expect(startup.fleet.forks).toHaveLength(13);
   const { view, routes, scopes, rerun } = await replay();
   const services = view.services?.map(({ service }) => service) ?? [];
@@ -293,7 +299,8 @@ it("starts in the saved roster, keeps dropped threads readable, and follows late
   for (const service of ["dataset", "secret", "register", "notification"])
     expect(scopes.lookup(service)?.canStart).toBe(true);
 
-  const restored = new ScopeRegistry(startup.fleet.services);
+  const restoredKnownServices = createKnownServiceStore(db);
+  const restored = new ScopeRegistry(startup.fleet.services, restoredKnownServices.list(fleet));
   new WatchRoutes({
     db: () => db,
     fleet,
@@ -301,7 +308,10 @@ it("starts in the saved roster, keeps dropped threads readable, and follows late
     appData,
     exec,
     onError,
-    onResolvedServices: (next) => restored.replaceServices(next),
+    onResolvedServices: (next) => {
+      restoredKnownServices.remember(fleet, next);
+      restored.replaceServices(next);
+    },
   });
   expect(
     restored
@@ -389,6 +399,36 @@ it("starts in the saved roster, keeps dropped threads readable, and follows late
       }),
     );
     await expect(start("dataset")).rejects.toThrow("Thread scope is unavailable.");
+
+    const expected = scopes.lookup("dataset");
+    const restartedKnownServices = createKnownServiceStore(db);
+    const restartedScopes = new ScopeRegistry(
+      startup.fleet.services,
+      restartedKnownServices.list(fleet),
+    );
+    new WatchRoutes({
+      db: () => db,
+      fleet,
+      ctx: startup,
+      appData,
+      exec,
+      onError,
+      onResolvedServices: (next) => {
+        restartedKnownServices.remember(fleet, next);
+        restartedScopes.replaceServices(next);
+      },
+    });
+    expect(restartedScopes.lookup("dataset")).toEqual(expected);
+    const nextTurn = threadContext({
+      scopes: restartedScopes,
+      tools: [],
+      redactor: { text: (text) => text },
+    }).prepare({
+      thread: { scope: "dataset" },
+      message: { prompt: "Continue the existing thread." },
+    });
+    expect(nextTurn.instructions).toContain("origin Azure/osdu-spi-dataset on GitHub");
+    expect(nextTurn.instructions).toContain("upstream ");
 
     await rerun();
     expect(scopes.lookup("dataset")?.canStart).toBe(true);

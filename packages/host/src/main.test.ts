@@ -51,7 +51,10 @@ vi.mock("./store/open.js", async (original) => {
     openStore: (path: string) => {
       mocks.storeOpened(path);
       return path === "/tmp/unused.sqlite" || path === mocks.fakeStore
-        ? { close: mocks.close }
+        ? {
+            close: mocks.close,
+            prepare: () => ({ all: () => [], run: vi.fn() }),
+          }
         : actual.openStore(path);
     },
   };

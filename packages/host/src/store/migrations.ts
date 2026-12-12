@@ -148,6 +148,14 @@ const migrations: Array<string | { sql: string; shrink: boolean }> = [
     ALTER TABLE seen_baselines ADD COLUMN earlier_at INTEGER;
     ALTER TABLE snapshots_shown ADD COLUMN pulls_at INTEGER;
   `,
+  `
+    CREATE TABLE known_services (
+      fleet TEXT NOT NULL,
+      id TEXT NOT NULL,
+      definition TEXT NOT NULL CHECK (json_valid(definition)),
+      PRIMARY KEY (fleet, id)
+    ) STRICT;
+  `,
 ];
 
 /** Reclaims the pages a migration freed; VACUUM cannot run inside the migration transaction. */
