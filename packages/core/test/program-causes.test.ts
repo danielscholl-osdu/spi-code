@@ -113,6 +113,54 @@ test.each([
   },
 );
 
+test.each([
+  ["other", "feature/x", "octocat", "chore: release 3.0.0"],
+  ["Dependabot", "dependabot/maven/java-1234", "app/dependabot", "Bump the Java group"],
+] as const)(
+  "an osdu-spi %s To do row with cut labels keeps today's title and station icon",
+  (_class, head, author, title) => {
+    const change = release309();
+    Object.assign(change, {
+      number: 310,
+      url: `https://github.com/${TEMPLATE_REPO}/pull/310`,
+      title,
+      head,
+      author,
+      labels: [],
+      labelsCut: true as const,
+      reviewDecision: "REVIEW_REQUIRED",
+    });
+    const line = holding(project(facts1208([change])).lines, change.url);
+    expect(line?.what).toBe(line?.headline);
+    expect(line?.headline).toBe(
+      `${head.startsWith("dependabot/") ? "Dependabot PR" : "PR"} #310 ${title}`,
+    );
+    expect(line?.icon).toBeUndefined();
+    expect(line?.members[0]?.station).toBe("template");
+  },
+);
+
+test("an osdu-spi release To do row proves its class from the head when labels were cut", () => {
+  const release = release309();
+  Object.assign(release, {
+    number: 310,
+    url: `https://github.com/${TEMPLATE_REPO}/pull/310`,
+    title: "chore: release 3.0.0",
+    head: "release-please--branches--main",
+    author: "app/osdu-spi-automation",
+    labels: [],
+    labelsCut: true as const,
+    reviewDecision: "REVIEW_REQUIRED",
+  });
+  const line = holding(project(facts1208([release])).lines, release.url);
+  expect(line).toMatchObject({
+    what: "Release 3.0.0",
+    detail: "chore: release 3.0.0",
+    icon: "tag",
+    headline: "Release 3.0.0",
+  });
+});
+
 describe("program repositories' own Backlog rows on 8 Dec", () => {
   test.each([
     [TEMPLATE_REPO, "release"],
