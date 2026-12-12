@@ -24,11 +24,11 @@ import { FIXTURE_NOW, fixtureFacts, laneFacts, proveTemplateFacts } from "../har
 // before reads were attached to FILTERS rows and action reasons. The models digest was
 // re-recorded when findings that name no file took the settings reach (spicode-xzj), and when
 // the template model gained its verified fork count (spicode-t1k.289), and for service
-// home merge and alert dates (spicode-mw0.4), and the Template rollout's stages and review
-// admission.
+// home merge and alert dates (spicode-mw0.4), and the Template rollout's stages, review
+// admission and change labels (spicode-6ko4.9).
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
-  models: "f892ed960c31c6d32d1c13a07b853cb8fbbf2e8a61dbf2a5980165966680261d",
+  models: "77bd55c2a657f276228e296f2342d797028cc9734b78e7b998e5e5db6c80f7a3",
   inspections: "a9258114df19f166d526353d3056c2db34af5392a44ec00edcc21459830f7a80",
   actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",
