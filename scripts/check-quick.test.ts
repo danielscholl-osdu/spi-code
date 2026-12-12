@@ -166,24 +166,62 @@ it("--quick lints, typechecks, checks headers and runs once the tests the diff a
   expect(result.stdout).toContain("CI runs every test");
 }, 90_000);
 
-it("--quick runs disk-reading tests like upstream-boundary.test.tsx when a CSS file under apps/window/src changes", () => {
+it("--quick runs disk-reading tests like upstream-boundary.test.tsx when a CSS file under apps/window/src changes, including non-ASCII paths and deletions", () => {
   const repo = fixture();
   repo.write("apps/window/package.json", JSON.stringify({ name: "@fixture/window" }));
   repo.write(
     "apps/window/src/views/today/upstream-boundary.test.tsx",
     'import { directoryPaths } from "../../test-utils/directory-paths.js";\nconst files = directoryPaths("apps/window/src");\n',
   );
-  repo.write("apps/window/src/views/today/today.css", ".today { color: inherit; }\n");
+  repo.write(
+    "apps/window/src/components/resize/PaneSeparator.test.tsx",
+    'import { readFileSync } from "node:fs";\nreadFileSync("apps/window/src/components/resize/pane-separator.css", "utf8");\n',
+  );
+  repo.write("apps/window/src/components/resize/pane-separator.css", ".sep {}\n");
+  repo.write("apps/window/src/views/today/évidence.css", ".today { color: inherit; }\n");
   const base = repo.land();
-  repo.write("apps/window/src/views/today/today.css", ".today { color: var(--fg); }\n");
+  repo.write("apps/window/src/views/today/évidence.css", ".today { color: var(--fg); }\n");
+  rmSync(join(repo.directory, "apps/window/src/components/resize/pane-separator.css"));
 
   const result = repo.check("--quick");
 
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(repo.calls().slice(5)).toEqual([
     { args: ["test", "--changed", base, "--passWithNoTests"], shifted: "" },
-    { args: ["test", "apps/window/src/views/today/upstream-boundary.test.tsx"], shifted: "" },
+    {
+      args: [
+        "test",
+        "apps/window/src/components/resize/PaneSeparator.test.tsx",
+        "apps/window/src/views/today/upstream-boundary.test.tsx",
+      ],
+      shifted: "",
+    },
   ]);
+}, 90_000);
+
+it("--quick splits long explicit extra-file lists below Windows cmd.exe command-line limits", () => {
+  const repo = fixture();
+  repo.write("apps/window/package.json", JSON.stringify({ name: "@fixture/window" }));
+  repo.write("apps/window/src/shared.css", ".shared {}\n");
+  const longDir = `apps/window/src/${"very-long-segment/".repeat(7)}`;
+  for (let i = 0; i < 35; i++) {
+    repo.write(
+      `${longDir}reader-${String(i).padStart(2, "0")}.test.tsx`,
+      'import { readFileSync } from "node:fs";\nreadFileSync("apps/window/src/shared.css", "utf8");\n',
+    );
+  }
+  repo.land();
+  repo.write("apps/window/src/shared.css", ".shared { color: red; }\n");
+
+  const result = repo.check("--quick");
+
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const extraCalls = repo.calls().slice(6);
+  expect(extraCalls.length).toBeGreaterThan(1);
+  for (const call of extraCalls) {
+    expect(call.args.join(" ").length).toBeLessThanOrEqual(4200);
+  }
+  expect(extraCalls.flatMap((call) => call.args.slice(1))).toHaveLength(35);
 }, 90_000);
 
 it("--quick runs the scripts project whole for a changed script, and the test beside any other file no test imports", () => {
