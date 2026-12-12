@@ -477,7 +477,13 @@ describe("template rollout move", () => {
     const [target] = rollout.changes;
     if (!target || !rollout.head) throw new Error("6 Nov has a target change and a head");
     const change = (n: number, consequences: ReachingChange["consequences"]): ReachingChange => ({
-      change: { ...target.change, sha: `change-${n}`, title: `change ${n}`, pr: n },
+      change: {
+        ...target.change,
+        sha: `change-${n}`,
+        title: `change ${n}`,
+        label: `v1.4.0 +${n}`,
+        pr: n,
+      },
       consequences,
       paths: [],
     });
@@ -505,6 +511,102 @@ describe("template rollout move", () => {
       { step: "+77", title: "change 77", more: "+1 template only" },
       { step: "+75", title: "change 75" },
     ]);
+  });
+
+  test("uses a collected target label for the status line and its change step", () => {
+    const facts = exactMain();
+    const template = facts.template.data;
+    if (!template) throw new Error("fixture has template facts");
+    const target = rollout(facts).target.sha;
+    template.targets = { ...template.targets, [target]: "v1.2.0 +9" };
+
+    const projection = rolloutProjection(rollout(facts));
+    expect(projection.target.label).toBe("v1.2.0 +9");
+    expect(projection.changes?.find(({ target }) => target)?.step).toBe("+9");
+  });
+
+  test("orders known change labels by position and leaves unknown positions in today's order", () => {
+    const value = structuredClone(novemberRollout());
+    const [source] = value.changes;
+    if (!source) throw new Error("6 Nov has a target change");
+    const change = (sha: string, title: string, label?: string): ReachingChange => ({
+      change: {
+        ...source.change,
+        sha,
+        title,
+        label: undefined,
+        ...(label ? { label } : {}),
+      },
+      consequences: ["workflows"],
+      paths: [],
+    });
+    value.changes = [
+      change("unknown-a", "unknown a"),
+      change("other-tag", "other tag", "v2.0.0 +90"),
+      change("change-79", "change 79", "v1.4.0 +79"),
+      { ...change(source.change.sha, source.change.title, "v1.4.0 +80") },
+      change("change-81", "change 81", "v1.4.0 +81"),
+      change("unknown-b", "unknown b"),
+    ];
+
+    expect(rolloutProjection(value).changes?.map(({ step, title }) => ({ step, title }))).toEqual([
+      { step: "+81", title: "change 81" },
+      { step: "+80", title: source.change.title },
+      { step: "+79", title: "change 79" },
+      { step: undefined, title: "unknown a" },
+      { step: undefined, title: "other tag" },
+      { step: undefined, title: "unknown b" },
+    ]);
+  });
+
+  test("uses first-parent labels despite tied, out-of-order fork compare changes", () => {
+    const facts = exactMain();
+    const template = facts.template.data;
+    const marker = repo(facts, "partition").marker;
+    const compare = marker ? template?.compares[marker] : undefined;
+    if (!template || !marker || !compare) throw new Error("fixture has a compare");
+    const primary = compare.changes.map((change) => ({
+      ...change,
+      at: "2026-10-12T12:00:00Z",
+    }));
+    compare.changes = primary;
+    const otherMarker = "out-of-order-compare";
+    template.compares[otherMarker] = {
+      ...structuredClone(compare),
+      marker: otherMarker,
+      changes: structuredClone(primary).reverse(),
+    };
+    repo(facts, "partition").marker = otherMarker;
+    const base = primary[0];
+    if (!base) throw new Error("fixture compare has a change");
+    const todayTitles = [...primary].reverse().map(({ title }) => title);
+    compare.changes.push({
+      ...base,
+      sha: "no-fork-reaches-this-change",
+      title: "no fork reaches this change",
+    });
+
+    const value = rollout(facts);
+    expect(value.changes.map(({ change }) => change.title)).toEqual(todayTitles);
+    const projection = rolloutProjection(value);
+    const today = new Map(value.changes.map(({ change }) => [change.title, change.label]));
+    const shown = projection.changes?.map(({ step, title }) => ({
+      title,
+      step,
+      label: today.get(title),
+    }));
+    expect(shown?.map(({ step }) => step)).toEqual(
+      shown
+        ?.map(({ label }) => Number(/ \+(\d+)$/.exec(label ?? "")?.[1]))
+        .sort((a, b) => b - a)
+        .map((position) => `+${position}`),
+    );
+    expect(projection.changes?.find(({ target }) => target)?.step).toBe(
+      `+${/ \+(\d+)$/.exec(projection.target.label)?.[1]}`,
+    );
+    expect(projection.changes?.map(({ title }) => title)).not.toContain(
+      "no fork reaches this change",
+    );
   });
 
   test("6 Nov leaves changes absent when their paths are not read", () => {

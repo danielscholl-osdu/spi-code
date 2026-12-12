@@ -130,7 +130,7 @@ export interface RolloutFork {
 }
 
 export interface ReachingChange {
-  change: TemplateChange;
+  change: TemplateChange & { label?: string };
   consequences: Consequence[] | null;
   paths: string[];
 }

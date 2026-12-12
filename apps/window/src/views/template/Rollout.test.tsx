@@ -322,6 +322,21 @@ it("draws an old snapshot without the optional facts and without errors", async 
   errors.mockRestore();
 });
 
+it("draws a retained step and leaves an absent step cell empty", async () => {
+  await mount(
+    inState("waves", (projection) => {
+      const missing = projection.changes?.[0];
+      if (!missing) throw new Error("waves has changes");
+      delete missing.step;
+      projection.changes = [missing, { ...structuredClone(missing), step: "+7" }];
+    }),
+  );
+
+  const cells = all(".rollout-step");
+  expect(cells[0]?.textContent).toBe("");
+  expect(cells[1]?.textContent).toContain("+7");
+});
+
 /** The 6 Nov snapshot with 16 Nov's slots, and with them 16 Nov's projection when asked. */
 function sweep16Nov(withProjection: boolean) {
   const body = structuredClone(loadFixture("snapshot-1106.json"));

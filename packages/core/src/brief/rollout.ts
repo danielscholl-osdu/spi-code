@@ -425,13 +425,18 @@ function rolloutHead(r: RolloutModel) {
 }
 
 function rolloutChanges(r: RolloutModel) {
-  if (!r.head?.tag || r.head.ahead === undefined) return undefined;
-  const ahead = r.head.ahead;
+  const tag = r.head?.tag;
+  if (!tag) return undefined;
   if (r.changes.length === 0) return [];
-  const targetAt = r.changes.findIndex(({ change }) => change.sha === r.target.sha);
-  if (targetAt < 0 || r.changes.some(({ consequences }) => consequences === null))
+  if (
+    !r.changes.some(({ change }) => change.sha === r.target.sha) ||
+    r.changes.some(({ consequences }) => consequences === null)
+  )
     return undefined;
-  const rows = r.changes.map(({ change, consequences }, at) => {
+  const ordered = r.changes.map(({ change, consequences }, today) => {
+    const prefix = `${tag} +`;
+    const raw = change.label?.startsWith(prefix) ? change.label.slice(prefix.length) : "";
+    const step = /^\d+$/.test(raw) ? Number(raw) : undefined;
     const reaches: { text: string; tone: "quiet" | "hot" | "deploys" }[] = (
       consequences ?? []
     ).map((text) => ({
@@ -444,16 +449,28 @@ function rolloutChanges(r: RolloutModel) {
       reaches.push({ text: "deploys", tone: "deploys" });
     if (reaches.length === 0) reaches.push({ text: "template only", tone: "quiet" });
     return {
-      step: `+${ahead - at}`,
-      title: change.title,
-      ...(change.pr !== undefined
-        ? { pr: { number: change.pr, url: change.url } }
-        : {}),
-      ...(change.sha === r.target.sha ? { target: true } : {}),
-      reaches,
-      templateOnly: consequences?.length === 0,
+      today,
+      step,
+      row: {
+        ...(step !== undefined ? { step: `+${step}` } : {}),
+        title: change.title,
+        ...(change.pr !== undefined
+          ? { pr: { number: change.pr, url: change.url } }
+          : {}),
+        ...(change.sha === r.target.sha ? { target: true } : {}),
+        reaches,
+        templateOnly: consequences?.length === 0,
+      },
     };
   });
+  ordered.sort((a, b) => {
+    if (a.step === undefined && b.step === undefined) return a.today - b.today;
+    if (a.step === undefined) return 1;
+    if (b.step === undefined) return -1;
+    return b.step - a.step || a.today - b.today;
+  });
+  const rows = ordered.map(({ row }) => row);
+  const targetAt = rows.findIndex(({ target }) => target);
   // Below the target, a run of template-only changes folds into the change before it, as "+n template only".
   const shown: (Omit<(typeof rows)[number], "templateOnly"> & { folded?: number; more?: string })[] = [];
   for (const [at, { templateOnly, ...row }] of rows.entries()) {
