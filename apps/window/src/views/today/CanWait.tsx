@@ -440,7 +440,7 @@ export function CanWait({
               detail={waits ? [detail, waits].filter(Boolean).join(" · ") : detail}
               status={
                 <Status
-                  pairs={pull ? pairs.slice(1) : pairs}
+                  pairs={own && cause.repository && pull ? pairs.slice(1) : pairs}
                   gap={missed?.what}
                   selection={missed?.selection}
                   tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}

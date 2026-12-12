@@ -2806,9 +2806,7 @@ describe("Can wait by cause", () => {
       expect(row?.querySelector(".yours-what")?.textContent).toBe(
         `${prs === 1 ? "Release PR" : "Release PRs"}chore: release 1.5.0`,
       );
-      expect(row?.querySelector(".yours-n1")?.textContent).toBe(
-        prs === 1 ? undefined : `${prs}open`,
-      );
+      expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${prs}open`);
       expect(row?.querySelector(".yours-gap, .today-gap")).toBeNull();
       await click(row?.querySelector(".yours-what button"));
       const body = row?.nextElementSibling;

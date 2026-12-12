@@ -257,7 +257,7 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Backlog once, here and on Ov
         row: `release:${STACK_REPO}`,
         detail: "chore: release 2.2.0",
         status: "1open",
-        open: "Environment ›",
+        open: "#529",
       },
       {
         row: `dependabot:${STACK_REPO}`,

@@ -1677,7 +1677,7 @@
           {
             "id": "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
             "kind": "other",
-            "headline": "Chore(notice): refresh NOTICE from Component Governance",
+            "headline": "chore(notice): refresh NOTICE from Component Governance",
             "count": 1,
             "forkCount": 1,
             "age": "1d 18h",
