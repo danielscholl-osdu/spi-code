@@ -1153,6 +1153,19 @@ export async function assertRenderedContrast(
     fixture(window, "view.snapshot", { ...maintenance, cursor: cursor++ });
     await rendered(window, 'document.querySelector(".env-status[data-state=maintenance]")');
     await everyShade("environment-maintenance", ".environment .env-status");
+    const unknown = structuredClone(maintenance);
+    unknown.briefing.environment.status = {
+      state: "unknown",
+      label: "Usage unknown",
+      reason: "1 fork not read",
+    };
+    fixture(window, "view.snapshot", { ...unknown, cursor: cursor++ });
+    await rendered(window, 'document.querySelector(".env-status[data-state=unknown]")');
+    const unknownLabel = { selector: "env-status-label", text: "Usage unknown" };
+    await everyShade("environment-unknown", ".environment .env-status", {
+      rest: [unknownLabel],
+      hover: [unknownLabel],
+    });
     const security = securitySnapshots(fixturePath);
     const securityPage = ".centre-body .security-pane";
     fixture(window, "view.snapshot", { ...security["1116"].snapshot, cursor: cursor++ });
