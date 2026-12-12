@@ -229,6 +229,8 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     [issues({ human: 1 }, { ...retained, ...capped })],
     "⚠ 1+ · ?",
   ],
+  ["retained, no human", "issues", [issues({ other: 3 }, retained)], "⚠ ? · 3"],
+  ["retained, no other", "issues", [issues({ human: 2 }, retained)], "⚠ 2 · ?"],
   ["retained, none", "issues", [issues({}, retained)], "⚠ ?"],
   ["not read", "issues", [issuesNotRead], "⚠ ?"],
   ["an old snapshot's", "issues", [oldSnapshot], "⚠ ?"],

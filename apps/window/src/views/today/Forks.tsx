@@ -339,9 +339,10 @@ function doorCell(
 
 function issuesCell(fork: string, issues: ForkIssues): ForkCell {
   if (issues.source === "unread") return { value: "?", unread: true, gap: `${fork}'s issues` };
-  const text = (figure: IssueFigure) => (figure ? `${figure.n}${figure.atLeast ? "+" : ""}` : "?");
-  const none = !issues.partial && !issues.human?.n && !issues.other?.n;
   const retained = issues.source === "retained";
+  const text = (figure: IssueFigure) =>
+    figure && (figure.n || !retained) ? `${figure.n}${figure.atLeast ? "+" : ""}` : "?";
+  const none = !issues.partial && !issues.human?.n && !issues.other?.n;
   if (none)
     return retained
       ? { value: "?", unread: true, gap: `${fork}'s issues this sweep` }
