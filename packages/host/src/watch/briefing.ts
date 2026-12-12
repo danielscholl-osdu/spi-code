@@ -52,7 +52,10 @@ export function projectBriefing(
   input: WatchInput,
   now: Date,
 ): { briefing: ProjectedBriefing; horizon: Horizon } {
-  const coreBriefing = buildBriefing(model, input.doctor, now, input.context);
+  const coreBriefing = buildBriefing(model, input.doctor, now, input.context, {
+    facts: input.facts,
+    reads: input.reads,
+  });
   const projectItem = (item: FocusItem) => ({
     ...item,
     ...itemAttention(item, model, input, input.attention),

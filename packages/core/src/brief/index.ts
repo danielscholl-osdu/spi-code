@@ -28,7 +28,7 @@ import {
   type LifecycleKind,
   SYNC_UPSTREAM_CRON,
 } from "../config.js";
-import type { LifecycleRun } from "../facts.js";
+import type { Facts, LifecycleRun } from "../facts.js";
 import type { CoreContext } from "../context.js";
 import type { Model } from "../model/index.js";
 import type { LineModel } from "../model/lines.js";
@@ -39,6 +39,7 @@ import type { QueueItem, Rung } from "../model/queue.js";
 import type { Verdict } from "../model/radar.js";
 import { toolchainScopes } from "../model/toolchain.js";
 import { nextFire, toCrons } from "../model/schedule.js";
+import type { SweepReads } from "../sweep/index.js";
 import {
   RESETS_UNREAD,
   type RunView,
@@ -52,6 +53,7 @@ import {
 } from "../model/stack.js";
 import { age, clip, firstAndMore, fitHeadline, plural, short, span, stamp, timeClause, whose } from "../util.js";
 import {
+  environmentOwnEmpty,
   type EnvActivity, type EnvBorrow, type EnvStatus, type EnvTextParts, type EnvWords, environmentUsage, environmentDays, environmentFrom, holdAttribution, laneRhythm, runEnd,
   runMeaning, runTrigger,
 } from "./environment.js";
@@ -184,6 +186,7 @@ export interface EnvLane {
 export interface Environment {
   headline: string;
   facts: BriefFact[];
+  ownEmpty?: true;
   deployable: "yes" | "no" | "unknown";
   lanes: EnvLane[];
   // The axis window.
@@ -1518,15 +1521,25 @@ function envFacts(
   return [running, deployable, proofFact(model, now)];
 }
 
-function environmentOf(model: Model, env: BriefFact, now: Date, context: CoreContext): Environment {
+function environmentOf(
+  model: Model,
+  env: BriefFact,
+  now: Date,
+  context: CoreContext,
+  evidence?: { facts: Facts; reads: SweepReads },
+): Environment {
   const day = now.getTime() - DAY_MS;
   const from = environmentFrom(now, context);
   const lanes = envLanes(model, from, now, context);
   const held = heldReason(model, now, context);
   const dayLanes = from === day ? lanes : envLanes(model, day, now, context);
+  const ownEmpty = evidence
+    ? environmentOwnEmpty(model, evidence.facts, evidence.reads, context.stackRepo)
+    : undefined;
   return {
     headline: envHeadline(model, dayLanes, held, now, context),
     facts: envFacts(model, env, held, now, context),
+    ...(ownEmpty ? { ownEmpty } : {}),
     deployable: model.stack.deployable.state,
     lanes,
     from: new Date(from).toISOString(),
@@ -1542,7 +1555,13 @@ export function briefThemes(model: Model, now: Date, context?: Pick<CoreContext,
 }
 
 // Pure: the same model, doctor and clock always write the same briefing.
-export function buildBriefing(model: Model, doctor: DoctorView, now: Date | undefined = undefined, context: CoreContext): Briefing {
+export function buildBriefing(
+  model: Model,
+  doctor: DoctorView,
+  now: Date | undefined = undefined,
+  context: CoreContext,
+  evidence?: { facts: Facts; reads: SweepReads },
+): Briefing {
   now ??= context.clock.now();
   const nextIso = syncAt(now);
   const next = clock(nextIso, context);
@@ -1594,7 +1613,7 @@ export function buildBriefing(model: Model, doctor: DoctorView, now: Date | unde
     themes,
     horizon: upstreamHorizon(model),
     flow: upstreamView(model.upstream, now, context.voice, context),
-    environment: environmentOf(model, envFact(model, now, context), now, context),
+    environment: environmentOf(model, envFact(model, now, context), now, context, evidence),
     repositories: { ...repositoriesOf(model, now), template: templateFact(model) },
   };
 }

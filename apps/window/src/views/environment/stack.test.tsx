@@ -382,6 +382,7 @@ const APPROVALS = "approvals:Azure/osdu-spi-stack";
 const IN_FLIGHT = "stack:38181620856";
 const ENV_LINE = "Waiting work not read on Environment.";
 const STACK_LINE = "Pull requests not read on osdu-spi-stack.";
+const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
 
 it.each([
   ["an environment item on no line only", "item", "none", [IN_FLIGHT], []],
@@ -394,6 +395,250 @@ it.each([
 ] as const)("To do with %s", async (_, environment, stack, items, notRead) => {
   await render(sources(environment, stack));
   expect(table()).toEqual(items === null ? [] : [{ section: "waiting", items, notRead }]);
+});
+
+function ownEmpty(): ViewSnapshot {
+  const body = mixed();
+  body.briefing.environment.ownEmpty = true;
+  body.briefing.lines = [];
+  body.briefing.focus = [];
+  body.briefing.rest = [];
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("The mixed sweep has Backlog");
+  causes.rows = causes.rows.filter(({ home }) => home !== "environment");
+  const reading = body.readings.find(({ anchor }) => anchor.kind === "environment");
+  if (!reading?.content) throw new Error("The mixed sweep reads the environment");
+  reading.content = {
+    ...reading.content,
+    tiles: [{ label: "Stack repository", value: "0", counts: "open · 0 issues · 0 pull requests" }],
+    items: [],
+    itemIds: [],
+    folded: null,
+  };
+  return body;
+}
+
+function ownItem(body: ViewSnapshot): void {
+  const original = mixed();
+  const line = original.briefing.lines?.find(({ members }) =>
+    members.some(({ home }) => home === "environment"),
+  );
+  if (!line) throw new Error("The mixed sweep has a Stack action row");
+  body.briefing.lines = [structuredClone(line)];
+}
+
+function unlinedItem(body: ViewSnapshot): void {
+  const original = mixed();
+  const reading = original.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
+  const item = reading?.items.find(({ id }) => id === IN_FLIGHT);
+  const target = body.readings.find(({ anchor }) => anchor.kind === "environment");
+  if (!item || !target?.content)
+    throw new Error("The mixed sweep has an in-flight environment item");
+  target.content.items = [item];
+  target.content.itemIds = [...item.ids, item.id];
+  delete body.briefing.environment.ownEmpty;
+}
+
+function stackBacklog(body: ViewSnapshot, unread = false, retained = false): void {
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("The empty sweep has Backlog");
+  const row = structuredClone(STACK_ROWS[0] as CanWaitCause);
+  if (unread) {
+    row.count = 0;
+    row.forks = [
+      {
+        fork: "osdu-spi-stack",
+        group: "program",
+        count: 0,
+        notRead: true,
+        objects: [],
+      },
+    ];
+  }
+  if (retained) row.retainedFrom = "2026-12-08T20:36:04Z";
+  causes.rows.push(row);
+  delete body.briefing.environment.ownEmpty;
+}
+
+function issueUnread(body: ViewSnapshot): void {
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("The empty sweep has Backlog");
+  causes.rows.push({
+    id: `issue:${STACK_REPO}`,
+    kind: "issue",
+    headline: "Human-required issues",
+    count: 0,
+    forkCount: 0,
+    repository: STACK_REPO,
+    home: "environment",
+    forks: [
+      {
+        fork: "osdu-spi-stack",
+        group: "program",
+        count: 0,
+        notRead: true,
+        objects: [],
+      },
+    ],
+  });
+  delete body.briefing.environment.ownEmpty;
+}
+
+it.each([
+  ["N1", "ownEmpty true; projected lines; no section draws", (body: ViewSnapshot) => body, "calm"],
+  [
+    "N2",
+    "a core line homes an environment member",
+    (body: ViewSnapshot) => {
+      ownItem(body);
+      return body;
+    },
+    "row",
+  ],
+  [
+    "N3",
+    "a pending request arrived after the proved sweep",
+    (body: ViewSnapshot) => {
+      threadStore.setState({ threads: [thread(pull(1603), 1603)] });
+      return body;
+    },
+    "pending",
+  ],
+  [
+    "N4",
+    "an in-flight item is on no line",
+    (body: ViewSnapshot) => {
+      unlinedItem(body);
+      return body;
+    },
+    "row",
+  ],
+  [
+    "N5",
+    "work membership evidence is not proved",
+    (body: ViewSnapshot) => {
+      delete body.briefing.environment.ownEmpty;
+      return body;
+    },
+    "empty",
+  ],
+  [
+    "N6",
+    "an open PR exists in Backlog",
+    (body: ViewSnapshot) => {
+      stackBacklog(body);
+      return body;
+    },
+    "backlog",
+  ],
+  [
+    "N7",
+    "an ordinary open issue is omitted from Backlog",
+    (body: ViewSnapshot) => {
+      delete body.briefing.environment.ownEmpty;
+      return body;
+    },
+    "empty",
+  ],
+  [
+    "N8",
+    "the PR list is unread",
+    (body: ViewSnapshot) => {
+      stackBacklog(body, true);
+      return body;
+    },
+    "backlog",
+  ],
+  [
+    "N9",
+    "only the issue list is unread",
+    (body: ViewSnapshot) => {
+      issueUnread(body);
+      return body;
+    },
+    "backlog",
+  ],
+  [
+    "N10",
+    "the environment reading is null",
+    (body: ViewSnapshot) => {
+      const reading = body.readings.find(({ anchor }) => anchor.kind === "environment");
+      if (!reading) throw new Error("The empty sweep has an environment reading");
+      reading.content = null;
+      delete body.briefing.environment.ownEmpty;
+      return body;
+    },
+    "note",
+  ],
+  [
+    "N11",
+    "lines were not projected",
+    (body: ViewSnapshot) => {
+      delete body.briefing.lines;
+      return body;
+    },
+    "empty",
+  ],
+  [
+    "N12",
+    "a legacy snapshot has no proof",
+    (body: ViewSnapshot) => {
+      delete body.briefing.environment.ownEmpty;
+      return body;
+    },
+    "empty",
+  ],
+  [
+    "N13",
+    "a cold projection has a reading but no fresh proof",
+    (body: ViewSnapshot) => {
+      delete body.briefing.environment.ownEmpty;
+      return body;
+    },
+    "empty",
+  ],
+  [
+    "N14",
+    "a failed GitHub read retained an earlier list",
+    (body: ViewSnapshot) => {
+      stackBacklog(body, true, true);
+      return body;
+    },
+    "backlog",
+  ],
+  [
+    "N15",
+    "only a pending request draws",
+    (body: ViewSnapshot) => {
+      delete body.briefing.environment.ownEmpty;
+      threadStore.setState({ threads: [thread(pull(1615), 1615)] });
+      return body;
+    },
+    "pending",
+  ],
+] as const)("Stack claim %s: %s", async (_, _state, arrange, drawn) => {
+  await render(arrange(ownEmpty()));
+  const line = container.querySelector(".today-calm");
+  expect(line?.textContent?.trim() ?? null).toBe(drawn === "calm" ? NOTHING_OPEN : null);
+  if (drawn === "calm") {
+    expect(container.querySelector(".today-table-own > h2")?.textContent).toBe("osdu-spi-stack");
+    expect(line?.querySelector(".today-tile")).toBeNull();
+  }
+  if (drawn === "row") expect(container.querySelector(`${OWN} .yours-row`)).not.toBeNull();
+  if (drawn === "pending") {
+    expect(container.querySelector(`${OWN} [data-section="pending"]`)).not.toBeNull();
+  }
+  if (drawn === "backlog") {
+    expect(container.querySelector(`${OWN} [data-section="can-wait"]`)).not.toBeNull();
+  }
+  if (drawn === "note") {
+    expect(container.querySelector(`${OWN} .today-not-read`)?.textContent).toContain(ENV_LINE);
+  }
+});
+
+it("the Stack own-table claim does not change Overview's calm line", async () => {
+  await render(ownEmpty(), "overview");
+  expect(container.textContent).not.toContain(NOTHING_OPEN);
 });
 
 /** A sweep core projected with a failed Refresh holding the environment in maintenance. */
