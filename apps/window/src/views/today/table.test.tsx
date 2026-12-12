@@ -2109,9 +2109,7 @@ describe("Forks on the 16 Nov sweep", () => {
     const pair = status?.querySelector(".yours-n1");
     expect(status?.textContent).toBe("6waiting");
     expect(pair?.getAttribute("title")).toBe(rollout.steps[0]);
-    expect(status?.querySelector('[role="note"]')?.getAttribute("aria-label")).toBe(
-      rollout.steps[0],
-    );
+    expect(pair?.getAttribute("aria-label")).toBe(rollout.steps[0]);
     expect(pair?.querySelector('[class^="yours-word"]')).toBeNull();
     expect(status?.querySelector(".today-gap")).toBeNull();
     expect(row(rollout.id).querySelector(".yours-when .today-gap")).not.toBeNull();

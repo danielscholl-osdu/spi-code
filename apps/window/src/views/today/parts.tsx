@@ -68,6 +68,7 @@ export type StatusPair = {
   word: string;
   tone?: "ok" | "bad" | "work" | undefined;
   title?: string | undefined;
+  label?: string | undefined;
 };
 
 function Word({ pair }: { pair: StatusPair }) {
@@ -89,7 +90,11 @@ export function Status({
   const [first, ...rest] = pairs;
   if (!first) return null;
   const lead = (
-    <span className="yours-n1" title={first.title}>
+    <span
+      className="yours-n1"
+      title={first.title}
+      {...(first.label ? { role: "note", "aria-label": first.label } : {})}
+    >
       <b data-unknown={first.n === "?" || undefined}>{first.n}</b>
       <span>
         <Word pair={first} />
