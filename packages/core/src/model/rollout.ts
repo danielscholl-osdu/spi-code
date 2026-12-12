@@ -11,6 +11,8 @@ import { classifyPr } from "./attribution.js";
 import { type ForkBorrow, forkBorrow, type ReleaseState } from "./borrow.js";
 import { latestChecks } from "./checks.js";
 import {
+  campaignFrom,
+  currentValidation,
   type FailureEvidence,
   mainEvidence,
   prEvidence,
@@ -427,6 +429,8 @@ export function buildRollout(input: {
   // Failed PR jobs by "repo#check id", and whether this sweep read each one itself.
   details?: Record<string, JobDetail>;
   detailRead?: (repo: string, id: number) => boolean;
+  // Whether each fork's open PRs and their checks came whole from this sweep's own read.
+  prsRead?: Record<string, boolean>;
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
@@ -451,8 +455,11 @@ export function buildRollout(input: {
   ).filter((c) => found.has(c));
 
   const byService = new Map(lines.map((l) => [l.fork.id, l]));
+  // A retarget keeps the campaign's start while a stop it proved is kept.
+  const from = Date.parse(campaignFrom(target.at, input.stops));
   const unreadHistory = new Set<string>();
   const unreadFailure = new Set<string>();
+  const staleEvidence = new Set<string>();
   const observedMerge = new Map<string, string | undefined>();
   const forks: RolloutFork[] = t.rows.map((row) => {
     const line = byService.get(row.service);
@@ -500,7 +507,7 @@ export function buildRollout(input: {
     // for the stop window, until its fork settles again.
     const found =
       campaign &&
-      (Date.parse(campaign.at) >= Date.parse(target.at) || (recent && judged?.state === "red"))
+      (Date.parse(campaign.at) >= from || (recent && judged?.state === "red"))
         ? judged
         : undefined;
     // An absent or green merge settles only when the history reaches back to the campaign start, behind
@@ -509,7 +516,7 @@ export function buildRollout(input: {
       !mirror &&
       mirror !== null &&
       (!found || found.state === "settled") &&
-      !pastCovers(past, Date.parse(target.at), input.historyRead?.[row.repo] ?? true);
+      !pastCovers(past, from, input.historyRead?.[row.repo] ?? true);
     if (historyUnread) unreadHistory.add(row.service);
     const settle: Settlement | undefined = historyUnread
       ? { state: "held", reason: "merge history not read", atLeast: true }
@@ -537,35 +544,51 @@ export function buildRollout(input: {
         : run && run.status !== "completed" && run.attempt > 1
           ? { kind: "rerunning", runId: run.id }
           : undefined;
-    const prFail =
+    const kept = input.stops?.[row.repo];
+    // A PR read kept from an earlier sweep, or cut short, neither proves nor clears a failure.
+    const stale =
+      !!row.pr && (!(input.prsRead?.[row.repo] ?? true) || !!row.pr.checksCut);
+    const prFail: FailureEvidence | undefined =
       carries && row.pr
-        ? prEvidence({
-            pr: row.pr,
-            details: input.details ?? {},
-            read: input.detailRead ?? (() => true),
-            deployable: !input.held,
-          })
+        ? stale
+          ? kept || currentValidation(row.pr)?.checks.some((c) => c.status !== "COMPLETED" || c.conclusion !== "SUCCESS")
+            ? { kind: "unread" }
+            : undefined
+          : prEvidence({
+              pr: row.pr,
+              details: input.details ?? {},
+              read: input.detailRead ?? (() => true),
+              deployable: !input.held,
+            })
         : undefined;
-    const proved =
-      prFail?.kind === "stop" ? prFail.record : mainFail?.kind === "stop" ? mainFail.record : undefined;
+    if (stale && (kept || prFail)) staleEvidence.add(row.service);
+    const proved: StopRecord | undefined =
+      prFail?.kind === "stop"
+        ? { ...prFail.record, ...(row.pr?.headMarker ? { target: row.pr.headMarker } : {}) }
+        : mainFail?.kind === "stop"
+          ? { ...mainFail.record, ...(row.marker ? { target: row.marker } : {}) }
+          : undefined;
     const evidence = proved ? undefined : prFail ?? mainFail;
     // A stop clears only on proof: a green PR that replaced the failed head, or a settled merge after it.
-    const kept = input.stops?.[row.repo];
     const settledAfter = (at: string) =>
       settle?.state === "settled" && !!merge?.mergedAt && Date.parse(merge.mergedAt) > Date.parse(at);
     const greenFix =
       carries &&
       !!row.pr &&
+      !stale &&
       v.cell.tone === "ok" &&
       !gates.includes("checks not read");
+    const begun = { from: kept?.from ?? new Date(from).toISOString() };
     const record: StopRecord | undefined = proved
       ? kept && !kept.recovering && !settledAfter(kept.at) && Date.parse(kept.at) < Date.parse(proved.at)
-        ? { ...proved, at: kept.at }
-        : proved
+        ? { ...proved, at: kept.at, ...begun }
+        : { ...proved, ...begun }
       : kept && !settledAfter(kept.at)
-        ? kept.recovering || (kept.where === "PR" && greenFix && row.pr?.headSha !== kept.head)
-          ? { ...kept, recovering: true }
-          : kept
+        ? kept.recovering
+          ? kept
+          : kept.where === "PR" && greenFix && row.pr?.headSha !== kept.head
+            ? { ...kept, recovering: true, ...(row.pr?.headMarker ? { fix: row.pr.headMarker } : {}) }
+            : kept
         : undefined;
     // Its campaign merge's main run is red and owes no re-run, whether or not that proves a stop.
     const red =
@@ -748,8 +771,9 @@ export function buildRollout(input: {
 
   // Merges take the free lanes first; dispatches get what is left.
   const room = laneRoom(lanes);
-  // While a stop holds, only the recovery cohort moves; every other fork holds.
-  const moves = (f: RolloutFork) => phase !== "stopped" || inCohort.has(f.service);
+  // While a stop holds, only the recovery cohort moves, and only on evidence this sweep read itself.
+  const moves = (f: RolloutFork) =>
+    (phase !== "stopped" || inCohort.has(f.service)) && !staleEvidence.has(f.service);
   const mergeable = forks.filter(
     (f) =>
       f.ready &&
@@ -760,11 +784,16 @@ export function buildRollout(input: {
   );
   // The last wave is every fork merged since the campaign started, until M4 records waves; a press
   // the sweep has not seen land is a member too.
+  // The red merge a stopped fork's fix supersedes: exactly the main run its stop was proved on.
+  const superseded = new Set<string>();
   const hold = forks.flatMap((f): NonNullable<RolloutModel["hold"]> => {
     const sent = input.pressed?.[f.repo];
     const seen = observedMerge.get(f.repo);
     if (sent && !(seen && Date.parse(seen) >= Date.parse(sent))) {
       return [{ service: f.service, reason: "merge not seen yet" }];
+    }
+    if (f.settle?.state === "red" && f.stop?.where === "main" && f.stop.run === f.settle.run.id) {
+      superseded.add(f.service);
     }
     return f.settle && f.settle.state !== "settled"
       ? [{
@@ -785,11 +814,8 @@ export function buildRollout(input: {
         }]
       : [];
   });
-  // The red merge a recovery repairs is superseded by its fix: it never holds a recovery PR.
-  const gate =
-    phase === "stopped"
-      ? hold.filter((h) => !cohort.some((f) => f.service === h.service && f.settle?.state === "red"))
-      : hold;
+  // The red merge a recovery repairs never holds a recovery PR; every other unsettled or unseen merge does.
+  const gate = phase === "stopped" ? hold.filter((h) => !superseded.has(h.service)) : hold;
   // A merge waits on a held environment only when it borrows; the move and the cell both ask this.
   const envHeld = (f: RolloutFork) => !!input.held && f.borrow.merge;
   const lanePicks = mergeable.filter((f) => f.borrow.merge);
@@ -799,11 +825,15 @@ export function buildRollout(input: {
       ? []
       : mergeable.filter((f) => (!f.borrow.merge || laneNext.includes(f)) && !envHeld(f));
   const mergeWaits = mergeable.filter((f) => !mergeNext.includes(f));
+  // A target proved newer than the one a stopped fork failed at, or than its fix PR carries.
+  const at = (sha: string | undefined) => (sha ? t.history.indexOf(sha) : -1);
+  const newer = (sha: string | undefined) =>
+    at(target.sha) >= 0 && at(sha) >= 0 && at(target.sha) < at(sha);
   // A retarget syncs only the stopped forks that still need the target and have nothing carrying it.
   const dispatchable = forks.filter(
           (f) =>
             moves(f) &&
-            f.stop?.state !== "recovering" &&
+            (!f.stop || newer(f.stop.state === "recovering" ? f.stop.fix ?? f.stop.target : f.stop.target)) &&
             !f.onTarget &&
             !f.unread &&
             !f.skip &&

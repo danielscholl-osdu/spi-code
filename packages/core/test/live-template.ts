@@ -397,6 +397,8 @@ export interface CollectedOptions {
   at?: Date;
   runs?: ReadRecord[];
   details?: ReadRecord[];
+  // The GitHub repository reads, in place of one whole read of every repository.
+  github?: ReadRecord[];
   pressed?: Record<string, string>;
   rollout?: Rollout;
   // The files every fork's template PR changes, in place of the one workflow file.
@@ -426,7 +428,7 @@ export async function collectedLiveModel(
   facts.template = { ...facts.template, data };
   delete facts.template.error;
   const evidence = {
-    github: githubEvidence(facts),
+    github: options.github ?? githubEvidence(facts),
     template: reads,
     ...(options.runs ? { runs: options.runs } : {}),
     ...(options.details ? { details: options.details } : {}),

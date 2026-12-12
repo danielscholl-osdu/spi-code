@@ -20,7 +20,7 @@ import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
 import { buildRollout, type RolloutModel } from "./rollout.js";
-import { detailsRead } from "./rollout-stop.js";
+import { campaignFrom, detailsRead } from "./rollout-stop.js";
 import { pastHistory } from "./settled.js";
 import { buildStack, heldText, type StackModel, upgradeNext } from "./stack.js";
 import { stationSubstateOf } from "./substate.js";
@@ -203,7 +203,7 @@ export function buildModel(
     const merge = template.target
       ? latestTemplateMerge(
           history[row.repo]?.rows,
-          Date.parse(template.target.at),
+          Date.parse(campaignFrom(template.target.at, facts.rolloutStops)),
         )
       : undefined;
     return [row.repo, borrowOf({
@@ -243,6 +243,14 @@ export function buildModel(
     ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
     details,
     detailRead: detailsRead(opts.reads?.details),
+    prsRead: Object.fromEntries(
+      forks.map(({ repo }) => [
+        repo,
+        inFlightReadFresh("github", repo, facts, opts.reads) &&
+          templateMarkerRead(opts.reads?.github, repo, "read") &&
+          !repos[repo]?.prsUnread,
+      ]),
+    ),
     runsRead: Object.fromEntries(
       forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
     ),

@@ -27,6 +27,7 @@ import { BudgetPacer, type ReadRecord } from "../evidence/index.js";
 import type { AreaName, Facts, GithubFacts, GithubList, GithubLists, JobDetail, RepoFact } from "../facts.js";
 import { ForgeError, Gh, Glab, GraphqlBudget, THROTTLE_WAIT_ALLOWANCE_MS } from "../forge.js";
 import { failedChecks, javaBuilt } from "../model/checks.js";
+import { currentValidation } from "../model/rollout-stop.js";
 import { workflowFailure } from "../model/workflow-failure.js";
 import { errorText } from "../util.js";
 import { branchObject, isMergeRequestListObject, upstreamBranch } from "../upstream/branch.js";
@@ -377,7 +378,11 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
     const data: Record<string, JobDetail> = {};
     const reads: ReadRecord[] = [];
     for (const repo of ctx.fleet.repos) for (const pr of facts.github.data?.repos[repo]?.prs ?? []) {
-      for (const check of failedChecks(pr)) {
+      // One running job of a template PR's newest Validation run names the attempt it is on.
+      const running = pr.head.startsWith("template-sync/")
+        ? currentValidation(pr)?.checks.find((c) => c.status !== "COMPLETED")
+        : undefined;
+      for (const check of [...failedChecks(pr), ...(running ? [running] : [])]) {
         if (!check.workflow || check.name === "Validation Summary") continue;
         const result = await readJob(gh, cache.details, repo, check.id, check.name, ctx);
         cache.details = result.cache;

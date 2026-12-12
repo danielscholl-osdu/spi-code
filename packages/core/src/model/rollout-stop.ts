@@ -26,7 +26,7 @@ function failedOf(checks: readonly CheckFact[]): CheckFact[] {
 
 function judged(
   rerun: RerunJudgement,
-  stop: Omit<StopRecord, "why" | "url">,
+  stop: Omit<StopRecord, "why" | "url" | "target" | "from" | "fix">,
   url: string | undefined,
 ): FailureEvidence {
   const at = { ...(url || rerun.job?.url ? { url: rerun.job?.url ?? url } : {}) };
@@ -58,9 +58,18 @@ export function detailsRead(
     );
 }
 
+/** A template PR's newest Validation run on its head: the run with the highest id, its latest check per job. */
+export function currentValidation(pr: PrFact): { runId: number; checks: CheckFact[] } | undefined {
+  const all = pr.checks.filter((c) => c.workflow === VALIDATION && c.name !== SUMMARY_JOB);
+  if (all.length === 0 || all.some((c) => c.runId === undefined)) return undefined;
+  const runId = Math.max(...all.map((c) => c.runId as number));
+  return { runId, checks: latestChecks(all.filter((c) => c.runId === runId)) };
+}
+
 /**
- * A template PR's own Validation: a real failure stops even beside an annotated job, a second environment
- * failure stops, a first one is owed a re-run, and a job not read or not decided offers nothing.
+ * A template PR's own Validation, from its newest run alone and each job's own attempt: a real failure stops
+ * even beside an annotated job, a second environment failure stops, a first one is owed a re-run, and a job
+ * not read or not decided offers nothing.
  */
 export function prEvidence(input: {
   pr: PrFact;
@@ -69,42 +78,34 @@ export function prEvidence(input: {
   deployable: boolean;
 }): FailureEvidence | undefined {
   const { pr } = input;
-  const all = pr.checks.filter((c) => c.workflow === VALIDATION && c.name !== SUMMARY_JOB);
-  const latest = latestChecks(all);
-  const tries = (c: CheckFact) => all.filter((o) => o.runId === c.runId && o.name === c.name);
-  if (latest.some((c) => c.status !== "COMPLETED")) {
-    const again = latest.find(
-      (c) =>
-        c.status !== "COMPLETED" &&
-        c.runId !== undefined &&
-        failedOf(tries(c).filter((o) => o.id < c.id)).length > 0,
-    );
-    return again?.runId !== undefined ? { kind: "rerunning", runId: again.runId } : undefined;
+  const current = currentValidation(pr);
+  if (!current) {
+    const failed = failedOf(pr.checks.filter((c) => c.workflow === VALIDATION && c.name !== SUMMARY_JOB));
+    return failed.length > 0 ? { kind: "undecided" } : undefined;
   }
-  const failed = failedOf(latest);
+  const { runId, checks } = current;
+  const detail = (c: CheckFact) =>
+    input.read(pr.repo, c.id) ? input.details[`${pr.repo}#${c.id}`] : undefined;
+  const pending = checks.filter((c) => c.status !== "COMPLETED");
+  if (pending.length > 0) {
+    return pending.some((c) => (detail(c)?.attempt ?? 1) > 1) ? { kind: "rerunning", runId } : undefined;
+  }
+  const failed = failedOf(checks);
   const first = failed[0];
-  if (!first?.runId) return failed.length > 0 ? { kind: "undecided" } : undefined;
-  const jobs = failed.map((c) => input.details[`${pr.repo}#${c.id}`]);
-  const complete = failed.every((c, i) => jobs[i] !== undefined && input.read(pr.repo, c.id));
-  const known = jobs.filter((j): j is JobDetail => j !== undefined);
-  const attempt = Math.max(1, ...failed.map((c) => tries(c).length));
+  if (!first) return undefined;
+  const jobs = failed.map(detail);
+  if (jobs.some((j) => j === undefined)) return { kind: "unread" };
+  const known = jobs as JobDetail[];
+  if (failedJobs(known).length === 0 || known.some((j) => j.attempt === undefined)) {
+    return { kind: "undecided" };
+  }
+  const attempt = Math.max(...known.map((j) => j.attempt as number));
   const at =
     failed
       .flatMap((c) => (c.completedAt ? [c.completedAt] : []))
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? pr.updatedAt;
-  if (!complete) return { kind: "unread" };
-  if (failedJobs(known).length === 0) return { kind: "undecided" };
-  const rerun = rerunRule({
-    attempt,
-    jobs: known.map((j) => ({ ...j, attempt: Math.max(attempt, j.attempt ?? 1) })),
-    complete,
-    deployable: input.deployable,
-  });
-  return judged(
-    rerun,
-    { where: "PR", at, run: first.runId, pr: pr.number, head: pr.headSha },
-    first.url,
-  );
+  const rerun = rerunRule({ attempt, jobs: known, complete: true, deployable: input.deployable });
+  return judged(rerun, { where: "PR", at, run: runId, pr: pr.number, head: pr.headSha }, first.url);
 }
 
 /** A campaign merge's red main run, judged by the same rule as main's own line. */
@@ -118,6 +119,13 @@ export function mainEvidence(input: {
   if (!input.jobs || !input.complete) return { kind: "unread" };
   if (!rerun) return { kind: "undecided" };
   return judged(rerun, { where: "main", at: run.updatedAt, run: run.id }, run.url);
+}
+
+/** When the campaign began: the target's time, or the earliest a kept stop recorded, so a retarget keeps it. */
+export function campaignFrom(targetAt: string, stops: Record<string, StopRecord> | undefined): string {
+  return [targetAt, ...Object.values(stops ?? {}).flatMap((s) => (s.from ? [s.from] : []))].sort(
+    (a, b) => Date.parse(a) - Date.parse(b),
+  )[0] as string;
 }
 
 /**

@@ -589,6 +589,7 @@ const schema = z.strictObject({
   rolloutStops: z.record(z.string(), z.object({
     where: z.enum(["PR", "main"]), why: z.enum(["real", "environment"]), at: z.string(),
     run: z.number(), url: z.string().optional(), pr: z.number().optional(), head: z.string().optional(),
+    target: z.string().optional(), from: z.string().optional(), fix: z.string().optional(),
     recovering: z.literal(true).optional(),
   })).optional(),
   sweep: z

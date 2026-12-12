@@ -609,6 +609,12 @@ export interface RolloutStopFact {
   pr?: number;
   // The PR head that failed; its replacement carries another.
   head?: string;
+  // The target the stopped fork failed at; a sync to it again repeats the failure.
+  target?: string;
+  // When the campaign began, so a retarget keeps the merges made before it.
+  from?: string;
+  // The target its green fix PR carried; a newer target makes that PR stale.
+  fix?: string;
   // A stop before merge cleared at its fix PR's green; the fork stays in recovery until it settles.
   recovering?: true;
 }

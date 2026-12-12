@@ -25,6 +25,7 @@ import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
 import { buildModel } from "../../src/model/index.js";
 import { programListRead } from "../../src/model/read-freshness.js";
+import { detailsRead, prEvidence } from "../../src/model/rollout-stop.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
@@ -1796,6 +1797,83 @@ test("failed detail rereads retain only their previous job and observation", asy
     retainedFrom: START,
     failure: expect.stringContaining("job unavailable"),
   });
+});
+
+test("a template PR's running Validation job is read for the attempt it is on, and the rollout sees the re-run", async () => {
+  const h = harness();
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  const repo = "owner/partition";
+  const entry = sweeper.facts.github.data?.repos[repo];
+  if (!entry) throw new Error("missing repository");
+  const pr = (number: number, head: string, workflow: string, ids: [number, number]) => ({
+    repo,
+    number,
+    title: "chore: sync template",
+    url: "u",
+    createdAt: START,
+    updatedAt: START,
+    draft: false,
+    head,
+    base: "main",
+    headSha: "sha",
+    labels: [],
+    checks: [
+      {
+        id: ids[0],
+        name: "Java Build",
+        workflow,
+        runId: number * 10,
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+      },
+      { id: ids[1], name: "Deploy and Test", workflow, runId: number * 10, status: "IN_PROGRESS" },
+    ],
+  });
+  entry.prs = [
+    pr(1, "template-sync/live", "Validation", [901, 903]),
+    pr(2, "feature", "Validation", [902, 904]),
+  ];
+  const asked: string[] = [];
+  h.setRoute((_cmd, args) => {
+    if (args.some((a) => a.startsWith("query=") && /r_(template|fork0):/.test(a)))
+      return { stdout: "", stderr: "github unavailable", exit: 1 };
+    const path = args[1] ?? "";
+    if (/\/actions\/jobs\/\d+$/.test(path)) asked.push(path);
+    if (path.endsWith("/actions/jobs/903"))
+      return {
+        stdout: JSON.stringify({
+          id: 903,
+          name: "Deploy and Test",
+          status: "in_progress",
+          conclusion: null,
+          started_at: START,
+          completed_at: null,
+          html_url: "u",
+          run_attempt: 2,
+          steps: [],
+        }),
+        stderr: "",
+        exit: 0,
+      };
+  });
+  h.advance(1);
+  await sweeper.sweep();
+  expect(asked).toEqual([`repos/${repo}/actions/jobs/903`]);
+  expect(sweeper.facts.details.data?.[`${repo}#903`]).toMatchObject({
+    status: "in_progress",
+    attempt: 2,
+  });
+  const open = sweeper.facts.github.data?.repos[repo]?.prs[0];
+  if (!open) throw new Error("missing PR");
+  expect(
+    prEvidence({
+      pr: open,
+      details: sweeper.facts.details.data ?? {},
+      read: detailsRead(sweeper.reads.details),
+      deployable: true,
+    }),
+  ).toEqual({ kind: "rerunning", runId: 10 });
 });
 
 test("an auth exception cannot accumulate deferred entries across sweeps", async () => {
