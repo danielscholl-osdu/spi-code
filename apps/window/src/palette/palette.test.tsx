@@ -168,7 +168,7 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
   expect(rows("waiting")).toEqual([
     "legal · Sync PR",
     "2 forks · Provider changes",
-    "osdu-spi · Release PR #248 chore: release 1.2.1",
+    "osdu-spi · Release 1.2.1",
     "osdu-spi-stack · 1 outside PR waits for workflow approval",
   ]);
   expect(rows("can-wait")).toEqual([

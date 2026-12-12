@@ -10,7 +10,7 @@ import type { Facts } from "../facts.js";
 import { itemEvidence, type ItemEvidence } from "../inspect/item-evidence.js";
 import { prVerdict } from "../model/checks.js";
 import type { Model } from "../model/index.js";
-import type { ItemKind, QueueItem } from "../model/queue.js";
+import { type ItemKind, programPrRow, type QueueItem } from "../model/queue.js";
 import { inFlightReadFresh } from "../model/read-freshness.js";
 import type { SweepReads } from "../sweep/index.js";
 import { age, plural, short } from "../util.js";
@@ -535,25 +535,11 @@ function describe(
     case "template-pr": {
       if (!queued.prClass || !queued.prTitle)
         return { ...base, headline: plain(item.title) };
-      const version = queued.prClass === "release"
-        ? /\brelease\s+v?(\d+(?:\.\d+)+(?:[-+][\dA-Za-z.-]+)?)/i.exec(queued.prTitle)?.[1]
-        : undefined;
-      const what = queued.prClass === "release"
-        ? version
-          ? `Release ${version}`
-          : "Release PR"
-        : queued.prClass === "dependabot"
-          ? "Dependabot PR"
-          : "Other PR";
-      const icon = queued.prClass === "release"
-        ? "tag" as const
-        : queued.prClass === "dependabot"
-          ? "bot" as const
-          : "pr" as const;
+      const { what, detail, icon } = programPrRow(queued.prClass, queued.prTitle);
       return {
         ...base,
         what,
-        detail: queued.prTitle,
+        detail,
         icon,
         headline: what,
       };

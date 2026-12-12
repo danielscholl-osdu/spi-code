@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ViewSnapshot } from "@spi-code/contracts";
+import { ICONS } from "../components/icons/Icon.js";
 import { restatesHeadline } from "../components/opened-body/content.js";
 import { plainTitle } from "../text.js";
 import { clockTime, instantsIn, timedText, whenText } from "../time.js";
@@ -1024,6 +1025,13 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       TODAY,
       `${head} .yours-what button`,
     );
+    if (line.icon)
+      add(`${pointer}/icon`, line.icon, TODAY, `${head} .today-tile`, {
+        read: (element) => {
+          const path = element.querySelector("path")?.getAttribute("d");
+          return Object.entries(ICONS).find(([, drawn]) => drawn === path)?.[0] ?? "";
+        },
+      });
     line.status?.forEach(({ n, word, atLeast }, status) => {
       const pair =
         status === 0
