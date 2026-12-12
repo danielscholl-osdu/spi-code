@@ -542,12 +542,13 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     return { body, line };
   };
 
-  it("one segment per fork by stage; the review group names its forks and the stages the rest are at", async () => {
+  it("draws one segment per fork in track order and names the forks to dispatch", async () => {
     const { body, line } = rollout([
-      { state: "merged", forks: ["partition"] },
+      { state: "to-dispatch", forks: ["partition"] },
+      { state: "not-started", forks: ["unit", "search"] },
       { state: "to-review", forks: ["legal", "file"] },
       { state: "checking", forks: ["schema"] },
-      { state: "not-started", forks: ["unit", "search"] },
+      { state: "merged", forks: ["indexer-queue"] },
       { state: "not-read", forks: ["indexer"] },
     ]);
     line.members = line.members
@@ -558,22 +559,30 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     const bar = head.querySelector(".today-rollout-bar");
     expect(bar?.getAttribute("role")).toBe("img");
     expect(bar?.getAttribute("aria-label")).toBe(
-      "Rollout across 7 forks: 1 merged, 2 to review, 1 checking, 2 not started, 1 not read",
+      "Rollout across 8 forks: 1 to dispatch, 2 not started, 2 to review, 1 checking, 1 merged, 1 not read",
     );
     expect(
       [...(bar?.querySelectorAll<HTMLElement>(".today-rollout-seg") ?? [])].map(
         ({ dataset }) => `${dataset.fork}:${dataset.state}`,
       ),
     ).toEqual([
-      "partition:merged",
+      "partition:to-dispatch",
+      "unit:not-started",
+      "search:not-started",
       "legal:to-review",
       "file:to-review",
       "schema:checking",
-      "unit:not-started",
-      "search:not-started",
+      "indexer-queue:merged",
       "indexer:not-read",
     ]);
-    expect(head.querySelector(".yours-what small")?.textContent).toBe("legal, file");
+    expect(head.querySelector(".yours-what small")?.textContent).toBe("partition");
+  });
+
+  it("keeps an older to-do move word readable", async () => {
+    const { body, line } = rollout([]);
+    line.status = [{ n: 8, word: "to do" }];
+    await render(body);
+    expect(row(line.id).querySelector(".yours-status")?.textContent).toBe("8to do");
   });
 
   it("each Template row keeps its tally, while the group names the forks to dispatch", async () => {
@@ -2063,6 +2072,21 @@ describe("Forks on the 16 Nov sweep", () => {
       ({ dataset }) => dataset.fork,
     );
   const fold = () => section("forks")?.querySelector(".forks-fold");
+
+  it("uses a review move's word on Overview and in the Forks Template column", async () => {
+    const body = loadFixture("snapshot-busy.json");
+    const rollout = body.briefing.lines?.find(({ rollout }) => rollout);
+    const forks = body.services?.slice(0, 8).map(({ service }) => service) ?? [];
+    if (!rollout?.rollout || !forks[0]) throw new Error("The busy snapshot has a rollout");
+    rollout.forks = forks;
+    rollout.status = [{ n: 8, word: "to review" }];
+    await render(body);
+    expect(row(rollout.id).querySelector(".yours-status")?.textContent).toBe("8to review");
+    await act(async () => navigate({ kind: "today", tab: "forks" }));
+    expect(
+      fork(rollout.forks[0] ?? "")?.querySelector('[data-column="template"]')?.textContent,
+    ).toBe("To review");
+  });
 
   it("shows exactly the forks with Yours rows in fleet order and folds the rest", async () => {
     const body = whole();

@@ -593,7 +593,7 @@ describe("template rollout move", () => {
       headline: "A code owner approves this 1 template PR on GitHub and merge 1 approved",
       count: 2,
       forks: ["legal", "schema"],
-      status: { n: 2, word: "to do" },
+      status: { n: 2, word: "to review" },
     });
     expect(rolloutProjection(mixed)).toMatchObject({
       stages: expect.arrayContaining([
@@ -671,6 +671,27 @@ describe("template rollout move", () => {
     }
   });
 
+  test.each([
+    ["review", "to review"],
+    ["merge", "to merge"],
+    ["start", "to dispatch"],
+    ["dispatch", "to dispatch"],
+    ["retarget", "to dispatch"],
+    ["stopped", "blocked"],
+  ] as const)("the %s move names its action while keeping its count", (next, word) => {
+    const base = rollout();
+    const move = fork(base, "legal");
+    const candidate = {
+      ...base,
+      next,
+      reviewNext: next === "review" ? [move] : [],
+      mergeNext: next === "merge" ? [move] : [],
+      dispatchNext: ["start", "dispatch", "retarget"].includes(next) ? [move] : [],
+      stops: next === "stopped" ? [move] : [],
+    };
+    expect(rolloutMove(candidate).status).toEqual({ n: 1, word });
+  });
+
   test("a partial read marks the move's Status as a lower bound", () => {
     const base = rollout();
     const moveFork = fork(base, "legal");
@@ -686,7 +707,7 @@ describe("template rollout move", () => {
     expect(rolloutMove(partial)).toMatchObject({
       count: 1,
       atLeast: true,
-      status: { n: 1, word: "to do", atLeast: true },
+      status: { n: 1, word: "to review", atLeast: true },
     });
   });
 
