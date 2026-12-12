@@ -3,7 +3,8 @@
 
 import { z } from "zod";
 import type { Clock } from "../clock.js";
-import type { Fleet } from "../config.js";
+import { servicesSchema } from "../collect/fleet.js";
+import type { Fleet, ServiceDef } from "../config.js";
 import type { CoreContext } from "../context.js";
 import { envelopeOf, type ReadCompleteness, type ReadRecord } from "../evidence/index.js";
 import type { Exec } from "../exec/port.js";
@@ -142,6 +143,8 @@ export interface SweepState<C> {
   facts: Facts;
   cache: C;
   reads: SweepReads;
+  /** The roster resolved for this save, absent in snapshots written by earlier builds. */
+  resolvedServices?: readonly ServiceDef[] | undefined;
 }
 
 export interface SweepPersist<C> {
@@ -200,6 +203,7 @@ export function sweepStateSchema<C>(factsSchema: z.ZodType<Facts>, cacheSchema: 
     facts: factsSchema,
     cache: cacheSchema,
     reads: z.partialRecord(z.enum([...AREAS, "persist"]), z.array(readRecordSchema)),
+    resolvedServices: servicesSchema.optional(),
   });
 }
 
@@ -464,11 +468,12 @@ export class Sweeper<C> {
       calls, errors,
     };
     this.prune();
-    this.rebuild();
+    const context = this.context();
+    this.rebuild(context);
     try {
       const { persist: _persist, ...reads } = this.reads;
       await this.opts.persist.save(this.schema.parse({
-        facts: this.facts, cache: this.cache, reads,
+        facts: this.facts, cache: this.cache, reads, resolvedServices: context.fleet.services,
       }));
       if (this.reads.persist === previousPersistFailure) delete this.reads.persist;
     } catch (error) {
@@ -482,8 +487,8 @@ export class Sweeper<C> {
     this.opts.prune?.(this.facts, this.cache, this.clock.now());
   }
 
-  rebuild(): void {
-    this.model = buildModel(this.facts, this.clock.now(), { reads: this.reads }, this.context());
+  rebuild(context = this.context()): void {
+    this.model = buildModel(this.facts, this.clock.now(), { reads: this.reads }, context);
     keepStops(this.facts, this.model);
   }
 

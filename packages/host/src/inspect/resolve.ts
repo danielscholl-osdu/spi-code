@@ -20,10 +20,12 @@ import {
   RELEASE_PREFIX,
   REPO_PREFIX,
   releaseDoc,
+  type ServiceDef,
   STEP_PREFIX,
   UPSTREAM_ITEM,
   UPSTREAM_PREFIX,
 } from "@spi-code/core";
+import { snapshotContext } from "../watch/context.js";
 import { readNotes } from "../watch/project.js";
 import { holdResult } from "./hold.js";
 import { inspectResult } from "./item.js";
@@ -48,6 +50,7 @@ export interface InspectSnapshot {
   readonly view: ViewSnapshot;
   readonly facts: Facts;
   readonly releases: unknown;
+  readonly resolvedServices?: readonly ServiceDef[] | undefined;
 }
 
 export interface InspectDependencies {
@@ -213,8 +216,9 @@ export const INSPECT_TABLE: readonly InspectRow[] = [
 ];
 
 export function inspectScope(snapshot: InspectSnapshot, deps: InspectDependencies): InspectScope {
-  const now = deps.ctx.clock.now();
-  return { snapshot, deps, now, model: buildModel(snapshot.facts, now, {}, deps.ctx) };
+  const ctx = snapshotContext(deps.ctx, snapshot.resolvedServices);
+  const now = ctx.clock.now();
+  return { snapshot, deps: { ...deps, ctx }, now, model: buildModel(snapshot.facts, now, {}, ctx) };
 }
 
 /** Only the first row that claims the id answers: a row that finds nothing never falls through. */

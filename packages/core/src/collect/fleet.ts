@@ -27,14 +27,20 @@ export interface FleetRead extends FleetFacts {
   reads: ReadRecord[];
 }
 
-const servicesSchema = z.array(z.object({
+export const servicesSchema = z.array(z.object({
   id: z.string(),
   upstream: z.string(),
   prefix: z.string().optional(),
   repo: z.string().optional(),
   seeded: z.string().optional(),
   mirror: z.boolean().nullable().optional(),
-}));
+}).transform(({ id, upstream, prefix, repo, seeded, mirror }): ServiceDef => ({
+  id, upstream,
+  ...(prefix === undefined ? {} : { prefix }),
+  ...(repo === undefined ? {} : { repo }),
+  ...(seeded === undefined ? {} : { seeded }),
+  ...(mirror === undefined ? {} : { mirror }),
+})));
 
 function blob(alias: string, repo: string, path: string): string {
   const [owner, name] = repo.split("/");

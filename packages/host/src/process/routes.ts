@@ -22,7 +22,9 @@ import {
   factsSchema,
   type InspectOptions,
   runsObservedAt,
+  type ServiceDef,
   SWEEP_MS,
+  servicesSchema,
   sweepStateSchema,
 } from "@spi-code/core";
 import { z } from "zod";
@@ -65,6 +67,7 @@ export function watchFleet(ctx: CoreContext): string {
 
 const persistedSchema = z.object({
   facts: z.custom<Facts>((value) => typeof value === "object" && value !== null),
+  resolvedServices: servicesSchema.optional(),
   cache: z
     .object({
       budget: cacheSchema.shape.budget.extend({ floor: z.unknown().optional() }),
@@ -86,6 +89,7 @@ interface Persisted {
   status: SweepBudget;
   facts: Facts | undefined;
   releases: unknown;
+  resolvedServices: readonly ServiceDef[] | undefined;
   /** The sweep state the view was projected from, unparsed. */
   state: unknown;
 }
@@ -116,6 +120,7 @@ function persisted(record: SnapshotRecord): Persisted {
     status,
     facts: state.success ? { ...emptyFacts(), ...state.data.facts } : undefined,
     releases: state.success ? state.data.cache?.releases : undefined,
+    resolvedServices: state.success ? state.data.resolvedServices : undefined,
     state: record.facts,
   };
 }
@@ -176,7 +181,8 @@ export class WatchRoutes {
             releases: state.data.cache.releases.records,
           }
         : {};
-      return { view: snapshot.view, facts: snapshot.facts, releases: snapshot.releases, reads };
+      const { view, facts, releases, resolvedServices } = snapshot;
+      return { view, facts, releases, resolvedServices, reads };
     }, options);
   }
 
@@ -465,7 +471,12 @@ export class WatchRoutes {
       return;
     }
     const result = await resolveInspect(
-      { view: latest.view, facts, releases: latest.releases },
+      {
+        view: latest.view,
+        facts,
+        releases: latest.releases,
+        resolvedServices: latest.resolvedServices,
+      },
       message.payload.id,
       this.options,
     );

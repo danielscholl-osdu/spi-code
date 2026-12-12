@@ -12,7 +12,7 @@ export {
   type SweepState,
   sweepStateSchema,
 } from "./sweeper.js";
-export { type CollectorOptions, createSweeper } from "./areas.js";
+export { type CollectorOptions, createSweeper, resolveSweepContext } from "./areas.js";
 export { type CollectorCache, type SweepBudget, cacheSchema, emptyCache, pruneCache } from "./cache.js";
 export { due } from "./cadence.js";
 export { collectorInflight, hasInflight, pollInflight, progress } from "./inflight.js";

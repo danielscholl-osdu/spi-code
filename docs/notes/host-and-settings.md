@@ -21,6 +21,11 @@ after it was last shown (each fleet's newest always). The v6 migration that move
 to this shape is the only place the store runs VACUUM; a crash between its commit and
 the VACUUM leaves the file at its old size with the space free for reuse.
 
+The saved view and its inspection use the collector's resolved service roster, not
+the startup defaults. The Dec 12 capture (cursor 1342) had 17 discovered forks and
+13 startup forks; the reduced replay keeps the 19 GitHub read records and the five
+release PRs' ages, but replaces identifying PR and run fields.
+
 The host's `setup.check` request rechecks every readiness row, bypasses the Copilot
 seat cache, and publishes `setup.state` with the check time in `checkedAt`, even
 when readiness is unchanged. Ordinary refreshes retain the last check time.
