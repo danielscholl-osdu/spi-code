@@ -500,7 +500,7 @@ test("Can wait is deduplicated and oldest first, and a door opens the earliest q
   expect(home.doors.find((door) => door.id === "dependabot")?.row).toBe(rows[0]?.id);
 });
 
-test("Overview uses Today's sentence case for Can wait PR and issue headlines", () => {
+test("Overview keeps sentence case while Backlog preserves conventional PR titles", () => {
   const { facts, github } = handBuilt();
   const change = { ...pr(52, "human/audit"), title: "chore: audit manifests" };
   const task = issue({ title: "review settings", labels: ["human-required"] });
@@ -509,9 +509,9 @@ test("Overview uses Today's sentence case for Can wait PR and issue headlines", 
   github.openPrs = 1;
   github.openIssues = 1;
   const { home, causes } = project(facts, new Date("2026-11-17T20:00:00Z"));
-  for (const [object, headline] of [
-    [change, "Chore: audit manifests"],
-    [task, "Review settings"],
+  for (const [object, overviewHeadline, backlogHeadline] of [
+    [change, "Chore: audit manifests", "chore: audit manifests"],
+    [task, "Review settings", "Review settings"],
   ] as const) {
     const row = home.overview.find(
       ({ section, links }) => section === "can-wait" && links.some(({ url }) => url === object.url),
@@ -519,8 +519,8 @@ test("Overview uses Today's sentence case for Can wait PR and issue headlines", 
     const cause = causes.rows.find(({ forks }) =>
       forks.some(({ objects }) => objects.some(({ url }) => url === object.url)),
     );
-    expect(row?.headline).toBe(headline);
-    expect(cause?.headline).toBe(headline);
+    expect(row?.headline).toBe(overviewHeadline);
+    expect(cause?.headline).toBe(backlogHeadline);
   }
 });
 
