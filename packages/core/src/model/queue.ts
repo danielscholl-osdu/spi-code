@@ -123,6 +123,7 @@ export interface QueueItem {
   rung: Rung;
   scope: string;
   text: string;
+  prTitle?: string;
   since?: string;
   url?: string;
   note?: string;
@@ -1177,6 +1178,7 @@ function templatePrItems(
       rung,
       scope: repoName(pr.repo, context),
       text: `${CLASS_LABEL[prClass]} #${pr.number} ${pr.title} · ${templatePrState(pr, failures)}`,
+      prTitle: pr.title,
       since: pr.createdAt,
       url: pr.url,
       effects: [

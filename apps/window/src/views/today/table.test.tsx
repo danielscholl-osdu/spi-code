@@ -21,6 +21,7 @@ import {
   useOpenSelection,
 } from "../../app/navigation.js";
 import { fleetFlowGaps } from "../../components/evidence/today-gaps.js";
+import { ICONS } from "../../components/icons/Icon.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
@@ -2847,6 +2848,63 @@ describe("Can wait by cause", () => {
     causes.rows.push(cause);
     return cause;
   };
+
+  it.each(["release", "dependabot", "other"] as const)(
+    "draws one %s class icon and PR pill for each program repository",
+    async (kind) => {
+      const snapshot = current();
+      const icon = kind === "release" ? "tag" : kind === "dependabot" ? "bot" : "pr";
+      const causes = snapshot.briefing.today?.causes;
+      if (!causes) throw new Error("6 Nov has Today causes");
+      for (const [index, repository] of ["Azure/osdu-spi", "Azure/osdu-spi-stack"].entries()) {
+        const name = repository.split("/").at(-1) ?? repository;
+        const number = index === 0 ? 901 : 902;
+        const url = `https://github.com/${repository}/pull/${number}`;
+        causes.rows.push({
+          id: `${kind}:${repository}:class-icon`,
+          kind,
+          headline: `${kind === "other" ? "Other" : kind === "release" ? "Release" : "Dependabot"} PRs`,
+          count: 1,
+          forkCount: 0,
+          repository,
+          home: repository === "Azure/osdu-spi" ? "engineering" : "environment",
+          detail: kind === "other" && index === 0 ? "Draft: carry a change" : `A ${kind} PR`,
+          forks: [
+            {
+              fork: name,
+              count: 1,
+              group: "program",
+              objects: [{ id: url, url, label: `PR #${number}`, count: 1 }],
+            },
+          ],
+        });
+      }
+      await render(snapshot);
+      for (const [index, repository] of ["Azure/osdu-spi", "Azure/osdu-spi-stack"].entries()) {
+        const row = causeRow(`${kind}:${repository}:class-icon`);
+        expect(row?.querySelector(".today-tile path")?.getAttribute("d")).toBe(ICONS[icon]);
+        expect(row?.querySelector(".yours-open .kit-link")?.textContent).toContain(
+          `#${index === 0 ? 901 : 902}`,
+        );
+      }
+    },
+  );
+
+  it("keeps a stored row's old title and station icon when it has no class icon", async () => {
+    const snapshot = current();
+    const line = snapshot.briefing.lines?.find(({ members }) =>
+      members.some(({ id }) => id === "template-pr:263"),
+    );
+    if (!line) throw new Error("6 Nov has osdu-spi's release PR");
+    const title = "Release PR #263 chore: release 1.5.0";
+    delete line.icon;
+    line.what = title;
+    delete line.detail;
+    await render(snapshot);
+    const drawn = row(line.id);
+    expect(drawn.querySelector(".yours-what button")?.textContent).toContain(title);
+    expect(drawn.querySelector(".today-tile path")?.getAttribute("d")).toBe(ICONS.layers);
+  });
 
   it.each([1, 2])(
     "osdu-spi's own row with %i release PRs names the repository and opens its one PR or home",

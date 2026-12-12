@@ -81,7 +81,80 @@ const templateCounts = (lines: ReturnType<typeof project>["lines"]) =>
     ),
   });
 
+test.each([
+  ["release with a version", "release", "chore: release 2.1.0", "Release 2.1.0", "tag"],
+  ["release without a version", "release", "chore: release", "Release PR", "tag"],
+  ["Dependabot", "dependabot", "Bump the Java group", "Dependabot PR", "bot"],
+  ["other", "human", "feat: carry a provider change", "Other PR", "pr"],
+] as const)(
+  "an osdu-spi %s To do row names the class, keeps the title as detail and draws its icon",
+  (_case, className, title, what, icon) => {
+    const pr = release309();
+    pr.number = 310;
+    pr.title = title;
+    pr.url = `https://github.com/${TEMPLATE_REPO}/pull/${pr.number}`;
+    pr.head =
+      className === "release"
+        ? "release-please--branches--main"
+        : className === "dependabot"
+          ? "dependabot/maven/java-1234"
+          : "feature/provider-change";
+    pr.author =
+      className === "release"
+        ? "app/osdu-spi-automation"
+        : className === "dependabot"
+          ? "app/dependabot"
+          : "octocat";
+    pr.labels = className === "release" ? ["autorelease: pending"] : [];
+    pr.reviewDecision = "REVIEW_REQUIRED";
+    const line = holding(project(facts1208([pr])).lines, pr.url);
+    expect(line).toMatchObject({ what, detail: title, icon });
+    expect(line?.headline).toBe(what);
+  },
+);
+
 describe("program repositories' own Backlog rows on 8 Dec", () => {
+  test.each([
+    [TEMPLATE_REPO, "release"],
+    [TEMPLATE_REPO, "dependabot"],
+    [TEMPLATE_REPO, "other"],
+    [STACK_REPO, "release"],
+    [STACK_REPO, "dependabot"],
+    [STACK_REPO, "other"],
+  ] as const)("keeps %s's %s PR in its class row, including drafts", (repo, kind) => {
+    const base = release309();
+    const pr = {
+      ...base,
+      repo,
+      number: kind === "release" ? 901 : kind === "dependabot" ? 902 : 903,
+      draft: kind === "other",
+      title:
+        kind === "release"
+          ? "chore: release 2.1.0"
+          : kind === "dependabot"
+            ? "Bump a dependency"
+            : "Draft: carry a change",
+      head:
+        kind === "release"
+          ? "release-please--branches--main"
+          : kind === "dependabot"
+            ? "dependabot/maven/dependency-1234"
+            : "feature/provider-change",
+      author:
+        kind === "release"
+          ? "app/osdu-spi-automation"
+          : kind === "dependabot"
+            ? "app/dependabot"
+            : "octocat",
+      labels: kind === "release" ? ["autorelease: pending"] : [],
+      url: `https://github.com/${repo}/pull/${kind === "release" ? 901 : kind === "dependabot" ? 902 : 903}`,
+    };
+    const row = project(facts1208([pr])).causes.rows.find(
+      ({ repository, kind: rowKind }) => repository === repo && rowKind === kind,
+    );
+    expect(objects(row ?? { forks: [] })).toContain(pr.url);
+  });
+
   test("osdu-spi-stack's release PR and two Dependabot PRs get rows of their own; the fork row counts forks only", () => {
     const { causes } = project(facts1208());
     const stack = causes.rows.filter(({ repository }) => repository === STACK_REPO);
