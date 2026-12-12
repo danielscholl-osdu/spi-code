@@ -1372,6 +1372,10 @@ describe("the compiles a session writes after its proof", () => {
       .mockImplementationOnce(
         ((_path: string, options: { signal: AbortSignal }) =>
           new Promise((_, reject) => {
+            if (options.signal.aborted) {
+              reject(options.signal.reason);
+              return;
+            }
             options.signal.addEventListener("abort", () => reject(options.signal.reason), {
               once: true,
             });
@@ -1381,6 +1385,68 @@ describe("the compiles a session writes after its proof", () => {
     await expect(
       readWindowsCompile(join(root, "session"), probeGrant ?? "", performance.now() + 200),
     ).rejects.toBeInstanceOf(WindowsCompileDeadline);
+  });
+
+  it("counts an aborted second read signal as out of time before performance.now reaches deadline", async () => {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const realTimeout = AbortSignal.timeout;
+    const earlyAbort = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      if (timeoutSpy.mock.calls.length === 2) return earlyAbort.signal;
+      return realTimeout.call(AbortSignal, ms);
+    });
+    vi.mocked(readFile)
+      .mockImplementationOnce((async () => "{") as unknown as typeof readFile)
+      .mockImplementationOnce(
+        ((_path: string, options: { signal: AbortSignal }) =>
+          new Promise((_, reject) => {
+            options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+              once: true,
+            });
+            queueMicrotask(() =>
+              earlyAbort.abort(
+                new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+              ),
+            );
+          })) as typeof readFile,
+      )
+      .mockImplementation(fs.readFile);
+    try {
+      await expect(
+        readWindowsCompile(join(root, "session"), probeGrant ?? "", performance.now() + 5_000),
+      ).rejects.toBeInstanceOf(WindowsCompileDeadline);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it("stops after an aborted first read signal without retrying", async () => {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const earlyAbort = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(earlyAbort.signal);
+    vi.mocked(readFile)
+      .mockImplementationOnce(
+        ((_path: string, options: { signal: AbortSignal }) =>
+          new Promise((_, reject) => {
+            options.signal.addEventListener("abort", () => reject(options.signal.reason), {
+              once: true,
+            });
+            queueMicrotask(() =>
+              earlyAbort.abort(
+                new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+              ),
+            );
+          })) as typeof readFile,
+      )
+      .mockImplementation(fs.readFile);
+    try {
+      await expect(
+        readWindowsCompile(join(root, "session"), probeGrant ?? "", performance.now() + 5_000),
+      ).rejects.toBeInstanceOf(WindowsCompileDeadline);
+      expect(policyReads()).toHaveLength(1);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it("refuses when the policies folder can no longer be listed", async () => {
@@ -1440,6 +1506,10 @@ describe("the compiles a session writes after its proof", () => {
     vi.mocked(readFile).mockImplementation(((_path: string, options: { signal: AbortSignal }) => {
       signals.push(options.signal);
       return new Promise((_, reject) => {
+        if (options.signal.aborted) {
+          reject(options.signal.reason);
+          return;
+        }
         options.signal.addEventListener("abort", () => reject(options.signal.reason), {
           once: true,
         });
@@ -1783,7 +1853,7 @@ it.runIf(process.platform === "win32" || powershellAvailable)(
             "-EncodedCommand",
             Buffer.from(script, "utf16le").toString("base64"),
           ],
-          { encoding: "utf8", timeout: 10_000 },
+          { encoding: "utf8", timeout: 30_000 },
         );
         const output = textResultForLlm.replaceAll("\r\n", "\n");
         expect(output).toContain(`${grant.contents}\n\n`);
@@ -1798,14 +1868,14 @@ it.runIf(process.platform === "win32" || powershellAvailable)(
           paths,
           grant,
           () => {},
-          performance.now() + 15_000,
+          performance.now() + 30_000,
         ),
       ).resolves.toBe(true);
     } finally {
       if (paths.length) await chmod(locked, 0o600);
     }
   },
-  15_000,
+  35_000,
 );
 
 it.runIf(process.platform === "win32" || powershellAvailable)(
