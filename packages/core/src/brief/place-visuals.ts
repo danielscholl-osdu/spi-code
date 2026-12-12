@@ -87,6 +87,16 @@ interface TemplateProjection {
       reason: string;
       approvalDismissed?: boolean;
     }[];
+    proof?: {
+      at?: string;
+      proved: number;
+      coverage: {
+        state: "complete" | "partial" | "unknown";
+        reason: string;
+        forks: string[];
+      };
+      deadline?: string;
+    };
   };
 }
 interface TemplateRunRow {
@@ -521,6 +531,7 @@ export function rolloutVisual({
         opens: prediction.opens,
         reason: prediction.reason,
         forks: prediction.forks,
+        ...(prediction.proof ? { proof: prediction.proof } : {}),
       }
     : undefined;
   const templateHead = model.template.head

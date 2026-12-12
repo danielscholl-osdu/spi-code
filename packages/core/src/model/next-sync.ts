@@ -11,7 +11,7 @@ import type {
 } from "../facts.js";
 import { parseFilter } from "./filter.js";
 import type { TemplateRow } from "./template.js";
-import { nextScheduleSlot } from "./schedule.js";
+import { nextScheduleSlot, toCrons } from "./schedule.js";
 
 export type NextSyncState = "stage" | "nothing" | "rewrite" | "in-flight" | "unknown" | "stale";
 
@@ -23,6 +23,17 @@ export interface ForkNextSync {
   approvalDismissed?: boolean;
 }
 
+export interface NextSyncProof {
+  at?: string;
+  proved: number;
+  coverage: {
+    state: "complete" | "partial" | "unknown";
+    reason: string;
+    forks: string[];
+  };
+  deadline?: string;
+}
+
 export interface NextSyncProjection {
   at?: string;
   hot: boolean;
@@ -30,6 +41,7 @@ export interface NextSyncProjection {
   opening: string[];
   reason: string;
   forks: ForkNextSync[];
+  proof?: NextSyncProof;
 }
 
 export interface NextSyncInput {
@@ -38,6 +50,7 @@ export interface NextSyncInput {
   facts?: TemplateFacts;
   repos: Record<string, RepoFact>;
   repoReads?: Record<string, boolean>;
+  runReads?: Record<string, boolean>;
   repoReadAt?: Record<string, string>;
   rows: readonly TemplateRow[];
   runs?: Record<string, { template: RunFact[] }>;
@@ -152,7 +165,10 @@ function prediction(
   repo: RepoFact,
   input: NextSyncInput,
 ): ForkNextSync {
-  if (row.syncing) return { service, state: "in-flight", opener: false, reason: "sync in flight" };
+  if (row.syncing)
+    return input.runReads?.[repo.repo] === false
+      ? { service, state: "unknown", opener: false, reason: "run not read" }
+      : { service, state: "in-flight", opener: false, reason: "sync in flight" };
   if (input.headRead === false || input.repoReads?.[repo.repo] === false)
     return { service, state: "unknown", opener: false, reason: "not read" };
   const evidence = input.facts?.syncs?.[repo.repo];
@@ -209,14 +225,11 @@ function prediction(
 }
 
 export function predictNextSync(input: NextSyncInput): NextSyncProjection {
-  const schedule = nextScheduleSlot(
-    input.fleet.map(({ id, repo }) => ({
-      service: id,
-      crons:
-        input.repoReads?.[repo] === false ? undefined : input.repos[repo]?.syncCrons,
-    })),
-    input.now,
-  );
+  const schedules = input.fleet.map(({ id, repo }) => ({
+    service: id,
+    crons: input.repoReads?.[repo] === false ? undefined : input.repos[repo]?.syncCrons,
+  }));
+  const schedule = nextScheduleSlot(schedules, input.now);
   const forks = input.fleet.flatMap(({ id, repo }) => {
     const row = input.rows.find((candidate) => candidate.service === id);
     const repoFact = input.repos[repo];
@@ -238,6 +251,55 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
   const stale = forks.some((fork) => fork.state === "stale");
   const unread = forks.some((fork) => fork.state === "unknown");
   const inFlight = forks.some((fork) => fork.state === "in-flight");
+  const scheduleUnknown = schedules.flatMap(({ service, crons }) => {
+    if (crons === undefined) return [service];
+    return crons.length > 0 && toCrons(crons).length !== crons.length ? [service] : [];
+  });
+  const proof = schedule.at
+    ? (() => {
+        const unsettled = forks.filter(
+          (fork) =>
+            inSlot.has(fork.service) &&
+            (fork.state === "unknown" || fork.state === "stale" || fork.state === "in-flight"),
+        );
+        const missing = schedules
+          .filter(
+            ({ service }) =>
+              inSlot.has(service) && !forks.some((fork) => fork.service === service),
+          )
+          .map(({ service }) => service);
+        const coverageForks = [...new Set([...scheduleUnknown, ...unsettled.map(({ service }) => service), ...missing])];
+        const coverageReason =
+          coverageForks.length === 0
+            ? "all opener evidence read"
+            : [
+                ...(scheduleUnknown.length ? ["schedule not all read"] : []),
+                ...unsettled.map(({ service, reason }) => `${service}: ${reason}`),
+                ...missing.map((service) => `${service}: not read`),
+              ].join("; ");
+        const proved = scheduleUnknown.length ? 0 : openers.length;
+        const coverage =
+          coverageForks.length === 0
+            ? ("complete" as const)
+            : proved > 0
+              ? ("partial" as const)
+              : ("unknown" as const);
+        const deadline =
+          rewrite.some(({ service }) => inSlot.has(service))
+            ? "An open template PR will get a new head and Validation will re-run"
+            : openPrs.length
+              ? "An open template PR keeps the clock hot"
+              : proved > 0
+                ? `The sync opens ${proved} template ${proved === 1 ? "PR" : "PRs"}`
+                : undefined;
+        return {
+          at: schedule.at,
+          proved,
+          coverage: { state: coverage, reason: coverageReason, forks: coverageForks },
+          ...(deadline ? { deadline } : {}),
+        };
+      })()
+    : undefined;
   const hot =
     openers.length > 0 ||
     rewrite.length > 0 ||
@@ -268,5 +330,6 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
     opening: openers.map(({ service }) => service),
     reason,
     forks,
+    ...(proof ? { proof } : {}),
   };
 }

@@ -403,3 +403,201 @@ describe("schedule slots", () => {
     expect(result.forks[0]?.state).toBe("unknown");
   });
 });
+
+describe("scheduled row proof", () => {
+  const proofOf = (value: NextSyncInput) => {
+    const proof = predictNextSync(value).proof;
+    if (!proof) throw new Error("the scheduled row has a proof");
+    return proof;
+  };
+  const flying = (runRead = true) => {
+    const value = input(["partition"], () => {});
+    value.rows = [
+      {
+        ...(value.rows[0] as TemplateRow),
+        syncing: {
+          id: 1,
+          name: "Sync Template",
+          path: "",
+          event: "schedule",
+          status: "in_progress",
+          createdAt: "2026-12-10T07:00:00Z",
+          updatedAt: "2026-12-10T07:00:00Z",
+          sha: "run",
+          title: "",
+          url: "",
+          attempt: 1,
+        },
+      },
+    ];
+    if (!runRead) value.runReads = { "Azure/osdu-spi-partition": false };
+    return value;
+  };
+
+  it.each([
+    ["S1", input(["partition"]), "complete", 0, []],
+    [
+      "S2",
+      input(["partition"], (_service, _repo, read) => {
+        read.codeowners = true;
+      }),
+      "complete",
+      1,
+      [],
+    ],
+    [
+      "S3",
+      input(["open", "capped"], (service, _repo, read) => {
+        if (service === "open") read.codeowners = true;
+        else read.pathRead = "cut";
+      }),
+      "partial",
+      1,
+      ["capped"],
+    ],
+    [
+      "S4",
+      input(["capped"], (_service, _repo, read) => {
+        read.pathRead = "cut";
+      }),
+      "unknown",
+      0,
+      ["capped"],
+    ],
+  ] as const)(
+    "S rows %s bind the opener count to complete or partial evidence",
+    (_id, value, state, proved, forks) => {
+      expect(proofOf(value)).toMatchObject({
+        at: "2026-12-10T08:00:00.000Z",
+        proved,
+        coverage: { state, forks: [...forks] },
+      });
+    },
+  );
+
+  it("S5 names a scheduled fork whose Template row is absent", () => {
+    const value = input(["missing"]);
+    value.rows = [];
+    expect(proofOf(value)).toMatchObject({
+      proved: 0,
+      coverage: { state: "unknown", reason: "missing: not read", forks: ["missing"] },
+    });
+  });
+
+  it.each([
+    ["S6", flying(), "sync in flight"],
+    ["S7", flying(false), "run not read"],
+  ] as const)("%s leaves a running member unsettled in the proof", (_id, value, reason) => {
+    expect(proofOf(value).coverage).toEqual({
+      state: "unknown",
+      reason: `partition: ${reason}`,
+      forks: ["partition"],
+    });
+  });
+
+  it("S8 ignores an unread opener outside the displayed slot", () => {
+    const value = input(["early", "late"], (service, repo, read) => {
+      repo.syncCrons = [service === "early" ? "0 8 * * *" : "0 9 * * *"];
+      if (service === "early") read.codeowners = true;
+      else read.pathRead = "retained";
+    });
+    expect(proofOf(value)).toMatchObject({
+      proved: 1,
+      coverage: { state: "complete", forks: [] },
+    });
+  });
+
+  it("S9 keeps stale and capped reasons together", () => {
+    const value = input(["stale", "capped"], (service, _repo, read) => {
+      if (service === "stale") read.head = "old";
+      else read.pathRead = "cut";
+    });
+    expect(proofOf(value).coverage).toEqual({
+      state: "unknown",
+      reason: "stale: stale; capped: not read",
+      forks: ["stale", "capped"],
+    });
+  });
+
+  it("S10 marks the candidate slot unknown when another schedule is invalid", () => {
+    const value = input(["valid", "invalid"], (_service, repo) => {
+      if (repo.repo.endsWith("invalid")) repo.syncCrons = ["not a cron"];
+    });
+    expect(proofOf(value)).toMatchObject({
+      proved: 0,
+      coverage: {
+        state: "unknown",
+        reason: "schedule not all read",
+        forks: ["invalid"],
+      },
+    });
+  });
+
+  it("S11 binds the proof's time to the predicted scheduled row", () => {
+    expect(proofOf(input(["bound"])).at).toBe("2026-12-10T08:00:00.000Z");
+  });
+
+  it.each(["S12", "L"] as const)("%s has no proof when the schedule is unread", () => {
+    const value = input(["unknown"], (_service, repo) => {
+      delete repo.syncCrons;
+    });
+    expect(predictNextSync(value)).not.toHaveProperty("proof");
+  });
+
+  it("S13 keeps a manual-only schedule apart from unread schedules", () => {
+    const result = predictNextSync(
+      input(["manual"], (_service, repo) => {
+        repo.syncCrons = [];
+      }),
+    );
+    expect(result).not.toHaveProperty("proof");
+    expect(result.reason).toBe("Sync Template is manual-only");
+  });
+
+  it("S14 leaves proved retry evidence outside the scheduled opener count", () => {
+    expect(proofOf(input(["retry"]))).toMatchObject({
+      proved: 0,
+      coverage: { state: "complete", forks: [] },
+    });
+  });
+
+  it("S15 proves an exact figure independently of rollout work", () => {
+    const value = input(["exact"], (_service, _repo, read) => {
+      read.codeowners = true;
+    });
+    expect(proofOf(value)).toMatchObject({
+      proved: 1,
+      coverage: { state: "complete", forks: [] },
+    });
+  });
+
+  it.each([
+    [
+      "D1",
+      input(["early", "late"], (service, repo) => {
+        if (service === "late") {
+          repo.syncCrons = ["0 9 * * *"];
+          repo.prs = [pr(service)];
+        }
+      }),
+      "An open template PR keeps the clock hot",
+    ],
+    [
+      "D2",
+      input(["open"], (_service, _repo, read) => {
+        read.codeowners = true;
+      }),
+      "The sync opens 1 template PR",
+    ],
+    [
+      "D3",
+      input(["rewrite"], (service, repo, read) => {
+        repo.prs = [pr(service)];
+        read.paths = [".github/settings.yml"];
+      }),
+      "An open template PR will get a new head and Validation will re-run",
+    ],
+  ] as const)("%s gives the window an independent deadline reason", (_id, value, reason) => {
+    expect(proofOf(value).deadline).toBe(reason);
+  });
+});
