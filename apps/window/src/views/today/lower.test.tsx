@@ -37,8 +37,14 @@ async function drawn(rows: React.ReactNode) {
   const tips = [...container.querySelectorAll(".yours-row [data-tip]")].map((tip) =>
     tip.getAttribute("data-tip"),
   );
+  const gaps = [...container.querySelectorAll<HTMLElement>(".yours-row .today-gap")].map(
+    (gap) => gap.dataset.tip,
+  );
+  const deadlines = [...container.querySelectorAll<HTMLElement>(".yours-row .yours-due")].map(
+    (deadline) => deadline.dataset.tip,
+  );
   await act(async () => root.unmount());
-  return { cells, tips };
+  return { cells, deadlines, gaps, tips };
 }
 
 type Counts = TodaySummary["history"]["rows"][number]["counts"];
@@ -261,6 +267,15 @@ it.each([
   if (!upstream || !door) throw new Error("The fleet has Upstream and Template");
   upstream.notRead = [...notRead];
   door.notRead = [...notRead];
+  scheduled(
+    body,
+    notRead.length
+      ? {
+          ...complete(),
+          coverage: { state: "unknown", reason: "legal: not read", forks: ["legal"] },
+        }
+      : complete(),
+  );
   const { cells } = await drawn(automationRows(body, new Set()).rows);
   expect(cells.map(([, what, status]) => [what, status])).toEqual([
     ["Upstream sync", sync],
@@ -277,28 +292,259 @@ it("a scheduled row whose figure core did not send is not zero", async () => {
   expect(cells.map(([, , status]) => status)).toEqual(["?behind", "?to dispatch"]);
 });
 
+const TEMPLATE_AT = "2026-11-07T08:00:00.000Z";
+type ScheduledProof = {
+  at?: string;
+  proved: number;
+  coverage: {
+    state: "complete" | "partial" | "unknown";
+    reason: string;
+    forks: readonly string[];
+  };
+  deadline?: string;
+};
+function scheduled(
+  body: ViewSnapshot,
+  proof?: ScheduledProof,
+): NonNullable<
+  NonNullable<
+    Extract<
+      NonNullable<ViewSnapshot["briefing"]["places"]>[number]["visual"],
+      { kind: "rollout" }
+    >["projection"]
+  >["nextSync"]
+> {
+  const engineering = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (engineering?.kind !== "rollout" || !engineering.projection)
+    throw new Error("6 Nov has its Template projection");
+  const next = {
+    at: TEMPLATE_AT,
+    hot: false,
+    opens: proof?.proved ?? 0,
+    reason: "legacy prediction",
+    forks: [],
+    ...(proof
+      ? {
+          proof: {
+            ...proof,
+            coverage: { ...proof.coverage, forks: [...proof.coverage.forks] },
+          },
+        }
+      : {}),
+  };
+  engineering.projection.nextSync = next;
+  return next;
+}
+function complete(proved = 0, deadline?: string): ScheduledProof {
+  return {
+    at: TEMPLATE_AT,
+    proved,
+    coverage: { state: "complete", reason: "all opener evidence read", forks: [] },
+    ...(deadline ? { deadline } : {}),
+  };
+}
+
 it.each([
-  ["a proved scheduled opener", 1, 1, "1to dispatch"],
-  ["a manual dispatch alone", 1, 0, "0to dispatch"],
-])("Automation counts %s", async (_case, dispatches, opens, status) => {
+  ["a proved scheduled opener", 1, "1to dispatch"],
+  ["a manual dispatch alone", 0, "0to dispatch"],
+])("Automation counts %s", async (_case, opens, status) => {
+  const body = recorded();
+  scheduled(body, complete(opens));
+  const { cells } = await drawn(automationRows(body, new Set()).rows);
+  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(status);
+});
+
+it.each([
+  ["S1", complete(), "0to dispatch", undefined],
+  ["S2", complete(3, "The sync opens 3 template PRs"), "3to dispatch", undefined],
+  [
+    "S3",
+    {
+      ...complete(2),
+      coverage: {
+        state: "partial" as const,
+        reason: "capped: not read",
+        forks: ["capped"],
+      },
+    },
+    "2+to dispatch",
+    "capped: not read",
+  ],
+  [
+    "S4",
+    {
+      ...complete(),
+      coverage: {
+        state: "unknown" as const,
+        reason: "capped: not read",
+        forks: ["capped"],
+      },
+    },
+    "?to dispatch",
+    "capped: not read",
+  ],
+  [
+    "S5",
+    {
+      ...complete(),
+      coverage: {
+        state: "unknown" as const,
+        reason: "missing: not read",
+        forks: ["missing"],
+      },
+    },
+    "?to dispatch",
+    "missing: not read",
+  ],
+  [
+    "S6",
+    {
+      ...complete(),
+      coverage: {
+        state: "unknown" as const,
+        reason: "legal: sync in flight",
+        forks: ["legal"],
+      },
+    },
+    "?to dispatch",
+    "legal: sync in flight",
+  ],
+  [
+    "S7",
+    {
+      ...complete(),
+      coverage: {
+        state: "unknown" as const,
+        reason: "legal: run not read",
+        forks: ["legal"],
+      },
+    },
+    "?to dispatch",
+    "legal: run not read",
+  ],
+  ["S8", complete(1), "1to dispatch", undefined],
+  [
+    "S9",
+    {
+      ...complete(),
+      coverage: {
+        state: "unknown" as const,
+        reason: "stale: stale; capped: not read",
+        forks: ["stale", "capped"],
+      },
+    },
+    "?to dispatch",
+    "stale: stale; capped: not read",
+  ],
+  [
+    "S10",
+    {
+      ...complete(),
+      coverage: {
+        state: "unknown" as const,
+        reason: "schedule not all read",
+        forks: ["invalid"],
+      },
+    },
+    "?to dispatch",
+    "schedule not all read",
+  ],
+] as const)(
+  "Automation's agreed %s proof draws its figure and coverage",
+  async (_id, proof, status, gap) => {
+    const body = recorded();
+    scheduled(body, proof);
+    const drawnRow = await drawn(automationRows(body, new Set()).rows);
+    expect(drawnRow.cells.find(([, what]) => what === "Template sync")?.[2]).toBe(status);
+    expect(drawnRow.gaps).toEqual(gap ? [`Not read: ${gap}`] : []);
+  },
+);
+
+it.each([
+  ["S11 absent", undefined],
+  ["S11 without a time", complete()],
+  ["S11 for another time", complete()],
+  ["L legacy", undefined],
+] as const)("Automation treats %s as not read", async (_id, proof) => {
+  const body = recorded();
+  const next = scheduled(body, proof);
+  if (_id === "S11 without a time") delete next.proof?.at;
+  if (_id === "S11 for another time")
+    (next.proof as ScheduledProof).at = "2026-11-07T09:00:00.000Z";
+  const { cells, gaps } = await drawn(automationRows(body, new Set()).rows);
+  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("?to dispatch");
+  expect(gaps).toContain("Not read: next sync not read");
+});
+
+it.each([
+  ["S12", "Sync schedule not read"],
+  ["S13", "Sync Template is manual-only"],
+] as const)("Automation has no scheduled %s row", (id, reason) => {
+  const body = recorded();
+  const today = todayOf(body);
+  today.moving = today.moving.filter(({ id }) => id !== "template");
+  scheduled(body, undefined).reason = reason;
+  expect(automationRows(body, new Set()).rows).toHaveLength(1);
+  expect(automationRows(body, new Set()).rows.map(String).join("")).not.toContain(id);
+});
+
+it("S14 keeps a proved retry in its own running row", async () => {
+  const body = recorded();
+  const today = todayOf(body);
+  today.moving = [
+    ...today.moving.filter(({ id }) => id !== "template"),
+    {
+      id: "rerun:legal",
+      label: "legal",
+      place: "engineering",
+      time: "Now",
+      count: 1,
+      names: ["legal"],
+      noun: "Template sync",
+      station: "template",
+      fork: "legal",
+      notRead: [],
+    },
+  ];
+  const { cells } = await drawn(automationRows(body, new Set()).rows);
+  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("1running");
+  expect(cells.filter(([, what]) => what === "Template sync")).toHaveLength(1);
+});
+
+it("S15 never turns the Template door's unrelated gap into opener coverage", async () => {
   const body = recorded();
   const { fleet } = todayOf(body);
   const door = fleet.doors.find(({ id }) => id === "template");
   if (!door) throw new Error("The fleet has Template");
-  door.owed = { dispatch: dispatches, review: 0 };
-  const engineering = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-  if (engineering?.kind !== "rollout" || !engineering.projection)
-    throw new Error("6 Nov has its Template projection");
-  engineering.projection.nextSync = {
-    at: "2026-11-07T08:00:00.000Z",
-    hot: true,
-    opens,
-    reason: opens ? "1 proved opener" : "No scheduled opener",
-    forks: [],
-  };
-  const { cells } = await drawn(automationRows(body, new Set()).rows);
-  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(status);
+  door.notRead = ["legal"];
+  fleet.gaps = [{ ...GAP, text: "legal's rollout" }];
+  scheduled(body, complete(2));
+  const { cells, gaps } = await drawn(automationRows(body, new Set()).rows);
+  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("2to dispatch");
+  expect(gaps).toEqual([]);
 });
+
+it.each([
+  ["D1", "An open template PR keeps the clock hot", "complete" as const],
+  ["D2", "The sync opens 1 template PR", "complete" as const],
+  ["D3", "An open template PR will get a new head and Validation will re-run", "partial" as const],
+] as const)(
+  "Automation's %s deadline is an amber clock independent of coverage",
+  async (_id, deadline, state) => {
+    const body = recorded();
+    scheduled(body, {
+      ...complete(1, deadline),
+      coverage:
+        state === "complete"
+          ? complete().coverage
+          : { state, reason: "legal: stale", forks: ["legal"] },
+    });
+    const { deadlines, gaps } = await drawn(automationRows(body, new Set()).rows);
+    expect(deadlines).toHaveLength(1);
+    expect(deadlines[0]).toContain(deadline);
+    expect(gaps).toHaveLength(state === "partial" ? 1 : 0);
+  },
+);
 
 it.each([
   ["an unknown fork", "unknown", true],
@@ -306,36 +552,19 @@ it.each([
   ["an unread schedule", "nothing", false],
 ] as const)(
   "Automation marks its Template figure partial for %s",
-  async (_case, state, scheduled) => {
+  async (_case, _state, hasSlot) => {
     const body = recorded();
-    const { fleet } = todayOf(body);
-    const door = fleet.doors.find(({ id }) => id === "template");
-    if (!door) throw new Error("The fleet has Template");
-    door.owed = { dispatch: 0, review: 0 };
-    const engineering = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-    if (engineering?.kind !== "rollout" || !engineering.projection)
-      throw new Error("6 Nov has its Template projection");
-    const reason = scheduled
+    const reason = hasSlot
       ? "Some forks were not read; they are not counted"
       : "Sync schedule not read";
-    engineering.projection.nextSync = {
-      ...(scheduled ? { at: "2026-11-07T08:00:00.000Z" } : {}),
-      hot: true,
-      opens: 0,
-      reason,
-      forks: [
-        {
-          service: "legal",
-          state,
-          opener: false,
-          reason:
-            state === "unknown" ? "not read" : state === "stale" ? "stale" : "nothing to stage",
-        },
-      ],
-    };
+    const next = scheduled(body, {
+      ...complete(),
+      coverage: { state: "unknown", reason, forks: ["legal"] },
+    });
+    if (!hasSlot) delete next.proof;
     const { cells, tips } = await drawn(automationRows(body, new Set()).rows);
     expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("?to dispatch");
-    expect(tips.some((tip) => tip?.includes(reason))).toBe(true);
+    expect(tips.some((tip) => tip?.includes(hasSlot ? reason : "next sync not read"))).toBe(true);
   },
 );
 
@@ -351,9 +580,10 @@ it.each([
   if (read) door.owed = { dispatch: 0, review: 0 };
   else delete door.owed;
   body.briefing.lines = [];
+  scheduled(body, read ? complete() : undefined);
   const { cells, tips } = await drawn(automationRows(body, new Set()).rows);
   expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(says);
-  expect(tips.some((tip) => tip?.includes("Template coverage not read"))).toBe(!read);
+  expect(tips.some((tip) => tip?.includes("next sync not read"))).toBe(!read);
 });
 
 const held = (fork: string, change: Partial<CanWaitCause["forks"][number]> = {}) =>

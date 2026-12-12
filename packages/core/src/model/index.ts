@@ -177,6 +177,9 @@ export function buildModel(
                 templateMarkerRead(githubRecords, repo, "read"),
               ]),
             ),
+            runReads: Object.fromEntries(
+              forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
+            ),
           }
         : {}),
       repoReadAt,

@@ -458,6 +458,18 @@ export const TemplateProjectionSchema = z.strictObject({
           approvalDismissed: z.boolean().optional(),
         }),
       ),
+      proof: z
+        .strictObject({
+          at: ObservedAtSchema.optional(),
+          proved: z.int().nonnegative(),
+          coverage: z.strictObject({
+            state: z.enum(["complete", "partial", "unknown"]),
+            reason: z.string(),
+            forks: z.array(IdentifierSchema),
+          }),
+          deadline: z.string().optional(),
+        })
+        .optional(),
     })
     .optional(),
   /** The status line's state and when it began (T4). */

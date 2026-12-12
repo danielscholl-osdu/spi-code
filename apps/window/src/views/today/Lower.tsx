@@ -9,7 +9,7 @@ import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { clockTime } from "../../time.js";
 import { environmentGap, flowCells, forksWord, gapSelection } from "./fleet.js";
-import { Ago, ForkName, PlaceLink, Relative, Row, Status, type StatusPair } from "./parts.js";
+import { Ago, Due, ForkName, PlaceLink, Relative, Row, Status, type StatusPair } from "./parts.js";
 
 type Moving = TodaySummary["moving"][number];
 type Today = Pick<ViewSnapshot, "briefing">;
@@ -206,23 +206,17 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
     : cells?.doors.find(({ id }) => id === "template");
   const template = snapshot.briefing.places?.find(({ place }) => place === "engineering")?.visual;
   const nextSync = template?.kind === "rollout" ? template.projection?.nextSync : undefined;
+  const proof = !sync && row.at && nextSync?.proof?.at === row.at ? nextSync.proof : undefined;
   const n = sync
     ? fleet?.stations.find(({ id }) => id === "upstream")?.behind?.length
-    : (nextSync?.opens ?? fleet?.doors.find(({ id }) => id === "template")?.owed?.dispatch);
+    : proof?.proved;
   const word = sync ? "behind" : "to dispatch";
-  const predictionPartial =
-    !sync &&
-    nextSync !== undefined &&
-    (nextSync.at === undefined ||
-      nextSync.forks.some(({ state }) => state === "unknown" || state === "stale"));
-  const gap =
-    (!sync && nextSync?.hot ? nextSync.reason : undefined) ??
-    cell?.gap?.text ??
-    (n === undefined
-      ? sync
-        ? "how far each fork is behind"
-        : "what Template has to dispatch"
-      : undefined);
+  const templatePartial = proof?.coverage.state !== "complete";
+  const gap = sync
+    ? (cell?.gap?.text ?? (n === undefined ? "how far each fork is behind" : undefined))
+    : proof && !templatePartial
+      ? undefined
+      : (proof?.coverage.reason ?? "next sync not read");
   return (
     <Row
       data={{ "data-row": row.id }}
@@ -236,10 +230,7 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
         <Status
           pairs={[
             {
-              n:
-                n === undefined
-                  ? "?"
-                  : figure(n, predictionPartial || (!nextSync && gap !== undefined)),
+              n: n === undefined ? "?" : figure(n, sync ? gap !== undefined : templatePartial),
               word,
             },
           ]}
@@ -247,7 +238,15 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
       }
       gap={gap ? { what: gap, selection: cell?.gap?.selection } : undefined}
       open={<Place id={row.place} />}
-      when={row.at ? <Relative at={row.at} /> : null}
+      when={
+        row.at ? (
+          proof?.deadline ? (
+            <Due at={row.at} tone="warn" reason={proof.deadline} />
+          ) : (
+            <Relative at={row.at} />
+          )
+        ) : null
+      }
     />
   );
 }
