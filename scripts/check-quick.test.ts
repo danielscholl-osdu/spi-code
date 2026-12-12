@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 
@@ -548,3 +548,70 @@ it.each(["--quick", "--as-is", "--shifted"])(
     expect(repo.calls()).toEqual([]);
   },
 );
+
+it("--quick defaults VITEST_MAX_WORKERS to 3 without overriding explicit values or full passes", () => {
+  const repo = fixture();
+  repo.write(
+    "record.mjs",
+    `import { appendFileSync } from "node:fs";
+appendFileSync("workers.log", JSON.stringify({ args: process.argv.slice(2), workers: process.env.VITEST_MAX_WORKERS ?? "" }) + "\\n");
+`,
+  );
+  repo.write("scripts/tool.ts");
+  repo.commit();
+  const readWorkers = () =>
+    readFileSync(join(repo.directory, "workers.log"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { args: string[]; workers: string })
+      .filter((entry) => entry.args[0] === "test")
+      .map((entry) => entry.workers);
+
+  const quickDefault = repo.checkWith({ VITEST_MAX_WORKERS: "" }, "--quick");
+  expect(quickDefault.status, quickDefault.stdout + quickDefault.stderr).toBe(0);
+  expect(readWorkers()).toEqual(["3"]);
+
+  rmSync(join(repo.directory, "workers.log"));
+  const quickExplicit = repo.checkWith({ VITEST_MAX_WORKERS: "5" }, "--quick");
+  expect(quickExplicit.status, quickExplicit.stdout + quickExplicit.stderr).toBe(0);
+  expect(readWorkers()).toEqual(["5"]);
+
+  rmSync(join(repo.directory, "workers.log"));
+  const asIs = repo.checkWith({ VITEST_MAX_WORKERS: "" }, "--as-is");
+  expect(asIs.status, asIs.stdout + asIs.stderr).toBe(0);
+  expect(readWorkers()).toEqual([""]);
+}, 90_000);
+
+it("falls back to HOME/.bun/bin/bun when an older bun precedes it on PATH, and still refuses when absent", () => {
+  const repo = fixture();
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const oldBin = join(repo.directory, "old-bin");
+  const fakeHome = join(repo.directory, "home");
+  const homeBunDir = join(fakeHome, ".bun", "bin");
+  mkdirSync(oldBin, { recursive: true });
+  writeFileSync(join(oldBin, "bun"), "#!/bin/sh\necho 1.3.3\n", { mode: 0o755 });
+  const envBase = {
+    [pathKey]: `${oldBin}${delimiter}${process.env[pathKey] ?? ""}`,
+    HOME: fakeHome,
+  };
+
+  const refused = repo.checkWith(envBase, "--static");
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain("Bun >= 1.3.13 required for record-sweep tests; found 1.3.3");
+  expect(repo.calls()).toEqual([]);
+
+  mkdirSync(homeBunDir, { recursive: true });
+  writeFileSync(join(homeBunDir, "bun"), "#!/bin/sh\necho 1.3.13\n", { mode: 0o755 });
+  repo.write(
+    "record.mjs",
+    `import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+const bunVersion = process.argv[2] === "lint" ? execFileSync("bash", ["-c", "bun --version"], { encoding: "utf8" }).trim() : "";
+appendFileSync("calls.log", JSON.stringify({ args: process.argv.slice(2), shifted: bunVersion }) + "\\n");
+`,
+  );
+
+  const recovered = repo.checkWith(envBase, "--static");
+  expect(recovered.status, recovered.stdout + recovered.stderr).toBe(0);
+  expect(repo.calls()[0]).toEqual({ args: ["lint"], shifted: "1.3.13" });
+}, 90_000);

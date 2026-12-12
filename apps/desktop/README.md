@@ -7,7 +7,7 @@ no network server is started.
 
 ```sh
 pnpm --filter @spi-code/desktop start      # unpackaged, against the real host
-SPI_CODE_SMOKE_REPORT=/tmp/spi-code-smoke.json pnpm --filter @spi-code/desktop smoke
+pnpm --filter @spi-code/desktop smoke      # unpackaged smoke -> build/smoke-local/smoke.json
 pnpm run package:mac                       # unsigned arm64 DMG and ZIP
 pnpm run package:win                       # x64 NSIS installer and ZIP
 ```

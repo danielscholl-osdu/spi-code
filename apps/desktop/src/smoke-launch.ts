@@ -35,7 +35,24 @@ export function launchSmoke(
   }
 }
 
+export function defaultSmokeReportPath(moduleUrl: string = import.meta.url): string {
+  return fileURLToPath(new URL("../build/smoke-local/smoke.json", moduleUrl));
+}
+
+export function unbundledSmokeArgs(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  moduleUrl: string = import.meta.url,
+): string[] {
+  const hasFlag = argv.some((arg) => arg === "--smoke-report" || arg.startsWith("--smoke-report="));
+  const hasEnv = Object.entries(env).some(
+    ([key, value]) => key.toUpperCase() === "SPI_CODE_SMOKE_REPORT" && value !== undefined,
+  );
+  if (hasFlag || hasEnv) return [".", ...argv];
+  return [".", "--smoke-report", defaultSmokeReportPath(moduleUrl), ...argv];
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { default: electron } = await import("electron");
-  launchSmoke(String(electron), [".", ...process.argv.slice(2)]);
+  launchSmoke(String(electron), unbundledSmokeArgs(process.argv.slice(2)));
 }

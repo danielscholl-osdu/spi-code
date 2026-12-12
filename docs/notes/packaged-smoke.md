@@ -223,6 +223,7 @@ Today's flow draws its narrow rail, turn and arrows as real aria-hidden elements
 
 At a fractional display scale (`--force-device-scale-factor=1.25` or 1.5, which proves a scale without changing Windows settings) a 1 px border reads back as 0.8 or 0.667 px, because Chromium draws it in whole device pixels; the header rule is checked as `rule * devicePixelRatio`. `innerWidth` is rounded while `visualViewport.width` is not (1441.6 at 125%), and DOMRect edges carry float32 noise, so geometry edges allow 0.02 px. Windows sizes the window in whole device pixels, so `innerWidth` reads up to 2 px off the size asked for (902 for 900 at 125%) and the resize waits use `viewportNear`; `setContentSize` throws "conversion failure" on a fractional size, so a flow-width correction goes through `flowViewport`; a pane's CSS bottom can round a device row past the capture, which `stitchPane` clamps; and at 125% a whole window size may never draw Today's 520 centre or Upstream's 840 flow exactly, so the window takes the first size not under it. `pnpm smoke -- --force-device-scale-factor=1.25` runs the whole smoke at 125% unpackaged.
 
-The unbundled smoke writes its report and `views/` beside `$TMPDIR/spi-code-smoke.json`, which every
-worktree on the machine shares; set `SPI_CODE_SMOKE_REPORT` to a path of your own before reading its
-captures, or you may be looking at another worktree's run.
+The unbundled smoke (`pnpm --filter @spi-code/desktop smoke`) defaults `--smoke-report` to
+`apps/desktop/build/smoke-local/smoke.json` (with `views/` beside it) inside the running worktree
+so concurrent worktrees do not overwrite each other's captures; passing `--smoke-report` or setting
+`SPI_CODE_SMOKE_REPORT` overrides that path.
