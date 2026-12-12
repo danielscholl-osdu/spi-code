@@ -157,6 +157,27 @@ export interface QueueItem {
   fingerprint?: string;
 }
 
+export function programPrRow(prClass: PrClass, title: string) {
+  const version =
+    prClass === "release"
+      ? /\brelease\s+v?(\d+(?:\.\d+)+(?:[-+][\dA-Za-z.-]+)?)/i.exec(title)?.[1]
+      : undefined;
+  return {
+    what:
+      prClass === "release"
+        ? version
+          ? `Release ${version}`
+          : "Release PR"
+        : prClass === "dependabot"
+          ? "Dependabot PR"
+          : "Other PR",
+    detail: title,
+    icon: prClass === "release" ? "tag" as const
+      : prClass === "dependabot" ? "bot" as const
+      : "pr" as const,
+  };
+}
+
 export interface Queue {
   items: QueueItem[];
   counts: { p0: number; p1: number; p2: number };

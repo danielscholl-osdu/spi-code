@@ -172,7 +172,7 @@ describe("Watch projection", () => {
       rest: legacy.briefing.rest.filter(({ id }) => id !== "template-pr:248").map(ribItem),
     };
     expect(legacy.briefing.rest.find(({ id }) => id === "template-pr:248")).toMatchObject({
-      title: "Release PR #248 chore: release 1.2.1",
+      title: "Release 1.2.1",
       next: "Review the release PR on GitHub; the rollout keeps its target.",
     });
     // Bound time units change typography, not the frozen rib's words.

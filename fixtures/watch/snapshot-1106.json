@@ -652,8 +652,10 @@
         "id": "waiting:template-pr:263",
         "section": "waiting",
         "subject": "osdu-spi",
-        "headline": "Release PR #263 chore: release 1.5.0",
-        "what": "Release PR #263 chore: release 1.5.0",
+        "headline": "Release 1.5.0",
+        "what": "Release 1.5.0",
+        "detail": "chore: release 1.5.0",
+        "icon": "tag",
         "status": [
           {
             "n": 1,
@@ -2529,7 +2531,7 @@
         "rung": 1,
         "cls": "GATE",
         "scope": "osdu-spi",
-        "title": "Release PR #263 chore: release 1.5.0",
+        "title": "Release 1.5.0",
         "sub": "review required · 16d",
         "cause": "Release PR #263 chore: release 1.5.0 · review required.",
         "effect": "This release stays on osdu-spi; the rollout keeps its target.",
@@ -10481,7 +10483,7 @@
           "scope": [],
           "itemIds": ["template-pr:263"],
           "verb": "Review on GitHub",
-          "text": "Release PR #263 chore: release 1.5.0"
+          "text": "Release 1.5.0"
         }
       ]
     },
@@ -11064,7 +11066,7 @@
             "rung": 1,
             "cls": "GATE",
             "scope": "osdu-spi",
-            "title": "Release PR #263 chore: release 1.5.0",
+            "title": "Release 1.5.0",
             "sub": "review required · 16d",
             "cause": "Release PR #263 chore: release 1.5.0 · review required.",
             "effect": "This release stays on osdu-spi; the rollout keeps its target.",

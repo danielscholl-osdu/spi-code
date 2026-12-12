@@ -35,7 +35,7 @@ import type { LineModel } from "../model/lines.js";
 import { heldRadar } from "../attention.js";
 import { type SyncSplit, syncSplit } from "../model/upstream.js";
 import { type Actor, type ItemClass, itemClass, nextActor, nextText, verbOf } from "../model/next.js";
-import type { QueueItem, Rung } from "../model/queue.js";
+import { programPrRow, type QueueItem, type Rung } from "../model/queue.js";
 import type { Verdict } from "../model/radar.js";
 import { toolchainScopes } from "../model/toolchain.js";
 import { nextFire, toCrons } from "../model/schedule.js";
@@ -740,6 +740,14 @@ function describe(
     return {
       title: `${plural(item.effects.length, "upstream MR")} not ported`,
       sub: [fact(item, "tree"), ago].filter(Boolean).join(" · "),
+    };
+  }
+  if (item.kind === "template-pr" && item.prClass && item.prTitle) {
+    const row = programPrRow(item.prClass, item.prTitle);
+    const rest = item.text.split(" · ").slice(1);
+    return {
+      title: row.what,
+      sub: [...rest, item.note?.replace(" behind", " held"), ago].filter(Boolean).join(" · "),
     };
   }
   const [lead = item.text, ...rest] = item.text.split(" · ");
