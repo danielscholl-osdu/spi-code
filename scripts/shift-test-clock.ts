@@ -12,9 +12,15 @@ const offset = 400 * 24 * 60 * 60 * 1_000;
 // Keep real timers and a ticking clock without a Proxy trap on every Date call.
 function ShiftedDate(this: unknown, ...args: unknown[]): Date | string {
   if (!new.target) return new RealDate(RealDate.now() + offset).toString();
-  if (args.length === 0) return new RealDate(RealDate.now() + offset);
-  if (args.length === 1) return new RealDate(args[0] as string | number | Date);
-  return Reflect.construct(RealDate, args, new.target === ShiftedDate ? RealDate : new.target);
+  if (new.target === ShiftedDate) {
+    if (args.length === 0) return new RealDate(RealDate.now() + offset);
+    if (args.length === 1) return new RealDate(args[0] as string | number | Date);
+  }
+  return Reflect.construct(
+    RealDate,
+    args.length ? args : [RealDate.now() + offset],
+    new.target === ShiftedDate ? RealDate : new.target,
+  );
 }
 Object.setPrototypeOf(ShiftedDate, RealDate);
 ShiftedDate.prototype = RealDate.prototype;

@@ -66,7 +66,10 @@ function pages(
 ) {
   if (edits.length === 0 && amend === undefined) {
     const cached = basePages.get(sweep);
-    if (cached) return cached;
+    if (cached) {
+      if (!cached.views.has(fork)) throw new Error(`The ${sweep} sweep lacks ${fork}`);
+      return cached;
+    }
   }
   const nov16 = sweep === "16 Nov";
   const facts: Facts = nov16
