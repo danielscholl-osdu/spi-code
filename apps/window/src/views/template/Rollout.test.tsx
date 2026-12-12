@@ -322,19 +322,26 @@ it("draws an old snapshot without the optional facts and without errors", async 
   errors.mockRestore();
 });
 
-it("draws a retained step and leaves an absent step cell empty", async () => {
+it("draws a retained step, marks a target without one, and leaves any other absent step cell empty", async () => {
   await mount(
     inState("waves", (projection) => {
-      const missing = projection.changes?.[0];
-      if (!missing) throw new Error("waves has changes");
-      delete missing.step;
-      projection.changes = [missing, { ...structuredClone(missing), step: "+7" }];
+      const target = projection.changes?.[0];
+      if (!target?.target) throw new Error("waves has a target change");
+      delete target.step;
+      const other = { ...structuredClone(target), title: "docs: other", target: false };
+      projection.changes = [target, other, { ...structuredClone(target), step: "+7" }];
     }),
   );
 
-  const cells = all(".rollout-step");
-  expect(cells[0]?.textContent).toBe("");
-  expect(cells[1]?.textContent).toContain("+7");
+  const cells = all(".rollout-step").map((cell) => ({
+    step: cell.textContent,
+    marks: [...cell.querySelectorAll(".rollout-mark")].map((mark) => mark.getAttribute("title")),
+  }));
+  expect(cells).toEqual([
+    { step: "", marks: ["The target"] },
+    { step: "", marks: [] },
+    { step: "+7", marks: ["The target"] },
+  ]);
 });
 
 /** The 6 Nov snapshot with 16 Nov's slots, and with them 16 Nov's projection when asked. */
