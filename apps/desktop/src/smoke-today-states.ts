@@ -804,11 +804,12 @@ async function assertLowerRows(
         for (const part of [".today-tile svg", ".yours-where", ".yours-what", ".yours-n1 b", ".yours-n1 > span", ".yours-open > *"])
           if (!visible(row.querySelector(part))) faults.push(name + " does not draw " + part);
         const mark = row.querySelector(".yours-when > .today-gap");
-        const pair = row.querySelector(".yours-n1")?.getBoundingClientRect();
+        const cell = mark?.parentElement;
+        const top = cell?.getBoundingClientRect().top;
         const box = mark?.getBoundingClientRect();
         if (row.querySelector(".yours-status .today-gap")) faults.push(name + " puts its not-read mark in Status");
-        if (box && pair && (box.top < pair.top - 1 || box.bottom > pair.bottom + 1))
-          faults.push(name + " puts its not-read mark off its first line");
+        if (box && cell && (box.top < top - 1 || box.bottom > top + parseFloat(getComputedStyle(cell).lineHeight) + 1))
+          faults.push(name + " puts its not-read mark off When's line");
         const lines = new Set([...row.querySelectorAll(".yours-open > *")].flatMap(part => {
           const range = document.createRange();
           range.selectNodeContents(part);
@@ -995,16 +996,16 @@ async function assertTodayRowBounds(
         faults.push(row.id + " second Status pair is missing");
       const open = drawn.querySelector(":scope > .yours-open")?.querySelector("a,button");
       const mark = drawn.querySelector(":scope > .yours-when > .today-gap");
-      const firstPair = drawn.querySelector(".yours-status .yours-n1");
       if (row.gap !== !!mark) faults.push(row.id + " not-read mark is " + (mark ? "unexpected" : "missing"));
       if (drawn.querySelector(".yours-status .today-gap")) faults.push(row.id + " not-read mark is in Status");
-      if (mark && firstPair) {
+      if (mark) {
         const markBox = mark.getBoundingClientRect();
-        const line = firstPair.getBoundingClientRect();
+        const cell = mark.parentElement;
+        const top = cell.getBoundingClientRect().top;
         const time = mark.nextElementSibling?.getBoundingClientRect();
-        const edge = time ? time.left : mark.parentElement.getBoundingClientRect().right;
-        if (markBox.top < line.top - .5 || markBox.bottom > line.bottom + .5)
-          faults.push(row.id + " not-read mark is not on the first pair's line");
+        const edge = time ? time.left : cell.getBoundingClientRect().right;
+        if (markBox.top < top - .5 || markBox.bottom > top + parseFloat(getComputedStyle(cell).lineHeight) + .5)
+          faults.push(row.id + " not-read mark is not on When's line");
         if (markBox.right > edge + .5 || markBox.right < edge - 10)
           faults.push(row.id + " not-read mark is not right before When");
       }
