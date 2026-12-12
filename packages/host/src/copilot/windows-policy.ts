@@ -178,14 +178,20 @@ async function readCandidate(path: string, deadline: number) {
   for (let attempt = 0; ; attempt++) {
     const left = deadline - performance.now();
     if (left <= 0) throw new WindowsCompileDeadline();
+    const signal = AbortSignal.timeout(Math.ceil(left));
     try {
-      const bytes = await readFile(path, { signal: AbortSignal.timeout(Math.ceil(left)) });
+      const bytes = await readFile(path, { signal });
       const digest = createHash("sha256").update(bytes).digest("hex");
       return { compiled: JSON.parse(bytes.toString("utf8")) as unknown, digest };
     } catch {
-      if (attempt === 0) await delay(Math.min(partialWriteRetryMs, left));
-      else if (performance.now() >= deadline) throw new WindowsCompileDeadline();
-      else return;
+      if (signal.aborted || performance.now() >= deadline) throw new WindowsCompileDeadline();
+      if (attempt === 0) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw new WindowsCompileDeadline();
+        await delay(Math.min(partialWriteRetryMs, remaining));
+      } else {
+        return;
+      }
     }
   }
 }
