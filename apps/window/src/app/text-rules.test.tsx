@@ -37,19 +37,30 @@ const templateProjection = (body: ViewSnapshot | undefined) => {
 
 shellHooks();
 
-it("starts Today headlines in sentence case on every fixture", () => {
+it("starts Today headlines in sentence case, except written Backlog prefixes", () => {
   const lowercase = /^\p{P}*\p{Ll}/u;
   const identifier = /^\p{P}*(?:[a-f0-9]{7,40}\b|[`@]|[\p{Ll}\d]+(?:[./_:-][\p{L}\d]|\p{Lu}))/u;
+  const conventional = /^[\p{L}][\p{L}\d_-]*(?:\([^()\r\n]+\))?!?:/u;
   const recorded = {
     name: "snapshot-1116.json",
     body: ViewSnapshotSchema.parse(JSON.parse(snapshot1116)),
   };
   for (const { name, body } of [...snapshots, recorded]) {
-    const rows = [...(body.briefing.lines ?? []), ...(body.briefing.today?.causes?.rows ?? [])];
+    const rows = [
+      ...(body.briefing.lines ?? []).map(({ headline }) => ({ headline, backlog: false })),
+      ...(body.briefing.today?.causes?.rows ?? []).map(({ headline }) => ({
+        headline,
+        backlog: true,
+      })),
+    ];
     expect(
       rows
-        .map(({ headline }) => headline)
-        .filter((text) => lowercase.test(text) && !identifier.test(text)),
+        .map(({ headline, backlog }) => ({ text: headline, backlog }))
+        .filter(
+          ({ text, backlog }) =>
+            lowercase.test(text) && !identifier.test(text) && !(backlog && conventional.test(text)),
+        )
+        .map(({ text }) => text),
       name,
     ).toEqual([]);
   }
