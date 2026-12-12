@@ -125,6 +125,7 @@ export function startHost(options: HostOptions) {
       return (await resolveExec()).runText(cmd, args, opts);
     },
   };
+  const scopes = new ScopeRegistry(ctx.fleet.services);
   const watch = new WatchRoutes({
     db: () => db,
     fleet: watchFleet(ctx),
@@ -134,6 +135,7 @@ export function startHost(options: HostOptions) {
     onError: console.error,
     requestSweep: (request) => setup.requestSweep(request),
     sweepProgress: () => setup.progress,
+    onResolvedServices: (services) => scopes.replaceServices(services),
   });
   const budget = new GraphqlBudget(ctx.clock);
   // Setup gates Watch: the SweepService writes through watch.sweeper() so commits reach the subscriber.
@@ -292,7 +294,7 @@ export function startHost(options: HostOptions) {
     db,
     storePath,
     env,
-    scopes: new ScopeRegistry(ctx.fleet.services),
+    scopes,
     savedSweep: watch.savedSweep,
     git: memo(async () => {
       if (stub) throw new Error("Threads are unavailable in stub mode.");

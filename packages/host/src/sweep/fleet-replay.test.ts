@@ -22,10 +22,12 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { WatchRoutes } from "../process/routes.js";
+import { ScopeRegistry } from "../scopes/registry.js";
 import { createLeaseStore } from "../store/leases.js";
 import { createSeenStore } from "../store/seen.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
+import { ThreadRoutes } from "../threads/routes.js";
 import { baselineItems } from "../watch/seen.js";
 import { SweepService } from "./service.js";
 
@@ -88,52 +90,7 @@ const onError = (error: unknown) => {
 };
 
 async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHistory = false) {
-  const state = structuredClone(captured);
-  const { facts, reads } = state;
-  const discovery = facts.fleet.data;
-  const dataset = facts.github.data?.repos[repo];
-  if (!discovery || !dataset) throw new Error("Missing captured membership or repository");
-  if (withHistory) {
-    for (const repository of [repo, "Azure/osdu-spi-unit"]) {
-      const runs = facts.runs.data?.[repository];
-      const run = runs?.main[0];
-      if (!runs || !run) throw new Error(`Missing captured run for ${repository}`);
-      runs.sync = [
-        {
-          ...run,
-          name: "Sync Upstream",
-          path: ".github/workflows/sync.yml",
-          createdAt: new Date(now.getTime() - 2 * 3_600_000).toISOString(),
-          updatedAt: new Date(now.getTime() - 3_600_000).toISOString(),
-        },
-      ];
-    }
-  }
-  if (mode === "unknown") discovery.vars[repo] = null;
-  if (mode === "missed") {
-    dataset.prs = [];
-    dataset.prsUnread = true;
-  }
-  if (mode === "capped") dataset.openPrs = dataset.prs.length + 1;
-  if ((mode === "missed" || mode === "capped") && reads.github) {
-    reads.github = reads.github.map((record) =>
-      record.object !== repo
-        ? record
-        : {
-            ...record,
-            ...(mode === "missed"
-              ? { failure: "Not reachable" }
-              : {
-                  completeness: {
-                    kind: "cut",
-                    reason: "GitHub pull request page limit",
-                    read: dataset.prs.length,
-                    total: dataset.prs.length + 1,
-                  },
-                }),
-          },
-    );
-  }
+  const scopes = new ScopeRegistry(startup.fleet.services);
   const pinned = startup.fleet.forks.filter(({ id }) => id === "unit");
   const options = {
     ctx: startup,
@@ -143,36 +100,94 @@ async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHis
     exec,
     factsSchema,
     onError,
-    ...(mode === "pinned"
-      ? {
-          fleetFiles: { services: "/pinned.json" },
-          readFile: () => JSON.stringify(pinned),
-        }
-      : {}),
     doctor: () => ({ state: "clear" as const, problems: [] }),
   };
-  const routes = new WatchRoutes({ ...options, db: () => db });
-  service = new SweepService({
+  const routes = new WatchRoutes({
     ...options,
-    createSweeper: routes.sweeper(
-      (opts) =>
-        new Sweeper({
-          ...opts,
-          areas: [],
-          cacheSchema,
-          emptyCache,
-          context: (loaded) => resolveSweepContext(opts, loaded).context,
-          persist: {
-            ...opts.persist,
-            load: async () => state,
-          },
-        }),
-    ),
+    db: () => db,
+    onResolvedServices: (services) => scopes.replaceServices(services),
   });
-  expect(await service.start()).toBe(true);
-  const view = service.latest();
-  if (!view) throw new Error("Replay did not save a snapshot");
-  return { view, routes };
+  const rerun = async (
+    nextMode: "pinned" | "unknown" | "missed" | "capped" | undefined = mode,
+    nextWithHistory = withHistory,
+  ) => {
+    await service?.stop();
+    const state = structuredClone(captured);
+    const { facts, reads } = state;
+    const discovery = facts.fleet.data;
+    const dataset = facts.github.data?.repos[repo];
+    if (!discovery || !dataset) throw new Error("Missing captured membership or repository");
+    if (nextWithHistory) {
+      for (const repository of [repo, "Azure/osdu-spi-unit"]) {
+        const runs = facts.runs.data?.[repository];
+        const run = runs?.main[0];
+        if (!runs || !run) throw new Error(`Missing captured run for ${repository}`);
+        runs.sync = [
+          {
+            ...run,
+            name: "Sync Upstream",
+            path: ".github/workflows/sync.yml",
+            createdAt: new Date(now.getTime() - 2 * 3_600_000).toISOString(),
+            updatedAt: new Date(now.getTime() - 3_600_000).toISOString(),
+          },
+        ];
+      }
+    }
+    if (nextMode === "unknown") discovery.vars[repo] = null;
+    if (nextMode === "missed") {
+      dataset.prs = [];
+      dataset.prsUnread = true;
+    }
+    if (nextMode === "capped") dataset.openPrs = dataset.prs.length + 1;
+    if ((nextMode === "missed" || nextMode === "capped") && reads.github) {
+      reads.github = reads.github.map((record) =>
+        record.object !== repo
+          ? record
+          : {
+              ...record,
+              ...(nextMode === "missed"
+                ? { failure: "Not reachable" }
+                : {
+                    completeness: {
+                      kind: "cut",
+                      reason: "GitHub pull request page limit",
+                      read: dataset.prs.length,
+                      total: dataset.prs.length + 1,
+                    },
+                  }),
+            },
+      );
+    }
+    service = new SweepService({
+      ...options,
+      ...(nextMode === "pinned"
+        ? {
+            fleetFiles: { services: "/pinned.json" },
+            readFile: () => JSON.stringify(pinned),
+          }
+        : {}),
+      createSweeper: routes.sweeper(
+        (opts) =>
+          new Sweeper({
+            ...opts,
+            areas: [],
+            cacheSchema,
+            emptyCache,
+            context: (loaded) => resolveSweepContext(opts, loaded).context,
+            persist: {
+              ...opts.persist,
+              load: async () => state,
+            },
+          }),
+      ),
+    });
+    expect(await service.start()).toBe(true);
+    const view = service.latest();
+    if (!view) throw new Error("Replay did not save a snapshot");
+    return view;
+  };
+  const view = await rerun();
+  return { view, routes, scopes, rerun };
 }
 
 function release(view: ViewSnapshot) {
@@ -270,6 +285,119 @@ it("saves and inspects 17 discovered forks from a 13-fork startup fleet", async 
   expect(await routes.savedSweep()?.inspect(id)).toMatchObject({ kind: "station", result: { id } });
 });
 
+it("starts in the saved roster, keeps dropped threads readable, and follows later sweeps", async () => {
+  expect(startup.fleet.forks).toHaveLength(13);
+  const { view, routes, scopes, rerun } = await replay();
+  const services = view.services?.map(({ service }) => service) ?? [];
+  expect(services).toHaveLength(17);
+  for (const service of ["dataset", "secret", "register", "notification"])
+    expect(scopes.lookup(service)?.canStart).toBe(true);
+
+  const restored = new ScopeRegistry(startup.fleet.services);
+  new WatchRoutes({
+    db: () => db,
+    fleet,
+    ctx: startup,
+    appData,
+    exec,
+    onError,
+    onResolvedServices: (next) => restored.replaceServices(next),
+  });
+  expect(
+    restored
+      .list()
+      .filter((scope) => scope.kind === "service" && scope.canStart)
+      .map(({ id }) => id),
+  ).toEqual(
+    scopes
+      .list()
+      .filter((scope) => scope.kind === "service" && scope.canStart)
+      .map(({ id }) => id),
+  );
+
+  const threads = new ThreadRoutes({
+    db,
+    storePath: join(appData, "runs.sqlite"),
+    env: {},
+    scopes,
+    savedSweep: routes.savedSweep,
+    git: async () => {
+      throw new Error("Replay threads must remain in Asking.");
+    },
+    workspaces: () => {
+      throw new Error("Replay threads must remain in Asking.");
+    },
+    runtime: async () => {
+      throw new Error("Replay threads must not call Copilot.");
+    },
+  });
+  const start = async (scope: string) => {
+    const send = vi.fn();
+    await threads.routes["thread.start"]?.(
+      {
+        version: PROTOCOL_VERSION,
+        id: `start-${scope}`,
+        kind: "request",
+        type: "thread.start",
+        payload: { scope },
+      },
+      send,
+    );
+    const message = send.mock.calls[0]?.[0];
+    if (message?.type !== "thread.started") throw new Error("Thread did not start");
+    return message.payload.threadId as string;
+  };
+  try {
+    const threadIds = await Promise.all(services.map(start));
+    const dataset = view.services?.findIndex(({ service }) => service === "dataset");
+    if (dataset === undefined || dataset < 0) throw new Error("Dataset was not discovered");
+    const existing = threadIds[dataset];
+    if (!existing) throw new Error("Dataset thread was not created");
+
+    const pinned = await rerun("pinned");
+    expect(pinned.services?.map(({ service }) => service)).toEqual(["unit"]);
+    expect(scopes.lookup("dataset")?.canStart).toBe(false);
+    expect(
+      scopes
+        .list()
+        .filter((scope) => scope.kind === "service" && scope.canStart)
+        .map(({ id }) => id),
+    ).toEqual(["unit"]);
+
+    const list = vi.fn();
+    threads.routes["threads.list"]?.(
+      {
+        version: PROTOCOL_VERSION,
+        id: "list",
+        kind: "request",
+        type: "threads.list",
+        payload: {},
+      },
+      list,
+    );
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "threads.result",
+        payload: {
+          threads: expect.arrayContaining([
+            expect.objectContaining({
+              id: existing,
+              thread: expect.objectContaining({ scope: "dataset" }),
+            }),
+          ]),
+        },
+      }),
+    );
+    await expect(start("dataset")).rejects.toThrow("Thread scope is unavailable.");
+
+    await rerun();
+    expect(scopes.lookup("dataset")?.canStart).toBe(true);
+    await expect(start("dataset")).resolves.toEqual(expect.any(String));
+  } finally {
+    await threads.stop();
+  }
+});
+
 it("saves the pinned fleet, and inspection uses it even under different startup configuration", async () => {
   const { view } = await replay("pinned");
   expect(view.services?.map(({ service }) => service)).toEqual(["unit"]);
@@ -333,4 +461,16 @@ it("loads an older saved view without changing its projection or inspection rost
   );
   expect(await routes.savedSweep()?.inspect("station:partition:main")).toBeDefined();
   expect(await routes.savedSweep()?.inspect("station:dataset:main")).toBeUndefined();
+  const scopes = new ScopeRegistry(startup.fleet.services);
+  new WatchRoutes({
+    db: () => db,
+    fleet,
+    ctx: startup,
+    appData,
+    exec,
+    onError,
+    onResolvedServices: (services) => scopes.replaceServices(services),
+  });
+  expect(scopes.lookup("partition")?.canStart).toBe(true);
+  expect(scopes.lookup("dataset")).toBeUndefined();
 });

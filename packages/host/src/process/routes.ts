@@ -58,6 +58,7 @@ export interface WatchRoutesOptions {
   readonly onError: (error: unknown) => void;
   readonly requestSweep?: (request: { now?: true | undefined }) => Promise<boolean>;
   readonly sweepProgress?: () => SweepProgress | undefined;
+  readonly onResolvedServices?: (services: readonly ServiceDef[]) => void;
 }
 
 /** The snapshot key a SweepService writes for this context's fleet. */
@@ -184,6 +185,14 @@ export class WatchRoutes {
       const { view, facts, releases, resolvedServices } = snapshot;
       return { view, facts, releases, resolvedServices, reads };
     }, options);
+    if (options.onResolvedServices) {
+      try {
+        const services = this.latest()?.resolvedServices;
+        if (services !== undefined) options.onResolvedServices(services);
+      } catch (error) {
+        options.onError(error);
+      }
+    }
   }
 
   /**
@@ -287,6 +296,9 @@ export class WatchRoutes {
           ...options.persist,
           save: async (state) => {
             await options.persist.save(state);
+            this.options.onResolvedServices?.(
+              state.resolvedServices ?? this.options.ctx.fleet.services,
+            );
             this.publish();
           },
         },
