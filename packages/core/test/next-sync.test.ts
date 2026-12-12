@@ -484,13 +484,24 @@ describe("scheduled row proof", () => {
     });
   });
 
-  it.each([
-    ["S6", flying(), "sync in flight"],
-    ["S7", flying(false), "run not read"],
-  ] as const)("%s leaves a running member unsettled in the proof", (_id, value, reason) => {
-    expect(proofOf(value).coverage).toEqual({
+  it("S6 leaves a running member unsettled in the proof", () => {
+    expect(proofOf(flying()).coverage).toEqual({
       state: "unknown",
-      reason: `partition: ${reason}`,
+      reason: "partition: sync in flight",
+      forks: ["partition"],
+    });
+  });
+
+  it("S7 scopes an unread run to the scheduled row proof", () => {
+    const result = predictNextSync(flying(false));
+    expect(result).toMatchObject({
+      hot: false,
+      reason: "Sync Template is in flight",
+      forks: [{ service: "partition", state: "in-flight" }],
+    });
+    expect(result.proof?.coverage).toEqual({
+      state: "unknown",
+      reason: "partition: run not read",
       forks: ["partition"],
     });
   });
