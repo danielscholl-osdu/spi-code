@@ -8,12 +8,14 @@ import { serviceWork } from "../../src/brief/service-work.js";
 import { JOB_LOG_LIMIT } from "../../src/collect/lifecycle.js";
 import { releaseBodyKey } from "../../src/collect/releases.js";
 import {
+  builtInFleet,
   CORE_LIB_REPO,
   fleetOf,
   GITLAB_EVERY_MS,
   PAST_PR_PAGE,
   RELEASES_EVERY_MS,
   SECURITY_EVERY_MS,
+  type ServiceDef,
   STACK_REPO,
   shortRepo,
 } from "../../src/config.js";
@@ -240,6 +242,34 @@ test("multi-area exec replay accounts for ledger, release, pin and retried Graph
   expect(replay.reads).toEqual(sweeper.reads);
   expect(replay.model).toEqual(sweeper.model);
   expect(progress.length).toBeGreaterThan(0);
+});
+
+test("a full sweep falls back from a schema-invalid startup pin and persists the failure", async () => {
+  const h = harness();
+  const pin = JSON.stringify([{ id: "partition", repo: "owner/partition" }]);
+  const startup = JSON.parse(pin) as ServiceDef[];
+  const ctx = createContext({ ...h.options.ctx, fleet: fleetOf(startup) });
+  let saved: SweepState<ReturnType<typeof emptyCache>> | undefined;
+  const sweeper = createSweeper({
+    ...h.options,
+    ctx,
+    fleetFiles: { services: "/services", rollout: "/rollout" },
+    readFile: (path) => (path === "/services" ? pin : JSON.stringify({ schema: 1, lanes: 1 })),
+    persist: {
+      load: h.options.persist.load,
+      save: async (state) => {
+        saved = structuredClone(state);
+        await h.options.persist.save(state);
+      },
+    },
+  });
+
+  await expect(sweeper.sweep()).resolves.toBeUndefined();
+  expect(saved?.resolvedServices).toEqual(builtInFleet(null));
+  expect(saved?.reads.fleet?.find((read) => read.object === "/services")).toMatchObject({
+    object: "/services",
+    failure: expect.stringContaining("upstream"),
+  });
 });
 
 test("the releases read keeps the body of each open release PR the github area listed", async () => {

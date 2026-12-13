@@ -300,9 +300,12 @@ export function fleetView(
     ? local(files.services, (text) => {
       if (text === null) throw new Error(`${files.services} is not readable`);
       return resolveFleet(data, servicesSchema.parse(JSON.parse(text)));
-    }, previous?.fleet ?? (options.startupFleet
-      ? { services: [...options.startupFleet], source: "file" as const, unresolved: [] }
-      : resolveFleet(undefined)))
+    }, previous?.fleet ?? (() => {
+      const startup = servicesSchema.safeParse(options.startupFleet);
+      return startup.success
+        ? { services: startup.data, source: "file" as const, unresolved: [] }
+        : resolveFleet(undefined);
+    })())
     : resolveFleet(data);
   if (files.rollout) {
     const rollout = local(files.rollout, (text) => ({

@@ -298,8 +298,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       facts.fleet.data ? { ...facts.fleet.data, reads: reads.fleet } : undefined,
       clock.now(), options.fleetFiles, options.ctx.stackRepo, options.ctx.voice);
     view = fleetView({ ...data, reads: records }, options.fleetFiles ?? {}, {
-      now: clock.now(), readFile: options.readFile, previous: view,
-      startupFleet: options.ctx.fleet.services, voice: options.ctx.voice,
+      now: clock.now(), readFile: options.readFile, previous: view, voice: options.ctx.voice,
     });
     return { data, reads: view.reads };
   });
