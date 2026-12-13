@@ -230,7 +230,7 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Backlog once, here and on Ov
       row: `release:${STACK_REPO}`,
       where: "osdu-spi-stack",
       detail: "chore: release 2.2.0 · Upgrade to v2.2.0 waits on it",
-      status: "1open",
+      status: "",
       open: "#529",
       href: pull(529),
     },
