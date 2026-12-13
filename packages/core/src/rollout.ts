@@ -93,7 +93,7 @@ export function parseRollout(text: string, voice: Voice = APP_VOICE): ParsedRoll
   const order = orderingOf(doc.ordering, voice);
   const ordering = order.ordering?.length ? { ordering: order.ordering } : {};
   if (doc.lanes === undefined) return { rollout: { ...ordering }, warnings: order.warnings };
-  if (typeof doc.lanes !== "number" || !Number.isInteger(doc.lanes) || doc.lanes < 1) {
+  if (typeof doc.lanes !== "number" || !Number.isSafeInteger(doc.lanes) || doc.lanes < 1) {
     return {
       rollout: { ...ordering },
       warnings: [
