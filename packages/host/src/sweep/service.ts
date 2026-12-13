@@ -607,7 +607,11 @@ export class SweepService {
                 }),
               ),
               doctor: this.options.doctor(),
-              context: snapshotContext(this.options.ctx, state.resolvedServices),
+              context: snapshotContext(
+                this.options.ctx,
+                state.resolvedServices,
+                state.resolvedRollout,
+              ),
               appData: this.options.appData,
               intervalMs: this.interval,
               cursor: 0,

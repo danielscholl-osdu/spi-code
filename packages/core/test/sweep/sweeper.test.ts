@@ -632,6 +632,7 @@ describe("Sweeper shell", () => {
       cache: sweeper.cache,
       reads: sweeper.reads,
       resolvedServices: h.options.ctx.fleet.services,
+      resolvedRollout: null,
     });
     expect(sweeper.facts.sweep).toMatchObject({ calls: 1, errors: 0 });
     expect(sweeper.reads.github?.[0]?.completeness.kind).toBe("cut");
@@ -833,6 +834,7 @@ describe("Sweeper shell", () => {
       cache: second.cache,
       reads: second.reads,
       resolvedServices: h.options.ctx.fleet.services,
+      resolvedRollout: null,
     });
     second.cache.entries.push("new");
     expect(first.cache.entries).toEqual(["cached"]);

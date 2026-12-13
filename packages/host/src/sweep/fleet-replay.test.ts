@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PROTOCOL_VERSION, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import {
+  buildModel,
   builtInFleet,
   cacheSchema,
   createContext,
@@ -30,6 +31,7 @@ import { createSnapshotStore } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
 import { threadContext } from "../threads/context/provider.js";
 import { ThreadRoutes } from "../threads/routes.js";
+import { snapshotContext } from "../watch/context.js";
 import { baselineItems } from "../watch/seen.js";
 import { SweepService } from "./service.js";
 
@@ -60,6 +62,13 @@ const startup = createContext({
 });
 const fleet = startup.stackRepo;
 const repo = "Azure/osdu-spi-dataset";
+const rollout = {
+  schema: 1,
+  lanes: 5,
+  ordering: [{ service: "search", after: ["storage", "indexer"] }],
+};
+const rolloutText = JSON.stringify(rollout);
+type ReplayMode = "pinned" | "unknown" | "missed" | "capped" | "paced" | "retained-rollout";
 const exec = {
   runJSON: async () => {
     throw new Error("Snapshot replay must not call a forge");
@@ -91,7 +100,7 @@ const onError = (error: unknown) => {
   throw error;
 };
 
-async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHistory = false) {
+async function replay(mode?: ReplayMode, withHistory = false) {
   const knownServices = createKnownServiceStore(db);
   const scopes = new ScopeRegistry(startup.fleet.services, knownServices.list(fleet));
   const pinned = startup.fleet.forks.filter(({ id }) => id === "unit");
@@ -113,10 +122,7 @@ async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHis
       scopes.replaceServices(services);
     },
   });
-  const rerun = async (
-    nextMode: "pinned" | "unknown" | "missed" | "capped" | undefined = mode,
-    nextWithHistory = withHistory,
-  ) => {
+  const rerun = async (nextMode: ReplayMode | undefined = mode, nextWithHistory = withHistory) => {
     await service?.stop();
     const state = structuredClone(captured);
     const { facts, reads } = state;
@@ -145,6 +151,23 @@ async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHis
       dataset.prsUnread = true;
     }
     if (nextMode === "capped") dataset.openPrs = dataset.prs.length + 1;
+    if (nextMode === "paced" || nextMode === "retained-rollout") {
+      discovery.rollout = rolloutText;
+      discovery.rolloutFrom = "Azure/osdu-spi:.github/fleet/rollout.json";
+    }
+    if (nextMode === "retained-rollout" && reads.fleet) {
+      reads.fleet = [
+        ...reads.fleet,
+        {
+          source: "Azure/osdu-spi",
+          object: ".github/fleet/rollout.json",
+          observedAt: now.toISOString(),
+          retainedFrom: "2026-12-11T01:21:58.563Z",
+          completeness: { kind: "complete" },
+          failure: "HTTP 504",
+        },
+      ];
+    }
     if ((nextMode === "missed" || nextMode === "capped") && reads.github) {
       reads.github = reads.github.map((record) =>
         record.object !== repo
@@ -194,6 +217,23 @@ async function replay(mode?: "pinned" | "unknown" | "missed" | "capped", withHis
   };
   const view = await rerun();
   return { view, routes, scopes, rerun };
+}
+
+function savedState() {
+  const record = createSnapshotStore(db).latestSnapshot(fleet);
+  if (!record) throw new Error("Replay did not persist a state");
+  return sweepStateSchema(factsSchema, cacheSchema).parse(record.facts);
+}
+
+function rolloutModel(
+  state: ReturnType<typeof savedState>,
+  context: Parameters<typeof snapshotContext>[0],
+) {
+  return buildModel(state.facts, now, { reads: state.reads }, context);
+}
+
+function rolloutShape(model: ReturnType<typeof rolloutModel>) {
+  return { lanes: model.lanes.cap, ordering: model.upstream.ordering };
 }
 
 function release(view: ViewSnapshot) {
@@ -459,6 +499,72 @@ it("saves the pinned fleet, and inspection uses it even under different startup 
   });
   expect(await routes.savedSweep()?.inspect("station:unit:main")).toBeDefined();
   expect(await routes.savedSweep()?.inspect("station:dataset:main")).toBeUndefined();
+});
+
+it("projects the fleet rollout from the replay in the saved view", async () => {
+  await replay("paced");
+  const state = savedState();
+  const collectors = rolloutModel(
+    state,
+    resolveSweepContext({ ctx: startup }, state.facts).context,
+  );
+  const saved = rolloutModel(
+    state,
+    snapshotContext(startup, state.resolvedServices, state.resolvedRollout),
+  );
+
+  expect(state.resolvedRollout).toEqual({
+    lanes: rollout.lanes,
+    ordering: rollout.ordering,
+  });
+  expect(rolloutShape(saved)).toEqual(rolloutShape(collectors));
+  expect(rolloutShape(saved)).toEqual({
+    lanes: 5,
+    ordering: rollout.ordering,
+  });
+});
+
+it("keeps a saved snapshot without rollout lanes or ordering unpaced", async () => {
+  await replay();
+  const state = savedState();
+  const saved = rolloutModel(
+    state,
+    snapshotContext(startup, state.resolvedServices, state.resolvedRollout),
+  );
+
+  expect(state.resolvedRollout).toBeNull();
+  expect(rolloutShape(saved)).toEqual({ lanes: null, ordering: [] });
+});
+
+it("keeps a retained rollout after a failed read with its not-read evidence", async () => {
+  const { view } = await replay("retained-rollout");
+  const state = savedState();
+  const saved = rolloutModel(
+    state,
+    snapshotContext(startup, state.resolvedServices, state.resolvedRollout),
+  );
+
+  expect(rolloutShape(saved)).toEqual({
+    lanes: 5,
+    ordering: rollout.ordering,
+  });
+  expect(state.reads.fleet).toContainEqual(
+    expect.objectContaining({
+      object: ".github/fleet/rollout.json",
+      failure: "HTTP 504",
+      retainedFrom: "2026-12-11T01:21:58.563Z",
+    }),
+  );
+  expect(view.areas.find(({ area }) => area === "fleet")).toMatchObject({
+    envelope: { state: "failed" },
+  });
+  expect(view.reads).toContainEqual(
+    expect.objectContaining({
+      object: ".github/fleet/rollout.json",
+      failure: "HTTP 504",
+      retainedFrom: "2026-12-11T01:21:58.563Z",
+    }),
+  );
 });
 
 it("keeps an unresolved release visible with a membership note but outside confirmed forks", async () => {

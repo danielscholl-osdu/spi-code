@@ -12,6 +12,7 @@ import { AREAS, type AreaName, emptyFacts, type Facts, type Measured } from "../
 import { ForgeError } from "../forge.js";
 import { buildModel, type Model } from "../model/index.js";
 import { keepStops } from "../model/rollout-stop.js";
+import { type Rollout, rolloutSchema } from "../rollout.js";
 import { errorText } from "../util.js";
 import { readRecordSchema } from "./record.js";
 
@@ -145,6 +146,8 @@ export interface SweepState<C> {
   reads: SweepReads;
   /** The roster resolved for this save, absent in snapshots written by earlier builds. */
   resolvedServices?: readonly ServiceDef[] | undefined;
+  /** The rollout resolved for this save; null means the resolved context had no rollout. */
+  resolvedRollout?: Rollout | null | undefined;
 }
 
 export interface SweepPersist<C> {
@@ -204,6 +207,7 @@ export function sweepStateSchema<C>(factsSchema: z.ZodType<Facts>, cacheSchema: 
     cache: cacheSchema,
     reads: z.partialRecord(z.enum([...AREAS, "persist"]), z.array(readRecordSchema)),
     resolvedServices: servicesSchema.optional(),
+    resolvedRollout: rolloutSchema.nullable().optional(),
   });
 }
 
@@ -473,7 +477,9 @@ export class Sweeper<C> {
     try {
       const { persist: _persist, ...reads } = this.reads;
       await this.opts.persist.save(this.schema.parse({
-        facts: this.facts, cache: this.cache, reads, resolvedServices: context.fleet.services,
+        facts: this.facts, cache: this.cache, reads,
+        resolvedServices: context.fleet.services,
+        resolvedRollout: context.rollout ?? null,
       }));
       if (this.reads.persist === previousPersistFailure) delete this.reads.persist;
     } catch (error) {
