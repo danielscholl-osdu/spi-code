@@ -1,8 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { environmentOwnEmpty } from "../src/brief/environment.js";
 import { buildBriefing, type FocusItem } from "../src/brief/index.js";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../src/collect/github-read.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
@@ -14,6 +16,11 @@ import { environmentReading } from "../src/readings/environment.js";
 import { internalNames, NOT_READ, readingText, wordCount } from "../src/readings/index.js";
 import type { SweepReads } from "../src/sweep/index.js";
 import sweep from "./fixtures/upstream-1106.json";
+import { sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116.js";
+
+const recorded1116: SweepReads = JSON.parse(
+  readFileSync(new URL("./fixtures/upstream-1116-reads.json", import.meta.url), "utf8"),
+);
 
 const previous = process.env.TZ;
 process.env.TZ = "America/Chicago";
@@ -193,19 +200,20 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       },
     };
     proved.lifecycle = { ...proved.lifecycle, at, error: undefined };
+    proved.security = { ...proved.security, at, error: undefined };
     const emptyModel: Model = {
       ...model,
       queue: { ...model.queue, items: [], dismissed: [] },
     };
+    const complete = (source: string, object: string): ReadRecord => ({
+      source,
+      object,
+      observedAt: at,
+      completeness: { kind: "complete" },
+    });
     const reads: SweepReads = {
-      lifecycle: [
-        {
-          source: "lifecycle",
-          object: "lifecycle",
-          observedAt: at,
-          completeness: { kind: "complete" },
-        },
-      ],
+      lifecycle: [complete("lifecycle", "lifecycle")],
+      security: [complete(stackRepo, "security")],
     };
     const provedRepo = () => {
       const repo = proved.github.data?.repos[stackRepo];
@@ -282,6 +290,66 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       Object.assign(proved, before.proved);
       Object.assign(reads, before.reads);
       emptyModel.queue.items = before.model.queue.items;
+    }
+  });
+
+  it("publishes ownEmpty from current 16 Nov work areas with reused complete records", () => {
+    const proved = sweep1116Facts();
+    const stack = sweep1116Context.stackRepo;
+    const at = "2026-11-17T01:06:20.000Z";
+    const record = (list: "pullRequests" | "issues"): ReadRecord => ({
+      source: GITHUB_LIST_SOURCE,
+      object: githubListKey(stack, list),
+      observedAt: at,
+      completeness: { kind: "complete" },
+    });
+    const data = proved.github.data;
+    const repo = data?.repos[stack];
+    if (!data || !repo) throw new Error("The recorded 16 Nov sweep has Stack");
+    data.repos[stack] = { ...repo, prs: [], issues: [], openPrs: 0, openIssues: 0 };
+    data.programReads = {
+      ...data.programReads,
+      [stack]: { pullRequests: record("pullRequests"), issues: record("issues") },
+    };
+    delete proved.github.error;
+    delete proved.lifecycle.error;
+    const recordedModel = sweep1116Model(proved);
+    const empty: Model = {
+      ...recordedModel,
+      queue: { ...recordedModel.queue, items: [], dismissed: [] },
+    };
+    const reads = structuredClone(recorded1116);
+
+    expect(environmentOwnEmpty(empty, proved, reads, stack)).toBe(true);
+    const member = recordedModel.queue.items[0];
+    if (!member) throw new Error("The recorded 16 Nov sweep has queue membership");
+    expect(
+      environmentOwnEmpty(
+        {
+          ...empty,
+          queue: { ...empty.queue, items: [{ ...member, scope: "Environment" }] },
+        },
+        proved,
+        reads,
+        stack,
+      ),
+    ).toBeUndefined();
+
+    const failedArea = structuredClone(proved);
+    failedArea.security.error = "GitHub did not read security work";
+    expect(environmentOwnEmpty(empty, failedArea, reads, stack)).toBeUndefined();
+
+    for (const extra of [
+      { failure: "GitHub did not read lifecycle work" },
+      { completeness: { kind: "cut" as const, reason: "page limit", read: 0, total: 1 } },
+      { retainedFrom: "2026-11-05T22:58:04.884Z" },
+      { inferred: true },
+    ]) {
+      const spoiled = structuredClone(reads);
+      spoiled.lifecycle = spoiled.lifecycle?.map((read, index) =>
+        index === 0 ? { ...read, ...extra } : read,
+      );
+      expect(environmentOwnEmpty(empty, proved, spoiled, stack)).toBeUndefined();
     }
   });
 
