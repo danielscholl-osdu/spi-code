@@ -21,8 +21,10 @@ import { createContext } from "../../src/context.js";
 import { envelopeOf } from "../../src/evidence/index.js";
 import type { Exec } from "../../src/exec/index.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
+import { emptyFacts } from "../../src/facts.js";
 import { Gh } from "../../src/forge.js";
 import { buildModel } from "../../src/model/index.js";
+import { resolveSweepContext } from "../../src/sweep/areas.js";
 import { RIB_VOICE } from "../../src/voice.js";
 import { FIXTURE_NOW, fixtureFacts } from "../harness.js";
 
@@ -428,6 +430,56 @@ test("failed local fork-file reads retain the previous fleet with retainedFrom",
     });
     expect(() => fleetOf(invalid.fleet.services)).not.toThrow();
   }
+});
+
+test("an unreadable services pin keeps the startup or last good roster and its failure evidence", () => {
+  let at = now;
+  const startup = [{ id: "startup", repo: "owner/startup", upstream: "osdu/startup" }];
+  const pinned = [{ id: "pinned", repo: "owner/pinned", upstream: "osdu/pinned" }];
+  const ctx = createContext({
+    fleet: fleetOf(startup),
+    clock: { now: () => at },
+  });
+  const facts = emptyFacts();
+  const files = { services: "/services" };
+  const unreadable = () => {
+    throw new Error("EACCES");
+  };
+
+  const noPin = resolveSweepContext({ ctx }, facts);
+  expect(noPin).toEqual({ context: ctx });
+
+  const first = resolveSweepContext({ ctx, fleetFiles: files, readFile: unreadable }, facts);
+  expect(first.context.fleet.services).toEqual(startup);
+  expect(first.view?.reads[0]).toMatchObject({
+    source: "file",
+    object: files.services,
+    failure: "EACCES",
+  });
+  expect(first.view?.reads[0]?.retainedFrom).toBeUndefined();
+
+  at = later;
+  const good = resolveSweepContext(
+    {
+      ctx,
+      fleetFiles: files,
+      readFile: () => JSON.stringify(pinned),
+    },
+    facts,
+  );
+  expect(good.context.fleet.services).toEqual(pinned);
+
+  at = new Date(later.getTime() + 1);
+  const retained = resolveSweepContext(
+    { ctx, fleetFiles: files, readFile: unreadable },
+    facts,
+    good.view,
+  );
+  expect(retained.context.fleet.services).toEqual(pinned);
+  expect(retained.view?.reads[0]).toMatchObject({
+    failure: "EACCES",
+    retainedFrom: later.toISOString(),
+  });
 });
 
 test("variables on page two resolve the fork and replay with complete evidence", async () => {

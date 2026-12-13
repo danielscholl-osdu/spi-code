@@ -275,7 +275,13 @@ export interface FleetView {
 export function fleetView(
   data: (FleetFacts & { reads?: readonly ReadRecord[] }) | undefined,
   files: FleetFiles,
-  options: { now: Date; readFile?: FleetFileReader; previous?: FleetView; voice?: Voice },
+  options: {
+    now: Date;
+    readFile?: FleetFileReader;
+    previous?: FleetView;
+    startupFleet?: readonly ServiceDef[];
+    voice?: Voice;
+  },
 ): FleetView {
   const previous = options.previous;
   const reads = [...(data?.reads ?? [])];
@@ -294,7 +300,9 @@ export function fleetView(
     ? local(files.services, (text) => {
       if (text === null) throw new Error(`${files.services} is not readable`);
       return resolveFleet(data, servicesSchema.parse(JSON.parse(text)));
-    }, previous?.fleet ?? resolveFleet(undefined))
+    }, previous?.fleet ?? (options.startupFleet
+      ? { services: [...options.startupFleet], source: "file" as const, unresolved: [] }
+      : resolveFleet(undefined)))
     : resolveFleet(data);
   if (files.rollout) {
     const rollout = local(files.rollout, (text) => ({
