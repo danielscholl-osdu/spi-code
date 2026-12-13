@@ -3,6 +3,7 @@
 
 import type { JobDetail } from "./facts.js";
 import { APP_VOICE, type Voice } from "./voice.js";
+import { z } from "zod";
 
 // The fleet rollout file in osdu-spi. Core reads `lanes` and `ordering`; other fields pass unread.
 export const ROLLOUT_SCHEMA = 1;
@@ -18,6 +19,26 @@ export interface Rollout {
   lanes?: number;
   ordering?: readonly OrderRule[];
 }
+
+export const rolloutSchema = z.strictObject({
+  lanes: z.int().positive().optional(),
+  ordering: z.array(z.strictObject({
+    service: z.string(),
+    after: z.array(z.string()),
+    reason: z.string().optional(),
+  })).readonly().optional(),
+}).transform((value): Rollout => ({
+  ...(value.lanes === undefined ? {} : { lanes: value.lanes }),
+  ...(value.ordering === undefined
+    ? {}
+    : {
+        ordering: value.ordering.map((rule) => ({
+          service: rule.service,
+          after: rule.after,
+          ...(rule.reason === undefined ? {} : { reason: rule.reason }),
+        })),
+      }),
+}));
 
 function orderingOf(raw: unknown, voice: Voice): { ordering?: OrderRule[]; warnings: string[] } {
   if (raw === undefined) return { warnings: [] };

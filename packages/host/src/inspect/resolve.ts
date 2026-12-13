@@ -19,6 +19,7 @@ import {
   mrTitle,
   RELEASE_PREFIX,
   REPO_PREFIX,
+  type Rollout,
   releaseDoc,
   type ServiceDef,
   STEP_PREFIX,
@@ -51,6 +52,7 @@ export interface InspectSnapshot {
   readonly facts: Facts;
   readonly releases: unknown;
   readonly resolvedServices?: readonly ServiceDef[] | undefined;
+  readonly resolvedRollout?: Rollout | null | undefined;
 }
 
 export interface InspectDependencies {
@@ -216,7 +218,7 @@ export const INSPECT_TABLE: readonly InspectRow[] = [
 ];
 
 export function inspectScope(snapshot: InspectSnapshot, deps: InspectDependencies): InspectScope {
-  const ctx = snapshotContext(deps.ctx, snapshot.resolvedServices);
+  const ctx = snapshotContext(deps.ctx, snapshot.resolvedServices, snapshot.resolvedRollout);
   const now = ctx.clock.now();
   return { snapshot, deps: { ...deps, ctx }, now, model: buildModel(snapshot.facts, now, {}, ctx) };
 }

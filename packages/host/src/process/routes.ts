@@ -21,6 +21,8 @@ import {
   type Facts,
   factsSchema,
   type InspectOptions,
+  type Rollout,
+  rolloutSchema,
   runsObservedAt,
   type ServiceDef,
   SWEEP_MS,
@@ -69,6 +71,7 @@ export function watchFleet(ctx: CoreContext): string {
 const persistedSchema = z.object({
   facts: z.custom<Facts>((value) => typeof value === "object" && value !== null),
   resolvedServices: servicesSchema.optional(),
+  resolvedRollout: rolloutSchema.nullable().optional(),
   cache: z
     .object({
       budget: cacheSchema.shape.budget.extend({ floor: z.unknown().optional() }),
@@ -91,6 +94,7 @@ interface Persisted {
   facts: Facts | undefined;
   releases: unknown;
   resolvedServices: readonly ServiceDef[] | undefined;
+  resolvedRollout: Rollout | null | undefined;
   /** The sweep state the view was projected from, unparsed. */
   state: unknown;
 }
@@ -122,6 +126,7 @@ function persisted(record: SnapshotRecord): Persisted {
     facts: state.success ? { ...emptyFacts(), ...state.data.facts } : undefined,
     releases: state.success ? state.data.cache?.releases : undefined,
     resolvedServices: state.success ? state.data.resolvedServices : undefined,
+    resolvedRollout: state.success ? state.data.resolvedRollout : undefined,
     state: record.facts,
   };
 }
@@ -182,8 +187,8 @@ export class WatchRoutes {
             releases: state.data.cache.releases.records,
           }
         : {};
-      const { view, facts, releases, resolvedServices } = snapshot;
-      return { view, facts, releases, resolvedServices, reads };
+      const { view, facts, releases, resolvedServices, resolvedRollout } = snapshot;
+      return { view, facts, releases, resolvedServices, resolvedRollout, reads };
     }, options);
     if (options.onResolvedServices) {
       try {
@@ -488,6 +493,7 @@ export class WatchRoutes {
         facts,
         releases: latest.releases,
         resolvedServices: latest.resolvedServices,
+        resolvedRollout: latest.resolvedRollout,
       },
       message.payload.id,
       this.options,
