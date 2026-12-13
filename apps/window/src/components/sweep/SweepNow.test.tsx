@@ -559,6 +559,25 @@ describe("the Settings form", () => {
       { label: "Sweep now", disabled: true, primary: false, beside: [] },
     ],
     [
+      "Read again on a stopped sweep, before the host answers",
+      {},
+      async (h) => {
+        await h.finish(midSweep({ outcome: "cancelled" }), { requested: false });
+        await act(async () => h.button()?.click());
+      },
+      { label: "Read again", disabled: true, primary: true, beside: [] },
+    ],
+    [
+      "Read again on a stopped sweep, once it runs",
+      {},
+      async (h) => {
+        await h.finish(midSweep({ outcome: "cancelled" }), { requested: false });
+        await act(async () => h.button()?.click());
+        await h.receive("sweep.progress", midSweep({ sweep: "sweep-2", first: false }));
+      },
+      { label: "Sweeping", disabled: true, primary: false, beside: ["View live sweep →"] },
+    ],
+    [
       "a requested sweep not yet saved",
       {},
       async (h) => {
