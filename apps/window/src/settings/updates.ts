@@ -281,6 +281,24 @@ export function aboutStatus(snapshot: UpdateSnapshot): { text: string; tone: Abo
   }
 }
 
+/** What About's bar says: the snapshot, or while a check runs the last answer. */
+export function aboutSays(
+  snapshot: UpdateSnapshot,
+  settled: UpdateSnapshot | null,
+): { said: UpdateSnapshot; text: string; tone: AboutTone } {
+  if (snapshot.status !== "checking") return { said: snapshot, ...aboutStatus(snapshot) };
+  // A check right after a download may be withdrawing that update for a newer release.
+  if (settled?.status === "downloaded")
+    return { said: snapshot, text: "Checking for updates", tone: "muted" };
+  const said = settled ?? snapshot;
+  return { said, ...aboutStatus(said) };
+}
+
+/** Check for updates is drawn except while an update is on its way or ready. */
+export function showsCheck(snapshot: UpdateSnapshot | null): boolean {
+  return !["available", "downloading", "downloaded"].includes(snapshot?.status ?? "");
+}
+
 export function warningWords(count: number | null): string {
   if (count === null) return "Turns in progress may be stopped";
   return `${count} ${count === 1 ? "turn" : "turns"} in progress will be stopped`;

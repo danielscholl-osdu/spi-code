@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 import { Icon, type IconName } from "../components/icons/Icon.js";
 import { Time } from "../time.js";
 import {
-  aboutStatus,
+  aboutSays,
   RELEASES,
+  showsCheck,
   type UpdateSnapshot,
   updateStore,
   useUpdates,
@@ -85,7 +86,6 @@ function Status() {
         </span>
       </div>
     );
-  const said = snapshot.status === "checking" ? (settled ?? snapshot) : snapshot;
   const shown = answer?.place === "about" ? answer.answer : null;
   const ready = snapshot.status === "downloaded" ? snapshot.updateVersion : null;
   if (ready && shown?.kind === "confirm")
@@ -103,7 +103,7 @@ function Status() {
         </button>
       </div>
     );
-  const { text, tone } = aboutStatus(said);
+  const { said, text, tone } = aboutSays(snapshot, settled);
   const icon = STATUS_ICON[said.status];
   const failed = said.status === "error" ? said.updateVersion : undefined;
   return (
@@ -183,14 +183,16 @@ export function AboutSection() {
             <h2>SPI Code</h2>
             <Version snapshot={snapshot} />
           </div>
-          <button
-            type="button"
-            className="about-check"
-            disabled={!snapshot || checking || snapshot.status === "disabled"}
-            onClick={() => store.check()}
-          >
-            {checking ? "Checking" : "Check for updates"}
-          </button>
+          {showsCheck(snapshot) && (
+            <button
+              type="button"
+              className="about-check"
+              disabled={!snapshot || checking || snapshot.status === "disabled"}
+              onClick={() => store.check()}
+            >
+              {checking ? "Checking" : "Check for updates"}
+            </button>
+          )}
         </div>
         <Status />
       </div>

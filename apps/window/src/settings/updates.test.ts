@@ -3,10 +3,11 @@
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  aboutStatus,
+  aboutSays,
   createUpdateStore,
   DISMISSED_KEY,
   type Slot,
+  showsCheck,
   type UpdateBridge,
   type UpdateSnapshot,
 } from "./updates.js";
@@ -123,50 +124,74 @@ it.each([
 });
 
 const checkedAt = "2026-11-06T15:04:00.000Z";
+const offer = { updateVersion: "0.2.1" };
 it.each([
-  [[{ status: "idle" }], "Not checked yet", "muted"],
-  [[{ status: "checking" }], "Not checked yet", "muted"],
-  [[{ status: "up-to-date", checkedAt }], "Up to date", "ok"],
-  [[{ status: "up-to-date", checkedAt }, { status: "checking" }], "Up to date", "ok"],
+  [[{ status: "idle" }], "Not checked yet", "muted", true],
+  [[{ status: "checking" }], "Not checked yet", "muted", true],
+  [[{ status: "idle" }, { status: "checking" }], "Not checked yet", "muted", true],
+  [[{ status: "up-to-date", checkedAt }], "Up to date", "ok", true],
+  [[{ status: "up-to-date", checkedAt }, { status: "checking" }], "Up to date", "ok", true],
   [
     [{ status: "error", reason: "release feed could not be read" }, { status: "checking" }],
     "Couldn't check · the release feed couldn't be read",
     "error",
+    true,
   ],
-  [[{ status: "downloading", updateVersion: "0.2.1", percent: 42 }], "Downloading 0.2.1", "strong"],
-  [[{ status: "available", updateVersion: "0.2.1" }], "Downloading 0.2.1", "strong"],
-  [[{ status: "downloaded", updateVersion: "0.2.1" }], "0.2.1 is ready", "strong"],
+  [[{ status: "available", ...offer }], "Downloading 0.2.1", "strong", false],
+  [[{ status: "downloading", ...offer, percent: 42 }], "Downloading 0.2.1", "strong", false],
+  [[{ status: "downloaded", ...offer }], "0.2.1 is ready", "strong", false],
   [
-    [{ status: "error", reason: "staging timed out", updateVersion: "0.2.1" }],
+    [{ status: "downloaded", ...offer }, { status: "checking" }],
+    "Checking for updates",
+    "muted",
+    true,
+  ],
+  [
+    [{ status: "downloaded", ...offer }, { status: "checking" }, { status: "checking" }],
+    "Checking for updates",
+    "muted",
+    true,
+  ],
+  [
+    [{ status: "error", reason: "staging timed out", ...offer }],
     "0.2.1 couldn't install",
     "error",
+    true,
   ],
   [
     [{ status: "error", reason: "download checksum mismatch" }],
     "Couldn't download the update",
     "error",
+    true,
   ],
   [
     [{ status: "error", reason: "release feed returned HTTP 503" }],
     "Couldn't check · the release feed returned HTTP 503",
     "error",
+    true,
   ],
   [
     [{ status: "disabled", reason: "switch" }],
     "Updates off · SPI_CODE_DISABLE_AUTO_UPDATE is set",
     "muted",
+    true,
   ],
-  [[{ status: "disabled", reason: "dev" }], "Updates off · this is a development build", "muted"],
+  [
+    [{ status: "disabled", reason: "dev" }],
+    "Updates off · this is a development build",
+    "muted",
+    true,
+  ],
 ] as const)(
-  "says About's status after %j as %j, keeping the last answer while a check runs",
-  (sequence, text, tone) => {
+  "says About's status after %j as %j (%s), drawing Check for updates: %s",
+  (sequence, text, tone, check) => {
     const session = bridge();
     const store = createUpdateStore(session.value, () => memoryStorage(), free);
     for (const step of sequence) session.send({ ...build, ...step } as UpdateSnapshot);
     const { snapshot, settled } = store.read();
     expect(snapshot?.status).toBe(sequence.at(-1)?.status);
-    const said = snapshot?.status === "checking" ? (settled ?? snapshot) : snapshot;
-    expect(said && aboutStatus(said)).toEqual({ text, tone });
+    expect(snapshot && aboutSays(snapshot, settled)).toMatchObject({ text, tone });
+    expect(showsCheck(snapshot)).toBe(check);
   },
 );
 

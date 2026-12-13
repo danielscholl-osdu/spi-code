@@ -264,8 +264,17 @@ export function createWatchStore(
       }
       if (message.type === "setup.state") {
         const checked = message.id === get().setupCheckRequest;
+        const signinOutcome = { ...get().signinOutcome };
+        for (const row of message.payload.tools)
+          if (
+            row.tool !== "git" &&
+            row.state === "ready" &&
+            signinOutcome[row.tool]?.state === "failed"
+          )
+            delete signinOutcome[row.tool];
         set({
           setup: message.payload,
+          signinOutcome,
           ...(checked ? { setupCheckRequest: null } : {}),
         });
       }

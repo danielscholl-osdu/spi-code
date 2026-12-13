@@ -322,7 +322,9 @@ function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
   const running = progress !== undefined && RUNNING.includes(progress.state);
   const busy = tool.state === "installing" || sending || requestId !== undefined || running;
   const signinError =
-    progress?.state === "failed" && tool.tool !== "glab" ? signinFailure(progress) : undefined;
+    progress?.state === "failed" && tool.tool !== "glab" && !siblingRunning
+      ? signinFailure(progress)
+      : undefined;
   // Copilot signs in through gh, so it waits while gh cannot run that sign-in.
   const waitsOnGh =
     tool.tool === "copilot" &&

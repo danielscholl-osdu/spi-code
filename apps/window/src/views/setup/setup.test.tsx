@@ -487,6 +487,36 @@ it.each([
   },
 );
 
+it.each([
+  ["gh", "Copilot", "Waits for the Copilot sign-in above", "Signed out · GitHub not read"],
+  ["copilot", "gh", "Waits for the gh sign-in below", "Signed out · threads can't start"],
+] as const)(
+  "hides a cancelled %s sign-in while the %s sign-in runs and drops it once the host reports it ready",
+  async (tool, other, waits, signedOut) => {
+    const name = label(tool);
+    await receive("setup.state", state({ state: "signed-out", action: "signin" }));
+    await render();
+    await act(async () => endButtons(name)[0]?.click());
+    await progress({ tool, state: "failed", reason: "Sign-in was cancelled." });
+    expect(line(name)).toBe("Sign-in was cancelled.");
+    expect(endButtons(name)[0]?.textContent).toBe("Try again");
+    const sibling = other === "Copilot" ? "copilot" : "gh";
+    await act(async () => endButtons(other)[0]?.click());
+    await progress({ tool: sibling, state: "waiting" });
+    expect(line(name)).toBe(waits);
+    expect(endButtons(name)).toHaveLength(0);
+    await progress({ tool: sibling, state: "completed" });
+    await receive("setup.state", state());
+    const row = container.querySelector(`.readiness-row[aria-label="${name}"]`);
+    expect(row?.querySelector('[aria-label="Ready"]')).not.toBeNull();
+    expect(row?.querySelector('[role="alert"]')).toBeNull();
+    expect(line(name)).toBeNull();
+    expect(watchStore.getState().signinOutcome[tool]).toBeUndefined();
+    await receive("setup.state", state({ state: "signed-out", action: "signin" }));
+    expect(line(name)).toBe(signedOut);
+  },
+);
+
 it("sends validated install and sign-in requests through the shared store port", async () => {
   const setup = state();
   setup.tools[1] = { tool: "git", state: "missing", action: "install" };
