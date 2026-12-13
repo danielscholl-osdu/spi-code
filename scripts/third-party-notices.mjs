@@ -134,7 +134,7 @@ export async function generateNotices(packageRoots, electronVersion) {
     `## electron@${electronVersion}\n\nLicense: MIT\n\nElectron's full MIT notice is shipped by electron-builder as LICENSE.electron.txt. Chromium and Electron's bundled components are covered by LICENSES.chromium.html. Both files are in the application's Resources directory on macOS, and alongside the executable on Windows.`,
     ...[...notices].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text),
     `## T3 Code\n\nLicense: MIT\n\nCopied and ported portions of T3 Code.\n\n${t3}`,
-    `## dmgbuild 1.2.5\n\nLicense: MIT\n\nThe checksummed DMG builder used by electron-builder packaging.\n\n${dmgbuild}`,
+    `## dmgbuild 1.2.7\n\nLicense: MIT\n\nThe checksummed DMG builder used by electron-builder packaging.\n\n${dmgbuild}`,
     `## Primer Octicons\n\nLicense: MIT\n\nIcon path data from GitHub's Primer Octicons.\n\n${octicons}`,
     "",
   ].join("\n\n");

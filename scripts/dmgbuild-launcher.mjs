@@ -11,12 +11,12 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { downloadBuilderToolset } = require("app-builder-lib/out/util/electronGet");
 
-const releaseName = "dmg-builder@1.2.5";
+const releaseName = "dmg-builder@1.2.7";
 const checksums = {
-  "dmgbuild-bundle-arm64-75c8a6c.tar.gz":
-    "793404d0c96687e27d5ee40a668d498c92e36a64d6c2906df511031adb33cbeb",
-  "dmgbuild-bundle-x86_64-75c8a6c.tar.gz":
-    "1664972f9cc2d6e8fce3b63e42cd30078aff602669c5856939c4519921200433",
+  "dmgbuild-bundle-arm64-cc96fa2.tar.gz":
+    "2b5b01f3900c702a8dcbaec5d502ae0e3dea9f3abe83097fb16f5bed11c252c6",
+  "dmgbuild-bundle-x86_64-cc96fa2.tar.gz":
+    "fa3d91c8f9c4ac44c32cd223349a4154bdd94b09ec072c7a3cb62b11fe83f023",
 };
 const ejectBackoffMs = [2_000, 4_000, 8_000, 16_000];
 
@@ -91,7 +91,7 @@ export async function detachDevice(device, options = {}) {
 
 async function dmgbuildBundle() {
   const arch = process.arch === "arm64" ? "arm64" : "x86_64";
-  const filenameWithExt = `dmgbuild-bundle-${arch}-75c8a6c.tar.gz`;
+  const filenameWithExt = `dmgbuild-bundle-${arch}-cc96fa2.tar.gz`;
   return downloadBuilderToolset({ releaseName, filenameWithExt, checksums });
 }
 
