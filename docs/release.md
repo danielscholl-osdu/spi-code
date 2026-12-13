@@ -43,14 +43,14 @@ Find the dispatched run in the list, then watch its run ID. The workflow guards 
 
 The Windows build is signed with Azure Trusted Signing. Electron-builder signs `SPI Code.exe`, the installer and the uninstaller. The GitHub and Microsoft binaries the app bundles keep their own signatures, and `wxc-exec.exe` is excluded so Microsoft's signature on the sandbox executor stays. The packaged `app-update.yml` names the publisher, so an installed signed build refuses an update signed by anyone else. A build installed from an unsigned release has no publisher in its `app-update.yml`, so it updates once to the first signed release without that check.
 
-The Windows job signs in to Entra ID with GitHub's OIDC token through `azure/login`, and the signing module uses that Azure CLI session. No client secret exists. The app registration has one federated credential, which trusts only this repository's `release` environment (subject `repo:danielscholl-osdu/spi-code:environment:release`), and the Trusted Signing Certificate Profile Signer role on the certificate profile.
+The Windows job signs in to Entra ID with GitHub's OIDC token through `azure/login`, and the signing module uses that Azure CLI session. No client secret exists. The signer is the user-assigned managed identity `spi-code-release-signing`, beside the `spi-code-signing` account in resource group `spi-code-signing`. Its one federated credential trusts only this repository's `release` environment (subject `repo:danielscholl-osdu/spi-code:environment:release`), and it holds the Artifact Signing Certificate Profile Signer role on the account. Microsoft renamed Trusted Signing to Artifact Signing, and the roles carry the new name.
 
 The `release` environment holds these variables, none of them secret:
 
 | Variable | Value |
 | --- | --- |
-| `AZURE_TENANT_ID` | Tenant of the app registration that signs |
-| `AZURE_CLIENT_ID` | Its client ID |
+| `AZURE_TENANT_ID` | Tenant of the managed identity that signs |
+| `AZURE_CLIENT_ID` | The managed identity's client ID |
 | `SPI_CODE_WIN_PUBLISHER` | The certificate's common name, exactly as Windows shows it |
 | `SPI_CODE_WIN_SIGNING_ENDPOINT` | The account's regional endpoint, such as `https://eus.codesigning.azure.net` |
 | `SPI_CODE_WIN_SIGNING_ACCOUNT` | The Trusted Signing account name |
