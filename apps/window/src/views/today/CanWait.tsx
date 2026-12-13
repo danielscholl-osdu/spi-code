@@ -25,6 +25,8 @@ import {
   Ago,
   ageInOneUnit,
   ForkName,
+  GateStatus,
+  gateNeedsRead,
   NewDot,
   PlaceLink,
   Relative,
@@ -393,6 +395,17 @@ export function CanWait({
         const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
         const kept = cause.retainedFrom;
         const pull = onePull(cause, count, gap);
+        const heldObjects = cause.forks.flatMap(({ objects: held }) => held);
+        const oneObject = heldObjects.length === 1 ? heldObjects[0] : undefined;
+        const gate =
+          own &&
+          cause.repository &&
+          count === 1 &&
+          oneObject?.gate &&
+          (!gap || oneObject.gate.state === "unread")
+            ? oneObject.gate
+            : undefined;
+        const gateGap = gate && gateNeedsRead(gate) && !missed ? "the PR gate" : undefined;
         const waits =
           own?.waits &&
           cause.forks.some(({ objects }) => objects.some(({ url }) => url === own.waits?.url))
@@ -439,10 +452,14 @@ export function CanWait({
               fresh={fresh && <NewDot words={fresh} />}
               detail={waits ? [detail, waits].filter(Boolean).join(" · ") : detail}
               status={
-                <Status
-                  pairs={own && cause.repository && pull ? pairs.slice(1) : pairs}
-                  tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
-                />
+                gate ? (
+                  <GateStatus gate={gate} />
+                ) : (
+                  <Status
+                    pairs={pairs}
+                    tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
+                  />
+                )
               }
               open={
                 pull ? (
@@ -454,7 +471,7 @@ export function CanWait({
                   placeLink(cause.place, cause.home)
                 )
               }
-              gap={missed}
+              gap={missed ?? (gateGap ? { what: gateGap, selection: undefined } : undefined)}
               when={kept ? <Relative at={kept} /> : <Ago age={cause.age} />}
             />
             {opened && (

@@ -4,6 +4,7 @@
 import { forkOf, githubUrl, shortRepo, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ForkRuns, OutsidePr, PrFact, RepoFact, WaitingRun } from "../facts.js";
+import { gateOf } from "../brief/pr-gate.js";
 import { mainRun, type ServiceRunsFact, type WorkflowHistory } from "../service-runs.js";
 import { governing, type Judgement } from "../rollout.js";
 import { clip, plural, releaseTag, short, dailySyncTime, timeClause } from "../util.js";
@@ -16,7 +17,7 @@ import {
   toolchainText,
 } from "./attribution.js";
 import { cascadeMonitor } from "./cascade-monitor.js";
-import { prReady, prVerdict } from "./checks.js";
+import { latestChecks, prReady, prVerdict } from "./checks.js";
 import { type DismissEntry, fingerprintOf, quieted } from "./dismiss.js";
 import type { LineModel, LinePr } from "./lines.js";
 import type { RadarModel } from "./radar.js";
@@ -124,6 +125,7 @@ export interface QueueItem {
   scope: string;
   text: string;
   prTitle?: string;
+  gate?: ProgramPrGate;
   since?: string;
   url?: string;
   note?: string;
@@ -155,6 +157,23 @@ export interface QueueItem {
   atLeast?: true;
   // Its inputs, so a dismissal holds only until they change.
   fingerprint?: string;
+}
+
+export interface ProgramPrGate {
+  state:
+    | "draft"
+    | "failed"
+    | "failed-unread"
+    | "conflicts"
+    | "behind"
+    | "changes-requested"
+    | "running"
+    | "no-reviewer"
+    | "review-required"
+    | "approved"
+    | "partial"
+    | "unread";
+  text?: string;
 }
 
 export function programPrRow(prClass: PrClass, title: string) {
@@ -1105,6 +1124,9 @@ function releaseItems(
           url: pr.url,
           effects: [],
           cause: prFacts({ pr, prClass: "release", failures }, now, context),
+          ...(repo === context.stackRepo
+            ? { gate: templatePrGate(pr, failures) }
+            : {}),
           cls: real[0]?.cls,
           incident: true,
           blocks: 1,
@@ -1168,6 +1190,56 @@ export function templatePrGateRead(pr: PrFact): boolean {
   return prVerdict(pr) !== "none" && pr.reviewDecision !== undefined;
 }
 
+/** The T17 gate this sweep proved for one program PR. */
+export function templatePrGate(pr: PrFact, failures: readonly Failure[]): ProgramPrGate {
+  const text = gateOf(pr, false);
+  if (pr.draft) return { state: "draft", text: text ?? "Draft" };
+  const failed = failures.find((failure) => !failure.hidden && failure.cls !== "POLICY");
+  if (failed) {
+    return {
+      state: failed.cls === "UNREAD" ? "failed-unread" : "failed",
+      text: `Fails ${failed.check}${failed.cls === "ENV" ? ", environment" : ""}`,
+    };
+  }
+  if (pr.mergeState === "DIRTY")
+    return { state: "conflicts", text: text ?? "Merge conflicts" };
+  if (pr.mergeState === "BEHIND") return { state: "behind", text: text ?? "Update branch" };
+  if (pr.reviewDecision === "CHANGES_REQUESTED")
+    return { state: "changes-requested", text: text ?? "Changes requested" };
+  if (templatePrState(pr, failures) === "checks running")
+    return { state: "running", text: "Checks running" };
+  if (pr.reviewDecision === "REVIEW_REQUIRED") {
+    const noReviewer = text === "No reviewer";
+    return {
+      state: noReviewer ? "no-reviewer" : "review-required",
+      text: text ?? "Review required",
+    };
+  }
+  if (!templatePrGateRead(pr) || !pr.mergeState)
+    return { state: "unread", text: "Gate not read" };
+  if (pr.reviewDecision === "APPROVED") {
+    const policy = new Set(
+      failures.filter(({ cls }) => cls === "POLICY").map(({ check }) => check),
+    );
+    const actions = latestChecks(pr.checks).filter(
+      (check) =>
+        check.workflow && check.conclusion !== "SKIPPED" && !policy.has(check.name),
+    );
+    const affirmative =
+      !pr.checksCut &&
+      pr.mergeState === "CLEAN" &&
+      actions.length > 0 &&
+      actions.every(
+        (check) => check.status === "COMPLETED" && check.conclusion === "SUCCESS",
+      );
+    if (affirmative) return { state: "approved", text: text ?? "Approved" };
+    return pr.mergeState === "CLEAN"
+      ? { state: "partial", text: "Gate not all read" }
+      : { state: "unread", text: "Gate not read" };
+  }
+  return { state: "unread", text: "Gate not read" };
+}
+
 function templatePrAtLeast(pr: PrFact): boolean {
   return !!pr.checksCut || !!pr.labelsCut || !!pr.reviewers?.cut;
 }
@@ -1211,6 +1283,7 @@ function templatePrItems(
         },
       ],
       cause: prFacts({ pr, prClass, failures }, now, context),
+      gate: templatePrGate(pr, failures),
       ...(own ? { cls: own.cls } : {}),
       ...(templatePrAtLeast(pr) ? { atLeast: true as const } : {}),
       incident: !!own,
@@ -1363,9 +1436,13 @@ function approvalItems(approvals: Record<string, WaitingRun[]> | undefined): Que
   return items;
 }
 
-function bumpItem(stack: StackModel): QueueItem | undefined {
+function bumpItem(
+  stack: StackModel,
+  details: Parameters<typeof prFailures>[1],
+): QueueItem | undefined {
   const pr = stack.bumpPr;
   if (!pr) return undefined;
+  const { failures } = prFailures(pr, details);
   const version = /(v\d+\.\d+\.\d+)/.exec(pr.title)?.[1] ?? `#${pr.number}`;
   return {
     id: `bump:${pr.number}`,
@@ -1380,6 +1457,7 @@ function bumpItem(stack: StackModel): QueueItem | undefined {
       { label: "PR", value: `#${pr.number} · ${pr.title}`, url: pr.url },
       { label: "declared", value: stack.declared ?? "?" },
     ],
+    gate: templatePrGate(pr, failures),
     incident: false,
     blocks: 0,
   };
@@ -1706,7 +1784,7 @@ function queueItems(input: QueueInput, context: CoreContext): QueueItem[] {
   items.push(...releaseItems(current, details, now, context));
   items.push(...templatePrItems(current[TEMPLATE_REPO], details, now, context));
   items.push(...templateMainItems(input.templateRuns, now, context));
-  const bump = bumpItem(stack);
+  const bump = bumpItem(stack, details);
   if (bump) items.push(bump);
   items.push(...securityItems(input.repositories));
   return items;

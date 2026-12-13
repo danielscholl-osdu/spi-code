@@ -10,6 +10,7 @@ import {
 } from "./evidence.js";
 import {
   CanWaitCausesSchema,
+  ProgramPrGateSchema,
   TodayFleetSchema,
   type TodayMemberStation,
   TodayMemberStationSchema,
@@ -823,6 +824,7 @@ export const TodayMemberSchema = z.strictObject({
     attributed: z.enum(["item", "sweep"]),
     notRead: z.array(z.string()),
   }),
+  gate: ProgramPrGateSchema.optional(),
 });
 export const TodayStatusSchema = z.strictObject({
   n: z.int().nonnegative(),

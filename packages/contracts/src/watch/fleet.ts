@@ -8,6 +8,24 @@ export const ServiceHomeStationIdSchema = z.enum(["upstream", "sync", "integrati
 export const ServiceHomeDoorIdSchema = z.enum(["template", "release", "dependabot", "other"]);
 export const TodayMemberStationSchema = z.enum(["upstream", "sync", "integration", "template"]);
 export type TodayMemberStation = z.infer<typeof TodayMemberStationSchema>;
+export const ProgramPrGateSchema = z.strictObject({
+  state: z.enum([
+    "draft",
+    "failed",
+    "failed-unread",
+    "conflicts",
+    "behind",
+    "changes-requested",
+    "running",
+    "no-reviewer",
+    "review-required",
+    "approved",
+    "partial",
+    "unread",
+  ]),
+  text: z.string().optional(),
+});
+export type ProgramPrGate = z.infer<typeof ProgramPrGateSchema>;
 
 const Count = z.int().nonnegative();
 const Forks = z.array(z.string());
@@ -49,6 +67,7 @@ const CauseSchema = z.strictObject({
           // Dependabot and Other, and every PR of a program repository's row: when it opened.
           since: ObservedAtSchema.optional(),
           count: z.int().positive(),
+          gate: ProgramPrGateSchema.optional(),
         }),
       ),
     }),

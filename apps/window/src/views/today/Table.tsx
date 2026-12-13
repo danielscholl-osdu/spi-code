@@ -45,6 +45,8 @@ import {
   ageInOneUnit,
   Due,
   ForkName,
+  GateStatus,
+  gateNeedsRead,
   MemberPill,
   Names,
   NewDot,
@@ -252,6 +254,7 @@ function LineRow({
   services,
   newFrom,
   waits,
+  own,
   onToggle,
 }: {
   row: Row;
@@ -261,6 +264,7 @@ function LineRow({
   services: ReadonlySet<string>;
   newFrom: string | undefined;
   waits?: { url: string; text: string } | undefined;
+  own: boolean;
   onToggle(row: Row, event: MouseEvent): void;
 }) {
   const toggle = (event: MouseEvent) => onToggle(row, event);
@@ -277,6 +281,8 @@ function LineRow({
     (member ? [member] : line.members).some(
       ({ subject, primary }) => subject === waits.url || primary?.url === waits.url,
     );
+  const gate = own && !row.sub && line.members.length === 1 ? member?.gate : undefined;
+  const gateGap = gate && gateNeedsRead(gate) && !row.gaps.length ? "the PR gate" : undefined;
   const detail: ReactNode[] = row.sub
     ? []
     : [
@@ -335,7 +341,7 @@ function LineRow({
           </>
         )
       }
-      status={row.sub ? null : <Status pairs={pairsOf(line)} />}
+      status={row.sub ? null : gate ? <GateStatus gate={gate} /> : <Status pairs={pairsOf(line)} />}
       open={
         row.pill ? (
           <>
@@ -354,8 +360,8 @@ function LineRow({
         )
       }
       gap={
-        !row.sub && row.gaps.length
-          ? { what: row.gaps.join("; "), selection: row.selection }
+        !row.sub && (row.gaps.length || gateGap)
+          ? { what: row.gaps.join("; ") || (gateGap ?? ""), selection: row.selection }
           : undefined
       }
       when={
@@ -679,6 +685,7 @@ export function TodayTable({
                           services={services}
                           newFrom={briefing.today?.newFrom}
                           waits={own?.waits}
+                          own={home !== undefined}
                           onToggle={toggle}
                         />,
                         ...(opened ? [body(row)] : []),

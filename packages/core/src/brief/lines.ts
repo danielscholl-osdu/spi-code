@@ -10,7 +10,12 @@ import type { Facts } from "../facts.js";
 import { itemEvidence, type ItemEvidence } from "../inspect/item-evidence.js";
 import { prVerdict } from "../model/checks.js";
 import type { Model } from "../model/index.js";
-import { type ItemKind, programPrRow, type QueueItem } from "../model/queue.js";
+import {
+  type ItemKind,
+  programPrRow,
+  type ProgramPrGate,
+  type QueueItem,
+} from "../model/queue.js";
 import { inFlightReadFresh } from "../model/read-freshness.js";
 import type { SweepReads } from "../sweep/index.js";
 import { age, plural, short } from "../util.js";
@@ -47,6 +52,7 @@ export interface TodayMember {
   blockedBy?: string;
   deadline?: TodayDeadline;
   evidence: ItemEvidence;
+  gate?: ProgramPrGate;
 }
 
 export interface TodayLine {
@@ -208,6 +214,7 @@ function objectMove(
     ...(blocker ? { blockedBy: blocker.id } : {}),
     ...(deadline ? { deadline } : {}),
     evidence: itemEvidence(model, ids),
+    ...(queued?.gate ? { gate: queued.gate } : {}),
   };
   return {
     item,

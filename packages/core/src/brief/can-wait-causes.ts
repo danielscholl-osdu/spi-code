@@ -3,6 +3,7 @@
 
 import type { CanWaitCause, CanWaitCauses } from "@spi-code/contracts";
 import { z } from "zod";
+import type { ProgramPrGate } from "../model/queue.js";
 import { plainText } from "../readings/index.js";
 import { age } from "../util.js";
 import { sentenceHeadline } from "./headline.js";
@@ -21,6 +22,7 @@ export type CauseObject = {
   count?: number;
   package?: { ecosystem: string; name: string };
   rule?: string;
+  gate?: ProgramPrGate;
 };
 
 /** How a program repository's kind was read: whole, a lower bound, not at all, or kept from an earlier read. */
@@ -144,9 +146,10 @@ export function canWaitCauses(
       forks: groups.map((members) => ({
         fork: members[0].fork, group: members[0].group, count: countOf(members),
         ...(members[0].notRead ? { notRead: true as const } : {}),
-        objects: members.map(({ id, url, label, since, count }) => ({
+        objects: members.map(({ id, url, label, since, count, gate }) => ({
           id, url, label, age: age(since, now), count: count ?? 1,
           ...(marked.has(kind) && OpenedAtSchema.safeParse(since).success ? { since } : {}),
+          ...(gate ? { gate } : {}),
         })),
       })),
     };
@@ -166,7 +169,13 @@ export function canWaitCauses(
     if (!entries.length && state.kind === "complete") return [];
     const kept = state.kind === "retained" && entries.length > 0;
     const row = make(kind, `${kind}:${repository}`, PROGRAM_NAMES[kind], entries.map((entry) =>
-      state.kind === "complete" ? entry : { ...entry, notRead: true as const, ...(kept ? { since: undefined } : {}) }), true);
+      state.kind === "complete"
+        ? entry
+        : {
+            ...entry,
+            notRead: true as const,
+            ...(kept ? { since: undefined, gate: undefined } : {}),
+          }), true);
     const detail = programDetail(kind, entries);
     return [{
       ...row, repository, home, ...(detail ? { detail } : {}),
