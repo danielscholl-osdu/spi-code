@@ -456,7 +456,7 @@ export function CanWait({
                   <GateStatus gate={gate} />
                 ) : (
                   <Status
-                    pairs={pairs}
+                    pairs={own && cause.repository && pull ? pairs.slice(1) : pairs}
                     tip={cause.split && `${cause.split.spi} SPI · ${cause.split.upstream} upstream`}
                   />
                 )

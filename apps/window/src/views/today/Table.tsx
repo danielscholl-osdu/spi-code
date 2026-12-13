@@ -281,7 +281,7 @@ function LineRow({
     (member ? [member] : line.members).some(
       ({ subject, primary }) => subject === waits.url || primary?.url === waits.url,
     );
-  const gate = own && !row.sub && line.members.length === 1 ? member?.gate : undefined;
+  const gate = own && !row.sub && line.members.length === 1 ? line.members[0]?.gate : undefined;
   const gateGap = gate && gateNeedsRead(gate) && !row.gaps.length ? "the PR gate" : undefined;
   const detail: ReactNode[] = row.sub
     ? []

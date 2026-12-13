@@ -3045,6 +3045,56 @@ describe("Can wait by cause", () => {
     expect(overview.querySelector(".yours-status")?.textContent).toContain("to do");
   });
 
+  it("keeps a two-PR Backlog row's count and word on Template's own table", async () => {
+    const snapshot = current();
+    const cause = programRelease(snapshot);
+    const fork = cause.forks[0];
+    const object = fork?.objects[0];
+    if (!fork || !object) throw new Error("The program row has one PR");
+    object.gate = { state: "approved", text: "Approved" };
+    fork.objects.push({
+      ...structuredClone(object),
+      id: `${object.id}-second`,
+      url: `${object.url}-second`,
+      label: "PR #264",
+      gate: { state: "running", text: "Checks running" },
+    });
+    fork.count = cause.count = 2;
+
+    await render(snapshot, "#today/template");
+
+    const drawn = causeRow(cause.id);
+    expect(drawn?.querySelector(".yours-status")?.textContent).toBe("2open");
+    expect(drawn?.querySelector(".today-gate-mark")).toBeNull();
+  });
+
+  it("keeps a two-PR action line's count and word on Template's own table", async () => {
+    const snapshot = current();
+    const line = snapshot.briefing.lines?.find(({ members }) =>
+      members.some(({ id }) => id === "template-pr:263"),
+    );
+    const member = line?.members.find(({ id }) => id === "template-pr:263");
+    if (!line || !member) throw new Error("6 Nov has the template PR action row");
+    member.gate = { state: "review-required", text: "Review required" };
+    line.members.push({
+      ...structuredClone(member),
+      id: "template-pr:264",
+      ids: ["pr:264"],
+      subject: `${member.subject}4`,
+      primary: member.primary
+        ? { ...member.primary, label: "PR #264", url: `${member.primary.url}4` }
+        : undefined,
+      gate: { state: "approved", text: "Approved" },
+    });
+    line.status = [{ n: 2, word: "to do" }];
+
+    await render(snapshot, "#today/template");
+
+    const drawn = row(line.id);
+    expect(drawn.querySelector(".yours-status")?.textContent).toBe("2to do");
+    expect(drawn.querySelector(".today-gate-mark")).toBeNull();
+  });
+
   it("keeps a stored row's old title and station icon when it has no class icon", async () => {
     const snapshot = current();
     const line = snapshot.briefing.lines?.find(({ members }) =>
