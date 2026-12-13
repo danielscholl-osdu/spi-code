@@ -9,7 +9,7 @@ import { failedChecks } from "../src/model/checks";
 import { buildModel } from "../src/model/index";
 import { nextText } from "../src/model/next";
 import { withoutNoise } from "../src/model/noise";
-import { governing, judgeRun, parseRollout } from "../src/rollout";
+import { governing, judgeRun, parseRollout, rolloutSchema } from "../src/rollout";
 import { FORKS, fixtureContext } from "./briefing-setup";
 import { FIXTURE_NOW, fixtureFacts, laneFacts, releasedFacts } from "./harness";
 
@@ -26,12 +26,21 @@ afterEach(() => {
 });
 
 describe("the rollout file", () => {
+  test.each([0, 1e300])(
+    "lanes %s leaves the buttons unpaced, with a schema-safe result",
+    (lanes) => {
+      const parsed = parseRollout(JSON.stringify({ schema: 1, lanes }));
+      expect(parsed.rollout).toEqual({});
+      expect(parsed.warnings[0]).toContain("not a positive whole number");
+      expect(rolloutSchema.safeParse(parsed.rollout).success).toBe(true);
+    },
+  );
+
   test("an unknown schema leaves the buttons unpaced, with a warning", () => {
     const parsed = parseRollout(JSON.stringify({ schema: 2, lanes: 3 }));
     expect(parsed.rollout).toBeUndefined();
     expect(parsed.warnings[0]).toContain("unpaced");
     expect(parseRollout("{").warnings[0]).toContain("not JSON");
-    expect(parseRollout(JSON.stringify({ schema: 1, lanes: 0 })).rollout).toEqual({});
   });
 });
 

@@ -502,26 +502,27 @@ it("saves the pinned fleet, and inspection uses it even under different startup 
 });
 
 it("projects the fleet rollout from the replay in the saved view", async () => {
-  await replay("paced");
+  const { view } = await replay("paced");
   const state = savedState();
   const collectors = rolloutModel(
     state,
     resolveSweepContext({ ctx: startup }, state.facts).context,
-  );
-  const saved = rolloutModel(
-    state,
-    snapshotContext(startup, state.resolvedServices, state.resolvedRollout),
   );
 
   expect(state.resolvedRollout).toEqual({
     lanes: rollout.lanes,
     ordering: rollout.ordering,
   });
-  expect(rolloutShape(saved)).toEqual(rolloutShape(collectors));
-  expect(rolloutShape(saved)).toEqual({
+  expect(rolloutShape(collectors)).toEqual({
     lanes: 5,
     ordering: rollout.ordering,
   });
+  expect(view.briefing.flow.tiles).toContainEqual(
+    expect.objectContaining({
+      label: "Lanes",
+      meter: { busy: expect.any(Number), cap: 5 },
+    }),
+  );
 });
 
 it("keeps a saved snapshot without rollout lanes or ordering unpaced", async () => {
