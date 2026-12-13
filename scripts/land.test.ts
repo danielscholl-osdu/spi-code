@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { chmodSync, cpSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -134,6 +135,44 @@ describe("fixture isolation", () => {
       expect(readFileSync(join(repo.directory, "state", "gh.log"), "utf8")).toBe("");
       expect(repo.checks()).toEqual([]);
       expect(existsSync(join(repo.directory, "origin"))).toBe(false);
+    },
+    testTimeout,
+  );
+});
+
+describe("worktree lookup", () => {
+  it(
+    "drains a worktree list larger than the pipe buffer when the branch is early",
+    () => {
+      const repo = fixture();
+      const head = repo.commit("docs: update fixture");
+      const realGit = execFileSync("bash", ["-c", "command -v git"], {
+        encoding: "utf8",
+      }).trim();
+      const worktrees = [
+        `worktree ${toGitPath(join(repo.directory, "main"))}\nbranch refs/heads/main\n\n`,
+        `worktree ${toGitPath(join(repo.directory, "bead"))}\nbranch refs/heads/${repo.branch}\n\n`,
+        Array.from(
+          { length: 1100 },
+          (_, index) =>
+            `worktree ${toGitPath(join(repo.directory, `spare-${index}`))}\ndetached\n\n`,
+        ).join(""),
+      ].join("");
+      expect(Buffer.byteLength(worktrees)).toBeGreaterThan(64 * 1024);
+      writeFileSync(join(repo.directory, "state", "worktrees.txt"), worktrees);
+      writeFileSync(
+        join(repo.directory, "bin", "git"),
+        `#!/bin/sh
+if [ "$#" -eq 3 ] && [ "$1" = worktree ] && [ "$2" = list ] && [ "$3" = --porcelain ]; then
+  cat "$LAND_FIXTURE_STATE/worktrees.txt"
+else
+  exec "${toGitPath(realGit)}" "$@"
+fi
+`,
+        { mode: 0o755 },
+      );
+
+      expectLanded(repo, repo.land(), head);
     },
     testTimeout,
   );

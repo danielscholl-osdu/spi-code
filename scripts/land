@@ -35,7 +35,8 @@ has_remote() { git -C "$root" remote get-url origin >/dev/null 2>&1; }
 
 worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
   /^worktree /{ path = substr($0, 10) }
-  $0 == "branch " ref { print path; exit }')
+  $0 == "branch " ref { found = path }
+  END { if (found != "") print found }')
 
 bead=$(bd show "$id" --json | jq 'if type == "array" then .[0] else . end')
 [[ $(jq -r '.id // empty' <<<"$bead") == "$id" ]] || die "bead $id not found"
