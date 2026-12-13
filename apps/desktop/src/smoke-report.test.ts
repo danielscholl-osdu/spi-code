@@ -84,6 +84,10 @@ const scheduledQualifiers: Record<string, string[]> = {
     "Last read 08:02",
     "Schedule Read again Last sweep 08:02 1 source failed Next sweep 08:07 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
   ],
+  "settings-sweep-healthy": [
+    "Last read 08:02",
+    "Schedule Sweep now Last sweep 08:02 Next sweep 08:07 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
+  ],
   "settings-sweep-sweeping": [
     "Last read 08:02 · sweeping, 4 of 12 sources done",
     "Schedule View live sweep → Sweeping Last sweep 08:02 1 source failed GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
@@ -109,14 +113,14 @@ it("pins scheduled fixtures before their promises and commits exactly one failed
       readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
     ),
   );
-  for (const state of ["idle", "sweeping", "saved-failure", "not-ready"] as const) {
+  for (const state of ["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const) {
     const fixture = smokeScheduledSweep(snapshot, state);
     expect(Date.parse(fixture.status.resetAt ?? "")).toBeGreaterThan(fixture.now);
     if (fixture.status.nextSweepAt)
       expect(Date.parse(fixture.status.nextSweepAt)).toBeGreaterThan(fixture.now);
     expect(fixture.progress.sources).toHaveLength(12);
     expect(fixture.progress.sources.filter(({ state }) => state === "read")).toHaveLength(
-      state === "sweeping" ? 4 : state === "saved-failure" ? 11 : 10,
+      state === "sweeping" ? 4 : state === "saved-failure" || state === "healthy" ? 11 : 10,
     );
     if (state === "saved-failure") {
       expect(fixture.progress.sources.filter(({ state }) => state === "failed")).toHaveLength(1);
@@ -128,7 +132,7 @@ it("pins scheduled fixtures before their promises and commits exactly one failed
   }
 });
 
-it.each(["idle", "sweeping", "saved-failure", "not-ready"] as const)(
+it.each(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const)(
   "keeps progress, committed areas, read records and provenance consistent in %s",
   (state) => {
     const snapshot = ViewSnapshotSchema.parse(
@@ -185,7 +189,7 @@ it.each(["idle", "sweeping", "saved-failure", "not-ready"] as const)(
       }
     }
     const failed = completed.sources.filter(({ state }) => state === "failed");
-    expect(failed).toHaveLength(1);
+    expect(failed).toHaveLength(state === "healthy" ? 0 : 1);
     expect(
       fixture.snapshot.areas
         .filter(({ envelope }) => envelope.state === "failed")
@@ -642,6 +646,8 @@ it.each([
   ["settings-sweep-idle", "4,865 points · resets 09:36", "4,864 points · resets 09:36"],
   ["settings-sweep-idle", "1 source failed", "0 sources failed"],
   ["settings-sweep-idle", "Read again", "Sweep unavailable"],
+  ["settings-sweep-healthy", "Sweep now Last", "Read again Last"],
+  ["settings-sweep-healthy", "Next sweep 08:07", "Next sweep 08:08"],
   ["settings-sweep-sweeping", "→ Sweeping Last", "→ Sweeping · 4 of 12 Last"],
   ["settings-sweep-sweeping", "View live sweep →", "View sweep →"],
   ["settings-sweep-saved-failure", "1 source failed", "0 sources failed"],
@@ -672,6 +678,27 @@ it.each([
     ),
   ).toThrow("Missing state qualifier");
 });
+
+it.each(["1 source failed", "Read again", "Open Readiness →"])(
+  "rejects a healthy Sweep that shows a problem: %s",
+  (problem) => {
+    expect(() =>
+      assertSmokeViews(
+        report.views.map((shot) =>
+          shot.surface === "settings-sweep-healthy"
+            ? {
+                ...shot,
+                qualifiers: [
+                  shot.qualifiers[0],
+                  shot.qualifiers[1]?.replace("Sources", `${problem} Sources`),
+                ],
+              }
+            : shot,
+        ),
+      ),
+    ).toThrow("Healthy Sweep shows a problem");
+  },
+);
 
 it.each(["Schedule", "Last sweep", "GitHub budget", "Sources", "Every 5 min"])(
   "requires the Sweep section text: %s",

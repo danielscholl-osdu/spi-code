@@ -156,22 +156,27 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
 });
 
 it.each([
-  { git: "missing", gh: "signed-out", message: "Watch needs git and gh" },
-  { git: "needs-update", gh: "signed-out", message: "Watch needs gh" },
-  { git: "missing", gh: "needs-update", message: "Watch needs git" },
-] as const)("names the Watch blockers with git $git and gh $gh", async ({ git, gh, message }) => {
-  watchStore.setState({ setup: tools(["signed-out", git, gh, "missing"]) });
-  const shell = await mountShell();
-  try {
-    expect(dialog()?.querySelector(".settings-readiness-banner")?.textContent).toBe(message);
-    expect(shell.container.querySelector("main [role='status']")?.textContent).toContain(
-      "Watch unavailable",
-    );
-    await close();
-  } finally {
-    await shell.cleanup();
-  }
-});
+  { git: "missing", gh: "signed-out", message: "Watch needs git and gh", reason: "No git." },
+  { git: "needs-update", gh: "signed-out", message: "Watch needs gh", reason: "No gh" },
+  { git: "missing", gh: "needs-update", message: "Watch needs git", reason: "No git.." },
+] as const)(
+  "names the Watch blockers with git $git and gh $gh",
+  async ({ git, gh, message, reason }) => {
+    watchStore.setState({
+      setup: { ...tools(["signed-out", git, gh, "missing"]), disabledReason: reason },
+    });
+    const shell = await mountShell();
+    try {
+      expect(dialog()?.querySelector(".settings-readiness-banner")?.textContent).toBe(message);
+      expect(shell.container.querySelector("main [role='status']")?.textContent).toBe(
+        `Watch unavailable: No ${reason.includes("gh") ? "gh" : "git"}. Open Settings to continue.`,
+      );
+      await close();
+    } finally {
+      await shell.cleanup();
+    }
+  },
+);
 
 it("opens nothing and shows no needs banner when only Copilot and glab need attention", async () => {
   watchStore.setState({ setup: tools(["no-seat", "needs-update", "needs-update", "missing"]) });

@@ -44,6 +44,12 @@ const ABOUT_STATES: readonly [string, string, string, UpdateSnapshot][] = [
     { ...release, status: "error", reason: "release feed could not be read" },
   ],
   [
+    "error-download",
+    "error",
+    "Couldn't download the update",
+    { ...release, status: "error", reason: "download failed" },
+  ],
+  [
     "error-install",
     "error",
     "0.2.0 couldn't install",
@@ -129,7 +135,11 @@ export async function captureAbout(
         if (name === "ready") {
           await js(`document.querySelector(".shell [data-sidebar-row=settings]").click()`);
           await rendered('document.querySelector("[role=dialog].settings")');
-          await js(`document.querySelector(".settings-nav [data-section=about]").click()`);
+          await js(`{
+            const about = document.querySelector(".settings-nav [data-section=about]");
+            about.focus();
+            about.click();
+          }`);
         }
         await rendered(
           `document.querySelector("[data-settings-section=about] .about-status[data-update-status=${shown}] .about-words")?.textContent === ${JSON.stringify(words)}`,
@@ -144,6 +154,15 @@ export async function captureAbout(
       }
 
       state(ready);
+      await js(`document.querySelector(".about-primary").click()`);
+      await rendered(
+        `document.querySelector("[data-settings-section=about] .about-status[data-update-status=downloaded] [role=status]")?.textContent === "Didn't restart · 0.2.0 is still ready"`,
+      );
+      await capture(
+        `about-refused-${theme}.png`,
+        "[role=dialog].settings",
+        `About, refused (${theme})`,
+      );
       for (const [name, answer] of [
         ["known", known],
         ["unknown", unknown],

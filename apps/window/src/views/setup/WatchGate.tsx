@@ -10,12 +10,13 @@ import { watchStore } from "../../store/watch.js";
 export function WatchGate({ label, children }: { label: string; children: ReactNode }) {
   const setup = useStore(watchStore, (state) => state.setup);
   if (!setup || setup.watchReady) return children;
+  const reason = setup.disabledReason?.replace(/\.+$/, "");
   return (
     <>
       <PaneTitle>
         <h1 data-place>{label}</h1>
       </PaneTitle>
-      <p role="status">Watch unavailable: {setup.disabledReason}. Open Settings to continue.</p>
+      <p role="status">Watch unavailable: {reason}. Open Settings to continue.</p>
       <button type="button" onClick={openReadiness}>
         Open Settings
       </button>

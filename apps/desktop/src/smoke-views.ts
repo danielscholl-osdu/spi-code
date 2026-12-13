@@ -1071,7 +1071,7 @@ export async function captureSmokeViews(
               tool: "glab",
               requestId: message.id,
               state: "failed",
-              reason: "Fixture token refused",
+              reason: "GitLab did not accept that token.",
             }
           : {
               tool: "gh",
@@ -1120,10 +1120,13 @@ export async function captureSmokeViews(
     );
     clockScript = clock.identifier;
     const first = VIEW_SURFACES.find(({ id }) => id === "settings-first-launch");
-    assert(first);
+    const handoff = VIEW_SURFACES.find(({ id }) => id === "settings-first-launch-ready");
+    assert(first && handoff);
+    const launch = [first.id, handoff.id];
     const surfaces: (typeof VIEW_SURFACES)[number][] = [
       first,
-      ...VIEW_SURFACES.filter(({ id }) => id !== first.id),
+      handoff,
+      ...VIEW_SURFACES.filter(({ id }) => !launch.includes(id)),
     ];
     const copied = new Set<string>();
     for (const viewportWidth of VIEW_WIDTHS) {
@@ -1192,7 +1195,9 @@ export async function captureSmokeViews(
                 ? "not-ready"
                 : surface.id.endsWith("sweeping")
                   ? "sweeping"
-                  : "idle";
+                  : surface.id.endsWith("healthy")
+                    ? "healthy"
+                    : "idle";
             const scheduledSweep = smokeScheduledSweep(snapshot, state);
             await window.webContents.executeJavaScript(
               `void (Date.now = () => ${scheduledSweep.now})`,
@@ -1272,7 +1277,7 @@ export async function captureSmokeViews(
                   acknowledgements,
                 )
               : undefined;
-          if (surface.id !== first.id) {
+          if (!launch.includes(surface.id)) {
             if (surface.id === "service-calm")
               fixture(window, "view.snapshot", { ...unreadForks, cursor: scheduledCursor++ });
             if (surface.id === "environment")
@@ -1382,7 +1387,7 @@ export async function captureSmokeViews(
               'document.querySelector(".upstream-pane .yours-head-button").click()',
             );
           }
-          if (surface.id.startsWith("settings") && surface.id !== first.id) {
+          if (surface.id.startsWith("settings") && !launch.includes(surface.id)) {
             if (!surface.id.startsWith("settings-sweep-") || surface.id === "settings-sweep-idle")
               await openSettings(window);
             await settingsSection(
@@ -1491,7 +1496,7 @@ export async function captureSmokeViews(
               disabled,
               surface.id === "evidence-header-sweeping"
                 ? null
-                : !surface.id.endsWith("-idle") && !surface.id.endsWith("-saved-failure"),
+                : !/-(idle|healthy|saved-failure)$/.test(surface.id),
               `Wrong Sweep now availability: ${surface.id}`,
             );
           }
@@ -1680,7 +1685,10 @@ export async function captureSmokeViews(
                 state: "completed",
               });
             fixture(window, "setup.state", ready);
-            if (!scheduled || surface.id === "settings-sweep-not-ready")
+            if (
+              (!scheduled && surface.id !== first.id) ||
+              surface.id === "settings-sweep-not-ready"
+            )
               await closeSettings(window);
           }
           if (surface.id === "strip-20")

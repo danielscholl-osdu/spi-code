@@ -32,7 +32,7 @@ A row that is not ready has one line in amber, or red when it failed, and one ac
 | Starting sign-in | Starting sign-in | the button, disabled |
 | Browser sign-in | Enter this code at github.com, the code | Copy code, Open github.com ↗, Cancel |
 | Sign-in failed | the host's reason, such as "gh sign-in did not complete." | Try again |
-| Another row's sign-in is running | Waits for the gh sign-in above | none |
+| Another row's sign-in is running | Waits for the gh sign-in below (Copilot); Waits for the Copilot sign-in above (gh) | none |
 | No Copilot seat | No Copilot seat on this account | Check again |
 | Classic token (gh) | Classic ghp_ token · remove it, then sign in to gh in your browser | Check again |
 | Copilot while gh holds a classic token | Waits on gh | none |

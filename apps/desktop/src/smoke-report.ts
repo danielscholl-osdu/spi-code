@@ -193,6 +193,15 @@ export const VIEW_SURFACES = [
     qualified: false,
   },
   {
+    id: "settings-first-launch-ready",
+    name: "Settings / Readiness on first launch, Watch ready",
+    route: "today",
+    place: "Today",
+    selector: "[role=dialog] .settings-readiness-banner[data-readiness=ready] button",
+    designSection: "Layout / Settings: first launch hands over to Today",
+    qualified: false,
+  },
+  {
     id: "settings-failed",
     name: "Settings / Failed glab sign-in",
     route: "today",
@@ -300,7 +309,7 @@ export const VIEW_SURFACES = [
     designSection: "Layout / First sweep: later sweep over an older snapshot",
     qualified: true,
   },
-  ...(["idle", "sweeping", "saved-failure", "not-ready"] as const).map((state) => ({
+  ...(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const).map((state) => ({
     id: `settings-sweep-${state}` as const,
     name: `Settings / Sweep / ${state}`,
     route: "today",
@@ -412,6 +421,10 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       /4,865 points · resets 09:36/,
       /Read again Last sweep/,
     ],
+    "settings-sweep-healthy": [
+      /Sweep now Last sweep 08:02 Next sweep 08:07 GitHub budget/,
+      /4,865 points · resets 09:36/,
+    ],
     "settings-sweep-sweeping": [/View live sweep → Sweeping Last sweep/],
     "settings-sweep-saved-failure": [
       /Last sweep 09:04 1 source failed/,
@@ -462,6 +475,8 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       assert(pattern.test(text), `Missing Sweep section qualifier: ${surfaceId} (${pattern})`);
   for (const pattern of states[surfaceId] ?? [])
     assert(pattern.test(text), `Missing state qualifier: ${surfaceId} (${pattern})`);
+  if (surfaceId === "settings-sweep-healthy")
+    assert(!/failed|Read again|Open Readiness/.test(text), "Healthy Sweep shows a problem");
   if (["first-sweep-stopped", "first-sweep-stopped-saving"].includes(surfaceId)) {
     assert(qualifiers[0] === "First sweep stopped", `Missing stopped qualifier: ${surfaceId}`);
   }

@@ -21,18 +21,18 @@ interface ScheduledSweep {
 
 export function smokeScheduledSweep(
   snapshot: ViewSnapshot,
-  state: "idle" | "sweeping" | "saved-failure" | "not-ready",
+  state: "idle" | "healthy" | "sweeping" | "saved-failure" | "not-ready",
 ) {
   const saved = state === "saved-failure";
   const sweeping = state === "sweeping";
   const idleStart = new Date(Date.parse(snapshot.sweptAt) - 72_000).toISOString();
   const idle: ScheduledSweep = {
-    sweep: "smoke-scheduled-idle",
+    sweep: state === "healthy" ? "smoke-scheduled-healthy" : "smoke-scheduled-idle",
     startedAt: idleStart,
     endedAt: snapshot.sweptAt,
     requested: false,
     sources: smokeSweepProgress().running.sources.map(({ source }) =>
-      source === "radar"
+      source === "radar" && state !== "healthy"
         ? {
             source,
             state: "failed",
