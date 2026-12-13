@@ -309,7 +309,7 @@ export function assertSmokeGeometry(
       rect(value.viewport);
       rect(value.dialog);
       const { viewport, dialog } = value;
-      assert(dialog.width <= 820.02 && dialog.height <= 560.02, "Settings exceeds 820 x 560");
+      assert(dialog.width <= 860.02 && dialog.height <= 600.02, "Settings exceeds 860 x 600");
       for (const margin of [
         dialog.x - viewport.x,
         dialog.y - viewport.y,

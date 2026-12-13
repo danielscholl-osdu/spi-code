@@ -62,7 +62,7 @@ const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const section = () => dialog()?.querySelector<HTMLElement>("[data-settings-section]");
 const navItem = (label: string) =>
   [...(dialog()?.querySelectorAll<HTMLButtonElement>(".settings-nav button") ?? [])].find(
-    (button) => button.textContent === label,
+    (button) => button.querySelector(".settings-nav-label")?.textContent === label,
   );
 const close = () =>
   act(async () =>
@@ -116,7 +116,7 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
       watchStore.setState({ setup: tools(["signed-out", "ready", "signed-out", "missing"]) }),
     );
     expect(section()?.dataset.settingsSection).toBe("readiness");
-    expect(banner()?.textContent).toBe("Watch needs gh.");
+    expect(banner()?.textContent).toBe("Watch needs gh");
     expect(banner()?.dataset.readiness).toBe("attention");
     expect(shell.container.querySelector("main [role='status']")?.textContent).toContain(
       "Watch unavailable",
@@ -125,7 +125,7 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
     await act(async () =>
       watchStore.setState({ setup: tools(["no-seat", "missing", "needs-update", "missing"]) }),
     );
-    expect(banner()?.textContent).toBe("Watch needs git.");
+    expect(banner()?.textContent).toBe("Watch needs git");
     await act(async () => navItem("Appearance")?.click());
     await close();
     expect(dialog()).toBeNull();
@@ -141,7 +141,7 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
     opener?.focus();
     await act(async () => opener?.click());
     expect(section()?.dataset.settingsSection).toBe("readiness");
-    expect(banner()?.textContent).toBe("Watch needs gh.");
+    expect(banner()?.textContent).toBe("Watch needs gh");
     await close();
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(opener);
@@ -154,9 +154,9 @@ it("opens once on the first not-ready state over the gate, names only Watch bloc
 });
 
 it.each([
-  { git: "missing", gh: "signed-out", message: "Watch needs git and gh." },
-  { git: "needs-update", gh: "signed-out", message: "Watch needs gh." },
-  { git: "missing", gh: "needs-update", message: "Watch needs git." },
+  { git: "missing", gh: "signed-out", message: "Watch needs git and gh" },
+  { git: "needs-update", gh: "signed-out", message: "Watch needs gh" },
+  { git: "missing", gh: "needs-update", message: "Watch needs git" },
 ] as const)("names the Watch blockers with git $git and gh $gh", async ({ git, gh, message }) => {
   watchStore.setState({ setup: tools(["signed-out", git, gh, "missing"]) });
   const shell = await mountShell();
@@ -249,7 +249,7 @@ it("opens on Cmd-comma over the current place, on the last section viewed, and c
     expect(navItem("Readiness")?.getAttribute("aria-current")).toBe("page");
     await act(async () => navItem("Appearance")?.click());
     expect(section()?.dataset.settingsSection).toBe("appearance");
-    expect(dialog()?.querySelector(".settings-crumb")?.textContent).toBe("Settings / Appearance");
+    expect(dialog()?.querySelector(".settings-header h2")?.textContent).toBe("Appearance");
     await press("Escape", {});
     expect(dialog()).toBeNull();
     expect(shell.container.querySelector("header [data-place]")?.textContent).toBe("Today");
@@ -332,20 +332,20 @@ it("dots the footer gear only when Readiness needs the operator, keeps its dot s
   }
 });
 
-it("checks all from the header, stays disabled through the host check and updates the local Checked time", async () => {
+it("checks all from the Tools heading, reads Checking through the host check and keeps the last manual check in its hover", async () => {
   const now = new Date("2026-11-08T15:05:00.000Z").getTime();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   const initial = "2026-11-08T15:04:00.000Z";
   watchStore.setState({ setup: { ...tools(["ready"]), checkedAt: initial } });
   const shell = await mountShell();
-  const check = () => dialog()?.querySelector<HTMLButtonElement>(".readiness-check");
+  const check = () =>
+    section()?.querySelector<HTMLButtonElement>(".readiness-heading .readiness-check");
   try {
     await press(",");
-    expect(dialog()?.querySelector("header time")?.getAttribute("datetime")).toBe(initial);
-    expect(dialog()?.querySelector(".readiness-checked")?.textContent).toBe(
-      `Checked ${clockTime(initial, { now })}`,
-    );
+    expect(dialog()?.querySelector("header .readiness-check")).toBeNull();
+    expect(check()?.title).toBe(`Last manual check: ${clockTime(initial, { now, hint: false })}`);
+    expect(check()?.textContent).toBe("Check all");
     await act(async () => {
       check()?.click();
       check()?.click();
@@ -355,6 +355,7 @@ it("checks all from the header, stays disabled through the host check and update
       expect.objectContaining({ type: "setup.check", payload: {} }),
     );
     expect(check()?.disabled).toBe(true);
+    expect(check()?.textContent).toBe("Checking");
     const requestId = watchStore.getState().setupCheckRequest;
     const updated = "2026-11-08T15:05:00.000Z";
     await act(async () =>
@@ -377,13 +378,10 @@ it("checks all from the header, stays disabled through the host check and update
       }),
     );
     expect(check()?.disabled).toBe(false);
-    expect(dialog()?.querySelector("header time")?.getAttribute("datetime")).toBe(updated);
-    expect(dialog()?.querySelector(".readiness-checked")?.textContent).toBe(
-      `Checked ${clockTime(updated, { now })}`,
-    );
+    expect(check()?.textContent).toBe("Check all");
+    expect(check()?.title).toBe(`Last manual check: ${clockTime(updated, { now, hint: false })}`);
     await act(async () => navItem("Appearance")?.click());
-    expect(check()).toBeNull();
-    expect(dialog()?.querySelector(".readiness-checked")).toBeNull();
+    expect(dialog()?.querySelector(".readiness-check")).toBeNull();
     await close();
   } finally {
     await shell.cleanup();
@@ -480,37 +478,55 @@ it.each([740, 759])("folds the section nav into a header picker at %i px", async
   }
 });
 
-it("marks the Readiness nav item amber when a tool needs attention and red when one failed", async () => {
-  const shell = await mountShell();
-  try {
-    await press(",");
-    const dot = () => navItem("Readiness")?.querySelector<HTMLElement>(".settings-dot");
-    expect(dot()).toBeNull();
-    await act(async () => watchStore.setState({ setup: tools(["ready", "ready", "installing"]) }));
-    expect(dot()).toBeNull();
-    await act(async () => watchStore.setState({ setup: tools(["ready", "ready", "signed-out"]) }));
-    expect(dot()?.dataset.readiness).toBe("attention");
-    expect(dot()?.getAttribute("aria-label")).toBe("A tool needs attention");
-    await act(async () =>
-      watchStore.setState({ setup: tools(["ready", "ready", "signed-out", "failed"]) }),
-    );
-    expect(dot()?.dataset.readiness).toBe("failure");
-    expect(dot()?.getAttribute("aria-label")).toBe("A tool failed");
-    await act(async () => watchStore.setState({ setup: null }));
-    expect(dot()).toBeNull();
-    expect(navItem("Appearance")?.querySelector(".settings-dot")).toBeNull();
-    await close();
-    viewport(740);
-    watchStore.setState({ setup: tools(["missing"]) });
-    await press(",");
-    expect(
-      dialog()?.querySelector<HTMLElement>(".settings-picker .settings-dot")?.dataset.readiness,
-    ).toBe("attention");
-    await close();
-  } finally {
-    await shell.cleanup();
-  }
-});
+it.each([
+  [["ready", "ready", "ready", "ready"], null],
+  [["ready", "ready", "installing", "ready"], null],
+  [["ready", "ready", "signed-out", "ready"], { tone: "attention", count: 1 }],
+  [["no-seat", "ready", "needs-update", "missing"], { tone: "attention", count: 3 }],
+  [["ready", "installing", "signed-out", "failed"], { tone: "failure", count: 2 }],
+  [["failed", "ready", "ready", "ready"], { tone: "failure", count: 1 }],
+] as const)(
+  "counts the Readiness rows that need the operator on every section and at 740 px: %j",
+  async (states, expected) => {
+    const shell = await mountShell();
+    const pill = (root: Element | null | undefined) =>
+      root?.querySelector<HTMLElement>(".settings-count") ?? null;
+    const read = (root: Element | null | undefined) => {
+      const found = pill(root);
+      return found && { tone: found.dataset.tone, count: Number(found.textContent) };
+    };
+    try {
+      await press(",");
+      await act(async () => watchStore.setState({ setup: tools([...states]) }));
+      expect(read(navItem("Readiness"))).toEqual(expected);
+      if (expected)
+        expect(pill(navItem("Readiness"))?.getAttribute("aria-label")).toBe(
+          `${expected.count} ${expected.count === 1 ? "tool needs" : "tools need"} you`,
+        );
+      await act(async () => navItem("Appearance")?.click());
+      expect(read(navItem("Readiness"))).toEqual(expected);
+      expect(pill(navItem("Appearance"))).toBeNull();
+      await close();
+      viewport(740);
+      await press(",");
+      const open = () => dialog()?.querySelector<HTMLButtonElement>(".settings-count-open");
+      expect(section()?.dataset.settingsSection).toBe("appearance");
+      expect(read(open())).toEqual(expected);
+      if (expected) {
+        expect(open()?.textContent).toBe(`Readiness${expected.count}`);
+        await act(async () => open()?.click());
+        expect(section()?.dataset.settingsSection).toBe("readiness");
+        expect(open()).toBeNull();
+        expect(read(dialog()?.querySelector(".settings-picker"))).toEqual(expected);
+      }
+      await act(async () => watchStore.setState({ setup: null }));
+      expect(pill(dialog())).toBeNull();
+      await close();
+    } finally {
+      await shell.cleanup();
+    }
+  },
+);
 
 it("changes the theme from Appearance in the dialog, and the title bar has no Appearance control", async () => {
   localStorage.setItem("spi-code.appearance", "dark");
@@ -522,8 +538,8 @@ it("changes the theme from Appearance in the dialog, and the title bar has no Ap
     await press(",");
     await act(async () => navItem("Appearance")?.click());
     const radio = (label: string) =>
-      [...(section()?.querySelectorAll<HTMLLabelElement>(".settings-segment") ?? [])]
-        .find((item) => item.textContent === label)
+      [...(section()?.querySelectorAll<HTMLLabelElement>(".settings-choice") ?? [])]
+        .find((item) => item.querySelector(".settings-choice-label")?.textContent === label)
         ?.querySelector("input");
     expect(section()?.querySelector('[role="radiogroup"]')?.getAttribute("aria-labelledby")).toBe(
       "settings-theme",
@@ -741,12 +757,12 @@ describe("the Sweep section", () => {
     try {
       await openSweep();
       expect(
-        [...(dialog()?.querySelectorAll(".settings-nav button") ?? [])].map(
-          (button) => button.textContent,
+        [...(dialog()?.querySelectorAll(".settings-nav .settings-nav-label") ?? [])].map(
+          (label) => label.textContent,
         ),
       ).toEqual(["Readiness", "Sweep", "Appearance", "About"]);
       expect(navItem("Sweep")?.getAttribute("aria-current")).toBe("page");
-      expect(dialog()?.querySelector(".settings-crumb")?.textContent).toBe("Settings / Sweep");
+      expect(dialog()?.querySelector(".settings-header h2")?.textContent).toBe("Sweep");
       expect(dialog()?.querySelector("header .sweep-now > button")?.textContent).toBe("Read again");
       expect(dialog()?.querySelector("header .readiness-check")).toBeNull();
       expect(
@@ -1019,18 +1035,16 @@ describe("the Sweep section", () => {
     }
   });
 
-  it("leaves Readiness without the budget row and with a link that opens Sweep", async () => {
+  it("leaves Readiness without the budget row or a budget link, and Open Readiness returns to it", async () => {
     const shell = await mountShell();
     try {
       await press(",");
       expect(section()?.dataset.settingsSection).toBe("readiness");
       expect(section()?.querySelector(".readiness-row[aria-label='GitHub API budget']")).toBeNull();
       expect(section()?.textContent).not.toContain("points left");
-      const link = section()?.querySelector<HTMLButtonElement>(".readiness-sweep-link");
-      expect(link?.textContent).toBe("GitHub budget is in Sweep →");
-      await act(async () => link?.click());
+      expect(section()?.textContent).not.toContain("budget");
+      await act(async () => navItem("Sweep")?.click());
       expect(section()?.dataset.settingsSection).toBe("sweep");
-      expect(navItem("Sweep")?.getAttribute("aria-current")).toBe("page");
       await act(async () =>
         watchStore.setState({ setup: tools(["ready", "ready", "signed-out", "ready"]) }),
       );

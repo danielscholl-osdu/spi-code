@@ -21,27 +21,32 @@ const unknown: RestartUpdateResult = {
   count: null,
 };
 
-const ABOUT_STATES: readonly [string, string, UpdateSnapshot][] = [
-  ["ready", "0.2.0 is ready to install", ready],
+/** Each state, the status its bar shows (a check keeps the last answer) and the bar's words. */
+const ABOUT_STATES: readonly [string, string, string, UpdateSnapshot][] = [
+  ["ready", "downloaded", "0.2.0 is ready", ready],
   [
     "up-to-date",
-    "Up to date · checked 09:04",
+    "up-to-date",
+    "Up to date",
     { ...release, status: "up-to-date", checkedAt: "2026-11-06T15:04:00.000Z" },
   ],
-  ["checking", "Checking for updates", { ...release, status: "checking" }],
+  ["checking", "up-to-date", "Up to date", { ...release, status: "checking" }],
   [
+    "downloading",
     "downloading",
     "Downloading 0.2.0",
     { ...release, status: "downloading", updateVersion: "0.2.0", percent: 40 },
   ],
   [
     "error-feed",
-    "Couldn't check for updates: the release feed couldn't be read. SPI Code tries again at its next check.",
+    "error",
+    "Couldn't check · the release feed couldn't be read",
     { ...release, status: "error", reason: "release feed could not be read" },
   ],
   [
     "error-install",
-    "0.2.0 couldn't be installed. You can install it from its release page.",
+    "error",
+    "0.2.0 couldn't install",
     {
       ...release,
       status: "error",
@@ -51,12 +56,14 @@ const ABOUT_STATES: readonly [string, string, UpdateSnapshot][] = [
   ],
   [
     "off-dev",
-    "Off · this is a development build",
+    "disabled",
+    "Updates off · this is a development build",
     { version: "0.0.0", commit: "1713713", dev: true, status: "disabled", reason: "dev" },
   ],
   [
     "off-switch",
-    "Off · SPI_CODE_DISABLE_AUTO_UPDATE is set",
+    "disabled",
+    "Updates off · SPI_CODE_DISABLE_AUTO_UPDATE is set",
     { ...release, status: "disabled", reason: "switch" },
   ],
 ];
@@ -117,18 +124,18 @@ export async function captureAbout(
       context.fixture("setup.state", context.setupState);
       context.fixture("view.snapshot", snapshot);
 
-      for (const [name, words, snapshot] of ABOUT_STATES) {
+      for (const [name, shown, words, snapshot] of ABOUT_STATES) {
         state(snapshot);
         if (name === "ready") {
           await js(`document.querySelector(".shell [data-sidebar-row=settings]").click()`);
           await rendered('document.querySelector("[role=dialog].settings")');
-          await js(
-            `[...document.querySelectorAll(".settings-nav button")].find(item => item.textContent === "About").click()`,
-          );
+          await js(`document.querySelector(".settings-nav [data-section=about]").click()`);
         }
         await rendered(
-          `document.querySelector("[data-settings-section=about] [data-update-status=${snapshot.status}] .settings-row-why")?.textContent === ${JSON.stringify(words)}`,
+          `document.querySelector("[data-settings-section=about] .about-status[data-update-status=${shown}] .about-words")?.textContent === ${JSON.stringify(words)}`,
         );
+        if (name === "checking")
+          assert.equal(await text("[data-settings-section=about] .about-check"), "Checking");
         await capture(
           `about-${name}-${theme}.png`,
           name === "ready" ? null : "[role=dialog].settings",
@@ -147,8 +154,8 @@ export async function captureAbout(
         assert.equal(
           await text("[data-restart-answer=confirm] span"),
           name === "known"
-            ? "2 turns in progress will be stopped."
-            : "Turns in progress may be stopped.",
+            ? "2 turns in progress will be stopped"
+            : "Turns in progress may be stopped",
         );
         await capture(
           `about-warning-${name}-${theme}.png`,

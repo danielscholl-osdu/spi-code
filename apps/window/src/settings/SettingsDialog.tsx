@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 import { Dialog } from "@base-ui/react/dialog";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type { Appearance } from "../app/appearance.js";
 import { navigate } from "../app/navigation.js";
 import { type PaletteChoice, setPalette, usePalette } from "../app/palette-choice.js";
+import { Icon, type IconName } from "../components/icons/Icon.js";
 import { useMediaQuery } from "../components/sidebar/ui-sidebar.js";
 import { openFreshness } from "../components/sweep/reveal.js";
 import { SweepNow } from "../components/sweep/SweepNow.js";
 import { watchStore } from "../store/watch.js";
-import Setup, { ReadinessCheck } from "../views/setup/index.js";
-import { AboutCheck, AboutSection } from "./AboutSection.js";
-import { READINESS_DOT_LABEL, type ReadinessDot, readinessDot, watchNeeds } from "./readiness.js";
+import Setup from "../views/setup/index.js";
+import { AboutSection } from "./AboutSection.js";
+import { type ReadinessDot, readinessCount, readinessCountLabel, watchNeeds } from "./readiness.js";
 import { SweepSection } from "./SweepSection.js";
 import "./settings.css";
 
@@ -21,11 +22,11 @@ import "./settings.css";
 export const SETTINGS_PICKER_MEDIA_QUERY = "(max-width: 759px)";
 
 export type SettingsSection = "readiness" | "sweep" | "appearance" | "about";
-const SECTIONS: readonly { id: SettingsSection; label: string }[] = [
-  { id: "readiness", label: "Readiness" },
-  { id: "sweep", label: "Sweep" },
-  { id: "appearance", label: "Appearance" },
-  { id: "about", label: "About" },
+const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
+  { id: "readiness", label: "Readiness", icon: "shieldCheck" },
+  { id: "sweep", label: "Sweep", icon: "refresh" },
+  { id: "appearance", label: "Appearance", icon: "palette" },
+  { id: "about", label: "About", icon: "info" },
 ];
 const THEMES: readonly { id: Appearance; label: string }[] = [
   { id: "system", label: "System" },
@@ -38,15 +39,75 @@ const PALETTES: readonly { id: PaletteChoice; label: string }[] = [
   { id: "neutral", label: "Neutral" },
 ];
 
-function Dot({ dot }: { dot: ReadinessDot | null }) {
-  return dot ? (
+/** The Readiness count: an alert icon and the number of tools that need the operator. */
+function Count({ count }: { count: { tone: ReadinessDot; count: number } | null }) {
+  return count ? (
     <span
-      className="settings-dot"
-      data-readiness={dot}
+      className="settings-count"
+      data-tone={count.tone}
       role="img"
-      aria-label={READINESS_DOT_LABEL[dot]}
-    />
+      aria-label={readinessCountLabel(count.count)}
+    >
+      <Icon name="alert" size={12} />
+      {count.count}
+    </span>
   ) : null;
+}
+
+/** A window in miniature, drawn in one palette and shade, or split light and dark. */
+function Mini({
+  palette,
+  shades,
+}: {
+  palette: PaletteChoice;
+  shades: readonly ("light" | "dark")[];
+}) {
+  return (
+    <span className="settings-mini" aria-hidden>
+      {shades.map((shade) => (
+        <span key={shade} className="settings-mini-pane" data-palette={palette} data-shade={shade}>
+          <span className="settings-mini-side">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="settings-mini-body">
+            <b />
+            <i />
+            <i />
+            <em />
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Choice({
+  name,
+  value,
+  label,
+  checked,
+  onChange,
+  children,
+}: {
+  name: string;
+  value: string;
+  label: string;
+  checked: boolean;
+  onChange(): void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="settings-choice">
+      <input type="radio" name={name} value={value} checked={checked} onChange={onChange} />
+      {children}
+      <span className="settings-choice-label">
+        {label}
+        {checked && <Icon name="check" size={16} className="settings-choice-check" />}
+      </span>
+    </label>
+  );
 }
 
 function AppearanceSection({
@@ -58,55 +119,53 @@ function AppearanceSection({
 }) {
   const palette = usePalette();
   return (
-    <div className="settings-group">
-      <div className="settings-row">
-        <span className="settings-row-name" id="settings-theme">
+    <>
+      <section className="settings-block" aria-labelledby="settings-theme">
+        <h2 className="settings-block-title" id="settings-theme">
           Theme
-        </span>
-        <span className="settings-row-why">Follows the system unless you pin one.</span>
-        <div className="settings-segments" role="radiogroup" aria-labelledby="settings-theme">
+        </h2>
+        <div className="settings-choices" role="radiogroup" aria-labelledby="settings-theme">
           {THEMES.map(({ id, label }) => (
-            <label key={id} className="settings-segment">
-              <input
-                type="radio"
-                name="settings-theme"
-                value={id}
-                checked={theme === id}
-                onChange={() => onTheme(id)}
-              />
-              <span>{label}</span>
-            </label>
+            <Choice
+              key={id}
+              name="settings-theme"
+              value={id}
+              label={label}
+              checked={theme === id}
+              onChange={() => onTheme(id)}
+            >
+              <Mini palette={palette} shades={id === "system" ? ["light", "dark"] : [id]} />
+            </Choice>
           ))}
         </div>
-      </div>
-      <div className="settings-row">
-        <span className="settings-row-name" id="settings-palette">
+      </section>
+      <section className="settings-block" aria-labelledby="settings-palette">
+        <h2 className="settings-block-title" id="settings-palette">
           Palette
-        </span>
-        <span className="settings-row-why">Warm paper or neutral grey, in light and dark.</span>
-        <div className="settings-segments" role="radiogroup" aria-labelledby="settings-palette">
+        </h2>
+        <div className="settings-choices" role="radiogroup" aria-labelledby="settings-palette">
           {PALETTES.map(({ id, label }) => (
-            <label key={id} className="settings-segment">
-              <input
-                type="radio"
-                name="settings-palette"
-                value={id}
-                checked={palette === id}
-                onChange={() => setPalette(id)}
-              />
-              <span>{label}</span>
-            </label>
+            <Choice
+              key={id}
+              name="settings-palette"
+              value={id}
+              label={label}
+              checked={palette === id}
+              onChange={() => setPalette(id)}
+            >
+              <Mini palette={id} shades={["light", "dark"]} />
+            </Choice>
           ))}
         </div>
-      </div>
-    </div>
+      </section>
+    </>
   );
 }
 
 /**
- * Settings (PS-08, Setup): a dialog over the current place with Readiness, which hosts Setup,
- * Sweep, Appearance and About, on the section its opener chose. Escape or the close button closes it and focus
- * returns to where it was.
+ * Settings (PS-08, Setup): a dialog over the current place with Readiness, Sweep, Appearance and
+ * About, on the section its opener chose. Escape or the close button closes it and focus returns
+ * to where it was.
  */
 export function SettingsDialog({
   open,
@@ -125,7 +184,7 @@ export function SettingsDialog({
 }) {
   const picker = useMediaQuery(SETTINGS_PICKER_MEDIA_QUERY);
   const setup = useStore(watchStore, (state) => state.setup);
-  const dot = readinessDot(setup);
+  const count = readinessCount(setup);
   const [awaitingWatch, setAwaitingWatch] = useState(false);
   useEffect(() => {
     if (!open) setAwaitingWatch(false);
@@ -154,16 +213,18 @@ export function SettingsDialog({
           {!picker && (
             <nav className="settings-nav" aria-label="Settings sections">
               <Dialog.Title className="settings-title">Settings</Dialog.Title>
-              {SECTIONS.map(({ id, label }) => (
+              {SECTIONS.map(({ id, label, icon }) => (
                 <button
                   key={id}
                   type="button"
                   className="settings-nav-item"
+                  data-section={id}
                   aria-current={id === section ? "page" : undefined}
                   onClick={() => setSection(id)}
                 >
-                  <span>{label}</span>
-                  {id === "readiness" && <Dot dot={dot} />}
+                  <Icon name={icon} size={16} className="settings-nav-icon" />
+                  <span className="settings-nav-label">{label}</span>
+                  {id === "readiness" && <Count count={count} />}
                 </button>
               ))}
             </nav>
@@ -188,16 +249,23 @@ export function SettingsDialog({
                         </option>
                       ))}
                     </select>
-                    <Dot dot={dot} />
+                    {count && section === "readiness" && <Count count={count} />}
+                    {count && section !== "readiness" && (
+                      <button
+                        type="button"
+                        className="settings-count-open"
+                        onClick={() => setSection("readiness")}
+                      >
+                        Readiness
+                        <Count count={count} />
+                      </button>
+                    )}
                   </span>
                 </>
               ) : (
-                <span className="settings-crumb">
-                  Settings / <b>{current?.label}</b>
-                </span>
+                <h2 className="settings-heading">{current?.label}</h2>
               )}
               <span className="settings-spacer" />
-              {section === "readiness" && <ReadinessCheck />}
               {section === "sweep" && (
                 <SweepNow
                   onViewSweep={() => {
@@ -207,9 +275,8 @@ export function SettingsDialog({
                   onOpenReadiness={() => setSection("readiness")}
                 />
               )}
-              {section === "about" && <AboutCheck />}
               <Dialog.Close className="settings-close" aria-label="Close settings">
-                <span aria-hidden>✕</span>
+                <Icon name="x" size={16} />
               </Dialog.Close>
             </header>
             <section
@@ -217,32 +284,35 @@ export function SettingsDialog({
               aria-label={current?.label}
               data-settings-section={section}
             >
-              {section === "readiness" ? (
-                <>
-                  {setup && (!setup.watchReady || awaitingWatch) && (
-                    <div
-                      className="settings-readiness-banner"
-                      data-readiness={setup.watchReady ? "ready" : "attention"}
-                    >
-                      <span role="status">
-                        {setup.watchReady ? "Watch is ready" : watchNeeds(setup)}
-                      </span>
-                      {setup.watchReady && (
-                        <button type="button" onClick={() => changeOpen(false)}>
-                          Go to Today
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <Setup inSettings onOpenSweep={() => setSection("sweep")} />
-                </>
-              ) : section === "sweep" ? (
-                <SweepSection />
-              ) : section === "about" ? (
-                <AboutSection />
-              ) : (
-                <AppearanceSection theme={theme} onTheme={onTheme} />
-              )}
+              <div className="settings-content">
+                {section === "readiness" ? (
+                  <>
+                    {setup && (!setup.watchReady || awaitingWatch) && (
+                      <div
+                        className="settings-readiness-banner"
+                        data-readiness={setup.watchReady ? "ready" : "attention"}
+                      >
+                        <Icon name={setup.watchReady ? "check" : "alert"} size={16} />
+                        <span role="status">
+                          {setup.watchReady ? "Watch is ready" : watchNeeds(setup)}
+                        </span>
+                        {setup.watchReady && (
+                          <button type="button" onClick={() => changeOpen(false)}>
+                            Go to Today
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <Setup />
+                  </>
+                ) : section === "sweep" ? (
+                  <SweepSection />
+                ) : section === "about" ? (
+                  <AboutSection />
+                ) : (
+                  <AppearanceSection theme={theme} onTheme={onTheme} />
+                )}
+              </div>
             </section>
           </div>
         </Dialog.Popup>

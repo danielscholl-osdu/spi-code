@@ -38,7 +38,7 @@ const window: SmokeGeometry = {
 const settings: SmokeGeometry = {
   rule: "settings",
   viewport: rect(0, 0, 740, 800),
-  dialog: rect(24, 120, 692, 560),
+  dialog: rect(24, 100, 692, 600),
 };
 const sidebarToggle = { label: "Toggle sidebar", rect: rect(76, 8, 28, 28) };
 const titleControl = { label: "Pin", rect: rect(542, 8, 240, 28) };
@@ -259,7 +259,7 @@ it("accepts float32 noise in fractional-scale edges, and still rejects a quarter
     }),
   ).not.toThrow();
   expect(() =>
-    assertSmokeGeometry({ ...settings, dialog: rect(23.99993896484375, 120, 692, 560) }),
+    assertSmokeGeometry({ ...settings, dialog: rect(23.99993896484375, 100, 692, 600) }),
   ).not.toThrow();
   for (const panel of [
     rect(380.25, 88, 360, 712),
@@ -345,19 +345,20 @@ it("checks the same header rules with fewer panes shown", () => {
 });
 
 it.each([
-  rect(24, 120, 693, 560),
-  rect(24, 120, 692, 561),
-  rect(23, 120, 692, 560),
-  rect(24, 23, 692, 560),
-  rect(24, 217, 692, 560),
+  rect(24, 100, 693, 600),
+  rect(24, 99, 692, 601),
+  rect(23, 100, 692, 600),
+  rect(24, 23, 692, 600),
+  rect(24, 177, 692, 600),
 ])("fails an oversized dialog or any edge below 24 px: %j", (dialog) => {
   expect(() => assertSmokeGeometry({ ...settings, dialog })).toThrow(/Settings/);
 });
 
 it("accepts the wide Settings maximum and rejects a wider dialog", () => {
-  const wide = { ...settings, viewport: rect(0, 0, 1440, 800), dialog: rect(310, 120, 820, 560) };
+  const wide = { ...settings, viewport: rect(0, 0, 1440, 800), dialog: rect(290, 100, 860, 600) };
   expect(() => assertSmokeGeometry(wide)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(310, 120, 821, 560) })).toThrow();
+  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(290, 100, 861, 600) })).toThrow();
+  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(290, 100, 860, 601) })).toThrow();
 });
 
 it("accepts one top row with its controls clear of the caption buttons", () => {

@@ -7,42 +7,118 @@ import {
   type SetupState,
   signinRunningReason,
 } from "@spi-code/contracts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
+import { Icon } from "../../components/icons/Icon.js";
+import { Octicon } from "../../components/icons/Octicon.js";
 import { watchStore } from "../../store/watch.js";
-import { Time } from "../../time.js";
+import { clockTime } from "../../time.js";
 import "./setup.css";
 
 type Tool = SetupState["tools"][number];
+type ToolId = Tool["tool"];
 const names = { copilot: "Copilot", git: "git", gh: "gh", glab: "glab" };
-const labels = {
-  missing: "Missing",
-  installing: "Installing",
-  ready: "Ready",
-  "needs-update": "Needs update",
-  failed: "Failed",
-  "signed-out": "Signed out",
-  "scope-missing": "Scope missing",
-  "no-seat": "No Copilot seat",
-  "classic-token": "Classic ghp_ token",
+const ORDER = Object.keys(names) as ToolId[];
+const icons: Record<ToolId, ReactNode> = {
+  copilot: <Octicon name="copilot" size={17} />,
+  git: <Icon name="merge" size={17} />,
+  gh: <Icon name="github" size={17} />,
+  glab: <Icon name="gitlab" size={17} />,
 };
-const actions = { install: "Install", signin: "Sign in", attention: "Check again" };
+const SIGNED_OUT: Record<ToolId, string> = {
+  copilot: "Signed out · threads can't start",
+  git: "Signed out",
+  gh: "Signed out · GitHub not read",
+  glab: "Signed out · Upstream GitLab and radar not read",
+};
+const CLASSIC = "Classic ghp_ token · remove it, then sign in to gh in your browser";
+const TOKEN_PAGE = "https://community.opengroup.org/-/user_settings/personal_access_tokens";
+const RUNNING = ["starting", "device-code", "waiting"];
+type Tone = "warning" | "error" | "muted";
 
-function DeviceCode({ code, url }: { code: string; url: string }) {
+/** The row's one line when it is not ready, from the host's state and scopes. */
+export function toolLine(tool: Tool): { text: string; tone: Tone } | null {
+  switch (tool.state) {
+    case "ready":
+    case "installing":
+      return null;
+    case "missing":
+      return { text: "Not installed", tone: "warning" };
+    case "needs-update":
+      return { text: "Needs update", tone: "warning" };
+    case "failed":
+      return { text: tool.reason ? `Failed · ${tool.reason}` : "Failed", tone: "error" };
+    case "signed-out":
+      return { text: SIGNED_OUT[tool.tool], tone: "warning" };
+    case "scope-missing": {
+      if (tool.tool === "glab") return { text: "Needs api or read_api scope", tone: "warning" };
+      const missing = tool.missingScopes ?? [];
+      if (!missing.length) return { text: "Needs scopes", tone: "warning" };
+      const list = new Intl.ListFormat("en", { type: "conjunction" }).format(missing);
+      return {
+        text: `Needs ${list} ${missing.length === 1 ? "scope" : "scopes"}`,
+        tone: "warning",
+      };
+    }
+    case "no-seat":
+      return { text: "No Copilot seat on this account", tone: "warning" };
+    case "classic-token":
+      return { text: CLASSIC, tone: "warning" };
+  }
+}
+
+/** The row's one action, or null when it offers none. */
+export function toolAction(tool: Tool): { label: string; primary: boolean } | null {
+  if (tool.state === "ready" || tool.state === "installing" || !tool.action) return null;
+  if (tool.action === "signin" && (tool.tool === "git" || tool.tool === "glab")) return null;
+  if (tool.state === "failed") return { label: "Try again", primary: true };
+  if (tool.action === "attention") return { label: "Check again", primary: false };
+  if (tool.action === "install")
+    return { label: tool.state === "needs-update" ? "Update" : "Install", primary: true };
+  return { label: tool.state === "scope-missing" ? "Sign in again" : "Sign in", primary: true };
+}
+
+/** Host sign-in reasons that are fixed words, shown as sent; anything else gets fixed words. */
+const SIGNIN_REASONS = new Set([
+  "Sign-in was cancelled.",
+  "gh sign-in did not complete.",
+  "gh did not show a one-time code.",
+  "That token is not in the expected form.",
+  "GitLab did not accept that token.",
+  "The GitLab token needs the api or read_api scope.",
+  "glab could not store the token.",
+  "Paste a GitLab token to sign in glab.",
+  signinRunningReason("gh"),
+  signinRunningReason("glab"),
+]);
+const GLAB_FAILED = "glab sign-in failed. Check the GitLab token and try again.";
+const GH_BLOCKS_COPILOT = new Set<Tool["state"]>([
+  "classic-token",
+  "missing",
+  "installing",
+  "failed",
+]);
+const SIGNIN_FAILED = "Sign-in did not finish.";
+
+export function signinFailure(progress: SetupSigninProgress): string {
+  if (progress.state !== "failed") return "";
+  if (SIGNIN_REASONS.has(progress.reason)) return progress.reason;
+  return progress.tool === "glab" ? GLAB_FAILED : SIGNIN_FAILED;
+}
+
+function DeviceCode({ code, url, cancel }: { code: string; url: string; cancel: ReactNode }) {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   return (
     <div className="readiness-more">
-      <label className="readiness-code-label">
-        Code{" "}
-        <input
-          className="readiness-code"
-          aria-label="Device code"
-          readOnly
-          value={code}
-          onFocus={(event) => event.target.select()}
-        />
-      </label>
+      <input
+        className="readiness-code"
+        aria-label="Device code"
+        readOnly
+        value={code}
+        size={code.length}
+        onFocus={(event) => event.target.select()}
+      />
       <button
         type="button"
         onClick={async () => {
@@ -54,6 +130,7 @@ function DeviceCode({ code, url }: { code: string; url: string }) {
           }
         }}
       >
+        <Icon name="copy" size={14} />
         Copy code
       </button>
       <button
@@ -69,8 +146,10 @@ function DeviceCode({ code, url }: { code: string; url: string }) {
           }
         }}
       >
-        Open github.com
+        Open github.com ↗
       </button>
+      <span className="readiness-spacer" />
+      {cancel}
       {status && <p role="status">{status}</p>}
       {error && <p role="alert">{error}</p>}
     </div>
@@ -78,26 +157,30 @@ function DeviceCode({ code, url }: { code: string; url: string }) {
 }
 
 type Progress = SetupSigninProgress | undefined;
-const GLAB_FAILED = "glab sign-in failed. Check the GitLab token and try again.";
 const GLAB_UNSENT = "Could not send the sign-in to SPI Code. Try again.";
 const SETUP_UNSENT = "Could not send the request to SPI Code.";
 
+/** Check all, with the last forced check in its hover and a send failure beside it. */
 export function ReadinessCheck() {
   const checkedAt = useStore(watchStore, (state) => state.setup?.checkedAt);
   const checking = useStore(watchStore, (state) => state.setupCheckRequest !== null);
   const epoch = useStore(watchStore, (state) => state.epoch);
   const hostError = useStore(watchStore, (state) => state.setupCheckError);
   const [failure, setFailure] = useState<number | null>(null);
+  const unsent = failure === epoch || hostError === SETUP_UNSENT;
   return (
     <>
-      {checkedAt && (
-        <span className="readiness-checked">
-          Checked <Time at={checkedAt} />
+      {(hostError || failure === epoch) && (
+        <span className="readiness-check-error" role="alert">
+          {unsent ? "Check didn't send" : hostError}
         </span>
       )}
       <button
         type="button"
         className="readiness-check"
+        title={
+          checkedAt ? `Last manual check: ${clockTime(checkedAt, { hint: false })}` : undefined
+        }
         disabled={checking}
         onClick={async () => {
           if (watchStore.getState().setupCheckRequest !== null) return;
@@ -109,15 +192,9 @@ export function ReadinessCheck() {
           }
         }}
       >
-        Check all
+        <Icon name="refresh" size={14} />
+        {checking ? "Checking" : "Check all"}
       </button>
-      {(hostError || failure === epoch) && (
-        <span className="readiness-check-error" role="alert">
-          {hostError
-            ? `${hostError}${hostError === SETUP_UNSENT ? " Try again." : ""}`
-            : `${SETUP_UNSENT} Try again.`}
-        </span>
-      )}
     </>
   );
 }
@@ -127,12 +204,15 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
   const [filled, setFilled] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState<{ progress: Progress } | null>(null);
+  const [linkError, setLinkError] = useState("");
   const disabled = busy || (sent !== null && sent.progress === progress);
   useEffect(() => {
-    if (progress && ["starting", "device-code", "waiting"].includes(progress.state)) return;
+    if (progress && RUNNING.includes(progress.state)) return;
     if (field.current) field.current.value = "";
     setFilled(false);
   }, [progress]);
+  const failed = progress?.state === "failed" ? signinFailure(progress) : "";
+  const shown = error || failed;
   return (
     <form
       className="readiness-more readiness-token"
@@ -161,7 +241,7 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
       }}
     >
       <label>
-        GitLab token{" "}
+        GitLab token
         <input
           ref={field}
           type="password"
@@ -169,18 +249,42 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
+          aria-invalid={shown ? true : undefined}
           onInput={(event) => setFilled(event.currentTarget.value.trim() !== "")}
         />
       </label>
       <button type="submit" className="readiness-primary" disabled={disabled || !filled}>
-        {error || progress?.state === "failed" ? "Try again" : "Save"}
+        Sign in
       </button>
-      {error && <p role="alert">{error}</p>}
+      {shown && (
+        <p className="readiness-token-error" role="alert">
+          {shown}
+        </p>
+      )}
+      <p className="readiness-token-hint">
+        <span>Needs api or read_api</span>
+        <button
+          type="button"
+          className="readiness-link"
+          onClick={async () => {
+            setLinkError("");
+            try {
+              if (!(await window.spi.openExternal(TOKEN_PAGE)))
+                setLinkError("Could not open community.opengroup.org in your browser.");
+            } catch {
+              setLinkError("Could not open community.opengroup.org in your browser.");
+            }
+          }}
+        >
+          Create token ↗
+        </button>
+      </p>
+      {linkError && <p role="alert">{linkError}</p>}
     </form>
   );
 }
 
-function ToolRow({ tool }: { tool: Tool }) {
+function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
   const progress = useStore(watchStore, (state) =>
     tool.tool === "git" ? undefined : (state.signin[tool.tool] ?? state.signinOutcome[tool.tool]),
   );
@@ -188,6 +292,14 @@ function ToolRow({ tool }: { tool: Tool }) {
   const requestId = useStore(watchStore, (state) =>
     tool.tool === "git" ? undefined : state.signinRequest[tool.tool],
   );
+  // Copilot and gh share one gh sign-in flow, so one waits while the other's runs.
+  const sibling = tool.tool === "copilot" ? "gh" : tool.tool === "gh" ? "copilot" : undefined;
+  const siblingRunning = useStore(watchStore, (state) => {
+    if (!sibling) return false;
+    const step = state.signin[sibling];
+    return state.signinRequest[sibling] !== undefined || !!(step && RUNNING.includes(step.state));
+  });
+  const gh = useStore(watchStore, (state) => state.setup?.tools.find((row) => row.tool === "gh"));
   const [failure, setFailure] = useState<{
     epoch: number;
     action: Tool["action"];
@@ -207,28 +319,18 @@ function ToolRow({ tool }: { tool: Tool }) {
   }, [epoch, tool.action]);
   const error =
     failure?.epoch === epoch && failure.action === tool.action ? SETUP_UNSENT : undefined;
-  const busy =
-    tool.state === "installing" ||
-    sending ||
-    requestId !== undefined ||
-    (progress && ["starting", "device-code", "waiting"].includes(progress.state));
-  const running = progress && ["starting", "device-code", "waiting"].includes(progress.state);
+  const running = progress !== undefined && RUNNING.includes(progress.state);
+  const busy = tool.state === "installing" || sending || requestId !== undefined || running;
   const signinError =
-    progress?.state === "failed"
-      ? progress.reason === signinRunningReason("glab") ||
-        progress.reason === signinRunningReason("gh")
-        ? progress.reason
-        : progress.tool === "glab"
-          ? GLAB_FAILED
-          : "Sign-in did not finish. Try again."
-      : undefined;
-  const reason =
-    tool.reason ??
-    (tool.state === "classic-token"
-      ? "A classic ghp_ token cannot authenticate Copilot. Use the gh OAuth browser sign-in."
-      : tool.state === "no-seat"
-        ? "This account has no Copilot seat. Check its Copilot subscription."
-        : "Check this tool's configuration and try again.");
+    progress?.state === "failed" && tool.tool !== "glab" ? signinFailure(progress) : undefined;
+  // Copilot signs in through gh, so it waits while gh cannot run that sign-in.
+  const waitsOnGh =
+    tool.tool === "copilot" &&
+    (tool.state === "signed-out" || tool.state === "classic-token") &&
+    !!gh &&
+    GH_BLOCKS_COPILOT.has(gh.state);
+  const waitsForSibling =
+    !!sibling && siblingRunning && !running && requestId === undefined && tool.state !== "ready";
   async function sendRequest(request: () => void | Promise<void>) {
     if (sends.current.pending) return;
     const sequence = ++sends.current.sequence;
@@ -246,133 +348,156 @@ function ToolRow({ tool }: { tool: Tool }) {
       }
     }
   }
-  return (
-    <fieldset className="readiness-row" aria-label={names[tool.tool]}>
-      <h3 className="readiness-name">{names[tool.tool]}</h3>
-      <p
-        className="readiness-chip"
-        data-state={error || signinError ? "failed" : running ? "signed-out" : tool.state}
+  const act = () => {
+    if (busy) return;
+    return sendRequest(() => {
+      if (tool.action === "attention") return watchStore.getState().requestSetup("setup.check");
+      if (tool.action === "install")
+        return watchStore.getState().requestSetup("setup.install", tool.tool);
+      if (tool.action === "signin" && tool.tool !== "git" && tool.tool !== "glab")
+        return watchStore.getState().requestSetup("setup.signin", tool.tool);
+      throw new Error(`Unsupported setup action for ${tool.tool}`);
+    });
+  };
+  const cancel =
+    running && progress.state !== "starting" && tool.tool !== "glab" && requestId ? (
+      <button
+        type="button"
+        className="readiness-action readiness-link"
+        disabled={sending}
+        onClick={() =>
+          sendRequest(() => watchStore.getState().requestSetup("setup.signin.cancel", requestId))
+        }
       >
-        {error || signinError ? "Attention" : running ? "Sign in" : labels[tool.state]}
-      </p>
-      <div className="readiness-why">
-        {error ? (
-          <p role="alert">{error}</p>
-        ) : (
-          <>
-            <p>
-              {running
-                ? "Waiting for you to finish in the browser."
-                : (tool.reason ?? tool.version ?? (tool.action ? reason : null))}
+        {error ? "Try again" : "Cancel"}
+      </button>
+    ) : null;
+  const deviceCode = progress?.state === "device-code" ? progress : undefined;
+
+  let line: { text: string; tone: Tone; alert?: boolean } | null;
+  let action: { label: string; primary: boolean } | null = toolAction(tool);
+  if (error) {
+    line = { text: error, tone: "error", alert: true };
+    if (action || cancel) action = { label: "Try again", primary: true };
+  } else if (running) {
+    line =
+      progress.state === "starting"
+        ? { text: "Starting sign-in", tone: "muted" }
+        : progress.state === "device-code"
+          ? { text: "Enter this code at github.com", tone: "warning" }
+          : tool.tool === "glab"
+            ? { text: "Checking the token", tone: "muted" }
+            : { text: "Waiting for you to finish in the browser", tone: "muted" };
+  } else if (signinError) {
+    line = { text: signinError, tone: "error", alert: true };
+    action = action && { label: "Try again", primary: true };
+  } else if (waitsForSibling) {
+    const above = order.indexOf(sibling) < order.indexOf(tool.tool);
+    line = {
+      text: `Waits for the ${names[sibling]} sign-in ${above ? "above" : "below"}`,
+      tone: "muted",
+    };
+    action = null;
+  } else if (waitsOnGh) {
+    line = { text: "Waits on gh", tone: "warning" };
+    action = null;
+  } else line = toolLine(tool);
+
+  const end =
+    tool.state === "ready" && !running && !error && !signinError ? (
+      <span className="readiness-ready" role="img" aria-label="Ready">
+        <Icon name="check" size={18} />
+      </span>
+    ) : cancel && !deviceCode ? (
+      cancel
+    ) : action && (!running || progress.state === "starting") ? (
+      <button
+        type="button"
+        className={action.primary ? "readiness-action readiness-primary" : "readiness-action"}
+        disabled={!!busy}
+        onClick={act}
+      >
+        {action.label}
+      </button>
+    ) : null;
+  return (
+    <fieldset className="readiness-row" aria-label={names[tool.tool]} title={tool.reason}>
+      <div className="readiness-head">
+        <span className="readiness-tile" aria-hidden>
+          {icons[tool.tool]}
+        </span>
+        <div className="readiness-main">
+          <div className="readiness-title">
+            <h3 className="readiness-name">{names[tool.tool]}</h3>
+            {tool.version && <span className="readiness-version">{tool.version}</span>}
+          </div>
+          {line && (
+            <p
+              className="readiness-line"
+              data-tone={line.tone}
+              role={line.alert ? "alert" : undefined}
+            >
+              {line.text}
             </p>
-            {!!tool.missingScopes?.length && (
-              <p>Required scopes: {tool.missingScopes.join(", ")}</p>
-            )}
-          </>
-        )}
+          )}
+        </div>
+        {end}
       </div>
-      {running && progress.state !== "starting" && tool.tool !== "glab" && requestId ? (
-        <button
-          type="button"
-          className="readiness-action"
-          disabled={sending}
-          onClick={() =>
-            sendRequest(() => watchStore.getState().requestSetup("setup.signin.cancel", requestId))
-          }
-        >
-          {error ? "Try again" : "Cancel"}
-        </button>
-      ) : tool.state !== "ready" &&
-        tool.state !== "installing" &&
-        tool.action &&
-        !(tool.action === "signin" && ["git", "glab"].includes(tool.tool)) ? (
-        <button
-          type="button"
-          className="readiness-action"
-          disabled={!!busy}
-          onClick={() => {
-            if (busy) return;
-            return sendRequest(() => {
-              if (tool.action === "attention")
-                return watchStore.getState().requestSetup("setup.check");
-              if (tool.action === "install")
-                return watchStore.getState().requestSetup("setup.install", tool.tool);
-              if (tool.action === "signin" && tool.tool !== "git" && tool.tool !== "glab")
-                return watchStore.getState().requestSetup("setup.signin", tool.tool);
-              throw new Error(`Unsupported setup action for ${tool.tool}`);
-            });
-          }}
-        >
-          {error || signinError || tool.state === "failed" ? "Try again" : actions[tool.action]}
-        </button>
-      ) : (
-        <span />
-      )}
       {tool.tool === "glab" && tool.action === "signin" && tool.state !== "ready" && (
         <GlabSignin key={epoch} busy={!!busy} progress={progress} />
       )}
       {tool.state === "installing" && (
         <div className="readiness-more" role="status">
-          Installing {names[tool.tool]}...
+          <span className="readiness-more-label">Installing</span>
           <progress aria-label={`Installing ${names[tool.tool]}`} />
         </div>
       )}
-      {progress?.state === "device-code" && (
-        <DeviceCode key={progress.requestId} code={progress.deviceCode} url={progress.url} />
-      )}
-      {progress && progress.state !== "device-code" && (
-        <div className="readiness-more">
-          <p role={signinError ? "alert" : "status"}>
-            {signinError ?? `Sign-in ${progress.state}`}
-          </p>
-        </div>
+      {deviceCode && (
+        <DeviceCode
+          key={deviceCode.requestId}
+          code={deviceCode.deviceCode}
+          url={deviceCode.url}
+          cancel={cancel}
+        />
       )}
     </fieldset>
   );
 }
 
-export default function Setup({
-  inSettings = false,
-  onOpenSweep,
-}: {
-  inSettings?: boolean;
-  onOpenSweep?: () => void;
-}) {
+/** Readiness: one Tools card with Check all, a row per Watch tool in a fixed order. */
+export default function Setup() {
   const setup = useStore(watchStore, (state) => state.setup);
   return (
-    <>
-      {!inSettings && (
-        <header className="readiness-header">
-          <h1>Setup</h1>
-          <ReadinessCheck />
-        </header>
-      )}
-      {!setup ? (
-        <p role="status">Checking Watch tools...</p>
-      ) : (
-        !inSettings && !setup.watchReady && <p role="status">{setup.disabledReason}</p>
-      )}
-      <h2 className="readiness-group-title">Watch · read the program</h2>
+    <section className="readiness-tools" aria-labelledby="readiness-tools-title">
+      <div className="readiness-heading">
+        <h2 id="readiness-tools-title">Tools</h2>
+        <span className="readiness-spacer" />
+        <ReadinessCheck />
+      </div>
       <div className="readiness-group">
-        {Object.entries(names).map(([id, name]) => {
+        {ORDER.map((id) => {
           const tool = setup?.tools.find((item) => item.tool === id);
           return tool ? (
-            <ToolRow key={id} tool={tool} />
+            <ToolRow key={id} tool={tool} order={ORDER} />
           ) : (
-            <fieldset key={id} className="readiness-row" aria-label={name}>
-              <h3 className="readiness-name">{name}</h3>
-              <p className="readiness-chip">Checking</p>
-              <span />
-              <span />
+            <fieldset key={id} className="readiness-row" aria-label={names[id]}>
+              <div className="readiness-head">
+                <span className="readiness-tile" aria-hidden>
+                  {icons[id]}
+                </span>
+                <div className="readiness-main">
+                  <div className="readiness-title">
+                    <h3 className="readiness-name">{names[id]}</h3>
+                  </div>
+                </div>
+                <span className="readiness-checking" role="status">
+                  Checking
+                </span>
+              </div>
             </fieldset>
           );
         })}
       </div>
-      {onOpenSweep && (
-        <button type="button" className="readiness-sweep-link" onClick={onOpenSweep}>
-          GitHub budget is in Sweep →
-        </button>
-      )}
-    </>
+    </section>
   );
 }

@@ -1394,14 +1394,12 @@ export async function assertRenderedContrast(
       window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: mac, ctrlKey: !mac, bubbles: true }));
     }`);
     await rendered(window, 'document.querySelector("[role=dialog].settings")');
-    const section = async (name: string, label: string) => {
-      await js(
-        `[...document.querySelectorAll(".settings-nav button")].find(item => item.textContent === ${JSON.stringify(label)}).click()`,
-      );
+    const section = async (name: string) => {
+      await js(`document.querySelector(".settings-nav [data-section=${name}]").click()`);
       await rendered(window, `document.querySelector("[data-settings-section=${name}]")`);
     };
     for (const { palette, theme } of SHADES) {
-      await section("appearance", "Appearance");
+      await section("appearance");
       const inputs = [
         `input[name="settings-theme"][value="${theme}"]`,
         `input[name="settings-palette"][value="${palette}"]`,
@@ -1419,12 +1417,8 @@ export async function assertRenderedContrast(
         written.get(`${palette}/${theme}`),
         `Shading ${palette}/${theme} in place must write what Settings > Appearance writes`,
       );
-      for (const [name, label] of [
-        ["appearance", "Appearance"],
-        ["readiness", "Readiness"],
-        ["sweep", "Sweep"],
-      ] as const) {
-        if (name !== "appearance") await section(name, label);
+      for (const name of ["appearance", "readiness", "sweep"] as const) {
+        if (name !== "appearance") await section(name);
         for (const state of STATES)
           await hovered(state, () =>
             sample({ view: `settings-${name}`, palette, theme, state }, "[role=dialog].settings"),

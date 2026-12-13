@@ -33,6 +33,8 @@ export type RestartAnswer =
 
 export interface UpdateView {
   snapshot: UpdateSnapshot | null;
+  /** The last snapshot that was not a running check: what About keeps saying while it checks. */
+  settled: UpdateSnapshot | null;
   /** The downloaded version the band offers, or null when it has nothing to offer. */
   offer: string | null;
   /** The offer while the slot is free: Undo keeps the slot and the band waits for it. */
@@ -92,7 +94,7 @@ export function createUpdateStore(
   } catch {
     // Unreadable storage: Later holds for this session only.
   }
-  let view: UpdateView = { snapshot: null, offer: null, band: null, answer: null };
+  let view: UpdateView = { snapshot: null, settled: null, offer: null, band: null, answer: null };
   let asking = 0;
   const listeners = new Set<() => void>();
   const ready = () =>
@@ -103,6 +105,8 @@ export function createUpdateStore(
     const offer = version !== null && newerThan(version, dismissed) ? version : null;
     view = {
       ...merged,
+      settled:
+        merged.snapshot && merged.snapshot.status !== "checking" ? merged.snapshot : merged.settled,
       offer,
       band: slot.held() ? null : offer,
       answer: merged.answer && merged.answer.version === version ? merged.answer : null,
@@ -245,30 +249,35 @@ function sentence(reason: string): string {
   return REASONS[reason] ?? reason.replace(/\bcould not\b/gu, "couldn't");
 }
 
-/** The Updates row in words. A switch reason is drawn with its variable name in code. */
-export function updateWords(snapshot: UpdateSnapshot): string {
+export type AboutTone = "ok" | "error" | "strong" | "muted";
+
+/** About's status bar: the words for the last settled answer, and their tone. */
+export function aboutStatus(snapshot: UpdateSnapshot): { text: string; tone: AboutTone } {
   switch (snapshot.status) {
     case "disabled":
-      return snapshot.reason === "switch"
-        ? "Off · SPI_CODE_DISABLE_AUTO_UPDATE is set"
-        : `Off · ${OFF[snapshot.reason] ?? "updates are off for this copy"}`;
+      return {
+        text:
+          snapshot.reason === "switch"
+            ? "Updates off · SPI_CODE_DISABLE_AUTO_UPDATE is set"
+            : `Updates off · ${OFF[snapshot.reason] ?? "updates are off for this copy"}`,
+        tone: "muted",
+      };
     case "idle":
-      return "Not checked yet";
     case "checking":
-      return "Checking for updates";
+      return { text: "Not checked yet", tone: "muted" };
     case "up-to-date":
-      return "Up to date";
+      return { text: "Up to date", tone: "ok" };
     case "available":
     case "downloading":
-      return `Downloading ${snapshot.updateVersion}`;
+      return { text: `Downloading ${snapshot.updateVersion}`, tone: "strong" };
     case "downloaded":
-      return `${snapshot.updateVersion} is ready to install`;
+      return { text: `${snapshot.updateVersion} is ready`, tone: "strong" };
     case "error":
       if (snapshot.updateVersion)
-        return `${snapshot.updateVersion} couldn't be installed. You can install it from its release page.`;
+        return { text: `${snapshot.updateVersion} couldn't install`, tone: "error" };
       return DOWNLOAD_REASONS.has(snapshot.reason)
-        ? `Couldn't download the update: ${sentence(snapshot.reason)}. SPI Code tries again at its next check.`
-        : `Couldn't check for updates: ${sentence(snapshot.reason)}. SPI Code tries again at its next check.`;
+        ? { text: "Couldn't download the update", tone: "error" }
+        : { text: `Couldn't check · ${sentence(snapshot.reason)}`, tone: "error" };
   }
 }
 

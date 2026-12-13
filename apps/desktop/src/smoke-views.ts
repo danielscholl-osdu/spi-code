@@ -94,7 +94,7 @@ async function rendered(window: BrowserWindow, condition: string): Promise<void>
     const check = () => {
       if (${condition}) return requestAnimationFrame(() => requestAnimationFrame(resolve));
       if (performance.now() > deadline) return reject(new Error("View smoke DOM timeout: " + ${JSON.stringify(condition)} +
-        "; " + JSON.stringify({ checked: document.querySelector(".readiness-checked")?.textContent,
+        "; " + JSON.stringify({ checked: document.querySelector(".readiness-check")?.title,
           deviceCode: !!document.querySelector(".readiness-code"), now: Date.now(),
           zone: Intl.DateTimeFormat().resolvedOptions().timeZone })));
       setTimeout(check, 20);
@@ -657,9 +657,7 @@ async function settingsSection(
       picker.value = ${JSON.stringify(section)};
       picker.dispatchEvent(new Event("change", { bubbles: true }));
     } else {
-      [...document.querySelectorAll(".settings-nav button")].find(item =>
-        item.textContent === ${JSON.stringify({ appearance: "Appearance", readiness: "Readiness", sweep: "Sweep" }[section])}
-      ).click();
+      document.querySelector(${JSON.stringify(`.settings-nav [data-section=${section}]`)}).click();
     }
   }`);
   await rendered(window, `document.querySelector("[data-settings-section=${section}]")`);
@@ -1182,7 +1180,7 @@ export async function captureSmokeViews(
         );
         await rendered(
           window,
-          'document.querySelector(".readiness-code") && document.querySelector(".readiness-checked")?.textContent.trim() === "Checked 09:04"',
+          'document.querySelector(".readiness-code") && document.querySelector(".readiness-check")?.title === "Last manual check: 09:04"',
         );
         let scheduledCursor = snapshot.cursor + 2;
         for (const surface of surfaces) {

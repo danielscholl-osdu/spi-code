@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  aboutStatus,
   createUpdateStore,
   DISMISSED_KEY,
   type Slot,
@@ -120,6 +121,54 @@ it.each([
   restarted.send(ready("0.2.0"));
   expect(again.read().band).toBe("0.2.0");
 });
+
+const checkedAt = "2026-11-06T15:04:00.000Z";
+it.each([
+  [[{ status: "idle" }], "Not checked yet", "muted"],
+  [[{ status: "checking" }], "Not checked yet", "muted"],
+  [[{ status: "up-to-date", checkedAt }], "Up to date", "ok"],
+  [[{ status: "up-to-date", checkedAt }, { status: "checking" }], "Up to date", "ok"],
+  [
+    [{ status: "error", reason: "release feed could not be read" }, { status: "checking" }],
+    "Couldn't check · the release feed couldn't be read",
+    "error",
+  ],
+  [[{ status: "downloading", updateVersion: "0.2.1", percent: 42 }], "Downloading 0.2.1", "strong"],
+  [[{ status: "available", updateVersion: "0.2.1" }], "Downloading 0.2.1", "strong"],
+  [[{ status: "downloaded", updateVersion: "0.2.1" }], "0.2.1 is ready", "strong"],
+  [
+    [{ status: "error", reason: "staging timed out", updateVersion: "0.2.1" }],
+    "0.2.1 couldn't install",
+    "error",
+  ],
+  [
+    [{ status: "error", reason: "download checksum mismatch" }],
+    "Couldn't download the update",
+    "error",
+  ],
+  [
+    [{ status: "error", reason: "release feed returned HTTP 503" }],
+    "Couldn't check · the release feed returned HTTP 503",
+    "error",
+  ],
+  [
+    [{ status: "disabled", reason: "switch" }],
+    "Updates off · SPI_CODE_DISABLE_AUTO_UPDATE is set",
+    "muted",
+  ],
+  [[{ status: "disabled", reason: "dev" }], "Updates off · this is a development build", "muted"],
+] as const)(
+  "says About's status after %j as %j, keeping the last answer while a check runs",
+  (sequence, text, tone) => {
+    const session = bridge();
+    const store = createUpdateStore(session.value, () => memoryStorage(), free);
+    for (const step of sequence) session.send({ ...build, ...step } as UpdateSnapshot);
+    const { snapshot, settled } = store.read();
+    expect(snapshot?.status).toBe(sequence.at(-1)?.status);
+    const said = snapshot?.status === "checking" ? (settled ?? snapshot) : snapshot;
+    expect(said && aboutStatus(said)).toEqual({ text, tone });
+  },
+);
 
 let pins: typeof import("../store/pins.js");
 let feedback: typeof import("../store/pin-feedback.js");

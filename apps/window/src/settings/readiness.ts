@@ -12,7 +12,7 @@ export function openReadiness() {
 export function watchNeeds(setup: SetupState): string {
   const tools = setup.tools.filter(blocksWatch).map(({ tool }) => tool);
   return tools.length
-    ? `Watch needs ${new Intl.ListFormat("en", { type: "conjunction" }).format(tools)}.`
+    ? `Watch needs ${new Intl.ListFormat("en", { type: "conjunction" }).format(tools)}`
     : (setup.disabledReason ?? "Watch is ready");
 }
 
@@ -25,6 +25,22 @@ export function readinessDot(setup: SetupState | null | undefined): ReadinessDot
   if (setup.tools.some((tool) => tool.state !== "ready" && tool.state !== "installing"))
     return "attention";
   return null;
+}
+
+/** The nav's count: rows that need the operator, red once one failed; ready and installing rows are not counted. */
+export function readinessCount(
+  setup: SetupState | null | undefined,
+): { tone: ReadinessDot; count: number } | null {
+  const tone = readinessDot(setup);
+  if (!tone || !setup) return null;
+  const count = setup.tools.filter(
+    (tool) => tool.state !== "ready" && tool.state !== "installing",
+  ).length;
+  return { tone, count };
+}
+
+export function readinessCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "tool needs" : "tools need"} you`;
 }
 
 export const READINESS_DOT_LABEL: Record<ReadinessDot, string> = {

@@ -103,19 +103,152 @@ const deferredSend = () => {
   return { promise, resolve: () => resolve(), reject: (error: Error) => reject(error) };
 };
 
-const cases: [Tool["state"], Tool["action"], string][] = [
-  ["missing", "install", "Missing"],
-  ["installing", "install", "Installing"],
-  ["ready", null, "Ready"],
-  ["needs-update", "install", "Needs update"],
-  ["failed", "attention", "Failed"],
-  ["signed-out", "signin", "Signed out"],
-  ["scope-missing", "signin", "Scope missing"],
-  ["no-seat", "attention", "No Copilot seat"],
-  ["classic-token", "attention", "Classic ghp_ token"],
+const CLASSIC = "Classic ghp_ token · remove it, then sign in to gh in your browser";
+/** One tool in a state with the others ready: its line, its one action and what the action sends. */
+const cases: [
+  Tool["tool"],
+  Tool["state"],
+  Tool["action"],
+  Partial<Tool>,
+  string | null,
+  string | null,
+  unknown,
+][] = [
+  [
+    "git",
+    "missing",
+    "install",
+    {},
+    "Not installed",
+    "Install",
+    { type: "setup.install", payload: { tool: "git" } },
+  ],
+  ["git", "installing", null, {}, null, null, null],
+  ["gh", "ready", null, { version: "2.107.0" }, null, null, null],
+  [
+    "gh",
+    "needs-update",
+    "install",
+    { version: "2.31.0" },
+    "Needs update",
+    "Update",
+    { type: "setup.install", payload: { tool: "gh" } },
+  ],
+  [
+    "git",
+    "failed",
+    "install",
+    { reason: "git could not be installed: offline" },
+    "Failed · git could not be installed: offline",
+    "Try again",
+    { type: "setup.install", payload: { tool: "git" } },
+  ],
+  [
+    "glab",
+    "failed",
+    "attention",
+    { reason: "glab did not report its sign-in state." },
+    "Failed · glab did not report its sign-in state.",
+    "Try again",
+    { type: "setup.check", payload: {} },
+  ],
+  [
+    "copilot",
+    "failed",
+    "attention",
+    {},
+    "Failed",
+    "Try again",
+    { type: "setup.check", payload: {} },
+  ],
+  [
+    "gh",
+    "signed-out",
+    "signin",
+    {},
+    "Signed out · GitHub not read",
+    "Sign in",
+    { type: "setup.signin", payload: { tool: "gh" } },
+  ],
+  [
+    "copilot",
+    "signed-out",
+    "signin",
+    {},
+    "Signed out · threads can't start",
+    "Sign in",
+    { type: "setup.signin", payload: { tool: "copilot" } },
+  ],
+  [
+    "glab",
+    "signed-out",
+    "signin",
+    {},
+    "Signed out · Upstream GitLab and radar not read",
+    null,
+    null,
+  ],
+  [
+    "gh",
+    "scope-missing",
+    "signin",
+    { missingScopes: ["workflow"] },
+    "Needs workflow scope",
+    "Sign in again",
+    { type: "setup.signin", payload: { tool: "gh" } },
+  ],
+  [
+    "gh",
+    "scope-missing",
+    "signin",
+    { missingScopes: ["repo", "workflow"] },
+    "Needs repo and workflow scopes",
+    "Sign in again",
+    { type: "setup.signin", payload: { tool: "gh" } },
+  ],
+  [
+    "glab",
+    "scope-missing",
+    "signin",
+    { missingScopes: ["api"] },
+    "Needs api or read_api scope",
+    null,
+    null,
+  ],
+  [
+    "copilot",
+    "no-seat",
+    "attention",
+    {},
+    "No Copilot seat on this account",
+    "Check again",
+    { type: "setup.check", payload: {} },
+  ],
+  [
+    "gh",
+    "classic-token",
+    "attention",
+    {},
+    CLASSIC,
+    "Check again",
+    { type: "setup.check", payload: {} },
+  ],
 ];
+const label = (tool: Tool["tool"]) => (tool === "copilot" ? "Copilot" : tool);
+const withTool = (tool: Tool["tool"], row: Omit<Tool, "tool">): SetupState => {
+  const setup = state();
+  setup.tools = setup.tools.map((item) => (item.tool === tool ? { tool, ...row } : item));
+  return setup;
+};
+const line = (name: string) =>
+  container.querySelector(`.readiness-row[aria-label="${name}"] .readiness-line`)?.textContent ??
+  null;
+const endButtons = (name: string) =>
+  container.querySelectorAll<HTMLButtonElement>(
+    `.readiness-row[aria-label="${name}"] .readiness-head button`,
+  );
 
-it("keeps the tool grid in fixed order with a wrapping reason and version, regardless of host order, and no budget row", async () => {
+it("keeps the tool grid in fixed order with the host's reason in each row's hover, a version and no budget row", async () => {
   const setup = state();
   setup.tools = [
     { tool: "glab", state: "installing", action: "install" },
@@ -143,17 +276,18 @@ it("keeps the tool grid in fixed order with a wrapping reason and version, regar
     [...container.querySelectorAll(".readiness-row")].map((row) => row.getAttribute("aria-label")),
   ).toEqual(["Copilot", "git", "gh", "glab"]);
   expect(container.textContent).not.toContain("points left");
-  expect(container.querySelector(".readiness-sweep-link")).toBeNull();
+  expect(container.textContent).not.toContain("budget");
   const row = (name: string) => container.querySelector(`.readiness-row[aria-label="${name}"]`);
-  for (const name of ["Copilot", "git"]) expect(row(name)?.querySelector("button")).toBeNull();
-  expect(row("Copilot")?.querySelector(".readiness-why")?.textContent).toBe(
-    "octocat - Business seat",
-  );
-  expect(row("git")?.querySelector(".readiness-why")?.textContent).toBe("2.56.0");
-  expect(row("gh")?.querySelector(".readiness-why")?.textContent).toBe(setup.tools[1]?.reason);
-  expect(row("glab")?.querySelector(".readiness-more")?.textContent).toContain(
-    "Installing glab...",
-  );
+  for (const name of ["Copilot", "git"]) {
+    expect(row(name)?.querySelector("button")).toBeNull();
+    expect(row(name)?.querySelector(".readiness-line")).toBeNull();
+    expect(row(name)?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Ready");
+  }
+  expect(row("Copilot")?.getAttribute("title")).toBe("octocat - Business seat");
+  expect(row("Copilot")?.textContent).not.toContain("octocat");
+  expect(row("git")?.querySelector(".readiness-version")?.textContent).toBe("2.56.0");
+  expect(row("gh")?.getAttribute("title")).toBe(setup.tools[1]?.reason);
+  expect(row("glab")?.querySelector(".readiness-more")?.textContent).toBe("Installing");
   expect(row("glab")?.querySelector("progress")?.getAttribute("aria-label")).toBe(
     "Installing glab",
   );
@@ -171,10 +305,9 @@ it.each(["copilot", "gh"] as const)(
     const row = container.querySelector(`.readiness-row[aria-label="${name}"]`);
     const cancel = () => row?.querySelector<HTMLButtonElement>(".readiness-action");
     expect(cancel()?.textContent).toBe("Cancel");
-    expect(row?.querySelector(".readiness-why")?.textContent).toBe(
-      "Waiting for you to finish in the browser.",
+    expect(row?.querySelector(".readiness-line")?.textContent).toBe(
+      "Waiting for you to finish in the browser",
     );
-    expect(row?.querySelector(".readiness-more")?.textContent).toContain("Sign-in waiting");
     const failure = deferredSend();
     send.mockReturnValueOnce(failure.promise);
     await act(async () => {
@@ -196,9 +329,7 @@ it.each(["copilot", "gh"] as const)(
     expect(sent()).toHaveLength(2);
     expect(watchStore.getState().signinRequest[tool]).toBe(`waiting-${tool}`);
     await progress({ tool, state: "failed", reason: "Sign-in cancelled." });
-    expect(row?.querySelector('[role="alert"]')?.textContent).toBe(
-      "Sign-in did not finish. Try again.",
-    );
+    expect(row?.querySelector('[role="alert"]')?.textContent).toBe("Sign-in did not finish.");
   },
 );
 
@@ -230,12 +361,12 @@ it("keeps a device code in its own field, copies it through the host and opens o
     ),
   ).toEqual([field]);
   await act(async () => button("Copy code")?.click());
-  await act(async () => button("Open github.com")?.click());
+  await act(async () => button("Open github.com ↗")?.click());
   expect(copy).toHaveBeenCalledExactlyOnceWith("ABCD-1234");
   expect(rendererCopy).not.toHaveBeenCalled();
   expect(open).toHaveBeenCalledWith("https://github.com/login/device");
   open.mockResolvedValueOnce(false);
-  await act(async () => button("Open github.com")?.click());
+  await act(async () => button("Open github.com ↗")?.click());
   expect(row?.querySelector('[role="alert"]')?.textContent).toBe(
     "Could not open github.com in your browser.",
   );
@@ -246,13 +377,11 @@ it("keeps a device code in its own field, copies it through the host and opens o
     deviceCode: "ABCD-1234",
     url: "https://example.com/login/device",
   });
-  await act(async () => button("Open github.com")?.click());
+  await act(async () => button("Open github.com ↗")?.click());
   expect(open).not.toHaveBeenCalled();
   await progress({ tool: "gh", state: "failed", reason: `Expired ${token} ABCD-1234` });
   expect(row?.querySelector(".readiness-code")).toBeNull();
-  expect(row?.querySelector('[role="alert"]')?.textContent).toBe(
-    "Sign-in did not finish. Try again.",
-  );
+  expect(row?.querySelector('[role="alert"]')?.textContent).toBe("Sign-in did not finish.");
   expect(row?.querySelector(".readiness-action")?.textContent).toBe("Try again");
   expect(container.innerHTML).not.toContain(token);
   expect(container.innerHTML).not.toContain("ABCD-1234");
@@ -264,9 +393,7 @@ it("shows a fixed Check all error and permits retry after a failed transport", a
   const check = () => container.querySelector<HTMLButtonElement>(".readiness-check");
   send.mockRejectedValueOnce(new Error(`Disconnected ${token} ABCD-1234`));
   await act(async () => check()?.click());
-  expect(container.querySelector(".readiness-check-error")?.textContent).toBe(
-    "Could not send the request to SPI Code. Try again.",
-  );
+  expect(container.querySelector(".readiness-check-error")?.textContent).toBe("Check didn't send");
   expect(check()?.disabled).toBe(false);
   expect(container.innerHTML).not.toContain(token);
   expect(container.innerHTML).not.toContain("ABCD-1234");
@@ -289,19 +416,74 @@ it("shows a fixed Check all error and permits retry after a failed transport", a
 });
 
 it.each(cases)(
-  "shows one state and at most one action per tool: %s",
-  async (status, action, label) => {
-    await receive("setup.state", state({ state: status, action }));
+  "gives %s %s one line and at most one action",
+  async (tool, status, action, extra, words, button, request) => {
+    await receive("setup.state", withTool(tool, { state: status, action, ...extra }));
     await render();
-    for (const name of ["Copilot", "git", "gh", "glab"]) {
-      const row = container.querySelector(`.readiness-row[aria-label="${name}"]`);
-      expect(row?.querySelector("p")?.textContent).toBe(label);
-      const buttons = row?.querySelectorAll<HTMLButtonElement>("button");
-      const offered = status !== "installing" && action && !(name === "git" && action === "signin");
-      expect(buttons).toHaveLength(offered ? 1 : 0);
-      const tokenless = name === "glab" && action === "signin";
-      if (offered) expect(buttons?.[0]?.disabled).toBe(tokenless);
-    }
+    const name = label(tool);
+    expect(line(name)).toBe(words);
+    expect(Array.from(endButtons(name), (item) => item.textContent)).toEqual(
+      button ? [button] : [],
+    );
+    const ready = container.querySelector(
+      `.readiness-row[aria-label="${name}"] [aria-label="Ready"]`,
+    );
+    expect(!!ready).toBe(status === "ready");
+    for (const other of tools.filter((item) => item !== tool))
+      expect(line(label(other))).toBeNull();
+    if (!button) return;
+    await act(async () => endButtons(name)[0]?.click());
+    expect(sent()).toEqual([request]);
+  },
+);
+
+it.each([
+  ["gh holds a classic token", "classic-token", "attention", "classic-token", "Waits on gh"],
+  ["gh is missing", "missing", "install", "signed-out", "Waits on gh"],
+  ["gh failed", "failed", "install", "signed-out", "Waits on gh"],
+  [
+    "gh is only signed out",
+    "signed-out",
+    "signin",
+    "signed-out",
+    "Signed out · threads can't start",
+  ],
+] as const)(
+  "reads Copilot from gh when %s",
+  async (_case, ghState, ghAction, copilotState, words) => {
+    const setup = withTool("gh", { state: ghState, action: ghAction });
+    setup.tools[0] = {
+      tool: "copilot",
+      state: copilotState,
+      action: copilotState === "signed-out" ? "signin" : "attention",
+    };
+    await receive("setup.state", setup);
+    await render();
+    expect(line("Copilot")).toBe(words);
+    expect(endButtons("Copilot")).toHaveLength(words === "Waits on gh" ? 0 : 1);
+  },
+);
+
+it.each([
+  ["gh", "Copilot", "Waits for the gh sign-in below"],
+  ["copilot", "gh", "Waits for the Copilot sign-in above"],
+] as const)(
+  "drops the other row's action while the %s sign-in runs",
+  async (tool, other, words) => {
+    await receive("setup.state", state({ state: "signed-out", action: "signin" }));
+    await render();
+    await act(async () => endButtons(label(tool))[0]?.click());
+    expect(line(other)).toBe(words);
+    expect(endButtons(other)).toHaveLength(0);
+    await progress({ tool, state: "starting" });
+    expect(line(label(tool))).toBe("Starting sign-in");
+    expect(endButtons(label(tool))[0]?.disabled).toBe(true);
+    expect(line(other)).toBe(words);
+    await progress({ tool, state: "failed", reason: "gh sign-in did not complete." });
+    expect(line(label(tool))).toBe("gh sign-in did not complete.");
+    expect(endButtons(label(tool))[0]?.textContent).toBe("Try again");
+    expect(line(other)).not.toBe(words);
+    expect(endButtons(other)).toHaveLength(1);
   },
 );
 
@@ -328,7 +510,7 @@ it("sends validated install and sign-in requests through the shared store port",
     { type: "setup.install", payload: { tool: "git" } },
     { type: "setup.signin", payload: { tool: "gh" } },
   ]);
-  expect(container.textContent).toContain("Required scopes: workflow");
+  expect(container.textContent).toContain("Needs workflow scope");
 });
 
 it.each([
@@ -554,10 +736,12 @@ const sent = () =>
     return { type: parsed.type, payload: parsed.payload };
   });
 
-it("sends the pasted glab token with Save as a schema-valid setup.signin", async () => {
+it("sends the pasted glab token with Sign in as a schema-valid setup.signin", async () => {
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await render();
-  expect(glab().button.textContent).toBe("Save");
+  expect(glab().button.textContent).toBe("Sign in");
+  expect(glab().field.placeholder).toBe("");
+  expect(glab().row.querySelector("label")?.textContent).toBe("GitLab token");
   await paste(` ${token} `);
   await act(async () => glab().button.click());
   expect(sent()).toEqual([{ type: "setup.signin", payload: { tool: "glab", token } }]);
@@ -569,7 +753,7 @@ it("offers no Cancel on the glab row while its sign-in waits", async () => {
   await pending({ glab: "waiting-glab" });
   await progress({ tool: "glab", state: "waiting" });
   await render();
-  expect(glab().button.textContent).toBe("Save");
+  expect(glab().button.textContent).toBe("Sign in");
   expect(glab().button.disabled).toBe(true);
   expect(glab().field.disabled).toBe(true);
   expect(glab().row.querySelector(".readiness-action")).toBeNull();
@@ -666,7 +850,7 @@ it("never echoes, logs, stores or persists the glab token, and clears it on succ
     expect(container.innerHTML).not.toContain(token);
     expect(JSON.stringify(watchStore.getState())).not.toContain(token);
   }
-  expect(container.textContent).toContain("Sign-in completed");
+  expect(glab().row.querySelector('[role="alert"]')).toBeNull();
   expect(persist).not.toHaveBeenCalled();
   for (const storage of [localStorage, sessionStorage]) {
     const stored = Array.from({ length: storage.length }, (_, index) => {
@@ -847,16 +1031,10 @@ it.each(ghStale)(
 it("keeps Copilot and gh sign-in tokenless with no token field", async () => {
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await render();
-  for (const name of ["Copilot", "gh"]) {
-    const row = container.querySelector(`.readiness-row[aria-label="${name}"]`);
-    expect(row?.querySelector("input")).toBeNull();
-    await act(async () => row?.querySelector<HTMLButtonElement>("button")?.click());
-  }
-  expect(container.querySelector('.readiness-row[aria-label="git"] input')).toBeNull();
-  expect(sent()).toEqual([
-    { type: "setup.signin", payload: { tool: "copilot" } },
-    { type: "setup.signin", payload: { tool: "gh" } },
-  ]);
+  for (const name of ["Copilot", "gh", "git"])
+    expect(container.querySelector(`.readiness-row[aria-label="${name}"] input`)).toBeNull();
+  await act(async () => endButtons("gh")[0]?.click());
+  expect(sent()).toEqual([{ type: "setup.signin", payload: { tool: "gh" } }]);
 });
 
 it.each([
@@ -928,20 +1106,21 @@ it("shows the host's reason when a glab sign-in is already running", async () =>
   expect(glab().field.disabled).toBe(false);
 });
 
-it("shows attention explanations immediately and sends a re-check without toggling", async () => {
-  await receive("setup.state", state({ state: "classic-token", action: "attention" }));
+it("shows the classic token's fix at once and sends a re-check without toggling", async () => {
+  await receive("setup.state", withTool("gh", { state: "classic-token", action: "attention" }));
   await render();
-  const row = container.querySelector('.readiness-row[aria-label="Copilot"]');
-  const button = row?.querySelector<HTMLButtonElement>("button");
-  expect(row?.textContent).toContain("gh OAuth browser sign-in");
-  expect(button?.hasAttribute("aria-expanded")).toBe(false);
+  const row = container.querySelector('.readiness-row[aria-label="gh"]');
+  const button = () => endButtons("gh")[0];
+  expect(line("gh")).toBe(CLASSIC);
+  expect(button()?.textContent).toBe("Check again");
+  expect(button()?.hasAttribute("aria-expanded")).toBe(false);
   for (let attempt = 0; attempt < 2; attempt++) {
-    await act(async () => button?.click());
-    expect(row?.textContent).toContain("gh OAuth browser sign-in");
+    await act(async () => button()?.click());
+    expect(row?.textContent).toContain(CLASSIC);
     await receive(
       "setup.state",
       {
-        ...state({ state: "classic-token", action: "attention" }),
+        ...withTool("gh", { state: "classic-token", action: "attention" }),
         checkedAt: `2026-11-08T15:04:0${attempt}.000Z`,
       },
       watchStore.getState().setupCheckRequest ?? "host",
@@ -1016,9 +1195,9 @@ it("shows live device codes independently for each tool, then fixed errors and c
     if (button.textContent?.startsWith("Copy ")) await act(async () => button.click());
   }
   expect(copy.mock.calls).toEqual([["ABCD-1234"]]);
-  expect(container.querySelector('.readiness-row[aria-label="gh"] button')?.textContent).toBe(
-    "Cancel",
-  );
+  expect(
+    container.querySelector('.readiness-row[aria-label="gh"] .readiness-action')?.textContent,
+  ).toBe("Cancel");
   await progress({ tool: "gh", state: "waiting" });
   expect(container.querySelector<HTMLInputElement>("input")?.value).toBe("ABCD-1234");
   await progress({
@@ -1028,14 +1207,13 @@ it("shows live device codes independently for each tool, then fixed errors and c
   });
   expect(
     container.querySelector('.readiness-row[aria-label="gh"] [role="alert"]')?.textContent,
-  ).toBe("Sign-in did not finish. Try again.");
+  ).toBe("Sign-in did not finish.");
   expect(container.querySelector("input[readonly]")).toBeNull();
   expect(watchStore.getState().signin.gh).toBeUndefined();
   expect(
     container.querySelector<HTMLButtonElement>('.readiness-row[aria-label="gh"] button')?.disabled,
   ).toBe(false);
   await progress({ tool: "glab", state: "completed" });
-  expect(container.textContent).toContain("Sign-in completed");
   expect(watchStore.getState().signin.glab).toBeUndefined();
 });
 
@@ -1049,12 +1227,11 @@ it("clears interrupted sign-in on reconnect so Sign in is enabled again", async 
     url: "https://github.com/login/device",
   });
   await render();
-  expect(
-    container.querySelector<HTMLButtonElement>('.readiness-row[aria-label="gh"] button')?.disabled,
-  ).toBe(false);
-  expect(container.querySelector('.readiness-row[aria-label="gh"] button')?.textContent).toBe(
-    "Cancel",
+  const cancel = container.querySelector<HTMLButtonElement>(
+    '.readiness-row[aria-label="gh"] .readiness-action',
   );
+  expect(cancel?.disabled).toBe(false);
+  expect(cancel?.textContent).toBe("Cancel");
   await receive("host.hello", { pid: 456 });
   expect(watchStore.getState().signin).toEqual({});
   expect(watchStore.getState().signinOutcome).toEqual({});

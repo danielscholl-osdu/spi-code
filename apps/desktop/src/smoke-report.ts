@@ -179,7 +179,7 @@ export const VIEW_SURFACES = [
     name: "Settings / Readiness",
     route: "today",
     place: "Today",
-    selector: "[role=dialog] [data-settings-section=readiness] .readiness-sweep-link",
+    selector: "[role=dialog] [data-settings-section=readiness] .readiness-tools",
     designSection: "Layout / Settings (Readiness, opened from the sidebar footer); PRD PS-08",
     qualified: false,
   },
