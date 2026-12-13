@@ -4,15 +4,15 @@
 import { inRange, timeUnit } from "@spi-code/contracts";
 import { when } from "@spi-code/contracts";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
-import { HISTORY_DAYS, type LifecycleKind, shortRepo } from "../config.js";
+import { HISTORY_DAYS, type LifecycleKind, SECURITY_EVERY_MS, shortRepo } from "../config.js";
 import type { CoreContext } from "../context.js";
-import type { ReadRecord } from "../evidence/index.js";
-import type { DeploymentFact, Facts, LifecycleRun } from "../facts.js";
+import { envelopeOf, type ReadRecord } from "../evidence/index.js";
+import { AREAS, type DeploymentFact, type Facts, type LifecycleRun } from "../facts.js";
 import { MISSED_AFTER_MS, median } from "../model/history.js";
 import type { ForkDeployments, Model } from "../model/index.js";
 import { cadence, firesBetween, wallClock } from "../model/schedule.js";
 import { replayHolds, type RunView, runResult, runWhere, semverCmp, viewRun } from "../model/stack.js";
-import type { SweepReads } from "../sweep/index.js";
+import { due, type SweepReads } from "../sweep/index.js";
 import { span, stamp } from "../util.js";
 import type { EnvLane, EnvState, Environment, Link } from "./index.js";
 import { deployableWords } from "./words.js";
@@ -47,14 +47,17 @@ export type EnvTextParts = EnvTextPart[];
 
 const DAY = 86_400_000;
 
-function readFresh(read: ReadRecord, sweptAt: string): boolean {
+function readComplete(read: ReadRecord): boolean {
   return (
     read.failure === undefined &&
     read.retainedFrom === undefined &&
     read.inferred !== true &&
-    read.completeness.kind === "complete" &&
-    Date.parse(read.observedAt) >= Date.parse(sweptAt)
+    read.completeness.kind === "complete"
   );
+}
+
+function readFresh(read: ReadRecord, sweptAt: string): boolean {
+  return readComplete(read) && Date.parse(read.observedAt) >= Date.parse(sweptAt);
 }
 
 function listEmpty(
@@ -91,6 +94,24 @@ function aboutStack(read: ReadRecord, stackRepo: string): boolean {
   );
 }
 
+function workAreaFresh(
+  area: (typeof AREAS)[number],
+  records: readonly ReadRecord[],
+  facts: Facts,
+  sweptAt: string,
+): boolean {
+  if (records.length === 0 || !records.every(readComplete)) return false;
+  const measured = facts[area];
+  if (measured.error !== undefined) return false;
+  const sweepTime = Date.parse(sweptAt);
+  if (Date.parse(measured.at ?? "") >= sweepTime) return true;
+  if (area !== "security") return false;
+  return (
+    !due(measured.at, SECURITY_EVERY_MS, new Date(sweepTime)) &&
+    envelopeOf(records, { intervalMs: SECURITY_EVERY_MS, now: sweepTime }).state === "fresh"
+  );
+}
+
 /** Positive evidence that this sweep read both stack lists and the environment's work whole and empty. */
 export function environmentOwnEmpty(
   model: Model,
@@ -116,11 +137,14 @@ export function environmentOwnEmpty(
   ].filter(({ scope }) => scopes.has(scope));
   if (members.length > 0) return undefined;
   const lifecycle = reads.lifecycle ?? [];
-  const work = [
-    ...lifecycle,
-    ...Object.values(reads).flatMap((area) => area ?? []).filter((read) => aboutStack(read, stackRepo)),
-  ];
-  if (lifecycle.length === 0 || work.some((read) => !readFresh(read, sweptAt))) return undefined;
+  if (!workAreaFresh("lifecycle", lifecycle, facts, sweptAt)) return undefined;
+  const security = (reads.security ?? []).filter((read) => aboutStack(read, stackRepo));
+  if (!workAreaFresh("security", security, facts, sweptAt)) return undefined;
+  for (const area of AREAS) {
+    if (area === "lifecycle" || area === "security") continue;
+    const records = (reads[area] ?? []).filter((read) => aboutStack(read, stackRepo));
+    if (records.length > 0 && !workAreaFresh(area, records, facts, sweptAt)) return undefined;
+  }
   return true;
 }
 
