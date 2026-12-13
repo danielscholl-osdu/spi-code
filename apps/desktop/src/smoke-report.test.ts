@@ -82,19 +82,19 @@ const acknowledgedQualifiers = [
 const scheduledQualifiers: Record<string, string[]> = {
   "settings-sweep-idle": [
     "Last read 08:02",
-    "Schedule Last sweep Next sweep 08:07 (in 3 min) What a sweep reads GitHub budget 4,865 points left · resets 09:36 Notifications Read again",
+    "Schedule Read again Last sweep 08:02 1 source failed Next sweep 08:07 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
   ],
   "settings-sweep-sweeping": [
     "Last read 08:02 · sweeping, 4 of 12 sources done",
-    "Schedule Last sweep What a sweep reads GitHub budget Notifications Sweeping · 4 of 12 View live sweep →",
+    "Schedule View live sweep → Sweeping Last sweep 08:02 1 source failed GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
   ],
   "settings-sweep-saved-failure": [
     "Last read 09:04",
-    "Schedule Last sweep Next sweep 09:09 What a sweep reads GitHub budget Notifications Read again Sweep saved at 09:04 · 1 source failed. View sweep →",
+    "Schedule Read again Last sweep 09:04 1 source failed Next sweep 09:09 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
   ],
   "settings-sweep-not-ready": [
     "Last read 08:02",
-    "Schedule Last sweep Next sweep 08:07 What a sweep reads GitHub budget Notifications Read again Watch is not ready. Open Readiness.",
+    "Schedule Open Readiness → Sweep now Last sweep 08:02 1 source failed GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
   ],
   "evidence-header-idle": ["Last read 08:02", "Swept 08:02 · next sweep 08:07 Read again"],
   "evidence-header-sweeping": [
@@ -251,11 +251,12 @@ function geometry(surface: string, width: number): SmokeGeometry[] {
           rule,
           width,
           picker: width === 740 ? "Sweep" : null,
-          rows: Array.from({ length: 4 }, (_, index) => ({
-            name: rect(42, 300 + index * 64, 300, 24),
-            cadence: rect(42, 328 + index * 64, 120, 18),
-            lastRead: rect(580, 328 + index * 64, 118, 18),
-            label: width === 740 ? "last read" : "",
+          card: rect(42, 300, 656, 180),
+          rows: [8, 3, 1].map((count, index) => ({
+            cadence: rect(57, 310 + index * 60, 96, 20),
+            sources: Array.from({ length: count }, (_, at) =>
+              rect(165 + (at % 4) * 120, 310 + index * 60, 110, 20),
+            ),
           })),
         };
       case "window":
@@ -515,10 +516,7 @@ it("accepts Sweep headings transformed to uppercase by the rendered stylesheet",
           ? {
               ...shot,
               qualifiers: shot.qualifiers.map((text) =>
-                text.replace(
-                  /Schedule|What a sweep reads|GitHub budget|Notifications/g,
-                  (heading) => heading.toUpperCase(),
-                ),
+                text.replace(/Schedule|Sources/g, (heading) => heading.toUpperCase()),
               ),
             }
           : shot,
@@ -640,16 +638,17 @@ it.each(Object.keys(scheduledQualifiers))(
 );
 
 it.each([
-  ["settings-sweep-idle", "Next sweep 08:07 (in 3 min)", "Next sweep 08:08 (in 3 min)"],
-  ["settings-sweep-idle", "4,865 points left · resets 09:36", "4,864 points left · resets 09:36"],
+  ["settings-sweep-idle", "Next sweep 08:07", "Next sweep 08:08"],
+  ["settings-sweep-idle", "4,865 points · resets 09:36", "4,864 points · resets 09:36"],
+  ["settings-sweep-idle", "1 source failed", "0 sources failed"],
   ["settings-sweep-idle", "Read again", "Sweep unavailable"],
-  ["settings-sweep-sweeping", "Sweeping · 4 of 12", "Sweeping · 5 of 12"],
+  ["settings-sweep-sweeping", "→ Sweeping Last", "→ Sweeping · 4 of 12 Last"],
   ["settings-sweep-sweeping", "View live sweep →", "View sweep →"],
   ["settings-sweep-saved-failure", "1 source failed", "0 sources failed"],
   ["settings-sweep-saved-failure", "Next sweep 09:09", "Next sweep 09:08"],
   ["settings-sweep-saved-failure", "Read again", "Sweep unavailable"],
-  ["settings-sweep-not-ready", "Watch is not ready.", "Watch is ready."],
-  ["settings-sweep-not-ready", "Read again", "Sweep unavailable"],
+  ["settings-sweep-not-ready", "Open Readiness →", "Watch is not ready."],
+  ["settings-sweep-not-ready", "→ Sweep now", "→ Read again"],
   ["evidence-header-idle", "next sweep 08:07", "next sweep 08:08"],
   ["evidence-header-idle", "Read again", "Sweep unavailable"],
   ["evidence-header-sweeping", "Sweeping since 08:07", "Sweeping since 08:06"],
@@ -674,7 +673,7 @@ it.each([
   ).toThrow("Missing state qualifier");
 });
 
-it.each(["Schedule", "Last sweep", "What a sweep reads", "GitHub budget", "Notifications"])(
+it.each(["Schedule", "Last sweep", "GitHub budget", "Sources", "Every 5 min"])(
   "requires the Sweep section text: %s",
   (heading) => {
     expect(() =>
@@ -692,8 +691,8 @@ it.each(["Schedule", "Last sweep", "What a sweep reads", "GitHub budget", "Notif
   },
 );
 
-it.each(["picker", "cadence", "lastRead", "label"] as const)(
-  "uses the shot's 740 px width for Sweep %s checks despite a different measured width",
+it.each(["picker", "clipped"] as const)(
+  "uses the shot's 740 px width for the Sweep %s check despite a different measured width",
   (field) => {
     expect(() =>
       assertSmokeViews(
@@ -709,11 +708,13 @@ it.each(["picker", "cadence", "lastRead", "label"] as const)(
                         picker: field === "picker" ? "Readiness" : geometry.picker,
                         rows: geometry.rows.map((row) => ({
                           ...row,
-                          ...(field === "cadence" || field === "lastRead"
-                            ? { [field]: { ...row[field], y: row.name.y } }
-                            : field === "label"
-                              ? { label: "" }
-                              : {}),
+                          sources:
+                            field === "clipped"
+                              ? row.sources.map((source) => ({
+                                  ...source,
+                                  x: geometry.card.x + geometry.card.width,
+                                }))
+                              : row.sources,
                         })),
                       }
                     : geometry,
@@ -722,13 +723,7 @@ it.each(["picker", "cadence", "lastRead", "label"] as const)(
             : shot,
         ),
       ),
-    ).toThrow(
-      field === "picker"
-        ? "Sweep picker"
-        : field === "label"
-          ? "Sweep last-read label"
-          : "Sweep columns must fold",
-    );
+    ).toThrow(field === "picker" ? "Sweep picker" : "Sweep source clipped");
   },
 );
 

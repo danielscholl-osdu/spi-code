@@ -106,19 +106,17 @@ async function shown({ body, progress }: { body: Body; progress: SweepProgress }
     <>
       <SweepEvidence snapshot={body} sweep={null} completed={progress} now={now} />
       <SweepLine snapshot={body} onOpen={() => {}} />
-      <SweepSection store={store} />
+      <SweepSection store={store} onViewSweep={() => {}} onOpenReadiness={() => {}} />
     </>,
   );
   const { container } = view;
   const row = container.querySelector('.sweep-row[data-source="releases"]');
-  const settings = [...container.querySelectorAll(".sweep-reads tbody tr")].find(
-    (tr) => tr.querySelector("td")?.textContent === "Release lines",
-  );
+  const settings = container.querySelector('.sweep-source[data-source="releases"]');
   const result = {
     evidence: [row?.getAttribute("data-tone"), row?.querySelector(".sweep-outcome")?.textContent],
     line: container.querySelector('[data-evidence="sweep"] .evidence-line')?.textContent,
     header: container.querySelector("[data-sweep-line]")?.textContent,
-    settings: [...(settings?.querySelectorAll("td") ?? [])].map((td) => td.textContent),
+    settings: [settings?.getAttribute("data-tone"), settings?.getAttribute("aria-label")],
   };
   await view.cleanup();
   return result;
@@ -140,9 +138,8 @@ it("shows Release lines read by this sweep as read just now in Evidence, the hea
   expect(view.line).toBe("all fresh");
   expect(view.header).toContain("all areas read");
   expect(view.settings).toEqual([
-    "Release lines",
-    "every hour",
-    `last read ${clockTime(recorded.now, { now, hint: false })}`,
+    "ok",
+    `Release lines. Read ${clockTime(recorded.now, { now, hint: false })}`,
   ]);
 });
 
@@ -155,8 +152,7 @@ it("still calls Release lines stale when a sweep skips them and their last read 
   expect(view.line).toContain("release lines stale");
   expect(view.header).toContain("1 stale");
   expect(view.settings).toEqual([
-    "Release lines",
-    "every hour",
-    `last read ${clockTime(new Date(read - 14 * HOUR).toISOString(), { now, hint: false })}`,
+    "warn",
+    `Release lines · last read ${clockTime(new Date(read - 14 * HOUR).toISOString(), { now, hint: false })}`,
   ]);
 });

@@ -76,11 +76,12 @@ const sweepReads: SmokeGeometry = {
   rule: "sweep-reads",
   width: 740,
   picker: "Sweep",
-  rows: Array.from({ length: 4 }, (_, index) => ({
-    name: rect(42, 300 + index * 64, 656, 24),
-    cadence: rect(42, 328 + index * 64, 120, 18),
-    lastRead: rect(580, 328 + index * 64, 118, 18),
-    label: "last read",
+  card: rect(42, 300, 656, 180),
+  rows: [8, 3, 1].map((count, index) => ({
+    cadence: rect(57, 310 + index * 60, 96, 20),
+    sources: Array.from({ length: count }, (_, at) =>
+      rect(165 + (at % 4) * 120, 310 + index * 60, 110, 20),
+    ),
   })),
 };
 
@@ -100,22 +101,36 @@ it("rejects a named sweep header or control scrolled out of its panel or viewpor
   expect(() => assertSmokeGeometry({ ...sweepVisible, elements: [] })).toThrow();
 });
 
-it("requires the Sweep picker and every last-read cell below its source at 740 px", () => {
+it("requires the Sweep picker at 740 px and every source inside the Sources card", () => {
   expect(() => assertSmokeGeometry(sweepReads)).not.toThrow();
   expect(() => assertSmokeGeometry({ ...sweepReads, picker: "Readiness" })).toThrow("Sweep picker");
-  for (const change of [
-    { lastRead: rect(580, 300, 118, 18) },
-    { cadence: rect(42, 300, 120, 18) },
-    { label: "" },
-  ]) {
+  expect(() =>
+    assertSmokeGeometry({ ...sweepReads, width: 900, picker: "Readiness" }, 900),
+  ).not.toThrow();
+  const first = sweepReads.rows[0] as { cadence: SmokeRect; sources: SmokeRect[] };
+  for (const moved of [rect(600, 310, 110, 20), rect(165, 470, 110, 20)]) {
     expect(() =>
       assertSmokeGeometry({
         ...sweepReads,
-        rows: sweepReads.rows.map((row, index) => (index === 0 ? { ...row, ...change } : row)),
+        rows: [
+          { ...first, sources: [moved, ...first.sources.slice(1)] },
+          ...sweepReads.rows.slice(1),
+        ],
       }),
-    ).toThrow(/Sweep/);
+    ).toThrow("Sweep source clipped");
   }
-  expect(() => assertSmokeGeometry({ ...sweepReads, rows: sweepReads.rows.slice(1) })).toThrow();
+  expect(() =>
+    assertSmokeGeometry({
+      ...sweepReads,
+      rows: [{ ...first, sources: first.sources.slice(1) }, ...sweepReads.rows.slice(1)],
+    }),
+  ).toThrow("Sweep sources missing");
+  expect(() => assertSmokeGeometry({ ...sweepReads, card: rect(42, 300, 720, 180) })).toThrow(
+    "Sweep sources wider than the window",
+  );
+  expect(() => assertSmokeGeometry({ ...sweepReads, rows: [] })).toThrow(
+    "Sweep source rows missing",
+  );
 });
 
 it("takes a shot read a CSS pixel or two wide at a fractional scale but not another shot's width", () => {

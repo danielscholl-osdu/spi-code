@@ -4,11 +4,11 @@
 import type { LastSweep, SweepProgress } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import snapshot from "../../../../../fixtures/watch/snapshot-1106.json" with { type: "json" };
 import { createWatchStore } from "../../store/watch.js";
 import { clockTime } from "../../time.js";
-import { SweepNow } from "./SweepNow.js";
+import { SettingsSweepNow, SweepNow } from "./SweepNow.js";
 import {
   after,
   midSweep,
@@ -35,6 +35,7 @@ async function harness({
   knownSetup = true,
   initialStatus = sweepStatus(),
   offerView = true,
+  settings = false,
 } = {}) {
   const send = vi.fn();
   const store = createWatchStore(send);
@@ -55,18 +56,29 @@ async function harness({
   const onOpenReadiness = vi.fn();
   await act(async () =>
     root.render(
-      <SweepNow
-        store={store}
-        onViewSweep={offerView ? onViewSweep : undefined}
-        onOpenReadiness={onOpenReadiness}
-      />,
+      settings ? (
+        <SettingsSweepNow
+          store={store}
+          onViewSweep={onViewSweep}
+          onOpenReadiness={onOpenReadiness}
+        />
+      ) : (
+        <SweepNow
+          store={store}
+          onViewSweep={offerView ? onViewSweep : undefined}
+          onOpenReadiness={onOpenReadiness}
+        />
+      ),
     ),
   );
   cleanups.push(async () => {
     await act(async () => root.unmount());
     container.remove();
   });
-  const button = () => container.querySelector<HTMLButtonElement>(".sweep-now > button");
+  const button = () =>
+    container.querySelector<HTMLButtonElement>(
+      settings ? ".sweep-action-button" : ".sweep-now > button",
+    );
   async function finish(progress: SweepProgress, { commit = true, requested = true } = {}) {
     if (progress.outcome === "running") throw new Error("Expected a terminal sweep");
     await receive("sweep.progress", progress);
@@ -441,4 +453,185 @@ it("surfaces send errors and clears them for a retry", async () => {
   expect(h.button()?.disabled).toBe(false);
   await act(async () => h.button()?.click());
   expect(h.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+describe("the Settings form", () => {
+  type Harness = Awaited<ReturnType<typeof harness>>;
+  const failedRead = (code: "signin" | "other") => {
+    const progress = savedSweep();
+    progress.sources[8] = {
+      source: "upstream",
+      state: "failed",
+      code,
+      reason: code === "signin" ? "glab is not signed in." : "Timed out.",
+    };
+    return progress;
+  };
+  const shown = (h: Harness) => ({
+    label: h.button()?.textContent,
+    disabled: h.button()?.disabled,
+    primary: h.container.querySelector(".sweep-action")?.hasAttribute("data-primary"),
+    beside: [...h.container.querySelectorAll(".sweep-action > :not(.sweep-action-button)")].map(
+      (item) => item.textContent,
+    ),
+  });
+
+  it.each<
+    [
+      string,
+      Parameters<typeof harness>[0],
+      ((h: Harness) => Promise<unknown>) | null,
+      ReturnType<typeof shown>,
+    ]
+  >([
+    ["idle", {}, null, { label: "Sweep now", disabled: false, primary: false, beside: [] }],
+    [
+      "a failed source",
+      {},
+      (h) => h.finish(failedRead("other"), { requested: false }),
+      { label: "Read again", disabled: false, primary: true, beside: [] },
+    ],
+    [
+      "a source failed on sign-in",
+      {},
+      (h) => h.finish(failedRead("signin"), { requested: false }),
+      { label: "Sweep now", disabled: false, primary: false, beside: ["Open Readiness →"] },
+    ],
+    [
+      "a cancelled sweep",
+      {},
+      (h) => h.finish(midSweep({ outcome: "cancelled" }), { requested: false }),
+      { label: "Read again", disabled: false, primary: true, beside: ["View sweep →"] },
+    ],
+    [
+      "a sweep that failed while saving",
+      {},
+      (h) =>
+        h.finish(midSweep({ outcome: "failed", code: "save", failure: "Could not save." }), {
+          requested: false,
+        }),
+      { label: "Read again", disabled: false, primary: true, beside: ["View sweep →"] },
+    ],
+    [
+      "a limit-only cut",
+      {},
+      (h) => {
+        const limited = savedSweep();
+        limited.sources[3] = midSweep().sources[3] as SweepProgress["sources"][number];
+        return h.finish(limited, { requested: false });
+      },
+      { label: "Sweep now", disabled: false, primary: false, beside: [] },
+    ],
+    [
+      "a running sweep",
+      {},
+      (h) => h.receive("sweep.progress", midSweep({ first: false })),
+      { label: "Sweeping", disabled: true, primary: false, beside: ["View live sweep →"] },
+    ],
+    [
+      "the first sweep",
+      { first: true },
+      (h) => h.receive("sweep.progress", midSweep({ first: true })),
+      { label: "First sweep", disabled: true, primary: false, beside: ["View live sweep →"] },
+    ],
+    [
+      "Watch not ready",
+      { ready: false },
+      null,
+      { label: "Sweep now", disabled: true, primary: false, beside: ["Open Readiness →"] },
+    ],
+    [
+      "a lost host",
+      { connected: false },
+      null,
+      { label: "Sweep now", disabled: true, primary: false, beside: ["Reconnecting to the host"] },
+    ],
+    [
+      "unknown readiness",
+      { knownSetup: false },
+      null,
+      { label: "Sweep now", disabled: true, primary: false, beside: [] },
+    ],
+    [
+      "a request in flight",
+      {},
+      (h) => act(async () => h.button()?.click()),
+      { label: "Sweep now", disabled: true, primary: false, beside: [] },
+    ],
+    [
+      "a requested sweep not yet saved",
+      {},
+      async (h) => {
+        await act(async () => h.button()?.click());
+        await h.finish(savedSweep(), { commit: false });
+      },
+      { label: "Sweep now", disabled: true, primary: false, beside: [] },
+    ],
+    [
+      "a requested sweep saved",
+      {},
+      async (h) => {
+        await act(async () => h.button()?.click());
+        await h.finish(savedSweep());
+      },
+      { label: "Sweep now", disabled: false, primary: false, beside: [] },
+    ],
+  ])("after %s", async (_, options, step, expected) => {
+    const h = await harness({ ...options, settings: true });
+    await step?.(h);
+    expect(shown(h)).toEqual(expected);
+    expect(h.container.textContent).not.toMatch(/ of \d+|saved|Requesting/);
+  });
+
+  it("reads again without now, and links to the sweep or Readiness without a request", async () => {
+    const h = await harness({ settings: true });
+    await h.finish(midSweep({ outcome: "cancelled" }), { requested: false });
+    await act(async () =>
+      h.container.querySelector<HTMLButtonElement>(".sweep-action-link")?.click(),
+    );
+    expect(h.onViewSweep).toHaveBeenCalledTimes(1);
+    await act(async () => h.button()?.click());
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "sweep.request", payload: {} }),
+    );
+    const signin = await harness({ settings: true });
+    await signin.finish(failedRead("signin"), { requested: false });
+    await act(async () =>
+      signin.container.querySelector<HTMLButtonElement>(".sweep-action-link")?.click(),
+    );
+    expect(signin.onOpenReadiness).toHaveBeenCalledTimes(1);
+    await act(async () => signin.button()?.click());
+    expect(signin.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "sweep.request", payload: { now: true } }),
+    );
+  });
+
+  it("says when a cooldown ends and offers the sweep again at that moment", async () => {
+    const until = Date.now() + 45_000;
+    const h = await harness({
+      settings: true,
+      initialStatus: sweepStatus({ forceCooldownUntil: until }),
+    });
+    expect(shown(h)).toEqual({
+      label: `Sweep again at ${clockTime(until, { now: Date.now(), hint: false })}`,
+      disabled: true,
+      primary: false,
+      beside: [],
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(45_000));
+    expect(shown(h)).toEqual({ label: "Sweep now", disabled: false, primary: false, beside: [] });
+  });
+
+  it("says a request didn't send and leaves the button to retry", async () => {
+    const h = await harness({ settings: true });
+    h.send.mockImplementationOnce(() => {
+      throw new Error("Cannot send");
+    });
+    await act(async () => h.button()?.click());
+    expect(h.container.querySelector('[role="alert"]')?.textContent).toBe("Sweep didn't send");
+    expect(h.button()?.disabled).toBe(false);
+    await act(async () => h.button()?.click());
+    expect(h.container.querySelector('[role="alert"]')).toBeNull();
+  });
 });

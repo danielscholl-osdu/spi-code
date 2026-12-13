@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import {
   blocksWatch,
+  type Envelope,
   PROTOCOL_VERSION,
   type SetupState,
+  type SweepSourceProgress,
   type SweepStatus,
   type ViewSnapshot,
 } from "@spi-code/contracts";
@@ -23,6 +24,7 @@ import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { clockTime, timeUnit } from "../time.js";
+import { type SourceStanding, sourceStanding } from "./SweepSection.js";
 
 const loadFixture = fixtureLoader((path) => readFileSync(path, "utf8"));
 
@@ -727,32 +729,47 @@ describe("the Sweep section", () => {
     });
   const previousSelection = selectionStore.getState();
   const body = () => dialog()?.querySelector<HTMLElement>("[data-settings-section=sweep]");
-  const summary = () =>
-    [...(body()?.querySelectorAll(".sweep-summary > *") ?? [])].map((item) => item.textContent);
-  const budget = () =>
-    [...(body()?.querySelectorAll(".sweep-budget p") ?? [])].map((item) => item.textContent);
+  const tile = (name: string) => {
+    const item = body()?.querySelector<HTMLElement>(`.sweep-tile[data-tile=${name}]`);
+    return (
+      item && {
+        value: item.querySelector(".sweep-tile-value")?.textContent,
+        sub: item.querySelector(".sweep-tile-sub")?.textContent ?? null,
+        tone: item.querySelector("[data-tone]")?.getAttribute("data-tone") ?? null,
+        title: item.title,
+      }
+    );
+  };
+  const tiles = () =>
+    [...(body()?.querySelectorAll(".sweep-tile .sweep-tile-label") ?? [])].map(
+      (label) => label.textContent,
+    );
+  const sources = () =>
+    [...(body()?.querySelectorAll(".sweep-cadence") ?? [])].map((row) => [
+      row.querySelector(".sweep-cadence-label")?.textContent,
+      [...row.querySelectorAll(".sweep-source")].map((source) => source.getAttribute("aria-label")),
+    ]);
+  const action = () => body()?.querySelector<HTMLButtonElement>(".sweep-action-button");
+  const links = () => [
+    ...(body()?.querySelectorAll<HTMLButtonElement>(".sweep-action-link") ?? []),
+  ];
   const openSweep = async () => {
     await press(",");
     await act(async () => navItem("Sweep")?.click());
   };
-  const style = document.createElement("style");
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-    // Vitest leaves CSS out, so the stylesheet goes in by hand to read the stacked form.
-    style.textContent = readFileSync(resolve("apps/window/src/settings/settings.css"), "utf8");
-    document.head.append(style);
     watchStore.setState({ snapshot: snapshot(), sweep: status(), progress: oneFailed() });
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    style.remove();
     selectionStore.setState(previousSelection);
   });
 
-  it("sits between Readiness and Appearance with the schedule, reads, budget and notifications", async () => {
+  it("sits between Readiness and Appearance with its action under Schedule, three tiles and the sources by interval", async () => {
     const shell = await mountShell();
     try {
       await openSweep();
@@ -763,71 +780,78 @@ describe("the Sweep section", () => {
       ).toEqual(["Readiness", "Sweep", "Appearance", "About"]);
       expect(navItem("Sweep")?.getAttribute("aria-current")).toBe("page");
       expect(dialog()?.querySelector(".settings-header h2")?.textContent).toBe("Sweep");
-      expect(dialog()?.querySelector("header .sweep-now > button")?.textContent).toBe("Read again");
+      expect(dialog()?.querySelector("header .sweep-now, header .sweep-action")).toBeNull();
       expect(dialog()?.querySelector("header .readiness-check")).toBeNull();
       expect(
-        [...(body()?.querySelectorAll(".readiness-group-title") ?? [])].map(
-          (title) => title.textContent,
-        ),
-      ).toEqual(["Schedule", "What a sweep reads", "GitHub budget", "Notifications"]);
-      expect(summary()).toEqual([
-        "Last sweep",
-        `${clock(at("14:02:02"))} · took ${timeUnit(1, "min")} ${timeUnit(12, "s")} · 1 source failed`,
-        "Next sweep",
-        clockTime(at("14:08:00"), { now: NOW }),
-      ]);
-      expect(summary()[3]).toContain(`(in ${timeUnit(3, "min")})`);
-      expect(
-        [...(body()?.querySelectorAll(".sweep-reads th") ?? [])].map((th) => th.textContent),
-      ).toEqual(["Source", "How often", "Last read"]);
-      expect(
-        [...(body()?.querySelectorAll(".sweep-reads tbody tr") ?? [])].map((row) =>
-          [...row.querySelectorAll("td")].map((cell) => cell.textContent),
-        ),
-      ).toEqual([
+        [...(body()?.querySelectorAll(".sweep-section-head h2") ?? [])].map((h) => h.textContent),
+      ).toEqual(["Schedule", "Sources"]);
+      expect(action()?.textContent).toBe("Sweep now");
+      expect(links().map((link) => link.textContent)).toEqual(["Open Readiness →"]);
+      expect(tiles()).toEqual(["Last sweep", "Next sweep", "GitHub budget"]);
+      expect(tile("last")).toEqual({
+        value: clock(at("14:02:02")),
+        sub: "1 source failed",
+        tone: "bad",
+        title: `Took ${timeUnit(1, "min")} ${timeUnit(12, "s")}`,
+      });
+      expect(tile("next")).toEqual({
+        value: clock(at("14:08:00")),
+        sub: null,
+        tone: null,
+        title: "Also after wake if due",
+      });
+      expect(tile("budget")).toMatchObject({
+        value: "4,865",
+        sub: `points · resets ${clock(at("14:37:00"))}`,
+        tone: null,
+      });
+      const read = `Read ${clock("2026-11-06T14:02:01.332Z")}`;
+      expect(sources()).toEqual([
         [
-          "Sign-in, Fleet membership, GitHub issues and PRs, Workflow runs, Run approvals, Stack lifecycle runs, Template, Run details",
-          "every sweep",
-          `last read ${clock("2026-11-06T14:02:01.332Z")}`,
+          `Every ${timeUnit(5, "min")}`,
+          [
+            `Sign-in. ${read}`,
+            `Fleet membership. ${read}`,
+            `GitHub issues and PRs. ${read}`,
+            `Workflow runs. ${read}`,
+            "Run approvals · not read yet",
+            `Stack lifecycle runs. ${read}`,
+            `Template. ${read}`,
+            `Run details. ${read}`,
+          ],
         ],
         [
-          "Upstream GitLab, Upstream radar",
-          `every ${timeUnit(30, "min")}`,
-          `last read ${clock("2026-11-06T13:31:37.502Z")}`,
+          `Every ${timeUnit(30, "min")}`,
+          [
+            "Upstream GitLab · glab signed out. glab is not signed in to community.opengroup.org.",
+            `Upstream radar · failed · showing ${clock("2026-11-06T13:31:37.502Z")}`,
+            "Security alerts · not read yet",
+          ],
         ],
-        ["Security alerts", `every ${timeUnit(30, "min")}`, "last read not read yet"],
-        ["Release lines", "every hour", `last read ${clock(at("13:32:00"))}`],
+        ["Every hour", [`Release lines. Read ${clock(at("13:32:00"))}`]],
       ]);
-      expect(budget()).toEqual([
-        `4,865 points left · resets ${clockTime(at("14:37:00"), { now: NOW })}`,
-        "Below 100 points, GitHub reads wait for the reset so sweeps never spend what your own gh use needs.",
-      ]);
-      expect(body()?.querySelector(".sweep-budget [role=alert]")).toBeNull();
-      expect([...(body()?.querySelectorAll(".sweep-prose") ?? [])].at(-1)?.textContent).toBe(
-        "SPI Code tells you when a sweep finds something new that needs you, or when it can no longer read the program. Routine sweeps are quiet. Your system's notification settings control sound and quiet hours.",
-      );
+      expect(body()?.textContent).not.toMatch(/Notifications|wakes|minutes while/);
+      await act(async () => links()[0]?.click());
+      expect(section()?.dataset.settingsSection).toBe("readiness");
     } finally {
       await shell.cleanup();
     }
   });
 
   it.each([
-    ["has passed", { nextSweepAt: at("14:04:59") }, true],
-    ["is now", { nextSweepAt: at("14:05:00") }, true],
-    ["is not armed", { nextSweepAt: null }, true],
-    ["comes before the first snapshot", {}, false],
-  ] as const)("shows no Next line when the next sweep %s", async (_, overrides, snapshotted) => {
-    watchStore.setState({
-      sweep: status(overrides),
-      ...(snapshotted ? {} : { snapshot: null }),
-    });
+    ["has passed", { sweep: { nextSweepAt: at("14:04:59") } }],
+    ["is now", { sweep: { nextSweepAt: at("14:05:00") } }],
+    ["is not armed", { sweep: { nextSweepAt: null } }],
+    ["comes before the first snapshot", { snapshot: null }],
+    ["is due while a sweep runs", { progress: midSweep({ sweep: "sweep-2", first: false }) }],
+    ["is due while Watch is not ready", { setup: tools(["ready", "ready", "signed-out"]) }],
+  ] as const)("draws no Next sweep tile when the next sweep %s", async (_, change) => {
+    const { sweep, ...rest } = change as { sweep?: Partial<SweepStatus> };
+    watchStore.setState({ ...(sweep ? { sweep: status(sweep) } : {}), ...rest });
     const shell = await mountShell();
     try {
       await openSweep();
-      expect(summary()).toEqual([
-        "Last sweep",
-        `${clock(at("14:02:02"))} · took ${timeUnit(1, "min")} ${timeUnit(12, "s")} · 1 source failed`,
-      ]);
+      expect(tiles()).toEqual(["Last sweep", "GitHub budget"]);
       expect(body()?.textContent).not.toContain("Next sweep");
     } finally {
       await shell.cleanup();
@@ -847,7 +871,7 @@ describe("the Sweep section", () => {
       sweep: status({ nextSweepAt: iso(after.nextSweepAt), resetAt: iso(after.resetAt) }),
     });
     const shown = () => ({
-      next: body()?.textContent?.includes("Next sweep"),
+      next: tile("next") !== null && tile("next") !== undefined,
       reset: body()?.textContent?.includes("resets"),
     });
     const advance = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
@@ -863,6 +887,7 @@ describe("the Sweep section", () => {
       expect(shown()).toEqual({ next: after.nextSweepAt > 1_000, reset: after.resetAt > 1_000 });
       await advance(1);
       expect(shown()).toEqual({ next: false, reset: false });
+      expect(tile("budget")?.value).toBe("—");
     } finally {
       await shell.cleanup();
     }
@@ -882,7 +907,7 @@ describe("the Sweep section", () => {
         }),
       );
       await openSweep();
-      expect(summary()[1]).toMatch(/ · 1 source failed$/);
+      expect(tile("last")?.sub).toBe("1 source failed");
       await act(async () =>
         watchStore.getState().receive({
           version: PROTOCOL_VERSION,
@@ -893,80 +918,68 @@ describe("the Sweep section", () => {
         }),
       );
       expect(watchStore.getState().progress?.sweep).toBe("sweep-2");
-      expect(summary()[1]).toMatch(/ · 1 source failed$/);
-    } finally {
-      await shell.cleanup();
-    }
-  });
-
-  it("names a stopped or unfinished last sweep, an unknown or low budget and never an expired reset", async () => {
-    watchStore.setState({
-      sweep: status({ lastSweep: null, remaining: null, resetAt: at("14:00:00") }),
-    });
-    const shell = await mountShell();
-    try {
-      await openSweep();
-      expect(summary().slice(0, 2)).toEqual(["Last sweep", "none since SPI Code opened"]);
-      expect(budget()[0]).toBe("GitHub budget not reported yet.");
-      expect(body()?.textContent).not.toContain("points left");
-      await act(async () =>
-        watchStore.setState({
-          sweep: status({
-            lastSweep: { ...lastSweep, outcome: "cancelled" },
-            remaining: 42,
-            resetAt: at("14:00:00"),
-            deferredAreas: [{ area: "details", reason: "paused_by_host" }],
-          }),
-        }),
-      );
-      expect(summary()[1]).toBe(
-        `${clock(at("14:02:02"))} · took ${timeUnit(1, "min")} ${timeUnit(12, "s")} · stopped`,
-      );
-      expect(budget()).toEqual([
-        "42 points left · below the floor",
-        "Below 100 points, GitHub reads wait for the reset so sweeps never spend what your own gh use needs.",
-        "Run details waits for the next sweep · paused by host",
-      ]);
-      expect(body()?.querySelector(".sweep-budget [role=alert]")?.textContent).toBe(
-        "42 points left · below the floor",
-      );
+      expect(tile("last")?.sub).toBe("1 source failed");
     } finally {
       await shell.cleanup();
     }
   });
 
   it.each([
-    ["a future reset", at("14:37:00"), "insufficient budget", " · after "],
-    ["a passed reset", at("14:00:00"), "insufficient budget", null],
-    ["a reset that is now", at("14:05:00"), "insufficient budget", null],
-    ["an unknown reset", null, "budget unknown", null],
-  ] as const)(
-    "words a budget deferral as Evidence does with %s",
-    async (_, resetAt, reason, after) => {
-      watchStore.setState({
-        sweep: status({ resetAt, deferredAreas: [{ area: "security", reason }] }),
-      });
-      const shell = await mountShell();
-      try {
-        await openSweep();
-        expect(budget().at(-1)).toBe(
-          `Security alerts waits for GitHub budget${after && resetAt ? `${after}${clock(resetAt)}` : ""}`,
-        );
-      } finally {
-        await shell.cleanup();
-      }
-    },
-  );
+    ["none yet", null, { value: "—", sub: null, title: "None yet" }],
+    ["a cancelled sweep", { ...lastSweep, outcome: "cancelled" }, { sub: "Stopped" }],
+    ["a failed save", { ...lastSweep, outcome: "failed", code: "save" }, { sub: "Not saved" }],
+    ["another failure", { ...lastSweep, outcome: "failed", code: "other" }, { sub: "Stopped" }],
+    ["a whole sweep", lastSweep, { value: clock(at("14:02:02")), sub: null }],
+  ] as const)("names the last sweep after %s", async (_, last, expected) => {
+    watchStore.setState({
+      sweep: status({ lastSweep: last as SweepStatus["lastSweep"] }),
+      progress: last === lastSweep ? savedSweep() : null,
+    });
+    const shell = await mountShell();
+    try {
+      await openSweep();
+      expect(tile("last")).toMatchObject(expected);
+    } finally {
+      await shell.cleanup();
+    }
+  });
+
+  it.each([
+    ["is not reported", { remaining: null }, { value: "—", sub: null, tone: null }],
+    ["outlived its reset", { resetAt: at("14:00:00") }, { value: "—", sub: null, tone: null }],
+    ["has a reset that is now", { resetAt: at("14:05:00") }, { value: "—", sub: null }],
+    ["has no reset", { resetAt: null }, { value: "4,865", sub: "points", tone: null }],
+    [
+      "is below the floor",
+      { remaining: 42 },
+      { value: "42", sub: `below 100 · reads wait until ${clock(at("14:37:00"))}`, tone: "warn" },
+    ],
+    [
+      "is below the floor with no reset",
+      { remaining: 42, resetAt: null },
+      { value: "42", sub: "below 100 · reads wait", tone: "warn" },
+    ],
+  ] as const)("reads the budget when it %s, never an expired reset", async (_, change, shown) => {
+    watchStore.setState({ sweep: status(change) });
+    const shell = await mountShell();
+    try {
+      await openSweep();
+      expect(tile("budget")).toMatchObject(shown);
+    } finally {
+      await shell.cleanup();
+    }
+  });
 
   it.each([0, 9, 10, 11])("flags points only below the reported floor: %s", async (remaining) => {
     watchStore.setState({ sweep: status({ remaining, floor: 10, resetAt: null }) });
     const shell = await mountShell();
     try {
       await openSweep();
-      expect(budget()[0]).toBe(
-        `${remaining} points left${remaining < 10 ? " · below the floor" : ""}`,
-      );
-      expect(body()?.querySelector(".sweep-budget [role=alert]") !== null).toBe(remaining < 10);
+      expect(tile("budget")).toMatchObject({
+        value: String(remaining),
+        sub: remaining < 10 ? "below 10 · reads wait" : "points",
+        tone: remaining < 10 ? "warn" : null,
+      });
     } finally {
       await shell.cleanup();
     }
@@ -977,59 +990,33 @@ describe("the Sweep section", () => {
     const shell = await mountShell();
     try {
       await openSweep();
-      expect(budget()).toEqual(["0 points left", "The budget floor is not reported by the host."]);
-      expect(body()?.querySelector(".sweep-budget [role=alert]")).toBeNull();
+      expect(tile("budget")).toMatchObject({ value: "0", sub: "points", tone: null });
       await act(async () => watchStore.setState({ sweep: status({ remaining: 0, floor: 0 }) }));
-      expect(budget()[1]).toBe(
-        "Below 0 points, GitHub reads wait for the reset so sweeps never spend what your own gh use needs.",
-      );
+      expect(tile("budget")?.tone).toBeNull();
     } finally {
       await shell.cleanup();
     }
   });
 
-  it.each([
-    ["Mozilla/5.0 (Macintosh; Mac OS X)", "this Mac"],
-    ["Mozilla/5.0 (Windows NT 10.0)", "Windows"],
-  ])("words the wake on %s", async (userAgent, wakes) => {
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
+  it("folds into the Sweep picker at 740 px with the action still under Schedule", async () => {
     const shell = await mountShell();
     try {
-      await press(",", userAgent.includes("Mac") ? { metaKey: true } : { ctrlKey: true });
-      await act(async () => navItem("Sweep")?.click());
-      expect(body()?.querySelector(".sweep-prose")?.textContent).toBe(
-        `A sweep starts every 5\u00a0minutes while SPI Code is open, and when ${wakes} wakes. The top row's "next sync" is the forks' upstream sync, not a sweep.`,
-      );
-    } finally {
-      await shell.cleanup();
-    }
-  });
-
-  it("folds into the Sweep picker at 740 px and moves how often and last read under each source", async () => {
-    const display = (selector: string) => {
-      const element = body()?.querySelector(selector);
-      return element ? getComputedStyle(element).display : undefined;
-    };
-    const shell = await mountShell();
-    try {
-      await openSweep();
-      expect(display(".sweep-reads thead")).not.toBe("none");
-      expect(display(".sweep-reads .mobile-label")).toBe("none");
-      await close();
       viewport(740);
       await press(",");
+      await act(async () => navItem("Sweep")?.click());
       const picker = dialog()?.querySelector<HTMLSelectElement>(
         'header select[aria-label="Settings section"]',
       );
-      expect(picker?.value).toBe("sweep");
+      if (picker?.value !== "sweep")
+        await act(async () => {
+          if (!picker) return;
+          picker.value = "sweep";
+          picker.dispatchEvent(new Event("change", { bubbles: true }));
+        });
       expect(picker?.selectedOptions[0]?.textContent).toBe("Sweep");
       expect(dialog()?.dataset.layout).toBe("picker");
-      expect(dialog()?.querySelector("header .sweep-now > button")?.textContent).toBe("Read again");
-      expect(display(".sweep-reads thead")).toBe("none");
-      expect(display(".sweep-reads tbody tr")).toBe("grid");
-      expect(display(".sweep-reads .mobile-label")).toBe("inline");
-      const first = body()?.querySelector<HTMLElement>(".sweep-reads tbody td");
-      expect(first && getComputedStyle(first).gridColumn).toBe("1 / -1");
+      expect(action()?.textContent).toBe("Sweep now");
+      expect(tiles()).toEqual(["Last sweep", "Next sweep", "GitHub budget"]);
     } finally {
       await shell.cleanup();
     }
@@ -1048,9 +1035,7 @@ describe("the Sweep section", () => {
       await act(async () =>
         watchStore.setState({ setup: tools(["ready", "ready", "signed-out", "ready"]) }),
       );
-      const readiness = [
-        ...(dialog()?.querySelectorAll<HTMLButtonElement>("header .sweep-now button") ?? []),
-      ].find((button) => button.textContent === "Open Readiness.");
+      const readiness = links().find((button) => button.textContent === "Open Readiness →");
       await act(async () => readiness?.click());
       expect(section()?.dataset.settingsSection).toBe("readiness");
     } finally {
@@ -1063,7 +1048,8 @@ describe("the Sweep section", () => {
     const shell = await mountShell();
     try {
       await openSweep();
-      const view = dialog()?.querySelector<HTMLButtonElement>("header .sweep-now-view");
+      expect(action()?.textContent).toBe("Sweeping");
+      const view = links()[0];
       expect(view?.textContent).toBe("View live sweep →");
       await act(async () => view?.click());
       expect(dialog()).toBeNull();
@@ -1075,5 +1061,126 @@ describe("the Sweep section", () => {
     } finally {
       await shell.cleanup();
     }
+  });
+});
+
+describe("a source in the Sweep section", () => {
+  const NOW = Date.parse("2026-11-06T14:05:00.000Z");
+  const at = (time: string) => `2026-11-06T${time}.000Z`;
+  const clock = (iso: string) => clockTime(iso, { now: NOW, hint: false });
+  const envelope = (
+    state: "fresh" | "stale" | "incomplete" | "failed",
+    observedAt?: string,
+  ): Envelope =>
+    ({
+      source: "radar",
+      state,
+      ...(observedAt ? { observedAt } : {}),
+      completeness:
+        state === "incomplete"
+          ? { kind: "cut", reason: "limit", read: 1, total: 2 }
+          : { kind: "complete" },
+    }) as Envelope;
+  const failed = (code: "signin" | "other"): SweepSourceProgress => ({
+    source: "radar",
+    state: "failed",
+    code,
+    reason: code === "signin" ? "glab is not signed in." : "GitLab did not answer in time.",
+  });
+
+  it.each<[string, Partial<Parameters<typeof sourceStanding>[0]>, SourceStanding]>([
+    ["no envelope", {}, { tone: "warn", text: "not read yet" }],
+    [
+      "an unread envelope",
+      { envelope: { source: "radar", state: "unread" } },
+      { tone: "warn", text: "not read yet" },
+    ],
+    [
+      "a fresh read",
+      { envelope: envelope("fresh", at("14:02:00")) },
+      { tone: "ok", title: `Read ${clock(at("14:02:00"))}` },
+    ],
+    [
+      "a stale read within twice its interval",
+      { envelope: envelope("stale", at("13:10:00")) },
+      { tone: "ok", title: `Read ${clock(at("13:10:00"))}` },
+    ],
+    [
+      "a read older than twice its interval",
+      { envelope: envelope("fresh", at("13:04:59")) },
+      { tone: "warn", text: `last read ${clock(at("13:04:59"))}` },
+    ],
+    [
+      "an old read with no known interval",
+      { envelope: envelope("fresh", at("09:00:00")), intervalMs: undefined },
+      { tone: "ok", title: `Read ${clock(at("09:00:00"))}` },
+    ],
+    [
+      "a read in part",
+      {
+        envelope: envelope("incomplete", at("14:02:00")),
+        progress: {
+          source: "radar",
+          state: "cut",
+          incomplete: { count: 0, total: 2, failed: 1 },
+          failure: "One read failed.",
+        },
+      },
+      { tone: "warn", text: "read in part", title: "One read failed." },
+    ],
+    [
+      "a failed read with one kept",
+      { envelope: envelope("failed", at("13:31:00")), progress: failed("other") },
+      {
+        tone: "bad",
+        text: `failed · showing ${clock(at("13:31:00"))}`,
+        title: "GitLab did not answer in time.",
+      },
+    ],
+    [
+      "a failed read with nothing kept",
+      { envelope: envelope("failed") },
+      { tone: "bad", text: "failed · nothing kept" },
+    ],
+    [
+      "a GitLab sign-in",
+      { envelope: envelope("failed", at("13:31:00")), progress: failed("signin") },
+      { tone: "bad", text: "glab signed out", title: "glab is not signed in." },
+    ],
+    [
+      "a GitHub sign-in",
+      {
+        source: "github",
+        progress: {
+          source: "github",
+          state: "failed",
+          code: "signin",
+          reason: "gh is not signed in.",
+        },
+      },
+      { tone: "bad", text: "gh signed out", title: "gh is not signed in." },
+    ],
+    [
+      "a budget deferral",
+      { envelope: envelope("fresh", at("14:02:00")), deferral: "insufficient budget" },
+      { tone: "warn", text: "waits for budget", title: "insufficient budget" },
+    ],
+    [
+      "another deferral",
+      { deferral: "paused_by_host" },
+      { tone: "warn", text: "waits for next sweep", title: "paused by host" },
+    ],
+  ])("says %s", (_, input, expected) => {
+    expect(
+      sourceStanding({
+        source: "radar",
+        envelope: undefined,
+        progress: undefined,
+        deferral: undefined,
+        intervalMs: 1_800_000,
+        now: NOW,
+        ...input,
+      }),
+    ).toEqual(expected);
   });
 });

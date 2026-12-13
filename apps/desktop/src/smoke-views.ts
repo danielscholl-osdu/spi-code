@@ -740,22 +740,21 @@ async function measure(
       case "sweep-visible": {
         const settings = document.querySelector("[data-settings-section=sweep]");
         const panel = settings ? element("[role=dialog].settings") : element("[data-evidence-page]");
-        const header = element(settings ? ".settings-header" : "[data-sweep-header]");
-        const schedule = element(settings ? ".sweep-summary" : "[data-sweep-schedule]");
+        const header = element(settings ? ".sweep-section-head" : "[data-sweep-header]");
+        const schedule = element(settings ? ".sweep-tiles" : "[data-sweep-schedule]");
         return { rule: "sweep-visible", viewport, panel: rect(panel),
-          elements: [header, schedule, header.querySelector(".sweep-now > button"),
-            ...[...header.querySelectorAll(".sweep-now-status")].filter(item => item.textContent.trim())].filter(Boolean).map(rect) };
+          elements: [header, schedule, header.querySelector(settings ? ".sweep-action-button" : ".sweep-now > button"),
+            ...[...header.querySelectorAll(settings ? ".sweep-action > :not(.sweep-action-button)" : ".sweep-now-status")].filter(item => item.textContent.trim())].filter(Boolean).map(rect) };
       }
       case "sweep-reads": {
         const picker = document.querySelector(".settings-picker select");
         return { rule: "sweep-reads", width: innerWidth, scale: devicePixelRatio,
           picker: picker && picker.getBoundingClientRect().width > 0 ? picker.selectedOptions[0].textContent : null,
-          rows: [...document.querySelectorAll(".sweep-reads tbody tr")].map(row => {
-            const cells = row.querySelectorAll("td");
-            const label = row.querySelector(".mobile-label");
-            return { name: rect(cells[0]), cadence: rect(cells[1]), lastRead: rect(cells[2]),
-              label: getComputedStyle(label).display === "none" ? "" : label.textContent.trim() };
-          }) };
+          card: rect(element(".sweep-cadences")),
+          rows: [...document.querySelectorAll(".sweep-cadence")].map(row => ({
+            cadence: rect(row.querySelector(".sweep-cadence-label")),
+            sources: [...row.querySelectorAll(".sweep-source")].map(rect)
+          })) };
       }
       case "failed-reads": {
         const section = element("[data-evidence=sweep] .evidence-failures");
@@ -1486,7 +1485,7 @@ export async function captureSmokeViews(
                 surface.id.startsWith("settings-sweep-")
                   ? "[role=dialog].settings"
                   : "[data-sweep-header]",
-              )})?.querySelector(".sweep-now > button")?.disabled ?? null`,
+              )})?.querySelector(".sweep-action-button, .sweep-now > button")?.disabled ?? null`,
             );
             assert.equal(
               disabled,
