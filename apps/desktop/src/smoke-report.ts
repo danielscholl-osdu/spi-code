@@ -407,17 +407,21 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
   const text = qualifiers[1] ?? "";
   const states: Record<string, RegExp[]> = {
     "settings-sweep-idle": [
-      /Next sweep 08:07 \(in 3 min\)/,
-      /4,865 points left · resets 09:36/,
-      /Read again/,
+      /Last sweep 08:02 1 source failed/,
+      /Next sweep 08:07 GitHub budget/,
+      /4,865 points · resets 09:36/,
+      /Read again Last sweep/,
     ],
-    "settings-sweep-sweeping": [/Sweeping · 4 of 12/, /View live sweep →/],
+    "settings-sweep-sweeping": [/View live sweep → Sweeping Last sweep/],
     "settings-sweep-saved-failure": [
-      /Sweep saved at 09:04 · 1 source failed\. View sweep →/,
-      /Next sweep 09:09/,
-      /Read again/,
+      /Last sweep 09:04 1 source failed/,
+      /Next sweep 09:09 GitHub budget/,
+      /Read again Last sweep/,
     ],
-    "settings-sweep-not-ready": [/Watch is not ready\. Open Readiness\./, /Read again/],
+    "settings-sweep-not-ready": [
+      /Open Readiness → Sweep now Last sweep/,
+      /1 source failed GitHub budget/,
+    ],
     "evidence-header-idle": [/Swept 08:02 · next sweep 08:07/, /Read again/],
     "evidence-header-sweeping": [/^The sweep Sweeping since 08:07$/],
     "first-sweep-running": [
@@ -454,13 +458,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
     ],
   };
   if (surfaceId.startsWith("settings-sweep-"))
-    for (const pattern of [
-      /Schedule/i,
-      /Last sweep/,
-      /What a sweep reads/i,
-      /GitHub budget/i,
-      /Notifications/i,
-    ])
+    for (const pattern of [/Schedule/i, /Last sweep/, /GitHub budget/, /Sources/i, /Every 5 min/])
       assert(pattern.test(text), `Missing Sweep section qualifier: ${surfaceId} (${pattern})`);
   for (const pattern of states[surfaceId] ?? [])
     assert(pattern.test(text), `Missing state qualifier: ${surfaceId} (${pattern})`);

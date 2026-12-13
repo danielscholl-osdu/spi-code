@@ -145,8 +145,8 @@ it("reads the Sweep budget reset and the sweep line as local clock times with IS
     const reset = [...document.querySelectorAll('[role="dialog"] time')].find(
       (time) => time instanceof HTMLTimeElement && time.dateTime === resetAt,
     );
-    expect(reset?.textContent).toBe(clockTime(resetAt, { now }));
-    expect(reset?.textContent).toMatch(/^(\d\d-\d\d )?\d\d:\d\d \(in 32\u00a0min\)$/);
+    expect(reset?.textContent).toBe(clockTime(resetAt, { now, hint: false }));
+    expect(reset?.textContent).toMatch(/^(\d\d-\d\d )?\d\d:\d\d$/);
     expect(clockTime(resetAt, { now, timeZone: "America/Chicago" })).toBe(
       "11-08 00:22 (in 32\u00a0min)",
     );

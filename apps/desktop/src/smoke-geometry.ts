@@ -32,7 +32,9 @@ export type SmokeGeometry =
       rule: "sweep-reads";
       width: number;
       picker: string | null;
-      rows: { name: SmokeRect; cadence: SmokeRect; lastRead: SmokeRect; label: string }[];
+      /** The Sources card, with each interval's label and its sources. */
+      card: SmokeRect;
+      rows: { cadence: SmokeRect; sources: SmokeRect[] }[];
       /** Device pixels per CSS pixel; 1 when the probe did not say. */
       scale?: number;
     }
@@ -187,6 +189,9 @@ export function inDragShape(regions: readonly SmokeAppRegion[], target: SmokeRec
   return false;
 }
 
+/** The eleven areas and Release lines. */
+const SWEEP_SOURCE_COUNT = 12;
+
 export function assertSmokeGeometry(
   value: unknown,
   viewportWidth?: number,
@@ -212,23 +217,26 @@ export function assertSmokeGeometry(
         typeof value.width === "number" && Number.isFinite(value.width),
         "Sweep width missing",
       );
-      assert(Array.isArray(value.rows) && value.rows.length === 4, "Sweep source rows missing");
+      rect(value.card);
+      assert(Array.isArray(value.rows) && value.rows.length > 0, "Sweep source rows missing");
       const narrow = (viewportWidth ?? value.width) === 740;
       if (narrow) assert.equal(value.picker, "Sweep", "Sweep picker must read Sweep");
+      assert(
+        value.card.x >= -0.02 && value.card.x + value.card.width <= value.width + 0.02,
+        `Sweep sources wider than the window: ${JSON.stringify(value.card)}`,
+      );
+      let sources = 0;
       for (const row of value.rows) {
         record(row);
-        rect(row.name);
         rect(row.cadence);
-        rect(row.lastRead);
-        if (narrow) {
-          assert.equal(row.label, "last read", "Sweep last-read label missing");
-          assert(
-            row.cadence.y >= row.name.y + row.name.height - 0.02 &&
-              row.lastRead.y >= row.name.y + row.name.height - 0.02,
-            "Sweep columns must fold below source",
-          );
+        assert(Array.isArray(row.sources) && row.sources.length > 0, "Sweep row has no sources");
+        for (const item of [row.cadence, ...row.sources]) {
+          rect(item);
+          assert(contains(value.card, item), `Sweep source clipped: ${JSON.stringify(item)}`);
         }
+        sources += row.sources.length;
       }
+      assert.equal(sources, SWEEP_SOURCE_COUNT, "Sweep sources missing");
       // innerWidth is whole CSS pixels of a window sized in whole device pixels: 741 for 740 at 150%, 902 for 900 at 125%.
       const scale = value.scale ?? 1;
       assert(

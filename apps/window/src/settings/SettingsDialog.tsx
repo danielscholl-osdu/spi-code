@@ -10,7 +10,6 @@ import { type PaletteChoice, setPalette, usePalette } from "../app/palette-choic
 import { Icon, type IconName } from "../components/icons/Icon.js";
 import { useMediaQuery } from "../components/sidebar/ui-sidebar.js";
 import { openFreshness } from "../components/sweep/reveal.js";
-import { SweepNow } from "../components/sweep/SweepNow.js";
 import { watchStore } from "../store/watch.js";
 import Setup from "../views/setup/index.js";
 import { AboutSection } from "./AboutSection.js";
@@ -266,15 +265,6 @@ export function SettingsDialog({
                 <h2 className="settings-heading">{current?.label}</h2>
               )}
               <span className="settings-spacer" />
-              {section === "sweep" && (
-                <SweepNow
-                  onViewSweep={() => {
-                    changeOpen(false);
-                    openFreshness(watchStore.getState().snapshot);
-                  }}
-                  onOpenReadiness={() => setSection("readiness")}
-                />
-              )}
               <Dialog.Close className="settings-close" aria-label="Close settings">
                 <Icon name="x" size={16} />
               </Dialog.Close>
@@ -306,7 +296,13 @@ export function SettingsDialog({
                     <Setup />
                   </>
                 ) : section === "sweep" ? (
-                  <SweepSection />
+                  <SweepSection
+                    onViewSweep={() => {
+                      changeOpen(false);
+                      openFreshness(watchStore.getState().snapshot);
+                    }}
+                    onOpenReadiness={() => setSection("readiness")}
+                  />
                 ) : section === "about" ? (
                   <AboutSection />
                 ) : (
