@@ -25,7 +25,7 @@
     "builder-util-runtime": "9.7.0",
     "electron-updater": "6.8.9",
     "sax": "1.6.1",
-    "semver": "7.7.4"
+    "semver": "7.8.6"
   },
   "build": {
     "appId": "com.danielscholl.spicode",
@@ -99,8 +99,8 @@
   "devDependencies": {
     "@spi-code/core": "workspace:*",
     "@types/sax": "1.2.7",
-    "@types/semver": "7.7.1",
-    "electron": "44.10.0",
-    "electron-builder": "26.16.1"
+    "@types/semver": "7.8.0",
+    "electron": "44.12.1",
+    "electron-builder": "26.18.1"
   }
 }
