@@ -842,7 +842,6 @@ describe("the Sweep section", () => {
     ["has passed", { sweep: { nextSweepAt: at("14:04:59") } }],
     ["is now", { sweep: { nextSweepAt: at("14:05:00") } }],
     ["is not armed", { sweep: { nextSweepAt: null } }],
-    ["comes before the first snapshot", { snapshot: null }],
     ["is due while a sweep runs", { progress: midSweep({ sweep: "sweep-2", first: false }) }],
     ["is due while Watch is not ready", { setup: tools(["ready", "ready", "signed-out"]) }],
   ] as const)("draws no Next sweep tile when the next sweep %s", async (_, change) => {
@@ -853,6 +852,37 @@ describe("the Sweep section", () => {
       await openSweep();
       expect(tiles()).toEqual(["Last sweep", "GitHub budget"]);
       expect(body()?.textContent).not.toContain("Next sweep");
+    } finally {
+      await shell.cleanup();
+    }
+  });
+
+  it("draws Next sweep after a failed first save, with no snapshot yet", async () => {
+    watchStore.setState({
+      snapshot: null,
+      progress: null,
+      sweep: status({ lastSweep: { ...lastSweep, outcome: "failed", code: "save" } }),
+    });
+    const shell = await mountShell();
+    try {
+      await openSweep();
+      expect(tiles()).toEqual(["Last sweep", "Next sweep", "GitHub budget"]);
+      expect(tile("next")?.value).toBe(clock(at("14:08:00")));
+      expect(tile("last")?.sub).toBe("Not saved");
+    } finally {
+      await shell.cleanup();
+    }
+  });
+
+  it("takes both times down when the clock jumps past them and the host repeats its status", async () => {
+    const shell = await mountShell();
+    try {
+      await openSweep();
+      expect(tiles()).toEqual(["Last sweep", "Next sweep", "GitHub budget"]);
+      vi.setSystemTime(Date.parse(at("14:40:00")));
+      await act(async () => watchStore.setState({ sweep: status() }));
+      expect(tiles()).toEqual(["Last sweep", "GitHub budget"]);
+      expect(tile("budget")).toMatchObject({ value: "—", sub: null });
     } finally {
       await shell.cleanup();
     }
@@ -1127,6 +1157,11 @@ describe("a source in the Sweep section", () => {
         },
       },
       { tone: "warn", text: "read in part", title: "One read failed." },
+    ],
+    [
+      "a retained read in part with no progress for it",
+      { envelope: envelope("incomplete", at("14:02:00")) },
+      { tone: "warn", text: "read in part", title: "limit" },
     ],
     [
       "a failed read with one kept",

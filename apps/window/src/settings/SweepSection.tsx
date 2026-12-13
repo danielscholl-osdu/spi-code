@@ -43,11 +43,11 @@ function every(ms: number): string {
 const LONGEST_DELAY = 2_147_483_647;
 
 /**
- * The wall clock, ticking every 15 s and again at each shown future time, so no time stays on
- * screen as a promise once it has passed.
+ * The wall clock, read on every render; the timers re-render every 15 s and at each shown future
+ * time while the host is quiet, so no time stays on screen as a promise once it has passed.
  */
 function useClock(deadlines: readonly (string | null | undefined)[]): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [, setTick] = useState(() => Date.now());
   const key = deadlines.join("|");
   useEffect(() => {
     const times = key
@@ -57,19 +57,19 @@ function useClock(deadlines: readonly (string | null | undefined)[]): number {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {
       const current = Date.now();
-      setNow(current);
+      setTick(current);
       const ahead = times.filter((at) => at > current);
       if (ahead.length > 0)
         timer = setTimeout(arm, Math.min(Math.min(...ahead) - current, LONGEST_DELAY));
     };
     arm();
-    const tick = setInterval(() => setNow(Date.now()), 15_000);
+    const tick = setInterval(() => setTick(Date.now()), 15_000);
     return () => {
       clearInterval(tick);
       clearTimeout(timer);
     };
   }, [key]);
-  return now;
+  return Date.now();
 }
 
 export type SourceStanding = {
@@ -123,7 +123,14 @@ export function sourceStanding({
       ? { tone: "bad", text: `failed · showing ${at(envelope.observedAt)}`, ...why(reason) }
       : { tone: "bad", text: "failed · nothing kept", ...why(reason) };
   if (envelope.state === "incomplete")
-    return { tone: "warn", text: "read in part", ...why(reason) };
+    return {
+      tone: "warn",
+      text: "read in part",
+      ...why(
+        reason ??
+          (envelope.completeness.kind === "cut" ? plain(envelope.completeness.reason) : undefined),
+      ),
+    };
   const observedAt = envelope.observedAt as string;
   if (intervalMs !== undefined && now - Date.parse(observedAt) > 2 * intervalMs)
     return { tone: "warn", text: `last read ${at(observedAt)}` };
@@ -202,7 +209,7 @@ export function SweepSection({
   const running = progress?.outcome === "running";
   const watchReady = !!setup?.watchReady && !setup.tools.some(blocksWatch);
   const next =
-    watchReady && !running && snapshot && sweep?.nextSweepAt && Date.parse(sweep.nextSweepAt) > now
+    watchReady && !running && sweep?.nextSweepAt && Date.parse(sweep.nextSweepAt) > now
       ? sweep.nextSweepAt
       : null;
   // The last sweep's own progress: still current, or kept as completed once the next one starts.

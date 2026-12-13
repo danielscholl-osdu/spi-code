@@ -128,7 +128,7 @@ export function SettingsSweepNow({
         (running
           ? link("View live sweep →", onViewSweep)
           : !notReady && stopped
-            ? link("View sweep →", onViewSweep)
+            ? !action.sweepRequest && link("View sweep →", onViewSweep)
             : (notReady || signin) && link("Open Readiness →", onOpenReadiness))}
       {note && (
         <span id={statusId} role="status" className="sweep-action-note">
