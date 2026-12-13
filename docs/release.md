@@ -6,11 +6,11 @@ Cut a release when an operator has a feature or fix worth installing, or when a 
 
 ## Before dispatch
 
-- The GitHub environment `release` must exist, with deployment branches limited to `main` and no required reviewers. The macOS build uses it for the Developer ID and App Store Connect credentials described in [macOS signing](decisions/m0-host-and-signing.md).
+- The GitHub environment `release` must exist, with deployment branches limited to `main` and no required reviewers. The macOS build uses it for the Developer ID and App Store Connect credentials described in [macOS signing](decisions/m0-host-and-signing.md), and the Windows build for the Trusted Signing values in [Windows signing](#windows-signing).
 - Resolve any open `main-broken` bead (a tracked task that says `main` is broken).
 - Check that the head of `main` has a completed Packaged smoke run with all six jobs successful. If it inherited smoke, preflight follows the recorded source SHA to a successful full run and verifies that every intervening commit changed only [eligible docs](../scripts/smoke-docs.mjs). A re-run of failed jobs can carry forward successful jobs on that same commit.
 - Check the repository's Releases page with maintainer access. There must be no unpublished draft.
-- Choose the version from the existing releases and tags. Before 1.0, bump the minor version for changes an operator would notice and the patch version for fixes only. Reserve `1.0.0` for M7, the milestone that signs the Windows build for a second engineer. The workflow takes `X.Y.Z`, without a leading `v`, above every published release and version tag. The maintainer agrees to the version before dispatch.
+- Choose the version from the existing releases and tags. Before 1.0, bump the minor version for changes an operator would notice and the patch version for fixes only. Reserve `1.0.0` for M7, the milestone where a second engineer installs from a release and reaches Watch without help. The workflow takes `X.Y.Z`, without a leading `v`, above every published release and version tag. The maintainer agrees to the version before dispatch.
 
 ## Build a draft
 
@@ -28,6 +28,7 @@ Find the dispatched run in the list, then watch its run ID. The workflow guards 
 - **Pinned commit:** after preflight, the build and draft jobs keep that SHA even if `main` advances.
 - **Draft guard:** before writing, the draft job checks that the commit still belongs to `main` and that the version is still available.
 - **Pre-release flag:** a draft whose macOS package lacks verified Developer ID signing and notarization is marked as a pre-release.
+- **Windows signature:** the Windows build stops before a draft exists unless its installer has a valid, timestamped Authenticode signature from `SPI_CODE_WIN_PUBLISHER`.
 
 ## Review and publish
 
@@ -37,6 +38,25 @@ Find the dispatched run in the list, then watch its run ID. The workflow guards 
 4. Download the macOS and Windows smoke evidence from the run. In each `smoke.json`, check the version and seven-character commit stamp against the draft version and the preflight SHA. Review the smoke and runtime results, and the Windows sandbox evidence when the Windows probe ran.
 5. Test the DMG and installer using the [install instructions](install.md).
 6. Confirm the draft targets the pinned SHA, and keep the pre-release flag for an unsigned macOS build. The maintainer publishes the draft in GitHub. Publishing creates the `vX.Y.Z` tag at the pinned commit, and the in-app updater sees published normal releases.
+
+## Windows signing
+
+The Windows build is signed with Azure Trusted Signing. Electron-builder signs `SPI Code.exe`, the installer and the uninstaller. The GitHub and Microsoft binaries the app bundles keep their own signatures, and `wxc-exec.exe` is excluded so Microsoft's signature on the sandbox executor stays. The packaged `app-update.yml` names the publisher, so an installed signed build refuses an update signed by anyone else. A build installed from an unsigned release has no publisher in its `app-update.yml`, so it updates once to the first signed release without that check.
+
+The Windows job signs in to Entra ID with GitHub's OIDC token through `azure/login`, and the signing module uses that Azure CLI session. No client secret exists. The app registration has one federated credential, which trusts only this repository's `release` environment (subject `repo:danielscholl-osdu/spi-code:environment:release`), and the Trusted Signing Certificate Profile Signer role on the certificate profile.
+
+The `release` environment holds these variables, none of them secret:
+
+| Variable | Value |
+| --- | --- |
+| `AZURE_TENANT_ID` | Tenant of the app registration that signs |
+| `AZURE_CLIENT_ID` | Its client ID |
+| `SPI_CODE_WIN_PUBLISHER` | The certificate's common name, exactly as Windows shows it |
+| `SPI_CODE_WIN_SIGNING_ENDPOINT` | The account's regional endpoint, such as `https://eus.codesigning.azure.net` |
+| `SPI_CODE_WIN_SIGNING_ACCOUNT` | The Trusted Signing account name |
+| `SPI_CODE_WIN_SIGNING_PROFILE` | The Public Trust certificate profile name |
+
+Packaged smoke never sees any of these values or an ID token.
 
 ## Recover
 

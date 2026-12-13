@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseInput } from "./release-preflight.mjs";
 
@@ -87,14 +87,76 @@ async function verifiedSigning(zip) {
   }
 }
 
-/** @param {Platform} platform @param {string} version @param {string} [root] */
-export async function stageAssets(platform, version, root = `build/package-${platform}`) {
+const authenticodeScript = [
+  "$s = Get-AuthenticodeSignature -LiteralPath $env:SPI_CODE_SIGNED_FILE",
+  "$n = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) }",
+  "[pscustomobject]@{ status = [string]$s.Status; publisher = $n; timestamped = [bool]$s.TimeStamperCertificate } | ConvertTo-Json -Compress",
+].join("; ");
+
+/**
+ * The installer must carry a valid, timestamped Authenticode signature from the publisher the
+ * updater checks, or the release stops before a draft exists.
+ * @param {string} file
+ * @param {string} publisher
+ */
+export function assertWindowsSigning(file, publisher) {
+  const powershell = win32.join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+  );
+  const result = spawnSync(
+    win32.join(powershell, "powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", authenticodeScript],
+    {
+      encoding: "utf8",
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"),
+        ),
+        PSModulePath: win32.join(powershell, "Modules"),
+        SPI_CODE_SIGNED_FILE: file,
+      },
+      timeout: 120_000,
+    },
+  );
+  assert.equal(result.status, 0, "Could not read the Windows installer's signature.");
+  const signature = JSON.parse(result.stdout);
+  assert.equal(
+    signature.status,
+    "Valid",
+    `The Windows installer signature is ${signature.status}.`,
+  );
+  assert.equal(signature.publisher, publisher, "The Windows installer has the wrong publisher.");
+  assert.equal(signature.timestamped, true, "The Windows installer signature has no timestamp.");
+}
+
+/**
+ * @param {Platform} platform
+ * @param {string} version
+ * @param {string} [root]
+ * @param {string} [publisher]
+ */
+export async function stageAssets(
+  platform,
+  version,
+  root = `build/package-${platform}`,
+  publisher = undefined,
+) {
+  assert(platform !== "win" || publisher, "Windows release staging requires the publisher name.");
   const directory = join(root, "release");
   await mkdir(directory, { recursive: true });
   const names = assetNames(platform, version);
   await Promise.all(
     names.map((name) => copyFile(join(root, "artifacts", name), join(directory, name))),
   );
+  if (platform === "win") {
+    const installer = names.find((name) => name.endsWith(".exe"));
+    assert(installer);
+    assertWindowsSigning(join(directory, installer), /** @type {string} */ (publisher));
+    console.log(`Verified the Windows installer signature from ${publisher}.`);
+  }
   const assets = await Promise.all(names.map((name) => measure(directory, name)));
   await writeFile(join(directory, checksumName), checksumText(assets));
   if (platform === "mac") {
@@ -128,5 +190,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   });
   const { RELEASE_PLATFORM: platform } = process.env;
   assert(platform === "mac" || platform === "win", "Unknown release platform.");
-  await stageAssets(platform, version);
+  await stageAssets(platform, version, undefined, process.env.SPI_CODE_WIN_PUBLISHER?.trim());
 }

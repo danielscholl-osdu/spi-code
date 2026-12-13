@@ -64,3 +64,41 @@ it.each([
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each([
+  { name: "a valid, timestamped signature from the publisher" },
+  { name: "an unsigned installer", status: "NotSigned", error: "signature is NotSigned" },
+  { name: "another publisher", publisher: "Someone Else", error: "wrong publisher" },
+  { name: "no timestamp", timestamped: false, error: "no timestamp" },
+  { name: "PowerShell failing", exit: 1, error: "Could not read" },
+])("stages the Windows installer only with $name", async (row) => {
+  const root = await mkdtemp(join(tmpdir(), "spi-release-assets-"));
+  try {
+    vi.mocked(spawnSync).mockImplementation((command, _args, options) => {
+      expect(String(command)).toMatch(/WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/u);
+      expect(options?.env?.SPI_CODE_SIGNED_FILE).toBe(
+        join(root, "release", "SPI-Code-0.1.0-x64.exe"),
+      );
+      const stdout = JSON.stringify({
+        status: row.status ?? "Valid",
+        publisher: row.publisher ?? "Fixture Publisher",
+        timestamped: row.timestamped ?? true,
+      });
+      return { pid: 1, status: row.exit ?? 0, signal: null, output: [], stdout, stderr: "" };
+    });
+    const artifacts = join(root, "artifacts");
+    await mkdir(artifacts);
+    await Promise.all(
+      assetNames("win", "0.1.0").map((name) => writeFile(join(artifacts, name), name)),
+    );
+    const staged = stageAssets("win", "0.1.0", root, "Fixture Publisher");
+    if (row.error) await expect(staged).rejects.toThrow(row.error);
+    else await expect(staged).resolves.toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses to stage Windows assets without a publisher to check", async () => {
+  await expect(stageAssets("win", "0.1.0", "unused")).rejects.toThrow("publisher name");
+});

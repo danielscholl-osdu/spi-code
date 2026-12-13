@@ -23,6 +23,11 @@ import { fileURLToPath } from "node:url";
 import { macSigningKeys, runMacReleaseBuilder } from "./mac-release-signing.mjs";
 import { assertMxcEvidence } from "./packaged-mxc.mjs";
 import { generateNotices } from "./third-party-notices.mjs";
+import {
+  winReleaseOptions,
+  winSigningSettingKeys,
+  winSigningSettings,
+} from "./win-release-signing.mjs";
 import { windowsPowerShellEnvironment, windowsPowerShellPath } from "./windows-powershell.mjs";
 
 const runtimePackages = ["contracts", "core", "tools", "threads", "host"];
@@ -83,13 +88,15 @@ export function packagingEnvironment(inherited, macRelease = false) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...inherited };
   for (const key of Object.keys(env)) {
-    if (/^(?:CSC_|WIN_CSC_|APPLE_)/iu.test(key)) delete env[key];
+    if (/^(?:CSC_|WIN_CSC_|APPLE_|AZURE_|SPI_CODE_WIN_(?:PUBLISHER|SIGNING_))/iu.test(key))
+      delete env[key];
     if (macRelease && /^(?:DEBUG|NODE_DEBUG(?:_NATIVE)?|NODE_OPTIONS)$/iu.test(key))
       delete env[key];
   }
   for (const key of [
     "ELECTRON_RUN_AS_NODE",
     "SPI_CODE_MAC_RELEASE",
+    "SPI_CODE_WIN_RELEASE",
     "SPI_CODE_STUB_MODEL",
     "CUSTOM_DMGBUILD_PATH",
     "SPI_CODE_DMGBUILD_DETACH_LOG",
@@ -166,8 +173,9 @@ export function packagedDependencies(desktop, runtime) {
  * @param {boolean} windows
  * @param {string} artifacts
  * @param {boolean} [macRelease]
+ * @param {import("./win-release-signing.mjs").WinSigningSettings} [winSigning]
  */
-export function electronBuilderConfig(desktop, windows, artifacts, macRelease = false) {
+export function electronBuilderConfig(desktop, windows, artifacts, macRelease = false, winSigning) {
   const build = desktop.build;
   const macEntitlements = fileURLToPath(new URL("./entitlements.mac.plist", import.meta.url));
   return {
@@ -182,6 +190,7 @@ export function electronBuilderConfig(desktop, windows, artifacts, macRelease = 
               { target: "nsis", arch: ["x64"] },
               { target: "zip", arch: ["x64"] },
             ],
+            ...(winSigning && winReleaseOptions(winSigning)),
           },
         }
       : {
@@ -468,13 +477,21 @@ export async function assertUpdateMetadata(artifacts, platform, version) {
   return metadata;
 }
 
-/** @param {string} resources */
-export async function assertPackagedUpdateConfig(resources) {
+/** @param {string} resources @param {string} [publisherName] */
+export async function assertPackagedUpdateConfig(resources, publisherName) {
   const updatePath = join(resources, "app-update.yml");
   const content = await readFile(updatePath, "utf8");
   assert(/^provider:\s*github\s*$/mu.test(content), "Packaged updater provider is not GitHub");
   assert(/^owner:\s*danielscholl-osdu\s*$/mu.test(content), "Packaged updater has the wrong owner");
   assert(/^repo:\s*spi-code\s*$/mu.test(content), "Packaged updater has the wrong repository");
+  if (publisherName === undefined) return;
+  const list = /^publisherName:[ \t]*\r?\n((?:[ \t]+-[^\r\n]*(?:\r?\n|$))+)/mu.exec(content)?.[1];
+  const names = (list ?? "")
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/^[ \t]+-[ \t]*/u, "").trim())
+    .filter(Boolean)
+    .map((name) => name.replace(/^(['"])(.*)\1$/u, "$2"));
+  assert.deepEqual(names, [publisherName], "Packaged updater does not check the update publisher");
 }
 
 /** @param {string} stage @param {keyof typeof mxcTargets} platform */
@@ -763,8 +780,11 @@ export async function packageDesktop(platform = process.platform) {
   const windows = platform === "win32";
   packageTimeScale(process.env);
   const macRelease = !windows && process.env.SPI_CODE_MAC_RELEASE === "1";
+  const winRelease = windows && process.env.SPI_CODE_WIN_RELEASE === "1";
+  const winSigning = winRelease ? winSigningSettings(process.env) : undefined;
   const builderEnv = packagingEnvironment(process.env, macRelease);
   for (const key of macSigningKeys) delete process.env[key];
+  for (const key of Object.values(winSigningSettingKeys)) delete process.env[key];
   const env = macRelease ? packagingEnvironment(process.env) : builderEnv;
   const root = fileURLToPath(new URL("..", import.meta.url));
   const desktop = /** @type {Manifest} */ (
@@ -854,7 +874,7 @@ export async function packageDesktop(platform = process.platform) {
     await stageRuntimeFiles(root, stage);
     await rm(artifacts, { recursive: true, force: true });
     await json(join(stage, "electron-builder.json"), {
-      ...electronBuilderConfig(desktop, windows, artifacts, macRelease),
+      ...electronBuilderConfig(desktop, windows, artifacts, macRelease, winSigning),
       electronVersion: desktop.devDependencies.electron,
     });
     const builderArgs = [
@@ -874,6 +894,14 @@ export async function packageDesktop(platform = process.platform) {
       const cli = fileURLToPath(import.meta.resolve("electron-builder/out/cli/cli.js"));
       await runMacReleaseBuilder([cli, ...builderArgs.slice(2)], root, builderEnv);
       for (const key of macSigningKeys) delete builderEnv[key];
+    } else if (winRelease) {
+      console.log("Building the Trusted Signing signed Windows packages.");
+      pnpm(builderArgs, {
+        cwd: root,
+        env: builderEnv,
+        stdio: "inherit",
+        timeout: packageTimeout(1_200_000, env),
+      });
     } else {
       run(builderArgs);
     }
@@ -909,7 +937,7 @@ export async function packageDesktop(platform = process.platform) {
     }
     const bundle = windows ? extracted : join(extracted, "SPI Code.app/Contents");
     const resources = join(bundle, windows ? "resources" : "Resources");
-    await assertPackagedUpdateConfig(resources);
+    await assertPackagedUpdateConfig(resources, winSigning?.publisherName);
     const installer = windows
       ? join(artifacts, (await readdir(artifacts)).find((name) => name.endsWith(".exe")) ?? "")
       : "";

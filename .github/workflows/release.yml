@@ -124,8 +124,12 @@ jobs:
   build-win:
     name: build / windows-latest / x64
     needs: preflight
+    environment: release
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Preserve repository line endings
         run: git config --global core.autocrlf false
@@ -142,15 +146,31 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build application
         run: pnpm run build
-      - name: Package and smoke the extracted ZIP
+      - name: Sign in to Azure for Trusted Signing
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Sign and smoke the Windows build
+        id: package-win
         env:
           SPI_CODE_VERSION: ${{ needs.preflight.outputs.version }}
+          SPI_CODE_WIN_RELEASE: "1"
+          NODE_DEBUG: ""
+          NODE_DEBUG_NATIVE: ""
+          NODE_OPTIONS: ""
+          SPI_CODE_WIN_PUBLISHER: ${{ vars.SPI_CODE_WIN_PUBLISHER }}
+          SPI_CODE_WIN_SIGNING_ENDPOINT: ${{ vars.SPI_CODE_WIN_SIGNING_ENDPOINT }}
+          SPI_CODE_WIN_SIGNING_ACCOUNT: ${{ vars.SPI_CODE_WIN_SIGNING_ACCOUNT }}
+          SPI_CODE_WIN_SIGNING_PROFILE: ${{ vars.SPI_CODE_WIN_SIGNING_PROFILE }}
         run: pnpm run package:win
-      - name: Measure assets
+      - name: Measure assets and check Windows signing
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           RELEASE_SHA: ${{ needs.preflight.outputs.sha }}
           RELEASE_PLATFORM: win
+          SPI_CODE_WIN_PUBLISHER: ${{ vars.SPI_CODE_WIN_PUBLISHER }}
         run: node scripts/release-assets.mjs
       - name: Upload release build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

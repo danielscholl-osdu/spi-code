@@ -33,7 +33,7 @@ It runs on macOS on Apple silicon and on Windows x64. It uses the sign-ins you a
 | Platform | File | Notes |
 | --- | --- | --- |
 | macOS on Apple silicon | `SPI-Code-<version>-arm64.dmg` | Signed and notarized by Apple |
-| Windows x64 | `SPI-Code-<version>-x64.exe` | Not signed yet; installs per user, no administrator rights |
+| Windows x64 | `SPI-Code-<version>-x64.exe` | Signed with Azure Trusted Signing; installs per user, no administrator rights |
 
 Every release also carries `SHA256SUMS`, the checksums of its files.
 
@@ -46,7 +46,7 @@ Every release also carries `SHA256SUMS`, the checksums of its files.
 ### Windows
 
 1. Download the `.exe` file.
-2. Run it. SmartScreen shows "Windows protected your PC" because the installer is not signed yet. Choose More info, then Run anyway.
+2. Run it. Until the signature builds a download reputation, SmartScreen may show "Windows protected your PC" with the publisher's name. Choose More info, then Run anyway.
 3. The installer puts SPI Code in your own user profile and opens it.
 
 In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools there and runs no commands. Code threads on Windows come in a later release.

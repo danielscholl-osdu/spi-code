@@ -269,19 +269,20 @@ it("serializes releases across refs and versions without cancelling a running re
   expect(concurrency).toEqual({ group: "spi-code-release", "cancel-in-progress": false });
 });
 
-it("gives write permissions only to the draft job and the release environment only to macOS", () => {
+it("gives contents write only to the draft, an ID token only to Windows, and release to the builds", () => {
   const { jobs, permissions } = release.toJS() as ReleasePolicy;
   expect(permissions).toEqual({ contents: "read" });
   const writers = Object.entries(jobs).filter(([, job]) => {
     const value = job.permissions;
     return value === "write-all" || Object.values(value ?? {}).includes("write");
   });
-  expect(writers.map(([name]) => name)).toEqual(["draft"]);
+  expect(writers.map(([name]) => name)).toEqual(["build-win", "draft"]);
+  expect(jobs["build-win"]?.permissions).toEqual({ contents: "read", "id-token": "write" });
   expect(jobs.draft?.permissions).toEqual({ contents: "write" });
   expect(Object.entries(jobs).filter(([, job]) => job.environment !== undefined)).toEqual([
     ["build-mac", expect.objectContaining({ environment: "release", "runs-on": "macos-latest" })],
+    ["build-win", expect.objectContaining({ environment: "release", "runs-on": "windows-latest" })],
   ]);
-  expect(jobs["build-win"]?.["runs-on"]).toBe("windows-latest");
 });
 
 it("keeps release values out of shell interpolation and gates draft on pinned builds", () => {
@@ -345,7 +346,7 @@ it("keeps the release environment isolated to the release workflow", () => {
   }
 });
 
-it("scopes the five signing secrets to the macOS packaging step", () => {
+it("scopes the macOS signing secrets to its packaging step and signs Windows by federation", () => {
   const { jobs } = release.toJS() as ReleasePolicy;
   const steps = jobs["build-mac"]?.steps ?? [];
   expect(steps.filter(({ id }) => id === "package-mac")).toHaveLength(1);
@@ -366,6 +367,32 @@ it("scopes the five signing secrets to the macOS packaging step", () => {
       APPLE_API_ISSUER: `\${{ secrets.APPLE_API_ISSUER }}`,
     },
     run: "pnpm run package:mac",
+  });
+  const winSteps = jobs["build-win"]?.steps ?? [];
+  expect(winSteps.filter(({ id }) => id === "package-win")).toHaveLength(1);
+  const winIndex = winSteps.findIndex(({ id }) => id === "package-win");
+  expect(winSteps[winIndex]).toEqual({
+    id: "package-win",
+    name: expect.any(String),
+    env: {
+      SPI_CODE_VERSION: `\${{ needs.preflight.outputs.version }}`,
+      SPI_CODE_WIN_RELEASE: "1",
+      NODE_DEBUG: "",
+      NODE_DEBUG_NATIVE: "",
+      NODE_OPTIONS: "",
+      SPI_CODE_WIN_PUBLISHER: `\${{ vars.SPI_CODE_WIN_PUBLISHER }}`,
+      SPI_CODE_WIN_SIGNING_ENDPOINT: `\${{ vars.SPI_CODE_WIN_SIGNING_ENDPOINT }}`,
+      SPI_CODE_WIN_SIGNING_ACCOUNT: `\${{ vars.SPI_CODE_WIN_SIGNING_ACCOUNT }}`,
+      SPI_CODE_WIN_SIGNING_PROFILE: `\${{ vars.SPI_CODE_WIN_SIGNING_PROFILE }}`,
+    },
+    run: "pnpm run package:win",
+  });
+  const login = winSteps[winIndex - 1] as { uses?: string; with?: Record<string, unknown> };
+  expect(login.uses).toMatch(/^azure\/login@[0-9a-f]{40}$/u);
+  expect(login.with).toEqual({
+    "client-id": `\${{ vars.AZURE_CLIENT_ID }}`,
+    "tenant-id": `\${{ vars.AZURE_TENANT_ID }}`,
+    "allow-no-subscriptions": true,
   });
   const rest = release.clone();
   rest.deleteIn(["jobs", "build-mac", "steps", index, "env"]);

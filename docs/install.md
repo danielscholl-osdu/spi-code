@@ -15,10 +15,10 @@ The macOS build is signed and notarized by Apple, so it opens like any other app
 ## Windows
 
 1. Download the file ending in `.exe` from the release.
-2. Run it. SmartScreen shows "Windows protected your PC" because the installer is not signed yet. Choose More info, then Run anyway.
+2. Run it. Until the signature builds a download reputation, SmartScreen may show "Windows protected your PC" with the publisher's name. Choose More info, then Run anyway.
 3. The installer puts SPI Code in your own user profile and opens it. It needs no administrator rights.
 
-The SmartScreen prompt stays until a later release signs the Windows build.
+The Windows build is signed with Azure Trusted Signing, and SPI Code installs an update only when it carries the same publisher's signature.
 
 In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools there and runs no commands. Code threads on Windows come in a later release.
 

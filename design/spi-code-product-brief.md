@@ -6,7 +6,7 @@ A macOS and Windows desktop app for running the OSDU SPI program, with GitHub Co
 
 This brief says what SPI Code is, who it serves and the rules behind its design. It was written as a proposal before the build started, and it still records that plan. To install the app, see [Install SPI Code](../docs/install.md). For the detailed requirements, see the [product requirements](spi-code-prd.md).
 
-**Where it stands.** SPI Code v0.1.0 ships Today with its tabs, the service pages and Upstream, Copilot threads with read tools, code threads on macOS, and updates from GitHub Releases. Actions that write to GitHub, the stack tools, code threads on Windows and a signed Windows build come in later milestones. The window has also changed shape since this brief: Today has six tabs, and a sidebar lists services with their threads. The [window layout](spi-code-window-layout.html) has the current design.
+**Where it stands.** SPI Code v0.1.0 ships Today with its tabs, the service pages and Upstream, Copilot threads with read tools, code threads on macOS, and updates from GitHub Releases. Actions that write to GitHub, the stack tools, and code threads on Windows come in later milestones. The Windows build is signed from the release after v0.3.0. The window has also changed shape since this brief: Today has six tabs, and a sidebar lists services with their threads. The [window layout](spi-code-window-layout.html) has the current design.
 
 Documents: **Product brief** (this page) · [Product requirements](spi-code-prd.md) · [Visual design](spi-code-visual-design.html) · [Original combined design (PDF)](spi-code-design.pdf)
 
@@ -115,7 +115,7 @@ Each milestone ships something the operator uses. M0 and M1 run in parallel. Sig
 | **M4 Act** | GitHub actions with approvals, bindings and durable waits; Hand off a fix | A stale binding is refused, a wait survives a restart, an interrupted write is resolved by lookup |
 | **M5 Code** | Code threads with sandboxed commands and app-made pushes | One real fix goes from finding to green checks without leaving the app |
 | **M6 Operate** | Stack, cluster and GitLab tools | One environment refresh and one service pin and reset run end to end, every Consequential step carded |
-| **M7 Team** | Signed Windows build, auto-update, first-run welcome | A second engineer installs from a release and reaches Watch without help |
+| **M7 Team** | First-run welcome | A second engineer installs from a release and reaches Watch without help |
 
 ## Measures of success
 
