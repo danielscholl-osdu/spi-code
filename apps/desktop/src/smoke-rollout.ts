@@ -50,6 +50,22 @@ function inState(snapshot: ViewSnapshot, states: States, name: string, cursor: n
   for (const line of body.briefing.lines ?? [])
     for (const member of line.rollout ? line.members : [])
       if (noPr.includes(member.fork)) delete member.primary;
+  const own = body.briefing.lines?.find(
+    ({ members }) =>
+      members.length === 1 &&
+      members[0]?.home === "engineering" &&
+      members[0].primary?.kind === "pr",
+  );
+  const member = own?.members[0];
+  if (member) member.gate = { state: "review-required", text: "Review required" };
+  else {
+    const cause = body.briefing.today?.causes?.rows.find(
+      ({ home, forks }) =>
+        home === "engineering" && forks.flatMap(({ objects }) => objects).length === 1,
+    );
+    const object = cause?.forks.flatMap(({ objects }) => objects)[0];
+    if (object) object.gate = { state: "review-required", text: "Review required" };
+  }
   return ViewSnapshotSchema.parse(body);
 }
 

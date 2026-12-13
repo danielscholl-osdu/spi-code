@@ -1,11 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Link, TodayLine, TodayMember } from "@spi-code/contracts";
+import type { Link, ProgramPrGate, TodayLine, TodayMember } from "@spi-code/contracts";
 import { Fragment, type ReactNode, useId } from "react";
 import { type EvidenceSelection, navigate } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { Icon, type IconName } from "../../components/icons/Icon.js";
+import { Octicon, type OcticonName } from "../../components/icons/Octicon.js";
 import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
 import { dayClock } from "../../time.js";
 import { forksWord, type Tone } from "./fleet.js";
@@ -70,6 +71,47 @@ export type StatusPair = {
   title?: string | undefined;
   label?: string | undefined;
 };
+
+const GATE_ICONS: Readonly<
+  Record<
+    Exclude<ProgramPrGate["state"], "partial" | "unread">,
+    { icon: OcticonName; tone: "ok" | "warn" | "bad" | "run" }
+  >
+> = {
+  draft: { icon: "pause", tone: "warn" },
+  failed: { icon: "x", tone: "bad" },
+  "failed-unread": { icon: "x", tone: "bad" },
+  conflicts: { icon: "pause", tone: "warn" },
+  behind: { icon: "pause", tone: "warn" },
+  "changes-requested": { icon: "pause", tone: "warn" },
+  running: { icon: "dotFill", tone: "run" },
+  "no-reviewer": { icon: "eye", tone: "warn" },
+  "review-required": { icon: "eye", tone: "warn" },
+  approved: { icon: "checkCircle", tone: "ok" },
+};
+
+export const gateNeedsRead = (gate: ProgramPrGate): boolean =>
+  gate.state === "failed-unread" || gate.state === "partial" || gate.state === "unread";
+
+/** One T17 gate mark in a program PR's own Status cell. */
+export function GateStatus({ gate }: { gate: ProgramPrGate }) {
+  const icon =
+    gate.state === "partial" || gate.state === "unread" ? undefined : GATE_ICONS[gate.state];
+  const word = gate.text ?? gate.state.replaceAll("-", " ");
+  if (!icon) return <Status pairs={[{ n: "?", word }]} />;
+  return (
+    <span
+      className="today-gate-mark"
+      data-state={gate.state}
+      data-tone={icon.tone}
+      role="img"
+      aria-label={word}
+      title={word}
+    >
+      <Octicon name={icon.icon} size={14} />
+    </span>
+  );
+}
 
 function Word({ pair }: { pair: StatusPair }) {
   return pair.tone ? <span className={`yours-word-${pair.tone}`}>{pair.word}</span> : pair.word;

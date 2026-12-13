@@ -9,7 +9,9 @@ import { todaySummary } from "../src/brief/today-summary";
 import { STACK_REPO, TEMPLATE_REPO } from "../src/config";
 import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, IssueFact, PrFact } from "../src/facts";
+import { prFailures } from "../src/model/attribution";
 import { buildModel } from "../src/model/index";
+import { templatePrGate } from "../src/model/queue";
 import type { SweepReads } from "../src/sweep/index";
 import {
   sweep1116Context as context,
@@ -57,7 +59,7 @@ function project(facts: Facts, reads?: SweepReads) {
     context,
     ...(reads ? { reads } : {}),
   });
-  return { causes, canWait, lines };
+  return { causes, canWait, lines, model };
 }
 
 const objects = (row: { forks: { objects: { url: string }[] }[] }) =>
@@ -80,6 +82,262 @@ const templateCounts = (lines: ReturnType<typeof project>["lines"]) =>
         line.members.every(({ home }) => home === "engineering"),
     ),
   });
+
+type Gate = ReturnType<typeof templatePrGate>;
+type GateCase = {
+  row: string;
+  expected: Gate;
+  queued: boolean;
+  edit: (facts: Facts, pr: PrFact) => void;
+};
+
+const failedCheck = (
+  facts: Facts,
+  pr: PrFact,
+  kind: "red" | "environment" | "unread" | "policy",
+) => {
+  const check = pr.checks[0];
+  if (!check) throw new Error("The program PR has a check");
+  check.status = "COMPLETED";
+  check.conclusion = "FAILURE";
+  if (kind === "environment") check.name = "Deploy and Test";
+  if (kind === "policy") check.name = "Check Paths";
+  const details = facts.details.data;
+  if (!details) throw new Error("The sweep has PR details");
+  if (kind === "unread") {
+    delete details[`${pr.repo}#${check.id}`];
+    return check.name;
+  }
+  details[`${pr.repo}#${check.id}`] = {
+    id: check.id,
+    name: check.name,
+    status: "completed",
+    conclusion: "failure",
+    url: check.url ?? `https://github.com/${pr.repo}/actions`,
+    steps: [],
+    failedStep: kind === "environment" ? "Borrow" : "Build",
+    reason:
+      kind === "environment"
+        ? "shared stack is not deployable"
+        : kind === "policy"
+          ? "paths rule failed"
+          : "the service test failed",
+  };
+  return check.name;
+};
+
+const gateCases: GateCase[] = [
+  {
+    row: "R3",
+    expected: { state: "draft", text: "Draft" },
+    queued: false,
+    edit: (_facts, pr) => {
+      pr.draft = true;
+      pr.reviewDecision = "APPROVED";
+      pr.mergeState = "CLEAN";
+    },
+  },
+  {
+    row: "R4",
+    expected: { state: "failed", text: "Fails Analyze Code (actions)" },
+    queued: true,
+    edit: (facts, pr) => failedCheck(facts, pr, "red"),
+  },
+  {
+    row: "R5",
+    expected: { state: "failed", text: "Fails Deploy and Test, environment" },
+    queued: true,
+    edit: (facts, pr) => failedCheck(facts, pr, "environment"),
+  },
+  {
+    row: "R6",
+    expected: { state: "failed-unread", text: "Fails Analyze Code (actions)" },
+    queued: true,
+    edit: (facts, pr) => failedCheck(facts, pr, "unread"),
+  },
+  {
+    row: "R7",
+    expected: { state: "approved", text: "Approved" },
+    queued: true,
+    edit: (facts, pr) => failedCheck(facts, pr, "policy"),
+  },
+  {
+    row: "R8",
+    expected: { state: "conflicts", text: "Merge conflicts" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.mergeState = "DIRTY";
+    },
+  },
+  {
+    row: "R9",
+    expected: { state: "behind", text: "Update branch" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.mergeState = "BEHIND";
+    },
+  },
+  {
+    row: "R10",
+    expected: { state: "changes-requested", text: "Changes requested" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.reviewDecision = "CHANGES_REQUESTED";
+      pr.mergeState = "BLOCKED";
+    },
+  },
+  {
+    row: "R11",
+    expected: { state: "running", text: "Checks running" },
+    queued: true,
+    edit: (facts, pr) => {
+      failedCheck(facts, pr, "red");
+      const [old] = pr.checks;
+      if (!old) throw new Error("The program PR has a check");
+      const fresh = { ...old, id: old.id + 10, status: "IN_PROGRESS", conclusion: undefined };
+      pr.checks.unshift(fresh);
+    },
+  },
+  {
+    row: "R12",
+    expected: { state: "no-reviewer", text: "No reviewer" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.reviewDecision = "REVIEW_REQUIRED";
+      pr.reviewers = { requested: [], latest: [], cut: false };
+    },
+  },
+  {
+    row: "R13",
+    expected: { state: "review-required", text: "Review required" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.reviewDecision = "REVIEW_REQUIRED";
+      pr.reviewers = { requested: [], latest: [], cut: true };
+    },
+  },
+  {
+    row: "R14",
+    expected: { state: "approved", text: "Approved" },
+    queued: true,
+    edit: () => {},
+  },
+  {
+    row: "R15 checks cut",
+    expected: { state: "partial", text: "Gate not all read" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.checksCut = true;
+    },
+  },
+  {
+    row: "R15 skipped-only",
+    expected: { state: "partial", text: "Gate not all read" },
+    queued: true,
+    edit: (_facts, pr) => {
+      pr.checks = pr.checks.map((check) => ({
+        ...check,
+        conclusion: "SKIPPED",
+      }));
+    },
+  },
+  {
+    row: "R16",
+    expected: { state: "unread", text: "Gate not read" },
+    queued: false,
+    edit: (_facts, pr) => {
+      delete pr.reviewDecision;
+    },
+  },
+];
+
+describe("the agreed program PR gate table", () => {
+  test.each(gateCases)(
+    "$row is projected on Backlog and every action path",
+    ({ row, expected, queued, edit }) => {
+      const facts = facts1208([release309()]);
+      const pr = facts.github.data?.repos[TEMPLATE_REPO]?.prs[0];
+      if (!pr) throw new Error("The template PR fixture is present");
+      pr.reviewDecision = "APPROVED";
+      pr.mergeState = "CLEAN";
+      edit(facts, pr);
+      const direct = templatePrGate(pr, prFailures(pr, facts.details.data ?? {}).failures);
+      expect(direct, row).toEqual(expected);
+
+      const projected = project(facts);
+      const ownBacklog = projected.causes.rows.find(({ id }) => id === `release:${TEMPLATE_REPO}`)
+        ?.forks[0]?.objects[0]?.gate;
+      if (!queued) expect(ownBacklog, `${row} Template Backlog`).toEqual(expected);
+      else if (ownBacklog) expect(ownBacklog, `${row} Template Backlog`).toEqual(expected);
+      const line = holding(projected.lines, pr.url);
+      const action = projected.model.queue.items.find(
+        ({ id }) => id === `template-pr:${pr.number}`,
+      );
+      if (queued) {
+        expect(action?.gate, `${row} template action`).toEqual(expected);
+        if (line)
+          expect(line.members[0]?.gate, `${row} projected template action`).toEqual(expected);
+      } else {
+        expect(action, `${row} has no template action item`).toBeUndefined();
+        expect(line, `${row} has no template action row`).toBeUndefined();
+      }
+
+      const backlogPr = {
+        ...clone(pr),
+        repo: STACK_REPO,
+        number: 776,
+        url: pull(`${STACK_REPO}/pull/776`),
+      };
+      const backlogFacts = facts1208([backlogPr]);
+      const backlogSource = backlogFacts.details.data;
+      const backlogDetail = facts.details.data?.[`${TEMPLATE_REPO}#${pr.checks[0]?.id}`];
+      if (backlogSource && backlogDetail && backlogPr.checks[0])
+        backlogSource[`${STACK_REPO}#${backlogPr.checks[0].id}`] = backlogDetail;
+      const stackObject = project(backlogFacts).causes.rows.find(
+        ({ id }) => id === `release:${STACK_REPO}`,
+      )?.forks[0]?.objects[0]?.gate;
+      if (row === "R4" || row === "R6")
+        expect(stackObject, `${row} is held by Stack's release-red row`).toBeUndefined();
+      else expect(stackObject, `${row} Stack Backlog`).toEqual(expected);
+
+      const bump = {
+        ...clone(pr),
+        repo: STACK_REPO,
+        number: 777,
+        url: pull(`${STACK_REPO}/pull/777`),
+        head: "env-bump/v2.3.0",
+      };
+      const stackFacts = facts1208([bump]);
+      const stackPr = stack(stackFacts).prs[0];
+      if (!stackPr) throw new Error("The stack PR fixture is present");
+      const stackDetails = stackFacts.details.data;
+      const sourceDetail = facts.details.data?.[`${TEMPLATE_REPO}#${pr.checks[0]?.id}`];
+      if (stackDetails && stackPr.checks[0] && sourceDetail)
+        stackDetails[`${STACK_REPO}#${stackPr.checks[0].id}`] = sourceDetail;
+      const bumpItem = project(stackFacts).model.queue.items.find(({ id }) => id === "bump:777");
+      expect(bumpItem?.gate, `${row} environment bump`).toEqual(expected);
+    },
+  );
+
+  test.each(["R4", "R6"])("%s reaches the Stack release-red action row", (row) => {
+    const entry = gateCases.find((candidate) => candidate.row === row);
+    if (!entry) throw new Error(`Missing ${row}`);
+    const pr = release309();
+    pr.repo = STACK_REPO;
+    pr.number = 778;
+    pr.url = pull(`${STACK_REPO}/pull/778`);
+    pr.reviewDecision = "APPROVED";
+    pr.mergeState = "CLEAN";
+    const facts = facts1208([pr]);
+    const input = stack(facts).prs[0];
+    if (!input) throw new Error("The stack PR fixture is present");
+    entry.edit(facts, input);
+    const red = project(facts).model.queue.items.find(
+      ({ id }) => id === `release-red:${STACK_REPO}#778`,
+    );
+    expect(red?.gate).toEqual(entry.expected);
+  });
+});
 
 test.each([
   ["release with a version", "release", "chore: release 2.1.0", "Release 2.1.0", "tag"],
@@ -627,6 +885,7 @@ describe("a program repository's PR list kept from an earlier read", () => {
     expect(release).toMatchObject({ count: 0, retainedFrom: KEPT_AT, forks: [{ notRead: true }] });
     expect(release && objects(release)).toEqual([recorded.prs[0]?.url, red.url]);
     expect(release?.forks[0]?.objects.every(({ since }) => since === undefined)).toBe(true);
+    expect(release?.forks[0]?.objects.every((object) => !("gate" in object))).toBe(true);
     expect(causes.rows.find(({ id }) => id === `dependabot:${STACK_REPO}`)).toMatchObject({
       count: 0,
       retainedFrom: KEPT_AT,

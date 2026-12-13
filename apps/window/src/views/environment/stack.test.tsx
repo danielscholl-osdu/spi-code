@@ -230,7 +230,7 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Backlog once, here and on Ov
       row: `release:${STACK_REPO}`,
       where: "osdu-spi-stack",
       detail: "chore: release 2.2.0 · Upgrade to v2.2.0 waits on it",
-      status: "",
+      status: "1open",
       open: "#529",
       href: pull(529),
     },
@@ -305,6 +305,7 @@ it("a paired release PR a failed check moved to To do keeps what the Upgrade wai
           effect: "",
           steps: [],
           evidence: { areas: [], attributed: "item", notRead: [] },
+          gate: { state: "failed", text: "Fails Validate" },
         },
       ],
     },
@@ -316,7 +317,24 @@ it("a paired release PR a failed check moved to To do keeps what the Upgrade wai
   expect(row?.querySelector(".yours-what small")?.textContent).toBe(
     "chore: release 2.2.0 · Upgrade to v2.2.0 waits on it",
   );
+  expect(row?.querySelector(".today-gate-mark")?.getAttribute("aria-label")).toBe("Fails Validate");
   expect(all(".yours-row").filter((r) => r.textContent?.includes("waits on it"))).toHaveLength(1);
+});
+
+it("a one-PR Backlog gate draws only on Stack's own table", async () => {
+  const body = recorded();
+  const release = body.briefing.today?.causes?.rows.find(
+    ({ id }) => id === `release:${STACK_REPO}`,
+  );
+  const object = release?.forks[0]?.objects[0];
+  if (!object) throw new Error("Stack has its release PR");
+  object.gate = { state: "running", text: "Checks running" };
+  await render(body);
+  const own = causeRow(`release:${STACK_REPO}`)?.querySelector(".today-gate-mark");
+  expect(own?.getAttribute("aria-label")).toBe("Checks running");
+  const rerender = await render(body, "overview");
+  expect(rerender).toBeDefined();
+  expect(causeRow(`release:${STACK_REPO}`)?.querySelector(".today-gate-mark")).toBeNull();
 });
 
 it("To do holds the environment's line members, then its items on no line, each once", async () => {

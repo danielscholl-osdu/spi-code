@@ -1154,6 +1154,23 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
         );
       if (member.station)
         add(`${base}/station`, member.station, TODAY, row, { attribute: "data-station" });
+      if (member.gate) {
+        const gateHome =
+          member.home === "engineering"
+            ? home("Template", STARTS.engineering)
+            : member.home === "environment"
+              ? home("Environment", STARTS.environment)
+              : undefined;
+        if (gateHome) {
+          add(`${base}/gate/state`, member.gate.state, gateHome, `${row} .today-gate-mark`, {
+            attribute: "data-state",
+          });
+          if (member.gate.text)
+            add(`${base}/gate/text`, member.gate.text, gateHome, `${row} .today-gate-mark`, {
+              attribute: "aria-label",
+            });
+        }
+      }
       if (member.primary)
         add(`${base}/primary/url`, member.primary.url, TODAY, `${row} .yours-open a`, {
           attribute: "href",

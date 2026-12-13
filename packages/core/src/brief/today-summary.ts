@@ -7,8 +7,13 @@ import type { Facts, IssueFact, PrFact } from "../facts.js";
 import { workflowEvidence } from "../inspect/item-evidence.js";
 import { groupUrl } from "../inspect/repo.js";
 import type { Model } from "../model/index.js";
-import { classifyPr } from "../model/attribution.js";
-import { type ReleasePr, templatePrGateRead } from "../model/queue.js";
+import { classifyPr, prFailures } from "../model/attribution.js";
+import { withoutNoise } from "../model/noise.js";
+import {
+  type ReleasePr,
+  templatePrGate,
+  templatePrGateRead,
+} from "../model/queue.js";
 import { type ListRead, programListRead } from "../model/read-freshness.js";
 import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
@@ -164,7 +169,8 @@ const toRead = (read: ListRead): ProgramRead =>
  */
 function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof todaySources>,
   releases: ReadonlyMap<string, ReleasePr>): ProgramHeld {
-  const fact = input.facts.github.data?.repos[r.repo];
+  const fact = withoutNoise(input.facts.github.data?.repos ?? {}).repos[r.repo];
+  const details = input.facts.details.data ?? {};
   const pulls = toRead(programListRead(r.repo, "pulls", input.facts, input.reads));
   const issues = toRead(programListRead(r.repo, "issues", input.facts, input.reads));
   const objects: ProgramHeld["objects"] = { release: [], dependabot: [], other: [], issue: [] };
@@ -177,11 +183,15 @@ function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof tod
       continue;
     }
     const door: PrDoor = releases.has(pr.url) ? "release" : classifyPr(pr) === "dependabot" ? "dependabot" : "other";
-    const object = door === "dependabot"
+    const source = door === "dependabot"
       ? dependencyObject(r, pr, packages.get(pr.url))
       : sourceObject(r, pr, "PR");
+    const object = {
+      ...source,
+      gate: templatePrGate(pr, prFailures(pr, details).failures),
+    };
     objects[door].push(object);
-    if (r.repo === TEMPLATE_REPO && !templatePrGateRead(pr)) {
+    if (r.repo === TEMPLATE_REPO && !pr.draft && !templatePrGateRead(pr)) {
       unproved.add(door);
     }
   }

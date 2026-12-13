@@ -447,7 +447,7 @@ function collect(scope: string): Collected {
   }
 
   for (const control of document.querySelectorAll(
-    ".pin-control, #app-sidebar [data-sidebar-row] > .sidebar-mark:not([data-mark=count])",
+    ".pin-control, .today-gate-mark, #app-sidebar [data-sidebar-row] > .sidebar-mark:not([data-mark=count])",
   )) {
     const s = style(control);
     candidates.push({
@@ -742,6 +742,33 @@ function drawControls(): () => void {
     host.remove();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((item) => item !== sheet);
   };
+}
+
+/** Temporary T17 marks over the sampled Today view: one sample for every state tone. */
+function drawGateMarks(): () => void {
+  const today = document.querySelector(".today");
+  if (!today) throw new Error("Today needs the gate contrast samples");
+  const host = document.createElement("div");
+  host.dataset.gateContrast = "";
+  host.style.cssText =
+    "position: fixed; left: 8px; bottom: 8px; z-index: 2147483646; display: flex; gap: 8px; padding: 4px; background: var(--surface)";
+  for (const [tone, word] of [
+    ["bad", "Fails Validate"],
+    ["warn", "Review required"],
+    ["run", "Checks running"],
+    ["ok", "Approved"],
+  ] as const) {
+    const mark = document.createElement("span");
+    mark.className = "today-gate-mark";
+    mark.dataset.tone = tone;
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", word);
+    mark.setAttribute("title", word);
+    mark.style.cssText = "display: inline-flex; width: 16px; height: 16px";
+    host.append(mark);
+  }
+  today.append(host);
+  return () => host.remove();
 }
 
 function fixture(
@@ -1122,6 +1149,18 @@ export async function assertRenderedContrast(
     );
     await shade({ palette: "warm", theme: "light" });
     await everyShade("today", ".today", PINNED);
+    await js(`void (globalThis.removeGateMarks = (${drawGateMarks.toString()})())`);
+    const gateMarks = [
+      { selector: ".today-gate-mark[data-tone=bad]", text: "Fails Validate" },
+      { selector: ".today-gate-mark[data-tone=warn]", text: "Review required" },
+      { selector: ".today-gate-mark[data-tone=run]", text: "Checks running" },
+      { selector: ".today-gate-mark[data-tone=ok]", text: "Approved" },
+    ];
+    await everyShade("today-gates", ".today", {
+      rest: gateMarks,
+      hover: gateMarks,
+    });
+    await js("void globalThis.removeGateMarks()");
     await js('location.hash = "#today/forks"');
     await rendered(window, 'document.querySelector("[data-section=forks] tr[data-fork]")');
     await everyShade("forks", "[data-section=forks]", FORKS);
@@ -1155,6 +1194,14 @@ export async function assertRenderedContrast(
       resultWord("ok", "green"),
     );
     await everyShade("environment-stack", ENVIRONMENT_STACK, resultWord("neutral", "cancelled"));
+    const approvedGate = {
+      selector: ".today-gate-mark[data-tone=ok]",
+      text: "Approved",
+    };
+    await everyShade("environment-gate", ".environment .today-table--own", {
+      rest: [approvedGate],
+      hover: [approvedGate],
+    });
     await js(`${liveBorrow}.click()`);
     await rendered(window, `document.querySelector(${JSON.stringify(ENVIRONMENT_LINK)})`);
     await everyShade("environment-borrow", ENVIRONMENT_BORROW);

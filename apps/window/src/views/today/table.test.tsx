@@ -3,6 +3,7 @@
 
 import {
   type CanWaitCause,
+  type ProgramPrGate,
   type TodaySummary,
   todayCounts,
   todayMembers,
@@ -22,10 +23,12 @@ import {
 } from "../../app/navigation.js";
 import { fleetFlowGaps } from "../../components/evidence/today-gaps.js";
 import { ICONS } from "../../components/icons/Icon.js";
+import { OCTICONS } from "../../components/icons/Octicon.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { plainTitle } from "../../text.js";
 import { threadStore } from "../../threads/store.js";
 import { dayClock } from "../../time.js";
+import { OwnWork } from "../template/Own.js";
 import { CALM, CalmContext } from "./calm.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
@@ -59,7 +62,12 @@ function Routed({ snapshot }: { snapshot: ViewSnapshot }) {
   if (route?.kind !== "today") return null;
   return (
     <CalmContext.Provider value={{ text: CALM, mark: "tick" }}>
-      <TodayHome snapshot={snapshot} tab={route.tab} station={route.station} />
+      <TodayHome
+        snapshot={snapshot}
+        tab={route.tab}
+        station={route.station}
+        place={route.tab === "template" ? <OwnWork snapshot={snapshot} /> : undefined}
+      />
     </CalmContext.Provider>
   );
 }
@@ -2889,6 +2897,153 @@ describe("Can wait by cause", () => {
       }
     },
   );
+
+  const gateDraws: {
+    row: string;
+    gate: ProgramPrGate;
+    icon?: keyof typeof OCTICONS;
+    word: string;
+  }[] = [
+    { row: "R3", gate: { state: "draft", text: "Draft" }, icon: "pause", word: "Draft" },
+    {
+      row: "R4",
+      gate: { state: "failed", text: "Fails Validate" },
+      icon: "x",
+      word: "Fails Validate",
+    },
+    {
+      row: "R5",
+      gate: { state: "failed", text: "Fails Deploy and Test, environment" },
+      icon: "x",
+      word: "Fails Deploy and Test, environment",
+    },
+    {
+      row: "R6",
+      gate: { state: "failed-unread", text: "Fails Validate" },
+      icon: "x",
+      word: "Fails Validate",
+    },
+    {
+      row: "R7",
+      gate: { state: "approved", text: "Approved" },
+      icon: "checkCircle",
+      word: "Approved",
+    },
+    {
+      row: "R8",
+      gate: { state: "conflicts", text: "Merge conflicts" },
+      icon: "pause",
+      word: "Merge conflicts",
+    },
+    {
+      row: "R9",
+      gate: { state: "behind", text: "Update branch" },
+      icon: "pause",
+      word: "Update branch",
+    },
+    {
+      row: "R10",
+      gate: { state: "changes-requested", text: "Changes requested" },
+      icon: "pause",
+      word: "Changes requested",
+    },
+    {
+      row: "R11",
+      gate: { state: "running", text: "Checks running" },
+      icon: "dotFill",
+      word: "Checks running",
+    },
+    {
+      row: "R12",
+      gate: { state: "no-reviewer", text: "No reviewer" },
+      icon: "eye",
+      word: "No reviewer",
+    },
+    {
+      row: "R13",
+      gate: { state: "review-required", text: "Review required" },
+      icon: "eye",
+      word: "Review required",
+    },
+    {
+      row: "R14",
+      gate: { state: "approved", text: "Approved" },
+      icon: "checkCircle",
+      word: "Approved",
+    },
+    {
+      row: "R15",
+      gate: { state: "partial", text: "Gate not all read" },
+      word: "Gate not all read",
+    },
+    { row: "R16", gate: { state: "unread", text: "Gate not read" }, word: "Gate not read" },
+  ];
+
+  it.each(gateDraws)(
+    "$row draws its exact T17 gate word and mark on Template",
+    async ({ gate, icon, word }) => {
+      const snapshot = current();
+      const cause = programRelease(snapshot);
+      const object = cause.forks[0]?.objects[0];
+      if (!object) throw new Error("The program row has one PR");
+      object.gate = gate;
+      await render(snapshot, "#today/template");
+      const drawn = causeRow(cause.id);
+      const mark = drawn?.querySelector<HTMLElement>(".today-gate-mark");
+      if (icon) {
+        expect(mark?.getAttribute("title")).toBe(word);
+        expect(mark?.getAttribute("aria-label")).toBe(word);
+        expect(mark?.querySelector("path")?.getAttribute("d")).toBe(OCTICONS[icon]);
+      } else {
+        expect(mark).toBeNull();
+        expect(drawn?.querySelector(".yours-status")?.textContent).toContain(word);
+      }
+      if (["failed-unread", "partial", "unread"].includes(gate.state))
+        expect(drawn?.querySelector(".yours-when .today-gap")).not.toBeNull();
+    },
+  );
+
+  it("R1 retains last-known words without a gate and R2 has no PR mark on its empty placeholder", async () => {
+    const snapshot = current();
+    const cause = programRelease(snapshot);
+    const fork = cause.forks[0];
+    if (!fork?.objects[0]) throw new Error("The program row has one PR");
+    cause.count = 0;
+    cause.retainedFrom = "2026-12-08T18:00:00Z";
+    fork.notRead = true;
+    delete fork.objects[0].gate;
+    await render(snapshot, "#today/template");
+    expect(causeRow(cause.id)?.querySelector(".today-gate-mark")).toBeNull();
+    expect(causeRow(cause.id)?.querySelector(".yours-status")?.textContent).toContain("last known");
+    await unmount();
+    container.remove();
+    fork.objects = [];
+    await render(snapshot, "#today/template");
+    const empty = causeRow(cause.id);
+    expect(empty?.querySelector(".kit-link")).toBeNull();
+    expect(empty?.querySelector(".today-gate-mark")).toBeNull();
+  });
+
+  it("uses a gate on a single action row on Template but keeps Overview's count and word", async () => {
+    const snapshot = current();
+    const line = snapshot.briefing.lines?.find(({ members }) =>
+      members.some(({ id }) => id === "template-pr:263"),
+    );
+    const member = line?.members.find(({ id }) => id === "template-pr:263");
+    if (!line || !member) throw new Error("6 Nov has the template PR action row");
+    member.gate = { state: "review-required", text: "Review required" };
+    await render(snapshot, "#today/template");
+    const own = container.querySelector(".yours-row[data-item-id='template-pr:263']");
+    expect(own?.querySelector(".today-gate-mark")?.getAttribute("aria-label")).toBe(
+      "Review required",
+    );
+    await unmount();
+    container.remove();
+    await render(snapshot, "#today");
+    const overview = row(line.id);
+    expect(overview.querySelector(".today-gate-mark")).toBeNull();
+    expect(overview.querySelector(".yours-status")?.textContent).toContain("to do");
+  });
 
   it("keeps a stored row's old title and station icon when it has no class icon", async () => {
     const snapshot = current();

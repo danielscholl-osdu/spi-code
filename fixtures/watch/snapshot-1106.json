@@ -699,6 +699,10 @@
               ],
               "attributed": "sweep",
               "notRead": []
+            },
+            "gate": {
+              "state": "review-required",
+              "text": "Review required"
             }
           }
         ]

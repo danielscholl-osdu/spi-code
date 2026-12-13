@@ -264,6 +264,16 @@
   grid-area: 1 / 3;
   align-self: center;
 }
+.today-gate-mark {
+  display: inline-flex;
+  align-items: center;
+  height: 23px;
+  color: var(--text-muted);
+}
+.today-gate-mark[data-tone="ok"] { color: var(--success-text); }
+.today-gate-mark[data-tone="bad"] { color: var(--error-text); }
+.today-gate-mark[data-tone="warn"] { color: var(--warning-text); }
+.today-gate-mark[data-tone="run"] { color: var(--work); }
 .yours-word-ok,
 .yours-word-bad {
   padding: 0 3px;

@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import { type ProgramPrGate, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 
 export const SMOKE_TIME_ZONE = "America/Chicago";
 
@@ -140,13 +140,14 @@ export function smokeEnvironment(source: ViewSnapshot): ViewSnapshot {
 function stackRows(body: ViewSnapshot) {
   const causes = body.briefing.today?.causes;
   if (!causes) throw new Error("The Environment smoke scene needs Today's Backlog causes");
-  const pull = (number: number, since: string, age: string) => ({
+  const pull = (number: number, since: string, age: string, gate?: ProgramPrGate) => ({
     id: `https://github.com/${STACK_REPO}/pull/${number}`,
     url: `https://github.com/${STACK_REPO}/pull/${number}`,
     label: `PR #${number}`,
     age,
     count: 1,
     since,
+    ...(gate ? { gate } : {}),
   });
   const own = { repository: STACK_REPO, home: "environment" as const, forkCount: 0 };
   causes.rows = [
@@ -164,7 +165,12 @@ function stackRows(body: ViewSnapshot) {
           fork: "osdu-spi-stack",
           group: "program",
           count: 1,
-          objects: [pull(529, "2026-12-08T20:36:04Z", "23m")],
+          objects: [
+            pull(529, "2026-12-08T20:36:04Z", "23m", {
+              state: "approved",
+              text: "Approved",
+            }),
+          ],
         },
       ],
     },
