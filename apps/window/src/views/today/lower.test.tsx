@@ -549,6 +549,30 @@ it("the scheduled Template proof's not-read mark has no unrelated evidence link"
 });
 
 it.each([
+  ["gap list not read", undefined],
+  ["no gap matches", [{ ...GAP, fork: "file", parts: ["runs" as const] }]],
+] as const)("the scheduled sync mark links to the whole sweep when %s", async (_case, gaps) => {
+  const body = recorded();
+  const { fleet } = todayOf(body);
+  const upstream = fleet.stations.find(({ id }) => id === "upstream");
+  if (!upstream) throw new Error("The fleet has Upstream");
+  upstream.notRead = ["legal"];
+  if (gaps) fleet.gaps = gaps.map((gap) => ({ ...gap, parts: [...gap.parts] }));
+  else delete fleet.gaps;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(automationRows(body, new Set()).rows));
+    const mark = container.querySelector('.yours-row[data-row="sync"] .today-gap');
+    expect(mark?.tagName).toBe("A");
+    expect(mark?.getAttribute("href")).toBe("#evidence");
+    expect(mark?.getAttribute("aria-label")).toContain("Opens Evidence for the whole sweep");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([
   ["D1", "An open template PR keeps the clock hot", "complete" as const],
   ["D2", "The sync opens 1 template PR", "complete" as const],
   ["D3", "An open template PR will get a new head and Validation will re-run", "partial" as const],

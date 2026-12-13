@@ -241,7 +241,7 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
           ? {
               what: gap,
               selection: sync ? cell?.gap?.selection : null,
-              linked: sync && cell?.gap?.selection != null,
+              linked: sync,
             }
           : undefined
       }
