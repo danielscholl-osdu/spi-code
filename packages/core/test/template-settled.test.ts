@@ -457,11 +457,23 @@ describe("a fork settles on its own merge", () => {
       reason: "main runs not read",
     });
     expect(
-      settle({
-        runs: runs([], { from: "2026-12-10T11:00:00.000Z", complete: false }),
-        borrow: filtered,
-      }),
+      settle({ runs: runs([], { from: "2026-12-10T11:00:00.000Z", complete: false }) }),
     ).toEqual({ state: "held", reason: "main run history capped", atLeast: true });
+  });
+
+  test("a proved filtered push settles even when the history does not reach back to the merge", () => {
+    const capped = runs([run("completed", "success", OTHER_SHA)], {
+      from: "2026-12-10T11:00:00.000Z",
+      complete: false,
+    });
+    expect(settle({ runs: capped, borrow: filtered, now: BEFORE_GRACE })).toEqual({
+      state: "pending",
+      why: "filtered",
+    });
+    expect(settle({ runs: capped, borrow: filtered })).toMatchObject({
+      state: "settled",
+      how: "unvalidated",
+    });
   });
 
   test("a history that reaches back past the merge proves a run absent", () => {
@@ -695,11 +707,13 @@ describe("the collector reads what each merge borrows", () => {
       atLeast: true,
     });
 
-    const capped = await campaign((facts) =>
-      merged(facts, SERVICE, {
-        run: "none",
-        history: { from: "2026-12-10T12:00:00.000Z", complete: false },
-      }),
+    const capped = await campaign(
+      (facts) =>
+        merged(facts, SERVICE, {
+          run: "none",
+          history: { from: "2026-12-10T12:00:00.000Z", complete: false },
+        }),
+      { route: proofs({}, () => DEPLOYING) },
     );
     expect(capped.fork.settle).toEqual({
       state: "held",
@@ -710,6 +724,27 @@ describe("the collector reads what each merge borrows", () => {
     const projection = rolloutProjection(capped.rollout);
     expect(projection.move.atLeast).toBe(true);
     expect(projection.move.status).toMatchObject({ atLeast: true });
+  });
+
+  test("a template-only merge pushed out of the main run window by later green pushes is Current", async () => {
+    const { fork, rollout } = await campaign((facts) => {
+      merged(facts, SERVICE, {
+        run: "other",
+        history: { from: "2026-12-10T12:00:00.000Z", complete: false },
+      });
+      const runs = required(facts.runs.data?.[`Azure/osdu-spi-${SERVICE}`]);
+      const later = required(runs.main[0]);
+      runs.main = [5, 4, 3, 2, 1].map((n) => ({
+        ...later,
+        id: later.id + n,
+        sha: String(n).repeat(40),
+        createdAt: `2026-12-1${n === 1 ? 0 : 1}T1${n}:00:00.000Z`,
+      }));
+    });
+    expect(fork.borrow).toMatchObject({ push: { run: false, proved: { run: true } } });
+    expect(fork.settle).toMatchObject({ state: "settled", how: "unvalidated" });
+    expect(fork.stage).toBe("Current");
+    expect(rollout.hold ?? []).not.toContainEqual(expect.objectContaining({ service: SERVICE }));
   });
 
   describe("the past PRs a campaign merge is looked for in", () => {

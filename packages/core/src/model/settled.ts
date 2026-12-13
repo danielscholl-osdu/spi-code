@@ -115,7 +115,6 @@ export function settleMerge(input: {
       ? { state: "settled", how: "green", at: run.updatedAt, run }
       : { state: "red", run };
   }
-  if (!covers(runs, merge.at)) return held("main run history capped", true);
   const push = input.borrow?.push;
   const filtered = push?.sha === merge.sha && push.proved.run && !push.run;
   const until = Date.parse(merge.at) + PATH_FILTER_GRACE_MS;
@@ -124,6 +123,7 @@ export function settleMerge(input: {
       ? { state: "pending", why: "filtered" }
       : { state: "settled", how: "unvalidated", at: new Date(until).toISOString() };
   }
+  if (!covers(runs, merge.at)) return held("main run history capped", true);
   return now.getTime() < until
     ? { state: "pending", why: "awaiting" }
     : held("expected main run absent");
