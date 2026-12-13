@@ -216,7 +216,7 @@ function stackLanes(env: ViewSnapshot["briefing"]["environment"]) {
     to: all[index + 1]?.from ?? env.to,
     text,
   }));
-  env.lanes.splice(refresh + 1, 0, {
+  const reset = {
     id: "reset",
     label: "Reset",
     events: [],
@@ -226,7 +226,10 @@ function stackLanes(env: ViewSnapshot["briefing"]["environment"]) {
       { from: env.from, to: env.to, ...late },
       ...days.map((day) => (day.to === env.to ? { ...day, ...late } : day)),
     ],
-  });
+  } satisfies ViewSnapshot["briefing"]["environment"]["lanes"][number];
+  const existing = env.lanes.findIndex(({ id }) => id === "reset");
+  if (existing >= 0) env.lanes.splice(existing, 1, reset);
+  else env.lanes.splice(refresh + 1, 0, reset);
   const upgrade = env.lanes.find(({ id }) => id === "upgrade");
   if (!upgrade?.last) throw new Error("The Environment smoke scene needs an empty Upgrade lane");
   const note = "v0.35.4 not adopted";

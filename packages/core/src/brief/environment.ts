@@ -12,6 +12,7 @@ import { MISSED_AFTER_MS, median } from "../model/history.js";
 import type { ForkDeployments, Model } from "../model/index.js";
 import { cadence, firesBetween, wallClock } from "../model/schedule.js";
 import { replayHolds, type RunView, runResult, runWhere, semverCmp, viewRun } from "../model/stack.js";
+import { aboutStack } from "../readings/environment.js";
 import { due, type SweepReads } from "../sweep/index.js";
 import { span, stamp } from "../util.js";
 import type { EnvLane, EnvState, Environment, Link } from "./index.js";
@@ -86,14 +87,6 @@ function listEmpty(
     : repo.openIssues === 0 && repo.issues.length === 0 && repo.issuesUnread === undefined;
 }
 
-function aboutStack(read: ReadRecord, stackRepo: string): boolean {
-  return (
-    read.source === stackRepo ||
-    read.object === stackRepo ||
-    read.object.includes(`${stackRepo}/`)
-  );
-}
-
 function workAreaFresh(
   area: (typeof AREAS)[number],
   records: readonly ReadRecord[],
@@ -120,12 +113,18 @@ export function environmentOwnEmpty(
   stackRepo: string,
 ): true | undefined {
   const sweptAt = facts.sweep?.at;
+  const githubAt = Date.parse(facts.github.at ?? "");
+  const lifecycleAt = Date.parse(facts.lifecycle.at ?? "");
+  const sweptTime = Date.parse(sweptAt ?? "");
   if (
     !sweptAt ||
     facts.github.error !== undefined ||
     facts.lifecycle.error !== undefined ||
-    Date.parse(facts.github.at ?? "") < Date.parse(sweptAt) ||
-    Date.parse(facts.lifecycle.at ?? "") < Date.parse(sweptAt) ||
+    !Number.isFinite(githubAt) ||
+    !Number.isFinite(lifecycleAt) ||
+    !Number.isFinite(sweptTime) ||
+    githubAt < sweptTime ||
+    lifecycleAt < sweptTime ||
     !listEmpty(facts, reads, stackRepo, "pullRequests", sweptAt) ||
     !listEmpty(facts, reads, stackRepo, "issues", sweptAt)
   )
@@ -160,9 +159,15 @@ function resultPart(word: string): EnvTextPart {
 }
 
 function composed(...parts: EnvTextPart[]): { text: string; parts: EnvTextParts } {
+  const clean = parts.filter((part) => typeof part !== "string" || part.length > 0);
+  const first = clean[0];
+  const last = clean.at(-1);
+  if (typeof first === "string") clean[0] = first.trimStart();
+  if (typeof last === "string") clean[clean.length - 1] = last.trimEnd();
+  const nonempty = clean.filter((part) => typeof part !== "string" || part.length > 0);
   return {
-    text: parts.map((part) => typeof part === "string" ? part : part.text).join(""),
-    parts,
+    text: nonempty.map((part) => typeof part === "string" ? part : part.text).join(""),
+    parts: nonempty,
   };
 }
 

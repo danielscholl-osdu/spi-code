@@ -1194,7 +1194,12 @@ export function templatePrGateRead(pr: PrFact): boolean {
 export function templatePrGate(pr: PrFact, failures: readonly Failure[]): ProgramPrGate {
   const text = gateOf(pr, false);
   if (pr.draft) return { state: "draft", text: text ?? "Draft" };
-  const failed = failures.find((failure) => !failure.hidden && failure.cls !== "POLICY");
+  const failed =
+    failures.find(
+      (failure) =>
+        !failure.hidden && failure.cls !== "POLICY" && failure.cls !== "ENV",
+    ) ??
+    failures.find((failure) => !failure.hidden && failure.cls === "ENV");
   if (failed) {
     return {
       state: failed.cls === "UNREAD" ? "failed-unread" : "failed",
@@ -1439,6 +1444,7 @@ function approvalItems(approvals: Record<string, WaitingRun[]> | undefined): Que
 function bumpItem(
   stack: StackModel,
   details: Parameters<typeof prFailures>[1],
+  current: boolean,
 ): QueueItem | undefined {
   const pr = stack.bumpPr;
   if (!pr) return undefined;
@@ -1457,7 +1463,7 @@ function bumpItem(
       { label: "PR", value: `#${pr.number} · ${pr.title}`, url: pr.url },
       { label: "declared", value: stack.declared ?? "?" },
     ],
-    gate: templatePrGate(pr, failures),
+    ...(current ? { gate: templatePrGate(pr, failures) } : {}),
     incident: false,
     blocks: 0,
   };
@@ -1784,7 +1790,7 @@ function queueItems(input: QueueInput, context: CoreContext): QueueItem[] {
   items.push(...releaseItems(current, details, now, context));
   items.push(...templatePrItems(current[TEMPLATE_REPO], details, now, context));
   items.push(...templateMainItems(input.templateRuns, now, context));
-  const bump = bumpItem(stack, details);
+  const bump = bumpItem(stack, details, !input.stale?.has(context.stackRepo));
   if (bump) items.push(bump);
   items.push(...securityItems(input.repositories));
   return items;

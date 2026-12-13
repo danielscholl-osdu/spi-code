@@ -201,6 +201,10 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
     changes?.forEach((change, at) => {
       const pointer = `${p}/changes/${at}`;
       const line: Selector = (root) => root.querySelectorAll(".rollout-change")[at];
+      if (change.sha)
+        add(`${pointer}/sha`, change.sha, line, {
+          attribute: "data-sha",
+        });
       const inside =
         (selector: string): Selector =>
         (root) =>

@@ -230,7 +230,7 @@ function foldHeadline({ folded, releaseOnly }: ReturnType<typeof sortForks>) {
   );
 }
 
-type Chip = { tone: "ok" | "warn" | "bad" | "work"; glyph?: string; text: string };
+type Chip = { tone?: "ok" | "warn" | "bad" | "work" | undefined; glyph?: string; text: string };
 
 const RUNNING: Chip = { tone: "work", glyph: "◐", text: "Running" };
 const STOPPED: Chip = { tone: "bad", glyph: "✕", text: "Stopped" };
@@ -254,7 +254,7 @@ function actionWords(lines: readonly TodayLine[]) {
     for (const cell of cells) {
       if (words.has(cell)) continue;
       const chip = wordChip(word, blocked);
-      if (word === "waiting" || word === "held") Reflect.deleteProperty(chip, "tone");
+      if (word === "waiting" || word === "held") chip.tone = undefined;
       words.set(cell, chip);
     }
   }

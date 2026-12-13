@@ -9,7 +9,7 @@ import { todaySummary } from "../src/brief/today-summary";
 import { STACK_REPO, TEMPLATE_REPO } from "../src/config";
 import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, IssueFact, PrFact } from "../src/facts";
-import { prFailures } from "../src/model/attribution";
+import { type Failure, prFailures } from "../src/model/attribution";
 import { buildModel } from "../src/model/index";
 import { templatePrGate } from "../src/model/queue";
 import type { SweepReads } from "../src/sweep/index";
@@ -252,6 +252,26 @@ const gateCases: GateCase[] = [
 ];
 
 describe("the agreed program PR gate table", () => {
+  test("a PR's own failure wins over an environment failure listed first", () => {
+    const pr = release309();
+    const common = {
+      repo: pr.repo,
+      pr: pr.number,
+      prClass: "template" as const,
+      prUrl: pr.url,
+      at: pr.updatedAt,
+      hidden: false,
+    };
+    const failures: Failure[] = [
+      { ...common, cls: "ENV", check: "Deploy and Test" },
+      { ...common, cls: "BUILD", check: "Analyze Code (actions)" },
+    ];
+    expect(templatePrGate(pr, failures)).toEqual({
+      state: "failed",
+      text: "Fails Analyze Code (actions)",
+    });
+  });
+
   test.each(gateCases)(
     "$row is projected on Backlog and every action path",
     ({ row, expected, queued, edit }) => {
@@ -336,6 +356,21 @@ describe("the agreed program PR gate table", () => {
       ({ id }) => id === `release-red:${STACK_REPO}#778`,
     );
     expect(red?.gate).toEqual(entry.expected);
+  });
+
+  test("a retained Stack PR list cannot prove the env-bump gate", () => {
+    const bump = {
+      ...release309(),
+      repo: STACK_REPO,
+      number: 777,
+      url: pull(`${STACK_REPO}/pull/777`),
+      head: "env-bump/v2.3.0",
+    };
+    const facts = facts1208([bump]);
+    facts.github.error = "GitHub did not answer";
+    const item = project(facts).model.queue.items.find(({ id }) => id === "bump:777");
+    expect(item).toBeDefined();
+    expect(item).not.toHaveProperty("gate");
   });
 });
 

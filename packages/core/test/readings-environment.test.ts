@@ -246,7 +246,13 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
         delete proved.sweep;
       },
       () => {
+        delete proved.github.at;
+      },
+      () => {
         delete proved.github.data?.programReads?.[stackRepo]?.issues;
+      },
+      () => {
+        provedRepo().openPrs = 1;
       },
       () => {
         provedRepo().openIssues = 1;
@@ -338,6 +344,16 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     const failedArea = structuredClone(proved);
     failedArea.security.error = "GitHub did not read security work";
     expect(environmentOwnEmpty(empty, failedArea, reads, stack)).toBeUndefined();
+
+    const staleSecurity = structuredClone(proved);
+    const staleReads = structuredClone(reads);
+    const securityAt = new Date(Date.parse(at) - 31 * 60_000).toISOString();
+    staleSecurity.security.at = securityAt;
+    staleReads.security = staleReads.security?.map((read) => ({
+      ...read,
+      observedAt: securityAt,
+    }));
+    expect(environmentOwnEmpty(empty, staleSecurity, staleReads, stack)).toBeUndefined();
 
     for (const extra of [
       { failure: "GitHub did not read lifecycle work" },

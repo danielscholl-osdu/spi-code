@@ -207,7 +207,11 @@ export function MemberPill({
 }
 
 /** A row's own not-read mark, drawn before When rather than inside Status. */
-export type RowGap = { what: string; selection?: EvidenceSelection | null | undefined };
+export type RowGap = {
+  what: string;
+  selection?: EvidenceSelection | null | undefined;
+  linked?: boolean | undefined;
+};
 
 export type RowProps = {
   icon: IconName;
@@ -255,7 +259,9 @@ export function Row(props: RowProps) {
       <span className="yours-status">{status}</span>
       <span className="yours-open">{open}</span>
       <span className="yours-when">
-        {gap?.what && <GapMark what={gap.what} selection={gap.selection ?? null} />}
+        {gap?.what && (
+          <GapMark what={gap.what} selection={gap.selection ?? null} linked={gap.linked ?? true} />
+        )}
         {when}
       </span>
     </div>

@@ -48,6 +48,10 @@ test.each([
   ],
   ["feat!: drop the v1 route", "feat!: drop the v1 route"],
   ["build(deps): bump log4j", "build(deps): bump log4j"],
+  [
+    "fix(core): one two three four five six seven eight nine ten eleven twelve",
+    "fix(core): one two three four five six seven eight nine ten…",
+  ],
   ["run the collaboration test", "Run the collaboration test"],
 ])("a Backlog PR title keeps its written conventional prefix: %s", (title, headline) => {
   const { rows } = canWaitCauses(

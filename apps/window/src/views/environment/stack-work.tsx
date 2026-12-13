@@ -3,10 +3,8 @@
 
 import type { CanWaitCause, Reading, TodayLine, ViewSnapshot } from "@spi-code/contracts";
 import type { OpenSelection } from "../../app/navigation.js";
-import { usePendingRequests } from "../../threads/PendingRequests.js";
-import { onRepository } from "../../threads/request-ownership.js";
 import { NotRead } from "../today/CanWait.js";
-import { homeLines, TodayTable } from "../today/Table.js";
+import { homeLines, TodayTable, usePending } from "../today/Table.js";
 import { STACK } from "./opening.js";
 
 const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
@@ -94,10 +92,7 @@ export function StackTable({
       {unread && <NotRead what="Pull requests" forks={[STACK]} />}
     </>
   );
-  const pending = usePendingRequests(snapshot).some(
-    ({ request }) =>
-      request.repository.split("/")[1] === STACK && onRepository(request.repository, request),
-  );
+  const pending = usePending(snapshot, "environment").length > 0;
   const calm =
     snapshot.briefing.environment.ownEmpty === true &&
     snapshot.briefing.lines !== undefined &&

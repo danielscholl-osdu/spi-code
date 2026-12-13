@@ -82,9 +82,9 @@ function grouped<T>(objects: readonly T[], keyOf: (object: T) => string): Map<st
 
 function headline(title: string): string {
   const text = plainText(title);
-  if (CONVENTIONAL_PREFIX.test(text)) return text;
   const words = text.split(/\s+/);
-  return sentenceHeadline(words.length > 12 ? `${words.slice(0, 11).join(" ")}…` : words.join(" "));
+  const clipped = words.length > 12 ? `${words.slice(0, 11).join(" ")}…` : words.join(" ");
+  return CONVENTIONAL_PREFIX.test(text) ? clipped : sentenceHeadline(clipped);
 }
 
 function sharedPackages(

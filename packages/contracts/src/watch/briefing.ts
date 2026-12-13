@@ -517,6 +517,7 @@ export const TemplateProjectionSchema = z.strictObject({
   changes: z
     .array(
       z.strictObject({
+        sha: z.string().optional(),
         step: z.string().optional(),
         title: z.string(),
         pr: z.strictObject({ number: z.int().positive(), url: z.string() }).optional(),

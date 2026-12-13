@@ -127,7 +127,7 @@ function environmentQualifier(reads: readonly ReadRecord[]): string | undefined 
   return undefined;
 }
 
-function aboutStack(read: ReadRecord, stackRepo: string): boolean {
+export function aboutStack(read: ReadRecord, stackRepo: string): boolean {
   return (
     read.source === stackRepo ||
     read.object === stackRepo ||

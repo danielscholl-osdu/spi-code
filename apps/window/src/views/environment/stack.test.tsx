@@ -454,7 +454,6 @@ function unlinedItem(body: ViewSnapshot): void {
     throw new Error("The mixed sweep has an in-flight environment item");
   target.content.items = [item];
   target.content.itemIds = [...item.ids, item.id];
-  delete body.briefing.environment.ownEmpty;
 }
 
 function stackBacklog(body: ViewSnapshot, unread = false, retained = false): void {
@@ -475,7 +474,6 @@ function stackBacklog(body: ViewSnapshot, unread = false, retained = false): voi
   }
   if (retained) row.retainedFrom = "2026-12-08T20:36:04Z";
   causes.rows.push(row);
-  delete body.briefing.environment.ownEmpty;
 }
 
 function issueUnread(body: ViewSnapshot): void {
@@ -499,7 +497,6 @@ function issueUnread(body: ViewSnapshot): void {
       },
     ],
   });
-  delete body.briefing.environment.ownEmpty;
 }
 
 it.each([
@@ -583,7 +580,6 @@ it.each([
       const reading = body.readings.find(({ anchor }) => anchor.kind === "environment");
       if (!reading) throw new Error("The empty sweep has an environment reading");
       reading.content = null;
-      delete body.briefing.environment.ownEmpty;
       return body;
     },
     "note",
@@ -628,7 +624,6 @@ it.each([
     "N15",
     "only a pending request draws",
     (body: ViewSnapshot) => {
-      delete body.briefing.environment.ownEmpty;
       threadStore.setState({ threads: [thread(pull(1615), 1615)] });
       return body;
     },

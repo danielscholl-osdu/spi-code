@@ -1122,6 +1122,20 @@ describe("Environment borrow status in the app context", () => {
       length: expect.any(String),
     });
     expect(env.line).toBeUndefined();
+    const live = env.status;
+    if (!live) throw new Error("The fixture has a maintenance status");
+    expect(live.reasonParts).toContainEqual({ text: "running", tone: "run" });
+    expect(
+      live.reasonParts?.map((part) => (typeof part === "string" ? part : part.text)).join(""),
+    ).toBe(live.reason);
+
+    delete model.stack.inflight;
+    const completed = buildBriefing(model, CLEAR, FIXTURE_NOW, app).environment.status;
+    if (!completed) throw new Error("The fixture keeps its completed maintenance status");
+    expect(completed.reasonParts).toContainEqual({ text: "failed", tone: "bad" });
+    expect(
+      completed.reasonParts?.map((part) => (typeof part === "string" ? part : part.text)).join(""),
+    ).toBe(completed.reason);
   });
 
   test.each([
@@ -1346,7 +1360,6 @@ describe("Environment borrow status in the app context", () => {
       " · ",
       "smoke ",
       { text: "running", tone: "run" },
-      "",
     ]);
   });
 

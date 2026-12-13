@@ -75,6 +75,27 @@ async function mount(body: ViewSnapshot) {
   await act(async () => root.render(<Today store={store} tab="template" />));
 }
 
+it("keys stepless changes with the same title by their sha", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const body = inState("waves", (projection) => {
+    const [change] = projection.changes ?? [];
+    if (!change) throw new Error("The waves projection has changes");
+    projection.changes = [
+      { ...change, sha: "first", step: undefined, title: "chore(deps): bump shared package" },
+      { ...change, sha: "second", step: undefined, title: "chore(deps): bump shared package" },
+    ];
+  });
+  try {
+    await mount(body);
+    expect(container.querySelectorAll(".rollout-change")).toHaveLength(2);
+    expect(errors.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual(
+      [],
+    );
+  } finally {
+    errors.mockRestore();
+  }
+});
+
 function asOldSnapshot(body: ViewSnapshot): ViewSnapshot {
   const old = structuredClone(body);
   const visual = old.briefing.places?.find(({ place }) => place === "engineering")?.visual;

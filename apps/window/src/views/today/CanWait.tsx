@@ -67,7 +67,12 @@ function onePull(cause: CanWaitCause, count: number, gap: boolean) {
   const objects = cause.forks.flatMap(({ objects }) => objects);
   const [only] = objects;
   const number = only && /\/pull\/(\d+)$/.exec(only.url)?.[1];
-  return PR_KINDS.has(cause.kind) && count === 1 && !gap && objects.length === 1 && number
+  return PR_KINDS.has(cause.kind) &&
+    count === 1 &&
+    !gap &&
+    !cause.retainedFrom &&
+    objects.length === 1 &&
+    number
     ? { url: only.url, number }
     : undefined;
 }

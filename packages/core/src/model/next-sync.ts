@@ -270,7 +270,9 @@ export function predictNextSync(input: NextSyncInput): NextSyncProjection {
               inSlot.has(service) && !forks.some((fork) => fork.service === service),
           )
           .map(({ service }) => service);
-        const coverageForks = [...new Set([...scheduleUnknown, ...unsettled.map(({ service }) => service), ...missing])];
+        const coverageForks = [
+          ...new Set([...scheduleUnknown, ...unsettled.map(({ service }) => service), ...missing]),
+        ];
         const coverageReason =
           coverageForks.length === 0
             ? "all opener evidence read"

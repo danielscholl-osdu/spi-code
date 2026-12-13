@@ -8,7 +8,7 @@ import {
   type ViewSnapshot,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
-import { act } from "react";
+import { act, isValidElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
@@ -479,13 +479,14 @@ it.each([
 it.each([
   ["S12", "Sync schedule not read"],
   ["S13", "Sync Template is manual-only"],
-] as const)("Automation has no scheduled %s row", (id, reason) => {
+] as const)("Automation has no scheduled %s row", (_id, reason) => {
   const body = recorded();
   const today = todayOf(body);
   today.moving = today.moving.filter(({ id }) => id !== "template");
   scheduled(body, undefined).reason = reason;
-  expect(automationRows(body, new Set()).rows).toHaveLength(1);
-  expect(automationRows(body, new Set()).rows.map(String).join("")).not.toContain(id);
+  const rows = automationRows(body, new Set()).rows;
+  expect(rows).toHaveLength(1);
+  expect(rows.map((row) => (isValidElement(row) ? row.key : null))).not.toContain("template");
 });
 
 it("S14 keeps a proved retry in its own running row", async () => {
@@ -522,6 +523,29 @@ it("S15 never turns the Template door's unrelated gap into opener coverage", asy
   const { cells, gaps } = await drawn(automationRows(body, new Set()).rows);
   expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("2to dispatch");
   expect(gaps).toEqual([]);
+});
+
+it("the scheduled Template proof's not-read mark has no unrelated evidence link", async () => {
+  const body = recorded();
+  const { fleet } = todayOf(body);
+  const door = fleet.doors.find(({ id }) => id === "template");
+  if (!door) throw new Error("The fleet has Template");
+  fleet.gaps = [{ ...GAP, text: "legal's rollout" }];
+  scheduled(body, {
+    ...complete(2),
+    coverage: { state: "partial", reason: "legal: stale", forks: ["legal"] },
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(automationRows(body, new Set()).rows));
+    const gap = container.querySelector('.yours-row[data-row="template"] .today-gap');
+    expect(gap).not.toBeNull();
+    expect(gap?.tagName).toBe("SPAN");
+    expect(gap?.hasAttribute("href")).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 it.each([

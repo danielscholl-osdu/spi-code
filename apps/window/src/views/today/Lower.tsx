@@ -236,7 +236,15 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
           ]}
         />
       }
-      gap={gap ? { what: gap, selection: cell?.gap?.selection } : undefined}
+      gap={
+        gap
+          ? {
+              what: gap,
+              selection: sync ? cell?.gap?.selection : null,
+              linked: sync && cell?.gap?.selection != null,
+            }
+          : undefined
+      }
       open={<Place id={row.place} />}
       when={
         row.at ? (

@@ -463,6 +463,7 @@ function rolloutChanges(r: RolloutModel) {
       today,
       step,
       row: {
+        sha: change.sha,
         ...(step !== undefined ? { step: `+${step}` } : {}),
         title: change.title,
         ...(change.pr !== undefined

@@ -21,10 +21,24 @@ export function Tile({ icon, tone }: { icon: IconName; tone?: Tone | undefined }
 export function GapMark({
   what,
   selection = null,
+  linked = true,
 }: {
   what: string;
   selection?: EvidenceSelection | null;
+  linked?: boolean;
 }) {
+  const icon = <Icon name="alert" size={14} stroke={2} />;
+  if (!linked)
+    return (
+      <span
+        className="today-gap"
+        role="img"
+        aria-label={`Not read: ${what}`}
+        data-tip={`Not read: ${what}`}
+      >
+        {icon}
+      </span>
+    );
   const target =
     selection?.kind === "gap"
       ? `Evidence at ${what}`
@@ -43,7 +57,7 @@ export function GapMark({
         openEvidence(selection);
       }}
     >
-      <Icon name="alert" size={14} stroke={2} />
+      {icon}
     </a>
   );
 }

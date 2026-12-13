@@ -228,7 +228,7 @@ function twoPairBusy(busy: ViewSnapshot) {
   assert(line && template && review && review.forks.length > 2, "Busy holds a real rollout");
   const dispatch = review.forks.slice(0, 2);
   review.forks = review.forks.slice(2);
-  line.rollout?.tally?.push({ state: "to-dispatch", forks: dispatch });
+  line.rollout?.tally?.unshift({ state: "to-dispatch", forks: dispatch });
   line.status = [
     { n: dispatch.length, word: "to dispatch" },
     { n: review.forks.length, word: "to review" },

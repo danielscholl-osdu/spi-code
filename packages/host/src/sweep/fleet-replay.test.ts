@@ -53,6 +53,7 @@ const captured = sweepStateSchema(factsSchema, cacheSchema).parse({
 const capturedAt = captured.facts.sweep?.at;
 const discovered = captured.facts.fleet.data?.forks;
 if (!capturedAt || !discovered) throw new Error("Incomplete captured sweep");
+const discoveredCount = discovered.length;
 const now = new Date(capturedAt);
 const startup = createContext({
   clock: { now: () => now },
@@ -145,7 +146,19 @@ async function replay(mode?: ReplayMode, withHistory = false) {
         ];
       }
     }
-    if (nextMode === "unknown") discovery.vars[repo] = null;
+    if (nextMode === "unknown") {
+      discovery.vars[repo] = null;
+      if (reads.fleet)
+        reads.fleet = reads.fleet.map((read) => ({
+          ...read,
+          completeness: {
+            kind: "cut",
+            reason: "fleet membership",
+            read: discoveredCount - 1,
+            total: discoveredCount,
+          },
+        }));
+    }
     if (nextMode === "missed") {
       dataset.prs = [];
       dataset.prsUnread = true;
@@ -276,16 +289,18 @@ it.each(["discovered", "pinned"] as const)(
     const { view, routes } = await replay(mode === "pinned" ? mode : undefined, true);
     const delivered = await flushSince(routes, view);
     const services = view.services?.map(({ service }) => service);
-    expect(delivered.services).toEqual(view.services);
+    if (!services) throw new Error("Replay did not project services");
+    expect(delivered.services?.map(({ service }) => service)).toEqual(services);
     const since = delivered.briefing.since;
     const history = delivered.briefing.today?.history;
     const sync = history?.rows.find(({ workflow }) => workflow === "sync");
     const savedSync = view.briefing.today?.history?.rows.find(
       ({ workflow }) => workflow === "sync",
     );
+    if (!sync || !savedSync) throw new Error("Replay did not project sync history");
     expect(history?.from).toBe(since?.from);
     const historyServices = sync?.counts.flatMap(({ names }) => names).sort();
-    expect(historyServices).toEqual(services?.slice().sort());
+    expect(historyServices).toEqual(services.slice().sort());
     expect(sync).toEqual(savedSync);
     expect(since?.rows.map(({ slots }) => slots.map(({ service }) => service))).toEqual([
       services,

@@ -415,7 +415,10 @@ const HOME_REPOSITORY: Readonly<Record<ProgramHome, string>> = {
 };
 
 /** Pending requests, or on a program repository's tab only those on that repository. */
-function usePending(snapshot: ViewSnapshot | null | undefined, home: ProgramHome | undefined) {
+export function usePending(
+  snapshot: ViewSnapshot | null | undefined,
+  home: ProgramHome | undefined,
+) {
   const shown = usePendingRequests(snapshot);
   if (!home) return shown;
   return shown.filter(

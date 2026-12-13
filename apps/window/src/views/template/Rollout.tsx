@@ -436,8 +436,8 @@ function Changes({ changes }: { changes: NonNullable<Projection["changes"]> }) {
       <h3>What the forks take</h3>
       <div className="rollout-box">
         {changes.length === 0 && <p className="rollout-none">Nothing past the forks' markers</p>}
-        {changes.map((change) => (
-          <div className="rollout-change" key={`${change.step} ${change.title}`}>
+        {changes.map((change, index) => (
+          <div className="rollout-change" data-sha={change.sha} key={change.sha ?? index}>
             <span className="rollout-step">
               {change.step}
               {change.target && <Mark icon="goal" tone="muted" word="The target" />}

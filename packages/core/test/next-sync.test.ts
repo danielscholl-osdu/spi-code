@@ -566,10 +566,17 @@ describe("scheduled row proof", () => {
   });
 
   it("S14 leaves proved retry evidence outside the scheduled opener count", () => {
-    expect(proofOf(input(["retry"]))).toMatchObject({
+    const value = input(["retry"], (service, repo, read) => {
+      repo.prs = [pr(service)];
+      read.codeowners = true;
+    });
+    expect(proofOf(value)).toMatchObject({
       proved: 0,
       coverage: { state: "complete", forks: [] },
     });
+    expect(predictNextSync(value).forks).toContainEqual(
+      expect.objectContaining({ service: "retry", state: "rewrite", opener: false }),
+    );
   });
 
   it("S15 proves an exact figure independently of rollout work", () => {

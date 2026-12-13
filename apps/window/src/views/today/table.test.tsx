@@ -3024,6 +3024,17 @@ describe("Can wait by cause", () => {
     expect(empty?.querySelector(".today-gate-mark")).toBeNull();
   });
 
+  it("does not offer one retained PR as a fresh one-PR pill", async () => {
+    const snapshot = current();
+    const cause = programRelease(snapshot);
+    const fork = cause.forks[0];
+    if (cause.count !== 1 || fork?.objects.length !== 1)
+      throw new Error("The program row holds one PR");
+    cause.retainedFrom = "2026-12-08T18:00:00Z";
+    await render(snapshot, "#today/template");
+    expect(causeRow(cause.id)?.querySelector(".kit-link")).toBeNull();
+  });
+
   it("uses a gate on a single action row on Template but keeps Overview's count and word", async () => {
     const snapshot = current();
     const line = snapshot.briefing.lines?.find(({ members }) =>
@@ -3043,6 +3054,24 @@ describe("Can wait by cause", () => {
     const overview = row(line.id);
     expect(overview.querySelector(".today-gate-mark")).toBeNull();
     expect(overview.querySelector(".yours-status")?.textContent).toContain("to do");
+  });
+
+  it.each([
+    ["waiting", "partial"],
+    ["blocked", "failed-unread"],
+  ] as const)("keeps the %s action row's %s gate visibly not read", async (section, state) => {
+    const snapshot = current();
+    const line = snapshot.briefing.lines?.find(({ members }) =>
+      members.some(({ id }) => id === "template-pr:263"),
+    );
+    const member = line?.members.find(({ id }) => id === "template-pr:263");
+    if (!line || !member) throw new Error("6 Nov has the template PR action row");
+    line.section = section;
+    member.gate = { state, text: state === "partial" ? "Gate not all read" : "Fails Validate" };
+    await render(snapshot, "#today/template");
+    expect(
+      container.querySelector(".yours-row[data-item-id='template-pr:263'] .yours-when .today-gap"),
+    ).not.toBeNull();
   });
 
   it("keeps a two-PR Backlog row's count and word on Template's own table", async () => {
