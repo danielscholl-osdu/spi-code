@@ -284,9 +284,9 @@ export const MAX_RESPONSE = 64 * 1024 * 1024;
  * Connection header. It follows no redirect; refuses a URL carrying credentials and a
  * compressed body; verifies the certificate whatever NODE_TLS_REJECT_UNAUTHORIZED says; and
  * fails a body cut short, one past MAX_RESPONSE, or no answer by the time the signal fires.
- * Under Bun, node:http honors proxy variables: isolateFromProxies, which the recorder runs
- * first, blanks them. Tests alone pass `ca`, the one certificate authority their local HTTPS
- * server is trusted by. */
+ * Bun 1.3.13's node:http honors proxy variables. Bun 1.4.5's node:http goes direct with those
+ * variables set, while fetch still honors them. The recorder runs isolateFromProxies first.
+ * Tests alone pass `ca`, the one certificate authority their local HTTPS server is trusted by. */
 export function isolatedGet(
   url: URL,
   signal: AbortSignal,
@@ -361,7 +361,7 @@ export function isolatedGet(
   });
 }
 
-/** Proxy variables, in any case: Bun's node:http honors them. */
+/** Proxy variables, in any case. Bun's node:http reads them in 1.3.13 and ignores them in 1.4.5. */
 const PROXY = /_proxy$/i;
 
 /** Blanks every proxy variable in this process, and sets NO_PROXY to everything, so no request

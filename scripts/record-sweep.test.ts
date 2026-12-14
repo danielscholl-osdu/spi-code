@@ -36,7 +36,8 @@ import {
 
 const NOW = new Date("2026-11-05T12:00:00Z");
 const RECORDER = fileURLToPath(new URL("./record-sweep.ts", import.meta.url));
-const BUN = spawnSync("bun", ["--version"]).status === 0;
+const bunVersion = spawnSync("bun", ["--version"], { encoding: "utf8" });
+const BUN = bunVersion.status === 0;
 const execFileAsync = promisify(execFile);
 
 /** A self-signed certificate for 127.0.0.1, good to 2126, and its key: the local HTTPS server's,
@@ -632,7 +633,6 @@ describe("group-scoped reads", () => {
     });
   });
 
-  // The recorder runs under Bun, whose node:http honors proxy variables, read on each request.
   it.skipIf(!BUN)("go direct under Bun once the recorder blanks every proxy variable", async () => {
     let proxied = 0;
     const proxy = createTcpServer((socket) => {
@@ -670,10 +670,24 @@ describe("group-scoped reads", () => {
     const run = async (mode: string, url = issues) =>
       JSON.parse((await execFileAsync("bun", [script, mode, url], { env, cwd: dir })).stdout);
     try {
-      // Unblanked, Bun does go through the proxy.
-      await run("plain");
-      expect(proxied).toBeGreaterThan(0);
-      expect(seen).toEqual([]);
+      const version = bunVersion.stdout.trim();
+      const answer = await run("plain");
+      const control = {
+        reachedProxy: proxied > 0,
+        originRequests: seen.length,
+        answer: typeof answer === "string" && answer.startsWith("Error: ") ? "rejected" : answer,
+      };
+      const viaProxy = { reachedProxy: true, originRequests: 0, answer: "rejected" };
+      const direct = {
+        reachedProxy: false,
+        originRequests: 1,
+        answer: { status: 200, type: "application/json", body: "[]" },
+      };
+      let expected = [viaProxy, direct];
+      if (version === "1.3.13") expected = [viaProxy];
+      if (version === "1.4.5") expected = [direct];
+      expect(expected, `Bun ${version}: unisolated node:http request`).toContainEqual(control);
+      seen.length = 0;
       proxied = 0;
       expect(await run("isolate")).toEqual({ status: 200, type: "application/json", body: "[]" });
       expect(proxied).toBe(0);
