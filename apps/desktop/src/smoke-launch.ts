@@ -17,9 +17,12 @@ export function launchSmoke(
   const inherited = Object.fromEntries(
     Object.entries(env).filter(([key]) => key.toUpperCase() !== "ELECTRON_RUN_AS_NODE"),
   );
+  // Synthetic begin frames keep Chromium 156 from throttling the hidden macOS smoke window.
+  const frameFlags = process.platform === "darwin" ? ["--disable-frame-rate-limit"] : [];
+  const launchArgs = [...frameFlags, ...args, "--smoke", `--user-data-dir=${directory}`];
   const launched = performance.now();
   try {
-    execFileSync(executable, [...args, "--smoke", `--user-data-dir=${directory}`], {
+    execFileSync(executable, launchArgs, {
       env: inherited,
       stdio: "inherit",
       timeout: SMOKE_TIMEOUT_MS,
