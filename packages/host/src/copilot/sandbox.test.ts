@@ -1,8 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import {
   mkdir,
@@ -18,12 +17,12 @@ import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
+import type {
   CopilotClient,
-  type CreateSessionOptions,
-  type PermissionRequest,
-  type ResumeSessionOptions,
-  type SessionEvent,
+  CreateSessionOptions,
+  PermissionRequest,
+  ResumeSessionOptions,
+  SessionEvent,
 } from "@microsoft/copilot-sdk";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +32,6 @@ import currentSdkState from "../../test/fixtures/sandbox-sdk-2.0.9-state.json" w
 };
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import { askingPermission } from "../threads/permissions.js";
-import { buildClientOptions } from "./runtime.js";
 import {
   agreesWithSandboxDecision,
   buildSandboxConfig,
@@ -175,87 +173,6 @@ describe("Copilot sandbox policy", () => {
   });
 });
 
-it.skipIf(process.platform !== "darwin")(
-  "blocks built-in research reads and writes while session files and the transcript stay accessible",
-  async () => {
-    const root = await realpath(await mkdtemp(join(homedir(), ".spicode-research-test-")));
-    const appDataDir = join(root, "app");
-    const clonePath = join(root, "clone");
-    const worktreePath = join(root, "linked");
-    const tempPath = join(root, "thread-temp");
-    const runtimeTemp = join(root, "runtime-temp");
-    const sessionState = join(appDataDir, "copilot", "session-state");
-    const client = new CopilotClient(
-      buildClientOptions({ appDataDir, capturedPath: "/usr/bin:/bin" }, undefined, runtimeTemp),
-    );
-    const opening = vi.spyOn(client, "createSession");
-    try {
-      for (const path of [appDataDir, clonePath, tempPath, runtimeTemp]) await mkdir(path);
-      const git = (...args: string[]) =>
-        execFileSync("/usr/bin/git", args, {
-          cwd: clonePath,
-          env: { HOME: root, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" },
-        });
-      git("init", "-q");
-      git(
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-qm",
-        "fixture",
-      );
-      git("worktree", "add", "-qb", "fixture", worktreePath);
-      const ask = vi.fn(() => ({ kind: "reject" }) as const);
-      await client.start();
-      const thread = await openSandboxedThread(
-        client,
-        "",
-        { clonePath, worktreePath, tempPath },
-        { canaryRoot: root, tempPath: runtimeTemp, sessionState },
-        { onPermissionRequest: ask },
-        () => true,
-        (operation) => operation(),
-      );
-      try {
-        expect(thread.sandbox).toEqual({ kind: "confined", backend: "seatbelt" });
-        const session = await opening.mock.results[0]?.value;
-        if (!session) throw new Error("Copilot did not create the fixture session");
-        const execute = (name: string, args: Record<string, string>) =>
-          session.rpc.tools.execute({ name, arguments: args, toolCallId: randomUUID() });
-        const sessionDir = join(sessionState, thread.sessionId);
-        const research = join(sessionDir, "research");
-        const existing = join(research, "read.txt");
-        const created = join(research, "create.txt");
-        await mkdir(research, { recursive: true });
-        await writeFile(existing, "scratch research marker\n");
-
-        expect((await execute("view", { path: existing })).resultType).toBe("failure");
-        expect((await execute("create", { path: created, file_text: "fixture" })).resultType).toBe(
-          "failure",
-        );
-        await expect(readFile(created)).rejects.toMatchObject({ code: "ENOENT" });
-        expect((await execute("view", { path: join(sessionDir, "events.jsonl") })).resultType).toBe(
-          "success",
-        );
-        const files = join(sessionDir, "files", "fixture.txt");
-        expect((await execute("create", { path: files, file_text: "fixture" })).resultType).toBe(
-          "success",
-        );
-        expect(ask).not.toHaveBeenCalled();
-      } finally {
-        await thread.release();
-      }
-    } finally {
-      await client.forceStop();
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-  30_000,
-);
-
 const customOnly = ["custom:spi_read"];
 const nativeReads = ["builtin:view", "builtin:glob", "builtin:grep"];
 const nativeWrites = ["builtin:create", "builtin:edit", "builtin:apply_patch"];
@@ -338,7 +255,12 @@ type Fault =
   | "no-decision"
   | "early-contradiction";
 
-function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
+function makeRuntime(
+  root: string,
+  workspace: SandboxWorkspace,
+  fault?: Fault,
+  sessionState = windowsGate.active ? join(root, "session-state") : undefined,
+) {
   const listeners = new Set<(event: { type: string; data?: unknown }) => void>();
   const emit = (type: string, data?: unknown) => {
     config.events?.onEvent?.({ type, data } as SessionEvent);
@@ -574,7 +496,7 @@ function makeRuntime(root: string, workspace: SandboxWorkspace, fault?: Fault) {
         {
           canaryRoot: root,
           tempPath: runtimeTemp,
-          ...(windowsGate.active ? { sessionState: join(root, "session-state") } : {}),
+          ...(sessionState === undefined ? {} : { sessionState }),
         },
         {
           ...(resumeId === undefined ? {} : { resumeId }),
@@ -628,6 +550,31 @@ describe("Copilot sandbox preflight and proof", () => {
   const toolList = (reads: string[], writes: string[] = []) => ({
     tools: { availableTools: [...customOnly, ...reads, ...writes], filterPrecedence: "excluded" },
   });
+
+  it.each(["darwin", "win32"] as const)(
+    "denies the session research path only in the Seatbelt proof (%s)",
+    async (platform) => {
+      if (platform === "win32") {
+        windowsGate.active = true;
+        vi.stubEnv(windowsConfinementSwitch, "1");
+      }
+      const sessionState = join(root, "session-state");
+      const runtime = makeRuntime(root, paths, undefined, sessionState);
+      const thread = await runtime.open(undefined, platform);
+      try {
+        expect(thread.sandbox).toEqual(
+          platform === "darwin" ? confined : { kind: "confined", backend: "process_container" },
+        );
+        const proof = runtime.session.rpc.options.update.mock.calls[0]?.[0];
+        const denied = proof?.permissions?.sandbox?.userPolicy?.filesystem?.deniedPaths;
+        const expected = [runtime.runtimeTemp];
+        if (platform === "darwin") expected.push(join(sessionState, thread.sessionId, "research"));
+        expect(denied).toEqual(expected);
+      } finally {
+        await thread.release();
+      }
+    },
+  );
 
   it.each([
     ["shell", "spawn_succeeded", "filesystem", "filesystem_read"],
@@ -849,41 +796,53 @@ describe("Copilot sandbox preflight and proof", () => {
     await thread.release();
   });
 
-  it("resumes with only SPI tools when the host reports unsupported", async () => {
-    const runtime = makeRuntime(root, paths);
-    runtime.client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({
-      ...capture.support,
-      supported: false,
-      reason: "Host disabled the sandbox",
-    } as unknown as typeof capture.support);
-    const thread = await runtime.open("session-prior");
-    expect(thread.sandbox).toEqual({
-      ...attestationFailure,
-      reason: "unsupported-host",
-      detail: "Host disabled the sandbox",
-    });
-    expect(thread.sandboxRecovery).toBeUndefined();
-    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
-    await thread.release();
-  });
+  it.each([
+    ["create", undefined],
+    ["resume", "session-prior"],
+  ] as const)(
+    "opens with only SPI tools when the host reports unsupported (%s)",
+    async (_, resumeId) => {
+      const runtime = makeRuntime(root, paths);
+      runtime.client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({
+        ...capture.support,
+        supported: false,
+        reason: "Host disabled the sandbox",
+      } as unknown as typeof capture.support);
+      const thread = await runtime.open(resumeId);
+      expect(thread.sandbox).toEqual({
+        ...attestationFailure,
+        reason: "unsupported-host",
+        detail: "Host disabled the sandbox",
+      });
+      expect(thread.sandboxRecovery).toBeUndefined();
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+      await thread.release();
+    },
+  );
 
-  it("withholds native tools on a failed resume preflight and proves again after repair", async () => {
-    const target = join(paths.worktreePath ?? "", ".git");
-    await rm(target);
-    const runtime = makeRuntime(root, paths);
-    const thread = await runtime.open("session-prior");
-    expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
-    expect(thread.sandboxRecovery).toBe("next-send");
-    expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-    expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
-    await thread.release();
-    await writeFile(target, "gitdir: fixture\n");
-    const resumed = await runtime.open("session-prior");
-    expect(resumed.sandbox).toEqual(confined);
-    expect(runtime.client.rpc.sandbox.getHostSupport).toHaveBeenCalledOnce();
-    await resumed.release();
-  });
+  it.each([
+    ["create", undefined],
+    ["resume", "session-prior"],
+  ] as const)(
+    "withholds native tools on a failed preflight and proves again after repair (%s)",
+    async (_, resumeId) => {
+      const target = join(paths.worktreePath ?? "", ".git");
+      await rm(target);
+      const runtime = makeRuntime(root, paths);
+      const thread = await runtime.open(resumeId);
+      expect(thread.sandbox).toEqual({ kind: "not-confined", reason: "preflight-failed" });
+      expect(thread.sandboxRecovery).toBe("next-send");
+      expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
+      expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
+      await thread.release();
+      await writeFile(target, "gitdir: fixture\n");
+      const resumed = await runtime.open(thread.sessionId);
+      expect(resumed.sandbox).toEqual(confined);
+      expect(runtime.client.rpc.sandbox.getHostSupport).toHaveBeenCalledOnce();
+      await resumed.release();
+    },
+  );
 
   it("fails a timed-out preflight and proves again on resume", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });

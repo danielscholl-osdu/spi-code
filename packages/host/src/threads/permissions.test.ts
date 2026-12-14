@@ -182,18 +182,28 @@ it.each(["supervised", "auto-accept-edits"] as const)(
   },
 );
 
-it("denies read-only shell requests in both modes", async () => {
-  const paths = workspace();
-  const shell = {
-    ...(request("shell") as Extract<PermissionRequest, { kind: "shell" }>),
-    readOnly: true,
-  };
-  for (const mode of ["supervised", "auto-accept-edits"] as const) {
+it.each(["supervised", "auto-accept-edits"] as const)(
+  "denies read-only shell requests in %s mode",
+  async (mode) => {
+    const paths = workspace();
+    const shell = {
+      ...(request("shell") as Extract<PermissionRequest, { kind: "shell" }>),
+      readOnly: true,
+    };
+    const requestApproval = vi.fn(async (_request, decision?: boolean) => decision !== false);
+    const events = {
+      requestApproval,
+      thinking() {},
+      delta() {},
+      toolStarted() {},
+      toolFinished() {},
+    };
     await expect(
-      askingPermission(paths, () => undefined, { mode })(shell, { sessionId: "fixture" }),
+      askingPermission(paths, () => events, { mode })(shell, { sessionId: "fixture" }),
     ).resolves.toEqual({ kind: "reject" });
-  }
-});
+    expect(requestApproval.mock.calls.map((call) => call[1])).toEqual([false]);
+  },
+);
 
 it.each(["supervised", "auto-accept-edits"] as const)(
   "denies bypasses and path grants in %s mode",
