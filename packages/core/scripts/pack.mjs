@@ -18,14 +18,22 @@ import { fileURLToPath } from "node:url";
 
 const core = fileURLToPath(new URL("../", import.meta.url));
 const release = resolve(core, process.argv[2] ?? "release");
-const shell = process.platform === "win32";
-const pnpm = shell ? "pnpm.cmd" : "pnpm";
+const npmExecPath = process.env.npm_execpath;
+const executable =
+  npmExecPath && /^(?:pnpm|pnpm\.exe|pnpm\.cjs|pnpm\.mjs|pnpm\.js)$/iu.test(basename(npmExecPath))
+    ? npmExecPath
+    : undefined;
+const javascriptPnpm = executable && /\.(?:c|m)?js$/iu.test(executable);
+const shell =
+  process.platform === "win32" && (!executable || (!javascriptPnpm && /\.cmd$/iu.test(executable)));
+const pnpm = executable ? (javascriptPnpm ? process.execPath : executable) : "pnpm";
+const pnpmArgs = (args) => (javascriptPnpm ? [executable, ...args] : args);
 const arg = (value) => {
   if (!shell) return value;
   if (/["%]/.test(value)) throw new Error(`Cannot pass ${value} through cmd.exe`);
   return `"${value}"`;
 };
-execFileSync(pnpm, ["run", "build"], { cwd: core, stdio: "inherit", shell });
+execFileSync(pnpm, pnpmArgs(["run", "build"]), { cwd: core, stdio: "inherit", shell });
 
 const staging = mkdtempSync(join(tmpdir(), "spi-core-pack-"));
 try {
@@ -137,7 +145,7 @@ try {
     cpSync(join(core, file), join(staging, file));
   }
   mkdirSync(release, { recursive: true });
-  execFileSync(pnpm, ["pack", "--pack-destination", arg(staging)], {
+  execFileSync(pnpm, pnpmArgs(["pack", "--pack-destination", arg(staging)]), {
     cwd: staging,
     stdio: "inherit",
     shell,
