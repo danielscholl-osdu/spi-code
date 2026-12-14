@@ -197,11 +197,18 @@ describe("the v6 snapshot migration", () => {
       "INSERT INTO facts_snapshots (fleet, at, facts, envelope, fence) VALUES (?, ?, ?, ?, 1)",
     );
     const fleets = ["a", "b", "c"];
-    for (let sweep = 0; sweep < 40; sweep++) {
-      for (const fleet of fleets) {
-        const facts = JSON.stringify({ fleet, sweep, cache: "x".repeat(64 * 1024) });
-        insert.run(fleet, 1000 + sweep, facts, JSON.stringify({ sweep }));
+    db.exec("BEGIN");
+    try {
+      for (let sweep = 0; sweep < 40; sweep++) {
+        for (const fleet of fleets) {
+          const facts = JSON.stringify({ fleet, sweep, cache: "x".repeat(64 * 1024) });
+          insert.run(fleet, 1000 + sweep, facts, JSON.stringify({ sweep }));
+        }
       }
+      db.exec("COMMIT");
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      throw error;
     }
     const latest = db
       .prepare(
