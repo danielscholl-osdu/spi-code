@@ -89,10 +89,13 @@ const BRIEF_HTML = `document.querySelector(".today").outerHTML`;
 export const ACKNOWLEDGED_FIXTURE = "snapshot-1106-acknowledged.json";
 
 async function rendered(window: BrowserWindow, condition: string): Promise<void> {
-  await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+  const { webContents } = window;
+  const twoFrames = "requestAnimationFrame(() => requestAnimationFrame(resolve))";
+  const refreshSurface = process.platform === "darwin";
+  await webContents.executeJavaScript(`new Promise((resolve, reject) => {
     const deadline = performance.now() + 5000;
     const check = () => {
-      if (${condition}) return requestAnimationFrame(() => requestAnimationFrame(resolve));
+      if (${condition}) return ${refreshSurface ? "resolve()" : twoFrames};
       if (performance.now() > deadline) return reject(new Error("View smoke DOM timeout: " + ${JSON.stringify(condition)} +
         "; " + JSON.stringify({ checked: document.querySelector(".readiness-check")?.title,
           deviceCode: !!document.querySelector(".readiness-code"), now: Date.now(),
@@ -101,6 +104,14 @@ async function rendered(window: BrowserWindow, condition: string): Promise<void>
     };
     check();
   })`);
+  if (refreshSurface) {
+    // A surface copy keeps Chromium 156 from throttling the hidden window's frame waits.
+    await webContents.capturePage(
+      { x: 0, y: 0, width: 1, height: 1 },
+      { stayHidden: true, stayAwake: true },
+    );
+    await webContents.executeJavaScript(`new Promise(resolve => ${twoFrames})`);
+  }
 }
 
 /**
