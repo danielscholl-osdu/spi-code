@@ -384,16 +384,12 @@ it("scopes the macOS signing secrets to its packaging step and signs Windows by 
       SPI_CODE_WIN_SIGNING_ENDPOINT: `\${{ vars.SPI_CODE_WIN_SIGNING_ENDPOINT }}`,
       SPI_CODE_WIN_SIGNING_ACCOUNT: `\${{ vars.SPI_CODE_WIN_SIGNING_ACCOUNT }}`,
       SPI_CODE_WIN_SIGNING_PROFILE: `\${{ vars.SPI_CODE_WIN_SIGNING_PROFILE }}`,
+      SPI_CODE_WIN_SIGNING_CLIENT_ID: `\${{ vars.AZURE_CLIENT_ID }}`,
+      SPI_CODE_WIN_SIGNING_TENANT_ID: `\${{ vars.AZURE_TENANT_ID }}`,
     },
     run: "pnpm run package:win",
   });
-  const login = winSteps[winIndex - 1] as { uses?: string; with?: Record<string, unknown> };
-  expect(login.uses).toMatch(/^azure\/login@[0-9a-f]{40}$/u);
-  expect(login.with).toEqual({
-    "client-id": `\${{ vars.AZURE_CLIENT_ID }}`,
-    "tenant-id": `\${{ vars.AZURE_TENANT_ID }}`,
-    "allow-no-subscriptions": true,
-  });
+  expect(winSteps.some((step) => step.uses?.startsWith("azure/login@"))).toBe(false);
   const rest = release.clone();
   rest.deleteIn(["jobs", "build-mac", "steps", index, "env"]);
   rest.toJS(); // An alias to any removed value is now unresolved.

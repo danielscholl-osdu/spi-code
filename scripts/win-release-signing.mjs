@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { signerEnvironmentKeys } from "./win-sign-hook.mjs";
 
 export const winSigningSettingKeys = {
   publisherName: "SPI_CODE_WIN_PUBLISHER",
   endpoint: "SPI_CODE_WIN_SIGNING_ENDPOINT",
-  codeSigningAccountName: "SPI_CODE_WIN_SIGNING_ACCOUNT",
-  certificateProfileName: "SPI_CODE_WIN_SIGNING_PROFILE",
+  account: "SPI_CODE_WIN_SIGNING_ACCOUNT",
+  profile: "SPI_CODE_WIN_SIGNING_PROFILE",
+  clientId: "SPI_CODE_WIN_SIGNING_CLIENT_ID",
+  tenantId: "SPI_CODE_WIN_SIGNING_TENANT_ID",
 };
 
 /**
- * @typedef {{publisherName: string, endpoint: string, codeSigningAccountName: string,
- *   certificateProfileName: string}} WinSigningSettings
+ * @typedef {{publisherName: string, endpoint: string, account: string, profile: string,
+ *   clientId: string, tenantId: string}} WinSigningSettings
  */
 
 /** @param {NodeJS.ProcessEnv} env @returns {WinSigningSettings} */
@@ -32,14 +36,35 @@ export function winSigningSettings(env) {
 }
 
 /**
- * Builder options for the release: Trusted Signing on the files electron-builder signs, except
- * Microsoft's sandbox executor, which keeps its own signature. The token comes from the job's
- * federated Azure CLI sign-in.
+ * What the signing hook reads, and the job's ID token request it trades for an Azure token.
+ * @param {WinSigningSettings} settings
+ * @param {NodeJS.ProcessEnv} inherited
+ */
+export function winSignerEnvironment(settings, inherited) {
+  /** @type {NodeJS.ProcessEnv} */
+  const env = {};
+  for (const [name, key] of Object.entries(signerEnvironmentKeys))
+    env[key] = settings[/** @type {keyof WinSigningSettings} */ (name)];
+  for (const key of ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]) {
+    const value = inherited[key];
+    assert(value?.trim(), `Windows release packaging requires ${key}`);
+    env[key] = value;
+  }
+  return env;
+}
+
+/**
+ * Builder options for the release: the signing hook on the files electron-builder signs, except
+ * Microsoft's sandbox executor, which keeps its own signature.
  * @param {WinSigningSettings} settings
  */
 export function winReleaseOptions(settings) {
   return {
-    azureSignOptions: { ...settings },
+    signtoolOptions: {
+      sign: fileURLToPath(new URL("./win-sign-hook.mjs", import.meta.url)),
+      publisherName: [settings.publisherName],
+      signingHashAlgorithms: ["sha256"],
+    },
     signExts: ["!wxc-exec.exe"],
     forceCodeSigning: true,
     verifyUpdateCodeSignature: true,

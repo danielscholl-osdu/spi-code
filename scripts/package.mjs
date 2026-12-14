@@ -25,6 +25,7 @@ import { assertMxcEvidence } from "./packaged-mxc.mjs";
 import { generateNotices } from "./third-party-notices.mjs";
 import {
   winReleaseOptions,
+  winSignerEnvironment,
   winSigningSettingKeys,
   winSigningSettings,
 } from "./win-release-signing.mjs";
@@ -88,7 +89,11 @@ export function packagingEnvironment(inherited, macRelease = false) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...inherited };
   for (const key of Object.keys(env)) {
-    if (/^(?:CSC_|WIN_CSC_|APPLE_|AZURE_|SPI_CODE_WIN_(?:PUBLISHER|SIGNING_))/iu.test(key))
+    if (
+      /^(?:CSC_|WIN_CSC_|APPLE_|AZURE_|ACTIONS_ID_TOKEN_REQUEST_|SPI_CODE_(?:SIGNER_|WIN_(?:PUBLISHER|SIGNING_)))/iu.test(
+        key,
+      )
+    )
       delete env[key];
     if (macRelease && /^(?:DEBUG|NODE_DEBUG(?:_NATIVE)?|NODE_OPTIONS)$/iu.test(key))
       delete env[key];
@@ -784,8 +789,11 @@ export async function packageDesktop(platform = process.platform) {
   const winSigning = winRelease ? winSigningSettings(process.env) : undefined;
   const builderEnv = packagingEnvironment(process.env, macRelease);
   for (const key of macSigningKeys) delete process.env[key];
+  if (winSigning) Object.assign(builderEnv, winSignerEnvironment(winSigning, process.env));
   for (const key of Object.values(winSigningSettingKeys)) delete process.env[key];
-  const env = macRelease ? packagingEnvironment(process.env) : builderEnv;
+  for (const key of ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"])
+    if (winRelease) delete process.env[key];
+  const env = macRelease || winRelease ? packagingEnvironment(process.env) : builderEnv;
   const root = fileURLToPath(new URL("..", import.meta.url));
   const desktop = /** @type {Manifest} */ (
     await (async () =>

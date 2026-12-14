@@ -10,19 +10,23 @@ import {
   electronBuilderConfig,
   packagingEnvironment,
 } from "./package.mjs";
-import { winSigningSettings } from "./win-release-signing.mjs";
+import { winSignerEnvironment, winSigningSettings } from "./win-release-signing.mjs";
 
 const settingsEnv = {
   SPI_CODE_WIN_PUBLISHER: "Fixture Publisher",
   SPI_CODE_WIN_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net",
   SPI_CODE_WIN_SIGNING_ACCOUNT: "fixture-account",
   SPI_CODE_WIN_SIGNING_PROFILE: "fixture-profile",
+  SPI_CODE_WIN_SIGNING_CLIENT_ID: "fixture-client",
+  SPI_CODE_WIN_SIGNING_TENANT_ID: "fixture-tenant",
 };
 const settings = {
   publisherName: "Fixture Publisher",
   endpoint: "https://eus.codesigning.azure.net",
-  codeSigningAccountName: "fixture-account",
-  certificateProfileName: "fixture-profile",
+  account: "fixture-account",
+  profile: "fixture-profile",
+  clientId: "fixture-client",
+  tenantId: "fixture-tenant",
 };
 
 describe("Windows release environment", () => {
@@ -32,12 +36,31 @@ describe("Windows release environment", () => {
         ...settingsEnv,
         AZURE_CLIENT_ID: "fixture-client",
         azure_tenant_id: "fixture-tenant",
+        ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.example/?v=1",
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture-bearer",
+        SPI_CODE_SIGNER_CLIENT_ID: "fixture-client",
         PATH: "/",
       }),
     ).toEqual({ PATH: "/", CSC_IDENTITY_AUTO_DISCOVERY: "false" });
   });
 
-  it("reads the four signing settings", () => {
+  it("hands the signing hook its settings and the job's ID token request", () => {
+    const request = {
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.example/?v=1",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture-bearer",
+    };
+    expect(winSignerEnvironment(settings, { ...request, PATH: "/" })).toEqual({
+      SPI_CODE_SIGNER_ENDPOINT: "https://eus.codesigning.azure.net",
+      SPI_CODE_SIGNER_ACCOUNT: "fixture-account",
+      SPI_CODE_SIGNER_PROFILE: "fixture-profile",
+      SPI_CODE_SIGNER_CLIENT_ID: "fixture-client",
+      SPI_CODE_SIGNER_TENANT_ID: "fixture-tenant",
+      ...request,
+    });
+    expect(() => winSignerEnvironment(settings, {})).toThrow("ACTIONS_ID_TOKEN_REQUEST_URL");
+  });
+
+  it("reads the six signing settings", () => {
     expect(winSigningSettings(settingsEnv)).toEqual(settings);
   });
 
@@ -58,7 +81,7 @@ describe("Windows release environment", () => {
 });
 
 describe("Windows release builder config", () => {
-  it("signs with Trusted Signing, checks the update publisher and keeps Microsoft's executor", async () => {
+  it("signs through the hook, checks the update publisher and keeps Microsoft's executor", async () => {
     const desktop = JSON.parse(
       await readFile(new URL("../apps/desktop/package.json", import.meta.url), "utf8"),
     );
@@ -69,7 +92,11 @@ describe("Windows release builder config", () => {
     const { DebugLogger } = await import("builder-util");
     await validateConfiguration(config, new DebugLogger(false));
     expect(config.win).toMatchObject({
-      azureSignOptions: settings,
+      signtoolOptions: {
+        sign: expect.stringMatching(/win-sign-hook\.mjs$/u),
+        publisherName: ["Fixture Publisher"],
+        signingHashAlgorithms: ["sha256"],
+      },
       signExts: ["!wxc-exec.exe"],
       forceCodeSigning: true,
       verifyUpdateCodeSignature: true,
@@ -79,7 +106,7 @@ describe("Windows release builder config", () => {
   it("leaves the unsigned smoke build without signing options", () => {
     const config = electronBuilderConfig({ build: {} }, true, "/win");
     expect(config).toHaveProperty("win");
-    expect("win" in config && config.win).not.toHaveProperty("azureSignOptions");
+    expect("win" in config && config.win).not.toHaveProperty("signtoolOptions");
   });
 });
 

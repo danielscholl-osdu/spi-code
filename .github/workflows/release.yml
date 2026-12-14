@@ -146,12 +146,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build application
         run: pnpm run build
-      - name: Sign in to Azure for Trusted Signing
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          allow-no-subscriptions: true
       - name: Sign and smoke the Windows build
         id: package-win
         env:
@@ -164,6 +158,8 @@ jobs:
           SPI_CODE_WIN_SIGNING_ENDPOINT: ${{ vars.SPI_CODE_WIN_SIGNING_ENDPOINT }}
           SPI_CODE_WIN_SIGNING_ACCOUNT: ${{ vars.SPI_CODE_WIN_SIGNING_ACCOUNT }}
           SPI_CODE_WIN_SIGNING_PROFILE: ${{ vars.SPI_CODE_WIN_SIGNING_PROFILE }}
+          SPI_CODE_WIN_SIGNING_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          SPI_CODE_WIN_SIGNING_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
         run: pnpm run package:win
       - name: Measure assets and check Windows signing
         env:
