@@ -365,9 +365,9 @@ export function isolatedGet(
 const PROXY = /_proxy$/i;
 
 /** Blanks every proxy variable in this process, and sets NO_PROXY to everything, so no request
- * the recorder makes in process goes through a proxy, under Bun as under Node. Blanked, not
- * deleted: Bun keeps its own copy of the environment, which an assignment reaches and a delete
- * does not. gh and glab still get the proxies the recorder started with. */
+ * the recorder makes in process goes through a proxy, under Bun as under Node. Bun 1.3.13
+ * honors blank assignments and retains deleted proxy values. Bun 1.4.5's fetch honors both
+ * assignments and deletions. gh and glab still get the proxies the recorder started with. */
 export function isolateFromProxies(env: NodeJS.ProcessEnv = process.env): void {
   for (const name of Object.keys(env)) if (PROXY.test(name)) env[name] = "";
   env.NO_PROXY = "*";
