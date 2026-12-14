@@ -36,8 +36,7 @@ import {
 
 const NOW = new Date("2026-11-05T12:00:00Z");
 const RECORDER = fileURLToPath(new URL("./record-sweep.ts", import.meta.url));
-const bunVersion = spawnSync("bun", ["--version"], { encoding: "utf8" });
-const BUN = bunVersion.status === 0;
+const BUN = spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0;
 const execFileAsync = promisify(execFile);
 
 /** A self-signed certificate for 127.0.0.1, good to 2126, and its key: the local HTTPS server's,
@@ -650,38 +649,91 @@ describe("group-scoped reads", () => {
     const dir = mkdtempSync(join(tmpdir(), "spi-code-record-bun-"));
     outs.push(dir);
     const script = join(dir, "get.ts");
+    const proxyNames = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].flatMap((name) => [
+      name,
+      name.toLowerCase(),
+    ]);
     writeFileSync(
       script,
       [
         `import { isolatedGet, isolateFromProxies } from ${JSON.stringify(RECORDER)};`,
-        `if (process.argv[2] === "isolate") isolateFromProxies();`,
-        "const url = new URL(process.argv[3]);",
-        "const answered = await isolatedGet(url, AbortSignal.timeout(10_000)).catch(String);",
-        "console.log(JSON.stringify(answered));",
+        "const [mode, target, transport] = process.argv.slice(2);",
+        'if (mode === "isolate") isolateFromProxies();',
+        "const url = new URL(target);",
+        "const signal = AbortSignal.timeout(10_000);",
+        'const answer = transport === "fetch"',
+        "  ? await fetch(url, { signal }).then(async (response) => ({",
+        "      status: response.status,",
+        '      type: response.headers.get("content-type"),',
+        "      body: await response.text(),",
+        '    })).catch(() => "rejected")',
+        "  : await isolatedGet(url, signal).catch(String);",
+        `const proxyEnv = Object.fromEntries(${JSON.stringify([
+          ...proxyNames,
+          "NO_PROXY",
+          "no_proxy",
+        ])}.map((name) => [name, process.env[name]]));`,
+        "console.log(JSON.stringify({ version: Bun.version, answer, proxyEnv }));",
       ].join("\n"),
     );
     const via = `http://proxy-user:proxy-pass@127.0.0.1:${proxyPort}`;
-    const env: NodeJS.ProcessEnv = { ...process.env, ...SIGNED_IN, NO_PROXY: "", no_proxy: "" };
-    for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]) {
-      env[name] = via;
-      env[name.toLowerCase()] = via;
-    }
+    const proxyEnv = Object.fromEntries(proxyNames.map((name) => [name, via]));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...SIGNED_IN,
+      ...proxyEnv,
+      NO_PROXY: "",
+      no_proxy: "",
+    };
     const issues = `http://127.0.0.1:${port}/api/v4/groups/x/issues`;
-    const run = async (mode: string, url = issues) =>
-      JSON.parse((await execFileAsync("bun", [script, mode, url], { env, cwd: dir })).stdout);
+    const run = async (mode: "plain" | "isolate", url = issues, transport = "node:http") =>
+      JSON.parse(
+        (await execFileAsync("bun", [script, mode, url, transport], { env, cwd: dir })).stdout,
+      ) as {
+        version: string;
+        answer: Awaited<ReturnType<Get>> | string;
+        proxyEnv: Record<string, string>;
+      };
+    const viaProxy = { reachedProxy: true, originRequests: 0, answer: "rejected" };
+    const direct = {
+      reachedProxy: false,
+      originRequests: 1,
+      answer: { status: 200, type: "application/json", body: "[]" },
+    };
     try {
-      const version = bunVersion.stdout.trim();
-      const answer = await run("plain");
+      const plainFetch = await run("plain", issues, "fetch");
+      expect(
+        { reachedProxy: proxied > 0, originRequests: seen.length, answer: plainFetch.answer },
+        `Bun ${plainFetch.version}: unisolated fetch routing`,
+      ).toEqual(viaProxy);
+      expect(
+        plainFetch.proxyEnv,
+        `Bun ${plainFetch.version}: unisolated proxy environment`,
+      ).toEqual({ ...proxyEnv, NO_PROXY: "", no_proxy: "" });
+      seen.length = 0;
+      proxied = 0;
+
+      const isolatedFetch = await run("isolate", issues, "fetch");
+      expect(
+        { reachedProxy: proxied > 0, originRequests: seen.length, answer: isolatedFetch.answer },
+        `Bun ${isolatedFetch.version}: isolated fetch routing`,
+      ).toEqual(direct);
+      expect(
+        isolatedFetch.proxyEnv,
+        `Bun ${isolatedFetch.version}: isolated proxy environment`,
+      ).toEqual({
+        ...Object.fromEntries(proxyNames.map((name) => [name, ""])),
+        NO_PROXY: "*",
+        no_proxy: "*",
+      });
+      seen.length = 0;
+      proxied = 0;
+
+      const { version, answer } = await run("plain");
       const control = {
         reachedProxy: proxied > 0,
         originRequests: seen.length,
         answer: typeof answer === "string" && answer.startsWith("Error: ") ? "rejected" : answer,
-      };
-      const viaProxy = { reachedProxy: true, originRequests: 0, answer: "rejected" };
-      const direct = {
-        reachedProxy: false,
-        originRequests: 1,
-        answer: { status: 200, type: "application/json", body: "[]" },
       };
       let expected = [viaProxy, direct];
       if (version === "1.3.13") expected = [viaProxy];
@@ -689,7 +741,11 @@ describe("group-scoped reads", () => {
       expect(expected, `Bun ${version}: unisolated node:http request`).toContainEqual(control);
       seen.length = 0;
       proxied = 0;
-      expect(await run("isolate")).toEqual({ status: 200, type: "application/json", body: "[]" });
+      expect((await run("isolate")).answer).toEqual({
+        status: 200,
+        type: "application/json",
+        body: "[]",
+      });
       expect(proxied).toBe(0);
       expect(seen).toHaveLength(1);
       for (const name of CREDENTIAL_HEADERS) expect(seen[0]?.[name]).toBeUndefined();
@@ -700,7 +756,7 @@ describe("group-scoped reads", () => {
       const cut = await cutting({ "content-length": "10" }, "[]");
       try {
         const url = `http://127.0.0.1:${cut.port}/api/v4/groups/x/issues`;
-        expect(await run("isolate", url)).toBe("Error: response cut short");
+        expect((await run("isolate", url)).answer).toBe("Error: response cut short");
       } finally {
         await closing(cut.server);
       }
