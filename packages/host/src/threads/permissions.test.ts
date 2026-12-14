@@ -182,6 +182,19 @@ it.each(["supervised", "auto-accept-edits"] as const)(
   },
 );
 
+it("denies read-only shell requests in both modes", async () => {
+  const paths = workspace();
+  const shell = {
+    ...(request("shell") as Extract<PermissionRequest, { kind: "shell" }>),
+    readOnly: true,
+  };
+  for (const mode of ["supervised", "auto-accept-edits"] as const) {
+    await expect(
+      askingPermission(paths, () => undefined, { mode })(shell, { sessionId: "fixture" }),
+    ).resolves.toEqual({ kind: "reject" });
+  }
+});
+
 it.each(["supervised", "auto-accept-edits"] as const)(
   "denies bypasses and path grants in %s mode",
   async (mode) => {
