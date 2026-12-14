@@ -216,7 +216,7 @@ export function createGitHubUpdater(
       : new NsisUpdater(undefined, appAdapter);
   const transport = new ReleaseExecutor((info, callback) => updater.emit("login", info, callback));
 
-  // These 6.8.9 internals connect the real provider, HTTP executor and cache.
+  // These 6.8.12 internals connect the real provider, HTTP executor and cache.
   const internals = updater as unknown as {
     httpExecutor: ReleaseExecutor;
     configOnDisk: { value: Promise<unknown> };
