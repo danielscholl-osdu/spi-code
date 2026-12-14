@@ -152,7 +152,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-describe.sequential("SPI teardown between cases", () => {
+describe("SPI teardown between cases", () => {
   it("installs complete typed spies and replaces the stub during the case", async () => {
     const harness = installSpi();
     cleanups.push(harness.restore);
