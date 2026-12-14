@@ -5,3 +5,14 @@ packages:
 onlyBuiltDependencies:
   - electron
   - esbuild
+
+overrides:
+  "@electron/asar>glob": 14.0.6
+  "@electron/universal>minimatch": 11.0.10
+  "@malept/cross-spawn-promise>cross-spawn": 7.1.1
+  "app-builder-lib>minimatch": 11.0.10
+  "app-builder-lib>tar": 8.0.2
+  "builder-util>cross-spawn": 7.1.1
+  "happy-dom>ws": 8.23.0
+  "node-gyp>tar": 8.0.2
+  "rimraf>glob": 14.0.6
