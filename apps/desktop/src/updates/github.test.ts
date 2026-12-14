@@ -18,7 +18,7 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "win32")(
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "spi-update-"));
     try {
-      // Electron 44's entry point installs the pinned binary on first use.
+      // Electron's entry point installs the pinned binary on first use.
       const executable: string = createRequire(import.meta.url)("electron");
       const env = Object.fromEntries(
         Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "ELECTRON_RUN_AS_NODE"),

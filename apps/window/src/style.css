@@ -12,7 +12,7 @@ body { margin: 0; background: var(--surface); color: var(--text); font: var(--te
 .shell { position: relative; display: grid; grid-template-columns: var(--sidebar-col) minmax(0, 1fr) var(--panel-col); grid-template-rows: var(--pane-header-height) minmax(0, 1fr); height: 100dvh; --toggle-x: 12px; }
 /* Each pane draws its own part of one top row; the empty space in every part drags the window. */
 :is(.centre-row, .sidebar-top, .shell[data-right-presentation="inline"] .panel-tabs) { -webkit-app-region: drag; }
-/* Electron 44 inherits app-region; children reset to initial so they add no drag rectangles of their own. */
+/* Electron 45 inherits app-region; children reset to initial so they add no drag rectangles of their own. */
 :is(.centre-row, .sidebar-top, .panel-tabs) > * { -webkit-app-region: initial; }
 /* Electron subtracts no-drag rectangles in document order, so a later drag part needs a hole where the earlier sidebar toggle sits. */
 :is(.centre-row, .sidebar-top, .panel-tabs) :is(button, select, input, textarea, a, label, summary), .toggle-room, .sidebar-toggle { -webkit-app-region: no-drag; }

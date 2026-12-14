@@ -1,6 +1,8 @@
 # Download evidence for desktop updates
 
-The 6.8.9 adapter observes Electron's HTTP requests because GitHubProvider wraps the latest-release error in an error message. The only current-version result without version metadata requires a complete, nonempty Atom feed and a direct 404 from GitHub's latest-release endpoint. GitHub's endpoint supplies the pre-release decision because a release marked pre-release can have a numeric tag.
+The 6.8.12 adapter observes Electron's HTTP requests because GitHubProvider wraps the latest-release error in an error message. The only current-version result without version metadata requires a complete, nonempty Atom feed and a direct 404 from GitHub's latest-release endpoint. GitHub's endpoint supplies the pre-release decision because a release marked pre-release can have a numeric tag.
+
+electron-updater's Windows verifier accepts an installer when PowerShell cannot run `ConvertTo-Json`; this is byte-identical in 6.8.9 and 6.8.12. The app's own sha512 check still applies.
 
 MacUpdater verifies SHA-512 and emits the receipt for a full ZIP. SPI Code leaves Squirrel.Mac untouched until the host stops, then opens a fresh loopback feed for native signature verification.
 

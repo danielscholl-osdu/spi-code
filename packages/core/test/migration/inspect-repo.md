@@ -15,7 +15,7 @@ branches, by exact match on a watched repository's name.
 pinned rib, not core. No existing oracle or manifest was regenerated.
 
 Generation extracted `git archive 59d6895` into disposable scratch, linked the
-rib's installed dependencies, and ran Bun 1.4.5 with `TZ=UTC`, `LC_ALL=C`, a
+rib's installed dependencies, and ran Bun 1.3.13 with `TZ=UTC`, `LC_ALL=C`, a
 scratch `KEELSON_HOME` and the pinned services fixture. It imported the pinned
 `test/harness.ts`, `model/index.ts` and `boards/repo.ts`; no forge calls were
 made, and the rib checkout was unchanged afterwards. At `2026-10-12T21:58:30Z`

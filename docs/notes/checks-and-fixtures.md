@@ -7,6 +7,11 @@ requires Bun 1.3.13 or newer for the record-sweep proxy tests.
 
 Development requires Node 24 or newer, matching `engines` in `package.json`, and pnpm 12 (the exact pnpm version is in `package.json`).
 
+Changing `pnpm-lock.yaml` on a machine whose registry is configured through a proxy
+needs care: pnpm 12 records that feed's tarball URLs and sha1 integrity for the
+entries it resolves. Remove the tarball fields before committing because CI refuses
+them; spicode-stqx is where the residual integrity policy is settled.
+
 `pnpm run build` compiles all six workspaces; `pnpm run lint`, `pnpm run typecheck`,
 `pnpm run test` and `pnpm run check:headers` run individual checks. Vitest discovers
 `src/**/*.test.{ts,tsx}` in each workspace, `packages/core/test/**/*.test.ts` and

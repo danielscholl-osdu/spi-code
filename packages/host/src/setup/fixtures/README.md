@@ -1,8 +1,8 @@
 Recorded tool output.
 
 - Real output: `gh-login-device.txt` (gh 2.103.3, isolated config, aborted after the code),
-  `gh-status-signed-out.txt`, `glab-status-signed-out.txt` and `glab-status-rejected.txt` (pinned
-  glab 1.74.0, isolated config, bogus token).
+  `gh-status-signed-out.txt`, `glab-status-signed-out.txt` and `glab-status-rejected.txt` (glab
+  1.74.0, pinned when captured, isolated config, bogus token).
 - `gh-login-device-color.txt` is real gh 2.103.3 output with `GH_FORCE_TTY=1` and
   `CLICOLOR_FORCE=1` set (isolated config, aborted after the code), with the code replaced by the
   one in `gh-login-device.txt`.

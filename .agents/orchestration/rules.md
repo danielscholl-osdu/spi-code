@@ -71,10 +71,19 @@ A test is code the next redesign has to rewrite. Write the ones that guard behav
 ## This machine
 
 - The shell is zsh. A word starting with `=` is expanded as a command path, so quote it (`echo "====="`).
-- The repository requires pnpm 12.27.0. A machine whose own pnpm is 10 must run
-  `pnpm self-update 12.27.0` from outside the repository before installing a pinned tree.
+- The repository requires pnpm 12.27.0. A pnpm 12 install switches to the
+  `package.json` pin on its own. On macOS, a machine whose own pnpm is 10 must run
+  `pnpm self-update 12.27.0` from outside the repository; that route is unproven on
+  Windows. Going back from a pnpm 12 install to a pnpm 10 pin in the same worktree
+  requires removing `node_modules` first.
 - A fresh worktree has no `node_modules` and no built packages: `pnpm install --frozen-lockfile && pnpm build` before anything else.
-- Node 26.13.1 and Bun 1.3.13, ahead of Homebrew's:
-  `export PATH="$HOME/.local/share/fnm/node-versions/v26.13.1/installation/bin:$HOME/.bun/bin:$PATH"`
+- Mac: Node 26.15.0, Bun 1.3.13 by default with Bun 1.4.5 at
+  `~/.bun-1.4.5/bin`, pnpm 12.27.0 and bd 1.4.0. Put the pinned Node and default Bun
+  ahead of Homebrew's:
+  `export PATH="$HOME/.local/share/fnm/node-versions/v26.15.0/installation/bin:$HOME/.bun/bin:$PATH"`
+- Surface: Node 26.15.0 at `%USERPROFILE%\.node-26.15.0\node.exe` while the
+  default remains 26.12.1; Bun 1.4.5, pnpm 12.29.0 from winget and bd 1.4.0.
+  Developer Mode is off, so symlink tests fail with `EPERM` there and are not a
+  branch's fault.
 - After main moves under you, run `pnpm install --frozen-lockfile` before checking.
 - Fixture regeneration: `pnpm build && TZ=UTC node scripts/watch-snapshot.mjs && pnpm biome check --write && pnpm biome format --write --files-max-size=4000000 fixtures/watch/snapshot-1106.json`; `snapshot-1106.json` is over Biome's 1 MiB limit, so the check alone skips it. Commit only `fixtures/watch/snapshot-1106.json` and `inspect-1106.json`; the other snapshots are git-ignored in `fixtures/watch/generated`, which `scripts/check` and packaging regenerate with `node scripts/watch-generated.mjs`. Run that after `pnpm build` before a single test file that reads them.
