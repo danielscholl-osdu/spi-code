@@ -1,6 +1,6 @@
 # Recorded rib baseline
 
-Run `node scripts/rib-baseline.mjs` from this worktree with Bun **1.3.13**, Git and tar
+Run `node scripts/rib-baseline.mjs` from this worktree with Bun **1.4.5**, Git and tar
 installed. It exports `59d6895` from `/Users/danielscholl/keelson/keelson-rib-spi`
 to a fresh temporary directory, installs the archived lockfile there and deletes
 the export afterward. No install, edits or worktree operations run in either

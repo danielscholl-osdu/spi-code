@@ -2,7 +2,8 @@
 
 How the checks are put together, the window's text rules, time formatting, fixture regeneration, the shifted-clock pass and the license notices.
 
-When Bun is on PATH, `scripts/check` requires Bun 1.3.13 or newer for the record-sweep proxy tests.
+The local rib tools use Bun 1.4.5. When Bun is on PATH, `scripts/check` still
+requires Bun 1.3.13 or newer for the record-sweep proxy tests.
 
 Development requires Node 24 or newer, matching `engines` in `package.json`, and pnpm 10 (the exact pnpm version is in `package.json`).
 

@@ -165,7 +165,7 @@ export function baseline() {
     /** @type {import("node:child_process").ExecFileSyncOptionsWithStringEncoding} */
     const options = { cwd: exported, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 };
     const bunVersion = execFileSync("bun", ["--version"], options).trim();
-    assert.equal(bunVersion, "1.3.13", "The baseline requires bun 1.3.13");
+    assert.equal(bunVersion, "1.4.5", "The baseline requires bun 1.4.5");
     execFileSync("bun", ["install", "--frozen-lockfile"], options);
     for (const name of ["facts", "releases", "services", "rollout"]) {
       json(
