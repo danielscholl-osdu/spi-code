@@ -42,6 +42,18 @@ const updatePublisher = {
   repo: "spi-code",
 };
 
+/** @param {string[]} entries */
+export function assertWorkspaceAsarEntries(entries) {
+  const nested = entries.filter(
+    (entry) => entry.replaceAll("\\", "/").split("/node_modules/@spi-code/").length > 2,
+  );
+  assert.equal(
+    nested.length,
+    0,
+    `Packaged asar contains nested @spi-code packages:\n${nested.join("\n")}`,
+  );
+}
+
 /** @param {NodeJS.ProcessEnv} inherited */
 export function packageTimeScale(inherited) {
   const raw = inherited.SPI_CODE_PACKAGE_TIME_SCALE;
@@ -566,6 +578,19 @@ export async function stageWorkspace(root, stage) {
   await cp(join(root, "pnpm-workspace.yaml"), join(stage, "pnpm-workspace.yaml"));
 }
 
+/** @param {string} stage */
+export async function pruneWorkspaceForPackage(stage) {
+  await Promise.all(
+    runtimePackages.map((name) =>
+      rm(join(stage, "packages", name, "node_modules", "@spi-code"), {
+        recursive: true,
+        force: true,
+      }),
+    ),
+  );
+  await rm(join(stage, "pnpm-workspace.yaml"), { force: true });
+}
+
 /** @param {string} root @param {string} stage @param {NodeJS.Platform} platform */
 export async function stageIconAssets(root, stage, platform) {
   const build = join(stage, "build");
@@ -829,6 +854,7 @@ export async function packageDesktop(platform = process.platform) {
     });
     await stageWorkspace(root, stage);
     process.stdout.write(installProductionDependencies(stage, env));
+    await pruneWorkspaceForPackage(stage);
     await stageMxcBinaries(stage, platform);
     await stageIconAssets(root, stage, platform);
     /** @type {Manifest[]} */
@@ -943,6 +969,13 @@ export async function packageDesktop(platform = process.platform) {
     }
     const bundle = windows ? extracted : join(extracted, "SPI Code.app/Contents");
     const resources = join(bundle, windows ? "resources" : "Resources");
+    const asarEntries = pnpm(["exec", "asar", "list", join(resources, "app.asar")], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    assertWorkspaceAsarEntries(String(asarEntries).trim().split(/\r?\n/u));
     await assertPackagedUpdateConfig(resources, winSigning?.publisherName);
     const installer = windows
       ? join(artifacts, (await readdir(artifacts)).find((name) => name.endsWith(".exe")) ?? "")

@@ -19,6 +19,7 @@ import {
   assertPackagedUpdateConfig,
   assertUpdateMetadata,
   assertWindowsIconResources,
+  assertWorkspaceAsarEntries,
   electronBuilderConfig,
   icnsFrameSizes,
   icoFrameSizes,
@@ -27,6 +28,7 @@ import {
   packagedVersion,
   packageTimeout,
   packageTimeScale,
+  pruneWorkspaceForPackage,
   removeStaging,
   stageIconAssets,
   stageMxcBinaries,
@@ -796,6 +798,45 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
     installProductionDependencies(stage, { ...process.env, CI: "false" });
     expect(await readFile(join(stage, "pnpm-lock.yaml"), "utf8")).toBe(lockfile);
     expect(await readFile(join(stage, "pnpm-workspace.yaml"), "utf8")).toBe(workspace);
+  });
+
+  it("removes runtime workspace links and metadata while retaining the root links", async () => {
+    const stage = await mkdtemp(join(tmpdir(), "spi-package-workspace-links-"));
+    fixtures.push(stage);
+    const rootScope = join(stage, "node_modules/@spi-code");
+    await mkdir(rootScope, { recursive: true });
+    await writeFile(join(rootScope, "root"), "root");
+    await writeFile(join(stage, "pnpm-workspace.yaml"), "packages: []\n");
+    for (const name of ["contracts", "core", "tools", "threads", "host"]) {
+      const nested = join(stage, "packages", name, "node_modules/@spi-code/core");
+      await mkdir(nested, { recursive: true });
+      await writeFile(join(nested, "package.json"), "{}");
+    }
+
+    await pruneWorkspaceForPackage(stage);
+
+    expect(await readFile(join(rootScope, "root"), "utf8")).toBe("root");
+    await expect(readFile(join(stage, "pnpm-workspace.yaml"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    for (const name of ["contracts", "core", "tools", "threads", "host"]) {
+      await expect(
+        readFile(join(stage, "packages", name, "node_modules/@spi-code/core/package.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  });
+
+  it("rejects nested @spi-code packages in an asar listing", () => {
+    const roots = ["contracts", "core", "tools", "threads", "host"].map(
+      (name) => `/node_modules/@spi-code/${name}`,
+    );
+    expect(() => assertWorkspaceAsarEntries(roots)).not.toThrow();
+    expect(() =>
+      assertWorkspaceAsarEntries([
+        ...roots,
+        "/node_modules/@spi-code/host/node_modules/@spi-code/contracts/package.json",
+      ]),
+    ).toThrow("Packaged asar contains nested @spi-code packages");
   });
 
   it.each([
