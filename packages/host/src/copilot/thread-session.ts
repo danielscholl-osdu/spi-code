@@ -297,6 +297,8 @@ export async function openSandboxedThread(
     permissions: { sandbox: policy, onRequest: permission },
   };
   const { resumeId } = options;
+  const requireResumeProof =
+    resumeId !== undefined && backend !== undefined && workspace.clonePath !== undefined;
   const session =
     resumeId === undefined
       ? await openWithin("session creation", () => client.createSession(config), runtimeSignal)
@@ -304,7 +306,10 @@ export async function openSandboxedThread(
           "session resume",
           () => client.resumeSession(resumeId, { ...config, continuePendingWork: false }),
           runtimeSignal,
-        );
+        ).catch((error: unknown) => {
+          if (!requireResumeProof || runtimeSignal?.aborted) throw error;
+          throw new SandboxProofBlocked("The stored Copilot session could not reopen.");
+        });
   const update = async (
     params: Parameters<typeof session.rpc.options.update>[0],
     deadline?: number,
@@ -857,9 +862,17 @@ export async function openSandboxedThread(
 
   try {
     await openProof(performance.now() + (windows ? windowsProofMs : openingProofMs));
+    const checkedState = currentState();
+    if (requireResumeProof && checkedState.kind === "not-confined")
+      throw new SandboxProofBlocked(sandboxFailureMessage(checkedState));
     if (preflights && state.kind === "not-confined") recordFailure(state, false);
   } catch (error) {
     await disconnect();
+    if (requireResumeProof && isSandboxProofBlocked(error)) {
+      throw new SandboxProofBlocked(
+        `The stored Copilot session could not reopen. ${error.message}`,
+      );
+    }
     throw error;
   }
 

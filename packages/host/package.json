@@ -15,8 +15,8 @@
     "probe:copilot": "pnpm run build && node dist/copilot/probe.js"
   },
   "dependencies": {
-    "@microsoft/copilot-sdk": "2.0.2",
-    "@microsoft/mxc-sdk": "1.1.0",
+    "@microsoft/copilot-sdk": "2.0.9",
+    "@microsoft/mxc-sdk": "1.2.0",
     "@spi-code/contracts": "workspace:*",
     "@spi-code/core": "workspace:*",
     "@spi-code/threads": "workspace:*",

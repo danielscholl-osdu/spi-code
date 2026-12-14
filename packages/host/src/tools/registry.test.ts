@@ -289,7 +289,7 @@ const requests: PermissionRequest[] = [
     operation: "run",
     phases: [],
   },
-  { kind: "extension-permission-access", extensionName: "test", capabilities: ["shell"] },
+  { kind: "extension-launch", extensionName: "test" },
   { kind: "extension-env-access", extensionName: "test", environmentVariables: ["TOKEN"] },
 ];
 

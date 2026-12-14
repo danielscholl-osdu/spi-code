@@ -9,7 +9,11 @@ import { generateNotices } from "./third-party-notices.mjs";
 
 const fixtures: string[] = [];
 
-async function fixture(license = "MIT", text = "Copyright fixture author\nPermission granted.") {
+async function fixture(
+  license = "MIT",
+  text = "Copyright fixture author\nPermission granted.",
+  name = "fixture",
+) {
   const root = await mkdtemp(join(tmpdir(), "spi-notices-"));
   fixtures.push(root);
   const dependency = join(root, "node_modules/fixture");
@@ -25,7 +29,7 @@ async function fixture(license = "MIT", text = "Copyright fixture author\nPermis
   );
   await writeFile(
     join(dependency, "package.json"),
-    JSON.stringify({ name: "fixture", version: "1.0.0", license }),
+    JSON.stringify({ name, version: "1.0.0", license }),
   );
   if (text) await writeFile(join(dependency, "LICENSE"), text);
   return root;
@@ -58,6 +62,33 @@ it("fails when a bundled dependency has no license text", async () => {
     "fixture@1.0.0: missing license text",
   );
 });
+
+it.each(["@microsoft/copilot-sdk", "@microsoft/copilot-sdk-darwin-arm64"])(
+  "uses the archive's own MIT license when supplied by %s",
+  async (name) => {
+    const root = await fixture("MIT", "SDK archive MIT text", name);
+    const text = await generateNotices([root], "44.10.0");
+    expect(text).toContain(
+      `## ${name}@1.0.0\n\nLicense: MIT\n\n### LICENSE\n\nSDK archive MIT text`,
+    );
+    expect(text).not.toContain("Copyright GitHub, Inc.");
+  },
+);
+
+it.each(["@microsoft/copilot-sdk", "@microsoft/copilot-sdk-win32-x64"])(
+  "adds the vendored SDK MIT text if %s supplies only component licenses",
+  async (name) => {
+    const root = await fixture("MIT", "", name);
+    const directory = join(root, "node_modules/fixture/prebuilds/win32-x64");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "Component.LICENSE.txt"), "Component license text");
+    const text = await generateNotices([root], "44.10.0");
+    expect(text).toContain(
+      `## ${name}@1.0.0\n\nLicense: MIT\n\nMIT License\n\nCopyright GitHub, Inc.`,
+    );
+    expect(text).toContain("Component license text");
+  },
+);
 
 it("fails when a dependency has an empty license or only an attribution notice", async () => {
   const root = await fixture("MIT", "  \n");

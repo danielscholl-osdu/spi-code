@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { register } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SessionEvent } from "@microsoft/copilot-sdk";
@@ -23,13 +23,13 @@ import {
 } from "../packages/host/build/traces/relations.js";
 import {
   type HostOp,
-  installedSdkVersion,
   readTrace,
   SCENARIOS,
   type Scenario,
   type TraceOp,
   tracePath,
 } from "../packages/host/build/traces/trace.js";
+import { probeReport } from "../packages/host/dist/copilot/probe-report.js";
 import { CopilotRuntime } from "../packages/host/dist/copilot/runtime.js";
 import { attachHostPort } from "../packages/host/dist/process/port.js";
 import { WatchRoutes, watchFleet } from "../packages/host/dist/process/routes.js";
@@ -56,7 +56,10 @@ if (args.includes("--help") || named.some((name) => !SCENARIOS.includes(name as 
   process.exit(args.includes("--help") ? 0 : 2);
 }
 const chosen = (named.length ? named : SCENARIOS) as readonly Scenario[];
-const sdk = installedSdkVersion();
+const report = probeReport({ copilot: true });
+const { sdk } = report;
+console.log(JSON.stringify(report));
+if (sdk === "not read") process.exit(1);
 const turnTimeoutMs = 180_000;
 const scope = "partition";
 const host = new URL("../packages/host/", import.meta.url).href;
@@ -194,7 +197,7 @@ function recording(runtime: CopilotRuntime, recorder: Recorder) {
 type Live = Awaited<ReturnType<typeof liveHarness>>;
 
 async function liveHarness(tokens: Set<string>) {
-  const directory = await mkdtemp(join(await realpath(tmpdir()), "spi-copilot-trace-"));
+  const directory = await mkdtemp(join(await realpath(homedir()), ".spi-copilot-trace-"));
   const storePath = join(directory, "runs.sqlite");
   openStore(storePath).close();
   const db = new DatabaseSync(storePath);

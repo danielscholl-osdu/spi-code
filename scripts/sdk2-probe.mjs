@@ -23,6 +23,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
+import { probeReport } from "../packages/host/dist/copilot/probe-report.js";
 import { buildAuthEnvironment, buildClientOptions } from "../packages/host/dist/copilot/runtime.js";
 import { buildSandboxConfig, quoteShell } from "../packages/host/dist/copilot/sandbox.js";
 import { captureLoginShellPath, ghAuthToken } from "../packages/host/dist/env/shell-environment.js";
@@ -46,7 +47,7 @@ import { askingPermission } from "../packages/host/dist/threads/permissions.js";
 /** @typedef {"passed" | "failed" | "inconclusive" | "not run"} Verdict */
 /** @typedef {{result: Verdict, control: unknown, evidence: any}} Row */
 /** @typedef {{result: "passed" | "failed" | "not observed" | "not run", control: unknown, evidence: any}} Control */
-/** @typedef {{sdk: string, os: string, osRelease: string, arch: string, node: string, rows: Record<number, Row>, setupError?: Exception, shutdown?: Attempt<void>}} Report */
+/** @typedef {ReturnType<typeof probeReport> & {os: string, osRelease: string, arch: string, node: string, rows: Record<number, Row>, setupError?: Exception, shutdown?: Attempt<void>}} Report */
 
 const exec = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -1879,7 +1880,7 @@ async function main() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "spicode-sdk2-probe-")));
   /** @type {Report} */
   const report = {
-    sdk: "2.0.2",
+    ...probeReport({ copilot: true, mxc: true }),
     os: platform(),
     osRelease: release(),
     arch: process.arch,

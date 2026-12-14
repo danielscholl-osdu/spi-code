@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CopilotClient, RuntimeConnection, type ToolResultObject } from "@microsoft/copilot-sdk";
+import { probeReport } from "../packages/host/dist/copilot/probe-report.js";
 import { buildClientOptions } from "../packages/host/dist/copilot/runtime.js";
 import { modelOutputRedactor } from "../packages/threads/dist/index.js";
 
@@ -192,7 +193,16 @@ async function probe() {
       const nonzero = await runShell(client, cwd, "cat probe-fixture.txt >&2; exit 7", token);
       const failure = await runShell(client, cwd, "cat probe-fixture.txt", token, true);
       console.log(
-        JSON.stringify({ success, nonzeroExit: nonzero, validationFailure: failure }, null, 2),
+        JSON.stringify(
+          {
+            ...probeReport({ copilot: true }),
+            success,
+            nonzeroExit: nonzero,
+            validationFailure: failure,
+          },
+          null,
+          2,
+        ),
       );
       const [ok] = success.completions;
       const [exited] = nonzero.completions;

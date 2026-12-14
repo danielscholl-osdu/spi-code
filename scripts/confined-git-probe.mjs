@@ -12,6 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { KNOWN_SERVICES } from "../packages/core/dist/index.js";
+import { probeReport } from "../packages/host/dist/copilot/probe-report.js";
 import { PrivilegedGit } from "../packages/host/dist/scopes/git.js";
 import { ScopeRegistry } from "../packages/host/dist/scopes/registry.js";
 import { ScopeWorkspaces } from "../packages/host/dist/scopes/workspace.js";
@@ -117,6 +118,7 @@ try {
     { name: "Probe", email: "probe@example.invalid" },
     { all: true },
   );
+  console.log(JSON.stringify(probeReport({ mxc: true })));
   console.log(`platform: ${process.platform} ${process.arch}, ${git(root, "--version")}`);
   console.log("commit result:", JSON.stringify({ ...result, data: undefined }));
   console.log(`HEAD: ${before.slice(0, 12)} -> ${git(worktree, "rev-parse", "HEAD").slice(0, 12)}`);

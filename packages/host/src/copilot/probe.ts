@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CopilotClient, type CopilotSession, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { captureLoginShellPath, ghAuthToken } from "../env/shell-environment.js";
+import { probeReport } from "./probe-report.js";
 import {
   buildAuthEnvironment,
   buildClientOptions,
@@ -118,7 +119,7 @@ async function probe() {
   const root = await mkdtemp(join(tmpdir(), "spicode-copilot-"));
   const appDataDir = join(root, "app-data");
   const home = join(root, "home");
-  const report: Record<string, unknown> = { tokenSource: "gh", sdk: "2.0.2" };
+  const report: Record<string, unknown> = { ...probeReport({ copilot: true }), tokenSource: "gh" };
   const secrets: string[] = [];
   let runtime: CopilotRuntime | undefined;
   try {

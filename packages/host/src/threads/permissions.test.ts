@@ -94,10 +94,9 @@ function request(kind: string): PermissionRequest {
         operation: "run",
         phases: [],
       } as PermissionRequest;
-    case "extension-permission-access":
+    case "extension-launch":
       return {
         ...common,
-        capabilities: [],
         extensionName: "fixture",
       } as PermissionRequest;
     case "extension-env-access":
@@ -134,7 +133,7 @@ it.each(Object.entries(PERMISSION_POLICY))(
       hook: ["deny", "deny"],
       "extension-management": ["deny", "deny"],
       workflow: ["deny", "deny"],
-      "extension-permission-access": ["deny", "deny"],
+      "extension-launch": ["deny", "deny"],
       "extension-env-access": ["deny", "deny"],
     } as const;
     const row = probe[kind as keyof typeof probe];
@@ -144,10 +143,13 @@ it.each(Object.entries(PERMISSION_POLICY))(
   },
 );
 
-it("denies a kind the current SDK does not define", () => {
-  expect(permissionDecision("sdk-added-later", "supervised")).toBe("deny");
-  expect(permissionDecision("sdk-added-later", "auto-accept-edits")).toBe("deny");
-});
+it.each(["sdk-added-later", "extension-permission-access"])(
+  "denies %s when the current SDK does not define it",
+  (kind) => {
+    expect(permissionDecision(kind, "supervised")).toBe("deny");
+    expect(permissionDecision(kind, "auto-accept-edits")).toBe("deny");
+  },
+);
 
 it.each(["supervised", "auto-accept-edits"] as const)(
   "applies every SDK kind in %s mode",

@@ -29,7 +29,7 @@ export const PERMISSION_POLICY = Object.freeze({
   hook: { supervised: "deny", "auto-accept-edits": "deny" },
   "extension-management": { supervised: "deny", "auto-accept-edits": "deny" },
   workflow: { supervised: "deny", "auto-accept-edits": "deny" },
-  "extension-permission-access": { supervised: "deny", "auto-accept-edits": "deny" },
+  "extension-launch": { supervised: "deny", "auto-accept-edits": "deny" },
   "extension-env-access": { supervised: "deny", "auto-accept-edits": "deny" },
 } satisfies Record<PermissionKind, Record<AccessMode, PermissionDecision>>);
 

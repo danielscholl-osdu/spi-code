@@ -17,7 +17,7 @@ const PERMISSION_KINDS = {
   hook: true,
   "extension-management": true,
   workflow: true,
-  "extension-permission-access": true,
+  "extension-launch": true,
   "extension-env-access": true,
 } satisfies Record<CopilotPermissionKind, true>;
 

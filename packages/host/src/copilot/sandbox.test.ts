@@ -27,6 +27,9 @@ import type {
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import capture from "../../test/fixtures/sandbox-sdk-2.0.2.json" with { type: "json" };
+import currentSdkState from "../../test/fixtures/sandbox-sdk-2.0.9-state.json" with {
+  type: "json",
+};
 import { windowsConfinementSwitch } from "../scopes/windows-confinement.js";
 import { askingPermission } from "../threads/permissions.js";
 import {
@@ -831,6 +834,17 @@ describe("Copilot sandbox preflight and proof", () => {
     },
   );
 
+  it("reports a stored scoped session that the SDK cannot open", async () => {
+    const runtime = makeRuntime(root, paths);
+    runtime.client.resumeSession.mockRejectedValueOnce(new Error("session not found"));
+    await expect(runtime.open("session-prior")).rejects.toMatchObject({
+      name: "SandboxProofBlocked",
+      message: "The stored Copilot session could not reopen.",
+    });
+    expect(runtime.client.createSession).not.toHaveBeenCalled();
+    expect(runtime.session.send).not.toHaveBeenCalled();
+  });
+
   it.for([
     [
       "unsupported",
@@ -1062,12 +1076,30 @@ describe("Copilot sandbox preflight and proof", () => {
     await thread.release();
   });
 
+  it("accepts the untouched choice revision reported by the current SDK", async () => {
+    const runtime = makeRuntime(root, paths);
+    const getState = runtime.session.rpc.sandbox.getState;
+    const read = getState.getMockImplementation();
+    getState.mockImplementation(async () => ({
+      ...(read ? await read() : runtime.snapshot()),
+      choiceRevision: currentSdkState.choiceRevision,
+    }));
+    const thread = await runtime.open("session-prior");
+    expect(thread.sandbox).toEqual(confined);
+    await thread.release();
+  });
+
   const badState = [
     ["wrong configSource", (state: Snapshot) => ({ ...state, configSource: "host" })],
     ["session opt-out", (state: Snapshot) => ({ ...state, disabledForSession: true })],
     ["auto-approval", (state: Snapshot) => ({ ...state, autoApproveBypass: true })],
     ["session override", (state: Snapshot) => ({ ...state, sessionOverride: false })],
     ["extra choice", (state: Snapshot) => ({ ...state, optOut: false })],
+    [
+      "advanced choice revision",
+      (state: Snapshot) => ({ ...state, choiceRevision: currentSdkState.choiceRevision + 1 }),
+    ],
+    ["malformed choice revision", (state: Snapshot) => ({ ...state, choiceRevision: null })],
     ["missing choice", ({ sessionOverride: _, ...state }: Snapshot) => state],
     ["missing identity", ({ incarnation: _, ...state }: Snapshot) => state],
     ["wrong identity type", (state: Snapshot) => ({ ...state, revision: "3" })],
@@ -1136,11 +1168,18 @@ describe("Copilot sandbox preflight and proof", () => {
     "rejects a contradiction before the SDK returns the session (%s)",
     async (resumeId) => {
       const runtime = makeRuntime(root, paths, "early-contradiction");
-      const thread = await runtime.open(resumeId);
-      expect(thread.sandbox).toMatchObject(attestationFailure);
+      if (resumeId) {
+        await expect(runtime.open(resumeId)).rejects.toThrow(
+          "The stored Copilot session could not reopen.",
+        );
+        expect(runtime.session.disconnect).toHaveBeenCalledOnce();
+      } else {
+        const thread = await runtime.open();
+        expect(thread.sandbox).toMatchObject(attestationFailure);
+        await thread.release();
+      }
       expect(runtime.session.rpc.tools.execute).not.toHaveBeenCalled();
       expect(runtime.session.rpc.options.update).toHaveBeenLastCalledWith(customUpdate);
-      await thread.release();
     },
   );
 

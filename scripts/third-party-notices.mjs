@@ -87,25 +87,21 @@ export async function generateNotices(packageRoots, electronVersion) {
         ),
       );
       let hasLicense = files.some((file) => /licen[cs]e/i.test(file));
-      // These pinned npm archives omit their project's MIT notice.
       if (
         (pkg.name === "@microsoft/copilot-sdk" ||
           /^@microsoft\/copilot-sdk-(darwin|linux|linuxmusl|win32)-/.test(pkg.name)) &&
-        pkg.version === "2.0.2" &&
-        pkg.license === "MIT"
+        pkg.license === "MIT" &&
+        !files.some((file) => /^licen[cs]e(?:[._-]mit)?(?:\.(?:txt|md|rst))?$/i.test(file))
       ) {
         texts.unshift(await readFile(join(root, "scripts/licenses/copilot-sdk-MIT.txt"), "utf8"));
         hasLicense = true;
       } else if (pkg.name === "lazy-val" && pkg.version === "1.0.5" && pkg.license === "MIT") {
         texts.unshift(await readFile(join(root, "scripts/licenses/lazy-val-MIT.txt"), "utf8"));
         hasLicense = true;
-      } else if (
-        pkg.name.startsWith("@koromix/koffi-") &&
-        ["3.2.1", "3.3.7"].includes(pkg.version) &&
-        pkg.license === "MIT"
-      ) {
+      } else if (pkg.name.startsWith("@koromix/koffi-") && pkg.license === "MIT" && !hasLicense) {
         const koffi = parent;
-        if (!koffi || (await manifest(koffi)).version !== pkg.version)
+        const source = koffi ? await manifest(koffi) : undefined;
+        if (!koffi || source?.name !== "koffi" || source.version !== pkg.version)
           throw new Error(`${id}: no matching koffi license source`);
         texts.unshift(await readFile(join(koffi, "LICENSE.txt"), "utf8"));
         hasLicense = true;

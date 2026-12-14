@@ -548,6 +548,7 @@ export function checkSandboxState(
     return invalid;
   if (
     !isDeepStrictEqual(choices, {
+      ...("choiceRevision" in choices ? { choiceRevision: 0 } : {}),
       configSource: "unattributed",
       disabledForSession: false,
       autoApproveBypass: false,

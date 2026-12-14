@@ -184,7 +184,8 @@ describe("release packaging", () => {
   const sdk = "node_modules/@microsoft/copilot-sdk-darwin-arm64";
   const unpacked = "Contents/Resources/app.asar.unpacked";
   const prebuilds = `${sdk}/prebuilds/darwin-arm64`;
-  const native = ["copilot-runtime", "runtime.node", "libOneAuthInterop.dylib"];
+  const oneAuth = "libMicrosoftAuthClientCore.dylib";
+  const native = ["copilot-runtime", "copilot-launcher", "runtime.node", oneAuth];
   const outside = [
     `${sdk}/prebuilds/darwin-arm64-other/copilot-runtime`,
     `${sdk}/plugins/computer-use/computer-use-mcp`,
@@ -253,9 +254,10 @@ describe("release packaging", () => {
           expect(result.stderr).toMatch(/^TeamIdentifier=VEKTX9H2N7$/mu);
         }
         expect(run(), "original vendor signature").toMatchObject({ status: 0, stderr: "" });
-        sign("libOneAuthInterop.dylib");
+        sign(oneAuth);
         expect(run(), "only OneAuth re-signed").toMatchObject({ status: 0, stderr: "" });
         sign("runtime.node");
+        sign("copilot-launcher");
         const ciEntitlements = fileURLToPath(
           import.meta.resolve("app-builder-lib/templates/entitlements.mac.plist"),
         );
@@ -272,7 +274,7 @@ describe("release packaging", () => {
         async (oneAuthSignature, { skip }) => {
           const { source, layout, run, sign } = await copilotLayout();
           const addon = join(layout, "runtime.node");
-          await cp(join(source, "libOneAuthInterop.dylib"), addon);
+          await cp(join(source, oneAuth), addon);
           const canaryLoaded = /runtime\.node is missing export .*: dlsym failed/u;
           const libraryRejected = { status: 1, stderr: /runtime\.node: dlopen failed/u };
           expect(
@@ -291,7 +293,7 @@ describe("release packaging", () => {
 
           await cp(join(source, "runtime.node"), addon);
           sign("runtime.node");
-          if (oneAuthSignature === "ad-hoc") sign("libOneAuthInterop.dylib");
+          if (oneAuthSignature === "ad-hoc") sign(oneAuth);
           expect(run()).toMatchObject(libraryRejected);
         },
       );

@@ -382,7 +382,12 @@ it.each([
   const denied = readTrace(version, "denied-read");
   const sent = denied.find((op) => op.op === "sent");
   const reply = readTrace(version, "denied-write").find(
-    (op) => op.op === "event" && op.event.type === "assistant.message",
+    (op) =>
+      op.op === "event" &&
+      op.event.type === "assistant.message" &&
+      !op.event.agentId &&
+      op.event.data.content.trim() &&
+      !op.event.data.toolRequests?.length,
   );
   const replyEvent = reply?.op === "event" ? reply.event : undefined;
   if (!sent || replyEvent?.type !== "assistant.message") {

@@ -103,7 +103,7 @@ For PS-03, a GitLab source read that fails because glab is missing or signed out
 
 ## Copilot runtime
 
-The host drives Copilot through `@microsoft/copilot-sdk` 2.0.2. Keelson's Copilot provider already handles most session hazards and is the reference (appendix B).
+The host drives Copilot through `@microsoft/copilot-sdk` 2.0.9. Keelson's Copilot provider already handles most session hazards and is the reference (appendix B).
 
 | ID | Requirement | Milestone | Verified by |
 |---|---|---|---|
@@ -475,7 +475,7 @@ Each row names where a capability already exists and what SPI Code does with it.
 | Pre and post tool hooks | Keelson `copilot/hooks-shim.ts` (140) | **Reference** | For run logging (RN-07) |
 | SDK sandbox mapping | Keelson `copilot/sandbox.ts` (113) `toCopilotSandboxConfig` | **Reference** | The thread's `sandboxConfig` (CT-07) |
 | Auth probe | Keelson `copilot/registration.ts` (72) | **Port** | Seat check (ST-06) |
-| Agent runtime | `@microsoft/copilot-sdk` 2.0.2, `dist/types.d.ts`; `SandboxConfig` in `dist/generated/rpc.d.ts` | **Depend** | MIT; ships `docs/` with examples |
+| Agent runtime | `@microsoft/copilot-sdk` 2.0.9, `dist/types.d.ts`; `SandboxConfig` in `dist/generated/rpc.d.ts` | **Depend** | MIT; ships `docs/` with examples |
 | Sandbox for host-run commands | `@microsoft/mxc-sdk` | **Depend** | The host's own `git add` and `git commit` and the fork scripts it spawns (CT-07, CT-11, CT-16); Windows 11 minimum and its required telemetry; listed in the third-party notices (NF-08) |
 | Durable ops with cursor reads | Keelson `apps/server/src/op-store.ts` (302) `createOpStore`, `OpStatus`; `op-tools.ts` (255); `packages/shared/src/memory.ts` lines 402 to 431 | **Emulate** | Keelson uses `bun:sqlite`; SPI Code uses `node:sqlite` |
 | Client effects from actions | Keelson `packages/shared/src/rib.ts` `ribClientEffectSchema`, around line 961 | **Emulate** | Open a Today row, a popover, a run or a thread |
