@@ -649,7 +649,8 @@ export async function assertWindowsIconResources(entries, expected, expectedGrou
 /** @param {string} icon @param {Buffer} expected @param {number} expectedGroupId */
 async function assertEmbeddedWindowsIcon(icon, expected, expectedGroupId) {
   const { NtExecutable, NtExecutableResource } = await import("resedit");
-  const executable = NtExecutable.from(await readFile(icon));
+  // The release build is signed; this only reads the resources.
+  const executable = NtExecutable.from(await readFile(icon), { ignoreCert: true });
   const resources = NtExecutableResource.from(executable);
   await assertWindowsIconResources(resources.entries, expected, expectedGroupId, basename(icon));
 }
