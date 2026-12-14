@@ -1,7 +1,7 @@
 # Rib test migration
 
 CO-04 baseline: keelson-rib-spi `59d6895d140e9482ed788a3307177855d10883f0`,
-Bun 1.3.13. Counts come from `fixtures/rib-59d6895/test-count.json`: 28 files,
+Bun 1.4.5. Counts come from `fixtures/rib-59d6895/test-count.json`: 28 files,
 469 tests, 2,219 assertions, no failures or skips.
 
 The destination is the M1 plan, not a claim that every file has moved. `core`
