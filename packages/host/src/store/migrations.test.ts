@@ -221,7 +221,14 @@ describe("the v6 snapshot migration", () => {
     const before = bytes();
     expect(before).toBeGreaterThan(120 * 64 * 1024);
 
+    const statements: string[] = [];
+    const execute = DatabaseSync.prototype.exec;
+    vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) {
+      statements.push(sql);
+      execute.call(this, sql);
+    });
     db = openStore(path);
+    expect(statements.filter((sql) => /VACUUM/i.test(sql))).toHaveLength(1);
     try {
       expect(db.prepare("SELECT * FROM facts_snapshots ORDER BY cursor").all()).toEqual(latest);
       expect(db.prepare("SELECT COUNT(*) AS count FROM snapshots_shown").get()?.count).toBe(0);
@@ -241,12 +248,7 @@ describe("the v6 snapshot migration", () => {
       db.close();
     }
 
-    const statements: string[] = [];
-    const execute = DatabaseSync.prototype.exec;
-    vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) {
-      statements.push(sql);
-      execute.call(this, sql);
-    });
+    statements.length = 0;
     openStore(path).close();
     expect(statements.filter((sql) => /VACUUM/i.test(sql))).toEqual([]);
   });

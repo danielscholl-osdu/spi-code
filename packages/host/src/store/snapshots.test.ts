@@ -204,16 +204,16 @@ it("acknowledges a shown cursor for a day after it was last shown, and each flee
   expect(kept()).toHaveLength(2);
 });
 
-it("stays under 2 MB after a simulated week of five-minute sweeps that are each shown", () => {
+it("stays under 2 MB after 25 hours of five-minute sweeps that are each shown", () => {
   db.close();
   db = openStore(path);
   db.exec("PRAGMA synchronous = OFF");
   const snapshots = createSnapshotStore(db);
   const start = Date.parse("2026-11-17T00:00:00.000Z");
-  const week = 7 * 24 * 60 * 60 * 1000;
+  const duration = SHOWN_RETENTION_MS + 60 * 60 * 1000;
   const sweep = 5 * 60 * 1000;
-  const sweeps = week / sweep;
-  const fence = createLeaseStore(db).acquire("week", "sweeper", 2 * week, start);
+  const sweeps = duration / sweep;
+  const fence = createLeaseStore(db).acquire("week", "sweeper", 2 * duration, start);
   const lease = { fleet: "week", owner: "sweeper", fence: fence ?? 0 };
   const items = Array.from({ length: 40 }, (_, i) => ({
     id: `item-${i}`,

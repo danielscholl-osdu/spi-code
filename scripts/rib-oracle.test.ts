@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { verifyOracle } from "./rib-oracle.js";
 
 const directory = fileURLToPath(new URL("../fixtures/rib-59d6895/oracle/", import.meta.url));
 const classes = [
@@ -48,6 +49,10 @@ function verify(directory: string) {
 }
 
 describe("frozen rib payload oracle", () => {
+  it("verifies the committed payloads against the render settings", () => {
+    expect(verifyOracle(directory).bun).toBe("1.4.5");
+  });
+
   it("verifies every committed payload and all ten inspector classes without Bun", () => {
     const manifest = verify(directory);
     expect(Object.keys(manifest.files).filter((name) => name.startsWith("inspect/"))).toEqual(

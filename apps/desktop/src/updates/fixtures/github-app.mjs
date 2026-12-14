@@ -148,6 +148,7 @@ const transport = async (request) => {
     return Response.error();
   }
   if (pathname === `${releasePath}.atom`) {
+    if (feed.atomStatus) return new Response("unavailable", { status: feed.atomStatus });
     if (feed.atomBody !== undefined) return new Response(feed.atomBody);
     let body = atomFixture.replaceAll("VERSION", feed.atomVersion ?? feed.version);
     if (feed.empty) body = body.replace(/ {2}<entry>[\s\S]*?<\/entry>\n/u, "");
@@ -160,6 +161,7 @@ const transport = async (request) => {
         latestRelease = resolve;
       });
     if (feed.latest === "drop") return Response.error();
+    if (feed.latest === "self") return Response.redirect(request.url);
     if (feed.latest === "redirect404") return Response.redirect(`${origin}/unrelated`);
     if (feed.latest === "http") return Response.redirect("http://github.com/unrelated");
     if (typeof feed.latest === "number")
@@ -711,6 +713,18 @@ const rows = {
     } finally {
       net.request = request;
     }
+  },
+  async releaseFeedHttpError() {
+    resetFeed({ atomStatus: 503 });
+    const update = machine();
+    await update.check();
+    assert.deepEqual(update.state(), error("release feed returned HTTP 503"));
+  },
+  async latestRedirectLoop() {
+    resetFeed({ atomVersion: "9.0.0-rc.1", latest: "self" });
+    const update = machine();
+    await update.check();
+    assert.equal(update.state().status, "error");
   },
   async proxy407(partition) {
     let connects = 0;
