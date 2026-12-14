@@ -71,6 +71,8 @@ A test is code the next redesign has to rewrite. Write the ones that guard behav
 ## This machine
 
 - The shell is zsh. A word starting with `=` is expanded as a command path, so quote it (`echo "====="`).
+- The repository requires pnpm 12.27.0. A machine whose own pnpm is 10 must run
+  `pnpm self-update 12.27.0` from outside the repository before installing a pinned tree.
 - A fresh worktree has no `node_modules` and no built packages: `pnpm install --frozen-lockfile && pnpm build` before anything else.
 - Node 26.13.1 and Bun 1.3.13, ahead of Homebrew's:
   `export PATH="$HOME/.local/share/fnm/node-versions/v26.13.1/installation/bin:$HOME/.bun/bin:$PATH"`

@@ -243,7 +243,7 @@ it("reads the time zone scripts/check started in", () => {
       );
       expect(shiftedOutput).toContain("expires at a fixed future date");
       expect(shiftedOutput).toContain("reads the time zone scripts/check started in");
-      expect(shiftedOutput).toMatch(/ELIFECYCLE\s+Test failed/);
+      expect(shiftedOutput).toMatch(/\[ELIFECYCLE\]\s+Test failed/u);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

@@ -563,10 +563,7 @@ export async function stageWorkspace(root, stage) {
     await cp(join(root, directory, "package.json"), join(stage, directory, "package.json"));
   }
   await cp(join(root, "pnpm-lock.yaml"), join(stage, "pnpm-lock.yaml"));
-  await writeFile(
-    join(stage, "pnpm-workspace.yaml"),
-    `${await readFile(join(root, "pnpm-workspace.yaml"), "utf8")}\nnodeLinker: hoisted\n`,
-  );
+  await cp(join(root, "pnpm-workspace.yaml"), join(stage, "pnpm-workspace.yaml"));
 }
 
 /** @param {string} root @param {string} stage @param {NodeJS.Platform} platform */

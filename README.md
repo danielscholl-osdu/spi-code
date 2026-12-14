@@ -71,7 +71,8 @@ SPI Code checks GitHub Releases while it runs and downloads a newer release in t
 
 ## Build from source
 
-You need Node 24 or later and pnpm 10.
+You need Node 24 or later and pnpm 12. A machine whose own pnpm is 10 must run
+`pnpm self-update 12.27.0` from outside the repository before installing this tree.
 
 ```sh
 pnpm install

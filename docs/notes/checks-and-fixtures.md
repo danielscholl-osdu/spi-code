@@ -5,7 +5,7 @@ How the checks are put together, the window's text rules, time formatting, fixtu
 The local rib tools use Bun 1.4.5. When Bun is on PATH, `scripts/check` still
 requires Bun 1.3.13 or newer for the record-sweep proxy tests.
 
-Development requires Node 24 or newer, matching `engines` in `package.json`, and pnpm 10 (the exact pnpm version is in `package.json`).
+Development requires Node 24 or newer, matching `engines` in `package.json`, and pnpm 12 (the exact pnpm version is in `package.json`).
 
 `pnpm run build` compiles all six workspaces; `pnpm run lint`, `pnpm run typecheck`,
 `pnpm run test` and `pnpm run check:headers` run individual checks. Vitest discovers

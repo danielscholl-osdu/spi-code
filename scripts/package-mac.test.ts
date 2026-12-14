@@ -591,10 +591,9 @@ describe("production staging", () => {
         JSON.stringify({ name: directory.replaceAll("/", "-"), version: "1.0.0" }),
       );
     }
-    await writeFile(
-      join(root, "pnpm-workspace.yaml"),
-      "packages:\n  - apps/*\n  - modules/*\n  - '!modules/ignored'\n",
-    );
+    const workspace =
+      "packages:\n  - apps/*\n  - modules/*\n  - '!modules/ignored'\nnodeLinker: hoisted\n";
+    await writeFile(join(root, "pnpm-workspace.yaml"), workspace);
     const lockfile = `lockfileVersion: '9.0'
 
 settings:
@@ -606,7 +605,7 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
     await writeFile(join(root, "pnpm-lock.yaml"), lockfile);
     const stage = join(root, "stage");
     await stageWorkspace(root, stage);
-    return { stage, lockfile };
+    return { stage, lockfile, workspace };
   }
 
   it.each(["darwin", "win32"] as const)("stages the checked-in %s icon", async (platform) => {
@@ -784,8 +783,8 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
     for (const path of keep) expect(await readFile(join(stage, path), "utf8")).toBe(path);
   });
 
-  it("installs a copied workspace lockfile without rewriting it", async () => {
-    const { stage, lockfile } = await fixture();
+  it("installs copied pnpm files without rewriting them", async () => {
+    const { stage, lockfile, workspace } = await fixture();
     for (const directory of ["apps/example", "modules/plugin"]) {
       expect(
         JSON.parse(await readFile(join(stage, directory, "package.json"), "utf8")),
@@ -796,6 +795,7 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
     });
     installProductionDependencies(stage, { ...process.env, CI: "false" });
     expect(await readFile(join(stage, "pnpm-lock.yaml"), "utf8")).toBe(lockfile);
+    expect(await readFile(join(stage, "pnpm-workspace.yaml"), "utf8")).toBe(workspace);
   });
 
   it.each([

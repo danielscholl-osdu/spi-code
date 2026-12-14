@@ -6,7 +6,8 @@ How `package:mac` and `package:win` stage the app, what the smoke captures and m
 staging and installs production dependencies with `--frozen-lockfile` before
 adapting the manifests for electron-builder. A manifest/lockfile mismatch fails
 packaging. Manifest discovery uses pnpm's workspace patterns and exclusions rather
-than a separate directory list. The packaged smoke test runs the app extracted from
+than a separate directory list. Since pnpm 12 reads `nodeLinker` only from
+`pnpm-workspace.yaml`, staging copies that file unchanged. The packaged smoke test runs the app extracted from
 the generated ZIP, including the shipped runtime handshake, rather than the
 builder's app directory.
 Set `SPI_CODE_PACKAGE_TIME_SCALE` to a number from 1 through 10 on a slower

@@ -2,9 +2,15 @@ packages:
   - apps/*
   - packages/*
 
-onlyBuiltDependencies:
-  - electron
-  - esbuild
+nodeLinker: hoisted
+saveExact: true
+
+allowBuilds:
+  electron: true
+  electron-winstaller: false
+  esbuild: true
+  koffi: false
+  node-pty: false
 
 overrides:
   "@electron/asar>glob": 14.0.6
