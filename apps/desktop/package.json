@@ -22,8 +22,8 @@
   "dependencies": {
     "@spi-code/contracts": "workspace:*",
     "@spi-code/host": "workspace:*",
-    "builder-util-runtime": "9.7.0",
-    "electron-updater": "6.8.9",
+    "builder-util-runtime": "9.7.1",
+    "electron-updater": "6.8.12",
     "sax": "1.6.1",
     "semver": "7.8.6"
   },
@@ -100,7 +100,7 @@
     "@spi-code/core": "workspace:*",
     "@types/sax": "1.2.7",
     "@types/semver": "7.8.0",
-    "electron": "44.12.1",
+    "electron": "45.6.1",
     "electron-builder": "26.18.1"
   }
 }
