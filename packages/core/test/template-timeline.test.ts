@@ -392,15 +392,21 @@ describe("the timeline", () => {
           { service: "one", marker: sha("d") },
           { service: "two", marker: sha("e") },
           { service: "gone" },
+          { service: "stale", marker: sha("a") },
         ],
       } as unknown as TemplateModel,
       facts: history(),
+      current: new Set(["one", "two", "gone"]),
     });
     expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=2 forks"]);
-    expect(built.timeline?.notRead).toEqual([{ service: "gone", reason: "not read" }]);
-    expect(built.todo).toEqual({
-      rows: [{ kind: "fork", name: "gone", tone: "not-read", status: "not read" }],
-    });
+    expect(built.timeline?.notRead).toEqual([
+      { service: "gone", reason: "not read" },
+      { service: "stale", reason: "not read" },
+    ]);
+    expect(built.todo.rows.map(({ name, tone, status }) => [name, tone, status])).toEqual([
+      ["gone", "not-read", "not read"],
+      ["stale", "not-read", "not read"],
+    ]);
   });
 
   test("past its node budget, runs of commits no fork sits on fold into one", () => {
@@ -575,6 +581,23 @@ describe("Next move", () => {
       } as Partial<RolloutFork>),
     ]);
     expect(built.todo.rows[0]?.status).toBe(status);
+  });
+
+  test("a fork with no PR held by the environment says so, and syncing forks count their links", () => {
+    const syncing = (id: number) => ({
+      validation: { text: "running", tone: "run", url: `https://github.com/x/actions/runs/${id}` },
+    });
+    const built = build([
+      fork("held", "Deliver", "a", {
+        validation: { text: "env", tone: "idle" },
+      } as Partial<RolloutFork>),
+      fork("one", "Deliver", "c", syncing(1) as Partial<RolloutFork>),
+      fork("two", "Deliver", "c", syncing(2) as Partial<RolloutFork>),
+    ]);
+    expect(built.todo.rows.map(({ name, status, links }) => [name, status, links])).toEqual([
+      ["held", "no PR · environment held", undefined],
+      ["2 forks", "syncing", "2 links"],
+    ]);
   });
 
   test("with every fork released there is no move to make", () => {

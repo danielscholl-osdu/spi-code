@@ -554,6 +554,9 @@ export function rolloutVisual({
     rollout: model.rollout,
     template: model.template,
     facts: facts.template.data,
+    current: new Set(
+      forks.filter(({ stage }) => stage === "current" || stage === "verified").map(({ service }) => service),
+    ),
   });
   const projection = model.rollout
     ? { ...rolloutProjection(model.rollout), ...drawn }

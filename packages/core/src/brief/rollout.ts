@@ -447,8 +447,10 @@ function labelPosition(label: string): { tag: string; ahead: number } | undefine
 
 function rolloutStatus(r: RolloutModel) {
   const status = rolloutState(r);
-  const moving = status.state !== "not-read" && status.state !== "current" && status.state !== "ready";
-  return { ...status, ...(moving && r.started ? { started: r.started } : {}) };
+  const moving = status.state === "stopped" || status.state === "held" || status.state === "rolling";
+  // Before the first sync runs, the rollout began when its target landed.
+  const started = moving ? r.started : status.state === "ready" ? status.since : undefined;
+  return { ...status, ...(started ? { started } : {}) };
 }
 
 function rolloutState(r: RolloutModel) {

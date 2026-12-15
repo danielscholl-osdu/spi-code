@@ -67,11 +67,11 @@ interface Standing {
   onLatest: boolean;
 }
 
-function settledStanding(row: TemplateRow): Standing {
+function settledStanding(row: TemplateRow, current: ReadonlySet<string>): Standing {
   const base = { service: row.service, marker: row.marker, row };
-  return row.marker === undefined
-    ? { ...base, tone: "not-read", why: "not read", onLatest: false }
-    : { ...base, tone: "current", onLatest: true };
+  return row.marker !== undefined && current.has(row.service)
+    ? { ...base, tone: "current", onLatest: true }
+    : { ...base, tone: "not-read", why: "not read", onLatest: false };
 }
 
 function standing(fork: RolloutFork, row: TemplateRow | undefined): Standing {
@@ -421,10 +421,11 @@ function forkRow(one: Standing, rollout: RolloutModel | undefined): TodoRow {
     !syncing && rollout?.schedule.templateOpeners.includes(fork.service)
       ? rollout.schedule.template
       : undefined;
+  const held = fork.validation.text === "env" ? " · environment held" : "";
   return {
     ...base,
     tone: "behind",
-    status: syncing ? "syncing" : "no PR",
+    status: syncing ? "syncing" : `no PR${held}`,
     ...withLink(syncing ? runLink(fork.validation.url, "Sync Template run") : undefined),
     ...(opens ? { opens } : {}),
   };
@@ -486,7 +487,9 @@ function todoOf(
       ...(first.opens ? { opens: first.opens } : {}),
       ...(members.every(({ link }) => link?.kind === "pr")
         ? { links: plural(members.length, "PR") }
-        : {}),
+        : members.some(({ link }) => link)
+          ? { links: plural(members.filter(({ link }) => link).length, "link") }
+          : {}),
       members: members.map((member) => ({
         service: member.name,
         ...(member.version ? { version: member.version } : {}),
@@ -515,12 +518,15 @@ export function templateTimeline(input: {
   rollout: RolloutModel | undefined;
   template: TemplateModel;
   facts: TemplateFacts | undefined;
+  /** With no rollout under way, the forks a current read proved on the template. */
+  current?: ReadonlySet<string>;
 }): { timeline?: TemplateTimeline; todo: TemplateTodo } {
   const { rollout, template, facts } = input;
+  const current = input.current ?? new Set<string>();
   const rows = new Map(template.rows.map((row) => [row.service, row]));
   const standings = rollout
     ? rollout.forks.map((fork) => standing(fork, rows.get(fork.service)))
-    : template.rows.map(settledStanding);
+    : template.rows.map((row) => settledStanding(row, current));
   const timeline = timelineOf(
     rollout?.head?.sha ?? template.head?.sha,
     rollout?.target.sha ?? template.target?.sha,
