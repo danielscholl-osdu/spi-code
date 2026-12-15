@@ -4,6 +4,7 @@
 import { TemplateProjectionSchema } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
+import { headVersion } from "../src/brief/rollout.js";
 import { TIMELINE_NODES, templateTimeline } from "../src/brief/template-timeline.js";
 import { TEMPLATE_REPO } from "../src/config.js";
 import type { PrFact, RunFact, TemplateChange, TemplateFacts } from "../src/facts.js";
@@ -24,7 +25,7 @@ function line(...names: string[]): TemplateChange[] {
     return {
       sha: sha(name),
       ...(before ? { parent: sha(before) } : {}),
-      title: `change ${name}`,
+      title: pr ? `change ${name} (#${pr})` : `change ${name}`,
       ...(pr ? { pr: Number(pr) } : {}),
       url: `https://github.com/${TEMPLATE_REPO}/pull/${pr ?? 0}`,
       at: `2026-12-${String(at + 1).padStart(2, "0")}T00:00:00.000Z`,
@@ -97,6 +98,7 @@ function fork(
     released: false,
     unread: false,
     validation: { text: "·", tone: "idle" },
+    merge: { text: "·", tone: "idle" },
     ...over,
   } as RolloutFork;
 }
@@ -182,7 +184,10 @@ describe("the timeline", () => {
       [302, undefined],
       [301, undefined],
     ]);
-    expect(latest?.items.map(({ pr: item }) => item?.number)).toEqual([314, 313]);
+    expect(latest?.items.map(({ pr: item, title }) => [item?.number, title])).toEqual([
+      [314, "change e"],
+      [313, "change d"],
+    ]);
     expect(latest?.groups[0]?.forks).toEqual([
       { service: "one", sha: sha("d").slice(0, 7) },
       { service: "two", sha: sha("e").slice(0, 7) },
@@ -243,10 +248,13 @@ describe("the timeline", () => {
   test("a fork on a commit that only osdu-spi changed hangs on the node before it and keeps its own commit", () => {
     const built = build([fork("lag", "Deliver", "b"), fork("one", "Current", "d")]);
     expect(shape(built)).toEqual([
-      `${sha("b").slice(0, 7)} behind=1 fork`,
+      `${sha("a").slice(0, 7)} behind=1 fork`,
       "v2.0.0",
       sha("c").slice(0, 7),
       "latest current=1 fork",
+    ]);
+    expect(required(built.timeline).nodes[0]?.groups[0]?.forks).toEqual([
+      { service: "lag", sha: sha("b").slice(0, 7) },
     ]);
   });
 
@@ -342,6 +350,59 @@ describe("the timeline", () => {
     expect(shape(built)?.at(-1)).toBe("latest current=1 fork");
   });
 
+  test("a marker that is not the first parent of the change past it never joins the line", () => {
+    const [v0, v1, a, b, v2, c, d, e] = line(
+      "v0",
+      "v1:300",
+      "a:301",
+      "b:302",
+      "v2:303",
+      "c:311",
+      "d:313",
+      "e:314",
+    );
+    const side: TemplateChange = { ...required(v0), sha: sha("side") };
+    const facts = history({
+      markers: { [side.sha]: side },
+      compares: {
+        [side.sha]: {
+          marker: side.sha,
+          head: sha("e"),
+          label: "v1.4.0",
+          aheadBy: 8,
+          shas: [],
+          changes: [e, d, c, v2, b, a, v1, v0].map(required),
+        },
+      },
+    });
+    const built = build([fork("side", "Deliver", "side"), fork("one", "Current", "d")], { facts });
+    expect(required(built.timeline).notRead).toEqual([
+      { service: "side", reason: "its commit is not on main's line" },
+    ]);
+    expect(required(built.timeline).unread).toBe("1 not read");
+  });
+
+  test("with no rollout under way every fork read sits on latest and nothing is owed", () => {
+    const built = templateTimeline({
+      rollout: undefined,
+      template: {
+        head: { sha: sha("e"), at: "" },
+        target: { sha: sha("d"), at: "", label: "v2.0.0 +2" },
+        rows: [
+          { service: "one", marker: sha("d") },
+          { service: "two", marker: sha("e") },
+          { service: "gone" },
+        ],
+      } as unknown as TemplateModel,
+      facts: history(),
+    });
+    expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=2 forks"]);
+    expect(built.timeline?.notRead).toEqual([{ service: "gone", reason: "not read" }]);
+    expect(built.todo).toEqual({
+      rows: [{ kind: "fork", name: "gone", tone: "not-read", status: "not read" }],
+    });
+  });
+
   test("past its node budget, runs of commits no fork sits on fold into one", () => {
     const names = ["v0", "v1:300", ...Array.from({ length: 12 }, (_, at) => `c${at}:${400 + at}`)];
     const all = line(...names);
@@ -414,6 +475,7 @@ describe("Next move", () => {
     expect(built.todo.rows).toEqual([
       {
         kind: "group",
+        links: "2 PRs",
         name: "2 forks",
         version: "v2.0.0",
         tone: "behind",
@@ -494,6 +556,34 @@ describe("Next move", () => {
     expect(built.todo.idle).toBeUndefined();
   });
 
+  test.each([
+    [["checks not green", "needs review"], {}, "checks not green · review required"],
+    [["not read", "own diff"], {}, "checks passed · approved"],
+    [
+      ["merge blocked", "held by policy"],
+      {},
+      "checks passed · approved · merge blocked · held by policy",
+    ],
+    [[], { merge: { text: "env", tone: "idle" } }, "checks passed · approved · environment held"],
+  ] as const)("a PR held by %j reads %s", (gates, over, status) => {
+    const built = build([
+      fork("one", "Review", "a", {
+        pr: pr(1, "one"),
+        carries: true,
+        gates: [...gates],
+        ...over,
+      } as Partial<RolloutFork>),
+    ]);
+    expect(built.todo.rows[0]?.status).toBe(status);
+  });
+
+  test("with every fork released there is no move to make", () => {
+    const built = build([fork("one", "Current", "d")], {
+      rollout: { next: "release", released: 1 } as Partial<RolloutModel>,
+    });
+    expect(built.todo).toEqual({ rows: [] });
+  });
+
   test("with nothing left and the forks to release, it says Release the forks", () => {
     const built = build([fork("one", "Current", "d"), fork("two", "Current", "e")], {
       rollout: { next: "release", released: 0 } as Partial<RolloutModel>,
@@ -559,4 +649,11 @@ test("the live 10 December rollout projects a timeline and rows the contract acc
     ["fork", "secret", "secret-", "checks passed · review required"],
     ["release", "osdu-spi", "release 2.1.0", "open"],
   ]);
+});
+
+test("the name line reads the tag, then main's commit once past it, or the commit alone", () => {
+  const head = "dd100f6c3e5a7b9d1f20416385a7c9e1b3d5f708";
+  expect(headVersion({ sha: head, tag: "v2.0.0", ahead: 8 }).label).toBe("v2.0.0+dd100f6");
+  expect(headVersion({ sha: head, tag: "v2.0.0", ahead: 0 }).label).toBe("v2.0.0");
+  expect(headVersion({ sha: head }).label).toBe("dd100f6");
 });

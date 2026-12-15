@@ -59,12 +59,6 @@ function asOldSnapshot(snapshot: ViewSnapshot, cursor: number): ViewSnapshot {
   return ViewSnapshotSchema.parse(body);
 }
 
-/** osdu-spi's version as the name line reads it. */
-function versionOf({ sha, tag, ahead }: NonNullable<State["head"]>) {
-  if (!tag) return sha.slice(0, 7);
-  return ahead ? `${tag}+${sha.slice(0, 7)}` : tag;
-}
-
 /** Scrolls the pane that holds an element at once: the element's top `below` px under the pane's top, or the pane to its top. */
 const scrollTo = (selector: string, below: number | null) =>
   `(() => { const element = document.querySelector(${JSON.stringify(selector)}); let pane = element?.parentElement; while (pane && pane.scrollHeight <= pane.clientHeight) pane = pane.parentElement; if (!element || !pane) return; pane.style.scrollBehavior = "auto"; pane.scrollTop = ${below === null ? "0" : `pane.scrollTop + element.getBoundingClientRect().top - pane.getBoundingClientRect().top - ${below}`}; })()`;
@@ -118,7 +112,7 @@ export async function captureRollout(
         ? `document.querySelectorAll(".template-next tr.todo-row").length === ${todo.rows.length}`
         : `document.querySelector(".todo-idle h3")?.textContent === ${JSON.stringify(todo.idle?.title ?? "")}`;
       await rendered(
-        `document.querySelector(".template-version")?.textContent === ${JSON.stringify(versionOf(head))} && document.querySelectorAll(".template-timeline .tl-node").length === ${timeline.nodes.length} && ${next} && document.querySelector(".template-own [data-section]")`,
+        `document.querySelector(".template-version")?.textContent === ${JSON.stringify(head.label)} && document.querySelectorAll(".template-timeline .tl-node").length === ${timeline.nodes.length} && ${next} && document.querySelector(".template-own [data-section]")`,
       );
       await js(scrollTo(".template-timeline", null));
       await rendered(
@@ -199,7 +193,7 @@ export async function captureRollout(
       if (name === "broke") {
         assert.equal(
           await js<string>('document.querySelector(".tl-notread button.tl-group").textContent'),
-          `${timeline.notRead.length} not read`,
+          timeline.unread,
           "a fork not read is counted off the line",
         );
         assert(

@@ -23,7 +23,7 @@ import { focusForkPull } from "../today/Forks.js";
 import { homeLines } from "../today/Table.js";
 import { NextMove } from "./NextMove.js";
 import { OwnWork } from "./Own.js";
-import { rolloutProjection, versionOf } from "./projection.js";
+import { rolloutProjection } from "./projection.js";
 import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
 import { RolloutState } from "./State.js";
 import { Timeline } from "./Timeline.js";
@@ -89,7 +89,7 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
       selection: marked,
     });
   const head = projection?.head;
-  const version = head && versionOf(head);
+  const version = head?.label;
   const timeline = projection?.timeline;
   const todo = projection?.todo;
   return (
@@ -99,13 +99,13 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
         actions={
           <>
             <RepositoryMenu name={TEMPLATE_REPOSITORY} repo={repository?.repo}>
-              {head && (
+              {head && version && (
                 <p className="template-menu-head">
                   {version} <code>{head.sha}</code>
                 </p>
               )}
             </RepositoryMenu>
-            {head && (
+            {head && version && (
               <code className="template-version" title={head.sha}>
                 {version}
               </code>

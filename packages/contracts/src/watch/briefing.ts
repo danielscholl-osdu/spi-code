@@ -491,6 +491,8 @@ export const TemplateProjectionSchema = z.strictObject({
     .strictObject({
       state: z.enum(["not-read", "stopped", "held", "ready", "rolling", "current"]),
       since: ObservedAtSchema.optional(),
+      /** When the rollout under way started, whatever state holds it now. */
+      started: ObservedAtSchema.optional(),
       /** The last event, on the length's hover. */
       last: z.string().optional(),
     })
@@ -501,6 +503,8 @@ export const TemplateProjectionSchema = z.strictObject({
       sha: IdentifierSchema,
       tag: z.string().optional(),
       ahead: z.int().nonnegative().optional(),
+      /** The version as the name line reads it. */
+      label: z.string().optional(),
     })
     .optional(),
   /** The newest commit that reaches forks, as the campaign names it (T3). */
@@ -609,6 +613,8 @@ export const TemplateProjectionSchema = z.strictObject({
       ),
       /** Forks whose position was not read: never placed on the line. */
       notRead: z.array(z.strictObject({ service: IdentifierSchema, reason: z.string() })),
+      /** How many forks are off the line, as its pill reads. */
+      unread: z.string().optional(),
     })
     .optional(),
   /** Next move: every fork not yet green on latest and the release PR, most urgent first. */
@@ -626,6 +632,8 @@ export const TemplateProjectionSchema = z.strictObject({
           since: ObservedAtSchema.optional(),
           /** When the next sync opens this fork's PR, for the window to write in local time. */
           opens: ObservedAtSchema.optional(),
+          /** A group's links as one count. */
+          links: z.string().optional(),
           /** A group's forks, each with its own commit and link. */
           members: z
             .array(

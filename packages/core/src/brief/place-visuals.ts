@@ -17,7 +17,7 @@ import { carriesTemplateTarget, templatePosition } from "../model/template.js";
 import type { SweepReads } from "../sweep/sweeper.js";
 import { horizonWaitServices } from "./horizon.js";
 import { groupName } from "./repos.js";
-import { rolloutProjection } from "./rollout.js";
+import { headVersion, rolloutProjection } from "./rollout.js";
 import { templateTimeline } from "./template-timeline.js";
 
 type PlaceId = "line" | "environment" | "engineering" | "security";
@@ -536,12 +536,12 @@ export function rolloutVisual({
       }
     : undefined;
   const templateHead = model.template.head
-    ? {
+    ? headVersion({
         sha: model.template.head.sha,
         ...(model.template.latestTag && model.template.mainAhead !== undefined
           ? { tag: model.template.latestTag, ahead: model.template.mainAhead }
           : {}),
-      }
+      })
     : undefined;
   const templateTarget = model.template.target
     ? {
@@ -550,16 +550,15 @@ export function rolloutVisual({
         at: model.template.target.at,
       }
     : undefined;
+  const drawn = templateTimeline({
+    rollout: model.rollout,
+    template: model.template,
+    facts: facts.template.data,
+  });
   const projection = model.rollout
-    ? {
-        ...rolloutProjection(model.rollout),
-        ...templateTimeline({
-          rollout: model.rollout,
-          template: model.template,
-          facts: facts.template.data,
-        }),
-      }
+    ? { ...rolloutProjection(model.rollout), ...drawn }
     : {
+        ...drawn,
         status: {
           state:
             forks.length > 0 && forks.every(({ stage }) => stage !== "unread")

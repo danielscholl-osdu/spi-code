@@ -446,6 +446,12 @@ function labelPosition(label: string): { tag: string; ahead: number } | undefine
 }
 
 function rolloutStatus(r: RolloutModel) {
+  const status = rolloutState(r);
+  const moving = status.state !== "not-read" && status.state !== "current" && status.state !== "ready";
+  return { ...status, ...(moving && r.started ? { started: r.started } : {}) };
+}
+
+function rolloutState(r: RolloutModel) {
   if (rolloutUnread(r)) return { state: "not-read" as const };
   if (r.phase === "stopped") {
     const first = r.forks
@@ -489,14 +495,20 @@ function rolloutStatus(r: RolloutModel) {
   };
 }
 
+/** osdu-spi's version as the name line reads it: its newest release, and main's commit once past it. */
+export function headVersion<T extends { sha: string; tag?: string; ahead?: number }>(head: T) {
+  const sha = head.sha.slice(0, 7);
+  return { ...head, label: head.tag ? (head.ahead ? `${head.tag}+${sha}` : head.tag) : sha };
+}
+
 function rolloutHead(r: RolloutModel) {
   const head = r.head;
-  return {
+  return headVersion({
     sha: head?.sha ?? r.target.sha,
     ...(head?.tag && head.ahead !== undefined
       ? { tag: head.tag, ahead: head.ahead }
       : {}),
-  };
+  });
 }
 
 function rolloutChanges(r: RolloutModel) {

@@ -14,10 +14,3 @@ export function rolloutProjection({
   const visual = briefing.places?.find(({ place }) => place === "engineering")?.visual;
   return visual?.kind === "rollout" ? visual.projection : undefined;
 }
-
-/** osdu-spi's version as the name line reads it: its newest release, and main's commit once past it. */
-export function versionOf(head: NonNullable<Projection["head"]>): string {
-  const sha = head.sha.slice(0, 7);
-  if (!head.tag) return sha;
-  return head.ahead ? `${head.tag}+${sha}` : head.tag;
-}

@@ -23,15 +23,6 @@ function statusTone(row: TodoRow): "failed" | "verifying" | "warn" | "quiet" {
   return "quiet";
 }
 
-/** A group's links as one count, in its members' own word when they are all pull requests. */
-function linksWord(members: NonNullable<TodoRow["members"]>): string | undefined {
-  const links = members.flatMap(({ link }) => (link ? [link] : []));
-  if (links.length === 0) return undefined;
-  return links.every(({ kind }) => kind === "pr")
-    ? `${links.length} ${links.length === 1 ? "PR" : "PRs"}`
-    : `${links.length} ${links.length === 1 ? "link" : "links"}`;
-}
-
 function StatusWords({ row }: { row: TodoRow }) {
   const now = useNow(60_000);
   return (
@@ -68,7 +59,6 @@ function Mark({ row }: { row: TodoRow }) {
 function Row({ row, at }: { row: TodoRow; at: number }) {
   const [open, setOpen] = useState(false);
   const members = row.kind === "group" ? (row.members ?? []) : [];
-  const count = linksWord(members);
   return (
     <>
       <tr className="todo-row" data-row={at} data-kind={row.kind} data-tone={row.tone}>
@@ -102,7 +92,7 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
               selection={{ kind: "item", id: "rollout" }}
             />
           ) : (
-            count && <span className="todo-count">{count}</span>
+            row.links && <span className="todo-count">{row.links}</span>
           )}
         </td>
         <td>

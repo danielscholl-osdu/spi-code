@@ -5,12 +5,14 @@
       "status": {
         "state": "rolling",
         "since": "2026-12-09T09:20:00.000Z",
-        "last": "The rollout started"
+        "last": "The rollout started",
+        "started": "2026-12-09T09:20:00.000Z"
       },
       "head": {
         "sha": "dd100f6c3e5a7b9d1f20416385a7c9e1b3d5f708",
         "tag": "v2.0.0",
-        "ahead": 8
+        "ahead": 8,
+        "label": "v2.0.0+dd100f6"
       },
       "nextSync": {
         "at": "2026-12-16T08:00:00.000Z",
@@ -260,7 +262,8 @@
       "head": {
         "sha": "dd100f6c3e5a7b9d1f20416385a7c9e1b3d5f708",
         "tag": "v2.0.0",
-        "ahead": 8
+        "ahead": 8,
+        "label": "v2.0.0+dd100f6"
       },
       "nextSync": {
         "at": "2026-12-16T08:00:00.000Z",
@@ -470,7 +473,8 @@
       "head": {
         "sha": "9f3b7d1e5a2c4b6d8f0a1c3e5b7d9f1a3c5e7b9d",
         "tag": "v2.1.0",
-        "ahead": 0
+        "ahead": 0,
+        "label": "v2.1.0"
       },
       "nextSync": {
         "at": "2026-12-16T08:00:00.000Z",
@@ -700,12 +704,14 @@
       "status": {
         "state": "rolling",
         "since": "2026-12-15T13:40:00.000Z",
-        "last": "The rollout started"
+        "last": "The rollout started",
+        "started": "2026-12-15T13:40:00.000Z"
       },
       "head": {
         "sha": "a1c4e02b4d6f8091a2b3c4d5e6f708192a3b4c5d",
         "tag": "v2.1.0",
-        "ahead": 1
+        "ahead": 1,
+        "label": "v2.1.0+a1c4e02"
       },
       "nextSync": {
         "at": "2026-12-16T08:00:00.000Z",
@@ -1107,7 +1113,8 @@
                   "url": "https://github.com/Azure/osdu-spi-register/pull/30"
                 }
               }
-            ]
+            ],
+            "links": "17 PRs"
           },
           {
             "kind": "release",
@@ -1129,12 +1136,14 @@
       "status": {
         "state": "stopped",
         "since": "2026-12-14T13:40:00.000Z",
-        "last": "indexer-queue's main run failed"
+        "last": "indexer-queue's main run failed",
+        "started": "2026-12-14T13:40:00.000Z"
       },
       "head": {
         "sha": "a1c4e02b4d6f8091a2b3c4d5e6f708192a3b4c5d",
         "tag": "v2.1.0",
-        "ahead": 1
+        "ahead": 1,
+        "label": "v2.1.0+a1c4e02"
       },
       "nextSync": {
         "at": "2026-12-16T08:00:00.000Z",
@@ -1322,7 +1331,8 @@
             "service": "register",
             "reason": "marker not read"
           }
-        ]
+        ],
+        "unread": "1 not read"
       },
       "todo": {
         "rows": [

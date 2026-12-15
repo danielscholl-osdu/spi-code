@@ -703,3 +703,40 @@ test("the releases and main past the newest one are read once as first-parent ch
   expect(third.sinceRelease).toBeUndefined();
   expect(third.releases).toEqual(first.releases);
 });
+
+test("a kept main position never stands in for the range past a moved head", async () => {
+  const fake = routed((path) => {
+    if (path.includes("/tags?")) return ["v2.0.0", "v1.5.0"];
+    if (path.includes("/git/trees/")) return { truncated: false, paths: [] };
+    if (path.includes("/contents/")) return { dirs: [], files: [] };
+    const key = path.split("/compare/")[1]?.split("?")[0] ?? "";
+    const paged = path.includes("?per_page=100&page=");
+    if (key === "v2.0.0...v2") return { status: "identical", ahead_by: 0, behind_by: 0 };
+    if (key === "v2.0.0...next" && !paged) return new Error("position offline");
+    if (key === "v2.0.0...next")
+      return {
+        ...compare([commit("next", ["v2"], "feat: next (#320)")]),
+        base_commit: commit("v2", [], "v2"),
+      };
+    if (key === "v1.5.0...v2.0.0")
+      return {
+        ...compare([commit("v2", ["v1"], "chore: release 2.0.0 (#301)")]),
+        base_commit: commit("v1", [], "v1"),
+      };
+    if (paged) return compare();
+    if (/^v\d+\.\d/.test(key)) return { status: "ahead", ahead_by: 1, behind_by: 0 };
+    return ["pom.xml"];
+  });
+  const gh = new Gh(fake.exec);
+  const first = await readTemplate(ctx(), gh, repos("v2", "marker", "v2.0.0"));
+  expect([first.mainAhead, first.sinceRelease]).toEqual([0, []]);
+  const second = await readTemplate(
+    ctx("2026-10-14T18:00:00.000Z"),
+    gh,
+    repos("next", "marker", "v2.0.0"),
+    first.state,
+    first,
+  );
+  expect(second.mainAhead).toBe(0);
+  expect(second.sinceRelease?.map(({ sha }) => sha)).toEqual(["next"]);
+});

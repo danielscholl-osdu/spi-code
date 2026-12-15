@@ -7,7 +7,6 @@ import { expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { dayDateClock } from "../../time.js";
-import { versionOf } from "./projection.js";
 import { ageWords, lengthWords, stateWord } from "./State.js";
 import { ANCHOR, STATE_NAMES, stateProjection } from "./states.test-helper.js";
 import { templateTab } from "./tab.test-helper.js";
@@ -96,14 +95,6 @@ it("counts a length in its two largest units and an age in one", () => {
     "1 day",
     "6 days",
   ]);
-});
-
-it("reads the version as the tag, then main's commit once past it, or the commit alone", () => {
-  const sha = "dd100f6c3e5a7b9d1f20416385a7c9e1b3d5f708";
-  expect(versionOf({ sha, tag: "v2.0.0", ahead: 8 })).toBe("v2.0.0+dd100f6");
-  expect(versionOf({ sha, tag: "v2.0.0", ahead: 0 })).toBe("v2.0.0");
-  expect(versionOf({ sha, tag: "v2.0.0" })).toBe("v2.0.0");
-  expect(versionOf({ sha })).toBe("dd100f6");
 });
 
 it.each(STATE_NAMES)(

@@ -22,7 +22,7 @@ The state sits at the right end of the line and is one of two words: Rolling out
 
 One line of nodes, oldest on the left, SHAs and tags as angled labels.
 
-- **What is drawn:** commits that reach forks, releases and latest. A commit that changes only osdu-spi is never a node; it appears only in the hover of the release or latest that holds it.
+- **What is drawn:** commits that reach forks, releases and latest. A commit that changes only osdu-spi is never a node; it appears only in the hover of the release or latest that holds it. A fork whose commit is one of those hangs on the node before it and keeps its own commit in the hover.
 - **Latest:** the newest commit that reaches forks and everything after it (T3's effective target). When a release falls inside it, it reads `latest · v2.1.0` and carries a small tag.
 - **Where it starts:** the older of the oldest fork's commit and the newest release that latest does not hold. So while latest is itself a release the line still starts at the release before it, and it moves on only when one commit that reaches forks lands past the new tag.
 - **Hovers:** a commit lists its PR as a link pill and its title. A release lists every PR since the release before it, the release PR first. Latest lists what it holds, newest first. A card stays open while the pointer is on it and opens on keyboard focus.

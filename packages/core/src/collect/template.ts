@@ -298,6 +298,8 @@ export async function readTemplate(
   if (!head) return facts;
 
   let tags: string[] = [];
+  // Main proved on the newest tag by this sweep's own read; a kept count says nothing about a moved head.
+  let onTag = false;
   if (latestTag) {
     const path = `repos/${TEMPLATE_REPO}/tags?per_page=100`;
     tags = await read(path, z.array(z.string()), async () => {
@@ -312,6 +314,7 @@ export async function readTemplate(
     const cmp = await read(pathAhead, positionSchema, async () => ({
       value: await gh.rest(pathAhead, POSITION_JQ),
     }), priorAhead, `position:${pathAhead}`);
+    onTag = cmp?.status === "identical";
     if (cmp) facts.mainAhead = cmp.status === "identical" ? 0 : cmp.ahead_by;
     else if (priorAhead) facts.mainAhead = previous?.mainAhead;
   }
@@ -363,7 +366,7 @@ export async function readTemplate(
     return last ? firstParentChanges(last, cmp.commits) : [];
   }
   if (latestTag) {
-    const since = facts.mainAhead === 0 ? [] : await range(latestTag, head, head);
+    const since = onTag ? [] : await range(latestTag, head, head);
     if (since) facts.sinceRelease = since;
     else if (previous?.sinceRelease?.[0]?.sha === head) facts.sinceRelease = previous.sinceRelease;
     const history: NonNullable<TemplateRead["releases"]> = [];

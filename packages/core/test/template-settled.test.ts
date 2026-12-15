@@ -1673,8 +1673,10 @@ describe("a stopped rollout recovers forward", () => {
     expect(projection.status).toEqual({
       state: "stopped",
       since: RED_AT,
+      started: rollout.started,
       last: "legal's main run failed",
     });
+    expect(rollout.started).toBe("2026-10-08T08:22:51Z");
     expect(projection.move).toMatchObject({
       next: "stopped",
       forks: [SERVICE],

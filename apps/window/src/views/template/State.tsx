@@ -39,12 +39,9 @@ export function ageWords(since: string, now: number): string {
 export function RolloutState({ status }: { status: Status }) {
   const now = useNow(60_000);
   const word = stateWord(status.state);
-  const { since } = status;
   const moving = status.state !== "current" && status.state !== "not-read";
-  const began =
-    since && status.state !== "not-read"
-      ? `${moving ? "Started" : "Finished"} ${dayDateClock(since)}`
-      : undefined;
+  const since = moving ? status.started : status.state === "current" ? status.since : undefined;
+  const began = since ? `${moving ? "Started" : "Finished"} ${dayDateClock(since)}` : undefined;
   const length = since && moving ? lengthWords(since, now) : undefined;
   return (
     <span className="template-state" data-state={status.state}>

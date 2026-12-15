@@ -10195,7 +10195,8 @@
             "head": {
               "sha": "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
               "tag": "v1.4.0",
-              "ahead": 80
+              "ahead": 80,
+              "label": "v1.4.0+7d269b5"
             },
             "target": {
               "sha": "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
@@ -10349,6 +10350,7 @@
                   "tone": "behind",
                   "status": "checks passed · review not read",
                   "since": "2026-11-06T08:03:42Z",
+                  "links": "13 PRs",
                   "members": [
                     {
                       "service": "partition",

@@ -378,6 +378,7 @@ describe("template rollout move", () => {
       expect(projection.status).toEqual({
         state: "rolling",
         since: "2026-11-06T08:03:42Z",
+        started: "2026-11-06T08:03:42Z",
         last: "The rollout started",
       });
       // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
@@ -416,6 +417,7 @@ describe("template rollout move", () => {
       sha: "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
       tag: "v1.4.0",
       ahead: 80,
+      label: "v1.4.0+7d269b5",
     });
     expect(projection.move.links).toEqual([
       {

@@ -65,14 +65,18 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
     const { status, head, nextSync, timeline, todo } = projection;
     if (status) {
       add(`${p}/status/state`, status.state, ".template-state", { attribute: "data-state" });
-      if (status.since && status.state !== "not-read")
-        add(`${p}/status/since`, status.since, ".template-state-card time", {
-          attribute: "dateTime",
+      const card = { attribute: "dateTime" } as const;
+      if (status.started)
+        add(`${p}/status/started`, status.started, ".template-state-card time", card);
+      if (status.since && status.state === "current")
+        add(`${p}/status/since`, status.since, ".template-state-card time", card);
+      else if (status.since && status.since !== status.started)
+        add(`${p}/status/since`, status.since, "", {
+          exempt:
+            "spicode-btoz: the name line says when the rollout started or finished; when it stopped or was held shows on the rows",
         });
       else if (status.since)
-        add(`${p}/status/since`, status.since, "", {
-          exempt: "spicode-btoz: a rollout not read shows no start, only its Evidence link",
-        });
+        add(`${p}/status/since`, status.since, ".template-state-card time", card);
       if (status.last)
         add(`${p}/status/last`, status.last, "", {
           exempt:
@@ -81,6 +85,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
     }
     if (head) {
       add(`${p}/head/sha`, head.sha, ".template-version", { attribute: "title" });
+      if (head.label) add(`${p}/head/label`, head.label, ".template-version");
       if (head.tag) add(`${p}/head/tag`, head.tag, ".template-version", { contains: true });
       if (head.ahead !== undefined)
         add(`${p}/head/ahead`, head.ahead, "", {
@@ -153,6 +158,8 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         });
       });
     });
+    if (timeline?.unread)
+      add(`${p}/timeline/unread`, timeline.unread, ".tl-notread .tl-hover > button");
     timeline?.notRead.forEach(({ service, reason }, at) => {
       const line = `.tl-notread .tl-fork:nth-child(${at + 1})`;
       add(`${p}/timeline/notRead/${at}/service`, service, `${line} .tl-fork-name`);
@@ -166,6 +173,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
       add(`${pointer}/name`, row.name, `${tr} .todo-name`);
       if (row.version) add(`${pointer}/version`, row.version, `${tr} > td:nth-child(2) code`);
       link(`${pointer}/link`, row.link, `${tr} .todo-link a.kit-link`);
+      if (row.links) add(`${pointer}/links`, row.links, `${tr} .todo-count`);
       add(`${pointer}/status`, plainTitle(row.status), `${tr} .todo-status`, { contains: true });
       if (row.since)
         add(`${pointer}/since`, row.since, `${tr} .todo-status time[title]`, {

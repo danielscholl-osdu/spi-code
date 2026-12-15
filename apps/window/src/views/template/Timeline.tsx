@@ -157,8 +157,7 @@ function Legend({ timeline }: { timeline: TimelineData }) {
 
 /** The commits that reach forks, the releases and latest, oldest first, with the forks each holds. */
 export function Timeline({ timeline }: { timeline: TimelineData }) {
-  const { nodes, notRead } = timeline;
-  const unread = `${notRead.length} not read`;
+  const { nodes, notRead, unread } = timeline;
   return (
     <section className="card template-timeline" aria-label="Timeline">
       <header className="template-card-head">
@@ -193,7 +192,7 @@ export function Timeline({ timeline }: { timeline: TimelineData }) {
           ))}
         </ol>
       )}
-      {notRead.length > 0 && (
+      {notRead.length > 0 && unread && (
         <div className="tl-notread">
           <Hover
             className="tl-group"

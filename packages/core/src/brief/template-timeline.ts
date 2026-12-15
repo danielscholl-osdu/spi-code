@@ -25,6 +25,8 @@ export interface TimelineNode {
 export interface TemplateTimeline {
   nodes: TimelineNode[];
   notRead: { service: string; reason: string }[];
+  /** The count of forks off the line, as its pill reads. */
+  unread?: string;
 }
 
 export interface TodoRow {
@@ -36,6 +38,8 @@ export interface TodoRow {
   status: string;
   since?: string;
   opens?: string;
+  /** A group's links as one count, as `17 PRs`. */
+  links?: string;
   members?: { service: string; version?: string; link?: Link }[];
 }
 
@@ -51,7 +55,10 @@ const FLEET_RELEASE = githubUrl(TEMPLATE_REPO, "/actions/workflows/fleet-release
 
 /** Where a fork stands, said once for the line and for its Next move row. */
 interface Standing {
-  fork: RolloutFork;
+  service: string;
+  marker: string | undefined;
+  /** Absent when no rollout is under way: every fork read is then on latest. */
+  fork?: RolloutFork;
   row: TemplateRow | undefined;
   tone: Tone | "not-read";
   /** What a failed or not-read fork's group and row say. */
@@ -60,8 +67,15 @@ interface Standing {
   onLatest: boolean;
 }
 
+function settledStanding(row: TemplateRow): Standing {
+  const base = { service: row.service, marker: row.marker, row };
+  return row.marker === undefined
+    ? { ...base, tone: "not-read", why: "not read", onLatest: false }
+    : { ...base, tone: "current", onLatest: true };
+}
+
 function standing(fork: RolloutFork, row: TemplateRow | undefined): Standing {
-  const base = { fork, row };
+  const base = { service: fork.service, marker: fork.position?.marker, fork, row };
   if (fork.stage === "Not read" || fork.unread)
     return { ...base, tone: "not-read", why: "not read", onLatest: false };
   if (fork.stage === "Stopped") {
@@ -91,13 +105,15 @@ const prLink = (pr: { number: number; url: string }): Link => ({
 });
 
 function forkLink({ fork }: Standing): Link | undefined {
-  if (fork.pr) return prLink(fork.pr);
-  return fork.merged ? prLink(fork.merged) : undefined;
+  if (fork?.pr) return prLink(fork.pr);
+  return fork?.merged ? prLink(fork.merged) : undefined;
 }
 
 function itemOf(change: TemplateChange, tag?: string): Item {
+  // A squash merge's subject ends with the pull request the item already links.
+  const suffix = ` (#${change.pr})`;
   return {
-    title: change.title,
+    title: change.title.endsWith(suffix) ? change.title.slice(0, -suffix.length) : change.title,
     sha: short(change.sha),
     ...(change.pr !== undefined ? { pr: { number: change.pr, url: change.url } } : {}),
     ...(tag ? { tag } : {}),
@@ -126,7 +142,9 @@ function mainLine(
   for (const compare of Object.values(facts.compares)) {
     if (compare.head !== head || compare.changes[0]?.sha !== head) continue;
     const marker = facts.markers?.[compare.marker];
-    const reach = marker ? [...compare.changes, marker] : compare.changes;
+    // The marker joins the line only as the first parent of the oldest change past it.
+    const joins = marker && compare.changes.at(-1)?.parent === marker.sha;
+    const reach = joins ? [...compare.changes, marker] : compare.changes;
     if (reach.length > line.length && line.every(({ sha }, at) => reach[at]?.sha === sha))
       line = reach;
   }
@@ -165,8 +183,8 @@ function groupsOf(held: readonly Standing[]): Group[] {
     forks: forks.map((one) => {
       const link = tone === "current" ? undefined : forkLink(one);
       return {
-        service: one.fork.service,
-        sha: short(one.fork.position?.marker),
+        service: one.service,
+        sha: short(one.marker),
         ...(link ? { link } : {}),
       };
     }),
@@ -174,11 +192,11 @@ function groupsOf(held: readonly Standing[]): Group[] {
 }
 
 function timelineOf(
-  rollout: RolloutModel,
+  head: string | undefined,
+  target: string | undefined,
   facts: TemplateFacts | undefined,
   standings: readonly Standing[],
 ): TemplateTimeline | undefined {
-  const head = rollout.head?.sha;
   if (!facts || !head) return undefined;
   const main = mainLine(facts, head);
   if (!main) return undefined;
@@ -189,17 +207,20 @@ function timelineOf(
   // fork past it the rollout's target is main's head, so the line finds the change itself.
   let reaching = last;
   while (reaching >= 0 && reaches(facts, (line[reaching] as TemplateChange).sha) !== true) reaching--;
-  const latestAt = Math.min(at.get(rollout.target.sha) ?? last, reaching < 0 ? last : reaching);
+  const latestAt = Math.min(
+    (target === undefined ? undefined : at.get(target)) ?? last,
+    reaching < 0 ? last : reaching,
+  );
 
   const notRead = standings
     .filter(({ tone }) => tone === "not-read")
-    .map(({ fork }) => ({ service: fork.service, reason: "not read" }));
+    .map(({ service }) => ({ service, reason: "not read" }));
   const placed: { one: Standing; index: number }[] = [];
   for (const one of standings) {
     if (one.tone === "not-read") continue;
-    const marker = one.fork.position?.marker;
+    const marker = one.marker;
     const index = one.onLatest ? latestAt : marker !== undefined ? at.get(marker) : undefined;
-    if (index === undefined) notRead.push({ service: one.fork.service, reason: "its commit is not on main's line" });
+    if (index === undefined) notRead.push({ service: one.service, reason: "its commit is not on main's line" });
     else placed.push({ one, index: Math.min(index, latestAt) });
   }
 
@@ -209,14 +230,19 @@ function timelineOf(
     .filter((index): index is number => index !== undefined && index < latestAt)
     .sort((a, b) => b - a)[0];
   const oldest = Math.min(latestAt, ...placed.map(({ index }) => index));
-  const start = Math.min(oldest, release ?? latestAt);
+  // A change that stays on osdu-spi is never a node: a fork on one hangs on the node before it.
+  const quiet = (index: number) => {
+    const { sha } = line[index] as TemplateChange;
+    return !tags.has(sha) && reaches(facts, sha) === false;
+  };
+  let start = Math.min(oldest, release ?? latestAt);
+  while (start > 0 && quiet(start)) start--;
 
   const drawn: { index: number; node: TimelineNode }[] = [];
   for (let index = start; index < latestAt; index++) {
     const change = line[index] as TemplateChange;
     const tag = tags.get(change.sha);
-    const holds = placed.some((entry) => entry.index === index);
-    if (index !== start && !tag && !holds && reaches(facts, change.sha) === false) continue;
+    if (index !== start && quiet(index)) continue;
     const notes = tag ? facts.releases?.find((entry) => entry.tag === tag)?.changes : undefined;
     drawn.push({
       index,
@@ -260,7 +286,8 @@ function timelineOf(
   }
 
   const nodes = drawn.map(({ node }) => node);
-  if (nodes.length <= TIMELINE_NODES) return { nodes, notRead };
+  const off = { notRead, ...(notRead.length > 0 ? { unread: `${notRead.length} not read` } : {}) };
+  if (nodes.length <= TIMELINE_NODES) return { nodes, ...off };
   const folded: TimelineNode[] = [];
   let run: TimelineNode[] = [];
   const flush = () => {
@@ -282,13 +309,17 @@ function timelineOf(
     }
   }
   flush();
-  return { nodes: folded, notRead };
+  return { nodes: folded, ...off };
 }
 
 const CHECKS: readonly (readonly [(gate: string) => boolean, string])[] = Object.freeze([
-  [(gate) => gate.startsWith("fails ") || gate === "checks red" || gate === "environment failure", "checks failing"],
+  [
+    (gate) => gate.startsWith("fails ") || gate === "checks red" || gate === "environment failure",
+    "checks failing",
+  ],
   [(gate) => gate.startsWith("checks running"), "checks running"],
   [(gate) => gate === "checks not read", "checks not read"],
+  [(gate) => gate === "checks not green", "checks not green"],
 ]);
 const REVIEW: Readonly<Record<string, string>> = Object.freeze({
   "changes requested": "changes requested",
@@ -296,14 +327,35 @@ const REVIEW: Readonly<Record<string, string>> = Object.freeze({
   "review not read": "review not read",
 });
 
-/** What an open template PR waits on, in the fewest words: its checks, its review, then what else holds it. */
+// What the app must prove before it merges a template PR itself; this tab merges nothing.
+const OWN_PROOF: readonly string[] = Object.freeze([
+  "not read",
+  "stale",
+  "own diff",
+  "rules not read",
+  "not strict",
+  "rules not safe",
+  "auto-merge on",
+  "not the sync branch",
+]);
+
+/** What an open template PR waits on, in the fewest words: its checks, its review, then every other hold. */
 function prStatus(fork: RolloutFork): string {
-  if (!fork.carries) return fork.note?.startsWith("PR carries") ? fork.note : "PR carries an older template";
+  if (!fork.carries)
+    return fork.note?.startsWith("PR carries") ? fork.note : "PR carries an older template";
   const gates = fork.gates;
-  const checks = CHECKS.find(([matches]) => gates.some(matches))?.[1] ?? "checks passed";
-  const review = gates.map((gate) => REVIEW[gate]).find(Boolean) ?? "approved";
-  const extra = ["draft", "conflicts", "behind main", "merge blocked"].filter((gate) => gates.includes(gate));
-  return [checks, review, ...extra].join(" · ");
+  const checked = CHECKS.find(([matches]) => gates.some(matches));
+  const review = gates.find((gate) => REVIEW[gate]);
+  const rest = gates.filter(
+    (gate) =>
+      gate !== review && !OWN_PROOF.includes(gate) && !CHECKS.some(([matches]) => matches(gate)),
+  );
+  return [
+    checked?.[1] ?? "checks passed",
+    review ? REVIEW[review] : "approved",
+    ...rest,
+    ...(fork.merge.text === "env" ? ["environment held"] : []),
+  ].join(" · ");
 }
 
 const VERIFY_WORDS = Object.freeze({
@@ -317,12 +369,12 @@ const VERIFY_WORDS = Object.freeze({
 const runLink = (url: string | undefined, label: string): Link | undefined =>
   url ? { kind: "run", label, url } : undefined;
 
-function forkRow(one: Standing, rollout: RolloutModel): TodoRow {
+function forkRow(one: Standing, rollout: RolloutModel | undefined): TodoRow {
   const { fork, row, tone } = one;
-  const version = fork.position ? short(fork.position.marker) : undefined;
-  const base = { kind: "fork" as const, name: fork.service, ...(version ? { version } : {}) };
+  const version = one.marker === undefined ? undefined : short(one.marker);
+  const base = { kind: "fork" as const, name: one.service, ...(version ? { version } : {}) };
   const withLink = (link: Link | undefined) => (link ? { link } : {});
-  if (tone === "not-read") return { ...base, tone: "not-read", status: "not read" };
+  if (tone === "not-read" || !fork) return { ...base, tone: "not-read", status: "not read" };
   if (tone === "failed") {
     if (one.why === "sync failed") {
       const run = row?.delivery.run;
@@ -365,7 +417,10 @@ function forkRow(one: Standing, rollout: RolloutModel): TodoRow {
     };
   }
   const syncing = fork.validation.tone === "run";
-  const opens = !syncing && rollout.schedule.templateOpeners.includes(fork.service) ? rollout.schedule.template : undefined;
+  const opens =
+    !syncing && rollout?.schedule.templateOpeners.includes(fork.service)
+      ? rollout.schedule.template
+      : undefined;
   return {
     ...base,
     tone: "behind",
@@ -391,7 +446,7 @@ function releaseRow(pr: PrFact, next: string | undefined): TodoRow {
 const URGENCY: readonly TodoRow["tone"][] = Object.freeze(["failed", "not-read", "behind", "verifying", "release"]);
 
 function todoOf(
-  rollout: RolloutModel,
+  rollout: RolloutModel | undefined,
   template: TemplateModel,
   standings: readonly Standing[],
   nodeOf: (service: string) => string | undefined,
@@ -406,7 +461,7 @@ function todoOf(
       rows.push(row);
       continue;
     }
-    const node = nodeOf(one.fork.service);
+    const node = nodeOf(one.service);
     const key = [node ?? row.version, row.status, row.opens ?? "", row.link?.kind ?? ""].join("\0");
     const group = behind.get(key) ?? { node, rows: [] };
     group.rows.push(row);
@@ -429,6 +484,9 @@ function todoOf(
       status: first.status,
       ...(since ? { since } : {}),
       ...(first.opens ? { opens: first.opens } : {}),
+      ...(members.every(({ link }) => link?.kind === "pr")
+        ? { links: plural(members.length, "PR") }
+        : {}),
       members: members.map((member) => ({
         service: member.name,
         ...(member.version ? { version: member.version } : {}),
@@ -438,7 +496,9 @@ function todoOf(
   }
   if (template.releasePr) rows.push(releaseRow(template.releasePr, template.next));
   rows.sort((a, b) => URGENCY.indexOf(a.tone) - URGENCY.indexOf(b.tone));
-  if (rows.length > 0 || rollout.next !== "release") return { rows };
+  // Fleet Release is the move only while a fork that is on latest has no release yet.
+  if (rows.length > 0 || rollout?.next !== "release" || rollout.released >= rollout.total)
+    return { rows };
   const onLatest = standings.filter(({ onLatest }) => onLatest).length;
   return {
     rows,
@@ -452,14 +512,21 @@ function todoOf(
 
 /** The Template tab's timeline and Next move rows, from the rollout core already proved. */
 export function templateTimeline(input: {
-  rollout: RolloutModel;
+  rollout: RolloutModel | undefined;
   template: TemplateModel;
   facts: TemplateFacts | undefined;
 }): { timeline?: TemplateTimeline; todo: TemplateTodo } {
   const { rollout, template, facts } = input;
   const rows = new Map(template.rows.map((row) => [row.service, row]));
-  const standings = rollout.forks.map((fork) => standing(fork, rows.get(fork.service)));
-  const timeline = timelineOf(rollout, facts, standings);
+  const standings = rollout
+    ? rollout.forks.map((fork) => standing(fork, rows.get(fork.service)))
+    : template.rows.map(settledStanding);
+  const timeline = timelineOf(
+    rollout?.head?.sha ?? template.head?.sha,
+    rollout?.target.sha ?? template.target?.sha,
+    facts,
+    standings,
+  );
   const nodeOf = (service: string) =>
     timeline?.nodes.find(({ groups }) =>
       groups.some(({ forks }) => forks.some((fork) => fork.service === service)),
