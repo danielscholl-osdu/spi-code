@@ -4,6 +4,7 @@
 import type { CoreContext } from "../context.js";
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
+import { campaignFrom } from "../model/rollout-stop.js";
 import { PATH_FILTER_GRACE_MS, settledDone } from "../model/settled.js";
 import { SINGLETON_REASON } from "../model/template-proof.js";
 import { RESETS_UNREAD } from "../model/stack.js";
@@ -448,8 +449,14 @@ function labelPosition(label: string): { tag: string; ahead: number } | undefine
 function rolloutStatus(r: RolloutModel) {
   const status = rolloutState(r);
   const moving = status.state !== "not-read" && status.state !== "current";
-  // One clock for the whole rollout: when its target landed, or the earlier start a retarget kept.
-  const started = moving ? (r.campaignFrom ?? r.target.at) : undefined;
+  // One clock for the whole rollout: when its target landed, or the earlier start a stop or a retarget kept.
+  const started = moving
+    ? campaignFrom(
+        r.target.at,
+        r.stopRecords,
+        r.campaignFrom ? { from: r.campaignFrom } : undefined,
+      )
+    : undefined;
   return { ...status, ...(started && Number.isFinite(Date.parse(started)) ? { started } : {}) };
 }
 

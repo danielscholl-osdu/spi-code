@@ -391,6 +391,14 @@ describe("template rollout move", () => {
         const held = hold(structuredClone(reviewed));
         expect(rolloutProjection(held).status).toMatchObject({ started: reviewed.target.at });
       }
+      // A stop proved under an older target keeps its start through the retarget.
+      const retargeted = Object.assign(structuredClone(reviewed), {
+        phase: "stopped",
+        stopRecords: { "Azure/osdu-spi-legal": { from: "2026-11-01T18:00:00Z" } },
+      });
+      expect(rolloutProjection(retargeted).status).toMatchObject({
+        started: "2026-11-01T18:00:00Z",
+      });
       // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
       // a campaign merge fell outside it: the wave holds and no PR links are offered.
       expect(reviewed.hold).toEqual([
