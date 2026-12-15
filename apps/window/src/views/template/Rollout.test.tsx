@@ -543,8 +543,23 @@ it.each([
     expect(document.activeElement).toBe(current);
     expect(container.querySelector(`.rollout-fork[data-rung="${fork}"]`)).toBeNull();
     expect(container.querySelector(".rollout-body")).toBeNull();
+    expect(openSelection()).toBeNull();
   },
 );
+
+it("opens no row when the Current fork a rung route named later leaves Current", async () => {
+  setOpenSelection({ kind: "rung", id: "partition" });
+  await mount(inState("waves"));
+  await mount(
+    inState("waves", (projection) => {
+      projection.stages = projection.stages?.map((stage) =>
+        stage.service === "partition" ? { service: "partition", stage: "Review" } : stage,
+      );
+    }),
+  );
+  expect(container.querySelector('.rollout-fork[data-rung="partition"]')).not.toBeNull();
+  expect(container.querySelector(".rollout-body")).toBeNull();
+});
 
 it.each([
   ["the mock's waves", () => inState("waves"), "indexer"],

@@ -821,6 +821,7 @@ export function Rollout({
           );
     button?.focus({ preventScroll: true });
     button?.scrollIntoView?.({ block: "nearest" });
+    if (stage === "Current") setOpenSelection(null);
   }, [focusing, stage]);
   return (
     <div className="rollout">
