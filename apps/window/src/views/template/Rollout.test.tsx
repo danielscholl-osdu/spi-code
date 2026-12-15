@@ -581,7 +581,7 @@ it("draws the move with its links and Ask about this, and no button before M4", 
   ]);
   expect(
     [...(move?.querySelectorAll("button") ?? [])].map(({ textContent }) => textContent),
-  ).toEqual([expect.stringContaining("Ask about this")]);
+  ).toEqual(["Ask"]);
   expect(all(".rollout-seg[data-move]").map(({ dataset }) => dataset.stage)).toEqual(["Stopped"]);
   await act(async () => setOpenSelection({ kind: "item", id: "rollout" }));
   expect(move?.hasAttribute("data-selected")).toBe(true);

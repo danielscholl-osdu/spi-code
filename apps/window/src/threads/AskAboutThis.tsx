@@ -40,6 +40,7 @@ export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
       type="button"
       className={owner ? "ask-about ask-about--owned" : "ask-about"}
       data-keeps-popover
+      title={owner ? undefined : "Ask Copilot about this"}
       onClick={() =>
         owner ? navigate({ kind: "thread", id: owner.id }) : scope && askAbout({ ...target, scope })
       }
@@ -47,9 +48,7 @@ export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
       <span className="ask-about-mark" aria-hidden="true">
         {owner ? "✦" : <Octicon name="copilot" size={13} />}
       </span>
-      {owner
-        ? `${owner.thread.title ?? "Untitled thread"}${word ? ` · ${word}` : ""}`
-        : "Ask about this"}
+      {owner ? `${owner.thread.title ?? "Untitled thread"}${word ? ` · ${word}` : ""}` : "Ask"}
     </button>
   );
 }

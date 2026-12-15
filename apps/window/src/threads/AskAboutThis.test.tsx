@@ -39,7 +39,8 @@ const owner: ThreadSummary = {
 
 it("draws the Copilot mark when Ask about this starts a draft", async () => {
   const draft = await mount(<AskAboutThis ask={{ target }} />);
-  expect(draft.textContent).toBe("Ask about this");
+  expect(draft.textContent).toBe("Ask");
+  expect(draft.querySelector("button")?.title).toBe("Ask Copilot about this");
   expect(draft.querySelector('.ask-about-mark [data-octicon="copilot"]')).not.toBeNull();
 });
 

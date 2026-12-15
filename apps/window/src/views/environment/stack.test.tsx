@@ -691,7 +691,7 @@ it("a held environment's row leads with the move and names the failed job, not t
   );
   expect(container.querySelector('.environment [role="dialog"]')).toBeNull();
   const ask = opened?.querySelector<HTMLButtonElement>(".ask-about");
-  expect(ask?.textContent).toBe("Ask about this");
+  expect(ask?.textContent).toBe("Ask");
   await click(ask);
   expect(threadStore.getState().draft).toMatchObject({
     scope: "environment",

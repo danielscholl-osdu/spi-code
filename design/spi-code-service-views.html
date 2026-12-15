@@ -761,7 +761,7 @@ const LK=k=>/^(MR !|PR #|Sync PR #|Issue #|CodeQL #|Dependabot #|Commit$)/.test(
 function more(r,id,ask){
  const gs=[...(r.open||[]),...DEF(r)].map(x=>(x.label?`<h3 class="${x.x}"><i></i>${x.label}${x.n?` <b>${x.n}</b>`:''}</h3>`:'')+x.items.map(([k,t,wh,d])=>`<div class="ln"><span class="k">${LK(k)}</span><span class="t">${t}${d?`<em>· ${d}</em>`:''}</span><span class="g">${wh||''}</span></div>`).join('')).join('');
  const act=a=>{if(a.startsWith('tab:')){const[,t,l]=a.split(':');return`<button class="act" data-k="tab" data-v="${t}">${l} ›</button>`}return`<a class="act" href="#">${a}</a>`};
- const L=(r.acts||(/^PR #/.test(r.link)?['Checks ↗','Files ↗']:[])).filter(a=>!a.startsWith('tab:')||(a.split(':')[1]!==S.tab&&a.split(':')[1]!==r.tab)).map(act).join('')+(ask?`<button class="act">${I('messageCircle')}Ask about this</button>`:'');
+ const L=(r.acts||(/^PR #/.test(r.link)?['Checks ↗','Files ↗']:[])).filter(a=>!a.startsWith('tab:')||(a.split(':')[1]!==S.tab&&a.split(':')[1]!==r.tab)).map(act).join('')+(ask?`<button class="act">${I('messageCircle')}Ask</button>`:'');
  return`<div class="more" id="m-${id}">${gs}${L?`<div class="acts">${L}</div>`:''}</div>`}
 const bars=(n,b)=>`<span class="bars">${[...b].slice(-28).reverse().map((x,i)=>{const t=`${n} · ${NAMES[x]} · ${i||x!=='r'?DAY(n,i,b.length):'now'}${x==='r'&&S.state==='rerun'?' · attempt 2':' · attempt 1'} · ${x==='r'&&S.state==='running'?'PR #112':n==='Build and Test'&&S.state!=='busy'&&!/r$/.test(b)?'release-please--branches--main':'main'}`;return`<a href="#" class="${x}" title="${t}" aria-label="${t}"></a>`}).join('')}</span>`;
 const isCan=r=>!!r.open||/^(PR|Issue|Dependabot|CodeQL) #/.test(r.link);

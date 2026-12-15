@@ -1281,7 +1281,7 @@ export async function assertRenderedContrast(
     await everyShade("upstream", ".upstream-pane");
     await js('document.querySelector(".upstream-pane .yours-head-button").click()');
     await rendered(window, 'document.querySelector(".upstream-pane .upstream-opened")');
-    const upstreamAsk = [{ selector: ".ask-about", text: "Ask about this" }];
+    const upstreamAsk = [{ selector: ".ask-about", text: "Ask" }];
     await everyShade("upstream-row", ".upstream-opened", {
       rest: upstreamAsk,
       hover: upstreamAsk,

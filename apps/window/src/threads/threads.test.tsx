@@ -1400,7 +1400,7 @@ it("offers Ask about this on a service Overview fork row, scoped to that fork", 
   const ask = container.querySelector<HTMLElement>(
     `[data-row="${row}"] + .upstream-opened .ask-about`,
   );
-  expect(ask?.textContent).toBe("Ask about this");
+  expect(ask?.textContent).toBe("Ask");
 
   await click(ask as HTMLElement);
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: row }]);
