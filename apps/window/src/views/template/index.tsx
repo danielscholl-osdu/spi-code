@@ -7,7 +7,9 @@ import { useStore } from "zustand";
 import {
   navigate,
   type OpenSelection,
+  openEvidence,
   replaceRoute,
+  routeHash,
   sameRoute,
   setOpenSelection,
 } from "../../app/navigation.js";
@@ -19,9 +21,12 @@ import { RepositoryMenu } from "../../components/repository/RepositoryMenu.js";
 import { watchStore } from "../../store/watch.js";
 import { focusForkPull } from "../today/Forks.js";
 import { homeLines } from "../today/Table.js";
+import { NextMove } from "./NextMove.js";
 import { OwnWork } from "./Own.js";
-import { Rollout, rolloutProjection, rolloutStages, StatusLine } from "./Rollout.js";
+import { rolloutProjection, versionOf } from "./projection.js";
 import { rlineTarget, TEMPLATE_REPOSITORY } from "./rline.js";
+import { RolloutState } from "./State.js";
+import { Timeline } from "./Timeline.js";
 import "./template.css";
 
 const ROLLOUT = "rollout";
@@ -33,6 +38,10 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
   const pane = useRef<HTMLDivElement>(null);
   const { marked, anchor, openItem, close } = usePlaceOpening(pane, snapshot);
   const rline = marked?.kind === "rline" ? marked.id : undefined;
+  const rung = marked?.kind === "rung";
+  useEffect(() => {
+    if (rung) setOpenSelection(null);
+  }, [rung]);
   const focusRow = useRef<OpenSelection | null>(null);
   useEffect(() => {
     if (!snapshot || rline === undefined) return;
@@ -80,11 +89,9 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
       selection: marked,
     });
   const head = projection?.head;
-  const version =
-    head &&
-    [head.tag, head.ahead ? `main +${head.ahead}` : head.tag ? "" : "main"]
-      .filter(Boolean)
-      .join(" · ");
+  const version = head && versionOf(head);
+  const timeline = projection?.timeline;
+  const todo = projection?.todo;
   return (
     <div className="inbox template" data-view-pane="engineering-system" ref={pane}>
       <Place
@@ -99,10 +106,11 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
               )}
             </RepositoryMenu>
             {head && (
-              <span className="template-version" title={head.sha}>
+              <code className="template-version" title={head.sha}>
                 {version}
-              </span>
+              </code>
             )}
+            {projection?.status && <RolloutState status={projection.status} />}
           </>
         }
         reading={reading}
@@ -112,11 +120,28 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
         onSelect={openItem}
         tiles={reading.content ? [] : undefined}
         groups={[]}
-        readingLead={projection ? <StatusLine projection={projection} /> : undefined}
+        readingLead={projection ? false : undefined}
         belowTiles={
-          snapshot &&
-          (projection || rolloutStages(snapshot).length > 0) && (
-            <Rollout projection={projection} snapshot={snapshot} />
+          projection && (
+            <div className="template-cards">
+              {timeline ? (
+                <Timeline timeline={timeline} />
+              ) : (
+                <p className="template-not-read">
+                  Not read
+                  <a
+                    href={routeHash({ kind: "evidence" })}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openEvidence({ kind: "item", id: "rollout" });
+                    }}
+                  >
+                    Evidence ›
+                  </a>
+                </p>
+              )}
+              {todo && <NextMove todo={todo} nextSync={projection.nextSync} />}
+            </div>
           )
         }
       />

@@ -1,0 +1,182 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { act } from "react";
+import { expect, it } from "vitest";
+import { readFixture } from "../../../../../scripts/watch-generated.mjs";
+import { setOpenSelection } from "../../app/navigation.js";
+import { dayClock } from "../../time.js";
+import { stateProjection } from "./states.test-helper.js";
+import { templateTab } from "./tab.test-helper.js";
+
+const tab = templateTab(readFixture);
+const card = () => tab.container.querySelector<HTMLElement>(".template-next");
+const rows = () => tab.all("tr.todo-row:not(.todo-row--member)");
+const cells = (row: Element) => [...row.children].map(({ textContent }) => textContent);
+
+it("heads the card Next move, with one table of To do, Version, Link and Status", async () => {
+  await tab.inState("today");
+  expect(card()?.getAttribute("aria-label")).toBe("Next move");
+  expect(card()?.querySelector("h2")?.textContent).toBe("Next move");
+  expect(tab.text(".template-next thead th")).toEqual(["To do", "Version", "Link", "Status"]);
+  expect(rows().map(cells)).toEqual([
+    ["indexer-queue", "58ac171", "PR #114↗", "checks passed · review required · 6 days"],
+    ["osdu-spi", "release 2.1.0", "PR #309↗", "open 15 days"],
+  ]);
+});
+
+it("keeps core's urgent order: failed, not read, behind, verifying, then the release PR", async () => {
+  await tab.inState("broke");
+  const { rows: held } = stateProjection("broke").todo;
+  expect(rows().map(({ dataset }) => dataset.tone)).toEqual(held.map(({ tone }) => tone));
+  expect(rows().map(({ dataset }) => dataset.tone)).toEqual([
+    "failed",
+    "failed",
+    "not-read",
+    "behind",
+    "verifying",
+    "release",
+  ]);
+  expect(tab.text(".todo-status")).toEqual([
+    "CI failed on main · 3 hours",
+    "sync failed · 1 day",
+    "not read",
+    `no PR · opens ${dayClock("2026-12-16T08:00:00.000Z")}`,
+    "CI running · 20\u00a0min",
+    "open 1 day",
+  ]);
+  expect(tab.all(".todo-status").map(({ dataset }) => dataset.tone)).toEqual([
+    "failed",
+    "failed",
+    "warn",
+    "warn",
+    "verifying",
+    "quiet",
+  ]);
+});
+
+it("marks a row by its tone, and the release PR by the tag icon", async () => {
+  await tab.inState("broke");
+  const marks = rows().map((row) => row.querySelector<HTMLElement>(".todo-mark"));
+  expect(marks.map((mark) => mark?.dataset.tone)).toEqual([
+    "failed",
+    "failed",
+    "not-read",
+    "behind",
+    "verifying",
+    "release",
+  ]);
+  expect(marks.map((mark) => !!mark?.querySelector("svg"))).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ]);
+});
+
+it("links out with the app's link pill by kind, and nothing else", async () => {
+  await tab.inState("broke");
+  const links = tab.all<HTMLAnchorElement>(".template-next .todo-link a");
+  expect(links.map((link) => [link.dataset.kind ?? "gap", link.textContent])).toEqual([
+    ["run", "CI run↗"],
+    ["run", "Sync Template run↗"],
+    ["gap", ""],
+    ["run", "CI run↗"],
+    ["pr", "PR #319↗"],
+  ]);
+  expect(links.every((link) => link.matches(".kit-link") || link.matches(".today-gap"))).toBe(true);
+});
+
+it("gives a row not read the Evidence affordance in place of a link", async () => {
+  await tab.inState("broke");
+  const gap = rows()[2]?.querySelector<HTMLAnchorElement>("a.today-gap");
+  expect(gap?.getAttribute("aria-label")).toContain("register's template position");
+  expect(gap?.getAttribute("href")).toMatch(/^#evidence/);
+});
+
+it("opens a group row to its members, each with its commit and its PR", async () => {
+  await tab.inState("later");
+  const [group] = stateProjection("later").todo.rows;
+  expect(rows().map(cells)).toEqual([
+    ["17 forks", "v2.1.0", "17 PRs", "checks passed · review required · 4 hours"],
+    ["osdu-spi", "release 2.2.0", "PR #319↗", "open 4 hours"],
+  ]);
+  const toggle = rows()[0]?.querySelector<HTMLButtonElement>("button.todo-group");
+  expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+  expect(tab.all(".todo-row--member")).toHaveLength(0);
+  await act(async () => toggle?.click());
+  expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+  const members = tab.all(".todo-row--member");
+  expect(members.map(({ dataset }) => dataset.member)).toEqual(
+    group?.members?.map(({ service }) => service),
+  );
+  expect(members.map((row) => row.querySelector("code")?.textContent)).toEqual(
+    group?.members?.map(({ version }) => version),
+  );
+  expect(members.map((row) => row.querySelector<HTMLAnchorElement>("a.kit-link")?.href)).toEqual(
+    group?.members?.map(({ link }) => link?.url),
+  );
+  expect(members[0]?.previousElementSibling).toBe(rows()[0]);
+  await act(async () => toggle?.click());
+  expect(tab.all(".todo-row--member")).toHaveLength(0);
+});
+
+it("says what is left when no row is open, with its one link", async () => {
+  await tab.inState("released");
+  expect(card()?.querySelector("table")).toBeNull();
+  expect(card()?.querySelector(".todo-idle h3")?.textContent).toBe("Release the forks");
+  expect(card()?.querySelector(".todo-idle p")?.textContent).toBe(
+    "17 of 17 on v2.1.0 · 0 of 17 released",
+  );
+  const link = card()?.querySelector<HTMLAnchorElement>(".todo-idle a.kit-link");
+  expect(link?.textContent).toBe("Fleet Release↗");
+  expect(link?.href).toBe("https://github.com/Azure/osdu-spi/actions/workflows/fleet-release.yml");
+});
+
+it("draws no card when core holds no row and nothing to say", async () => {
+  await tab.inState("released", (projection) => {
+    projection.todo = { rows: [] };
+  });
+  expect(card()).toBeNull();
+  expect(tab.container.querySelector(".template-timeline")).not.toBeNull();
+});
+
+it("reads the next sync as a chip, amber while it would undo work, with its reason on hover", async () => {
+  await tab.inState("today");
+  const hot = card()?.querySelector<HTMLElement>(".template-sync");
+  expect(hot?.textContent).toBe(`Next sync ${dayClock("2026-12-16T08:00:00.000Z")}`);
+  expect(hot?.classList.contains("kit-chip--warn")).toBe(true);
+  expect(hot?.title).toBe(stateProjection("today").nextSync?.reason);
+  expect(hot?.tabIndex).toBe(0);
+  await tab.inState("after");
+  const calm = card()?.querySelector<HTMLElement>(".template-sync");
+  expect(calm?.textContent).toBe(`Next sync ${dayClock("2026-12-16T08:00:00.000Z")}`);
+  expect(calm?.classList.contains("kit-chip--warn")).toBe(false);
+  await tab.inState("today", (projection) => {
+    if (projection.nextSync) delete projection.nextSync.at;
+  });
+  expect(card()?.querySelector(".template-sync")).toBeNull();
+});
+
+it.each(["today", "after", "released", "later", "broke"] as const)(
+  "holds no button on %s but Ask about this and a group's own toggle",
+  async (name) => {
+    await tab.inState(name);
+    const buttons = tab.all("button", card() ?? tab.container);
+    expect(buttons.filter((button) => button.matches(".ask-about"))).toHaveLength(1);
+    expect(
+      buttons.every((button) => button.matches(".ask-about") || button.matches(".todo-group")),
+    ).toBe(true);
+    expect(card()?.querySelector(".ask-about")?.textContent).toBe("Ask");
+  },
+);
+
+it("marks the card for the rollout's selection, and opens no popover", async () => {
+  await tab.inState("today");
+  expect(card()?.hasAttribute("data-selected")).toBe(false);
+  await act(async () => setOpenSelection({ kind: "item", id: "rollout" }));
+  expect(card()?.hasAttribute("data-selected")).toBe(true);
+  expect(tab.container.querySelectorAll(".popover")).toHaveLength(0);
+});

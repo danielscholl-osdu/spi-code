@@ -634,3 +634,72 @@ test("saved state rejects a malformed recency and loads an entry without one", (
   );
   expect(templateStateSchema.safeParse({ e: { value: [], record } }).success).toBe(true);
 });
+
+test("the releases and main past the newest one are read once as first-parent changes", async () => {
+  const ranges: Record<string, ReturnType<typeof commit>[]> = {
+    "v2.0.0...head": [
+      commit("c", ["v2"], "feat: c (#311)"),
+      commit("head", ["c"], "docs: d (#314)"),
+    ],
+    "v1.5.0...v2.0.0": [
+      commit("a", ["v1"], "fix: a (#300)"),
+      commit("side", ["v1"], "wip"),
+      commit("v2", ["a", "side"], "Merge pull request #301 from release\n\nchore: release 2.0.0"),
+    ],
+    "v1.4.0...v1.5.0": [commit("v1", ["v0"], "chore: release 1.5.0 (#290)")],
+  };
+  let offline = false;
+  const fake = routed((path) => {
+    if (path.includes("/tags?")) return ["v1.5.0", "v2.0.0", "v1.4.0"];
+    if (path.includes("/git/trees/")) return { truncated: false, paths: [] };
+    if (path.includes("/contents/")) return { dirs: [], files: [] };
+    const key = path.split("/compare/")[1]?.split("?")[0] ?? "";
+    const range = ranges[key];
+    if (range && path.includes("?per_page=100&page=")) {
+      if (offline) return new Error("range offline");
+      return { ...compare(range), base_commit: commit("base", [], "base") };
+    }
+    if (/^v\d+\.\d/.test(key) && path.includes("page=")) return new Error("range offline");
+    if (path.includes("?per_page=100&page=")) return compare();
+    if (key === "v2.0.0...head") return { status: "ahead", ahead_by: 2, behind_by: 0 };
+    if (/^v\d+\.\d/.test(key)) return { status: "ahead", ahead_by: 1, behind_by: 0 };
+    return ["pom.xml"];
+  });
+  const gh = new Gh(fake.exec);
+  const input = repos("head", "marker", "v2.0.0");
+  const first = await readTemplate(ctx(), gh, input);
+  expect(first.sinceRelease?.map(({ sha, pr }) => [sha, pr])).toEqual([
+    ["head", 314],
+    ["c", 311],
+  ]);
+  expect(first.releases?.map(({ tag, changes }) => [tag, changes.map(({ sha }) => sha)])).toEqual([
+    ["v2.0.0", ["v2", "a"]],
+    ["v1.5.0", ["v1"]],
+  ]);
+  expect(first.releases?.[0]?.changes[0]).toMatchObject({ title: "chore: release 2.0.0", pr: 301 });
+  for (const sha of ["head", "c", "v2", "a"]) expect(first.files?.[sha]).toEqual(["pom.xml"]);
+  expect(first.files?.v1).toBeUndefined();
+  expect(first.reads.filter(({ failure }) => failure)).toEqual([]);
+
+  const ranged = () =>
+    fake.calls.filter((path) =>
+      Object.keys(ranges).some((key) => path.includes(key) && path.includes("page=")),
+    );
+  const before = ranged().length;
+  offline = true;
+  const second = await readTemplate(ctx("2026-10-14T18:00:00.000Z"), gh, input, first.state, first);
+  expect(ranged()).toHaveLength(before);
+  expect(second.releases).toEqual(first.releases);
+  expect(second.sinceRelease).toEqual(first.sinceRelease);
+
+  const moved = repos("next", "marker", "v2.0.0");
+  const third = await readTemplate(
+    ctx("2026-10-15T18:00:00.000Z"),
+    gh,
+    moved,
+    second.state,
+    second,
+  );
+  expect(third.sinceRelease).toBeUndefined();
+  expect(third.releases).toEqual(first.releases);
+});

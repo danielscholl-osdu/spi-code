@@ -1,12 +1,76 @@
 # Template
 
-This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10.
+This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10. On 2026-12-15 the maintainer settled a redesign of the tab, [The tab by template commit](#the-tab-by-template-commit) below, with rulings 4 to 6; its mock is the Rethink board of [this canvas](https://claude.ai/artifact/2NjDBtKYhMtdCNb1z46Xyf#play-Rethink), and where it disagrees with T1 to T18 or the older mock it wins.
 
 ## The tab
 
 The tab answers three questions, in order: where the rollout stands, what the next move is and whether it is safe, and what osdu-spi itself holds. It follows Stack: a name line, a status line, one picture, then one table in Overview's form. Icons and colour carry state; words go to hover and accessible names (T17). Every state and move comes from core's `RolloutModel`; the window draws it.
 
 The rollout is a conveyor with five stations: Deliver (no PR on the target yet), Review, Merge, Verify (merged, its main run not settled) and Current. Stopped and Not read appear only when they hold a fork. The live fleet on 2026-12-10, the mock's first state: osdu-spi at v2.0.0, main +8; the target main +7, the newest commit that reaches forks; 14 green template PRs waiting on review; 3 forks Current with only template-only changes ahead; nothing deploys, so the rollout takes no lanes.
+
+## The tab by template commit
+
+The release version does not matter to the template system. What matters is which template commit each fork has, so the tab is drawn around that. It holds four things, top to bottom, and nothing else: the name line, the Timeline, Next move and osdu-spi's own table. The page is read-only: it links to GitHub and offers Ask about this, and holds no button that changes anything (ruling 4). Every word, count and group still comes from core. The mock's five states are Today (live), After #114 merges, After 2.1.0 is released, 1 commit after 2.1.0 and Something broke.
+
+### T19. Name line and state
+
+`osdu-spi` opens the repository menu, then a pill with the template's version: the newest release, plus `+` and main's short SHA when main is past it, as `v2.0.0+dd100f6`. It does not say `main`. A fork's version reads the same way: the newest release it has all of, plus its own commit when it has more.
+
+The state sits at the right end of the line and is one of two words: Rolling out in amber or Current in green (Not read when the rollout was not read). It never says Stopped, Held or Ready; a failure shows as a red group and a red row (ruling 6). Its hover and focus card says `Started` with the local day and time and how long ago, or `Finished` with the day and time. The clock starts when the first commit that reaches forks lands while every fork is current, and ends when the last fork is green on main. A commit that lands mid-rollout does not restart it.
+
+### T20. The Timeline
+
+One line of nodes, oldest on the left, SHAs and tags as angled labels.
+
+- **What is drawn:** commits that reach forks, releases and latest. A commit that changes only osdu-spi is never a node; it appears only in the hover of the release or latest that holds it.
+- **Latest:** the newest commit that reaches forks and everything after it (T3's effective target). When a release falls inside it, it reads `latest · v2.1.0` and carries a small tag.
+- **Where it starts:** the older of the oldest fork's commit and the newest release that latest does not hold. So while latest is itself a release the line still starts at the release before it, and it moves on only when one commit that reaches forks lands past the new tag.
+- **Hovers:** a commit lists its PR as a link pill and its title. A release lists every PR since the release before it, the release PR first. Latest lists what it holds, newest first. A card stays open while the pointer is on it and opens on keyboard focus.
+- **Width:** the line never scrolls sideways. Past eight nodes, a run of commits no fork sits on folds into one `···` node whose hover lists them. A node a fork sits on, a release and latest are always drawn.
+
+Core reads the three newest releases and the first-parent changes between them and past the newest one. A fork older than that still starts the line, from its own compare. When the history was not read the card says Not read and Next move still lists every fork.
+
+### T21. Fork groups on the line
+
+A fork hangs under the newest drawn node whose changes it has all of. A node can hold several groups, stacked, one per state:
+
+| Group | Colour | Label | Means |
+|---|---|---|---|
+| current | green | `12 forks` | Has every change that reaches forks, and its merge is settled on main. Not "deployed". |
+| behind | amber | `1 fork`, or `1 behind` beside another group | Lacks a change that reaches forks |
+| verifying | blue | `1 verifying` | Merged; its main run is not settled |
+| failed | red | `1 CI failed`, `1 checks failed`, `1 sync failed` | Its main run, its PR's Validation or its Sync Template run failed |
+
+A fork that merged and whose main run is red or unsettled is never green. A fork whose only changes ahead are osdu-spi's own is current and sits on latest (T6). A group's hover lists one fork a line: its dot, its name, the commit its marker names and its PR as a link pill. A fork not read, or whose commit is not on main's line, is never placed: it is counted in a dashed `1 not read` pill off the right end, with its reason on hover.
+
+### T22. Next move is one table
+
+Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, then Ask about this. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
+
+| Row | Version | Link | Status |
+|---|---|---|---|
+| Main run failed after the merge | its commit | `CI run` | `CI failed on main`, its age, red |
+| Validation failed on the PR | its commit | the PR | `checks failed`, its age, red |
+| Sync Template failed, no PR | its commit | `Sync Template run` | `sync failed`, its age, red |
+| Not read | its commit, when read | Evidence | `not read`, amber |
+| PR open | its commit | the PR | its checks, its review, then what else holds it, as `checks passed · review required`, and the PR's age |
+| No PR | its commit | none | `no PR`, and `opens Wed 02:00` when the next sync opens one |
+| Merged, verifying | its commit | `CI run` or the merged PR | `CI running`, `CI not started`, `no CI run` or `can't read CI`, blue |
+| Release PR | `release 2.1.0` | the PR | `open`, its age |
+
+Forks behind from one node with the same words are one row, `17 forks`, that opens to list each fork with its commit and PR. A fork whose words differ keeps its own row. A fork that waits on the environment says so in its status. Rows do not open in place.
+
+With no row and the forks still to release, the card says `Release the forks`, how many are on latest and how many have released, and links Fleet Release. It replaces "Nothing ready yet".
+
+### T23. osdu-spi's table is flat
+
+Open, Link and Status, one row per open thing, most urgent first: a failing run on main, then what is failing or high, then the rest. A kind icon leads each row (pull request, Dependabot, issue, alert, run). An alerts row opens Security at osdu-spi with the app's place link; everything else is a link pill. It replaces T16's four sections; nothing Next move holds is repeated.
+
+Not built yet. Until it is (spicode-ww4x), osdu-spi's rows keep T16's form under the two cards, and the release PR shows both there and in Next move.
+
+### T24. Links
+
+A link out is the app's link pill and nothing else: a PR in the accent colour with the pull-request icon, an issue in the work colour, a run in muted ink with the play icon, each ending in ↗. A link inside the app is the place link, as `Security ›`.
 
 ## Before M4
 
@@ -156,6 +220,22 @@ T17 introduces these row icons, drawn in Today's tile colours (red, amber, blue,
 
 The rollout is one row on Overview and on Template, with the same Status, and counts by Today's rule that a row naming n forks counts n: the forks its move touches (review 14, merge n, sync n, retarget n). A stopped fork counts blocked. Held, wait and release count nothing. The chip adds osdu-spi's own Blocked and To do rows, and a partial read adds `+`. Live: 14 and #309, `15 to do`.
 
+## What the redesign retires
+
+| Was | Now |
+|---|---|
+| The status line and its facts (T4) | The state word on the name line and its hover (T19); the next sync is Next move's chip |
+| The track of five stages (T5) | The Timeline's groups (T21). Core still names each fork's stage. |
+| The move card, its headline and its buttons (T8) | Next move's table (T22) |
+| What the forks take | The hovers of the Timeline's nodes (T20) |
+| Approve and merge, and the typed wave cards (T11, T13) | Not offered on the tab (ruling 4). The operator opens the PR on GitHub or asks Copilot. |
+| Stopped as the rollout's state (T14) | A red group and a red row; the state stays Rolling out (ruling 6) |
+| The forks table by stage, and rows that open in place (T15) | Next move's rows, which link out (T22) |
+| osdu-spi's rows in Overview's form (T16) | One flat table (T23), once it is built |
+| Icons carry state, words go to hover (T17) | On this tab the status is in words (ruling 5) |
+
+T18's count is unchanged. The count rule the redesign proposes (each failed, behind and not-read fork and the release PR, plus osdu-spi's Blocked rows, and no verifying fork) is not built; it waits for its own bead, since it changes Overview too.
+
 ## What core changes
 
 | Change | For |
@@ -197,3 +277,9 @@ Answered by the maintainer on 2026-12-10.
 1. **Approve and merge from the app: yes.** AU-11 and Appendix A's Not offered row forbade any tool that submits a review approval. They now except one: `approve_and_merge_template_prs`, Consequential, operator only, for template-sync PRs, bound as T11 says. Without it, T12 is the design.
 2. **One press per wave: yes.** TH-11's card per wave, with a notification when the last wave verifies. A change that borrows nothing has one wave, so the live rollout is one press. Advancing waves on its own, as the fleet script's `merge --go` does, can come later.
 3. **A read-only plan, decided on the tab: yes.** TH-11 has the operator edit a plan record in a campaign thread and decide wave cards there. For the template rollout the plan is `rollout.json` and the target, and the cards are raised and decided on Template's move card. TH-11 and AU-10 carry that case; a campaign thread stays one Ask about this away.
+
+Answered by the maintainer on 2026-12-15, with the redesign.
+
+4. **The tab is read-only.** No button on Template changes anything: no Approve and merge, no Merge n approved, no Sync next n, no typed card. The operator follows a link to GitHub or asks Copilot. This sets aside rulings 1 to 3 for the tab; the tools they describe are not removed by it.
+5. **Status in words on this tab.** Next move and osdu-spi's table write their status as words, coloured by how urgent it is, in place of T17's icons.
+6. **The state is Rolling out or Current.** A failed fork does not change the rollout's state word; its group and its row turn red.

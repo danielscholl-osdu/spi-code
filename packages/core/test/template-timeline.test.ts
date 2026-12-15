@@ -1,0 +1,562 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { TemplateProjectionSchema } from "@spi-code/contracts";
+import { describe, expect, test } from "vitest";
+import { rolloutVisual } from "../src/brief/place-visuals.js";
+import { TIMELINE_NODES, templateTimeline } from "../src/brief/template-timeline.js";
+import { TEMPLATE_REPO } from "../src/config.js";
+import type { PrFact, RunFact, TemplateChange, TemplateFacts } from "../src/facts.js";
+import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
+import type { TemplateModel, TemplateRow } from "../src/model/template.js";
+import { capturedLiveFacts, liveModel, required } from "./live-template.js";
+
+const sha = (name: string) => name.padEnd(40, "0");
+const SYNCED = { dirs: [".github/template-workflows"], files: [] };
+const REACH = [".github/template-workflows/validate.yml"];
+const OWN = ["doc/src/adr/046.md"];
+
+/** A first-parent line, oldest first, as `name:pr` entries; each change's parent is the one before it. */
+function line(...names: string[]): TemplateChange[] {
+  return names.map((entry, at) => {
+    const [name = "", pr] = entry.split(":");
+    const before = names[at - 1]?.split(":")[0];
+    return {
+      sha: sha(name),
+      ...(before ? { parent: sha(before) } : {}),
+      title: `change ${name}`,
+      ...(pr ? { pr: Number(pr) } : {}),
+      url: `https://github.com/${TEMPLATE_REPO}/pull/${pr ?? 0}`,
+      at: `2026-12-${String(at + 1).padStart(2, "0")}T00:00:00.000Z`,
+    };
+  });
+}
+
+/**
+ * Main as v1 ← a ← b ← v2 ← c ← d ← e: v1 and v2 are releases, a, c and d reach forks, b and e
+ * change only osdu-spi. The newest change that reaches forks is d.
+ */
+function history(over: Partial<TemplateFacts> = {}): TemplateFacts {
+  const [v0, v1, a, b, v2, c, d, e] = line(
+    "v0",
+    "v1:300",
+    "a:301",
+    "b:302",
+    "v2:303",
+    "c:311",
+    "d:313",
+    "e:314",
+  ) as [
+    TemplateChange,
+    TemplateChange,
+    TemplateChange,
+    TemplateChange,
+    TemplateChange,
+    TemplateChange,
+    TemplateChange,
+    TemplateChange,
+  ];
+  return {
+    latestTag: "v2.0.0",
+    mainAhead: 3,
+    compares: {},
+    synced: SYNCED,
+    files: {
+      [a.sha]: REACH,
+      [b.sha]: OWN,
+      [v2.sha]: OWN,
+      [c.sha]: REACH,
+      [d.sha]: REACH,
+      [e.sha]: OWN,
+    },
+    sinceRelease: [e, d, c],
+    releases: [
+      { tag: "v2.0.0", changes: [v2, b, a] },
+      { tag: "v1.5.0", changes: [v1] },
+    ],
+    markers: { [v0.sha]: v0 },
+    ...over,
+  };
+}
+
+function fork(
+  service: string,
+  stage: RolloutFork["stage"],
+  at: string,
+  over: Partial<RolloutFork> = {},
+): RolloutFork {
+  return {
+    service,
+    repo: `Azure/osdu-spi-${service}`,
+    position: { marker: sha(at), label: at },
+    carries: false,
+    onTarget: stage === "Current" || stage === "Verify",
+    stage,
+    gates: [],
+    heldBy: [],
+    released: false,
+    unread: false,
+    validation: { text: "·", tone: "idle" },
+    ...over,
+  } as RolloutFork;
+}
+
+const pr = (number: number, service: string) => ({
+  number,
+  url: `https://github.com/Azure/osdu-spi-${service}/pull/${number}`,
+  headSha: sha(`pr${number}`),
+});
+const run = (id: number, over: Partial<RunFact> = {}): RunFact =>
+  ({
+    id,
+    url: `https://github.com/Azure/osdu-spi-x/actions/runs/${id}`,
+    status: "completed",
+    conclusion: "failure",
+    createdAt: "2026-12-14T09:00:00.000Z",
+    updatedAt: "2026-12-14T09:10:00.000Z",
+    sha: sha("merge"),
+    attempt: 1,
+    ...over,
+  }) as RunFact;
+
+function build(
+  forks: RolloutFork[],
+  over: {
+    facts?: TemplateFacts | undefined;
+    rollout?: Partial<RolloutModel>;
+    template?: Partial<TemplateModel>;
+    rows?: Partial<TemplateRow>[];
+  } = {},
+) {
+  const rollout = {
+    head: { sha: sha("e"), tag: "v2.0.0", ahead: 3 },
+    target: { sha: sha("d"), at: "", label: "v2.0.0 +2", url: "" },
+    forks,
+    total: forks.length,
+    released: 0,
+    next: "wait",
+    schedule: {
+      templateOpens: 0,
+      templateOpeners: [],
+      upstreamForks: 0,
+      upstreamMaybe: 0,
+      upstreamHalts: [],
+    },
+    ...over.rollout,
+  } as unknown as RolloutModel;
+  const template = {
+    rows: (over.rows ?? []).map((row) => ({
+      failures: [],
+      delivery: { state: "ok" },
+      dependabot: [],
+      ready: false,
+      ...row,
+    })),
+    ...over.template,
+  } as unknown as TemplateModel;
+  return templateTimeline({ rollout, template, facts: "facts" in over ? over.facts : history() });
+}
+
+const shape = (built: ReturnType<typeof build>) =>
+  built.timeline?.nodes.map(({ label, groups }) =>
+    [label, ...groups.map(({ label: group, tone }) => `${tone}=${group}`)].join(" "),
+  );
+
+describe("the timeline", () => {
+  test("starts at the oldest fork, draws what reaches forks and the releases, and ends on latest", () => {
+    const built = build([
+      fork("old", "Review", "a", { pr: pr(114, "old"), carries: true, gates: ["needs review"] }),
+      fork("one", "Current", "d"),
+      fork("two", "Current", "e"),
+    ]);
+    expect(shape(built)).toEqual([
+      `${sha("a").slice(0, 7)} behind=1 fork`,
+      "v2.0.0",
+      sha("c").slice(0, 7),
+      "latest current=2 forks",
+    ]);
+    const [, release, , latest] = required(built.timeline).nodes;
+    expect(release?.kind).toBe("release");
+    expect(release?.items.map(({ pr: item, tag }) => [item?.number, tag])).toEqual([
+      [303, "v2.0.0"],
+      [302, undefined],
+      [301, undefined],
+    ]);
+    expect(latest?.items.map(({ pr: item }) => item?.number)).toEqual([314, 313]);
+    expect(latest?.groups[0]?.forks).toEqual([
+      { service: "one", sha: sha("d").slice(0, 7) },
+      { service: "two", sha: sha("e").slice(0, 7) },
+    ]);
+  });
+
+  test("with every fork on latest it starts at the newest release latest does not hold", () => {
+    const built = build([fork("one", "Current", "d")]);
+    expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=1 fork"]);
+  });
+
+  test("with the rollout's target on main's head, latest still begins at the newest change that reaches forks", () => {
+    const built = build([fork("one", "Current", "d"), fork("two", "Current", "e")], {
+      rollout: { target: { sha: sha("e"), at: "", label: "", url: "" } },
+    });
+    expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=2 forks"]);
+    expect(
+      required(built.timeline)
+        .nodes.at(-1)
+        ?.items.map(({ pr: item }) => item?.number),
+    ).toEqual([314, 313]);
+  });
+
+  test("a latest that is itself a release keeps the release before it as its start", () => {
+    const [v0, v1, a, b, v2] = line("v0", "v1:300", "a:301", "b:302", "v2:303") as [
+      TemplateChange,
+      TemplateChange,
+      TemplateChange,
+      TemplateChange,
+      TemplateChange,
+    ];
+    const facts = history({
+      mainAhead: 0,
+      sinceRelease: [],
+      files: { [a.sha]: REACH, [b.sha]: OWN, [v2.sha]: OWN },
+      releases: [
+        { tag: "v2.0.0", changes: [v2, b, a] },
+        { tag: "v1.5.0", changes: [v1] },
+      ],
+      markers: { [v0.sha]: v0 },
+    });
+    const built = build([fork("one", "Current", "a")], {
+      facts,
+      rollout: {
+        head: { sha: v2.sha, tag: "v2.0.0", ahead: 0 },
+        target: { sha: a.sha, at: "", label: "", url: "" },
+      },
+    });
+    expect(shape(built)).toEqual(["v1.5.0", "latest · v2.0.0 current=1 fork"]);
+    expect(required(built.timeline).nodes.at(-1)).toMatchObject({ kind: "latest", tag: "v2.0.0" });
+    expect(
+      required(built.timeline)
+        .nodes.at(-1)
+        ?.items.map(({ pr: item }) => item?.number),
+    ).toEqual([303, 302, 301]);
+  });
+
+  test("a fork on a commit that only osdu-spi changed hangs on the node before it and keeps its own commit", () => {
+    const built = build([fork("lag", "Deliver", "b"), fork("one", "Current", "d")]);
+    expect(shape(built)).toEqual([
+      `${sha("b").slice(0, 7)} behind=1 fork`,
+      "v2.0.0",
+      sha("c").slice(0, 7),
+      "latest current=1 fork",
+    ]);
+  });
+
+  test("a merge whose main run is red or unsettled is never drawn current", () => {
+    const built = build(
+      [
+        fork("green", "Current", "d"),
+        fork("wait", "Verify", "d", {
+          settle: { state: "pending", why: "running", run: run(7, { status: "in_progress" }) },
+        }),
+        fork("red", "Verify", "d", { settle: { state: "red", run: run(8) } }),
+        fork("stop", "Stopped", "d", {
+          onTarget: true,
+          stop: {
+            where: "main",
+            why: "real",
+            at: "2026-12-14T09:10:00.000Z",
+            run: 9,
+            url: "https://x/9",
+            state: "stopped",
+          } as RolloutFork["stop"],
+        }),
+        fork("sync", "Deliver", "v2"),
+        fork("back", "Deliver", "v2"),
+      ],
+      { rows: [{ service: "sync", delivery: { state: "failed", run: run(5) } }] },
+    );
+    expect(shape(built)).toEqual([
+      "v2.0.0 behind=1 behind failed=1 sync failed",
+      sha("c").slice(0, 7),
+      "latest current=1 fork verifying=1 verifying failed=2 CI failed",
+    ]);
+    expect(
+      built.todo.rows.map(({ name, tone, status, link }) => [name, tone, status, link?.label]),
+    ).toEqual([
+      ["red", "failed", "CI failed on main", "CI run"],
+      ["stop", "failed", "CI failed on main", "CI run"],
+      ["sync", "failed", "sync failed", "Sync Template run"],
+      ["back", "behind", "no PR", undefined],
+      ["wait", "verifying", "CI running", "CI run"],
+    ]);
+  });
+
+  test("a fork not read is never placed on the line", () => {
+    const built = build([
+      fork("gone", "Not read", "a"),
+      fork("lost", "Review", "nowhere"),
+      fork("one", "Current", "d"),
+    ]);
+    expect(required(built.timeline).notRead).toEqual([
+      { service: "gone", reason: "not read" },
+      { service: "lost", reason: "its commit is not on main's line" },
+    ]);
+    expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=1 fork"]);
+    expect(built.todo.rows.find(({ name }) => name === "gone")).toEqual({
+      kind: "fork",
+      name: "gone",
+      version: sha("a").slice(0, 7),
+      tone: "not-read",
+      status: "not read",
+    });
+  });
+
+  test("a fork older than the releases read still starts the line from its own compare", () => {
+    const [older, v0, v1, a, b, v2, c, d, e] = line(
+      "older",
+      "v0",
+      "v1:300",
+      "a:301",
+      "b:302",
+      "v2:303",
+      "c:311",
+      "d:313",
+      "e:314",
+    ) as TemplateChange[];
+    const facts = history({
+      markers: { [required(older).sha]: required(older) },
+      compares: {
+        [required(older).sha]: {
+          marker: required(older).sha,
+          head: sha("e"),
+          label: "v1.4.0",
+          aheadBy: 8,
+          shas: [],
+          changes: [e, d, c, v2, b, a, v1, v0].map(required),
+        },
+      },
+    });
+    const built = build([fork("stale", "Deliver", "older"), fork("one", "Current", "d")], {
+      facts,
+    });
+    expect(shape(built)?.[0]).toBe(`${sha("older").slice(0, 7)} behind=1 fork`);
+    expect(shape(built)?.at(-1)).toBe("latest current=1 fork");
+  });
+
+  test("past its node budget, runs of commits no fork sits on fold into one", () => {
+    const names = ["v0", "v1:300", ...Array.from({ length: 12 }, (_, at) => `c${at}:${400 + at}`)];
+    const all = line(...names);
+    const [v0, v1, ...rest] = all as [TemplateChange, TemplateChange, ...TemplateChange[]];
+    const facts: TemplateFacts = {
+      latestTag: "v1.5.0",
+      mainAhead: rest.length,
+      compares: {},
+      synced: SYNCED,
+      files: Object.fromEntries(rest.map((change) => [change.sha, REACH])),
+      sinceRelease: [...rest].reverse(),
+      releases: [{ tag: "v1.5.0", changes: [v1] }],
+      markers: { [v0.sha]: v0 },
+    };
+    const head = required(rest.at(-1));
+    const built = build([fork("mid", "Deliver", "c5"), fork("one", "Current", "c11")], {
+      facts,
+      rollout: { head: { sha: head.sha }, target: { sha: head.sha, at: "", label: "", url: "" } },
+    });
+    const nodes = required(built.timeline).nodes;
+    expect(nodes.length).toBeLessThanOrEqual(TIMELINE_NODES);
+    expect(nodes.map(({ kind, label }) => `${kind}:${label}`)).toEqual([
+      "release:v1.5.0",
+      "fold:5 commits",
+      `commit:${sha("c5").slice(0, 7)}`,
+      "fold:5 commits",
+      "latest:latest",
+    ]);
+    expect(nodes[1]?.items).toHaveLength(5);
+    expect(nodes[1]?.items[0]?.pr?.number).toBe(404);
+  });
+
+  test("without the release history there is no line, and Next move still lists every fork", () => {
+    const built = build([fork("old", "Deliver", "a")], { facts: { compares: {} } });
+    expect(built.timeline).toBeUndefined();
+    expect(built.todo.rows.map(({ name }) => name)).toEqual(["old"]);
+  });
+
+  test("a line with a hole between two releases is not drawn past the hole", () => {
+    const facts = history();
+    const broken = required(facts.releases)[0];
+    required(broken).changes = required(broken).changes.slice(0, 2);
+    const built = build([fork("one", "Current", "d")], { facts });
+    expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=1 fork"]);
+    expect(required(built.timeline).nodes[0]?.items).toHaveLength(2);
+  });
+});
+
+describe("Next move", () => {
+  const open = (service: string, number: number, gates: string[], createdAt: string) => ({
+    fork: fork(service, gates.length ? "Review" : "Merge", "v2", {
+      pr: pr(number, service),
+      carries: true,
+      gates,
+    }),
+    row: { service, pr: { createdAt } as PrFact },
+  });
+
+  test("forks behind from one node with the same words are one row that opens", () => {
+    const forks = [
+      open("partition", 270, ["needs review"], "2026-12-15T08:05:00Z"),
+      open("legal", 142, ["needs review"], "2026-12-15T08:01:00Z"),
+      open("schema", 156, ["fails Validation", "needs review"], "2026-12-15T08:02:00Z"),
+      open("file", 133, [], "2026-12-15T08:03:00Z"),
+    ];
+    const built = build(
+      forks.map(({ fork: entry }) => entry),
+      { rows: forks.map(({ row }) => row) },
+    );
+    expect(built.todo.rows).toEqual([
+      {
+        kind: "group",
+        name: "2 forks",
+        version: "v2.0.0",
+        tone: "behind",
+        status: "checks passed · review required",
+        since: "2026-12-15T08:01:00Z",
+        members: [
+          {
+            service: "partition",
+            version: sha("v2").slice(0, 7),
+            link: { kind: "pr", label: "PR #270", url: pr(270, "partition").url },
+          },
+          {
+            service: "legal",
+            version: sha("v2").slice(0, 7),
+            link: { kind: "pr", label: "PR #142", url: pr(142, "legal").url },
+          },
+        ],
+      },
+      {
+        kind: "fork",
+        name: "schema",
+        version: sha("v2").slice(0, 7),
+        tone: "behind",
+        status: "checks failing · review required",
+        link: { kind: "pr", label: "PR #156", url: pr(156, "schema").url },
+        since: "2026-12-15T08:02:00Z",
+      },
+      {
+        kind: "fork",
+        name: "file",
+        version: sha("v2").slice(0, 7),
+        tone: "behind",
+        status: "checks passed · approved",
+        link: { kind: "pr", label: "PR #133", url: pr(133, "file").url },
+        since: "2026-12-15T08:03:00Z",
+      },
+    ]);
+  });
+
+  test("a fork with no PR says when the next sync opens one, and the release PR comes last", () => {
+    const built = build([fork("legal", "Deliver", "v2"), fork("one", "Current", "d")], {
+      rollout: {
+        schedule: {
+          template: "2026-12-16T08:00:00.000Z",
+          templateOpens: 1,
+          templateOpeners: ["legal"],
+        } as RolloutModel["schedule"],
+      },
+      template: {
+        releasePr: {
+          number: 309,
+          title: "chore: release 2.1.0",
+          url: "https://github.com/Azure/osdu-spi/pull/309",
+          createdAt: "2026-12-01T00:00:00Z",
+          draft: false,
+        } as PrFact,
+      },
+    });
+    expect(built.todo.rows).toEqual([
+      {
+        kind: "fork",
+        name: "legal",
+        version: sha("v2").slice(0, 7),
+        tone: "behind",
+        status: "no PR",
+        opens: "2026-12-16T08:00:00.000Z",
+      },
+      {
+        kind: "release",
+        name: "osdu-spi",
+        version: "release 2.1.0",
+        tone: "release",
+        link: { kind: "pr", label: "PR #309", url: "https://github.com/Azure/osdu-spi/pull/309" },
+        status: "open",
+        since: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    expect(built.todo.idle).toBeUndefined();
+  });
+
+  test("with nothing left and the forks to release, it says Release the forks", () => {
+    const built = build([fork("one", "Current", "d"), fork("two", "Current", "e")], {
+      rollout: { next: "release", released: 0 } as Partial<RolloutModel>,
+    });
+    expect(built.todo).toEqual({
+      rows: [],
+      idle: {
+        title: "Release the forks",
+        note: "2 of 2 on latest · 0 of 2 released",
+        link: {
+          kind: "run",
+          label: "Fleet Release",
+          url: "https://github.com/Azure/osdu-spi/actions/workflows/fleet-release.yml",
+        },
+      },
+    });
+  });
+});
+
+test("the live 10 December rollout projects a timeline and rows the contract accepts", () => {
+  const facts = capturedLiveFacts();
+  const template = required(facts.template.data);
+  const chain = required(
+    Object.values(template.compares).sort((a, b) => b.changes.length - a.changes.length)[0],
+  );
+  const marker: TemplateChange = {
+    sha: chain.marker,
+    title: "base",
+    url: "https://github.com/Azure/osdu-spi/commit/base",
+    at: "2026-10-01T00:00:00.000Z",
+  };
+  const [docs, target, pin, ...older] = chain.changes;
+  template.sinceRelease = [docs, target].map(required);
+  template.releases = [{ tag: "v2.0.0", changes: [required(pin), ...older, marker] }];
+  const visual = required(rolloutVisual({ model: liveModel(facts), facts }));
+  const projection = TemplateProjectionSchema.parse(visual.projection);
+  expect(
+    projection.timeline?.nodes.map(({ kind, label, groups }) => [
+      kind,
+      label,
+      groups.map(({ label: group }) => group).join(),
+    ]),
+  ).toEqual([
+    ["commit", chain.marker.slice(0, 7), "13 forks"],
+    ["commit", required(older[2]).sha.slice(0, 7), ""],
+    ["commit", required(older[1]).sha.slice(0, 7), ""],
+    ["release", "v2.0.0", ""],
+    ["latest", "latest", "3 forks"],
+  ]);
+  expect(projection.timeline?.notRead).toEqual([
+    { service: "secret", reason: "its commit is not on main's line" },
+  ]);
+  const linked = (at: number) =>
+    projection.timeline?.nodes
+      .at(at)
+      ?.groups.flatMap(({ forks }) => forks.map(({ link }) => link?.kind));
+  expect(new Set(linked(0))).toEqual(new Set(["pr"]));
+  expect(new Set(linked(-1))).toEqual(new Set([undefined]));
+  expect(
+    projection.todo?.rows.map(({ kind, name, version, status }) => [kind, name, version, status]),
+  ).toEqual([
+    ["group", "13 forks", chain.marker.slice(0, 7), "checks passed · review required"],
+    ["fork", "secret", "secret-", "checks passed · review required"],
+    ["release", "osdu-spi", "release 2.1.0", "open"],
+  ]);
+});

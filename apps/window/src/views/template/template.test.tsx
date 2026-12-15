@@ -73,7 +73,7 @@ it("draws the tab in Stack's form: no tiles, reading items, folded line, Details
       (selector) => !!container.querySelector(`.template > ${selector}`),
     ),
   ).toEqual([true, true, false]);
-  expect(container.querySelector(".place-in-tab .rollout-forks")).not.toBeNull();
+  expect(container.querySelector(".place-in-tab .template-cards")).not.toBeNull();
   expect(container.querySelector(".template-own")?.nextElementSibling).toBeNull();
   expect(container.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
 });
@@ -108,7 +108,7 @@ it("opens Template through its existing route", async () => {
   expect(
     container.querySelector('main [data-today-tab="template"]')?.getAttribute("aria-selected"),
   ).toBe("true");
-  expect(container.querySelector(".template .rollout-forks")).not.toBeNull();
+  expect(container.querySelector(".template .template-cards")).not.toBeNull();
   expect(container.querySelectorAll(".popover")).toHaveLength(0);
   expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
 });
@@ -184,7 +184,10 @@ it.each([
       );
       expect(
         links.every(
-          (link) => rows[0]?.contains(link) || rows[0]?.nextElementSibling?.contains(link),
+          (link) =>
+            rows[0]?.contains(link) ||
+            rows[0]?.nextElementSibling?.contains(link) ||
+            link.closest('.template-next .todo-row[data-kind="release"]'),
         ),
       ).toBe(true);
     }

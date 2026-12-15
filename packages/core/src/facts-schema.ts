@@ -315,6 +315,8 @@ export const changedPath = z.object({ path: z.string(), removed: z.boolean().opt
 const templateFacts = z.object({
   latestTag: z.string().optional(),
   mainAhead: z.number().optional(),
+  releases: z.array(z.object({ tag: z.string(), changes: z.array(templateChange) })).optional(),
+  sinceRelease: z.array(templateChange).optional(),
   compares: z.record(z.string(), templateCompare),
   targets: z.record(z.string(), z.string()).optional(),
   markers: z.record(z.string(), templateChange).optional(),

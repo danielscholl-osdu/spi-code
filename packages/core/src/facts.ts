@@ -415,9 +415,19 @@ export interface TemplateBorrowEvidence {
   release?: { tag: string; marker: string | null; read: string };
 }
 
+// One release of the template: its tag and every first-parent change since the release before it,
+// newest first, so the first change is the release's own commit.
+export interface TemplateRelease {
+  tag: string;
+  changes: TemplateChange[];
+}
+
 export interface TemplateFacts {
   latestTag?: string;
   mainAhead?: number;
+  // The newest releases, newest first, and the first-parent changes on main past the newest one.
+  releases?: TemplateRelease[];
+  sinceRelease?: TemplateChange[];
   compares: Record<string, TemplateCompare>;
   targets?: Record<string, string>;
   markers?: Record<string, TemplateChange>;

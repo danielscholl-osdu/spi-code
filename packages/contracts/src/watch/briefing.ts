@@ -570,6 +570,84 @@ export const TemplateProjectionSchema = z.strictObject({
       }),
     )
     .optional(),
+  /** The timeline: the commits that reach forks, the releases and latest, oldest first, with the forks each holds. */
+  timeline: z
+    .strictObject({
+      nodes: z.array(
+        z.strictObject({
+          kind: z.enum(["commit", "release", "latest", "fold"]),
+          /** A commit's short SHA, a release's tag, "latest", or how many commits a fold holds. */
+          label: z.string(),
+          /** The release a latest node carries. */
+          tag: z.string().optional(),
+          /** What the node holds, newest first; a release lists every change since the release before it. */
+          items: z.array(
+            z.strictObject({
+              title: z.string(),
+              sha: z.string().optional(),
+              pr: z.strictObject({ number: z.int().positive(), url: z.string() }).optional(),
+              /** The release this change cut. */
+              tag: z.string().optional(),
+            }),
+          ),
+          /** The forks whose newest drawn node this is, one group per state. */
+          groups: z.array(
+            z.strictObject({
+              tone: z.enum(["current", "behind", "verifying", "failed"]),
+              label: z.string(),
+              forks: z.array(
+                z.strictObject({
+                  service: IdentifierSchema,
+                  /** The commit the fork's marker names, short. */
+                  sha: z.string(),
+                  link: LinkSchema.optional(),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** Forks whose position was not read: never placed on the line. */
+      notRead: z.array(z.strictObject({ service: IdentifierSchema, reason: z.string() })),
+    })
+    .optional(),
+  /** Next move: every fork not yet green on latest and the release PR, most urgent first. */
+  todo: z
+    .strictObject({
+      rows: z.array(
+        z.strictObject({
+          kind: z.enum(["fork", "group", "release"]),
+          name: z.string(),
+          version: z.string().optional(),
+          tone: z.enum(["failed", "not-read", "behind", "verifying", "release"]),
+          link: LinkSchema.optional(),
+          status: z.string(),
+          /** When the status began, for the window to write its age. */
+          since: ObservedAtSchema.optional(),
+          /** When the next sync opens this fork's PR, for the window to write in local time. */
+          opens: ObservedAtSchema.optional(),
+          /** A group's forks, each with its own commit and link. */
+          members: z
+            .array(
+              z.strictObject({
+                service: IdentifierSchema,
+                version: z.string().optional(),
+                link: LinkSchema.optional(),
+              }),
+            )
+            .optional(),
+        }),
+      ),
+      /** What an empty table says instead. */
+      idle: z
+        .strictObject({
+          title: z.string(),
+          note: z.string().optional(),
+          link: LinkSchema.optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 export const TemplateRunsSchema = z.strictObject({
   state: z.enum(["read", "empty", "partial", "not-read"]),

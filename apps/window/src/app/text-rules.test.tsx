@@ -208,16 +208,30 @@ it.each(snapshots.filter(({ name }) => name.startsWith("snapshot-1106")))(
   },
 );
 
-it("strips injected emoji from the Template move card", async () => {
+it("strips injected emoji from Template's Next move and Timeline", async () => {
   const body = structuredClone(snapshots[0]?.body);
-  const move = templateProjection(body)?.move;
-  if (!body || !move) throw new Error("Missing the rollout's move");
-  move.headline = "🐛 Refresh the template";
-  move.line = "🚨 Review queued changes";
+  const projection = templateProjection(body);
+  if (!body || !projection) throw new Error("Missing the rollout's projection");
+  projection.todo = {
+    rows: [{ kind: "fork", name: "storage", tone: "behind", status: "🚨 review required" }],
+  };
+  projection.timeline = {
+    nodes: [
+      { kind: "latest", label: "latest", items: [{ title: "🐛 Fix the issue" }], groups: [] },
+    ],
+    notRead: [],
+  };
   await open(body, { kind: "engineering-system" });
-  expect(container.querySelector(".rollout-move h3")?.textContent).toBe("Refresh the template");
-  expect(container.querySelector(".rollout-move p")?.textContent).toBe("Review queued changes");
-  assertRules("Template move card with emoji");
+  expect(container.querySelector(".todo-status")?.textContent).toBe("review required");
+  expect(container.querySelector(".tl-item-title")?.textContent).toBe("Fix the issue");
+  projection.todo = {
+    rows: [],
+    idle: { title: "🐛 Refresh the template", note: "🚨 Review queued changes" },
+  };
+  await open(body, { kind: "engineering-system" });
+  expect(container.querySelector(".todo-idle h3")?.textContent).toBe("Refresh the template");
+  expect(container.querySelector(".todo-idle p")?.textContent).toBe("Review queued changes");
+  assertRules("Template Next move with emoji");
 });
 
 it("strips injected emoji from an environment repository line", async () => {
@@ -246,16 +260,16 @@ it.each([
 ])("rejects a rendered %s source mutation", async (kind, text) => {
   const body = structuredClone(snapshots[0]?.body);
   if (!body) throw new Error("Missing snapshot");
-  const move = templateProjection(body)?.move;
-  if (!move) throw new Error("Missing the rollout's move");
-  move.headline = text;
+  const projection = templateProjection(body);
+  if (!projection) throw new Error("Missing the rollout's projection");
+  projection.todo = { rows: [], idle: { title: text } };
   await open(body, { kind: "engineering-system" });
   expect(violations(container).some((failure) => failure.startsWith(`${kind}:`))).toBe(true);
 });
 
 it.each([
   ["empty", "<section><h3></h3><dl></dl></section>"],
-  ["emoji", '<span class="rollout-change-title">🐛 Fix the issue</span>'],
+  ["emoji", '<span class="tl-item-title">🐛 Fix the issue</span>'],
   ["emoji", '<dd data-field="cause">📊 Code Coverage failed</dd>'],
   ["emoji", '<p class="place-item-sub">🚨 Check the build</p>'],
   ["emoji", '<span class="yours-what"><button>📊 Code Coverage failed</button></span>'],

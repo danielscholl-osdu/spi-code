@@ -1,0 +1,1399 @@
+{
+  "anchor": "2026-12-15T17:40:00.000Z",
+  "states": {
+    "today": {
+      "status": {
+        "state": "rolling",
+        "since": "2026-12-09T09:20:00.000Z",
+        "last": "The rollout started"
+      },
+      "head": {
+        "sha": "dd100f6c3e5a7b9d1f20416385a7c9e1b3d5f708",
+        "tag": "v2.0.0",
+        "ahead": 8
+      },
+      "nextSync": {
+        "at": "2026-12-16T08:00:00.000Z",
+        "hot": true,
+        "opens": 0,
+        "reason": "Sync Template re-pushes every open template PR each night: approvals are dismissed and Validation re-runs.",
+        "forks": []
+      },
+      "timeline": {
+        "nodes": [
+          {
+            "kind": "commit",
+            "label": "58ac171",
+            "items": [
+              {
+                "title": "fix(template): require authorized reads before the schema loader writes",
+                "pr": {
+                  "number": 306,
+                  "url": "https://github.com/Azure/osdu-spi/pull/306"
+                },
+                "sha": "58ac1710b2c3d4e5f60718293a4b5c6d7e8f9012"
+              }
+            ],
+            "groups": [
+              {
+                "tone": "behind",
+                "label": "1 fork",
+                "forks": [
+                  {
+                    "service": "indexer-queue",
+                    "sha": "58ac171",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #114",
+                      "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/114"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "release",
+            "label": "v2.0.0",
+            "items": [
+              {
+                "title": "chore: release 2.0.0",
+                "pr": {
+                  "number": 301,
+                  "url": "https://github.com/Azure/osdu-spi/pull/301"
+                },
+                "tag": "v2.0.0",
+                "sha": "52cd339a1c2e4f60718293a4b5c6d7e8f9012345"
+              },
+              {
+                "title": "docs(adr): amend ADR-046 for one-time version alignment",
+                "pr": {
+                  "number": 307,
+                  "url": "https://github.com/Azure/osdu-spi/pull/307"
+                }
+              },
+              {
+                "title": "fix(template): require authorized reads before the schema loader writes",
+                "pr": {
+                  "number": 306,
+                  "url": "https://github.com/Azure/osdu-spi/pull/306"
+                }
+              },
+              {
+                "title": "fix(template): cancel superseded validate runs per pull request",
+                "pr": {
+                  "number": 304,
+                  "url": "https://github.com/Azure/osdu-spi/pull/304"
+                }
+              },
+              {
+                "title": "fix(template): recover the cascade from merge conflicts on retry",
+                "pr": {
+                  "number": 303,
+                  "url": "https://github.com/Azure/osdu-spi/pull/303"
+                }
+              },
+              {
+                "title": "fix(template): run Dependabot Validation on requirements.txt bumps",
+                "pr": {
+                  "number": 302,
+                  "url": "https://github.com/Azure/osdu-spi/pull/302"
+                }
+              },
+              {
+                "title": "fix(template): exempt only the shipped legal files, not every NOTICE-* name",
+                "pr": {
+                  "number": 300,
+                  "url": "https://github.com/Azure/osdu-spi/pull/300"
+                }
+              }
+            ],
+            "groups": []
+          },
+          {
+            "kind": "commit",
+            "label": "6c968fc",
+            "items": [
+              {
+                "title": "feat(resolver): add role:<ROLE> binding sources",
+                "pr": {
+                  "number": 311,
+                  "url": "https://github.com/Azure/osdu-spi/pull/311"
+                },
+                "sha": "6c968fc0a1b2c3d4e5f60718293a4b5c6d7e8f90"
+              }
+            ],
+            "groups": []
+          },
+          {
+            "kind": "latest",
+            "label": "latest",
+            "items": [
+              {
+                "title": "docs(adr): improve ADR readability and prose structure",
+                "pr": {
+                  "number": 314,
+                  "url": "https://github.com/Azure/osdu-spi/pull/314"
+                }
+              },
+              {
+                "title": "fix(cascade): match release PRs by branch prefix and skip duplicate release PRs",
+                "pr": {
+                  "number": 313,
+                  "url": "https://github.com/Azure/osdu-spi/pull/313"
+                }
+              }
+            ],
+            "groups": [
+              {
+                "tone": "current",
+                "label": "16 forks",
+                "forks": [
+                  {
+                    "service": "partition",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "entitlements",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "legal",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "schema",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "file",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "storage",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "indexer",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "search",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "workflow",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "unit",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "crs-catalog",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "crs-conversion",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "secret",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "dataset",
+                    "sha": "1abbfc6"
+                  },
+                  {
+                    "service": "notification",
+                    "sha": "1abbfc6"
+                  },
+                  {
+                    "service": "register",
+                    "sha": "1abbfc6"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "notRead": []
+      },
+      "todo": {
+        "rows": [
+          {
+            "kind": "fork",
+            "name": "indexer-queue",
+            "version": "58ac171",
+            "tone": "behind",
+            "link": {
+              "kind": "pr",
+              "label": "PR #114",
+              "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/114"
+            },
+            "status": "checks passed · review required",
+            "since": "2026-12-09T09:20:00.000Z"
+          },
+          {
+            "kind": "release",
+            "name": "osdu-spi",
+            "version": "release 2.1.0",
+            "tone": "release",
+            "link": {
+              "kind": "pr",
+              "label": "PR #309",
+              "url": "https://github.com/Azure/osdu-spi/pull/309"
+            },
+            "status": "open",
+            "since": "2026-11-30T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    "after": {
+      "status": {
+        "state": "current",
+        "since": "2026-12-15T11:40:00.000Z",
+        "last": "The last fork became Current"
+      },
+      "head": {
+        "sha": "dd100f6c3e5a7b9d1f20416385a7c9e1b3d5f708",
+        "tag": "v2.0.0",
+        "ahead": 8
+      },
+      "nextSync": {
+        "at": "2026-12-16T08:00:00.000Z",
+        "hot": false,
+        "opens": 0,
+        "reason": "Sync Template runs each night; no template PR is open for it to rebuild.",
+        "forks": []
+      },
+      "timeline": {
+        "nodes": [
+          {
+            "kind": "release",
+            "label": "v2.0.0",
+            "items": [
+              {
+                "title": "chore: release 2.0.0",
+                "pr": {
+                  "number": 301,
+                  "url": "https://github.com/Azure/osdu-spi/pull/301"
+                },
+                "tag": "v2.0.0",
+                "sha": "52cd339a1c2e4f60718293a4b5c6d7e8f9012345"
+              },
+              {
+                "title": "docs(adr): amend ADR-046 for one-time version alignment",
+                "pr": {
+                  "number": 307,
+                  "url": "https://github.com/Azure/osdu-spi/pull/307"
+                }
+              },
+              {
+                "title": "fix(template): require authorized reads before the schema loader writes",
+                "pr": {
+                  "number": 306,
+                  "url": "https://github.com/Azure/osdu-spi/pull/306"
+                }
+              },
+              {
+                "title": "fix(template): cancel superseded validate runs per pull request",
+                "pr": {
+                  "number": 304,
+                  "url": "https://github.com/Azure/osdu-spi/pull/304"
+                }
+              },
+              {
+                "title": "fix(template): recover the cascade from merge conflicts on retry",
+                "pr": {
+                  "number": 303,
+                  "url": "https://github.com/Azure/osdu-spi/pull/303"
+                }
+              },
+              {
+                "title": "fix(template): run Dependabot Validation on requirements.txt bumps",
+                "pr": {
+                  "number": 302,
+                  "url": "https://github.com/Azure/osdu-spi/pull/302"
+                }
+              },
+              {
+                "title": "fix(template): exempt only the shipped legal files, not every NOTICE-* name",
+                "pr": {
+                  "number": 300,
+                  "url": "https://github.com/Azure/osdu-spi/pull/300"
+                }
+              }
+            ],
+            "groups": []
+          },
+          {
+            "kind": "commit",
+            "label": "6c968fc",
+            "items": [
+              {
+                "title": "feat(resolver): add role:<ROLE> binding sources",
+                "pr": {
+                  "number": 311,
+                  "url": "https://github.com/Azure/osdu-spi/pull/311"
+                },
+                "sha": "6c968fc0a1b2c3d4e5f60718293a4b5c6d7e8f90"
+              }
+            ],
+            "groups": []
+          },
+          {
+            "kind": "latest",
+            "label": "latest",
+            "items": [
+              {
+                "title": "docs(adr): improve ADR readability and prose structure",
+                "pr": {
+                  "number": 314,
+                  "url": "https://github.com/Azure/osdu-spi/pull/314"
+                }
+              },
+              {
+                "title": "fix(cascade): match release PRs by branch prefix and skip duplicate release PRs",
+                "pr": {
+                  "number": 313,
+                  "url": "https://github.com/Azure/osdu-spi/pull/313"
+                }
+              }
+            ],
+            "groups": [
+              {
+                "tone": "current",
+                "label": "17 forks",
+                "forks": [
+                  {
+                    "service": "partition",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "entitlements",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "legal",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "schema",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "file",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "storage",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "indexer",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "search",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "workflow",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "unit",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "crs-catalog",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "crs-conversion",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "secret",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "indexer-queue",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "dataset",
+                    "sha": "1abbfc6"
+                  },
+                  {
+                    "service": "notification",
+                    "sha": "1abbfc6"
+                  },
+                  {
+                    "service": "register",
+                    "sha": "1abbfc6"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "notRead": []
+      },
+      "todo": {
+        "rows": [
+          {
+            "kind": "release",
+            "name": "osdu-spi",
+            "version": "release 2.1.0",
+            "tone": "release",
+            "link": {
+              "kind": "pr",
+              "label": "PR #309",
+              "url": "https://github.com/Azure/osdu-spi/pull/309"
+            },
+            "status": "open",
+            "since": "2026-11-30T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    "released": {
+      "status": {
+        "state": "current",
+        "since": "2026-12-15T11:40:00.000Z",
+        "last": "The last fork became Current"
+      },
+      "head": {
+        "sha": "9f3b7d1e5a2c4b6d8f0a1c3e5b7d9f1a3c5e7b9d",
+        "tag": "v2.1.0",
+        "ahead": 0
+      },
+      "nextSync": {
+        "at": "2026-12-16T08:00:00.000Z",
+        "hot": false,
+        "opens": 0,
+        "reason": "Sync Template runs each night; no template PR is open for it to rebuild.",
+        "forks": []
+      },
+      "timeline": {
+        "nodes": [
+          {
+            "kind": "release",
+            "label": "v2.0.0",
+            "items": [
+              {
+                "title": "chore: release 2.0.0",
+                "pr": {
+                  "number": 301,
+                  "url": "https://github.com/Azure/osdu-spi/pull/301"
+                },
+                "tag": "v2.0.0",
+                "sha": "52cd339a1c2e4f60718293a4b5c6d7e8f9012345"
+              },
+              {
+                "title": "docs(adr): amend ADR-046 for one-time version alignment",
+                "pr": {
+                  "number": 307,
+                  "url": "https://github.com/Azure/osdu-spi/pull/307"
+                }
+              },
+              {
+                "title": "fix(template): require authorized reads before the schema loader writes",
+                "pr": {
+                  "number": 306,
+                  "url": "https://github.com/Azure/osdu-spi/pull/306"
+                }
+              },
+              {
+                "title": "fix(template): cancel superseded validate runs per pull request",
+                "pr": {
+                  "number": 304,
+                  "url": "https://github.com/Azure/osdu-spi/pull/304"
+                }
+              },
+              {
+                "title": "fix(template): recover the cascade from merge conflicts on retry",
+                "pr": {
+                  "number": 303,
+                  "url": "https://github.com/Azure/osdu-spi/pull/303"
+                }
+              },
+              {
+                "title": "fix(template): run Dependabot Validation on requirements.txt bumps",
+                "pr": {
+                  "number": 302,
+                  "url": "https://github.com/Azure/osdu-spi/pull/302"
+                }
+              },
+              {
+                "title": "fix(template): exempt only the shipped legal files, not every NOTICE-* name",
+                "pr": {
+                  "number": 300,
+                  "url": "https://github.com/Azure/osdu-spi/pull/300"
+                }
+              }
+            ],
+            "groups": []
+          },
+          {
+            "kind": "commit",
+            "label": "6c968fc",
+            "items": [
+              {
+                "title": "feat(resolver): add role:<ROLE> binding sources",
+                "pr": {
+                  "number": 311,
+                  "url": "https://github.com/Azure/osdu-spi/pull/311"
+                },
+                "sha": "6c968fc0a1b2c3d4e5f60718293a4b5c6d7e8f90"
+              }
+            ],
+            "groups": []
+          },
+          {
+            "kind": "latest",
+            "label": "latest · v2.1.0",
+            "tag": "v2.1.0",
+            "items": [
+              {
+                "title": "chore: release 2.1.0",
+                "pr": {
+                  "number": 309,
+                  "url": "https://github.com/Azure/osdu-spi/pull/309"
+                },
+                "tag": "v2.1.0"
+              },
+              {
+                "title": "docs(adr): improve ADR readability and prose structure",
+                "pr": {
+                  "number": 314,
+                  "url": "https://github.com/Azure/osdu-spi/pull/314"
+                }
+              },
+              {
+                "title": "fix(cascade): match release PRs by branch prefix and skip duplicate release PRs",
+                "pr": {
+                  "number": 313,
+                  "url": "https://github.com/Azure/osdu-spi/pull/313"
+                }
+              },
+              {
+                "title": "feat(resolver): add role:<ROLE> binding sources",
+                "pr": {
+                  "number": 311,
+                  "url": "https://github.com/Azure/osdu-spi/pull/311"
+                }
+              },
+              {
+                "title": "docs(adr): define milestone major versions in ADR-046",
+                "pr": {
+                  "number": 310,
+                  "url": "https://github.com/Azure/osdu-spi/pull/310"
+                }
+              },
+              {
+                "title": "docs(release): add 2.0.0 release notes and index page",
+                "pr": {
+                  "number": 308,
+                  "url": "https://github.com/Azure/osdu-spi/pull/308"
+                }
+              }
+            ],
+            "groups": [
+              {
+                "tone": "current",
+                "label": "17 forks",
+                "forks": [
+                  {
+                    "service": "partition",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "entitlements",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "legal",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "schema",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "file",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "storage",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "indexer",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "search",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "workflow",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "unit",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "crs-catalog",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "crs-conversion",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "secret",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "indexer-queue",
+                    "sha": "dd100f6"
+                  },
+                  {
+                    "service": "dataset",
+                    "sha": "1abbfc6"
+                  },
+                  {
+                    "service": "notification",
+                    "sha": "1abbfc6"
+                  },
+                  {
+                    "service": "register",
+                    "sha": "1abbfc6"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "notRead": []
+      },
+      "todo": {
+        "rows": [],
+        "idle": {
+          "title": "Release the forks",
+          "note": "17 of 17 on v2.1.0 · 0 of 17 released",
+          "link": {
+            "kind": "run",
+            "label": "Fleet Release",
+            "url": "https://github.com/Azure/osdu-spi/actions/workflows/fleet-release.yml"
+          }
+        }
+      }
+    },
+    "later": {
+      "status": {
+        "state": "rolling",
+        "since": "2026-12-15T13:40:00.000Z",
+        "last": "The rollout started"
+      },
+      "head": {
+        "sha": "a1c4e02b4d6f8091a2b3c4d5e6f708192a3b4c5d",
+        "tag": "v2.1.0",
+        "ahead": 1
+      },
+      "nextSync": {
+        "at": "2026-12-16T08:00:00.000Z",
+        "hot": true,
+        "opens": 0,
+        "reason": "Sync Template re-pushes every open template PR each night: approvals are dismissed and Validation re-runs.",
+        "forks": []
+      },
+      "timeline": {
+        "nodes": [
+          {
+            "kind": "release",
+            "label": "v2.1.0",
+            "items": [
+              {
+                "title": "chore: release 2.1.0",
+                "pr": {
+                  "number": 309,
+                  "url": "https://github.com/Azure/osdu-spi/pull/309"
+                },
+                "tag": "v2.1.0"
+              },
+              {
+                "title": "docs(adr): improve ADR readability and prose structure",
+                "pr": {
+                  "number": 314,
+                  "url": "https://github.com/Azure/osdu-spi/pull/314"
+                }
+              },
+              {
+                "title": "fix(cascade): match release PRs by branch prefix and skip duplicate release PRs",
+                "pr": {
+                  "number": 313,
+                  "url": "https://github.com/Azure/osdu-spi/pull/313"
+                }
+              },
+              {
+                "title": "feat(resolver): add role:<ROLE> binding sources",
+                "pr": {
+                  "number": 311,
+                  "url": "https://github.com/Azure/osdu-spi/pull/311"
+                }
+              },
+              {
+                "title": "docs(adr): define milestone major versions in ADR-046",
+                "pr": {
+                  "number": 310,
+                  "url": "https://github.com/Azure/osdu-spi/pull/310"
+                }
+              },
+              {
+                "title": "docs(release): add 2.0.0 release notes and index page",
+                "pr": {
+                  "number": 308,
+                  "url": "https://github.com/Azure/osdu-spi/pull/308"
+                }
+              }
+            ],
+            "groups": [
+              {
+                "tone": "behind",
+                "label": "17 forks",
+                "forks": [
+                  {
+                    "service": "partition",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #270",
+                      "url": "https://github.com/Azure/osdu-spi-partition/pull/270"
+                    }
+                  },
+                  {
+                    "service": "entitlements",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #188",
+                      "url": "https://github.com/Azure/osdu-spi-entitlements/pull/188"
+                    }
+                  },
+                  {
+                    "service": "legal",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #142",
+                      "url": "https://github.com/Azure/osdu-spi-legal/pull/142"
+                    }
+                  },
+                  {
+                    "service": "schema",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #156",
+                      "url": "https://github.com/Azure/osdu-spi-schema/pull/156"
+                    }
+                  },
+                  {
+                    "service": "file",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #133",
+                      "url": "https://github.com/Azure/osdu-spi-file/pull/133"
+                    }
+                  },
+                  {
+                    "service": "storage",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #121",
+                      "url": "https://github.com/Azure/osdu-spi-storage/pull/121"
+                    }
+                  },
+                  {
+                    "service": "indexer",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #149",
+                      "url": "https://github.com/Azure/osdu-spi-indexer/pull/149"
+                    }
+                  },
+                  {
+                    "service": "search",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #138",
+                      "url": "https://github.com/Azure/osdu-spi-search/pull/138"
+                    }
+                  },
+                  {
+                    "service": "workflow",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #97",
+                      "url": "https://github.com/Azure/osdu-spi-workflow/pull/97"
+                    }
+                  },
+                  {
+                    "service": "unit",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #61",
+                      "url": "https://github.com/Azure/osdu-spi-unit/pull/61"
+                    }
+                  },
+                  {
+                    "service": "crs-catalog",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #58",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/58"
+                    }
+                  },
+                  {
+                    "service": "crs-conversion",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #55",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/55"
+                    }
+                  },
+                  {
+                    "service": "secret",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #44",
+                      "url": "https://github.com/Azure/osdu-spi-secret/pull/44"
+                    }
+                  },
+                  {
+                    "service": "indexer-queue",
+                    "sha": "dd100f6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #116",
+                      "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/116"
+                    }
+                  },
+                  {
+                    "service": "dataset",
+                    "sha": "1abbfc6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #31",
+                      "url": "https://github.com/Azure/osdu-spi-dataset/pull/31"
+                    }
+                  },
+                  {
+                    "service": "notification",
+                    "sha": "1abbfc6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #29",
+                      "url": "https://github.com/Azure/osdu-spi-notification/pull/29"
+                    }
+                  },
+                  {
+                    "service": "register",
+                    "sha": "1abbfc6",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #30",
+                      "url": "https://github.com/Azure/osdu-spi-register/pull/30"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "latest",
+            "label": "latest",
+            "items": [
+              {
+                "title": "feat(validate): skip Deploy and Test on docs-only pushes",
+                "pr": {
+                  "number": 318,
+                  "url": "https://github.com/Azure/osdu-spi/pull/318"
+                },
+                "sha": "a1c4e02b4d6f8091a2b3c4d5e6f708192a3b4c5d"
+              }
+            ],
+            "groups": []
+          }
+        ],
+        "notRead": []
+      },
+      "todo": {
+        "rows": [
+          {
+            "kind": "group",
+            "name": "17 forks",
+            "version": "v2.1.0",
+            "tone": "behind",
+            "status": "checks passed · review required",
+            "since": "2026-12-15T13:40:00.000Z",
+            "members": [
+              {
+                "service": "partition",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #270",
+                  "url": "https://github.com/Azure/osdu-spi-partition/pull/270"
+                }
+              },
+              {
+                "service": "entitlements",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #188",
+                  "url": "https://github.com/Azure/osdu-spi-entitlements/pull/188"
+                }
+              },
+              {
+                "service": "legal",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #142",
+                  "url": "https://github.com/Azure/osdu-spi-legal/pull/142"
+                }
+              },
+              {
+                "service": "schema",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #156",
+                  "url": "https://github.com/Azure/osdu-spi-schema/pull/156"
+                }
+              },
+              {
+                "service": "file",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #133",
+                  "url": "https://github.com/Azure/osdu-spi-file/pull/133"
+                }
+              },
+              {
+                "service": "storage",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #121",
+                  "url": "https://github.com/Azure/osdu-spi-storage/pull/121"
+                }
+              },
+              {
+                "service": "indexer",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #149",
+                  "url": "https://github.com/Azure/osdu-spi-indexer/pull/149"
+                }
+              },
+              {
+                "service": "search",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #138",
+                  "url": "https://github.com/Azure/osdu-spi-search/pull/138"
+                }
+              },
+              {
+                "service": "workflow",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #97",
+                  "url": "https://github.com/Azure/osdu-spi-workflow/pull/97"
+                }
+              },
+              {
+                "service": "unit",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #61",
+                  "url": "https://github.com/Azure/osdu-spi-unit/pull/61"
+                }
+              },
+              {
+                "service": "crs-catalog",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #58",
+                  "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/58"
+                }
+              },
+              {
+                "service": "crs-conversion",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #55",
+                  "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/55"
+                }
+              },
+              {
+                "service": "secret",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #44",
+                  "url": "https://github.com/Azure/osdu-spi-secret/pull/44"
+                }
+              },
+              {
+                "service": "indexer-queue",
+                "version": "dd100f6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #116",
+                  "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/116"
+                }
+              },
+              {
+                "service": "dataset",
+                "version": "1abbfc6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #31",
+                  "url": "https://github.com/Azure/osdu-spi-dataset/pull/31"
+                }
+              },
+              {
+                "service": "notification",
+                "version": "1abbfc6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #29",
+                  "url": "https://github.com/Azure/osdu-spi-notification/pull/29"
+                }
+              },
+              {
+                "service": "register",
+                "version": "1abbfc6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #30",
+                  "url": "https://github.com/Azure/osdu-spi-register/pull/30"
+                }
+              }
+            ]
+          },
+          {
+            "kind": "release",
+            "name": "osdu-spi",
+            "version": "release 2.2.0",
+            "tone": "release",
+            "link": {
+              "kind": "pr",
+              "label": "PR #319",
+              "url": "https://github.com/Azure/osdu-spi/pull/319"
+            },
+            "status": "open",
+            "since": "2026-12-15T13:40:00.000Z"
+          }
+        ]
+      }
+    },
+    "broke": {
+      "status": {
+        "state": "stopped",
+        "since": "2026-12-14T13:40:00.000Z",
+        "last": "indexer-queue's main run failed"
+      },
+      "head": {
+        "sha": "a1c4e02b4d6f8091a2b3c4d5e6f708192a3b4c5d",
+        "tag": "v2.1.0",
+        "ahead": 1
+      },
+      "nextSync": {
+        "at": "2026-12-16T08:00:00.000Z",
+        "hot": true,
+        "opens": 1,
+        "reason": "Sync Template opens a template PR for legal tonight.",
+        "forks": []
+      },
+      "timeline": {
+        "nodes": [
+          {
+            "kind": "release",
+            "label": "v2.1.0",
+            "items": [
+              {
+                "title": "chore: release 2.1.0",
+                "pr": {
+                  "number": 309,
+                  "url": "https://github.com/Azure/osdu-spi/pull/309"
+                },
+                "tag": "v2.1.0"
+              },
+              {
+                "title": "docs(adr): improve ADR readability and prose structure",
+                "pr": {
+                  "number": 314,
+                  "url": "https://github.com/Azure/osdu-spi/pull/314"
+                }
+              },
+              {
+                "title": "fix(cascade): match release PRs by branch prefix and skip duplicate release PRs",
+                "pr": {
+                  "number": 313,
+                  "url": "https://github.com/Azure/osdu-spi/pull/313"
+                }
+              },
+              {
+                "title": "feat(resolver): add role:<ROLE> binding sources",
+                "pr": {
+                  "number": 311,
+                  "url": "https://github.com/Azure/osdu-spi/pull/311"
+                }
+              },
+              {
+                "title": "docs(adr): define milestone major versions in ADR-046",
+                "pr": {
+                  "number": 310,
+                  "url": "https://github.com/Azure/osdu-spi/pull/310"
+                }
+              },
+              {
+                "title": "docs(release): add 2.0.0 release notes and index page",
+                "pr": {
+                  "number": 308,
+                  "url": "https://github.com/Azure/osdu-spi/pull/308"
+                }
+              }
+            ],
+            "groups": [
+              {
+                "tone": "failed",
+                "label": "1 sync failed",
+                "forks": [
+                  {
+                    "service": "schema",
+                    "sha": "dd100f6"
+                  }
+                ]
+              },
+              {
+                "tone": "behind",
+                "label": "1 behind",
+                "forks": [
+                  {
+                    "service": "legal",
+                    "sha": "dd100f6"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "latest",
+            "label": "latest",
+            "items": [
+              {
+                "title": "feat(validate): skip Deploy and Test on docs-only pushes",
+                "pr": {
+                  "number": 318,
+                  "url": "https://github.com/Azure/osdu-spi/pull/318"
+                },
+                "sha": "a1c4e02b4d6f8091a2b3c4d5e6f708192a3b4c5d"
+              }
+            ],
+            "groups": [
+              {
+                "tone": "current",
+                "label": "12 forks",
+                "forks": [
+                  {
+                    "service": "partition",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "entitlements",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "file",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "indexer",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "search",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "workflow",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "unit",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "crs-catalog",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "crs-conversion",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "secret",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "dataset",
+                    "sha": "a1c4e02"
+                  },
+                  {
+                    "service": "notification",
+                    "sha": "a1c4e02"
+                  }
+                ]
+              },
+              {
+                "tone": "verifying",
+                "label": "1 verifying",
+                "forks": [
+                  {
+                    "service": "storage",
+                    "sha": "a1c4e02",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #121",
+                      "url": "https://github.com/Azure/osdu-spi-storage/pull/121"
+                    }
+                  }
+                ]
+              },
+              {
+                "tone": "failed",
+                "label": "1 CI failed",
+                "forks": [
+                  {
+                    "service": "indexer-queue",
+                    "sha": "a1c4e02",
+                    "link": {
+                      "kind": "pr",
+                      "label": "PR #116",
+                      "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/116"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "notRead": [
+          {
+            "service": "register",
+            "reason": "marker not read"
+          }
+        ]
+      },
+      "todo": {
+        "rows": [
+          {
+            "kind": "fork",
+            "name": "indexer-queue",
+            "version": "a1c4e02",
+            "tone": "failed",
+            "link": {
+              "kind": "run",
+              "label": "CI run",
+              "url": "https://github.com/Azure/osdu-spi-indexer-queue/actions/runs/7001"
+            },
+            "status": "CI failed on main",
+            "since": "2026-12-15T14:40:00.000Z"
+          },
+          {
+            "kind": "fork",
+            "name": "schema",
+            "version": "dd100f6",
+            "tone": "failed",
+            "link": {
+              "kind": "run",
+              "label": "Sync Template run",
+              "url": "https://github.com/Azure/osdu-spi-schema/actions/runs/7002"
+            },
+            "status": "sync failed",
+            "since": "2026-12-14T17:40:00.000Z"
+          },
+          {
+            "kind": "fork",
+            "name": "register",
+            "tone": "not-read",
+            "status": "not read"
+          },
+          {
+            "kind": "fork",
+            "name": "legal",
+            "version": "dd100f6",
+            "tone": "behind",
+            "status": "no PR",
+            "opens": "2026-12-16T08:00:00.000Z"
+          },
+          {
+            "kind": "fork",
+            "name": "storage",
+            "version": "a1c4e02",
+            "tone": "verifying",
+            "link": {
+              "kind": "run",
+              "label": "CI run",
+              "url": "https://github.com/Azure/osdu-spi-storage/actions/runs/7003"
+            },
+            "status": "CI running",
+            "since": "2026-12-15T17:20:00.000Z"
+          },
+          {
+            "kind": "release",
+            "name": "osdu-spi",
+            "version": "release 2.2.0",
+            "tone": "release",
+            "link": {
+              "kind": "pr",
+              "label": "PR #319",
+              "url": "https://github.com/Azure/osdu-spi/pull/319"
+            },
+            "status": "open",
+            "since": "2026-12-14T13:40:00.000Z"
+          }
+        ]
+      }
+    }
+  }
+}

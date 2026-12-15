@@ -18,6 +18,7 @@ import type { SweepReads } from "../sweep/sweeper.js";
 import { horizonWaitServices } from "./horizon.js";
 import { groupName } from "./repos.js";
 import { rolloutProjection } from "./rollout.js";
+import { templateTimeline } from "./template-timeline.js";
 
 type PlaceId = "line" | "environment" | "engineering" | "security";
 type SlotState = "empty" | "occupied" | "done" | "waiting" | "broken" | "unknown";
@@ -550,7 +551,14 @@ export function rolloutVisual({
       }
     : undefined;
   const projection = model.rollout
-    ? rolloutProjection(model.rollout)
+    ? {
+        ...rolloutProjection(model.rollout),
+        ...templateTimeline({
+          rollout: model.rollout,
+          template: model.template,
+          facts: facts.template.data,
+        }),
+      }
     : {
         status: {
           state:

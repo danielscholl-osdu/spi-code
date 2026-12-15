@@ -1,0 +1,217 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { useEffect, useRef, useState } from "react";
+import { useOpenSelection } from "../../app/navigation.js";
+import { useNow } from "../../components/evidence/useNow.js";
+import { Icon } from "../../components/icons/Icon.js";
+import { LinkPill } from "../../components/kit/LinkPill.js";
+import { plainTitle } from "../../text.js";
+import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
+import { dayClock } from "../../time.js";
+import { GapMark } from "../today/marks.js";
+import type { Projection, Todo } from "./projection.js";
+import { ageWords } from "./State.js";
+
+type TodoRow = Todo["rows"][number];
+
+/** A row's status reads in its tone only when something is wrong or running; a PR in review stays quiet. */
+function statusTone(row: TodoRow): "failed" | "verifying" | "warn" | "quiet" {
+  if (row.tone === "failed" || row.tone === "verifying") return row.tone;
+  if (row.tone === "not-read" || (row.tone === "behind" && !row.link && !row.members))
+    return "warn";
+  return "quiet";
+}
+
+/** A group's links as one count, in its members' own word when they are all pull requests. */
+function linksWord(members: NonNullable<TodoRow["members"]>): string | undefined {
+  const links = members.flatMap(({ link }) => (link ? [link] : []));
+  if (links.length === 0) return undefined;
+  return links.every(({ kind }) => kind === "pr")
+    ? `${links.length} ${links.length === 1 ? "PR" : "PRs"}`
+    : `${links.length} ${links.length === 1 ? "link" : "links"}`;
+}
+
+function StatusWords({ row }: { row: TodoRow }) {
+  const now = useNow(60_000);
+  return (
+    <span className="todo-status" data-tone={statusTone(row)}>
+      {plainTitle(row.status)}
+      {row.since && (
+        <>
+          {/\s/.test(row.status) ? " · " : " "}
+          <time dateTime={row.since} title={dayClock(row.since)}>
+            {ageWords(row.since, now)}
+          </time>
+        </>
+      )}
+      {row.opens && (
+        <>
+          {" · opens "}
+          <time dateTime={row.opens}>{dayClock(row.opens)}</time>
+        </>
+      )}
+    </span>
+  );
+}
+
+function Mark({ row }: { row: TodoRow }) {
+  return row.kind === "release" ? (
+    <span className="todo-mark" data-tone="release" aria-hidden="true">
+      <Icon name="tag" size={12} stroke={2.2} />
+    </span>
+  ) : (
+    <i className="todo-mark" data-tone={row.tone} aria-hidden="true" />
+  );
+}
+
+function Row({ row, at }: { row: TodoRow; at: number }) {
+  const [open, setOpen] = useState(false);
+  const members = row.kind === "group" ? (row.members ?? []) : [];
+  const count = linksWord(members);
+  return (
+    <>
+      <tr className="todo-row" data-row={at} data-kind={row.kind} data-tone={row.tone}>
+        <th scope="row">
+          <span className="todo-name">
+            <Mark row={row} />
+            {members.length > 0 ? (
+              <button
+                type="button"
+                className="todo-group"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+              >
+                {row.name}
+                <span className="todo-chevron" aria-hidden="true">
+                  <Icon name="chevR" size={13} stroke={2.25} />
+                </span>
+              </button>
+            ) : (
+              row.name
+            )}
+          </span>
+        </th>
+        <td>{row.version && <code>{row.version}</code>}</td>
+        <td className="todo-link">
+          {row.link ? (
+            <LinkPill link={row.link} />
+          ) : row.tone === "not-read" ? (
+            <GapMark
+              what={`${row.name}'s template position`}
+              selection={{ kind: "item", id: "rollout" }}
+            />
+          ) : (
+            count && <span className="todo-count">{count}</span>
+          )}
+        </td>
+        <td>
+          <StatusWords row={row} />
+        </td>
+      </tr>
+      {open &&
+        members.map(({ service, version, link }) => (
+          <tr className="todo-row todo-row--member" key={service} data-member={service}>
+            <th scope="row">
+              <span className="todo-name">{service}</span>
+            </th>
+            <td>{version && <code>{version}</code>}</td>
+            <td className="todo-link">{link && <LinkPill link={link} />}</td>
+            <td />
+          </tr>
+        ))}
+    </>
+  );
+}
+
+/** When the nightly sync runs next; amber while it would undo work on an open template PR. */
+function NextSync({ sync }: { sync: NonNullable<Projection["nextSync"]> }) {
+  if (!sync.at) return null;
+  const words = `Next sync ${dayClock(sync.at)}`;
+  return (
+    <span
+      className={sync.hot ? "kit-chip kit-chip--warn template-sync" : "kit-chip template-sync"}
+      role="note"
+      data-hot={sync.hot || undefined}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the chip's reason shows on focus as on hover
+      tabIndex={0}
+      title={sync.reason}
+      aria-label={`${words}. ${sync.reason}`}
+    >
+      {words}
+    </span>
+  );
+}
+
+/** Every fork not yet green on latest and the release PR, most urgent first; links and Ask only. */
+export function NextMove({
+  todo,
+  nextSync,
+}: {
+  todo: Todo;
+  nextSync: Projection["nextSync"] | undefined;
+}) {
+  const marked = useOpenSelection();
+  const selected = marked?.kind === "item" && marked.id === "rollout";
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
+  const { rows, idle } = todo;
+  const urls = [
+    ...rows.flatMap(({ link, members }) => [link, ...(members ?? []).map((held) => held.link)]),
+    idle?.link,
+  ].flatMap((link) => (link ? [link.url] : []));
+  const label = idle && rows.length === 0 ? plainTitle(idle.title) : "Template next move";
+  const ask = useAskAbout({
+    subject: "rollout",
+    label,
+    scope: "template",
+    urls,
+    origin: `Started from Template › ${label}`,
+  });
+  if (rows.length === 0 && !idle) return null;
+  return (
+    <section
+      ref={card}
+      className="card template-next"
+      aria-label="Next move"
+      data-item-id="rollout"
+      data-selected={selected || undefined}
+    >
+      <header className="template-card-head">
+        <h2 className="template-label">Next move</h2>
+        <span className="template-card-acts">
+          {nextSync && <NextSync sync={nextSync} />}
+          {ask && <AskAboutThis ask={ask} />}
+        </span>
+      </header>
+      {rows.length > 0 ? (
+        <table className="template-table">
+          <thead>
+            <tr>
+              <th scope="col">To do</th>
+              <th scope="col">Version</th>
+              <th scope="col">Link</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, at) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place in core's urgent order
+              <Row row={row} at={at} key={at} />
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        idle && (
+          <div className="todo-idle">
+            <h3>{plainTitle(idle.title)}</h3>
+            {idle.note && <p>{plainTitle(idle.note)}</p>}
+            {idle.link && <LinkPill link={idle.link} label={idle.link.label} />}
+          </div>
+        )
+      )}
+    </section>
+  );
+}

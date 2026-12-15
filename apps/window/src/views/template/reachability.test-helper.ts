@@ -3,12 +3,14 @@
 
 import type { ViewSnapshot } from "@spi-code/contracts";
 import type { Exemption, Home, Reach, Selector } from "../../app/reachability.test-helper.js";
+import { plainTitle } from "../../text.js";
 
 const quote = (value: string) => JSON.stringify(value);
-const TABLE_ONLY =
-  "spicode-0dp0.5: a fork's gates draw as its checks and review icons, each named on hover and to a screen reader (T17), or as its row tag";
+const RETIRED =
+  "spicode-btoz: the stage track, move card, What the forks take and the forks table are retired (design/spi-code-template.md, T19 to T24); the Timeline and Next move draw core's timeline and todo";
+const PILL = "spicode-btoz: a link pill names its kind and number, its label is its hover";
 
-/** The Template tab's status line, track, move card, What the forks take and forks, and osdu-spi runs not read whole. */
+/** The Template tab's name line, Timeline and Next move, and osdu-spi runs not read whole. */
 export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
   const places = snapshot.briefing.places ?? [];
   const index = places.findIndex(({ place }) => place === "engineering");
@@ -24,272 +26,188 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
   ) => {
     cases.push({ pointer, value: String(value), home: where, selector, ...extra });
   };
+  const exemptAll = (pointer: string, value: unknown, exempt: string) => {
+    if (Array.isArray(value))
+      for (const [at, entry] of value.entries()) exemptAll(`${pointer}/${at}`, entry, exempt);
+    else if (value !== null && typeof value === "object")
+      for (const [key, entry] of Object.entries(value))
+        exemptAll(`${pointer}/${key}`, entry, exempt);
+    else if (value !== undefined) add(pointer, value, "", { exempt });
+  };
+  const link = (
+    pointer: string,
+    held: { label: string; url: string; kind?: string | undefined } | undefined,
+    pill: string,
+    where = home,
+    label = false,
+  ) => {
+    if (!held) return;
+    add(`${pointer}/url`, held.url, pill, { attribute: "href" }, where);
+    if (held.kind) add(`${pointer}/kind`, held.kind, pill, { attribute: "data-kind" }, where);
+    if (label) add(`${pointer}/label`, held.label, pill, { contains: true }, where);
+    else add(`${pointer}/label`, held.label, pill, { exempt: PILL }, where);
+  };
   const base = `/briefing/places/${index}/visual`;
   const { projection, runs } = visual;
   if (projection) {
     const p = `${base}/projection`;
-    const stages = projection.stages ?? [];
-    const row = (service: string) => `.rollout-row[data-fork=${quote(service)}]`;
-    const held = (stage: string) => stages.filter((entry) => entry.stage === stage);
-    const shared = (stage: string) => {
-      const [first, ...rest] = held(stage);
-      return first?.note && rest.every(({ note }) => note === first.note) ? first.note : undefined;
-    };
-    const section = (stage: string) => projection.sections?.find((entry) => entry.stage === stage);
-    stages.forEach(({ service, stage, note }, at) => {
-      const pointer = `${p}/stages/${at}`;
-      if (stage === "Current") {
-        const segment = '.rollout-seg[data-stage="Current"]';
-        add(`${pointer}/service`, service, segment, { attribute: "aria-label", contains: true });
-        add(`${pointer}/stage`, stage, segment, { attribute: "data-stage" });
-        if (note === "green on main")
-          add(`${pointer}/note`, note, segment, { attribute: "title", contains: true });
-        else if (note)
-          add(`${pointer}/note`, note, "", {
-            exempt:
-              "spicode-i1fq: the track's Current segment tallies this note in its short words (T15)",
-          });
-        return;
-      }
-      add(`${pointer}/service`, service, `${row(service)} .rollout-fork`);
-      add(`${pointer}/stage`, stage, row(service), { attribute: "data-stage" });
-      if (!note) return;
-      const own = section(stage)?.note;
-      const tagged = projection.rows?.find((entry) => entry.service === service)?.tag;
-      if (note === shared(stage) && (own === undefined || own === note))
-        add(`${pointer}/note`, note, `[data-stage=${quote(stage)}] > [data-head]`, {
-          contains: true,
-        });
-      else if (note !== shared(stage) && !tagged && stage !== "Not read")
-        add(`${pointer}/note`, note, `${row(service)} .rollout-tag`);
-      else
-        add(`${pointer}/note`, note, "", {
-          exempt:
-            "spicode-0dp0.5: the section's own note, the row's tag or Not read's Evidence link stands in this note's place (T8)",
-        });
-    });
-    projection.gates?.forEach(({ service, gates }, at) => {
-      const stage = stages.find((entry) => entry.service === service)?.stage;
-      const drawn = stage !== undefined && stage !== "Current";
-      if (drawn) add(`${p}/gates/${at}/service`, service, row(service), { attribute: "data-fork" });
-      else add(`${p}/gates/${at}/service`, service, "", { exempt: TABLE_ONLY });
-      gates.forEach((gate, n) => {
-        add(`${p}/gates/${at}/gates/${n}`, gate, "", { exempt: TABLE_ONLY });
-      });
-    });
-    const { move } = projection;
-    if (move) {
-      const card = ".rollout-move";
-      add(`${p}/move/next`, move.next, card, { attribute: "data-next" });
-      add(`${p}/move/headline`, move.headline, `${card} h3`);
-      if (move.line) add(`${p}/move/line`, move.line, `${card} p`);
-      else
-        add(`${p}/move/line`, move.line, "", {
-          exempt: "spicode-0dp0.5: a move with no line draws its headline alone",
-        });
-      const moving = (element: Element) =>
-        [...element.querySelectorAll("[data-move]")]
-          .map((segment) => segment.getAttribute("title") ?? "")
-          .join(" ");
-      move.forks.forEach((fork, n) => {
-        if (stages.some((entry) => entry.service === fork))
-          add(`${p}/move/forks/${n}`, fork, ".rollout-track", { read: moving, contains: true });
-        else
-          add(`${p}/move/forks/${n}`, fork, "", {
-            exempt: "spicode-0dp0.5: the track marks the segments that hold the move's forks",
-          });
-      });
-      for (const [key, value] of [
-        ["count", move.count],
-        ["atLeast", move.atLeast],
-        ...(move.status
-          ? [
-              ["status/n", move.status.n],
-              ["status/word", move.status.word],
-              ...(move.status.atLeast !== undefined
-                ? [["status/atLeast", move.status.atLeast]]
-                : []),
-            ]
-          : []),
-      ] as const)
-        add(`${p}/move/${key}`, value, "", {
-          exempt:
-            "spicode-0dp0.5: the move card's headline carries its count and word; the count's own status is Today's",
-        });
-      move.links?.forEach((link, n) => {
-        const pill = `${card} a.kit-link[href=${quote(link.url)}]`;
-        add(`${p}/move/links/${n}/url`, link.url, pill, { attribute: "href" });
-        add(`${p}/move/links/${n}/label`, link.label, pill, {
-          exempt: "spicode-0dp0.5: a link pill names its kind and number, its label is its hover",
-        });
-        if (link.kind)
-          add(`${p}/move/links/${n}/kind`, link.kind, pill, { attribute: "data-kind" });
-      });
-    }
-    const { status, head, target, lanes, nextSync, changes } = projection;
+    for (const key of [
+      "stages",
+      "gates",
+      "move",
+      "target",
+      "lanes",
+      "changes",
+      "sections",
+      "rows",
+    ] as const)
+      exemptAll(`${p}/${key}`, projection[key], RETIRED);
+    const { status, head, nextSync, timeline, todo } = projection;
     if (status) {
-      add(`${p}/status/state`, status.state, ".rollout-status", { attribute: "data-state" });
-      if (status.since)
+      add(`${p}/status/state`, status.state, ".template-state", { attribute: "data-state" });
+      if (status.since && status.state !== "not-read")
+        add(`${p}/status/since`, status.since, ".template-state-card time", {
+          attribute: "dateTime",
+        });
+      else if (status.since)
         add(`${p}/status/since`, status.since, "", {
-          exempt: "spicode-0dp0.5: the state's start draws as its length from now, or since a day",
+          exempt: "spicode-btoz: a rollout not read shows no start, only its Evidence link",
         });
       if (status.last)
-        add(`${p}/status/last`, status.last, ".rollout-length", { attribute: "title" });
+        add(`${p}/status/last`, status.last, "", {
+          exempt:
+            "spicode-btoz: the name line says Rolling out or Current and when it began; what moved it last shows as the rows and groups",
+        });
     }
     if (head) {
       add(`${p}/head/sha`, head.sha, ".template-version", { attribute: "title" });
       if (head.tag) add(`${p}/head/tag`, head.tag, ".template-version", { contains: true });
-      if (head.ahead)
-        add(`${p}/head/ahead`, `main +${head.ahead}`, ".template-version", { contains: true });
-      else if (head.ahead === 0)
+      if (head.ahead !== undefined)
         add(`${p}/head/ahead`, head.ahead, "", {
-          exempt: "spicode-0dp0.5: main at its tag adds nothing to the tag",
-        });
-    }
-    const fact = (name: string) => `.rollout-fact[data-fact="${name}"]`;
-    if (target) {
-      add(`${p}/target/sha`, target.sha.slice(0, 7), fact("target"), {
-        attribute: "title",
-        contains: true,
-        partial: { tail: target.sha.slice(7), reason: "the target's hover shows its short SHA" },
-      });
-      add(`${p}/target/label`, target.label, fact("target"), {
-        attribute: "aria-label",
-        contains: true,
-      });
-      if (target.at)
-        add(`${p}/target/at`, target.at, "", {
           exempt:
-            "spicode-0dp0.5: the target names its commit; when it landed is What the forks take's",
+            "spicode-btoz: main past its tag adds its commit to the version, not a count of commits",
         });
-    }
-    if (lanes) {
-      const lane = { attribute: "aria-label", contains: true } as const;
-      add(`${p}/lanes/borrows`, lanes.borrows, "", {
-        exempt: "spicode-0dp0.5: a rollout that borrows no lane reads no lanes, nothing deploys",
-      });
-      if (lanes.borrows) {
-        add(`${p}/lanes/busy`, lanes.busy, fact("lanes"), lane);
-        if (lanes.cap !== null) add(`${p}/lanes/cap`, lanes.cap, fact("lanes"), lane);
-      } else
-        for (const key of ["busy", "cap"] as const)
-          add(`${p}/lanes/${key}`, lanes[key], "", {
-            exempt: "spicode-0dp0.5: with no lane borrowed the fact reads no lanes",
-          });
     }
     if (nextSync) {
-      const sync = fact("sync");
-      add(`${p}/nextSync/reason`, nextSync.reason, sync, { attribute: "title" });
-      if (nextSync.hot) add(`${p}/nextSync/hot`, "true", sync, { attribute: "data-hot" });
+      const chip = ".template-next .template-sync";
+      const shown = !!nextSync.at && !!todo && (todo.rows.length > 0 || !!todo.idle);
+      const hidden = {
+        exempt: "spicode-btoz: the Next sync chip sits on Next move, and only with a time to show",
+      };
+      add(`${p}/nextSync/reason`, nextSync.reason, shown ? chip : "", {
+        ...(shown ? { attribute: "title" } : hidden),
+      });
+      if (shown && nextSync.hot) add(`${p}/nextSync/hot`, "true", chip, { attribute: "data-hot" });
       else
-        add(`${p}/nextSync/hot`, false, "", {
-          exempt: "spicode-0dp0.5: only a hot next sync marks its fact",
+        add(`${p}/nextSync/hot`, nextSync.hot, "", {
+          exempt: "spicode-btoz: only a hot next sync marks its chip",
         });
       if (nextSync.at)
         add(`${p}/nextSync/at`, nextSync.at, "", {
-          exempt: "spicode-0dp0.5: the next sync draws as its day and clock",
+          exempt: "spicode-btoz: the next sync draws as its day and clock",
         });
       const later =
-        "spicode-0dp0.5: the fact names when and why; which forks it opens shows as the rows' waves";
+        "spicode-btoz: the chip names when and why; which forks it opens shows on their rows";
       add(`${p}/nextSync/opens`, nextSync.opens, "", { exempt: later });
-      nextSync.forks.forEach((entry, at) => {
-        for (const [key, value] of Object.entries(entry))
-          add(`${p}/nextSync/forks/${at}/${key}`, value, "", { exempt: later });
-      });
+      exemptAll(`${p}/nextSync/forks`, nextSync.forks, later);
     }
-    changes?.forEach((change, at) => {
-      const pointer = `${p}/changes/${at}`;
-      const line: Selector = (root) => root.querySelectorAll(".rollout-change")[at];
-      if (change.sha)
-        add(`${pointer}/sha`, change.sha, line, {
-          attribute: "data-sha",
+    timeline?.nodes.forEach((node, at) => {
+      const pointer = `${p}/timeline/nodes/${at}`;
+      const li = `.tl-node[data-at="${at}"]`;
+      add(`${pointer}/kind`, node.kind, li, { attribute: "data-kind" });
+      if (node.kind === "fold")
+        add(`${pointer}/label`, node.label, `${li} .tl-dot`, { attribute: "title" });
+      else add(`${pointer}/label`, node.label, `${li} .tl-label`, { contains: true });
+      if (node.tag && (node.kind === "latest" || node.tag === node.label))
+        add(`${pointer}/tag`, node.tag, `${li} .tl-label`, { contains: true });
+      else if (node.tag)
+        add(`${pointer}/tag`, node.tag, "", {
+          exempt: "spicode-btoz: only latest badges its tag; a release node's label is its tag",
         });
-      const inside =
-        (selector: string): Selector =>
-        (root) =>
-          root.querySelectorAll(".rollout-change")[at]?.querySelector(selector);
-      add(`${pointer}/step`, change.step, inside(".rollout-step"));
-      add(`${pointer}/title`, change.title, inside(".rollout-change-title"), { contains: true });
-      if (change.pr) {
-        add(`${pointer}/pr/number`, `#${change.pr.number}`, inside(".rollout-change-title a"));
-        add(`${pointer}/pr/url`, change.pr.url, inside(".rollout-change-title a"), {
-          attribute: "href",
-        });
-      }
-      if (change.target !== undefined)
-        add(`${pointer}/target`, change.target, line, {
-          read: (element) => String(element.querySelector(".rollout-step .rollout-mark") !== null),
-        });
-      if (change.more) add(`${pointer}/more`, change.more, inside(".rollout-change-title small"));
-      change.reaches.forEach((reach, n) => {
-        const span = inside(`.rollout-reaches > span:nth-child(${n + 1})`);
-        add(`${pointer}/reaches/${n}/text`, reach.text, span);
-        add(`${pointer}/reaches/${n}/tone`, reach.tone, span, { attribute: "data-tone" });
-      });
-    });
-    projection.sections?.forEach((entry, at) => {
-      const pointer = `${p}/sections/${at}`;
-      const drawn = entry.stage !== "Current" && held(entry.stage).length > 0;
-      const header = `.rollout-forks [data-stage=${quote(entry.stage)}] > [data-head]`;
-      if (!drawn) {
-        for (const [key, value] of Object.entries(entry))
-          add(`${pointer}/${key}`, value, "", {
-            exempt:
-              "spicode-0dp0.5: a section draws only when it holds forks; Current has none, its segment tallies its notes",
+      node.items.forEach((item, n) => {
+        const line = `${li} .tl-rail .tl-item:nth-child(${n + 1})`;
+        add(`${pointer}/items/${n}/title`, plainTitle(item.title), `${line} .tl-item-title`);
+        if (item.sha) add(`${pointer}/items/${n}/sha`, item.sha, line, { attribute: "data-sha" });
+        if (item.pr) {
+          add(`${pointer}/items/${n}/pr/number`, `PR #${item.pr.number}`, `${line} a.kit-link`, {
+            contains: true,
           });
-        return;
-      }
-      add(
-        `${pointer}/stage`,
-        entry.stage,
-        `.rollout-forks section[data-stage=${quote(entry.stage)}]`,
-        {
-          attribute: "data-stage",
-        },
-      );
-      add(`${pointer}/note`, entry.note, `${header} .rollout-section-note`);
-      if (entry.held !== undefined)
-        add(`${pointer}/held`, entry.held, header, {
-          read: (element) => String(element.querySelector(".rollout-mark") !== null),
-        });
-    });
-    projection.rows?.forEach((entry, at) => {
-      const pointer = `${p}/rows/${at}`;
-      const stage = stages.find(({ service }) => service === entry.service)?.stage;
-      const drawn = stage !== undefined && stage !== "Current";
-      const hidden = {
-        exempt:
-          "spicode-0dp0.5: Current forks draw only on the track's Current segment and Not read shows its Evidence link",
-      };
-      add(`${pointer}/service`, entry.service, drawn ? row(entry.service) : "", {
-        ...(drawn ? { attribute: "data-fork" } : hidden),
+          add(`${pointer}/items/${n}/pr/url`, item.pr.url, `${line} a.kit-link`, {
+            attribute: "href",
+          });
+        }
+        if (item.tag) add(`${pointer}/items/${n}/tag`, item.tag, `${line} .tl-item-tag`);
       });
-      if (entry.tag) {
-        const tagged = drawn && stage !== "Not read";
-        const tag = `${row(entry.service)} .rollout-tag`;
-        add(`${pointer}/tag/text`, entry.tag.text, tagged ? tag : "", tagged ? {} : hidden);
-        add(
-          `${pointer}/tag/reason`,
-          entry.tag.reason,
-          tagged ? tag : "",
-          tagged ? { attribute: "title" } : hidden,
-        );
-        add(`${pointer}/tag/off`, entry.tag.off, tagged ? tag : "", {
-          ...(tagged ? { read: (element) => String(element.hasAttribute("data-off")) } : hidden),
+      node.groups.forEach((group, g) => {
+        const hover = `${li} .tl-groups > .tl-hover:nth-child(${g + 1})`;
+        add(`${pointer}/groups/${g}/tone`, group.tone, `${hover} > button`, {
+          attribute: "data-tone",
         });
-      }
-      if (entry.wave) {
-        const wave = `${row(entry.service)} .rollout-wave`;
-        add(`${pointer}/wave/n`, entry.wave.n, drawn ? wave : "", drawn ? {} : hidden);
-        if (entry.wave.after)
-          add(
-            `${pointer}/wave/after`,
-            entry.wave.after,
-            drawn ? wave : "",
-            drawn ? { attribute: "aria-label" } : hidden,
-          );
-      }
+        add(`${pointer}/groups/${g}/label`, group.label, `${hover} > button`);
+        group.forks.forEach((fork, f) => {
+          const line = `${hover} .tl-fork:nth-child(${f + 1})`;
+          const held = `${pointer}/groups/${g}/forks/${f}`;
+          add(`${held}/service`, fork.service, `${line} .tl-fork-name`);
+          add(`${held}/sha`, fork.sha, `${line} code`);
+          link(`${held}/link`, fork.link, `${line} a.kit-link`);
+        });
+      });
     });
+    timeline?.notRead.forEach(({ service, reason }, at) => {
+      const line = `.tl-notread .tl-fork:nth-child(${at + 1})`;
+      add(`${p}/timeline/notRead/${at}/service`, service, `${line} .tl-fork-name`);
+      add(`${p}/timeline/notRead/${at}/reason`, reason, `${line} .tl-fork-reason`);
+    });
+    todo?.rows.forEach((row, at) => {
+      const pointer = `${p}/todo/rows/${at}`;
+      const tr = `.template-next .todo-row[data-row="${at}"]`;
+      add(`${pointer}/kind`, row.kind, tr, { attribute: "data-kind" });
+      add(`${pointer}/tone`, row.tone, tr, { attribute: "data-tone" });
+      add(`${pointer}/name`, row.name, `${tr} .todo-name`);
+      if (row.version) add(`${pointer}/version`, row.version, `${tr} > td:nth-child(2) code`);
+      link(`${pointer}/link`, row.link, `${tr} .todo-link a.kit-link`);
+      add(`${pointer}/status`, plainTitle(row.status), `${tr} .todo-status`, { contains: true });
+      if (row.since)
+        add(`${pointer}/since`, row.since, `${tr} .todo-status time[title]`, {
+          attribute: "dateTime",
+        });
+      if (row.opens)
+        add(`${pointer}/opens`, row.opens, `${tr} .todo-status time:not([title])`, {
+          attribute: "dateTime",
+        });
+      const drawn = row.kind === "group";
+      const opened: Home = {
+        ...home,
+        name: `${home.name} · Next move row ${at}`,
+        step: `${tr} button.todo-group`,
+      };
+      row.members?.forEach((member, n) => {
+        const held = `${pointer}/members/${n}`;
+        if (!drawn) {
+          exemptAll(held, member, "spicode-btoz: only a group row opens to its members");
+          return;
+        }
+        const line = `.template-next .todo-row--member[data-member=${quote(member.service)}]`;
+        add(`${held}/service`, member.service, line, { attribute: "data-member" }, opened);
+        if (member.version) add(`${held}/version`, member.version, `${line} code`, {}, opened);
+        link(`${held}/link`, member.link, `${line} a.kit-link`, opened);
+      });
+    });
+    if (todo?.idle) {
+      const pointer = `${p}/todo/idle`;
+      const { idle } = todo;
+      if (todo.rows.length > 0)
+        exemptAll(
+          pointer,
+          idle,
+          "spicode-btoz: Next move says its idle words only with no row open",
+        );
+      else {
+        add(`${pointer}/title`, plainTitle(idle.title), ".todo-idle h3");
+        if (idle.note) add(`${pointer}/note`, plainTitle(idle.note), ".todo-idle p");
+        link(`${pointer}/link`, idle.link, ".todo-idle a.kit-link", home, true);
+      }
+    }
   }
   if (runs?.state === "not-read" || runs?.state === "partial")
     add(`${base}/runs/state`, runs.state, '.template-own [data-own="runs"]', {
@@ -325,7 +243,7 @@ export const TEMPLATE_TAB_EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       ].map((field) => `/briefing/places/#/visual/projection/batch/${field}`),
     ],
     reason:
-      "spicode-0dp0.5: the ladder, fork positions and batch line are retired (design/spi-code-template.md, What goes); stages, the move card and What the forks take replace them",
+      "spicode-0dp0.5: the ladder, fork positions and batch line are retired (design/spi-code-template.md, What goes); the Timeline and Next move replace them",
     when: engineering,
     pending: true,
   },

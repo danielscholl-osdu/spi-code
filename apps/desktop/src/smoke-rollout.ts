@@ -4,19 +4,23 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import {
+  type TemplateProjection,
+  type ViewSnapshot,
+  ViewSnapshotSchema,
+} from "@spi-code/contracts";
 import type { BrowserWindow } from "electron";
 
-type States = { anchor: string; states: Record<string, Record<string, unknown>> };
+type State = Pick<TemplateProjection, "status" | "head" | "nextSync" | "timeline" | "todo">;
+type States = { anchor: string; states: Record<string, State> };
 
-/** Each capture, the mock state on design/spi-code-template.html it compares with. */
+/** Each capture, and the state of the Rethink board it compares with. */
 const STATES = [
-  ["review", "Live · without it", "no approve tool before M4 (PS-04, ruling 5)"],
-  ["waves", "Waves (example)", ""],
-  ["stop", "Stopped (example)", ""],
-  ["held", "Held (example)", ""],
-  ["deliver", "Deliver (example)", ""],
-  ["current", "Current (example)", "All forks current"],
+  ["today", "Today (live)"],
+  ["after", "After #114 merges"],
+  ["released", "After 2.1.0 is released"],
+  ["later", "1 commit after 2.1.0"],
+  ["broke", "Something broke"],
 ] as const;
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
@@ -34,38 +38,12 @@ function shifted<T>(value: T, by: number): T {
 }
 
 /** The 6 Nov snapshot with one of the mock's states as core's projection. */
-function inState(snapshot: ViewSnapshot, states: States, name: string, cursor: number) {
+function inState(snapshot: ViewSnapshot, state: State, cursor: number) {
   const body = structuredClone(snapshot);
   body.cursor = cursor;
   const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
   assert(visual?.kind === "rollout" && visual.projection, "6 Nov has a projection");
-  const by = Date.parse(snapshot.sweptAt) - Date.parse(states.anchor);
-  const { noPr = [], ...state } = shifted(structuredClone(states.states[name] ?? {}), by) as {
-    noPr?: string[];
-  };
-  visual.projection = { ...visual.projection, ...state };
-  for (const service of body.services ?? [])
-    if (noPr.includes(service.service))
-      for (const door of service.home?.doors ?? []) if (door.id === "template") door.prs = [];
-  for (const line of body.briefing.lines ?? [])
-    for (const member of line.rollout ? line.members : [])
-      if (noPr.includes(member.fork)) delete member.primary;
-  const own = body.briefing.lines?.find(
-    ({ members }) =>
-      members.length === 1 &&
-      members[0]?.home === "engineering" &&
-      members[0].primary?.kind === "pr",
-  );
-  const member = own?.members[0];
-  if (member) member.gate = { state: "review-required", text: "Review required" };
-  else {
-    const cause = body.briefing.today?.causes?.rows.find(
-      ({ home, forks }) =>
-        home === "engineering" && forks.flatMap(({ objects }) => objects).length === 1,
-    );
-    const object = cause?.forks.flatMap(({ objects }) => objects)[0];
-    if (object) object.gate = { state: "review-required", text: "Review required" };
-  }
+  visual.projection = { ...visual.projection, ...structuredClone(state) };
   return ViewSnapshotSchema.parse(body);
 }
 
@@ -74,15 +52,17 @@ function asOldSnapshot(snapshot: ViewSnapshot, cursor: number): ViewSnapshot {
   body.cursor = cursor;
   const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
   assert(visual?.kind === "rollout" && visual.projection, "6 Nov has a projection");
+  delete visual.projection.timeline;
+  delete visual.projection.todo;
   delete visual.projection.status;
   delete visual.projection.head;
-  delete visual.projection.target;
-  delete visual.projection.lanes;
-  delete visual.projection.changes;
-  delete visual.projection.sections;
-  delete visual.projection.rows;
-  if (visual.projection.move) delete visual.projection.move.links;
   return ViewSnapshotSchema.parse(body);
+}
+
+/** osdu-spi's version as the name line reads it. */
+function versionOf({ sha, tag, ahead }: NonNullable<State["head"]>) {
+  if (!tag) return sha.slice(0, 7);
+  return ahead ? `${tag}+${sha.slice(0, 7)}` : tag;
 }
 
 /** Scrolls the pane that holds an element at once: the element's top `below` px under the pane's top, or the pane to its top. */
@@ -96,9 +76,10 @@ const reachEnd = (selector: string) =>
 const html = (text: string) => text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 /**
- * The Template tab in each of the mock's states and from the 6 Nov snapshot as recorded, on the
- * packaged smoke's schema-valid base: the top of the tab, then for Live its lower part and the
- * indexer row opened in place.
+ * The Template tab in each of the Rethink board's five states and from a snapshot older than the
+ * timeline, on the packaged smoke's schema-valid base: the top of the tab, then for Today its lower
+ * part and a fork group's hover, for 1 commit after 2.1.0 its group row opened, and for Something
+ * broke the forks not read.
  */
 export async function captureRollout(
   window: BrowserWindow,
@@ -111,84 +92,139 @@ export async function captureRollout(
 ): Promise<void> {
   const root = join(dirname(designPath), "..");
   const states: States = JSON.parse(
-    readFileSync(join(root, "apps/window/src/views/template/states-1210.json"), "utf8"),
+    readFileSync(join(root, "apps/window/src/views/template/states-1215.json"), "utf8"),
   );
   const js = <T>(source: string): Promise<T> => window.webContents.executeJavaScript(source);
   const capture = async (file: string) =>
     writeFileSync(join(output, file), (await window.webContents.capturePage()).toPNG());
   const shots: string[] = [];
+  const shot = async (file: string, alt: string, lead = "") => {
+    await capture(file);
+    shots.push(`${lead}<img src="${file}" alt="${html(alt)}">`);
+  };
   let cursor = snapshot.cursor;
+  const by = Date.parse(snapshot.sweptAt) - Date.parse(states.anchor);
   await js(
     `void ((globalThis.smokeRolloutNow = Date.now), (Date.now = () => ${Date.parse(snapshot.sweptAt)}))`,
   );
   try {
     await js('location.hash = "#today/template"');
-    for (const [name, mock, note] of STATES) {
-      const body = inState(snapshot, states, name, ++cursor);
-      const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-      const move = visual?.kind === "rollout" ? visual.projection?.move : undefined;
-      assert(move, `${name} has a move`);
-      fixture(body);
+    for (const [name, mock] of STATES) {
+      const state = shifted(states.states[name], by);
+      assert(state?.timeline && state.todo && state.head && state.status, `${name} is whole`);
+      const { timeline, todo, head, status } = state;
+      fixture(inState(snapshot, state, ++cursor));
+      const next = todo.rows.length
+        ? `document.querySelectorAll(".template-next tr.todo-row").length === ${todo.rows.length}`
+        : `document.querySelector(".todo-idle h3")?.textContent === ${JSON.stringify(todo.idle?.title ?? "")}`;
       await rendered(
-        `document.querySelector(".rollout-move h3")?.textContent === ${JSON.stringify(move.headline)} && document.querySelector(".template-own [data-section]")`,
+        `document.querySelector(".template-version")?.textContent === ${JSON.stringify(versionOf(head))} && document.querySelectorAll(".template-timeline .tl-node").length === ${timeline.nodes.length} && ${next} && document.querySelector(".template-own [data-section]")`,
       );
-      await js(scrollTo(".rollout-move", null));
-      await rendered('document.querySelector(".rollout-track").getBoundingClientRect().top >= 0');
-      const stripped: boolean = await js(
-        '[...document.querySelectorAll(".rollout-move button")].every((button) => button.classList.contains("ask-about"))',
+      await js(scrollTo(".template-timeline", null));
+      await rendered(
+        'document.querySelector(".template-timeline").getBoundingClientRect().top >= 0',
       );
-      assert(stripped, `${name}: the move card draws no button but Ask about this`);
-      assert(await js<boolean>('!!document.querySelector(".rollout-status [data-fact=target]")'));
-      if (name === "current") {
-        await rendered('document.querySelector(".rollout-all-current")');
-        await js(scrollTo(".rollout-track", 160));
+      assert.equal(
+        await js<string>('document.querySelector(".template-state-word").textContent'),
+        status.state === "current" ? "Current" : "Rolling out",
+        `${name}: the name line says Rolling out or Current, never Stopped or Held`,
+      );
+      assert(
+        await js<boolean>(
+          '[...document.querySelectorAll(".template-cards button")].every((button) => button.matches(".ask-about, .todo-group, .tl-dot, .tl-group"))',
+        ),
+        `${name}: the cards draw no button but Ask about this, a group row's toggle and the hovers`,
+      );
+      assert(
+        await js<boolean>(
+          '[...document.querySelectorAll(".template-cards a")].every((link) => link.matches(".kit-link, .today-gap"))',
+        ),
+        `${name}: every link out is the app's link pill`,
+      );
+      assert.deepEqual(
+        await js<string[][]>(
+          '[...document.querySelectorAll(".tl-node")].map((node) => [...node.querySelectorAll("button.tl-group")].map((pill) => pill.dataset.tone + ":" + pill.textContent))',
+        ),
+        timeline.nodes.map(({ groups }) => groups.map(({ tone, label }) => `${tone}:${label}`)),
+        `${name}: each node holds core's fork groups in their tone`,
+      );
+      assert.deepEqual(
+        await js<string[]>(
+          '[...document.querySelectorAll(".template-next tr.todo-row")].map((row) => row.dataset.tone)',
+        ),
+        todo.rows.map(({ tone }) => tone),
+        `${name}: Next move keeps core's urgent order`,
+      );
+      assert(
+        await js<boolean>(
+          '[".template-timeline", ".template-next", ".template-own"].every((part) => { const element = document.querySelector(part); return !element || element.scrollWidth <= element.clientWidth + 1; })',
+        ),
+        `${name}: nothing on the tab scrolls sideways`,
+      );
+      await shot(
+        `template-${name}-1440-${appearance}.png`,
+        `Template, ${mock}`,
+        `<h2>${html(mock)}</h2><p>Compare with the Rethink board's state ${html(mock)}.</p>`,
+      );
+      if (name === "today") {
+        await rendered(reachEnd(".template-own"));
+        await shot(`template-today-lower-1440-${appearance}.png`, "Template, osdu-spi's own table");
+        await js(scrollTo(".template-timeline", null));
+        await js('document.querySelector(".tl-groups button.tl-group").focus()');
+        await rendered(
+          'getComputedStyle(document.querySelector(".tl-groups .tl-card")).display !== "none" && document.querySelector(".tl-groups .tl-card .tl-fork a.kit-link")',
+        );
+        await shot(
+          `template-today-group-1440-${appearance}.png`,
+          "Template, a fork group's hover",
+          "<p>The behind group's forks on keyboard focus, one a line with its commit and PR.</p>",
+        );
+        await js("document.activeElement.blur()");
       }
-      const top = `template-${name}-1440-${appearance}.png`;
-      await capture(top);
-      shots.push(
-        `<h2>${html(mock)}</h2><p>Compare with design/spi-code-template.html, state ${html(mock)}${note ? `: ${html(note)}` : ""}.</p><img src="${top}" alt="Template, ${html(name)}">`,
-      );
-      if (name !== "review") continue;
-      await rendered(reachEnd(".template-own"));
-      const lower = `template-review-lower-1440-${appearance}.png`;
-      await capture(lower);
-      shots.push(`<img src="${lower}" alt="Template, the forks and osdu-spi's own table">`);
-      await js('document.querySelector(".rollout").scrollIntoView({ block: "start" })');
-      await js('document.querySelector(".rollout-fork[data-rung=indexer]").click()');
-      await rendered(
-        'document.querySelector(".rollout-row[data-fork=indexer][data-open] + .rollout-body") && !document.querySelector(".popover")',
-      );
-      await js(scrollTo(".rollout-row[data-fork=indexer]", 220));
-      await rendered(
-        'document.querySelector(".rollout-row[data-fork=indexer] + .rollout-body").getBoundingClientRect().bottom <= innerHeight',
-      );
-      const opened = `template-review-indexer-1440-${appearance}.png`;
-      await capture(opened);
-      shots.push(
-        `<p>The indexer row opened in place: compare with the mock's open row in Live.</p><img src="${opened}" alt="Template, indexer opened">`,
-      );
-      await js('document.querySelector(".rollout-fork[data-rung=indexer]").click()');
-      await rendered('!document.querySelector(".rollout-row[data-open]")');
+      if (name === "later") {
+        const members = todo.rows[0]?.members?.length ?? 0;
+        assert(members > 1, "1 commit after 2.1.0 holds a group row");
+        await js('document.querySelector(".template-next button.todo-group").click()');
+        await rendered(
+          `document.querySelectorAll(".template-next .todo-row--member").length === ${members}`,
+        );
+        await shot(
+          `template-later-group-1440-${appearance}.png`,
+          "Template, the group row opened",
+          "<p>The 17 forks row opened to each fork, its commit and its PR.</p>",
+        );
+        await js('document.querySelector(".template-next button.todo-group").click()');
+        await rendered('!document.querySelector(".template-next .todo-row--member")');
+      }
+      if (name === "broke") {
+        assert.equal(
+          await js<string>('document.querySelector(".tl-notread button.tl-group").textContent'),
+          `${timeline.notRead.length} not read`,
+          "a fork not read is counted off the line",
+        );
+        assert(
+          await js<boolean>(
+            '!!document.querySelector(".template-next .todo-row[data-tone=not-read] a.today-gap")',
+          ),
+          "a row not read carries the Evidence link",
+        );
+      }
     }
     cursor += 1;
-    const oldBody = asOldSnapshot(snapshot, cursor);
-    const oldVisual = oldBody.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-    const oldMove = oldVisual?.kind === "rollout" ? oldVisual.projection?.move : undefined;
-    assert(oldMove?.headline, "6 Nov old snapshot has a move headline");
-    fixture(oldBody);
+    fixture(asOldSnapshot(snapshot, cursor));
     await rendered(
-      `document.querySelector(".rollout-move h3")?.textContent === ${JSON.stringify(oldMove.headline)} && !document.querySelector(".rollout-status") && document.querySelector(".template-own [data-section]")`,
+      'document.querySelector(".template-not-read") && !document.querySelector(".template-timeline, .template-next") && document.querySelector(".template-own [data-section]")',
     );
-    assert(await js<boolean>('!document.querySelector(".template-version, .rollout-changes")'));
-    await js(scrollTo(".rollout-move", null));
-    const old = `template-old-1440-${appearance}.png`;
-    await capture(old);
-    shots.push(
-      `<h2>6 Nov snapshot, as recorded</h2><p>No status, target, lanes, changes, tags or waves: the tab draws core's stages, gates and move alone.</p><img src="${old}" alt="Template from the 6 Nov snapshot">`,
+    assert(await js<boolean>('!document.querySelector(".template-version, .template-state")'));
+    await js(scrollTo(".template-not-read", null));
+    await shot(
+      `template-old-1440-${appearance}.png`,
+      "Template from a snapshot older than the timeline",
+      "<h2>A snapshot older than the timeline</h2><p>No timeline, todo, status or head: the name line, Not read in place of the cards, and osdu-spi's own table.</p>",
     );
     writeFileSync(
       join(output, `template-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Template, ${appearance}</title><style>img{max-width:100%;display:block;margin:8px 0 24px}</style><p>Each capture beside the mock state it compares with (design/spi-code-template.md T1, T2, T4, T8, T10, T15, T17).</p>${shots.join("")}`,
+      `<!doctype html><meta charset="utf-8"><title>Template, ${appearance}</title><style>img{max-width:100%;display:block;margin:8px 0 24px}</style><p>Each capture beside the Rethink board state it compares with (design/spi-code-template.md T19 to T24).</p>${shots.join("")}`,
     );
   } finally {
     fixture({ ...snapshot, cursor: cursor + 1 });

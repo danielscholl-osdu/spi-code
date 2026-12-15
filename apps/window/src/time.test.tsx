@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { span } from "./components/evidence/words.js";
 import { about, duration } from "./components/sweep/words.js";
-import { clockTime, Time, TimedText } from "./time.js";
+import { clockTime, dayDateClock, Time, TimedText } from "./time.js";
 
 // 2026-11-06 09:04 in Chicago (UTC-6), 2026-11-07 00:04 in Tokyo (UTC+9).
 const now = Date.parse("2026-11-06T15:04:00Z");
@@ -64,6 +64,12 @@ it("reads one instant in the window's zone, not UTC", () => {
   expect(clockTime("2026-11-06T14:02:00Z", chicago)).toBe("08:02");
   expect(clockTime("2026-11-06T14:02:00Z", tokyo)).toBe("11-06 23:02");
   expect(clockTime("2026-11-06T15:30:00Z", tokyo)).toBe("00:30 (in 26\u00a0min)");
+});
+
+it("reads a past moment as its weekday, date and clock in the window's zone", () => {
+  expect(dayDateClock("2026-12-09T15:20:00Z", chicago)).toBe("Wed 9 Dec, 09:20");
+  expect(dayDateClock("2026-12-09T15:20:00Z", tokyo)).toBe("Thu 10 Dec, 00:20");
+  expect(dayDateClock(Date.parse("2026-12-15T17:40:00Z"), chicago)).toBe("Tue 15 Dec, 11:40");
 });
 
 it("passes through what it cannot read", () => {

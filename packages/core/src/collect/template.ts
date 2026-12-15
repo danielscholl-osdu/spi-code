@@ -132,6 +132,8 @@ const TREE_JQ = "{truncated: (.truncated // false), paths: [.tree[]? | .path]}";
 const contentSchema = z.object({ text: z.string() });
 const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const LABEL_TAGS = 5;
+// The releases the timeline can draw: the newest, and two before it for a fleet that lags.
+export const TIMELINE_RELEASES = 3;
 const BORROW_WINDOW_MS = 7 * 86_400_000;
 export const TEMPLATE_COMPARE_PAGES = 10;
 
@@ -329,6 +331,52 @@ export async function readTemplate(
     return short(marker);
   }
 
+  async function walk(path: string) {
+    const result = compareSchema.parse(await gh.rest(`${path}?per_page=100&page=1`, COMPARE_JQ));
+    const newest: RawCommit[] = [];
+    let pages = 1;
+    if (result.commits.length === 0 && result.total_commits > 0) {
+      throw new Error("Template compare ended before total_commits");
+    }
+    // Compare pages are oldest-first. Spend the remaining calls on the head's
+    // end of the history so even a cut walk includes the newest changes.
+    for (let page = Math.ceil(result.total_commits / 100); page > 1 && pages < TEMPLATE_COMPARE_PAGES; page--) {
+      const batch = compareSchema.parse(await gh.rest(`${path}?per_page=100&page=${page}`, COMPARE_JQ));
+      if (batch.commits.length === 0) throw new Error("Template compare ended before total_commits");
+      newest.unshift(...batch.commits);
+      pages++;
+    }
+    const commits = [...result.commits, ...newest];
+    if (commits.length >= result.total_commits) return { value: { ...result, commits } };
+    return {
+      value: { ...result, commits },
+      completeness: { kind: "cut" as const, reason: "Template commit page limit", read: commits.length, total: result.total_commits },
+    };
+  }
+
+  // A range of first-parent changes, newest first. One between two tags never changes, so its read is kept.
+  async function range(base: string, to: string, tip?: string): Promise<TemplateChange[] | undefined> {
+    const path = comparePath(base, to);
+    const cmp = await read(path, compareSchema, () => walk(path), previous?.reads.find((r) => r.object === path), `range:${path}`);
+    if (!cmp || cmp.commits.length < cmp.total_commits) return undefined;
+    const last = tip ?? cmp.commits.at(-1)?.sha;
+    return last ? firstParentChanges(last, cmp.commits) : [];
+  }
+  if (latestTag) {
+    const since = facts.mainAhead === 0 ? [] : await range(latestTag, head, head);
+    if (since) facts.sinceRelease = since;
+    else if (previous?.sinceRelease?.[0]?.sha === head) facts.sinceRelease = previous.sinceRelease;
+    const history: NonNullable<TemplateRead["releases"]> = [];
+    for (const [at, tag] of tags.slice(0, TIMELINE_RELEASES).entries()) {
+      const before = tags[at + 1];
+      const changes = before ? await range(before, tag) : undefined;
+      const kept = changes ?? previous?.releases?.find((release) => release.tag === tag)?.changes;
+      if (!kept) break;
+      history.push({ tag, changes: kept });
+    }
+    if (history.length > 0) facts.releases = history;
+  }
+
   const releases = await readReleaseEvidence(gh, repos, ctx.fleet.forks, read);
   const markers = [...new Set([
     ...ctx.fleet.forks.map((f) => repos[f.repo]?.marker),
@@ -339,28 +387,7 @@ export async function readTemplate(
     const path = comparePath(marker, head);
     const prior = previous?.compares[marker];
     const priorRead = prior && previous.reads.find((r) => r.object.startsWith(comparePath(marker, "")));
-    const cmp = await read(path, compareSchema, async () => {
-      const result = compareSchema.parse(await gh.rest(`${path}?per_page=100&page=1`, COMPARE_JQ));
-      const newest: RawCommit[] = [];
-      let pages = 1;
-      if (result.commits.length === 0 && result.total_commits > 0) {
-        throw new Error("Template compare ended before total_commits");
-      }
-      // Compare pages are oldest-first. Spend the remaining calls on the head's
-      // end of the history so even a cut walk includes the newest changes.
-      for (let page = Math.ceil(result.total_commits / 100); page > 1 && pages < TEMPLATE_COMPARE_PAGES; page--) {
-        const batch = compareSchema.parse(await gh.rest(`${path}?per_page=100&page=${page}`, COMPARE_JQ));
-        if (batch.commits.length === 0) throw new Error("Template compare ended before total_commits");
-        newest.unshift(...batch.commits);
-        pages++;
-      }
-      const commits = [...result.commits, ...newest];
-      if (commits.length >= result.total_commits) return { value: { ...result, commits } };
-      return {
-        value: { ...result, commits },
-        completeness: { kind: "cut", reason: "Template commit page limit", read: commits.length, total: result.total_commits },
-      };
-    }, priorRead);
+    const cmp = await read(path, compareSchema, () => walk(path), priorRead);
     if (cmp) {
       facts.compares[marker] = {
         marker, head, label: await label(marker, prior?.label),
@@ -378,9 +405,12 @@ export async function readTemplate(
   if (Object.keys(markerChanges).length > 0) facts.markers = markerChanges;
 
   facts.files = {};
+  // The timeline asks what each change past the release before the newest reaches.
   const changes = [
     ...Object.values(facts.compares).flatMap((c) => c.changes),
     ...Object.values(markerChanges),
+    ...(facts.sinceRelease ?? []),
+    ...(facts.releases?.[0]?.changes ?? []),
   ];
   for (const c of new Map(changes.map((c) => [c.sha, c])).values()) {
     if (!c.parent) continue;

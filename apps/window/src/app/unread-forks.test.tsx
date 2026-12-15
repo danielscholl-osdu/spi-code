@@ -31,10 +31,23 @@ async function mount(name: SnapshotName, hash: string) {
     await act(async () => root.unmount());
     container.remove();
   };
+  const names = (selector: string) =>
+    [...container.querySelectorAll(selector)].map(({ textContent }) => textContent);
+  const toggle = container.querySelector<HTMLElement>(".template-next button.todo-group");
+  if (toggle) await act(async () => toggle.click());
   return {
-    stages: [...container.querySelectorAll(".rollout-seg")].map((segment) =>
-      segment.getAttribute("aria-label"),
+    notRead: names('.todo-row[data-tone="not-read"] .todo-name'),
+    failed: names('.todo-row[data-tone="failed"] .todo-name'),
+    behind: [...container.querySelectorAll<HTMLElement>(".todo-row--member")].map(
+      ({ dataset }) => dataset.member,
     ),
+    offLine: names(".tl-notread .tl-fork-name"),
+    current: [
+      ...container.querySelectorAll<HTMLElement>(
+        '.tl-group[data-tone="current"] + .tl-card .tl-fork',
+      ),
+    ].map(({ dataset }) => dataset.fork),
+    timeline: !!container.querySelector(".template-timeline"),
   };
 }
 
@@ -55,26 +68,39 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("names the 5 forks not read in the Template rollout's Not read stage", async () => {
+const UNREAD = ["workflow", "indexer-queue", "unit", "crs-catalog", "crs-conversion"];
+const REVIEW = [
+  "partition",
+  "entitlements",
+  "legal",
+  "schema",
+  "file",
+  "storage",
+  "indexer",
+  "search",
+];
+
+it("names the 5 forks not read on the Template tab, each its own row and none of them placed", async () => {
   const place = await mount(unread, "#engineering-system");
-  expect(place.stages).toEqual([
-    "At least 8 Review: partition, entitlements, legal, schema, file, storage, indexer, search",
-    "5 Not read: workflow, indexer-queue, unit, crs-catalog, crs-conversion",
-  ]);
+  expect(place.notRead).toEqual(UNREAD);
+  expect(place.behind).toEqual(REVIEW);
+  expect(place.current.filter((fork) => fork && UNREAD.includes(fork))).toEqual([]);
+  if (place.timeline) expect(place.offLine).toEqual(UNREAD);
 });
 
-it("draws no Not read stage when every fork is read", async () => {
+it("draws no fork as not read when every fork is read", async () => {
   const place = await mount(november6, "#engineering-system");
-  expect(place.stages).toEqual([
-    "At least 13 Review: partition, entitlements, legal, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
-  ]);
+  expect(place.notRead).toEqual([]);
+  expect(place.offLine).toEqual([]);
+  expect(place.behind).toEqual([...REVIEW, ...UNREAD]);
 });
 
-it("keeps a fork on 7d269b5 whose main is red out of Current", async () => {
+it("keeps a fork on 7d269b5 whose main is red out of current, on a row of its own", async () => {
   const place = await mount(unverified, "#engineering-system");
-  expect(place.stages).toEqual([
-    "At least 11 Review: entitlements, schema, file, storage, indexer, search, workflow, indexer-queue, unit, crs-catalog, crs-conversion",
-    "At least 1 Current, 1 green on main: partition",
-    "At least 1 Stopped: legal",
-  ]);
+  expect(place.failed).toEqual(["legal"]);
+  expect(place.current).not.toContain("legal");
+  expect(place.behind).toEqual(
+    [...REVIEW, ...UNREAD].filter((fork) => !/^(partition|legal)$/.test(fork)),
+  );
+  expect(place.notRead).toEqual([]);
 });

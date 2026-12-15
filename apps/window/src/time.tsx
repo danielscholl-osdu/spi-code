@@ -112,6 +112,33 @@ export function dayClock(at: string | number | Date, options: Pick<ClockOptions,
   return format.format(new Date(at));
 }
 
+const dayDates = new Map<string, Intl.DateTimeFormat>();
+
+/** A weekday, a date and a clock time, as a past moment reads on hover: `Wed 9 Dec, 09:20`. */
+export function dayDateClock(
+  at: string | number | Date,
+  options: Pick<ClockOptions, "timeZone"> = {},
+) {
+  const key = options.timeZone ?? "";
+  let format = dayDates.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-GB", {
+      ...(options.timeZone ? { timeZone: options.timeZone } : {}),
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    dayDates.set(key, format);
+  }
+  const part = Object.fromEntries(
+    format.formatToParts(new Date(at)).map(({ type, value }) => [type, value]),
+  );
+  return `${part.weekday} ${part.day} ${part.month}, ${part.hour}:${part.minute}`;
+}
+
 const weekdays = new Map<string, Intl.DateTimeFormat>();
 
 /** A day as a column heading reads it: `Thu 12`. */

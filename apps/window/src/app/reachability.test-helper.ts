@@ -141,7 +141,7 @@ function home(name: string, from: Start, step?: Selector): Home {
 }
 
 const MOVE_CARD =
-  "spicode-0dp0.5: the move card holds the rollout item (T8): it draws core's move, the next-sync fact draws Watch and What the forks take draws Reaches, and the card opens no popover";
+  "spicode-btoz: Next move holds the rollout item (T22): it draws core's todo rows, its chip draws the next sync and the Timeline draws what each node reaches, and the card opens no popover";
 
 const TODAY = home("Today", STARTS.today);
 const EVIDENCE = home("Evidence", STARTS.evidence);
