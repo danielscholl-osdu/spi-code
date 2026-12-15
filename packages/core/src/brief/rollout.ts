@@ -447,10 +447,10 @@ function labelPosition(label: string): { tag: string; ahead: number } | undefine
 
 function rolloutStatus(r: RolloutModel) {
   const status = rolloutState(r);
-  const moving = status.state === "stopped" || status.state === "held" || status.state === "rolling";
-  // Before the first sync runs, the rollout began when its target landed.
-  const started = moving ? r.started : status.state === "ready" ? status.since : undefined;
-  return { ...status, ...(started ? { started } : {}) };
+  const moving = status.state !== "not-read" && status.state !== "current";
+  // One clock for the whole rollout: when its target landed, or the earlier start a retarget kept.
+  const started = moving ? (r.campaignFrom ?? r.target.at) : undefined;
+  return { ...status, ...(started && Number.isFinite(Date.parse(started)) ? { started } : {}) };
 }
 
 function rolloutState(r: RolloutModel) {

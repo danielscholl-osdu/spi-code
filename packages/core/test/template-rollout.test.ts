@@ -378,9 +378,19 @@ describe("template rollout move", () => {
       expect(projection.status).toEqual({
         state: "rolling",
         since: "2026-11-06T08:03:42Z",
-        started: "2026-11-06T08:03:42Z",
+        started: reviewed.target.at,
         last: "The rollout started",
       });
+      // One clock: the target landed the day before Sync Template opened the first PR.
+      expect(reviewed.target.at < "2026-11-06T08:03:42Z").toBe(true);
+      for (const hold of [
+        (value: RolloutModel) => Object.assign(value, { phase: "ready" }),
+        (value: RolloutModel) => Object.assign(value, { next: "env" }),
+        (value: RolloutModel) => Object.assign(value, { phase: "stopped" }),
+      ]) {
+        const held = hold(structuredClone(reviewed));
+        expect(rolloutProjection(held).status).toMatchObject({ started: reviewed.target.at });
+      }
       // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
       // a campaign merge fell outside it: the wave holds and no PR links are offered.
       expect(reviewed.hold).toEqual([
@@ -464,7 +474,7 @@ describe("template rollout move", () => {
         }));
       },
       (projection: ReturnType<typeof rolloutProjection>) => {
-        expect(projection.status).toEqual({ state: "ready" });
+        expect(projection.status).toEqual({ state: "ready", started: novemberRollout().target.at });
         expect(projection.status).not.toHaveProperty("since");
         expect(projection.status).not.toHaveProperty("last");
       },
