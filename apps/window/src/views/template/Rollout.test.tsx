@@ -114,9 +114,7 @@ function asOldSnapshot(body: ViewSnapshot): ViewSnapshot {
 
 const all = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
 const section = (stage: string) =>
-  container.querySelector<HTMLElement>(
-    `.rollout-forks :is(section, details)[data-stage="${stage}"]`,
-  );
+  container.querySelector<HTMLElement>(`.rollout-forks section[data-stage="${stage}"]`);
 const rowsIn = (stage: string) =>
   [...(section(stage)?.querySelectorAll<HTMLElement>(".rollout-row") ?? [])].map(
     ({ dataset }) => dataset.fork,
@@ -146,9 +144,8 @@ it("lets the keyboard reach each status fact and track segment, each with its wo
   for (const segment of segments) expect(focusable(segment)).toBe(true);
   await act(async () => segments[1]?.click());
   expect(document.activeElement).toBe(section("Review")?.querySelector("[data-head]"));
-  await act(async () => segments[2]?.click());
-  expect(container.querySelector<HTMLDetailsElement>("details.rollout-current")?.open).toBe(true);
-  expect(document.activeElement).toBe(container.querySelector(".rollout-current summary"));
+  expect(segments[2]?.getAttribute("role")).toBe("note");
+  expect(segments[2]).not.toBeInstanceOf(HTMLButtonElement);
 });
 
 it("caps the drawn lane pips and keeps the real count in the words", async () => {
@@ -187,8 +184,9 @@ it("draws the track and section totals as at least while core could not read eve
   const count = (stage: string) => section(stage)?.querySelector(".rollout-count");
   expect(count("Review")?.querySelector("[aria-hidden]")?.textContent).toBe("6+");
   expect(count("Review")?.querySelector(".visually-hidden")?.textContent).toBe("at least 6");
-  expect(count("Current")?.querySelector("[aria-hidden]")?.textContent).toBe("5+");
   expect(count("Not read")?.textContent).toBe("1");
+  expect(section("Current")).toBeNull();
+  expect(container.querySelector(".rollout-all-current")).toBeNull();
 });
 
 it("names every row icon by its word, and marks the wave an ordering rule holds", async () => {
@@ -410,16 +408,18 @@ it("draws a section's shared note once on its header, not on each row", async ()
   ).toEqual(["own diff"]);
 });
 
-it("folds Current to one line with its count and its notes tallied", async () => {
+it("says all forks current in one line and tallies Current's notes on its segment", async () => {
   await mount(inState("current"));
-  const fold = container.querySelector<HTMLDetailsElement>("details.rollout-current");
-  expect(fold?.open).toBe(false);
-  expect(fold?.querySelector(".rollout-count")?.textContent).toBe("13");
-  expect(fold?.querySelector(".rollout-section-note")?.textContent).toBe(
-    "10 unvalidated · 3 template only ahead",
+  expect(container.querySelector(".rollout-forks .rollout-box")?.textContent).toBe(
+    "All forks current",
   );
-  expect(all(".rollout-forks section .rollout-row")).toHaveLength(0);
-  expect(fold?.querySelectorAll(".rollout-row")).toHaveLength(13);
+  expect(all(".rollout-forks .rollout-row")).toHaveLength(0);
+  const current = container.querySelector<HTMLElement>('.rollout-seg[data-stage="Current"]');
+  expect(current?.querySelector("b")?.textContent).toBe("13");
+  expect(current?.title).toBe("10 no CI run · 3 nothing to take");
+  expect(current?.getAttribute("aria-label")).toMatch(
+    /^13 Current, 10 no CI run · 3 nothing to take: \w/,
+  );
   expect(container.querySelector(".rollout-none")?.textContent).toBe(
     "Nothing past the forks' markers",
   );
@@ -438,8 +438,10 @@ it("sits a fork core could not read in Not read, never in Current", async () => 
     }),
   );
   expect(rowsIn("Not read")).toEqual(["legal"]);
-  expect(section("Current")?.textContent).not.toContain("legal");
-  expect(section("Current")?.querySelector(".rollout-count")?.textContent).toBe("12");
+  const current = container.querySelector<HTMLElement>('.rollout-seg[data-stage="Current"]');
+  expect(current?.getAttribute("aria-label")).not.toContain("legal");
+  expect(current?.querySelector("b")?.textContent).toBe("12");
+  expect(container.querySelector(".rollout-all-current")).toBeNull();
   expect(container.querySelector('[data-fork="legal"] .rollout-tag')?.textContent).toBe(
     "not read · Evidence ›",
   );
@@ -528,23 +530,34 @@ function sweep16Nov(withProjection: boolean) {
 }
 
 it.each([
-  ["the mock's waves", () => inState("waves"), "indexer", false],
-  ["the mock's waves, a Current fork", () => inState("waves"), "partition", true],
-  ["16 Nov's slots alone", () => sweep16Nov(false), "indexer", false],
-  ["16 Nov's slots alone, a Current fork", () => sweep16Nov(false), "file", true],
-  ["16 Nov's projection", () => sweep16Nov(true), "indexer", false],
-  ["16 Nov's projection, a Current fork", () => sweep16Nov(true), "file", true],
+  ["the mock's waves", () => inState("waves"), "partition"],
+  ["16 Nov's slots alone", () => sweep16Nov(false), "file"],
+  ["16 Nov's projection", () => sweep16Nov(true), "file"],
+])(
+  "focuses the track's Current segment for an old rung route on %s's Current fork",
+  async (_name, snapshot, fork) => {
+    setOpenSelection({ kind: "rung", id: fork });
+    await mount(snapshot());
+    const current = container.querySelector<HTMLElement>('.rollout-seg[data-stage="Current"]');
+    expect(current?.getAttribute("aria-label")).toContain(fork);
+    expect(document.activeElement).toBe(current);
+    expect(container.querySelector(`.rollout-fork[data-rung="${fork}"]`)).toBeNull();
+    expect(container.querySelector(".rollout-body")).toBeNull();
+  },
+);
+
+it.each([
+  ["the mock's waves", () => inState("waves"), "indexer"],
+  ["16 Nov's slots alone", () => sweep16Nov(false), "indexer"],
+  ["16 Nov's projection", () => sweep16Nov(true), "indexer"],
 ])(
   "opens an old rung route on %s at that fork's row in place, and gives focus back when it closes",
-  async (_name, snapshot, fork, current) => {
+  async (_name, snapshot, fork) => {
     setOpenSelection({ kind: "rung", id: fork });
     await mount(snapshot());
     const head = container.querySelector<HTMLElement>(`.rollout-fork[data-rung="${fork}"]`);
     expect(head?.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(head);
-    const fold = container.querySelector<HTMLDetailsElement>("details.rollout-current");
-    expect(fold?.contains(head ?? null)).toBe(current);
-    if (current) expect(fold?.open).toBe(true);
     expect(container.querySelector(".rollout-body")?.previousElementSibling).toBe(
       head?.closest(".rollout-row"),
     );

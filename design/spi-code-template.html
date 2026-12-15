@@ -109,6 +109,7 @@ ol.dec ul{margin:6px 0 0;padding-left:18px}
 .seg .pp{display:flex;gap:2px;height:8px}.seg .pp i{flex:1;background:var(--c);border-radius:2px}
 .seg.you .sl{color:var(--strong);font-weight:600}.seg.you .pp{outline:2px solid var(--c);outline-offset:2px;border-radius:3px}
 .seg:hover .sl{color:var(--strong)}
+span.seg{cursor:default}span.seg:hover .sl{color:var(--muted)}
 .ic{display:inline-flex;vertical-align:-2px}.ic.mu{color:var(--muted)}
 .tag{font-size:11.5px;border-radius:5px;padding:0 6px;background:var(--raised);color:var(--muted);border:1px solid var(--border);white-space:nowrap;cursor:help}
 .tag.w{color:var(--warn);background:var(--warn-s);border-color:var(--warn)}
@@ -119,7 +120,7 @@ ol.dec ul{margin:6px 0 0;padding-left:18px}
 .wv{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--border);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;cursor:help}
 .wv.after{border-style:dashed}
 .grp{padding:7px 14px;background:var(--raised);font-size:13px;color:var(--muted);border-bottom:1px solid var(--soft);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.grp b,.fold b{color:var(--strong);font-weight:600}
+.grp b{color:var(--strong);font-weight:600}
 .cnt{color:var(--muted);font-variant-numeric:tabular-nums}
 .sn{display:inline-flex;gap:4px;align-items:center;color:var(--muted);margin-left:4px}
 .fr{display:grid;grid-template-columns:150px 64px 22px 22px 26px minmax(0,1fr) 72px;gap:8px;padding:7px 14px;border-bottom:1px solid var(--soft);font-size:14px;min-width:440px;align-items:center}
@@ -127,9 +128,7 @@ ol.dec ul{margin:6px 0 0;padding-left:18px}
 .lnk{color:var(--accent);text-decoration:none;font-variant-numeric:tabular-nums}
 .lnk.m{color:light-dark(#7c3aed,#c4b5fd)}
 .mu{color:var(--muted);font-size:13px}
-.fold summary{padding:7px 14px;font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;cursor:pointer;list-style:none;background:var(--raised)}
-.fold summary::before{content:"›";color:var(--muted)}.fold[open] summary::before{content:"⌄"}
-.fold p{margin:0;padding:6px 14px 8px 34px;font-size:13px;color:var(--text)}
+.allcur{margin:0;padding:7px 14px;font-size:13px;color:var(--muted)}
 .osec{padding:7px 14px;font-size:13px;font-weight:600;color:var(--strong);border-bottom:1px solid var(--soft);display:flex;gap:8px;align-items:center}
 .or{display:grid;grid-template-columns:minmax(0,1fr) 130px 60px 56px;gap:10px;padding:8px 14px 8px 32px;border-bottom:1px solid var(--soft);font-size:14px;min-width:420px;align-items:center}
 .or:last-child{border-bottom:0}
@@ -264,7 +263,7 @@ Before the first sweep the tab shows the name and the waiting line. A partial re
 <li>The rename keeps the campaign, its ledger and its wave numbers, so the next press is <code>Template v2.0.0 +10 wave 3</code>.</li><li>Core's <code>retarget</code> then syncs the stopped forks first. Their fix PRs come to the move card as its review list, scoped to them, while every other fork holds.</li><li>A stop before merge lasts through the PR's replacement until the fix PR is green. A stop after merge clears when the stopped fork is settled again: its fix merge, which is its latest merge in the campaign, has a green main run or a proven path-filtered push. The red run stays in the ledger as superseded, so the earlier wave's gate passes and the fix is not held behind the wave it repairs. The rollout then resumes at the new target, and a fork merged at the old one is behind again only if the fix reaches it.</li>
 <li>An environment failure is not a stop: <code>rerun</code> offers one re-run once the other lanes drain.</li>
 <li>When the environment is not deployable (<code>next: env</code>), nothing that deploys is offered and the card links Stack. A rollout that borrows nothing is never held.</li></ul></div></li>
-<li><div><b>Forks table, sectioned by stage.</b> Sections follow the track (Stopped and Not read first, then Deliver, Review, Merge, Verify), and the track's segments jump to them. A row is the fork, its PR number, a checks icon, a review icon, its wave in a small circle (dashed when an ordering rule holds it) and its age. What a whole section shares, such as the marker most members move from or <code>held by the stop</code>, sits once on its header. A row's one tag slot names what sets it apart, in amber when it keeps the PR off the card: <code>conflicts</code>, <code>draft</code>, <code>behind</code>, <code>changes requested</code>, <code>PR carries +6</code>, <code>re-run owed</code>; in grey otherwise: <code>from +6</code> for a member moving from another marker, <code>own diff</code> for a member whose delta differs. A Verify row is the fork, its merged PR in purple, one tag and the age since the merge, with no checks or review icon: <code>CI running</code> in blue, <code>no CI run</code> and <code>CI not started</code> in grey, <code>can't read CI</code> in amber, whose title says what was not read, and <code>CI failed</code> in red for a main run on the merge that did not pass. Verify has no section note; the wait card says what the section waits on. Current folds to one line with its count. A row opens in place to the PR's body (author, branch, reviewers, checks), its delivery run and Ask about this, as the service page's rows do. A Verify row opens to why it waits instead: <code>Only .github/ files changed, and CI skips those.</code> for a merge with no CI run, then its CI run, its delivery run and Ask about this. A row not read says so with its Evidence link. Pending requests a thread opened draw dashed on their row, which carries the thread's marker (decision 14). Old routes keep their targets (decision 12): a rung selection opens that fork's row. Fork Dependabot PRs stay on Forks and Overview.</div></li>
+<li><div><b>Forks table, sectioned by stage.</b> Sections follow the track (Stopped and Not read first, then Deliver, Review, Merge, Verify), and the track's segments, all but Current, jump to them. A row is the fork, its PR number, a checks icon, a review icon, its wave in a small circle (dashed when an ordering rule holds it) and its age. What a whole section shares, such as the marker most members move from or <code>held by the stop</code>, sits once on its header. A row's one tag slot names what sets it apart, in amber when it keeps the PR off the card: <code>conflicts</code>, <code>draft</code>, <code>behind</code>, <code>changes requested</code>, <code>PR carries +6</code>, <code>re-run owed</code>; in grey otherwise: <code>from +6</code> for a member moving from another marker, <code>own diff</code> for a member whose delta differs. A Verify row is the fork, its merged PR in purple, one tag and the age since the merge, with no checks or review icon: <code>CI running</code> in blue, <code>no CI run</code> and <code>CI not started</code> in grey, <code>can't read CI</code> in amber, whose title says what was not read, and <code>CI failed</code> in red for a main run on the merge that did not pass. Verify has no section note; the wait card says what the section waits on. Current has no section: the track's Current segment carries its count, and the segment's title tallies its notes in short words, leaving out a zero count, as in <code>12 green on main · 3 no CI run · 2 nothing to take</code>, where <code>no CI run</code> stands for <code>unvalidated</code> and <code>nothing to take</code> for <code>template only ahead</code>. When every fork is Current, the table is one muted line: <code>All forks current</code>. A row opens in place to the PR's body (author, branch, reviewers, checks), its delivery run and Ask about this, as the service page's rows do. A Verify row opens to why it waits instead: <code>Only .github/ files changed, and CI skips those.</code> for a merge with no CI run, then its CI run, its delivery run and Ask about this. A row not read says so with its Evidence link. Pending requests a thread opened draw dashed on their row, which carries the thread's marker (decision 14). Old routes keep their targets (decision 12): a rung selection opens that fork's row, or on a Current fork focuses the track's Current segment. Fork Dependabot PRs stay on Forks and Overview.</div></li>
 <li><div><b>osdu-spi's own rows share one table in Overview's form,</b> as Stack's do: Blocked, To do, pending, Backlog. A failing osdu-spi run on main is Blocked, since forward fixes land there. The release PR, other PRs, Dependabot PRs and issues take their gate's section. An Alerts row opens Security at osdu-spi's repository pile. Other runs are in the repository menu's Actions; when they were not read or only partly read, a Backlog line says so with Evidence, as <code>Own.tsx</code> does now. Nothing the move card holds is repeated. No repository column, tags, self-link or thread list.</div></li>
 <li><div><b>Icons and colour carry state; words go to hover.</b> T17 introduces these row icons, drawn in Today's tile colours (red, amber, blue, grey, and green only for good): a green tick, a red cross, a blue dot for running, an amber eye for needs review, a ticked circle for approved, a grey merge mark for merged, a pause for held. Each one's word is its title and its accessible name, so a screen reader hears what the eye sees. Words stay on screen only where they are the decision: the move card's headline and its one muted line, the stage names, the reach tags and the row tags (T15).</div></li>
 <li><div><b>One count, the same on Overview.</b> The rollout is one row on Overview and on Template, with the same Status, and counts by Today's rule that a row naming n forks counts n: the forks its move touches (review 14, merge n, sync n, retarget n). A stopped fork counts blocked. Held, wait and release count nothing. The chip adds osdu-spi's own Blocked and To do rows, and a partial read adds <code>+</code>. Live: 14 and #309, <code>15 to do</code>.</div></li>
@@ -362,7 +361,7 @@ review:{ver:"v2.0.0 · main +8",st:"Rolling out",tone:"warn",len:"1 d 15 h",
   btn:"Approve and merge 14…",links:["partition #267 files ↗","secret #35 files ↗"],
   card:{title:"Approve and merge 14 template PRs",lines:["Approves each as you at its current head, then merges it with a merge commit","Refuses any PR whose head moved, whose checks aren't green or whose diff differs"],phrase:"Template v2.0.0 +7 wave 1",ok:"Approve and merge 14"}},
  changes:LIVE_CH,rows:{Review:{tag:{secret:["from +6","Moves from v2.0.0 +6: reviewed on its own",""]}}},sec:{Review:"from v1.5.0 +11 → +8"},
- fold:"template only ahead",own:OWN_LIVE,
+ tally:"3 nothing to take",own:OWN_LIVE,
  sample:"Live read from spi_template, spi_prs and spi_security, Thu 10 Dec 17:05. The approve tool needs ruling 1."},
 manual:{ver:"v2.0.0 · main +8",st:"Rolling out",tone:"warn",len:"1 d 15 h",
  fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(0,0),tgt("main +7")],
@@ -370,7 +369,7 @@ manual:{ver:"v2.0.0 · main +8",st:"Rolling out",tone:"warn",len:"1 d 15 h",
  move:{h:"Approve 14 template PRs on GitHub",p:"0 of 14 approved",
   btn:"Merge 0 approved",dis:true,links:["partition #267 files ↗","secret #35 files ↗"]},
  changes:LIVE_CH,rows:{Review:{tag:{secret:["from +6","Moves from v2.0.0 +6: reviewed on its own",""]}}},sec:{Review:"from v1.5.0 +11 → +8"},
- fold:"template only ahead",own:OWN_LIVE,
+ tally:"3 nothing to take",own:OWN_LIVE,
  sample:"Live read, as the tab ships if ruling 1 is no. Merge n approved runs roll_out as a typed card."},
 waves:{ver:"v2.0.0 · main +9",st:"Rolling out",tone:"warn",len:"3 h 10 min",
  fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(0,5),tgt("main +9")],
@@ -380,7 +379,7 @@ waves:{ver:"v2.0.0 · main +9",st:"Rolling out",tone:"warn",len:"3 h 10 min",
   card:{title:"Approve and merge wave 2",lines:["storage, indexer, workflow, indexer-queue, unit at their current heads","Each takes a lane before it is approved: 5 free of 5"],phrase:"Template v2.0.0 +9 wave 2",ok:"Approve and merge 5"}},
  changes:EX_CH,
  rows:{Review:{age:"2 h",wave:f=>W2.includes(f)?"2":"3",waveT:{search:"Wave 3: merges after storage and indexer are settled"},diff:{"crs-catalog":"Also re-renders .github/dependabot.yml"},tag:{"crs-conversion":["conflicts","Conflicts with fork main: off the card until the next sync rebuilds it","w"]}},Deliver:{}},
- sec:{Deliver:"waits for a lane"},fold:"green on main",own:OWN_EX,
+ sec:{Deliver:"waits for a lane"},tally:"5 green on main",own:OWN_EX,
  sample:"Example: a change that deploys, three hours in. Backlog's Dependabot row is sample data."},
 stop:{ver:"v2.0.0 · main +9",st:"Stopped",tone:"bad",len:"35 min",
  fx:[sync("Fri 02:00",1,SYNC_WHY),lanes(4,5),tgt("main +9")],
@@ -388,14 +387,14 @@ stop:{ver:"v2.0.0 · main +9",st:"Stopped",tone:"bad",len:"35 min",
  move:{h:"Fix storage forward in osdu-spi",p:"Deploy and Test failed in storage's own suite",btn:"",links:["Failed run ↗","Last good Thu 14:02 ↗"]},
  changes:EX_CH,
  rows:{Stopped:{wave:"2",age:"35 min"},Verify:{wave:"2",age:"38 min",vt:["CI running","Main's CI is running on the merge","r"]},Review:{age:"2 h",wave:"3",diff:{"crs-catalog":"Also re-renders .github/dependabot.yml"}},Deliver:{}},
- sec:{Review:["pause","held by the stop"],Deliver:["pause","held by the stop"]},fold:"green on main",own:OWN_EX,
+ sec:{Review:["pause","held by the stop"],Deliver:["pause","held by the stop"]},tally:"5 green on main",own:OWN_EX,
  sample:"Example: a real failure in wave 2."},
 held:{ver:"v2.0.0 · main +9",st:"Held",tone:"warn",len:"1 h 5 min",
  fx:[sync("Fri 02:00",1,"Sync Template opens PRs for register and notification, whose Validation would deploy into the environment in maintenance."),lanes(0,5),tgt("main +9")],
  stages:{Deliver:W4,Review:[...W2,...W3,"crs-catalog"],Current:W1},you:"",chip:["1 to do",""],ov:["5 to do",""],sb:"5",
  move:{h:"Held: the environment is in maintenance",p:"Wave 2 returns when Stack reads deployable",btn:"",links:["Open Stack"]},
  changes:EX_CH,rows:{Review:{age:"4 h",wave:f=>W2.includes(f)?"2":"3",diff:{"crs-catalog":"Also re-renders .github/dependabot.yml"}},Deliver:{}},
- sec:{Review:["pause","held: environment"],Deliver:["pause","held: environment"]},fold:"green on main",own:OWN_EX,
+ sec:{Review:["pause","held: environment"],Deliver:["pause","held: environment"]},tally:"5 green on main",own:OWN_EX,
  sample:"Example: the waves example with Stack in maintenance."},
 deliver:{ver:"v2.0.0 · main +9",st:"Ready to deliver",tone:"warn",len:"40 min",
  fx:[sync("Fri 02:00",1,"The scheduled Sync Template opens all 17 PRs at once, and each PR's Validation deploys."),lanes(0,5),tgt("main +9")],
@@ -403,20 +402,20 @@ deliver:{ver:"v2.0.0 · main +9",st:"Ready to deliver",tone:"warn",len:"40 min",
  move:{h:"Sync 5 forks to main +9",p:"Each PR's Validation deploys · 5 lanes free",
   btn:"Sync 5…",links:["Compare +7…+9 ↗"],
   card:{title:"Sync Template to 5 forks",lines:["partition, entitlements, legal, schema, file","Each takes a lane before it is dispatched: 5 free of 5"],phrase:"Template v2.0.0 +9 wave 1",ok:"Sync 5"}},
- changes:EX_CH,rows:{Deliver:{wave:f=>W1.includes(f)?"1":""}},sec:{Deliver:"5 per wave"},fold:"",own:OWN_LIVE,
+ changes:EX_CH,rows:{Deliver:{wave:f=>W1.includes(f)?"1":""}},sec:{Deliver:"5 per wave"},tally:"",own:OWN_LIVE,
  sample:"Example: a change that deploys lands after the +7 rollout finished."},
 verify:{ver:"v2.0.0 · main +8",st:"Rolling out",tone:"warn",len:"1 d 15 h",
  fx:[sync("Fri 02:00",0,"Nothing to sync"),lanes(0,0),tgt("main +7")],
  stages:{Verify:["crs-catalog","crs-conversion"],Current:FLEET.filter(f=>!["crs-catalog","crs-conversion"].includes(f))},you:"",chip:["1 to do",""],ov:["5 to do",""],sb:"5",
  move:{h:"2 forks count as current at 00:03",p:"",btn:"",links:[]},
  changes:[],rows:{Verify:{age:"13 min",vt:["no CI run","The merge changed only files CI skips",""],open:{"crs-catalog":{why:"Only .github/ files changed, and CI skips those.",links:["Sync Template run ↗"]}}}},sec:{},
- fold:"12 unvalidated · 3 template only",own:OWN_LIVE,
+ tally:"12 no CI run · 3 nothing to take",own:OWN_LIVE,
  sample:"Example: the live merges of 14 Dec, whose changes CI skips; crs-catalog opened."},
 current:{ver:"v2.0.0 · main +8",st:"Current",tone:"ok",len:"since Thu 19:40",
  fx:[sync("Fri 02:00",0,"Nothing to sync"),lanes(0,5),tgt("main +7")],
  stages:{Current:FLEET},you:"",chip:["1 to do",""],ov:["5 to do",""],sb:"5",
  move:{h:"Rollout done",p:"14 unvalidated · 3 template only · 0 of 17 released",btn:"Run Fleet Release · publish off",links:[]},
- changes:[],rows:{},sec:{},fold:"14 unvalidated · 3 template only",own:OWN_LIVE,sample:"Example: the live rollout finished."}
+ changes:[],rows:{},sec:{},tally:"14 no CI run · 3 nothing to take",own:OWN_LIVE,sample:"Example: the live rollout finished."}
 };
 const DEF={Stopped:{ck:["bad","Main red"],rv:["merged","Merged"]},Verify:{ck:null,rv:null},Review:{ck:["ok","Required checks green"],rv:["eye","Needs review"]},Merge:{ck:["ok","Required checks green"],rv:["appr","Approved"]},Deliver:{ck:null,rv:null}};
 const AGE={Review:"1 d 14 h",Deliver:""};
@@ -433,7 +432,8 @@ function render(k){
  $("sbn").textContent=s.sb;
  $("tchip").innerHTML=chips(s.chip);$("ovchip").innerHTML=chips(s.ov);
  $("track").innerHTML=FLOW.filter(o=>(s.stages[o]||[]).length).map(o=>{const a=s.stages[o];const you=o===s.you;
-  return `<a class="seg${you?" you":""}" href="#sec-${o}" style="--c:${COL[o]};flex:${a.length}" title="${o}: ${a.join(", ")}"><span class="sl"><b>${a.length}</b> ${o}</span><span class="pp">${a.map(()=>"<i></i>").join("")}</span></a>`}).join("");
+  const inner=`<span class="sl"><b>${a.length}</b> ${o}</span><span class="pp">${a.map(()=>"<i></i>").join("")}</span>`;
+  return o==="Current"?`<span class="seg" tabindex="0" role="note" style="--c:${COL[o]};flex:${a.length}" title="${esc(s.tally||`${o}: ${a.join(", ")}`)}">${inner}</span>`:`<a class="seg${you?" you":""}" href="#sec-${o}" style="--c:${COL[o]};flex:${a.length}" title="${o}: ${a.join(", ")}">${inner}</a>`}).join("");
  const m=s.move,cd=m.card;
  $("move").innerHTML=`<h3>${esc(m.h)}</h3>${m.p?`<p class="step">${esc(m.p)}</p>`:""}
  <div class="acts">${m.btn?`<button class="btn pri" type="button" id="go"${m.dis?" disabled":""}>${esc(m.btn)}</button>`:""}${m.links.map(l=>`<a class="pill" href="#" onclick="return false">${esc(l)}</a>`).join("")}<button class="ask" type="button">✦ Ask</button></div>
@@ -449,8 +449,7 @@ function render(k){
   html+=a.map(f=>{const w=o==="Verify"?"":typeof cfg.wave==="function"?cfg.wave(f):(cfg.wave||"");const op=(cfg.open||{})[f];const wt=(cfg.waveT||{})[f]||(w?`Wave ${w}`:"");
    const df=(cfg.diff||{})[f],tg=(cfg.tag||{})[f]||cfg.vt;const hasPR=o!=="Deliver";
    return `<div class="fr"><span class="fk">${f}</span><span>${hasPR?`<a class="lnk${o==="Verify"?" m":""}" href="#" onclick="return false">#${PR[f]}</a>`:`<span class="mu" title="No PR yet">–</span>`}</span><span>${d.ck?IC[d.ck[0]](d.ck[1]):""}</span><span>${d.rv?IC[d.rv[0]](d.rv[1]):""}</span><span>${w?`<span class="wv${(cfg.waveT||{})[f]?" after":""}" title="${esc(wt)}">${w}</span>`:""}</span><span>${tg?`<span class="tag${tg[2]?" "+(tg[2]==="r"?"r":"w"):""}" title="${esc(tg[1])}">${esc(tg[0])}</span>`:df?IC.diff(df):""}</span><span class="age">${esc(cfg.age||AGE[o]||"")}</span></div>${op?`<div class="fob"><span class="why">${esc(op.why)}</span>${op.links.map(l=>`<a class="pill" href="#" onclick="return false">${esc(l)}</a>`).join("")}<button class="ask" type="button">✦ Ask</button></div>`:""}`}).join("");}
- const cur=s.stages.Current||[];
- if(cur.length)html+=`<details class="fold" id="sec-Current"><summary><span class="dot" style="background:var(--ok)"></span><b>Current</b><span class="cnt">${cur.length}</span>${s.fold?`<span class="sn">${esc(s.fold)}</span>`:""}</summary><p>${cur.join(" · ")}</p></details>`;
+ if(!html&&(s.stages.Current||[]).length)html=`<p class="allcur">All forks current</p>`;
  $("forks").innerHTML=html;
  $("own").innerHTML=s.own.map(o=>`<div class="osec"><span class="dot" style="background:${o.dot}"></span>${o.sec}</div>`+o.rows.map(r=>`<div class="or"${r.hint?` title="${esc(r.hint)}"`:""}><span>${esc(r.t)}</span><span class="orst">${r.ic||""}${r.st?esc(r.st):""}</span><span>${r.pr?`<a class="lnk" href="#" onclick="return false">${esc(r.pr)}</a>`:""}</span><span class="age">${esc(r.w)}</span></div>`).join("")).join("");
  $("sample").textContent=s.sample;

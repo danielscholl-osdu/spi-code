@@ -17,7 +17,6 @@ import {
   useOpenSelection,
 } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
-import { Icon as Glyph } from "../../components/icons/Icon.js";
 import { Octicon, type OcticonName } from "../../components/icons/Octicon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import type { OpenedContent } from "../../components/opened-body/content.js";
@@ -358,47 +357,94 @@ function Count({ n, atLeast }: { n: number; atLeast: boolean }) {
 
 const jump = (stage: Stage) => {
   const section = document.getElementById(sectionId(stage));
-  if (section instanceof HTMLDetailsElement) section.open = true;
   const head = section?.querySelector<HTMLElement>("[data-head]") ?? section;
   head?.focus({ preventScroll: true });
   head?.scrollIntoView?.({ block: "nearest" });
 };
 
-/** One segmented track, a mark per fork, names on hover; a segment jumps to its section (T5). */
+/** Core's Current notes in the track's short words, in the order the tally lists them. */
+const CURRENT_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  "green on main": "green on main",
+  unvalidated: "no CI run",
+  "template only ahead": "nothing to take",
+});
+
+/** The Current forks' notes as counts in short words, a zero count left out (T15). */
+function currentTally(current: readonly Fork[]) {
+  const counts = new Map<string, number>(Object.values(CURRENT_WORDS).map((word) => [word, 0]));
+  for (const { note } of current) {
+    if (!note) continue;
+    const word = CURRENT_WORDS[note] ?? note;
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return [...counts]
+    .filter(([, n]) => n > 0)
+    .map(([word, n]) => `${n} ${word}`)
+    .join(" · ");
+}
+
+/** One segmented track, a mark per fork, names on hover; a segment but Current jumps to its section (T5, T15). */
 function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move"] | undefined }) {
   const segments = FLOW.flatMap((stage) => {
-    const held = forks.filter((fork) => fork.stage === stage).map(({ service }) => service);
+    const held = forks.filter((fork) => fork.stage === stage);
     return held.length ? [{ stage, held }] : [];
   });
   if (!segments.length) return null;
   return (
     <nav className="rollout-track" aria-label="Stages">
-      {segments.map(({ stage, held }) => (
-        <button
-          key={stage}
-          type="button"
-          className="rollout-seg"
-          data-stage={stage}
-          data-move={held.some((fork) => move?.forks.includes(fork)) || undefined}
-          style={{ flexGrow: held.length }}
-          title={`${stage}: ${held.join(", ")}`}
-          aria-label={`${partial(stage, move, forks) ? "At least " : ""}${held.length} ${stage}: ${held.join(", ")}`}
-          onClick={() => jump(stage)}
-        >
-          <span className="rollout-seg-label">
-            <b>
-              {held.length}
-              {partial(stage, move, forks) && "+"}
-            </b>{" "}
-            {stage}
-          </span>
-          <span className="rollout-seg-marks" aria-hidden="true">
-            {held.map((fork) => (
-              <i key={fork} />
-            ))}
-          </span>
-        </button>
-      ))}
+      {segments.map(({ stage, held }) => {
+        const names = held.map(({ service }) => service).join(", ");
+        const count = `${partial(stage, move, forks) ? "At least " : ""}${held.length} ${stage}`;
+        const body = (
+          <>
+            <span className="rollout-seg-label">
+              <b>
+                {held.length}
+                {partial(stage, move, forks) && "+"}
+              </b>{" "}
+              {stage}
+            </span>
+            <span className="rollout-seg-marks" aria-hidden="true">
+              {held.map(({ service }) => (
+                <i key={service} />
+              ))}
+            </span>
+          </>
+        );
+        if (stage === "Current") {
+          const tally = currentTally(held);
+          return (
+            <span
+              key={stage}
+              className="rollout-seg"
+              data-stage={stage}
+              role="note"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: the tally shows on focus as on hover
+              tabIndex={0}
+              style={{ flexGrow: held.length }}
+              title={tally || `${stage}: ${names}`}
+              aria-label={`${count}${tally ? `, ${tally}` : ""}: ${names}`}
+            >
+              {body}
+            </span>
+          );
+        }
+        return (
+          <button
+            key={stage}
+            type="button"
+            className="rollout-seg"
+            data-stage={stage}
+            data-move={held.some(({ service }) => move?.forks.includes(service)) || undefined}
+            style={{ flexGrow: held.length }}
+            title={`${stage}: ${names}`}
+            aria-label={`${count}: ${names}`}
+            onClick={() => jump(stage)}
+          >
+            {body}
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -708,7 +754,7 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
   );
 }
 
-/** The forks sectioned by stage, Stopped and Not read first; Current folds to one line (T15). */
+/** The forks sectioned by stage, Stopped and Not read first; Current forks sit on the track alone (T15). */
 function ForksTable({
   forks,
   projection,
@@ -718,17 +764,12 @@ function ForksTable({
   projection: Projection | undefined;
   snapshot: ViewSnapshot;
 }) {
-  const current = forks.filter(({ stage }) => stage === "Current");
-  const notes = new Map<string, number>();
-  for (const { note } of current) if (note) notes.set(note, (notes.get(note) ?? 0) + 1);
-  const fold =
-    notes.size === 1 && [...notes.values()][0] === current.length
-      ? [...notes.keys()][0]
-      : [...notes].map(([note, n]) => `${n} ${note}`).join(" · ");
+  const allCurrent = forks.every(({ stage }) => stage === "Current");
   return (
     <section className="rollout-forks" aria-label="Forks">
       <h3>Forks</h3>
       <div className="rollout-box">
+        {allCurrent && <p className="rollout-all-current">All forks current</p>}
         {TABLE.map((stage) => {
           const held = forks.filter((fork) => fork.stage === stage);
           if (!held.length) return null;
@@ -753,20 +794,6 @@ function ForksTable({
             </section>
           );
         })}
-        {current.length > 0 && (
-          <details className="rollout-current" id={sectionId("Current")} data-stage="Current">
-            <summary data-head>
-              <Glyph name="chevR" size={13} stroke={2.25} className="rollout-chevron" />
-              <i aria-hidden="true" />
-              <b>Current</b>
-              <Count n={current.length} atLeast={partial("Current", projection?.move, forks)} />
-              {fold && <span className="rollout-section-note">{fold}</span>}
-            </summary>
-            {current.map((fork) => (
-              <ForkRow key={fork.service} fork={fork} snapshot={snapshot} />
-            ))}
-          </details>
-        )}
       </div>
     </section>
   );
@@ -786,11 +813,12 @@ export function Rollout({
   const stage = forks.find(({ service }) => service === focusing)?.stage;
   useEffect(() => {
     if (!focusing || !stage) return;
-    const fold = document.getElementById(sectionId("Current"));
-    if (stage === "Current" && fold instanceof HTMLDetailsElement) fold.open = true;
-    const button = [...document.querySelectorAll<HTMLElement>(".rollout-fork")].find(
-      ({ dataset }) => dataset.rung === focusing,
-    );
+    const button =
+      stage === "Current"
+        ? document.querySelector<HTMLElement>('.rollout-seg[data-stage="Current"]')
+        : [...document.querySelectorAll<HTMLElement>(".rollout-fork")].find(
+            ({ dataset }) => dataset.rung === focusing,
+          );
     button?.focus({ preventScroll: true });
     button?.scrollIntoView?.({ block: "nearest" });
   }, [focusing, stage]);

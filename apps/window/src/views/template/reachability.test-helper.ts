@@ -15,7 +15,6 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
   const visual = places[index]?.visual;
   if (visual?.kind !== "rollout") return [];
   const cases: Reach[] = [];
-  const current: Home = { ...home, name: "Template · Current", step: ".rollout-current > summary" };
   const add = (
     pointer: string,
     value: unknown,
@@ -40,16 +39,16 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
     stages.forEach(({ service, stage, note }, at) => {
       const pointer = `${p}/stages/${at}`;
       if (stage === "Current") {
-        add(`${pointer}/service`, service, ".rollout-current p", { contains: true }, current);
-        add(`${pointer}/stage`, stage, ".rollout-current", { attribute: "data-stage" }, current);
-        if (note)
-          add(
-            `${pointer}/note`,
-            note,
-            ".rollout-current .rollout-section-note",
-            { contains: true },
-            current,
-          );
+        const segment = '.rollout-seg[data-stage="Current"]';
+        add(`${pointer}/service`, service, segment, { attribute: "aria-label", contains: true });
+        add(`${pointer}/stage`, stage, segment, { attribute: "data-stage" });
+        if (note === "green on main")
+          add(`${pointer}/note`, note, segment, { attribute: "title", contains: true });
+        else if (note)
+          add(`${pointer}/note`, note, "", {
+            exempt:
+              "spicode-i1fq: the track's Current segment tallies this note in its short words (T15)",
+          });
         return;
       }
       add(`${pointer}/service`, service, `${row(service)} .rollout-fork`);
@@ -236,7 +235,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         for (const [key, value] of Object.entries(entry))
           add(`${pointer}/${key}`, value, "", {
             exempt:
-              "spicode-0dp0.5: a section draws only when it holds forks; Current folds its notes",
+              "spicode-0dp0.5: a section draws only when it holds forks; Current has none, its segment tallies its notes",
           });
         return;
       }
@@ -260,7 +259,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
       const drawn = stage !== undefined && stage !== "Current";
       const hidden = {
         exempt:
-          "spicode-0dp0.5: Current folds its forks to names and Not read shows its Evidence link",
+          "spicode-0dp0.5: Current forks draw only on the track's Current segment and Not read shows its Evidence link",
       };
       add(`${pointer}/service`, entry.service, drawn ? row(entry.service) : "", {
         ...(drawn ? { attribute: "data-fork" } : hidden),

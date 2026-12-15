@@ -53,8 +53,7 @@
 }
 .rollout-fact:focus-visible,
 .rollout-seg:focus-visible,
-.rollout-section:focus-visible,
-.rollout-current summary:focus-visible {
+.rollout-section:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -115,6 +114,9 @@
   text-align: left;
   cursor: pointer;
 }
+.rollout-seg[role="note"] {
+  cursor: help;
+}
 .rollout-seg-label {
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -148,13 +150,13 @@
 .rollout-seg:hover .rollout-seg-label {
   color: var(--text-strong);
 }
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Stopped"] { --stage: var(--error); }
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Deliver"] { --stage: var(--text-muted); }
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Review"],
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Not read"] { --stage: var(--warning); }
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Merge"] { --stage: var(--accent); }
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Verify"] { --stage: var(--work); }
-:is(.rollout-seg, .rollout-forks section, .rollout-current)[data-stage="Current"] { --stage: var(--success); }
+:is(.rollout-seg, .rollout-forks section)[data-stage="Stopped"] { --stage: var(--error); }
+:is(.rollout-seg, .rollout-forks section)[data-stage="Deliver"] { --stage: var(--text-muted); }
+:is(.rollout-seg, .rollout-forks section)[data-stage="Review"],
+:is(.rollout-seg, .rollout-forks section)[data-stage="Not read"] { --stage: var(--warning); }
+:is(.rollout-seg, .rollout-forks section)[data-stage="Merge"] { --stage: var(--accent); }
+:is(.rollout-seg, .rollout-forks section)[data-stage="Verify"] { --stage: var(--work); }
+:is(.rollout-seg, .rollout-forks section)[data-stage="Current"] { --stage: var(--success); }
 
 .rollout-move {
   display: flex;
@@ -257,12 +259,16 @@
   color: var(--error-text);
 }
 
-.rollout-forks .rollout-box > section,
-.rollout-current {
+.rollout-forks .rollout-box > section {
   margin: 0;
 }
-.rollout-section,
-.rollout-current summary {
+.rollout-all-current {
+  margin: 0;
+  padding: 7px 14px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.rollout-section {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -275,13 +281,13 @@
   font-size: var(--text-sm);
   font-weight: 400;
 }
-:is(.rollout-section, .rollout-current summary) i {
+.rollout-section i {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--stage);
 }
-:is(.rollout-section, .rollout-current summary) b {
+.rollout-section b {
   color: var(--text-strong);
   font-weight: 600;
 }
@@ -419,31 +425,6 @@ a.rollout-tag {
 }
 .rollout-pull dd {
   margin: 0;
-}
-.rollout-current summary {
-  border-bottom: 0;
-  list-style: none;
-  cursor: pointer;
-}
-.rollout-current summary::-webkit-details-marker {
-  display: none;
-}
-.rollout-current[open] summary {
-  border-bottom: 1px solid var(--border-soft);
-}
-.rollout-chevron {
-  flex: none;
-  margin-right: -2px;
-  color: var(--text-muted);
-  transition: transform 0.12s ease-out;
-}
-.rollout-current[open] .rollout-chevron {
-  transform: rotate(90deg);
-}
-@media (prefers-reduced-motion: reduce) {
-  .rollout-chevron {
-    transition: none;
-  }
 }
 @media (max-width: 640px) {
   .rollout-track {

@@ -33,6 +33,7 @@ import {
   busySnapshot,
   calmSnapshot,
   cases,
+  click,
   container,
   DEALS,
   dealProblems,
@@ -472,11 +473,16 @@ describe("the suite's own guards", () => {
   });
 
   it("rejects a click on a target hidden inside a closed details", async () => {
-    const step = ".rollout-current .rollout-fork";
-    const hidden = { name: "Template · Current fork", start: STARTS.engineering, step };
-    await start(hidden, structuredClone(busySnapshot));
-    expect(container.querySelector(step)?.closest("details")?.open).toBe(false);
-    await expect(openHome(hidden, structuredClone(busySnapshot))).rejects.toThrow(/click/);
+    const home = { name: "Template · closed details", start: STARTS.engineering };
+    await start(home, structuredClone(busySnapshot));
+    const details = document.createElement("details");
+    details.innerHTML = '<summary>Fold</summary><button type="button" data-hidden>Hidden</button>';
+    container.append(details);
+    try {
+      await expect(click("[data-hidden]", home.name)).rejects.toThrow(/click/);
+    } finally {
+      details.remove();
+    }
   });
 
   it("reports a route with no case", () => {

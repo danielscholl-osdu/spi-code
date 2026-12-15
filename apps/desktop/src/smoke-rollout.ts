@@ -16,7 +16,7 @@ const STATES = [
   ["stop", "Stopped (example)", ""],
   ["held", "Held (example)", ""],
   ["deliver", "Deliver (example)", ""],
-  ["current", "Current (example)", "Current unfolded"],
+  ["current", "Current (example)", "All forks current"],
 ] as const;
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
@@ -140,8 +140,7 @@ export async function captureRollout(
       assert(stripped, `${name}: the move card draws no button but Ask about this`);
       assert(await js<boolean>('!!document.querySelector(".rollout-status [data-fact=target]")'));
       if (name === "current") {
-        await js('document.querySelector(".rollout-current > summary").click()');
-        await rendered('document.querySelector(".rollout-current").open');
+        await rendered('document.querySelector(".rollout-all-current")');
         await js(scrollTo(".rollout-track", 160));
       }
       const top = `template-${name}-1440-${appearance}.png`;
