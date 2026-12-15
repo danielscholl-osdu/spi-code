@@ -191,10 +191,11 @@ const HELD_WORDS: Readonly<Record<string, string>> = Object.freeze({
   "main runs not read": "Main's runs were not read",
   "main run history capped": "Main's run history ends before the merge",
   "expected main run absent": "No main run started after the merge",
+  "merge history not read": "The fork's merge history was not read",
 });
 
 export interface VerifyWait {
-  state: "running" | "filtered" | "awaiting" | "held";
+  state: "running" | "filtered" | "awaiting" | "held" | "failed";
   reason?: string;
   until?: string;
   folders?: string[];
@@ -207,6 +208,8 @@ export function verifyWait(fork: RolloutFork): VerifyWait | undefined {
   if (fork.stage !== "Verify" || !settle) return undefined;
   if (settle.state === "held")
     return { state: "held", reason: HELD_WORDS[settle.reason] ?? settle.reason };
+  if (settle.state === "red")
+    return { state: "failed", ...(settle.run.url ? { run: settle.run.url } : {}) };
   if (settle.state !== "pending") return undefined;
   const run = settle.run?.url ?? fork.mainRun?.url;
   if (settle.why === "running") return { state: "running", ...(run ? { run } : {}) };
@@ -223,6 +226,7 @@ const latest = (waits: readonly VerifyWait[]) =>
 
 // The wait card's title while merges verify on main, and the time it ends on.
 function verifyHeadline(waits: readonly VerifyWait[]): Pick<RolloutMove, "headline" | "clock"> {
+  if (waits.some(({ state }) => state === "failed")) return { headline: "CI failed on main" };
   if (waits.some(({ state }) => state === "held")) return { headline: "Can't check CI" };
   if (waits.length === 0 || waits.some(({ state }) => state === "running"))
     return { headline: "Waiting on CI" };
@@ -399,8 +403,8 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       ? `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
       : unproved
         ? `Held: ${unproved.service}, ${unproved.reason}`
-      : unprovedVerify
-        ? "Can't check CI"
+      : unprovedVerify && verify
+        ? verify.headline
       : checking.length > 0
         ? `Checks running on ${checking.length} ${checking.length === 1 ? "PR" : "PRs"}`
         : verify

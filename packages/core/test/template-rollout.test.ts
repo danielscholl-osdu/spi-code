@@ -790,6 +790,10 @@ describe("template rollout move", () => {
       run: { url: "https://github.com/x/actions/runs/9" } as RunFact,
     };
     const held: Settlement = { state: "held", reason: "main run history capped", atLeast: true };
+    const red: Settlement = {
+      state: "red",
+      run: { url: "https://github.com/x/actions/runs/8" } as RunFact,
+    };
     const UNTIL = "2026-12-10T12:10:00.000Z";
 
     test.each([
@@ -808,6 +812,7 @@ describe("template rollout move", () => {
       ],
       ["a run in flight", [filtered, running], "Waiting on CI", undefined],
       ["a held merge", [running, held], "Can't check CI", undefined],
+      ["a failed run beside a filtered merge", [filtered, red], "CI failed on main", undefined],
     ] as const)("titles the wait card when %s", (_name, settles, headline, clock) => {
       const move = rolloutMove(verifying(settles));
       expect(move.headline).toBe(headline);
@@ -869,9 +874,25 @@ describe("template rollout move", () => {
       expect(row(current?.service)?.merged).toBeUndefined();
     });
 
-    test("a red run on a Verify fork carries no verify state", () => {
-      const found = verifying([{ state: "red", run: { url: "u" } as RunFact }]);
-      expect(rolloutProjection(found).rows[0]).not.toHaveProperty("verify");
+    test("a failed run on a Verify fork carries its run", () => {
+      const found = verifying([red]);
+      expect(rolloutProjection(found).rows[0]?.verify).toEqual({
+        state: "failed",
+        run: "https://github.com/x/actions/runs/8",
+      });
+    });
+
+    test("an unproved hold from a merge's history names the wait in plain words", () => {
+      const found = verifying([{ state: "held", reason: "merge history not read", atLeast: true }]);
+      const [first] = found.forks;
+      found.hold = [
+        { service: first?.service ?? "", reason: "merge history not read", atLeast: true },
+      ];
+      expect(rolloutMove(found).headline).toBe("Can't check CI");
+      expect(rolloutProjection(found).rows[0]?.verify).toEqual({
+        state: "held",
+        reason: "The fork's merge history was not read",
+      });
     });
   });
 

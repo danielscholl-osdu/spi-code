@@ -175,6 +175,7 @@ const VERIFY_TAG: Readonly<
   filtered: { text: "no CI run", title: "The merge changed only files CI skips" },
   awaiting: { text: "CI not started", title: "No main run has started on the merge yet" },
   held: { text: "can't read CI", tone: "warn", title: "Main's CI could not be read" },
+  failed: { text: "CI failed", tone: "bad", title: "Main's CI did not pass on the merge" },
 };
 
 /** Why a filtered merge starts no CI run, from the top folders it changed. */
@@ -581,7 +582,8 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
   const merged = fork.stage === "Verify" ? fork.merged : undefined;
   const pr = merged
     ? { url: merged.url, number: merged.number }
-    : fork.pr && {
+    : !verify &&
+      fork.pr && {
         url: fork.pr.url,
         number: /#(\d+)/.exec(fork.pr.label)?.[1] ?? "",
       };
@@ -620,14 +622,14 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
             >
               #{pr.number}
             </a>
-          ) : (
+          ) : verify ? null : (
             <span title={unread ? "Not read" : "No PR yet"}>–</span>
           )}
         </span>
         <span>{checks && <Mark {...checks} />}</span>
         <span>{review && <Mark {...review} />}</span>
         <span>
-          {fork.wave && (
+          {fork.wave && !verify && (
             <span
               className="rollout-wave"
               data-after={fork.wave.after ? "" : undefined}

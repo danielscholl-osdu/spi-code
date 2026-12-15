@@ -557,7 +557,7 @@ export const TemplateProjectionSchema = z.strictObject({
         /** What a Verify fork's merge waits on, and when its grace ends. */
         verify: z
           .strictObject({
-            state: z.enum(["running", "filtered", "awaiting", "held"]),
+            state: z.enum(["running", "filtered", "awaiting", "held", "failed"]),
             /** A held fork's reason, in plain words. */
             reason: z.string().optional(),
             until: ObservedAtSchema.optional(),

@@ -311,6 +311,31 @@ it("draws a Verify row as its merged PR, one tag and its age, and says why a fil
   expect(container.querySelector(".rollout-body .rollout-pull")).toBeNull();
 });
 
+it("draws a failed Verify run as its tag and CI link, and an unread merge with no PR", async () => {
+  const run = "https://github.com/Azure/osdu-spi-workflow/actions/runs/8";
+  await mount(
+    inState("stop", (projection) => {
+      projection.rows = [
+        { ...verifyRow("workflow", 88, { state: "failed", run }), wave: { n: 2 } },
+        {
+          service: "indexer",
+          verify: { state: "held", reason: "The fork's merge history was not read" },
+        },
+      ];
+    }),
+  );
+  const tag = container.querySelector<HTMLElement>('[data-fork="workflow"] .rollout-tag');
+  expect([tag?.textContent, tag?.dataset.tone]).toEqual(["CI failed", "bad"]);
+  expect(container.querySelector('[data-fork="workflow"] .rollout-wave')).toBeNull();
+  expect(container.querySelector('[data-fork="indexer"] .rollout-pr')?.textContent).toBe("");
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('.rollout-fork[data-rung="workflow"]')?.click(),
+  );
+  expect(
+    all(".rollout-body .opened-body-sources a").map(({ textContent }) => textContent),
+  ).toContain("CI run↗");
+});
+
 it("says only that CI skips the files when a filtered merge's folders were not read", async () => {
   await mount(
     inState("stop", (projection) => {

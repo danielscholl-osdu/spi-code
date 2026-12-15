@@ -385,6 +385,10 @@
   border-color: var(--work);
   color: var(--work);
 }
+.rollout-tag[data-tone="bad"] {
+  border-color: var(--error);
+  color: var(--error-text);
+}
 .rollout-tag[data-tone="warn"] {
   border-color: var(--warning);
   background: var(--warning-surface);
