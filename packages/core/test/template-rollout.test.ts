@@ -11,9 +11,10 @@ import { rolloutVisual } from "../src/brief/place-visuals.js";
 import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
-import { emptyFacts, type Facts } from "../src/facts.js";
+import { emptyFacts, type Facts, type RunFact } from "../src/facts.js";
 import { buildModel } from "../src/model/index.js";
 import type { ReachingChange, RolloutFork, RolloutModel } from "../src/model/rollout.js";
+import type { Settlement } from "../src/model/settled.js";
 import { heldBecause, heldGates } from "../src/model/template.js";
 import { fixtureContext } from "./briefing-setup.js";
 import sweep1106 from "./fixtures/upstream-1106.json";
@@ -748,7 +749,7 @@ describe("template rollout move", () => {
           entry.gates = [];
         });
       },
-      "Verifying on main",
+      "Waiting on CI",
     ],
   ] as const)("names the %s gate on wait", (_name, edit, headline) => {
     const found = structuredClone(rollout());
@@ -756,6 +757,121 @@ describe("template rollout move", () => {
     expect(rolloutMove(found)).toMatchObject({ headline, count: 0 });
     expect(rolloutMove(found)).toMatchObject({
       status: { n: 0, word: "waiting" },
+    });
+  });
+
+  describe("a merge verifying on main", () => {
+    const MERGED = "2026-12-10T12:00:00.000Z";
+    const verifying = (
+      settles: readonly Settlement[],
+      edit: (entry: RolloutFork, at: number) => void = () => {},
+    ) => {
+      const found = structuredClone(rollout());
+      found.next = "wait";
+      found.dispatchWaits = [];
+      found.mergeWaits = [];
+      found.hold = [];
+      found.forks.forEach((entry, at) => {
+        const settle = settles[at];
+        entry.gates = [];
+        entry.stage = settle ? "Verify" : "Current";
+        if (!settle) return;
+        entry.settle = settle;
+        entry.merged = { at: MERGED, number: 80 + at, url: `https://github.com/x/pull/${80 + at}` };
+        edit(entry, at);
+      });
+      return found;
+    };
+    const filtered: Settlement = { state: "pending", why: "filtered" };
+    const awaiting: Settlement = { state: "pending", why: "awaiting" };
+    const running: Settlement = {
+      state: "pending",
+      why: "running",
+      run: { url: "https://github.com/x/actions/runs/9" } as RunFact,
+    };
+    const held: Settlement = { state: "held", reason: "main run history capped", atLeast: true };
+    const UNTIL = "2026-12-10T12:10:00.000Z";
+
+    test.each([
+      [
+        "every merge filtered",
+        [filtered, filtered],
+        "2 forks count as current",
+        { word: "at", at: UNTIL },
+      ],
+      ["one merge filtered", [filtered], "1 fork counts as current", { word: "at", at: UNTIL }],
+      [
+        "a merge awaiting its run",
+        [filtered, awaiting],
+        "Waiting on CI",
+        { word: "until", at: UNTIL },
+      ],
+      ["a run in flight", [filtered, running], "Waiting on CI", undefined],
+      ["a held merge", [running, held], "Can't check CI", undefined],
+    ] as const)("titles the wait card when %s", (_name, settles, headline, clock) => {
+      const move = rolloutMove(verifying(settles));
+      expect(move.headline).toBe(headline);
+      expect(move.clock).toEqual(clock);
+    });
+
+    test("ends the wait on the latest merge's grace", () => {
+      const move = rolloutMove(
+        verifying([filtered, filtered], (entry, at) => {
+          if (at === 1 && entry.merged) entry.merged.at = "2026-12-10T12:05:00.000Z";
+        }),
+      );
+      expect(move.clock).toEqual({ word: "at", at: "2026-12-10T12:15:00.000Z" });
+    });
+
+    test("names no time when the merge time was not read", () => {
+      const move = rolloutMove(
+        verifying([filtered], (entry) => {
+          delete entry.merged;
+        }),
+      );
+      expect(move).toMatchObject({ headline: "1 fork counts as current" });
+      expect(move.clock).toBeUndefined();
+    });
+
+    test("another fork's unproved hold keeps its name over a Verify hold", () => {
+      const found = verifying([held]);
+      const [first, other] = found.forks;
+      found.hold = [
+        { service: first?.service ?? "", reason: "main run history capped", atLeast: true },
+        { service: other?.service ?? "", reason: "merge history not read", atLeast: true },
+      ];
+      expect(rolloutMove(found).headline).toBe(`Held: ${other?.service}, merge history not read`);
+      found.hold = found.hold.slice(0, 1);
+      expect(rolloutMove(found).headline).toBe("Can't check CI");
+    });
+
+    test("each Verify row carries its merged PR and what it waits on", () => {
+      const found = verifying([filtered, running, held], (entry, at) => {
+        if (at === 0) entry.borrow.push = { ...entry.borrow.push, folders: [".github/"] } as never;
+      });
+      const [first, second, third] = found.forks;
+      const { rows } = rolloutProjection(found);
+      const row = (service?: string) => rows.find((candidate) => candidate.service === service);
+      expect(row(first?.service)).toMatchObject({
+        merged: { number: 80, at: MERGED },
+        verify: { state: "filtered", until: UNTIL, folders: [".github/"] },
+      });
+      expect(row(second?.service)?.verify).toEqual({
+        state: "running",
+        run: "https://github.com/x/actions/runs/9",
+      });
+      expect(row(third?.service)?.verify).toEqual({
+        state: "held",
+        reason: "Main's run history ends before the merge",
+      });
+      const current = found.forks.find(({ stage }) => stage === "Current");
+      expect(row(current?.service)?.verify).toBeUndefined();
+      expect(row(current?.service)?.merged).toBeUndefined();
+    });
+
+    test("a red run on a Verify fork carries no verify state", () => {
+      const found = verifying([{ state: "red", run: { url: "u" } as RunFact }]);
+      expect(rolloutProjection(found).rows[0]).not.toHaveProperty("verify");
     });
   });
 

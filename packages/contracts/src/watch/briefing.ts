@@ -441,6 +441,8 @@ export const TemplateProjectionSchema = z.strictObject({
         .optional(),
       /** The card's links, after its one line: a group's review, the failed run, last good main. */
       links: z.array(LinkSchema).optional(),
+      /** A time the headline ends on, "at" or "until" it, for the window to write in local time. */
+      clock: z.strictObject({ word: z.enum(["at", "until"]), at: ObservedAtSchema }).optional(),
     })
     .refine(({ count, forks }) => count === forks.length, {
       message: "Move count differs from its forks",
@@ -548,6 +550,23 @@ export const TemplateProjectionSchema = z.strictObject({
         wave: z.strictObject({ n: z.int().positive(), after: z.string().optional() }).optional(),
         /** A Verify row's main run on the target; absent until core reads it. */
         mainRun: z.enum(["running", "green", "red", "not-read"]).optional(),
+        /** The template PR a Verify fork merged. */
+        merged: z
+          .strictObject({ number: z.int().positive(), url: z.string(), at: ObservedAtSchema })
+          .optional(),
+        /** What a Verify fork's merge waits on, and when its grace ends. */
+        verify: z
+          .strictObject({
+            state: z.enum(["running", "filtered", "awaiting", "held"]),
+            /** A held fork's reason, in plain words. */
+            reason: z.string().optional(),
+            until: ObservedAtSchema.optional(),
+            /** The top folders of a filtered merge's changed paths, when they were read. */
+            folders: z.array(z.string()).optional(),
+            /** The main run on the merge SHA, when one was read. */
+            run: z.string().optional(),
+          })
+          .optional(),
       }),
     )
     .optional(),

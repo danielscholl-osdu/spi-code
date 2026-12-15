@@ -331,6 +331,9 @@
 .rollout-pr span {
   color: var(--text-muted);
 }
+.rollout-pr a[data-merged] {
+  color: var(--agent-text);
+}
 .rollout-mark {
   display: inline-flex;
   vertical-align: -2px;
@@ -374,6 +377,15 @@
   cursor: help;
 }
 .rollout-tag[data-off] {
+  border-color: var(--warning);
+  background: var(--warning-surface);
+  color: var(--warning-text);
+}
+.rollout-tag[data-tone="run"] {
+  border-color: var(--work);
+  color: var(--work);
+}
+.rollout-tag[data-tone="warn"] {
   border-color: var(--warning);
   background: var(--warning-surface);
   color: var(--warning-text);

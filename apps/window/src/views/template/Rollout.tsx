@@ -26,7 +26,7 @@ import { plainTitle } from "../../text.js";
 import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
 import { useForkPending } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
-import { dayClock } from "../../time.js";
+import { clockTime, dayClock } from "../../time.js";
 import { Ago } from "../today/parts.js";
 import "./rollout.css";
 
@@ -114,7 +114,9 @@ function Mark({ icon, tone, word }: { icon: OcticonName; tone: Tone; word: strin
 }
 
 type Icon = { icon: OcticonName; tone: Tone; word: string };
-type MainRun = NonNullable<NonNullable<Projection["rows"]>[number]["mainRun"]>;
+type Row = NonNullable<Projection["rows"]>[number];
+type MainRun = NonNullable<Row["mainRun"]>;
+type VerifyWait = NonNullable<Row["verify"]>;
 const CHECKS_RED = /^(fails |checks red$)/;
 const MAIN_RUN: Readonly<Record<MainRun, Icon>> = {
   running: { icon: "dotFill", tone: "run", word: "Main running" },
@@ -126,8 +128,7 @@ const MAIN_RUN: Readonly<Record<MainRun, Icon>> = {
 /** The checks a fork's row shows, from the gates core read for its PR or its main run. */
 function checksOf(stage: Stage, gates: readonly string[], main?: MainRun): Icon | undefined {
   if (stage === "Stopped") return { icon: "x", tone: "bad", word: "Main red" };
-  if (stage === "Verify")
-    return main ? MAIN_RUN[main] : { icon: "clock", tone: "muted", word: "Verify" };
+  if (stage === "Verify") return main ? MAIN_RUN[main] : undefined;
   if (stage !== "Review" && stage !== "Merge") return undefined;
   const red = gates.find((gate) => CHECKS_RED.test(gate));
   if (red) return { icon: "x", tone: "bad", word: `Checks red: ${red}` };
@@ -142,8 +143,7 @@ function checksOf(stage: Stage, gates: readonly string[], main?: MainRun): Icon 
 
 /** The review a fork's row shows, from the same gates. */
 function reviewOf(stage: Stage, gates: readonly string[]): Icon | undefined {
-  if (stage === "Stopped" || stage === "Verify")
-    return { icon: "gitMerge", tone: "muted", word: "Merged" };
+  if (stage === "Stopped") return { icon: "gitMerge", tone: "muted", word: "Merged" };
   if (stage !== "Review" && stage !== "Merge") return undefined;
   if (gates.includes("changes requested"))
     return { icon: "x", tone: "bad", word: "Changes requested" };
@@ -163,7 +163,27 @@ export type Fork = {
   tag?: { text: string; reason: string; off: boolean } | undefined;
   wave?: { n: number; after?: string | undefined } | undefined;
   mainRun?: MainRun | undefined;
+  merged?: Row["merged"] | undefined;
+  verify?: VerifyWait | undefined;
 };
+
+/** A Verify row's one tag: what its merge waits on (T15). */
+const VERIFY_TAG: Readonly<
+  Record<VerifyWait["state"], { text: string; tone?: Tone; title: string }>
+> = {
+  running: { text: "CI running", tone: "run", title: "Main's CI is running on the merge" },
+  filtered: { text: "no CI run", title: "The merge changed only files CI skips" },
+  awaiting: { text: "CI not started", title: "No main run has started on the merge yet" },
+  held: { text: "can't read CI", tone: "warn", title: "Main's CI could not be read" },
+};
+
+/** Why a filtered merge starts no CI run, from the top folders it changed. */
+function filteredWhy(folders: readonly string[] | undefined): string {
+  if (!folders?.length) return "Only files CI skips changed.";
+  const named =
+    folders.length === 1 ? folders[0] : `${folders.slice(0, -1).join(", ")} and ${folders.at(-1)}`;
+  return `Only ${named} files changed, and CI skips those.`;
+}
 
 const GATES_NOT_READ = ["checks not read", "review not read"];
 
@@ -195,6 +215,8 @@ export function rolloutForks(snapshot: ViewSnapshot, projection: Projection | un
       tag: row?.tag,
       wave: row?.wave,
       mainRun: row?.mainRun,
+      merged: row?.merged,
+      verify: row?.verify,
     };
   });
 }
@@ -380,6 +402,12 @@ function Track({ forks, move }: { forks: readonly Fork[]; move: Projection["move
   );
 }
 
+/** The move's headline, ending on its time in local hours when core gives one. */
+const moveTitle = (move: NonNullable<Projection["move"]>) =>
+  move.clock
+    ? `${move.headline} ${move.clock.word} ${clockTime(move.clock.at, { hint: false })}`
+    : move.headline;
+
 /** The one move from core: headline, one muted line, links and Ask about this; no button before M4. */
 function MoveCard({ move }: { move: NonNullable<Projection["move"]> }) {
   const marked = useOpenSelection();
@@ -389,12 +417,13 @@ function MoveCard({ move }: { move: NonNullable<Projection["move"]> }) {
     if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   const links = move.links ?? [];
+  const title = moveTitle(move);
   const ask = useAskAbout({
     subject: "rollout",
-    label: move.headline,
+    label: title,
     scope: "template",
     urls: links.map(({ url }) => url),
-    origin: `Started from Template › ${move.headline}`,
+    origin: `Started from Template › ${title}`,
   });
   return (
     <section
@@ -405,7 +434,7 @@ function MoveCard({ move }: { move: NonNullable<Projection["move"]> }) {
       data-next={move.next}
       data-selected={selected || undefined}
     >
-      <h3>{plainTitle(move.headline)}</h3>
+      <h3>{plainTitle(title)}</h3>
       {move.line && <p>{plainTitle(move.line)}</p>}
       <div className="rollout-move-acts">
         {links.map((link) => (
@@ -481,9 +510,15 @@ function rowContent(fork: Fork, snapshot: ViewSnapshot): OpenedContent {
     label: "Sync Template run",
     url: run.url,
   };
-  const links = [fork.pr, delivery].filter((link): link is Link => link !== undefined);
+  const verify = fork.stage === "Verify" ? fork.verify : undefined;
+  const ci: Link | undefined = verify?.run
+    ? { kind: "run", label: "CI run", url: verify.run }
+    : undefined;
+  const pr = verify ? undefined : fork.pr;
+  const links = [pr, ci, delivery].filter((link): link is Link => link !== undefined);
   return {
     title: `${fork.service}: ${fork.stage}`,
+    ...(verify?.state === "filtered" ? { effect: filteredWhy(verify.folders) } : {}),
     place: {
       label: `Template › ${fork.service}`,
       destination: { kind: "engineering-system" },
@@ -491,7 +526,7 @@ function rowContent(fork: Fork, snapshot: ViewSnapshot): OpenedContent {
     },
     subject: { kind: "item", id: fork.member?.id ?? `rollout:${fork.service}` },
     scope: fork.service,
-    ...(fork.pr ? { primary: fork.pr } : {}),
+    ...(pr ? { primary: pr } : {}),
     links,
     ...(fork.member?.evidence.notRead.length ? { notRead: fork.member.evidence.notRead } : {}),
   };
@@ -540,9 +575,18 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
   const open = marked?.kind === "rung" && marked.id === fork.service;
   const head = useRef<HTMLButtonElement>(null);
   const pending = useForkPending(snapshot, fork.service, "github");
-  const checks = checksOf(fork.stage, fork.gates, fork.mainRun);
+  const verify = fork.stage === "Verify" ? fork.verify : undefined;
+  const checks = verify ? undefined : checksOf(fork.stage, fork.gates, fork.mainRun);
   const review = reviewOf(fork.stage, fork.gates);
-  const tag = fork.tag;
+  const merged = fork.stage === "Verify" ? fork.merged : undefined;
+  const pr = merged
+    ? { url: merged.url, number: merged.number }
+    : fork.pr && {
+        url: fork.pr.url,
+        number: /#(\d+)/.exec(fork.pr.label)?.[1] ?? "",
+      };
+  const verifyTag = verify && VERIFY_TAG[verify.state];
+  const tag = verifyTag ? undefined : fork.tag;
   const unread = fork.stage === "Not read";
   return (
     <>
@@ -564,15 +608,17 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
           {fork.service}
         </button>
         <span className="rollout-pr">
-          {fork.pr ? (
+          {pr ? (
             <a
-              href={fork.pr.url}
+              href={pr.url}
+              data-merged={merged ? "" : undefined}
+              title={merged ? `Merged #${merged.number}` : undefined}
               onClick={(event) => {
                 event.preventDefault();
-                void window.spi?.openExternal(fork.pr?.url ?? "");
+                void window.spi?.openExternal(pr.url);
               }}
             >
-              #{/#(\d+)/.exec(fork.pr.label)?.[1] ?? ""}
+              #{pr.number}
             </a>
           ) : (
             <span title={unread ? "Not read" : "No PR yet"}>–</span>
@@ -605,6 +651,14 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
             >
               not read · Evidence ›
             </a>
+          ) : verifyTag ? (
+            <span
+              className="rollout-tag"
+              data-tone={verifyTag.tone}
+              title={verify?.reason ?? verifyTag.title}
+            >
+              {verifyTag.text}
+            </span>
           ) : (
             tag && (
               <span className="rollout-tag" data-off={tag.off || undefined} title={tag.reason}>
@@ -627,12 +681,16 @@ function ForkRow({ fork, snapshot }: { fork: Fork; snapshot: ViewSnapshot }) {
           ))}
         </span>
         <span className="rollout-age">
-          <Ago age={fork.member?.age} since={fork.member?.since} />
+          {merged ? (
+            <Ago age={merged.at} since={merged.at} />
+          ) : (
+            <Ago age={fork.member?.age} since={fork.member?.since} />
+          )}
         </span>
       </div>
       {open && (
         <div className="rollout-body" data-open="">
-          <PullBody fork={fork} snapshot={snapshot} />
+          {fork.stage !== "Verify" && <PullBody fork={fork} snapshot={snapshot} />}
           <OpenedBody
             content={rowContent(fork, snapshot)}
             selection={{ kind: "rung", id: fork.service }}

@@ -343,6 +343,21 @@ describe("the three borrow facts", () => {
     });
   });
 
+  test("the merge's push names its top folders, a root file by its name", () => {
+    const files = [
+      { path: ".github/workflows/validate.yml" },
+      { path: "docs/adr.md" },
+      { path: ".github/CODEOWNERS" },
+      { path: "README.md" },
+    ];
+    expect(forkBorrow(undefined, { rules: current, files }, "abc").push?.folders).toEqual([
+      ".github/",
+      "README.md",
+      "docs/",
+    ]);
+    expect(forkBorrow(undefined, { rules: current }, "abc").push).not.toHaveProperty("folders");
+  });
+
   test("facts that were not read borrow and are not proved", () => {
     expect(forkBorrow(undefined, undefined)).toEqual({
       pr: true,
@@ -559,6 +574,9 @@ describe("the collector reads what each merge borrows", () => {
     expect(fork.stage).toBe("Verify");
     expect(rollout.phase).toBe("rolling");
     expect(rollout.next).toBe("wait");
+    expect(
+      rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE)?.verify,
+    ).toEqual({ state: "filtered", until: GRACE.toISOString(), folders: ["docs/"] });
   });
 
   test("a deploying path borrows and settles only on a green main run on its merge SHA", async () => {
@@ -653,10 +671,10 @@ describe("the collector reads what each merge borrows", () => {
       { service: SERVICE, reason: "merge SHA not read", atLeast: true },
     ]);
     expect(rollout.phase).not.toBe("done");
-    expect(rolloutMove(rollout).headline).toContain(SERVICE);
-    expect(
-      rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE)?.mainRun,
-    ).toBe("not-read");
+    expect(rolloutMove(rollout).headline).toBe("Can't check CI");
+    const row = rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE);
+    expect(row?.mainRun).toBe("not-read");
+    expect(row?.verify).toEqual({ state: "held", reason: "The merge commit was not read" });
   });
 
   test("a run in flight or retried keeps the fork Verifying", async () => {
@@ -720,8 +738,12 @@ describe("the collector reads what each merge borrows", () => {
       reason: "main run history capped",
       atLeast: true,
     });
-    expect(rolloutMove(capped.rollout).headline).toContain(SERVICE);
+    expect(rolloutMove(capped.rollout).headline).toBe("Can't check CI");
     const projection = rolloutProjection(capped.rollout);
+    expect(projection.rows.find(({ service }) => service === SERVICE)?.verify).toEqual({
+      state: "held",
+      reason: "Main's run history ends before the merge",
+    });
     expect(projection.move.atLeast).toBe(true);
     expect(projection.move.status).toMatchObject({ atLeast: true });
   });

@@ -41,6 +41,7 @@ export function linkPillText(link: Link): string {
     case "compare":
       return "Template change";
     case "run": {
+      if (link.label === "CI run") return link.label;
       const workflow = link.label.match(/Sync (Upstream|Template)/)?.[0];
       return workflow ? `${workflow} run` : "Run";
     }

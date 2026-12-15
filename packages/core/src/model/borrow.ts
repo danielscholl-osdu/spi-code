@@ -139,6 +139,8 @@ export interface ForkBorrow {
     merge: boolean;
     run: boolean;
     proved: { merge: boolean; run: boolean };
+    /** The top folders of the merge's changed paths, a file at the root by its name, when they were read. */
+    folders?: string[];
   };
 }
 
@@ -183,10 +185,19 @@ export function forkBorrow(
             merge: pushMerge.value,
             run: pushRun.value,
             proved: { merge: pushMerge.proved, run: pushRun.proved },
+            ...(push?.files?.length ? { folders: topFolders(push.files) } : {}),
           },
         }
       : {}),
   };
+}
+
+function topFolders(files: readonly ChangedFile[]): string[] {
+  const tops = files.map(({ path }) => {
+    const slash = path.indexOf("/");
+    return slash < 0 ? path : path.slice(0, slash + 1);
+  });
+  return [...new Set(tops)].sort();
 }
 
 const inSynced = (path: string, synced: NonNullable<TemplateFacts["synced"]>) =>

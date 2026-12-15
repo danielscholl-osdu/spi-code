@@ -17,6 +17,7 @@ import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
+import { clockTime } from "../../time.js";
 import Today from "../today/index.js";
 
 const loadFixture = fixtureLoader(readFixture);
@@ -202,11 +203,11 @@ it("names every row icon by its word, and marks the wave an ordering rule holds"
   const words = (fork: string) =>
     all(`.rollout-row[data-fork="${fork}"] .rollout-mark`).map((mark) => mark.title);
   expect(words("storage")).toEqual(["Main red", "Merged"]);
-  expect(words("indexer")).toEqual(["Main running", "Merged"]);
+  expect(words("indexer")).toEqual(["Main running"]);
   expect(words("search")).toEqual(["Required checks green", "Needs review"]);
   for (const [mainRun, word] of [
     ["not-read", "Main not read"],
-    [undefined, "Verify"],
+    [undefined, undefined],
   ] as const) {
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -219,7 +220,7 @@ it("names every row icon by its word, and marks the wave an ordering rule holds"
           }
       }),
     );
-    expect(words("indexer")).toEqual([word, "Merged"]);
+    expect(words("indexer")).toEqual(word ? [word] : []);
   }
   expect(words("crs-conversion")).toEqual([]);
   await act(async () => root.unmount());
@@ -233,6 +234,130 @@ it("names every row icon by its word, and marks the wave an ordering rule holds"
   expect(
     container.querySelector('[data-fork="storage"] .rollout-wave')?.getAttribute("aria-label"),
   ).toBe("Wave 2");
+});
+
+const MERGED_AT = "2026-11-06T08:00:00Z";
+const verifyRow = (
+  service: string,
+  number: number,
+  verify: NonNullable<NonNullable<TemplateProjection["rows"]>[number]["verify"]>,
+) => ({
+  service,
+  merged: {
+    number,
+    url: `https://github.com/Azure/osdu-spi-${service}/pull/${number}`,
+    at: MERGED_AT,
+  },
+  verify,
+});
+
+it("draws a Verify row as its merged PR, one tag and its age, and says why a filtered merge runs no CI", async () => {
+  const run = "https://github.com/Azure/osdu-spi-indexer/actions/runs/7";
+  await mount(
+    inState("stop", (projection) => {
+      projection.stages = projection.stages?.map((stage) =>
+        stage.service === "search" ? { service: "search", stage: "Verify" } : stage,
+      );
+      projection.rows = [
+        ...(projection.rows ?? []).filter(
+          ({ service }) => !["indexer", "workflow", "indexer-queue", "search"].includes(service),
+        ),
+        verifyRow("indexer", 70, { state: "running", run }),
+        verifyRow("workflow", 88, {
+          state: "filtered",
+          until: "2026-11-06T08:10:00Z",
+          folders: [".github/"],
+        }),
+        verifyRow("indexer-queue", 78, { state: "awaiting", until: "2026-11-06T08:10:00Z" }),
+        verifyRow("search", 61, { state: "held", reason: "Main's runs were not read" }),
+      ];
+    }),
+  );
+  expect(section("Verify")?.querySelector(".rollout-section-note")).toBeNull();
+  expect(all('.rollout-row[data-stage="Verify"] .rollout-mark')).toHaveLength(0);
+  const tag = (fork: string) =>
+    container.querySelector<HTMLElement>(`.rollout-row[data-fork="${fork}"] .rollout-tag`);
+  expect(
+    ["indexer", "workflow", "indexer-queue", "search"].map((fork) => [
+      tag(fork)?.textContent,
+      tag(fork)?.dataset.tone,
+    ]),
+  ).toEqual([
+    ["CI running", "run"],
+    ["no CI run", undefined],
+    ["CI not started", undefined],
+    ["can't read CI", "warn"],
+  ]);
+  expect(tag("search")?.title).toBe("Main's runs were not read");
+  const pr = container.querySelector<HTMLAnchorElement>('[data-fork="workflow"] .rollout-pr a');
+  expect([pr?.textContent, pr?.hasAttribute("data-merged")]).toEqual(["#88", true]);
+  expect(container.querySelector('[data-fork="workflow"] .rollout-age')?.textContent).toMatch(
+    /ago$/,
+  );
+  const open = async (fork: string) =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>(`.rollout-fork[data-rung="${fork}"]`)?.click(),
+    );
+  const sources = () =>
+    all(".rollout-body .opened-body-sources a").map(({ textContent }) => textContent ?? "");
+  await open("workflow");
+  expect(container.querySelector(".rollout-body .opened-body-effect")?.textContent).toBe(
+    "Only .github/ files changed, and CI skips those.",
+  );
+  expect(sources()).toEqual(["Sync Template run↗"]);
+  await open("indexer");
+  expect(container.querySelector(".rollout-body .opened-body-effect")).toBeNull();
+  expect(sources()).toEqual(["CI run↗", "Sync Template run↗"]);
+  expect(container.querySelector(".rollout-body .rollout-pull")).toBeNull();
+});
+
+it("says only that CI skips the files when a filtered merge's folders were not read", async () => {
+  await mount(
+    inState("stop", (projection) => {
+      projection.rows = [verifyRow("workflow", 88, { state: "filtered" })];
+    }),
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('.rollout-fork[data-rung="workflow"]')?.click(),
+  );
+  expect(container.querySelector(".rollout-body .opened-body-effect")?.textContent).toBe(
+    "Only files CI skips changed.",
+  );
+});
+
+it.each([
+  [
+    "2 forks count as current",
+    { word: "at", at: "2026-11-06T08:10:00Z" },
+    "2 forks count as current at ",
+  ],
+  [
+    "1 fork counts as current",
+    { word: "at", at: "2026-11-06T08:10:00Z" },
+    "1 fork counts as current at ",
+  ],
+  ["Waiting on CI", undefined, "Waiting on CI"],
+  ["Waiting on CI", { word: "until", at: "2026-11-06T08:10:00Z" }, "Waiting on CI until "],
+  ["Can't check CI", undefined, "Can't check CI"],
+] as const)("titles the wait card %s, ending on its local time", async (headline, clock, lead) => {
+  await mount(
+    inState("stop", (projection) => {
+      projection.move = {
+        next: "wait",
+        headline,
+        line: "",
+        count: 0,
+        forks: [],
+        atLeast: false,
+        ...(clock ? { clock } : {}),
+      };
+    }),
+  );
+  const title = container.querySelector(".rollout-move h3")?.textContent ?? "";
+  if (clock) expect(title).toBe(`${lead}${clockTime(clock.at, { hint: false })}`);
+  else expect(title).toBe(lead);
+  expect(title).not.toMatch(/\(in /);
+  expect(container.querySelector(".rollout-move p")).toBeNull();
 });
 
 it("draws a section's shared note once on its header, not on each row", async () => {
@@ -337,7 +462,7 @@ it("draws an old snapshot without the optional facts and without errors", async 
     all('.rollout-row[data-fork="indexer"], .rollout-row[data-fork="storage"]').map((row) =>
       [...row.querySelectorAll(".rollout-mark")].map((mark) => mark.getAttribute("title")),
     ),
-  ).toEqual([[], ["Verify", "Merged"]]);
+  ).toEqual([[], []]);
   expect(container.querySelector(".template-own")).not.toBeNull();
   expect(errors).not.toHaveBeenCalled();
   errors.mockRestore();

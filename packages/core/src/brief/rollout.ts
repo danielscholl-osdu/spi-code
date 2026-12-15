@@ -4,7 +4,7 @@
 import type { CoreContext } from "../context.js";
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
-import { settledDone } from "../model/settled.js";
+import { PATH_FILTER_GRACE_MS, settledDone } from "../model/settled.js";
 import { SINGLETON_REASON } from "../model/template-proof.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
@@ -183,6 +183,58 @@ export interface RolloutMove {
       | "held";
     atLeast?: boolean;
   };
+  clock?: { word: "at" | "until"; at: string };
+}
+
+const HELD_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  "merge SHA not read": "The merge commit was not read",
+  "main runs not read": "Main's runs were not read",
+  "main run history capped": "Main's run history ends before the merge",
+  "expected main run absent": "No main run started after the merge",
+});
+
+export interface VerifyWait {
+  state: "running" | "filtered" | "awaiting" | "held";
+  reason?: string;
+  until?: string;
+  folders?: string[];
+  run?: string;
+}
+
+/** What a Verify fork's merge waits on, from its settlement; undefined for any other fork. */
+export function verifyWait(fork: RolloutFork): VerifyWait | undefined {
+  const settle = fork.settle;
+  if (fork.stage !== "Verify" || !settle) return undefined;
+  if (settle.state === "held")
+    return { state: "held", reason: HELD_WORDS[settle.reason] ?? settle.reason };
+  if (settle.state !== "pending") return undefined;
+  const run = settle.run?.url ?? fork.mainRun?.url;
+  if (settle.why === "running") return { state: "running", ...(run ? { run } : {}) };
+  const at = fork.merged ? Date.parse(fork.merged.at) + PATH_FILTER_GRACE_MS : Number.NaN;
+  const until = Number.isFinite(at) ? { until: new Date(at).toISOString() } : {};
+  const folders = fork.borrow.push?.folders;
+  return settle.why === "filtered"
+    ? { state: "filtered", ...until, ...(folders?.length ? { folders } : {}) }
+    : { state: "awaiting", ...until };
+}
+
+const latest = (waits: readonly VerifyWait[]) =>
+  waits.flatMap(({ until }) => (until ? [until] : [])).sort().at(-1);
+
+// The wait card's title while merges verify on main, and the time it ends on.
+function verifyHeadline(waits: readonly VerifyWait[]): Pick<RolloutMove, "headline" | "clock"> {
+  if (waits.some(({ state }) => state === "held")) return { headline: "Can't check CI" };
+  if (waits.length === 0 || waits.some(({ state }) => state === "running"))
+    return { headline: "Waiting on CI" };
+  const at = latest(waits);
+  if (waits.every(({ state }) => state === "filtered")) {
+    const n = waits.length;
+    const headline = `${n} ${n === 1 ? "fork counts" : "forks count"} as current`;
+    return at ? { headline, clock: { word: "at", at } } : { headline };
+  }
+  return at
+    ? { headline: "Waiting on CI", clock: { word: "until", at } }
+    : { headline: "Waiting on CI" };
 }
 
 function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[] {
@@ -332,9 +384,14 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     (r.mergeWaits.length > 0 || r.dispatchWaits.length > 0) &&
     r.lanes.cap !== null &&
     r.lanes.room === 0;
-  const unproved = (r.hold ?? []).find(
+  const unprovedHolds = (r.hold ?? []).filter(
     ({ atLeast, reason }) => atLeast || reason === "expected main run absent",
   );
+  const verifyingServices = new Set(verifying.map(({ service }) => service));
+  const unproved = unprovedHolds.find(({ service }) => !verifyingServices.has(service));
+  const unprovedVerify = unprovedHolds.some(({ service }) => verifyingServices.has(service));
+  const waits = verifying.flatMap((fork) => verifyWait(fork) ?? []);
+  const verify = verifying.length > 0 ? verifyHeadline(waits) : undefined;
   const headline =
     rerunning.length > 0
       ? `Re-run in flight on ${forkList(rerunning)}`
@@ -342,10 +399,12 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       ? `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
       : unproved
         ? `Held: ${unproved.service}, ${unproved.reason}`
+      : unprovedVerify
+        ? "Can't check CI"
       : checking.length > 0
         ? `Checks running on ${checking.length} ${checking.length === 1 ? "PR" : "PRs"}`
-        : verifying.length > 0
-          ? "Verifying on main"
+        : verify
+          ? verify.headline
           : r.next === "env"
             ? `Held: ${r.held ?? "the environment is not ready"}`
             : r.next === "release"
@@ -366,6 +425,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     count: 0,
     forks: [],
     atLeast,
+    ...(verify?.clock && headline === verify.headline ? { clock: verify.clock } : {}),
     ...withStatus(r, 0, r.next === "env" ? "held" : "waiting"),
   };
 }
@@ -503,6 +563,7 @@ function rolloutSections(r: RolloutModel) {
     if (
       members[0]?.service !== fork.service ||
       fork.stage === "Current" ||
+      fork.stage === "Verify" ||
       fork.stage === "Not read"
     )
       return [];
@@ -602,13 +663,18 @@ function rolloutRows(r: RolloutModel) {
     const section = sections.find(({ stage }) => stage === fork.stage);
     const tag = found && found.text !== section?.note ? found : undefined;
     const run = mainRun(fork);
-    return tag || run || fork.wave
+    const verifying = fork.stage === "Verify";
+    const merged = verifying ? fork.merged : undefined;
+    const verify = verifyWait(fork);
+    return tag || run || fork.wave || merged || verify
       ? [
           {
             service: fork.service,
             ...(tag ? { tag } : {}),
             ...(fork.wave ? { wave: fork.wave } : {}),
             ...(run ? { mainRun: run } : {}),
+            ...(merged ? { merged } : {}),
+            ...(verify ? { verify } : {}),
           },
         ]
       : [];
