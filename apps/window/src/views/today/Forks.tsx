@@ -426,7 +426,7 @@ function Cell({
     words = (
       <RowCard
         trigger={words}
-        name={`${fork} · ${PULL_WORDS[column as PullColumn]}`}
+        name={`${fork} · ${PULL_WORDS[column as PullColumn]}${cell.pending ? `, ${value} pending, not yet in a sweep` : ""}`}
         groups={[{ label: `${fork} · ${PULL_WORDS[column as PullColumn]}`, lines: pulls }]}
         services={services}
         above={above}
@@ -523,12 +523,19 @@ export function forkPulls(
         lines.push(pull);
       }
     if (column === "release")
-      for (const line of lines)
-        if (!line.what) {
-          const title =
-            home?.releasePr?.url === line.links[0]?.url ? home?.releasePr?.title : undefined;
-          line.what = title ? plainTitle(title) : "Release PR";
-        }
+      for (const line of lines) {
+        const url = line.links[0]?.url;
+        const title = home?.releasePr?.url === url ? home?.releasePr?.title : undefined;
+        const today = members.find(({ member }) => member.primary?.url === url);
+        // Today's cause names the PR again ("Release PR #89 fails …"); the card keeps what follows.
+        const failure = today
+          ? plainTitle(today.member.cause)
+              .replace(/^Release PR #\d+\s*/i, "")
+              .replace(/\.$/, "")
+          : undefined;
+        if (title) line.what = failure ? `${plainTitle(title)} · ${failure}` : plainTitle(title);
+        else if (!line.what) line.what = "Release PR";
+      }
     if (lines.length) pulls[column] = lines;
   }
   return pulls;

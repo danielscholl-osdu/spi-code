@@ -2247,7 +2247,9 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(words(fork("entitlements")?.querySelector('[data-column="release"]'))).toBe("1 · 16d");
     expect(cardLinks("entitlements", "release")).toEqual([pr89]);
     const line = card("entitlements", "release")?.querySelector(".row-card-line");
-    expect(line?.querySelector(".row-card-what")?.textContent).toContain("fails");
+    expect(line?.querySelector(".row-card-what")?.textContent).toBe(
+      "chore: release 1.2.2 · fails Code Coverage",
+    );
     expect(line?.querySelector(".row-card-note")?.textContent).toBe("16d");
     const storage = card("storage", "release")?.querySelector(".row-card-line");
     expect(storage?.querySelector(".row-card-what")?.textContent).toBe("Release PR");
