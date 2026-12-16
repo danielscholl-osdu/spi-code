@@ -141,11 +141,13 @@ Activity lists only what ran. Its heading carries a grey clock and the read wind
 
 ## Forks
 
-The sheet takes the full centre width, with no cap. Forks that hold something come first, followed by one fold naming the rest, such as “9 release-only forks · oldest 42d on search”.
+The sheet takes the full centre width, with no cap. Forks that hold something come first. Forks proven to hold nothing, or nothing but a release PR and issues no person is asked for, come last under a heavier rule, each on its own row. No row opens and there is no fold.
 
 Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “Didn’t start”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
 
-The chevron expands a fork and is named “Expand `<fork>` details”; the fork name opens its [service page](spi-code-service-views.md). A value that navigates ends in ›. Fork names never break at a hyphen.
+A Sync PR, Release, Dependabot or Other PRs cell with open PRs opens a card on hover, focus or click, the same card Overview uses. It is headed “`<fork>` · sync PR” (or release PR, Dependabot, other PRs) and lists each PR as a link pill with what it is and its age; the sync PR line names its next step. Cards on the right-hand columns align to the cell's end, and cards in the lower half open upward. A link that names one fork's PR marks that fork's row and focuses the card that holds it.
+
+The fork name opens its [service page](spi-code-service-views.md). Fork names never break at a hyphen. The sheet is on the [Overview canvas](https://claude.ai/artifact/M81VUwqREfkUGRvywBZbh2), board Forks.
 
 ## Sidebar
 

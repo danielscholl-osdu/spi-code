@@ -4,7 +4,6 @@
 .forks-head { margin: 0 0 8px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 600; }
 .forks-total { margin-left: 10px; color: var(--text-strong); }
 .forks-scroll {
-  --forks-toggle-width: 34px;
   --forks-name-width: 156px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -18,15 +17,13 @@
 .forks-scroll tr[data-fork]:hover { --forks-row-surface: var(--surface-raised); }
 .forks-scroll tr[data-open] { --forks-row-surface: var(--surface-raised); }
 .forks-scroll tr > :is(th, td) { background: var(--forks-row-surface); }
-.forks-scroll :is(.forks-toggle-cell, .forks-name-cell) { position: sticky; z-index: 3; box-sizing: border-box; }
-.forks-scroll .forks-toggle-cell { left: 0; width: var(--forks-toggle-width); padding-left: 6px; }
-.forks-scroll .forks-name-cell { left: var(--forks-toggle-width); width: var(--forks-name-width); }
+.forks-scroll .forks-name-cell { position: sticky; z-index: 3; box-sizing: border-box; }
+.forks-scroll .forks-name-cell { left: 0; width: var(--forks-name-width); padding-left: 12px; }
 .forks-scroll [data-column="template"] { border-left: 1px dashed var(--border); }
 .forks-name { display: flex; align-items: baseline; gap: 6px; }
-.forks-scroll :is(.today-fork-name, .forks-toggle) { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.forks-scroll .today-fork-name { padding: 0; border: 0; background: transparent; cursor: pointer; }
 .forks-scroll .today-fork-name { color: var(--text-strong); font-family: inherit; font-size: var(--text-md); font-weight: 600; text-align: left; white-space: nowrap; }
-.forks-toggle { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; color: var(--text-muted); }
-.forks-scroll :is(.today-fork-name, .forks-fold):hover { text-decoration: underline; }
+.forks-scroll .today-fork-name:hover { text-decoration: underline; }
 .forks-chip { padding: 1px 5px; border-radius: 4px; }
 .forks-chip[data-tone="bad"] { background: var(--error-surface); color: var(--error-text); }
 .forks-chip[data-tone="warn"] { background: var(--warning-surface); color: var(--warning-text); }
@@ -35,24 +32,13 @@
 .forks-quiet { color: var(--placeholder); }
 .forks-count { color: var(--text-strong); font-weight: 600; }
 .forks-unread { display: inline-flex; align-items: center; gap: 4px; color: var(--warning-text); }
-.forks-reading { padding: 1px 4px; border-radius: 4px; font-size: var(--text-sm); }
-.forks-reading[data-state="stopped"] { color: var(--error-text); background: var(--error-surface); }
-.forks-reading[data-state="waiting-on-person"] { color: var(--warning-text); background: var(--warning-surface); }
-.forks-go { padding: 0; border: 0; background: transparent; color: var(--text-strong); font: inherit; font-weight: 600; cursor: pointer; }
-.forks-go .forks-quiet { font-weight: 400; }
-.forks-go:hover { text-decoration: underline; }
 .forks-scroll [data-dim] .forks-chip { color: var(--text-muted); background: none; }
-.forks-scroll [data-dim] :is(.forks-count, .forks-go) { color: var(--text-muted); }
+.forks-scroll [data-dim] .forks-count { color: var(--text-muted); }
 .forks-scroll thead [data-column]:not([data-dim]) { color: var(--text-strong); }
 .forks-col-sub { display: block; color: var(--text-muted); font-weight: 400; }
-.forks-fold { display: flex; align-items: center; gap: 5px; width: 100%; padding: 0 6px; border: 0; background: transparent; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
-.forks-fold-name { color: var(--text-strong); font-weight: 500; }
-.forks-scroll .forks-open > td { --forks-row-surface: var(--surface-raised); padding: 0; }
-.forks-open-body { position: sticky; left: 0; width: 100cqi; box-sizing: border-box; padding: 10px 14px; color: var(--text-muted); font-size: var(--text-sm); }
-.forks-open p { margin: 0 0 8px; }
-.forks-work { list-style: none; margin: 0 0 8px; padding: 0; }
-.forks-work li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 2px 0; }
-.forks-can-wait { margin: 6px 0; }
 .forks-scroll :is(td, th):has(.forks-unread .today-gap:is(:hover, :focus-visible)) { position: relative; z-index: 4; }
 .forks-scroll .today-gap:is(:hover, :focus-visible)::after { top: auto; bottom: calc(100% + 8px); }
 .forks-scroll :is([data-column="dependabot"], [data-column="other"], [data-column="issues"]) .today-gap:is(:hover, :focus-visible)::after { right: -10px; left: auto; }
+.forks-scroll tbody[data-fork-group="quiet"] > tr:first-child > :is(th, td) { border-top: 2px solid var(--border); }
+.forks-scroll :is(td, th):has(.row-card[data-shown]) { position: relative; z-index: 5; }
+.forks-scroll tr[data-open] > :is(th, td) { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }

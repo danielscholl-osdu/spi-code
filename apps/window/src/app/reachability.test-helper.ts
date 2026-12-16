@@ -147,7 +147,6 @@ const MOVE_CARD =
 const TODAY = home("Today", STARTS.today);
 const EVIDENCE = home("Evidence", STARTS.evidence);
 const FORKS = home("Today, Forks", STARTS.forks);
-const UNFOLDED = home("Today, Forks unfolded", STARTS.forks, ".forks-fold");
 const TEMPLATE_MENU = home(
   "Template · Repository menu",
   STARTS.engineering,
@@ -1768,23 +1767,8 @@ function forkCases(today: Summary, snapshot: ViewSnapshot, add: Add) {
   if (!fleet) return;
   const { yours, stopped, rest } = fleet.forks;
   const sorted = sortForks(snapshot, fleet);
-  const forkCase = (pointer: string, fork: string, group: string, where: Home) => {
-    const row = `[data-fork-group=${group}] tr[data-fork=${quote(fork)}]`;
-    add(
-      pointer,
-      fork,
-      where,
-      `${row} th button`,
-      where === UNFOLDED
-        ? {}
-        : {
-            opens: {
-              click: `${row} button[aria-expanded]`,
-              opened: `${row} + tr[data-open-fork=${quote(fork)}]`,
-            },
-          },
-    );
-  };
+  const forkCase = (pointer: string, fork: string, group: string, where: Home) =>
+    add(pointer, fork, where, `[data-fork-group=${group}] tr[data-fork=${quote(fork)}] th button`);
   for (const [index, fork] of yours.entries())
     forkCase(`${FLEET}/forks/yours/${index}`, fork, "yours", FORKS);
   for (const [index, fork] of stopped.entries())
@@ -1798,39 +1782,8 @@ function forkCases(today: Summary, snapshot: ViewSnapshot, add: Add) {
       : sorted.unread.includes(fork)
         ? "unread"
         : "quiet";
-    forkCase(`${FOLD_FIGURES}/forks/${index}`, fork, group, group === "quiet" ? UNFOLDED : FORKS);
+    forkCase(`${FOLD_FIGURES}/forks/${index}`, fork, group, FORKS);
   }
-  for (const [kind, figures] of [
-    ["stations", rest.stations],
-    ["doors", rest.doors],
-  ] as const)
-    figures.forEach(({ id, count, forks }, index) => {
-      if (!foldCount(kind, count, forks, sorted)) return;
-      add(
-        `${FOLD_FIGURES}/${kind}/${index}/count`,
-        count,
-        FORKS,
-        `.forks-fold [data-hold=${quote(id)}]`,
-        {
-          read: (element) => (element.textContent ?? "").split(" ")[0] ?? "",
-        },
-      );
-    });
-}
-
-/** The fold names a door's total only in its own words, when every fork the door counts is folded. */
-function foldCount(
-  kind: string,
-  count: number,
-  forks: readonly string[],
-  { folded, releaseOnly }: ReturnType<typeof sortForks>,
-) {
-  return (
-    count > 0 &&
-    kind === "doors" &&
-    releaseOnly.length !== folded.length &&
-    forks.every((fork) => folded.includes(fork))
-  );
 }
 
 /** Item leaves Today draws at the item's place rather than on Today itself, each with its reason. */
@@ -1913,17 +1866,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   ...TEMPLATE_TAB_EXEMPTIONS,
   "fold-readings": {
     patterns: [`${FOLD_FIGURES}/doors/#/count`, `${FOLD_FIGURES}/stations/#/count`],
-    reason:
-      "The fold names release-only forks, or totals open PRs only when every fork a door counts is folded; shown forks carry their own",
-    when: (_value, { pointer, snapshot }) => {
-      const fleet = snapshot.briefing.today?.fleet;
-      if (!fleet) return false;
-      const parts = pointer.split("/");
-      const kind = parts.at(-3) === "doors" ? "doors" : "stations";
-      const figure = fleet.forks.rest[kind][Number(parts.at(-2))];
-      return !!figure && !foldCount(kind, figure.count, figure.forks, sortForks(snapshot, fleet));
-    },
-    pending: true,
+    reason: "spicode-h3f8: Forks has no fold; each quiet fork's row carries its own counts",
   },
   "fold-figure-detail": {
     patterns: [
@@ -1941,7 +1884,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       ...["id", "forks/#", "notRead/#"].map((field) => `${FOLD_FIGURES}/doors/#/${field}`),
     ],
     reason:
-      "The fold gives PR totals. Figure keys and membership are in the fleet flow and individual Forks rows",
+      "Forks has no fold. Figure keys and membership are in the fleet flow and individual Forks rows",
     pending: true,
   },
   "upstream-place": {

@@ -243,13 +243,13 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
 
 const group = ({ body, fleet }: State) => {
   fleet.forks = { ...fleet.forks, yours: [], rest: { ...fleet.forks.rest, forks: [FORK] } };
-  const { holding, unread, folded } = sortForks(body, fleet);
-  return holding.length ? "holding" : unread.length ? "unread" : folded.length ? "folded" : "none";
+  const { holding, unread, quiet } = sortForks(body, fleet);
+  return holding.length ? "holding" : unread.length ? "unread" : quiet.length ? "quiet" : "none";
 };
 
 it.each<[string, Change[], string]>([
-  ["nothing", [], "folded"],
-  ["a release PR", [door("release", { count: 1, prs: [PR] }), releasePr("2d")], "folded"],
+  ["nothing", [], "quiet"],
+  ["a release PR", [door("release", { count: 1, prs: [PR] }), releasePr("2d")], "quiet"],
   ["a row", [row("template", "to review")], "holding"],
   [
     "a dispatch owed to it",
@@ -270,7 +270,7 @@ it.each<[string, Change[], string]>([
   [
     "an other issue and a release PR",
     [issues({ other: 1 }), door("release", { count: 1, prs: [PR] }), releasePr("2d")],
-    "folded",
+    "quiet",
   ],
   ["a human-required issue under a cap", [issues({ human: 1 }, capped)], "holding"],
   ["capped issues with no human one seen", [issues({ other: 2 }, capped)], "unread"],

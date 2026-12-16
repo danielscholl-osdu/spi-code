@@ -11,27 +11,30 @@ import { viewportNear } from "./smoke-geometry.js";
 import { assertSmokeImage } from "./smoke-report.js";
 import { captureTodayFrame, type TodayCaptureContext } from "./smoke-today.js";
 
-const FIRST_FORK = 'document.querySelector(".forks-scroll tr[data-fork]")';
+const CARD_FORK =
+  '[...document.querySelectorAll(".forks-scroll tr[data-fork]")].find(row => row.querySelector(".row-card-trigger"))';
 
 type Box = { left: number; top: number; right: number; bottom: number };
 
-/** Each fork row wholly in view: its toggle, its name's words, and the rest of its name cell. */
+/** Each fork row wholly in view: its name's words and the rest of its name cell. */
 const stickyRowsScript = `(() => {
   const sheet = document.querySelector(".forks-scroll").getBoundingClientRect();
   const pane = document.querySelector(".today-frame").closest(".centre-body > *").getBoundingClientRect();
   const top = Math.max(sheet.top, pane.top), bottom = Math.min(sheet.bottom, pane.bottom);
   const box = ({ left, top, right, bottom }) => ({ left, top, right, bottom });
+  const card = document.querySelector(".row-card[data-shown] .row-card-body")?.getBoundingClientRect();
   return [...document.querySelectorAll(".forks-scroll tr[data-fork]")].flatMap(row => {
     const { top: rowTop, bottom: rowBottom } = row.getBoundingClientRect();
     if (rowTop < top || rowBottom > bottom) return [];
     const cell = row.querySelector(".forks-name-cell");
     const { left, right } = cell.getBoundingClientRect();
+    if (card && card.top < rowBottom && card.bottom > rowTop && card.left < right && card.right > left)
+      return [];
     const x = (left + right) / 2;
     if (![rowTop + 1, rowBottom - 1].every(y => row.contains(document.elementFromPoint(x, y)))) return [];
     const words = [...cell.querySelector(".forks-name").children].map(part => part.getBoundingClientRect());
     return [{
       fork: row.dataset.fork,
-      toggle: box(row.querySelector(".forks-toggle").getBoundingClientRect()),
       name: box(row.querySelector(".forks-name .today-fork-name").getBoundingClientRect()),
       rest: { left: Math.max(...words.map(({ right }) => right)) + 3, top: rowTop + 3,
         right: cell.getBoundingClientRect().right - 3, bottom: rowBottom - 3 },
@@ -40,13 +43,13 @@ const stickyRowsScript = `(() => {
 })()`;
 
 /**
- * Rows whose sticky cells the capture does not show as drawn: a toggle or name with no ink, or
- * ink in the empty part of the name cell where a scrolled column shows through.
+ * Rows whose sticky name cell the capture does not show as drawn: a name with no ink, or ink in
+ * the empty part of the name cell where a scrolled column shows through.
  */
 function stickyFaults(
   image: { width: number; bitmap: Buffer },
   scale: number,
-  rows: { fork: string; toggle: Box; name: Box; rest: Box }[],
+  rows: { fork: string; name: Box; rest: Box }[],
 ): string[] {
   const pixels = (box: Box) => {
     const found: number[] = [];
@@ -65,14 +68,13 @@ function stickyFaults(
     Math.abs((a >> 16) - (b >> 16)) +
     Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) +
     Math.abs((a & 255) - (b & 255));
-  return rows.flatMap(({ fork, toggle, name, rest }) => {
+  return rows.flatMap(({ fork, name, rest }) => {
     const empty = pixels(rest);
     const counts = new Map<number, number>();
     for (const pixel of empty) counts.set(pixel, (counts.get(pixel) ?? 0) + 1);
     const surface = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
     const ink = (box: Box) => pixels(box).filter((pixel) => distance(pixel, surface) > 90).length;
     return [
-      ...(ink(toggle) < 2 ? [`${fork}: toggle not drawn`] : []),
       ...(ink(name) < 8 ? [`${fork}: name not drawn`] : []),
       ...(ink(rest) > 0 ? [`${fork}: ${ink(rest)} pixels of another column in its name cell`] : []),
     ];
@@ -86,7 +88,7 @@ async function captureStickyForks(
 ) {
   const target = unread
     ? 'document.querySelector(\'tbody[data-fork-group="unread"] tr[data-fork="file"]\')'
-    : FIRST_FORK;
+    : CARD_FORK;
   window.setContentSize(900, 800);
   await rendered(viewportNear("innerWidth", 900));
   await window.webContents.executeJavaScript(`location.hash = "#today/forks/sync"`);
@@ -104,7 +106,7 @@ async function captureStickyForks(
     const bounds = scroller.getBoundingClientRect();
     const right = bounds.left + scroller.clientLeft + scroller.clientWidth;
     const rowSurface = getComputedStyle(row.lastElementChild).backgroundColor;
-    const cells = [".forks-toggle-cell", ".forks-name-cell"].map(selector => {
+    const cells = [".forks-name-cell"].map(selector => {
       const cell = row.querySelector(selector);
       const { left, right: end, top, height } = cell.getBoundingClientRect();
       const coversEdges = [left + 1, end - 1].every(x =>
@@ -119,7 +121,7 @@ async function captureStickyForks(
       cells,
     };
   })()`;
-  const expected = { atRight: true, opaque: true, cells: [true, true] };
+  const expected = { atRight: true, opaque: true, cells: [true] };
   assert.deepEqual(await window.webContents.executeJavaScript(geometry), expected, "900px Forks");
   if (unread) {
     const { x, y } = await window.webContents.executeJavaScript(`(() => {
@@ -133,13 +135,15 @@ async function captureStickyForks(
     });
     await rendered(`${target}.matches(":hover")`);
   } else {
-    await window.webContents.executeJavaScript(`${target}.querySelector(".forks-toggle").click()`);
-    await rendered(`${target}.nextElementSibling.matches(".forks-open")`);
+    await window.webContents.executeJavaScript(
+      `[...${target}.querySelectorAll(".row-card-trigger")].at(-1).click()`,
+    );
+    await rendered(`${target}.querySelector(".row-card[data-pinned][data-shown]")`);
   }
   assert.deepEqual(
     await window.webContents.executeJavaScript(geometry),
     expected,
-    unread ? "900px Forks with a hovered unread row" : "900px Forks with an opened row",
+    unread ? "900px Forks with a hovered unread row" : "900px Forks with a pinned card",
   );
   const file = `forks-sticky-${unread ? "unread-hover-" : ""}${theme}.png`;
   const rows = await window.webContents.executeJavaScript(stickyRowsScript);
@@ -163,7 +167,7 @@ async function captureStickyForks(
   assert.deepEqual(
     faults,
     [],
-    `${file}: every row in view draws its own toggle and name over the scrolled columns`,
+    `${file}: every row in view draws its own name over the scrolled columns`,
   );
   return file;
 }
@@ -177,16 +181,13 @@ export async function captureForks(
   const fleet = snapshot.briefing.today?.fleet;
   assert(fleet, "The 16 Nov snapshot must carry the fleet");
   const unread = new Set(fleet.stations.flatMap(({ notRead }) => notRead));
-  const initial = [
-    ...fleet.forks.yours,
-    ...fleet.forks.rest.forks.filter((fork) => unread.has(fork)),
-  ];
-  const all = [...initial, ...fleet.forks.rest.forks.filter((fork) => !unread.has(fork))];
-  assert(all.length > initial.length, "Forks capture needs a folded row");
+  const all = [...fleet.forks.yours, ...fleet.forks.rest.forks];
+  const quiet = fleet.forks.rest.forks.filter((fork) => !unread.has(fork));
+  assert(quiet.length > 0, "Forks capture needs a quiet fork");
 
-  const fold = 'document.querySelector(".forks-fold")';
-  const rows =
-    '[...document.querySelectorAll(".forks-scroll tr[data-fork]")].map(row => row.dataset.fork)';
+  const sheet = 'document.querySelector(".forks-scroll")';
+  const rows = (group: string) =>
+    `[...document.querySelectorAll('.forks-scroll ${group} tr[data-fork]')].map(row => row.dataset.fork)`;
   const figures: string[] = [];
   for (const theme of ["light", "dark"]) {
     window.setContentSize(1440, 800);
@@ -204,12 +205,24 @@ export async function captureForks(
     );
     fixture("view.snapshot", snapshot);
     fixture("setup.state", setupState);
-    await rendered(`${fold} && !document.querySelector(".today-leaving") &&
+    await rendered(`${sheet}?.querySelector("tr[data-fork]") && !document.querySelector(".today-leaving") &&
       document.documentElement.dataset.theme === "${theme}" && ${viewportNear("innerWidth", 1440)}`);
-    assert.match(
-      await window.webContents.executeJavaScript(`${fold}.textContent`),
-      /^\d+ release-only forks? · oldest \S+ on \S+$/,
-      "the fold names the release-only forks",
+    assert.deepEqual(
+      new Set(await window.webContents.executeJavaScript(rows(""))),
+      new Set(all),
+      "the Forks sheet draws every fork, with no fold",
+    );
+    assert.deepEqual(
+      await window.webContents.executeJavaScript(rows('tbody[data-fork-group="quiet"]')),
+      quiet,
+      "the quiet forks go last, each on its own row",
+    );
+    assert.equal(
+      await window.webContents.executeJavaScript(
+        `${sheet}.querySelector(".forks-fold, .forks-toggle, .forks-open") === null`,
+      ),
+      true,
+      "no Forks row opens in place",
     );
     const spans = await window.webContents.executeJavaScript(`(() => {
       const frame = document.querySelector(".today-frame");
@@ -232,31 +245,21 @@ export async function captureForks(
       ["Issueshuman · other"],
       "the Forks sheet ends with each fork's issues",
     );
-    for (const [state, expected] of [
-      ["folded", initial],
-      ["unfolded", all],
-    ] as const) {
-      if (state === "unfolded") {
-        await window.webContents.executeJavaScript(`${fold}.click()`);
-        await rendered(`${fold}.getAttribute("aria-expanded") === "true"`);
-      }
-      assert.deepEqual(await window.webContents.executeJavaScript(rows), expected);
-      const file = `forks-${state}-${theme}.png`;
-      const path = join(output, file);
-      await captureTodayFrame(context, path);
-      const image = nativeImage.createFromPath(path);
-      assertSmokeImage(file, {
-        ...image.getSize(),
-        bitmap: image.toBitmap(),
-        bytes: readFileSync(path).length,
-      });
-      figures.push(
-        `<figure><figcaption>${state}, ${theme}</figcaption><a href="${file}"><img src="${file}" alt="Today Forks ${state}, ${theme}"></a></figure>`,
-      );
-    }
+    const file = `forks-${theme}.png`;
+    const path = join(output, file);
+    await captureTodayFrame(context, path);
+    const image = nativeImage.createFromPath(path);
+    assertSmokeImage(file, {
+      ...image.getSize(),
+      bitmap: image.toBitmap(),
+      bytes: readFileSync(path).length,
+    });
+    figures.push(
+      `<figure><figcaption>${theme}</figcaption><a href="${file}"><img src="${file}" alt="Today Forks, ${theme}"></a></figure>`,
+    );
     const sticky = await captureStickyForks(context, theme);
     figures.push(
-      `<figure><figcaption>900px, scrolled right, ${theme}</figcaption><a href="${sticky}"><img src="${sticky}" alt="Today Forks scrolled right, ${theme}"></a></figure>`,
+      `<figure><figcaption>900px, scrolled right, a card pinned, ${theme}</figcaption><a href="${sticky}"><img src="${sticky}" alt="Today Forks scrolled right, ${theme}"></a></figure>`,
     );
     await window.webContents.executeJavaScript(
       `void (Date.now = () => ${Date.parse(unreadSnapshot.sweptAt)})`,

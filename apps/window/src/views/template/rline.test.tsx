@@ -73,10 +73,14 @@ async function expectForksRowAtDrawnPull(body: ViewSnapshot) {
   scroll.mockRestore();
   const row = container.querySelector('tr[data-fork="storage"]');
   expect(row?.getAttribute("data-open")).toBe("true");
-  const pull = container.querySelector(`[data-open-fork="storage"] [href="${PULL_58}"]`);
-  expect(pull).not.toBeNull();
-  expect(document.activeElement).toBe(pull);
-  expect(revealed).toEqual([pull]);
+  const card = [...(row?.querySelectorAll(".row-card") ?? [])].find(
+    (held) => held.querySelector(`.row-card-line [href="${PULL_58}"]`) !== null,
+  );
+  const trigger = card?.querySelector(".row-card-trigger");
+  expect(trigger).not.toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+  expect(revealed).toEqual([trigger]);
 }
 
 it("opens a held selection for a storage issue at that issue on storage's PRs and issues tab", async () => {
@@ -86,7 +90,7 @@ it("opens a held selection for a storage issue at that issue on storage's PRs an
   expect(openSelection()).toBeNull();
 });
 
-it("opens a held selection for a PR Forks draws at the Forks row, expanded", async () => {
+it("opens a held selection for a PR Forks draws at the Forks row, its card open", async () => {
   const body = loadFixture("snapshot-1106.json");
   setOpenSelection({ kind: "rline", id: DRAWN });
   await mountTemplate(body);
@@ -218,7 +222,7 @@ it("opens the Evidence URL for a storage issue at that issue", async () => {
   expect(window.location.hash).toBe("#service/storage/issues/67");
 });
 
-it("opens the Evidence URL for a PR Forks draws at the Forks row, expanded", async () => {
+it("opens the Evidence URL for a PR Forks draws at the Forks row, its card open", async () => {
   const body = loadFixture("snapshot-1106.json");
   leave(DRAWN);
   await mountTemplate(body);
@@ -237,6 +241,9 @@ it("focuses the routed row when it no longer draws the PR", async () => {
   await mountForks(moved);
   expect(container.querySelector(`[href="${PULL_58}"]`)).toBeNull();
   expect(document.activeElement).toBe(
-    container.querySelector('tr[data-fork="storage"] .forks-toggle'),
+    container.querySelector('tr[data-fork="storage"] .today-fork-name'),
+  );
+  expect(container.querySelector('tr[data-fork="storage"]')?.getAttribute("data-open")).toBe(
+    "true",
   );
 });

@@ -72,6 +72,10 @@
   text-align: left;
   white-space: normal;
 }
+.row-card-body:not(:has(.row-card-what:not(:empty))) {
+  grid-template-columns: max-content fit-content(15em) minmax(0, 1fr) auto;
+  min-width: 0;
+}
 .row-card-body::before {
   content: "";
   position: absolute;

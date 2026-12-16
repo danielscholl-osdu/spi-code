@@ -1135,13 +1135,6 @@ it.each([
   expect(
     row(found.id).querySelector(`.row-card-line[data-fork="search"] .kit-link[href="${url}"]`),
   ).not.toBeNull();
-  await unmount();
-  container.remove();
-
-  await render(body, "#today/forks");
-  await click(section("forks")?.querySelector('tr[data-fork="search"] .forks-toggle'));
-  const inFork = pillOf(section("forks")?.querySelector(`[data-member="${id}"]`));
-  expect(inFork).toEqual(name ? drawn : [text, null, url]);
 });
 
 it("names what the Forks chip counts, and draws none when no fork is stopped", async () => {
@@ -2070,7 +2063,24 @@ describe("Forks on the 16 Nov sweep", () => {
     [...(section("forks")?.querySelectorAll<HTMLElement>("tr[data-fork]") ?? [])].map(
       ({ dataset }) => dataset.fork,
     );
-  const fold = () => section("forks")?.querySelector(".forks-fold");
+  const group = (name: string) =>
+    [
+      ...(section("forks")?.querySelectorAll<HTMLElement>(
+        `tbody[data-fork-group="${name}"] tr[data-fork]`,
+      ) ?? []),
+    ].map(({ dataset }) => dataset.fork);
+  /** A cell's own words, without the card its trigger holds. */
+  const words = (cell: Element | null | undefined) => {
+    const copy = cell?.cloneNode(true) as Element | undefined;
+    for (const body of copy?.querySelectorAll(".row-card-body") ?? []) body.remove();
+    return copy?.textContent;
+  };
+  const card = (name: string, column: string) =>
+    fork(name)?.querySelector(`[data-column="${column}"] .row-card`);
+  const cardLinks = (name: string, column: string) =>
+    [
+      ...(card(name, column)?.querySelectorAll<HTMLAnchorElement>(".row-card-line a[href]") ?? []),
+    ].map((link) => link.getAttribute("href"));
 
   it("uses a review move's word on Overview and in the Forks Template column", async () => {
     const body = loadFixture("snapshot-busy.json");
@@ -2121,22 +2131,20 @@ describe("Forks on the 16 Nov sweep", () => {
     }
   });
 
-  it("shows exactly the forks with Yours rows in fleet order and folds the rest", async () => {
+  it("shows the forks with Yours rows in fleet order, then the quiet rest on rows of their own", async () => {
     const body = whole();
     const owned = new Set(todayMembers(body.briefing).map(({ member }) => member.fork));
     const ordered = body.services?.map(({ service }) => service) ?? [];
     const busy = ordered.filter((name) => owned.has(name));
     const rest = ordered.filter((name) => !owned.has(name));
     await render(body, "#today/forks");
-    expect(rowNames()).toEqual(busy);
-    expect(fold()?.textContent).toBe("1 release-only fork · oldest 8h on file");
-    await click(fold());
     expect(rowNames()).toEqual([...busy, ...rest]);
-    await click(fold());
-    expect(rowNames()).toEqual(busy);
+    expect(group("quiet")).toEqual(rest);
+    expect(section("forks")?.querySelector(".forks-fold, .forks-toggle")).toBeNull();
+    expect(words(fork("file")?.querySelector('[data-column="release"]'))).toBe("1 · 8h");
   });
 
-  it("lists a rest fork whose service mark counts work above the fold with no Yours member", async () => {
+  it("lists a rest fork whose service mark counts work above the quiet forks with no Yours member", async () => {
     const body = whole();
     const owned = new Set(todayMembers(body.briefing).map(({ member }) => member.fork));
     const quiet = body.services?.find(
@@ -2146,7 +2154,7 @@ describe("Forks on the 16 Nov sweep", () => {
     quiet.home.mark = { kind: "count", count: 1, tone: "warning" };
     await render(body, "#today/forks");
     expect(fork(quiet.service)?.closest("tbody")?.getAttribute("data-fork-group")).toBe("holding");
-    expect(fold()?.textContent ?? "").not.toContain(quiet.service);
+    expect(group("quiet")).not.toContain(quiet.service);
   });
 
   it.each([
@@ -2180,7 +2188,6 @@ describe("Forks on the 16 Nov sweep", () => {
         overview: { sections: [] },
       };
       await render(body, "#today/forks");
-      if (fold()) await click(fold());
       const cell = fork("file")?.querySelector('[data-column="integration"]');
       expect([
         cell?.textContent,
@@ -2192,46 +2199,52 @@ describe("Forks on the 16 Nov sweep", () => {
 
   it("rounds the Release PR age to the nearest day", async () => {
     await render(loadFixture("snapshot-1106.json"), "#today/forks");
-    expect(fork("storage")?.querySelector('[data-column="release"]')?.textContent).toBe("1 · 2d ›");
+    const cell = fork("storage")?.querySelector('[data-column="release"]');
+    expect(words(cell)).toBe("1 · 2d");
+    expect(cell?.querySelector("button:not(.row-card-trigger)")).toBeNull();
   });
 
-  it("discloses a fork's exact Yours members and Can wait facts, and opens its service from its name", async () => {
+  it("lists a fork's PRs in its cells' cards, and opens its service from its name", async () => {
     const body = whole();
     const name = "indexer";
     await render(body, "#today/forks");
-    const expander = fork(name)?.querySelector<HTMLButtonElement>(
-      `button[aria-label="Expand ${name} details"]`,
+    const sync = todayMembers(body.briefing).filter(
+      ({ member }) => member.station === "sync" && member.primary,
     );
-    const link = fork(name)?.querySelector<HTMLButtonElement>("th button");
-    await click(expander);
+    expect(sync.length).toBeGreaterThan(0);
+    for (const { member } of sync)
+      expect(cardLinks(member.fork, "sync")).toEqual(
+        sync
+          .filter(({ member: m }) => m.fork === member.fork)
+          .map(({ member: m }) => m.primary?.url),
+      );
+    expect(card(name, "sync")).toBeNull();
+    const rows = body.briefing.today?.causes?.rows ?? [];
+    for (const column of ["release", "dependabot", "other"] as const) {
+      const held = rows
+        .filter(({ kind, repository }) => kind === column && !repository)
+        .flatMap(({ forks }) => forks.filter(({ fork }) => fork === name))
+        .flatMap(({ objects }) => objects.map(({ url }) => url));
+      expect(cardLinks(name, column)).toEqual(held);
+    }
+    expect(cardLinks(name, "dependabot")).toHaveLength(3);
+    expect(card(name, "release")?.querySelector(".row-card-label")?.textContent).toBe(
+      `${name} · release PR`,
+    );
+    const trigger = card(name, "dependabot")?.querySelector<HTMLButtonElement>(".row-card-trigger");
+    await click(trigger);
     expect(route()).toEqual({ kind: "today", tab: "forks" });
-    expect(expander?.getAttribute("aria-expanded")).toBe("true");
-    const detail = fork(name)?.nextElementSibling;
-    const members = todayMembers(body.briefing).filter(({ member }) => member.fork === name);
-    expect(members.length).toBeGreaterThan(0);
-    expect(
-      [...(detail?.querySelectorAll<HTMLElement>("[data-member]") ?? [])].map(
-        ({ dataset }) => dataset.member,
-      ),
-    ).toEqual(members.map(({ member }) => member.id));
-    expect(detail?.textContent).toContain("Backlog");
-    const facts = [...(detail?.querySelectorAll(".forks-can-wait li") ?? [])];
-    expect(
-      facts.find(({ textContent }) => textContent?.startsWith("Release PRs"))?.textContent,
-    ).toMatch(/^Release PRsPR #\d+/);
-    expect(
-      facts.find(({ textContent }) => textContent?.startsWith("Dependabot PRs"))?.textContent,
-    ).toBe("Dependabot PRs3");
-    await click(expander);
-    expect(expander?.getAttribute("aria-expanded")).toBe("false");
-    await click(link);
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    await click(fork(name)?.querySelector<HTMLButtonElement>("th button"));
     expect(route()).toEqual({ kind: "service", id: name });
   });
 
   it("draws a request dashed and pending before a sweep holds it, then solid and owned once", async () => {
     const swept = whole();
     const found = todayMembers(swept.briefing).find(
-      ({ member }) => member.primary?.kind === "pr" || member.primary?.kind === "mr",
+      ({ member }) =>
+        member.station === "sync" &&
+        (member.primary?.kind === "pr" || member.primary?.kind === "mr"),
     );
     if (!found?.member.primary) throw new Error("Fixture needs a request row");
     const { member } = found;
@@ -2269,12 +2282,6 @@ describe("Forks on the 16 Nov sweep", () => {
         .length,
       owned: scope.querySelectorAll(`[data-state="owned"][data-request="${primary.url}"]`).length,
     });
-    const openFork = async () =>
-      click(
-        fork(member.fork)?.querySelector<HTMLButtonElement>(
-          `button[aria-label="Expand ${member.fork} details"]`,
-        ),
-      );
 
     const swap = await render(unswept);
     expect(marks()).toEqual({ pending: 1, owned: 0 });
@@ -2314,13 +2321,12 @@ describe("Forks on the 16 Nov sweep", () => {
 
     window.location.hash = "#today/forks";
     await swap(unswept);
-    await openFork();
-    const sheet = () => fork(member.fork)?.nextElementSibling ?? undefined;
-    expect(marks(sheet())).toEqual({ pending: 1, owned: 0 });
+    const sheet = () => fork(member.fork) ?? undefined;
+    expect(marks(sheet())).toEqual({ pending: 0, owned: 0 });
     await swap(swept);
     expect(marks(sheet())).toEqual({ pending: 0, owned: 1 });
     expect(
-      sheet()?.querySelector(`[data-member="${member.id}"] [data-state="owned"]`),
+      sheet()?.querySelector(`.row-card-line [data-state="owned"][data-request="${primary.url}"]`),
     ).not.toBeNull();
   });
 
@@ -2382,16 +2388,11 @@ describe("Forks on the 16 Nov sweep", () => {
 
     window.location.hash = "#today/forks";
     await swap(unswept);
-    await click(
-      fork("search")?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Expand search details"]',
-      ),
-    );
-    const sheet = () => fork("search")?.nextElementSibling;
-    expect(marks(sheet())).toEqual({ pending: 1, owned: 0 });
+    const sheet = () => fork("search");
+    expect(marks(sheet())).toEqual({ pending: 0, owned: 0 });
     await swap(swept);
     expect(marks(sheet())).toEqual({ pending: 0, owned: 1 });
-    expect(marks(sheet()?.querySelector(".forks-can-wait"))).toEqual({ pending: 0, owned: 1 });
+    expect(marks(card("search", "other"))).toEqual({ pending: 0, owned: 1 });
   });
 
   it.each([
@@ -2433,12 +2434,7 @@ describe("Forks on the 16 Nov sweep", () => {
     );
     expect(container.querySelector('[data-state="owned"]')).toBeNull();
     await act(async () => navigate({ kind: "today", tab: "forks" }));
-    await click(
-      fork("search")?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Expand search details"]',
-      ),
-    );
-    expect(fork("search")?.nextElementSibling).not.toBeNull();
+    expect(fork("search")).not.toBeNull();
     expect(pending()).toEqual([]);
   });
 
@@ -2459,7 +2455,7 @@ describe("Forks on the 16 Nov sweep", () => {
     "0 open",
     "✓ Passing",
     "0 open",
-    "1 · 8h ›",
+    "1 · 8h",
     "0 open",
     "0 open",
     "0 open",
@@ -2508,29 +2504,29 @@ describe("Forks on the 16 Nov sweep", () => {
     const row = fork("file");
     const columns = [...(row?.querySelectorAll("[data-column]") ?? [])];
     expect(row?.closest('tbody[data-fork-group="unread"]')).not.toBeNull();
-    expect(fold()).toBeNull();
-    expect(columns.map(({ textContent }) => textContent)).toEqual(cells);
+    expect(columns.map(words)).toEqual(cells);
     expect(columns.map((cell) => cell.querySelector(".today-gap") !== null)).toEqual(
       cells.map((text, at) => text !== FILE[at] && !(gap === "doors" && at === 4)),
     );
     expect(row?.querySelector("th .today-gap") !== null).toBe(gap === "the service mark alone");
-    await click(row?.querySelector("button[aria-expanded]"));
-    expect(row?.nextElementSibling?.textContent).toContain("Not read on file");
-    expect(row?.nextElementSibling?.textContent).not.toMatch(/Nothing to do|⌀/);
+    const gaps = [...(row?.querySelectorAll(".today-gap") ?? [])];
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const mark of gaps) expect(mark.getAttribute("aria-label") ?? "").toMatch(/file/);
   });
 
-  it("says a fully read fork with no rows has nothing to do", async () => {
-    await render(whole(), "#today/forks");
-    await click(fold());
+  it("draws a fully read fork with no rows quiet and unmarked, its release PR on its card", async () => {
+    const body = whole();
+    await render(body, "#today/forks");
     const file = fork("file");
-    expect([...(file?.querySelectorAll("[data-column]") ?? [])].map((c) => c.textContent)).toEqual(
-      FILE,
-    );
-    await click(file?.querySelector("button[aria-expanded]"));
-    expect(file?.nextElementSibling?.textContent).toContain("Nothing to do.");
+    expect(file?.closest("tbody")?.dataset.forkGroup).toBe("quiet");
+    expect([...(file?.querySelectorAll("[data-column]") ?? [])].map(words)).toEqual(FILE);
+    expect(file?.querySelector(".today-gap")).toBeNull();
+    const release = body.services?.find(({ service }) => service === "file")?.home?.releasePr;
+    expect(cardLinks("file", "release")).toEqual([release?.url]);
+    expect(file?.querySelectorAll(".row-card")).toHaveLength(1);
   });
 
-  it("a fork owed a dispatch it has no member for opens on that work", async () => {
+  it("a fork owed a dispatch it has no member for is held above the quiet forks", async () => {
     const body = whole();
     const rollout = body.briefing.lines?.find(({ id }) => id === "waiting:rollout");
     if (!rollout) throw new Error("16 Nov has its rollout row");
@@ -2543,12 +2539,9 @@ describe("Forks on the 16 Nov sweep", () => {
     });
     await render(body, "#today/forks");
     const file = fork("file");
-    expect(file?.querySelector('[data-column="template"]')?.textContent).toBe("To dispatch");
-    await click(file?.querySelector("button[aria-expanded]"));
-    expect(file?.nextElementSibling?.querySelector('[aria-label="Yours"]')?.textContent).toBe(
-      "To do: The template is not sent to 1 fork",
-    );
-    expect(file?.nextElementSibling?.textContent).not.toContain("Nothing to do");
+    expect(words(file?.querySelector('[data-column="template"]'))).toBe("To dispatch");
+    expect(file?.closest("tbody")?.dataset.forkGroup).toBe("holding");
+    expect(group("quiet")).not.toContain("file");
   });
 
   /** A fork outside Yours as read as file: every station quiet, holding one release PR or none. */
@@ -2582,8 +2575,13 @@ describe("Forks on the 16 Nov sweep", () => {
     return station;
   };
 
-  it.each<{ case: string; edit: (body: ViewSnapshot) => void; group?: string; fold?: string }>([
-    { case: "a release PR only", edit: () => {}, fold: "1 release-only fork · oldest 8h on file" },
+  it.each<{
+    case: string;
+    edit: (body: ViewSnapshot) => void;
+    group?: string;
+    quiet?: Record<string, string>;
+  }>([
+    { case: "a release PR only", edit: () => {}, quiet: { file: "1 · 8h" } },
     {
       case: "nothing at all",
       edit: (body) => {
@@ -2594,17 +2592,17 @@ describe("Forks on the 16 Nov sweep", () => {
         );
         if (figure) Object.assign(figure, { count: 0, forks: [] });
       },
-      fold: "1 fork with nothing to do · no open PRs",
+      quiet: { file: "0 open" },
     },
     {
       case: "release-only forks, naming the oldest",
       edit: (body) => addQuiet(body, "alpha", "12d 3h"),
-      fold: "2 release-only forks · oldest 12d on alpha",
+      quiet: { file: "1 · 8h", alpha: "1 · 12d" },
     },
     {
       case: "release-only forks aged in hours and minutes",
       edit: (body) => addQuiet(body, "alpha", "25m"),
-      fold: "2 release-only forks · oldest 8h on file",
+      quiet: { file: "1 · 8h", alpha: "1 · 25m" },
     },
     {
       case: "release-only forks aged in seconds and minutes",
@@ -2614,12 +2612,12 @@ describe("Forks on the 16 Nov sweep", () => {
         pr.age = "40s";
         addQuiet(body, "alpha", "25m");
       },
-      fold: "2 release-only forks · oldest 25m on alpha",
+      quiet: { file: "1 · 40s", alpha: "1 · 25m" },
     },
     {
       case: "a release-only fork beside an empty one",
       edit: (body) => addQuiet(body, "alpha"),
-      fold: "2 forks with nothing to do · 1 release PR",
+      quiet: { file: "1 · 8h", alpha: "0 open" },
     },
     {
       case: "a Dependabot PR",
@@ -2705,49 +2703,56 @@ describe("Forks on the 16 Nov sweep", () => {
           ?.notRead.push("file"),
       group: "unread",
     },
-  ])(
-    "a fork holding $case is folded or shown",
-    async ({ case: name, edit, group, fold: words }) => {
-      const body = whole();
-      edit(body);
-      await render(body, "#today/forks");
-      if (name === "Yours rows core left in the rest") {
-        expect(fork("partition")?.closest("tbody")?.dataset.forkGroup).toBe("holding");
-        expect(fold()?.textContent).toBe("2 release-only forks · oldest 2d on alpha");
-        return;
-      }
-      if (group) {
-        expect(fork("file")?.closest("tbody")?.dataset.forkGroup).toBe(group);
-        expect(fold()).toBeNull();
-        expect(section("forks")?.textContent).not.toContain("release-only");
-        return;
-      }
-      expect(fork("file")).toBeNull();
-      expect(fold()?.textContent).toBe(words);
-      await click(fold());
-      expect(fork("file")?.closest("tbody")?.dataset.forkGroup).toBe("quiet");
-    },
-  );
+  ])("a fork holding $case is quiet or shown", async ({ case: name, edit, group: held, quiet }) => {
+    const body = whole();
+    edit(body);
+    await render(body, "#today/forks");
+    const release = (name: string) => words(fork(name)?.querySelector('[data-column="release"]'));
+    if (name === "Yours rows core left in the rest") {
+      expect(fork("partition")?.closest("tbody")?.dataset.forkGroup).toBe("holding");
+      expect(group("quiet")).toEqual(["file", "alpha"]);
+      expect(release("alpha")).toBe("1 · 2d");
+      return;
+    }
+    if (held) {
+      expect(fork("file")?.closest("tbody")?.dataset.forkGroup).toBe(held);
+      expect(group("quiet")).not.toContain("file");
+      return;
+    }
+    expect(group("quiet")).toEqual(Object.keys(quiet ?? {}));
+    expect(Object.keys(quiet ?? {}).map(release)).toEqual(Object.values(quiet ?? {}));
+  });
 
-  it("names each chevron for its fork, and only a value ending in › navigates", async () => {
+  it("draws no chevron and no cell that navigates; a PR cell opens its card in place", async () => {
     await render(whole(), "#today/forks");
-    await click(fold());
     const rows = [...(section("forks")?.querySelectorAll<HTMLElement>("tr[data-fork]") ?? [])];
     expect(rows.length).toBe(13);
-    for (const row of rows) {
-      const chevron = row.querySelector(".forks-toggle");
-      expect(chevron?.getAttribute("aria-label")).toBe(`Expand ${row.dataset.fork} details`);
-      expect(chevron?.getAttribute("aria-expanded")).toBe("false");
-    }
+    expect(section("forks")?.querySelector(".forks-toggle, [aria-label^='Expand']")).toBeNull();
     const cells = [
       ...(section("forks")?.querySelectorAll<HTMLElement>("tbody [data-column]") ?? []),
     ];
-    const going = cells.filter((cell) => cell.textContent?.endsWith("›"));
-    expect(going.length).toBeGreaterThan(0);
-    for (const cell of cells)
-      expect(cell.querySelector("button") !== null).toBe(cell.textContent?.endsWith("›"));
-    await click(going[0]?.querySelector("button"));
-    expect(route()).toEqual({ kind: "today", tab: "releases" });
+    for (const cell of cells) {
+      expect(words(cell)?.endsWith("›")).toBe(false);
+      for (const button of cell.querySelectorAll("button"))
+        expect(button.matches(".row-card-trigger, .today-gap")).toBe(true);
+    }
+    const triggers = cells.flatMap((cell) => [
+      ...cell.querySelectorAll<HTMLButtonElement>(":scope .row-card-trigger"),
+    ]);
+    expect(triggers.length).toBeGreaterThan(0);
+    for (const trigger of triggers) {
+      const name = trigger.closest<HTMLElement>("tr")?.dataset.fork;
+      expect(trigger.getAttribute("aria-label")).toMatch(
+        new RegExp(`^${name} · (sync PR|release PR|Dependabot|other PRs)$`),
+      );
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    }
+    const release = section("forks")?.querySelector<HTMLButtonElement>(
+      '[data-column="release"] .row-card-trigger',
+    );
+    await click(release);
+    expect(route()).toEqual({ kind: "today", tab: "forks" });
+    expect(release?.getAttribute("aria-expanded")).toBe("true");
   });
 
   it.each([true, false])("shows the open PR total when one is held (%s)", async (held) => {
