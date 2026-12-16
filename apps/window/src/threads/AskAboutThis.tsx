@@ -7,7 +7,7 @@ import { useRegistry } from "../app/routes.js";
 import { Octicon } from "../components/icons/Octicon.js";
 import { watchStore } from "../store/watch.js";
 import { threadOwningRequest } from "./request-ownership.js";
-import { canStartIn, PROGRAM } from "./scopes.js";
+import { canStartIn } from "./scopes.js";
 import { askAbout } from "./start.js";
 import { statusWord } from "./status.js";
 import { type AskTarget, type ThreadSummary, threadStore } from "./store.js";
@@ -23,14 +23,12 @@ export function useAskAbout(target: AskTarget | null): Ask | null {
   const threads = useRegistry().views.thread;
   if (!target || !threads) return null;
   if (owner) return { target, owner };
-  return target.scope && target.scope !== PROGRAM && canStartIn(target.scope, tree)
-    ? { target }
-    : null;
+  return target.scope && canStartIn(target.scope, tree) ? { target } : null;
 }
 
 /**
- * The one Copilot control on a row or popover. A row a thread owns opens that thread; a row with no
- * fork has none yet (spicode-xia.39).
+ * The one Copilot control on a row or popover. A row a thread owns opens that thread; a row whose
+ * target names no scope has none.
  */
 export function AskAboutThis({ ask: { target, owner } }: { ask: Ask }) {
   const { scope } = target;

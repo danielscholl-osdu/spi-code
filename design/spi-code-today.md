@@ -101,6 +101,9 @@ The What, Status, Open and When headings sit on the first section's heading line
 
 - No row on Today opens in place, and there are no chevrons or folds. A group's Where is an “n forks” pill, amber in To do and red in Blocked. Hover, focus or a click on it shows a card: the row's next step, one line per fork with its PR and age, then Ask about this. A click pins the card; Escape or a click elsewhere puts it away. A rollout's card adds the forks with no open sync PR.
 - A row of one fork shows its next step in a card on its What, with Ask about this.
+- Ask about this on a row of several forks starts a Program thread; on a row of one fork, a thread in that fork.
+- An alert's card leads with its next step. Its foot says how many open vulnerabilities it holds, such as “26 open vulnerabilities in SPI-owned shipped code”.
+- A card that is showing fits its pane again when the window or the pane resizes.
 - A link that used to open a row now marks it: the row scrolls into view and is outlined until a click elsewhere.
 - Deadlines come first in Blocked and To do, soonest first. Failing rows follow, then the rest, oldest first.
 - A deadline is a clock chip on its row: “Tue 02:00”, red in Blocked and amber in To do, with the reason on hover.
@@ -145,7 +148,7 @@ The sheet takes the full centre width, with no cap. Forks that hold something co
 
 Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “Didn’t start”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
 
-A Sync PR, Release, Dependabot or Other PRs cell with open PRs opens a card on hover, focus or click, the same card Overview uses. It is headed “`<fork>` · sync PR” (or release PR, Dependabot, other PRs) and lists each PR as a link pill with what it is and its age; the sync PR line names its next step. Cards on the right-hand columns align to the cell's end, and cards in the lower half open upward. A link that names one fork's PR marks that fork's row and focuses the card that holds it.
+A Sync PR, Release, Dependabot or Other PRs cell with open PRs opens a card on hover, focus or click, the same card Overview uses. It is headed “`<fork>` · sync PR” (or release PR, Dependabot, other PRs) and lists each PR as a link pill with what it is and its age; the sync PR line names its next step, and a release PR line its title, or “Release PR” when the sweep has none. A pull request a thread opened that no sweep has read yet is a dashed line on the Other PRs card, its thread's title and “pending, not yet in a sweep”; a cell with nothing else shows a dashed count that opens the card. Cards on the right-hand columns align to the cell's end, and cards in the lower half open upward. A link that names one fork's PR marks that fork's row and focuses the card that holds it.
 
 The fork name opens its [service page](spi-code-service-views.md). Fork names never break at a hyphen. The sheet is on the [Overview canvas](https://claude.ai/artifact/M81VUwqREfkUGRvywBZbh2), board Forks.
 

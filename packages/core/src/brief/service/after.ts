@@ -5,6 +5,7 @@ import { SYNC_TEMPLATE_WORKFLOW } from "../../config.js";
 import type { ForkRuns, RunFact } from "../../facts.js";
 import { workflowRunFailed } from "../../model/workflow-failure.js";
 import { plainText } from "../../readings/index.js";
+import { bumpOf } from "../can-wait-causes.js";
 import { mainRun, readRunHistory, type ServiceRunsFact, workflowPath } from "../../service-runs.js";
 import type { todaySummary } from "../today-summary.js";
 import type { ServiceRow } from "./contract.js";
@@ -55,6 +56,12 @@ function alertsRow({ model, fork, line, evidence }: ViewInput, causes: Causes): 
   }];
 }
 
+/** A bump as Today's cards say it, the package and its target, else its title. */
+function bumpWords(title: string): string {
+  const bump = bumpOf(title);
+  return bump ? `${bump.artifact} → ${bump.target}` : title;
+}
+
 /** Today's Backlog for this fork, less what a fresher list proves merged or closed. */
 export function backlogSection(input: ViewInput, causes: Causes): TabSection | undefined {
   const { fork, requests, evidence } = input;
@@ -78,7 +85,7 @@ export function backlogSection(input: ViewInput, causes: Causes): TabSection | u
     const row: Row = {
       ...foldRow(
         `backlog:${part}${held ? ":held" : ""}`, part,
-        [{ id: "open", rows: bumps.map(({ row: { from: _, ...row } }) => row) }],
+        [{ id: "open", rows: bumps.map(({ row: { from: _, ...row } }) => part === "dependabot" ? { ...row, what: bumpWords(row.what) } : row) }],
         foldWhat(part, bumps.flatMap(({ open }) => (open ? [open] : []))),
         [{ count: { n: bumps.length, atLeast: false }, word: "open" }, ...(failing ? [{ count: { ...ONE, n: failing }, word: "failing" }] : [])],
         "oldest",

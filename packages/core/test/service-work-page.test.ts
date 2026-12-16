@@ -1160,6 +1160,17 @@ describe("Overview's Backlog holds what Today's does", () => {
     expect(rows.find(({ id }) => id === "backlog:dependabot")?.at).toBe("2026-11-03T00:00:00Z");
   });
 
+  test("a folded bump says its package and target, as Today's cards do", () => {
+    const view = page("16 Nov", "file", quiet, noAlerts, noRuns, bump(5), bump(6), open(7));
+    const rows = (view.overview.after ?? []).flatMap(({ rows }) => rows);
+    const fold = rows.find(({ id }) => id === "backlog:dependabot")?.fold ?? [];
+    expect(fold.flatMap(({ rows }) => rows.map(({ what }) => what)).sort()).toEqual([
+      "lib-5 → 1.0.1",
+      "lib-6 → 1.0.1",
+    ]);
+    expect(rows.find(({ id }) => id === "pulls:7")?.what).not.toContain("→");
+  });
+
   const objects = ({ rows, held = [] }: PageSection) =>
     [...rows, ...held.flatMap((band) => band.rows)]
       .flatMap((row) => row.fold?.flatMap(({ rows }) => rows) ?? [row])

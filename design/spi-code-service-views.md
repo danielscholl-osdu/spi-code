@@ -104,7 +104,7 @@ The next move on a failed run is [the service home's](spi-code-service-home.md#t
 
 The sections are Blocked, To do, pending, Automation, Backlog and Activity (24h).
 
-A fork Today lists as to dispatch has one To do row, “Template · 1 to dispatch”, which opens Template. A critical alert in SPI code is a row in the section Today gives it. Automation lists every job the flow shows running for the fork and then what is scheduled, none twice. Backlog is Today's Backlog one fork deep: a release PR, its Dependabot PRs, its other PRs and its alerts. Two or more Dependabot or other PRs share a row whose Open is an “n PRs” pill; its card lists each PR with what it is, its gate words and its age. The page's other rows still open in place.
+A fork Today lists as to dispatch has one To do row, “Template · 1 to dispatch”, which opens Template. A critical alert in SPI code is a row in the section Today gives it. Automation lists every job the flow shows running for the fork and then what is scheduled, none twice. Backlog is Today's Backlog one fork deep: a release PR, its Dependabot PRs, its other PRs and its alerts. Two or more Dependabot or other PRs share a row whose Open is an “n PRs” pill; its card lists each PR with what it is, its gate words and its age. A Dependabot PR says its package and target, as “netty-all → 4.1.142.Final”, as Today's cards do. The page's other rows still open in place.
 
 When Blocked and To do are empty the calm line is Today's. When threads waiting on you are the only work, it is “1 thread waiting ›” in amber, above “No action found · partial read” on a partial read. A thread does not change the mark.
 

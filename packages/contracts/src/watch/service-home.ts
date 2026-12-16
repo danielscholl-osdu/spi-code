@@ -78,7 +78,10 @@ export const ServiceHomeSchema = z.strictObject({
   released: z.string().optional(),
   next: z.string().optional(),
   bump: z.enum(["patch", "minor", "major"]).optional(),
-  releasePr: PullSchema.extend({ age: z.string().optional() }).optional(),
+  releasePr: PullSchema.extend({
+    age: z.string().optional(),
+    title: z.string().optional(),
+  }).optional(),
   template: z.enum(["current", "behind", "unknown"]),
   stations: z.array(StationSchema),
   doors: z.array(DoorSchema),

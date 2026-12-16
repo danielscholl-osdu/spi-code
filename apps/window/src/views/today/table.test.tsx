@@ -282,6 +282,26 @@ it("one alert on two forks opens a card of both forks and its step, keeping its 
     plainTitle(alert.steps[0] ?? ""),
   );
   expect(tr.querySelector(".yours-status")?.textContent).toBe("1critical");
+  expect(tr.querySelector(".yours-where .row-card-foot > span")?.textContent).toBe(
+    plainTitle(member.cause),
+  );
+  expect(tr.querySelector(".yours-where .ask-about")).not.toBeNull();
+  expect(tr.querySelector(".yours-what .row-card-lead")?.textContent).toBe(
+    plainTitle(alert.steps[0] ?? ""),
+  );
+  expect(tr.querySelector(".yours-what .row-card-foot > span")?.textContent).toBe(
+    plainTitle(member.cause),
+  );
+});
+
+it("offers Ask about this on a To do group's card", async () => {
+  const body = nov16();
+  await render(body);
+  const groups = [...container.querySelectorAll<HTMLElement>(".yours-row")].filter(
+    (tr) => tr.dataset.memberIds?.includes(" ") && tr.querySelector(".yours-where .row-card-pill"),
+  );
+  expect(groups.length).toBeGreaterThan(0);
+  for (const tr of groups) expect(tr.querySelector(".yours-where .ask-about")).not.toBeNull();
 });
 
 it("a marked row is drawn marked, not only focused", async () => {
@@ -2204,8 +2224,20 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(cell?.querySelector("button:not(.row-card-trigger)")).toBeNull();
   });
 
+  it("says a release PR's title on its card line when the sweep kept it", async () => {
+    const body = loadFixture("snapshot-1106.json");
+    const home = body.services?.find(({ service }) => service === "storage")?.home;
+    if (!home?.releasePr) throw new Error("6 Nov has storage's release PR");
+    home.releasePr.title = "chore(main): release 1.4.0";
+    await render(body, "#today/forks");
+    const line = card("storage", "release")?.querySelector(".row-card-line");
+    expect(line?.querySelector(".row-card-what")?.textContent).toBe("chore(main): release 1.4.0");
+  });
+
   it("lists every PR a door cell counts on its card, a failing one on Today included", async () => {
     const body = loadFixture("snapshot-1106.json");
+    const kept = body.services?.find(({ service }) => service === "storage")?.home?.releasePr;
+    if (kept) delete kept.title;
     await render(body, "#today/forks");
     for (const { service, home } of body.services ?? [])
       for (const door of home?.doors ?? [])
@@ -2407,7 +2439,8 @@ describe("Forks on the 16 Nov sweep", () => {
     window.location.hash = "#today/forks";
     await swap(unswept);
     const sheet = () => fork("search");
-    expect(marks(sheet())).toEqual({ pending: 0, owned: 0 });
+    expect(marks(sheet())).toEqual({ pending: 1, owned: 0 });
+    expect(marks(card("search", "other"))).toEqual({ pending: 1, owned: 0 });
     await swap(swept);
     expect(marks(sheet())).toEqual({ pending: 0, owned: 1 });
     expect(marks(card("search", "other"))).toEqual({ pending: 0, owned: 1 });

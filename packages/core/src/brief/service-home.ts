@@ -370,7 +370,7 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
       repo, template,
       ...(version?.released ? { released: version.released } : {}),
       ...(bump && version?.proposed ? { next: version.proposed, bump } : {}),
-      ...(line.releasePr ? { releasePr: { ...pull(line.releasePr.pr), age: age(line.releasePr.pr.createdAt, input.now) } } : {}),
+      ...(line.releasePr ? { releasePr: { ...pull(line.releasePr.pr), title: line.releasePr.pr.title, age: age(line.releasePr.pr.createdAt, input.now) } } : {}),
       stations: stationsOf(input, line, fork, rows, complete, runsRead, upstreamRead),
       doors: doorsOf(line, rows, complete),
       ...(openPrTotal !== undefined ? { openPrTotal } : {}),

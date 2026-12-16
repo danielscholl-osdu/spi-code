@@ -33,6 +33,7 @@ import { useAskAbout } from "../../threads/AskAboutThis.js";
 import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { onRepository, type PendingRequest } from "../../threads/request-ownership.js";
+import { PROGRAM } from "../../threads/scopes.js";
 import { clockTime, timedText } from "../../time.js";
 import { CanWait, holdsCauses, type OwnRepository } from "./CanWait.js";
 import { type CardLine, RowCard } from "./Card.js";
@@ -332,7 +333,8 @@ function LineRow({
   const gateGap = gate && gateNeedsRead(gate) && !row.gaps.length ? "the PR gate" : undefined;
   const content = todayContent({ line, ...(member ? { member } : {}), items, place: TODAY });
   if (!member) delete content.primary;
-  const ask = useAskAbout(askTarget(content));
+  const several = group || new Set(line.forks?.filter((fork) => fork !== "fleet")).size > 1;
+  const ask = useAskAbout(askTarget(several ? { ...content, scope: PROGRAM } : content));
   const step = stepOf(line, member);
   const spread = member && !row.sub ? spreadLines(line, member) : [];
   // A Maintenance row with no step of its own already says its age and that nothing is running.
@@ -342,13 +344,18 @@ function LineRow({
     member && !restated && content.cause && !restatesHeadline(content.cause, content.title)
       ? content.cause
       : undefined;
-  const lead = (cause || step) && (
-    <>
-      {cause && <span>{plainTitle(cause)}</span>}
-      {cause && step && " "}
-      {step && <span>{plainTitle(step)}</span>}
-    </>
-  );
+  // An alert's card leads with what to do; how many vulnerabilities it holds is its foot.
+  const alert = (member ?? line.members[0])?.home === "security";
+  const foot = alert && content.cause ? plainTitle(content.cause) : undefined;
+  const lead = alert
+    ? step && <span>{plainTitle(step)}</span>
+    : (cause || step) && (
+        <>
+          {cause && <span>{plainTitle(cause)}</span>}
+          {cause && step && " "}
+          {step && <span>{plainTitle(step)}</span>}
+        </>
+      );
   const what = row.sub
     ? singular(plainTitle(line.what ?? line.headline))
     : plainTitle(line.what ?? line.headline);
@@ -384,6 +391,7 @@ function LineRow({
             tone={tone}
             lead={lead}
             groups={[{ lines: forkLines(line, row.pointer, items) }]}
+            foot={foot}
             ask={ask}
             services={services}
             pullRequests
@@ -396,6 +404,7 @@ function LineRow({
             tone={tone}
             lead={step && plainTitle(step)}
             groups={[{ lines: spread }]}
+            foot={foot}
             ask={ask}
             services={services}
           />
@@ -414,6 +423,7 @@ function LineRow({
             name={`${row.fork}: ${what}`}
             lead={lead}
             groups={[]}
+            foot={foot}
             ask={ask}
             services={services}
           />

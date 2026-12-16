@@ -171,3 +171,23 @@ it("an open card narrows to its pane and slides back inside its edge", async () 
   await act(async () => trigger()?.click());
   expect(body.style.translate).toBe("");
 });
+
+it("narrows a shown card again when the window narrows", async () => {
+  const width = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
+  let wide = 1200;
+  Object.defineProperty(document.documentElement, "clientWidth", {
+    configurable: true,
+    get: () => wide,
+  });
+  try {
+    await act(async () => trigger()?.click());
+    const body = container.querySelector<HTMLElement>(".row-card-body");
+    expect(body?.style.maxWidth).toBe("min(600px, 1184px)");
+    wide = 500;
+    await act(async () => window.dispatchEvent(new Event("resize")));
+    expect(body?.style.maxWidth).toBe("min(600px, 484px)");
+  } finally {
+    delete (document.documentElement as { clientWidth?: number }).clientWidth;
+    if (width) Object.defineProperty(Element.prototype, "clientWidth", width);
+  }
+});

@@ -17,6 +17,8 @@ import { type FocusEvent, type ReactNode, useEffect, useId, useLayoutEffect, use
 import { useOpenSelection } from "../../app/navigation.js";
 import { gapNames } from "../../components/evidence/today-gaps.js";
 import { plainTitle } from "../../text.js";
+import { usePendingRequests } from "../../threads/PendingRequests.js";
+import { onFork, type PendingRequest } from "../../threads/request-ownership.js";
 import { dayClock } from "../../time.js";
 import { type CardLine, RowCard } from "./Card.js";
 import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
@@ -232,6 +234,8 @@ export type ForkCell = {
   title?: string | undefined;
   /** What was not read, where the column's own source does not say. */
   gap?: string;
+  /** Requests threads opened that no sweep has read yet. */
+  pending?: boolean;
 };
 
 function stationCell(
@@ -371,7 +375,7 @@ function Cell({
   column,
   fork,
   fleet,
-  cell: { chip, value, quiet, age, unread, title, gap },
+  cell,
   pulls,
   services,
   above,
@@ -384,6 +388,7 @@ function Cell({
   services: ReadonlySet<string>;
   above: boolean;
 }) {
+  const { chip, value, quiet, age, unread, title, gap } = cell;
   let words: ReactNode = chip ? (
     <span className="forks-chip" data-tone={chip.tone}>
       {chip.glyph && (
@@ -404,6 +409,12 @@ function Cell({
       {value === "0" && <span className="visually-hidden"> open</span>}
     </span>
   );
+  if (cell.pending)
+    words = (
+      <span className="forks-pending" title="Opened by a thread, not yet in a sweep">
+        {value}
+      </span>
+    );
   if (column === "release" && age && !chip && !unread && !quiet)
     words = (
       <span className="forks-count" title={title}>
@@ -511,7 +522,13 @@ export function forkPulls(
         held.delete(url);
         lines.push(pull);
       }
-    if (column === "release") for (const line of lines) if (!line.what) line.what = "Release PR";
+    if (column === "release")
+      for (const line of lines)
+        if (!line.what) {
+          const title =
+            home?.releasePr?.url === line.links[0]?.url ? home?.releasePr?.title : undefined;
+          line.what = title ? plainTitle(title) : "Release PR";
+        }
     if (lines.length) pulls[column] = lines;
   }
   return pulls;
@@ -524,6 +541,33 @@ type HeldFocus = {
   column: string | undefined;
   href: string | null;
 };
+
+/** A fork's requests threads opened that no sweep has read yet, as dashed lines on its Other PRs card. */
+function pendingLines(
+  snapshot: ViewSnapshot,
+  fork: string,
+  pending: readonly PendingRequest[],
+): Pull[] {
+  return pending
+    .filter(
+      ({ thread, request }) => thread.thread.scope === fork && onFork(snapshot, fork, request),
+    )
+    .map(({ key, thread, request }) => {
+      const github = request.forge === "github";
+      return {
+        key,
+        links: [
+          {
+            kind: github ? "pr" : "mr",
+            label: `${github ? "PR #" : "MR !"}${request.requestNumber}`,
+            url: request.url,
+          },
+        ],
+        what: `${plainTitle(thread.thread.title ?? "Untitled thread")} · pending, not yet in a sweep`,
+        data: { "data-state": "pending", "data-request": request.url },
+      };
+    });
+}
 
 /** A pull request routed to its fork's row, focused the next time Forks marks that row. */
 let pendingPull: { fork: string; url: string } | null = null;
@@ -553,6 +597,7 @@ export function Forks({
   const section = useRef<HTMLElement>(null);
   const open = selection?.kind === "fork" ? selection.id : undefined;
   const focused = useRef<string | undefined>(undefined);
+  const requested = usePendingRequests(snapshot);
   useEffect(() => {
     if (!open) {
       focused.current = undefined;
@@ -636,8 +681,14 @@ export function Forks({
     const reading = readings.get(fork);
     if (!reading) return null;
     const { unread } = reading;
-    const cells = forkCells(snapshot, fleet, fork);
+    const pending = pendingLines(snapshot, fork, requested);
+    const counted = forkCells(snapshot, fleet, fork);
+    const cells =
+      pending.length && counted.other.quiet
+        ? { ...counted, other: { value: String(pending.length), unread: false, pending: true } }
+        : counted;
     const pulls = forkPulls(snapshot, fork);
+    if (pending.length) pulls.other = [...(pulls.other ?? []), ...pending];
     const marked = Object.values(cells).some((cell) => cell.unread);
     const above = order.indexOf(fork) >= order.length / 2;
     return (

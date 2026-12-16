@@ -162,3 +162,4 @@
 .row-card-foot > span {
   flex: 1;
 }
+.row-card-line[data-state="pending"] { outline: 1px dashed var(--border); outline-offset: 2px; border-radius: 4px; color: var(--text-muted); }

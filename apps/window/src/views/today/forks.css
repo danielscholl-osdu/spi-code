@@ -42,3 +42,4 @@
 .forks-scroll tbody[data-fork-group="quiet"] > tr:first-child > :is(th, td) { border-top: 2px solid var(--border); }
 .forks-scroll :is(td, th):has(.row-card[data-shown]) { position: relative; z-index: 5; }
 .forks-scroll tr[data-open] > :is(th, td) { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+.forks-pending { padding: 0 6px; border: 1px dashed var(--border-strong, var(--border)); border-radius: 999px; color: var(--text-muted); }

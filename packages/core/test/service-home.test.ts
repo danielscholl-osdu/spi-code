@@ -181,7 +181,12 @@ test("stations and doors partition open pull request identities", () => {
     ["other", [2, 7], 2],
     ["dependabot", [4], 1],
   ]);
-  expect(home.releasePr).toEqual({ number: release.number, url: release.url, age: "0s" });
+  expect(home.releasePr).toEqual({
+    number: release.number,
+    url: release.url,
+    title: release.title,
+    age: "0s",
+  });
   expect(home).not.toHaveProperty("next", expect.anything());
 });
 

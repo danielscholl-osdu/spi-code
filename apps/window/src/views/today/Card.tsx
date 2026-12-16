@@ -98,10 +98,23 @@ export function RowCard({
   useLayoutEffect(() => {
     const body = box.current?.querySelector<HTMLElement>(".row-card-body");
     if (!open || !body) return;
-    fitInside(body);
-    return () => {
+    const clear = () => {
       body.style.removeProperty("max-width");
       body.style.removeProperty("translate");
+    };
+    const fit = () => {
+      clear();
+      fitInside(body);
+    };
+    fit();
+    const pane = clipping(body);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : undefined;
+    observer?.observe(pane ?? document.documentElement);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", fit);
+      clear();
     };
   }, [open]);
   const inside = (node: EventTarget | null) =>
@@ -159,7 +172,9 @@ export function RowCard({
                   {line.links.map((link) => (
                     <span className="row-card-link" key={link.url}>
                       <LinkPill link={link} />
-                      {pullRequests && <RequestOwner url={link.url} compact />}
+                      {pullRequests && line.data?.["data-state"] !== "pending" && (
+                        <RequestOwner url={link.url} compact />
+                      )}
                     </span>
                   ))}
                 </span>
@@ -182,15 +197,23 @@ export function RowCard({
 
 const MARGIN = 8;
 
-/** The box a card must stay inside: its nearest ancestor that clips, else the window. */
-function clipBounds(from: HTMLElement) {
+/** A card's nearest ancestor that clips and has a width, if any. */
+function clipping(from: HTMLElement) {
   for (let node = from.parentElement; node; node = node.parentElement) {
     if (getComputedStyle(node).overflowX !== "visible") {
       const { left, right } = node.getBoundingClientRect();
-      if (right > left) return { left, right };
+      if (right > left) return node;
     }
   }
-  return { left: 0, right: document.documentElement.clientWidth || window.innerWidth };
+  return undefined;
+}
+
+/** The box a card must stay inside: its nearest ancestor that clips, else the window. */
+function clipBounds(from: HTMLElement) {
+  const pane = clipping(from)?.getBoundingClientRect();
+  return pane
+    ? { left: pane.left, right: pane.right }
+    : { left: 0, right: document.documentElement.clientWidth || window.innerWidth };
 }
 
 /** Narrows a card to its pane and slides it back inside when it would cross an edge. */
