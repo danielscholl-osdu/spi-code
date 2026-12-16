@@ -105,6 +105,10 @@
 .yours-row:hover {
   background: var(--surface-raised);
 }
+.yours-row[data-open] {
+  background: var(--surface-raised);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .yours-box > :is(.yours-row, .yours-line):first-child,
 .yours-box > .yours-line:first-child > .yours-row:first-child {
   border-top-left-radius: 9px;

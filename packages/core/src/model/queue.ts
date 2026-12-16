@@ -1177,20 +1177,14 @@ function releaseItems(
   return items;
 }
 
-// osdu-spi-stack's release PR is the maintainer's own move, a To do line like osdu-spi's release PR.
+// An open osdu-spi-stack release PR is always a To do line; its gate says what was not read.
 function stackReleaseItem(pr: PrFact, failures: Failure[], now: Date, context: CoreContext): QueueItem | undefined {
   if (pr.draft) return undefined;
-  const failed = failures.find((failure) => !failure.hidden && failure.cls !== "POLICY");
-  if (!failed && !templatePrGateRead(pr)) return undefined;
-  const ready =
-    !pr.checksCut &&
-    prVerdict(pr) === "green" &&
-    ["APPROVED", "REVIEW_REQUIRED"].includes(pr.reviewDecision ?? "");
   return {
     id: `stack-release:${pr.number}`,
     kind: "stack-release",
     prClass: "release",
-    rung: failed || ready ? 1 : 2,
+    rung: 1,
     scope: repoName(pr.repo, context),
     text: `${CLASS_LABEL.release} #${pr.number} ${pr.title} · ${templatePrState(pr, failures)}`,
     prTitle: pr.title,

@@ -217,19 +217,23 @@ function forksCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
     }
     return {
       label,
-      lines: [...byFork.values()].map(({ fork, held }) => {
-        const whats = [
-          ...new Set(held.flatMap(({ what }) => (what && what !== label ? [what] : []))),
-          ...(fork.notRead ? ["not read whole"] : []),
-        ];
-        return {
-          key: `${label ?? ""}/${fork.fork}`,
-          fork: fork.fork,
-          links: held.map(pullLink),
-          what: whats.join(", ") || undefined,
-          note: held.length === 1 ? ageInOneUnit(held[0]?.age) : undefined,
-        };
-      }),
+      // One line per PR so each keeps its age; a fork's name heads only its first.
+      lines: [...byFork.values()].flatMap(({ fork, held }) =>
+        held.map((pull, at) => {
+          const whats = [
+            ...(pull.what && pull.what !== label ? [pull.what] : []),
+            ...(at === 0 && fork.notRead ? ["not read whole"] : []),
+          ];
+          return {
+            key: `${label ?? ""}/${fork.fork}/${pull.id}`,
+            fork: fork.fork,
+            ...(at > 0 ? { name: "" } : {}),
+            links: [pullLink(pull)],
+            what: whats.join(", ") || undefined,
+            note: ageInOneUnit(pull.age),
+          };
+        }),
+      ),
     };
   });
 }

@@ -65,9 +65,15 @@ const down = (target: Element | null) =>
 
 it("hides its card until hover, focus or a click pins it", async () => {
   expect(shown()).toBe(false);
-  expect(css).toMatch(
-    /\.row-card:is\(:hover, :focus-within, \[data-pinned\]\) \.row-card-body \{\s*display: grid;/,
-  );
+  await act(async () => box()?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+  expect(shown()).toBe(true);
+  await act(async () => box()?.dispatchEvent(new PointerEvent("pointerout", { bubbles: true })));
+  expect(shown()).toBe(false);
+  await act(async () => trigger()?.focus());
+  expect(shown()).toBe(true);
+  expect(trigger()?.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => container.querySelector<HTMLButtonElement>(".elsewhere")?.focus());
+  expect(shown()).toBe(false);
   await act(async () => trigger()?.click());
   expect(box()?.hasAttribute("data-pinned")).toBe(true);
   expect(trigger()?.getAttribute("aria-expanded")).toBe("true");
@@ -91,4 +97,43 @@ it("stays pinned on a press inside it and unpins on a press outside", async () =
   expect(box()?.hasAttribute("data-pinned")).toBe(true);
   await down(container.querySelector(".elsewhere"));
   expect(box()?.hasAttribute("data-pinned")).toBe(false);
+});
+
+it("Escape closes a focused card, though focus stays on its trigger, until focus comes back", async () => {
+  await act(async () => trigger()?.focus());
+  expect(shown()).toBe(true);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  });
+  expect(document.activeElement).toBe(trigger());
+  expect(shown()).toBe(false);
+  expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => container.querySelector<HTMLButtonElement>(".elsewhere")?.focus());
+  await act(async () => trigger()?.focus());
+  expect(shown()).toBe(true);
+});
+
+it("a press on empty space outside closes a pinned card while focus stays on its trigger", async () => {
+  await act(async () => trigger()?.focus());
+  await act(async () => trigger()?.click());
+  expect(shown()).toBe(true);
+  await down(document.body);
+  expect(document.activeElement).toBe(trigger());
+  expect(box()?.hasAttribute("data-pinned")).toBe(false);
+  expect(shown()).toBe(false);
+  expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("an open card narrows to its pane and slides back inside its edge", async () => {
+  const pane = container;
+  pane.style.overflowX = "auto";
+  pane.getBoundingClientRect = () => DOMRect.fromRect({ x: 300, y: 0, width: 600, height: 800 });
+  const body = container.querySelector<HTMLElement>(".row-card-body");
+  if (!body) throw new Error("The card has its body");
+  body.getBoundingClientRect = () => DOMRect.fromRect({ x: 250, y: 40, width: 400, height: 100 });
+  await act(async () => trigger()?.click());
+  expect(body.style.maxWidth).toBe("min(600px, 584px)");
+  expect(body.style.translate).toBe("58px 0");
+  await act(async () => trigger()?.click());
+  expect(body.style.translate).toBe("");
 });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Link } from "@spi-code/contracts";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { type Ask, AskAboutThis } from "../../threads/AskAboutThis.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
@@ -23,7 +23,7 @@ export type CardGroup = { label?: string | undefined; lines: readonly CardLine[]
 
 /**
  * A row's trigger and the card it shows on hover, on keyboard focus and, pinned, on click. The card
- * stays while the pointer or focus is inside it; Escape or a press outside unpins it.
+ * stays while the pointer or focus is inside it; Escape or a press outside closes it.
  */
 export function RowCard({
   trigger,
@@ -57,18 +57,30 @@ export function RowCard({
   pullRequests?: boolean;
 }) {
   const [pinned, setPinned] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  // Escape or a press outside closes the card even while focus stays on its trigger, until the
+  // pointer or focus enters again.
+  const [dismissed, setDismissed] = useState(false);
+  const open = pinned || (!dismissed && (hovered || focused));
   const box = useRef<HTMLSpanElement>(null);
+  const returning = useRef(false);
   const id = useId();
   useEffect(() => {
-    if (!pinned) return;
+    if (!open) return;
     const down = (event: PointerEvent) => {
-      if (!box.current?.contains(event.target as Node)) setPinned(false);
+      if (box.current?.contains(event.target as Node)) return;
+      setPinned(false);
+      setDismissed(true);
     };
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       setPinned(false);
+      setDismissed(true);
+      returning.current = true;
       box.current?.querySelector<HTMLButtonElement>(".row-card-trigger")?.focus();
+      returning.current = false;
     };
     document.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", key);
@@ -76,24 +88,50 @@ export function RowCard({
       document.removeEventListener("pointerdown", down, true);
       window.removeEventListener("keydown", key);
     };
-  }, [pinned]);
+  }, [open]);
+  useLayoutEffect(() => {
+    const body = box.current?.querySelector<HTMLElement>(".row-card-body");
+    if (!open || !body) return;
+    fitInside(body);
+    return () => {
+      body.style.removeProperty("max-width");
+      body.style.removeProperty("translate");
+    };
+  }, [open]);
+  const inside = (node: EventTarget | null) =>
+    node instanceof Node && (box.current?.contains(node) ?? false);
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: tracks hover and focus for the card; the trigger is the control
     <span
       ref={box}
       className="row-card"
       data-pinned={pinned || undefined}
+      data-shown={open || undefined}
       data-above={above || undefined}
       data-end={end || undefined}
+      onPointerEnter={() => {
+        setHovered(true);
+        setDismissed(false);
+      }}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={(event) => {
+        setFocused(true);
+        if (!returning.current && !inside(event.relatedTarget)) setDismissed(false);
+      }}
+      onBlur={(event) => {
+        if (!inside(event.relatedTarget)) setFocused(false);
+      }}
     >
       <button
         type="button"
         className={pill ? "row-card-trigger row-card-pill" : "row-card-trigger"}
         data-tone={tone}
-        aria-expanded={pinned}
+        aria-expanded={open}
         aria-controls={id}
         aria-label={name}
         onClick={(event) => {
           event.stopPropagation();
+          setDismissed(pinned);
           setPinned(!pinned);
         }}
       >
@@ -134,4 +172,33 @@ export function RowCard({
       </span>
     </span>
   );
+}
+
+const MARGIN = 8;
+
+/** The box a card must stay inside: its nearest ancestor that clips, else the window. */
+function clipBounds(from: HTMLElement) {
+  for (let node = from.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX !== "visible") {
+      const { left, right } = node.getBoundingClientRect();
+      if (right > left) return { left, right };
+    }
+  }
+  return { left: 0, right: document.documentElement.clientWidth || window.innerWidth };
+}
+
+/** Narrows a card to its pane and slides it back inside when it would cross an edge. */
+function fitInside(body: HTMLElement) {
+  const bounds = clipBounds(body);
+  const room = bounds.right - bounds.left - 2 * MARGIN;
+  if (room <= 0) return;
+  body.style.maxWidth = `min(600px, ${room}px)`;
+  const { left, right } = body.getBoundingClientRect();
+  const shift =
+    left < bounds.left + MARGIN
+      ? bounds.left + MARGIN - left
+      : right > bounds.right - MARGIN
+        ? bounds.right - MARGIN - right
+        : 0;
+  if (shift) body.style.translate = `${Math.round(shift)}px 0`;
 }

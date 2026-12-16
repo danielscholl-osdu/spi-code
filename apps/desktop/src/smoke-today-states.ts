@@ -445,27 +445,41 @@ function plainGroup(snapshot: ViewSnapshot) {
   return line;
 }
 
-/** Opens the group in place and checks it draws one subrow per member, in core's order. */
+/**
+ * Pins the group's Where card and checks it lists one line per member, in core's order, with the row
+ * itself never opening.
+ */
 async function openGroup(context: TodayCaptureContext, snapshot: ViewSnapshot) {
   const { window, rendered } = context;
   const line = plainGroup(snapshot);
   const group = `document.querySelector('.today .yours-line[data-line="${line.id}"]')`;
-  await window.webContents.executeJavaScript(
-    `${group}.querySelector(".yours-row:not(.yours-row--sub) .yours-what button").click()`,
-  );
+  const card = `${group}?.querySelector(".yours-where .row-card")`;
+  await window.webContents.executeJavaScript(`${card}.querySelector(".row-card-trigger").click()`);
   await rendered(
-    `${group}?.matches("[data-expanded]") && ${group}.querySelector(".yours-row--sub")`,
+    `(() => { const card = ${card}; const body = card?.querySelector(".row-card-body");
+      return !!card?.matches("[data-pinned][data-shown]") && !!body && getComputedStyle(body).display !== "none" &&
+        card.querySelector(".row-card-trigger").getAttribute("aria-expanded") === "true"; })()`,
   );
-  const subrows: { id: string; fork: string }[] = await window.webContents.executeJavaScript(
-    `[...${group}.querySelectorAll(".yours-row--sub")].map(row => ({
-      id: row.dataset.itemId ?? "",
-      fork: row.querySelector(".yours-where")?.textContent.trim() ?? "",
-    }))`,
+  const drawn: { lines: { id: string; fork: string }[]; rows: number; opened: boolean } =
+    await window.webContents.executeJavaScript(
+      `(() => ({
+        lines: [...${card}.querySelectorAll(".row-card-line")].map(row => ({
+          id: row.dataset.itemId ?? "",
+          fork: row.dataset.fork ?? "",
+        })),
+        rows: ${group}.querySelectorAll(".yours-row").length,
+        opened: !!${group}.querySelector(".yours-body, .opened-body, [data-expanded]"),
+      }))()`,
+    );
+  assert.deepEqual(
+    drawn.lines,
+    line.members.filter(({ fork }) => fork !== "fleet").map(({ id, fork }) => ({ id, fork })),
+    `Group ${line.id}'s card lists one line per member`,
   );
   assert.deepEqual(
-    subrows,
-    line.members.map(({ id, fork }) => ({ id, fork })),
-    `Opened group ${line.id} draws one subrow per member`,
+    { rows: drawn.rows, opened: drawn.opened },
+    { rows: 1, opened: false },
+    `Group ${line.id} stays one row that never opens in place`,
   );
 }
 
@@ -481,7 +495,7 @@ function blockedDue(_calm: ViewSnapshot, busy: ViewSnapshot) {
 
 const BLOCKED_DUE = `document.querySelector('.today [data-section=blocked] .yours-due[data-tone="bad"]')`;
 const BLOCKED_HEAD =
-  "document.querySelector('.today [data-section=blocked] .yours-what .yours-head-button')";
+  "document.querySelector('.today [data-section=blocked] .yours-what .row-card-trigger')";
 
 /** Tabs to the red chip from its row's headline and checks its reason shows on focus. */
 async function focusDue(context: TodayCaptureContext) {
@@ -786,7 +800,10 @@ function emptyPartlyRead(calm: ViewSnapshot): ViewSnapshot {
   return ViewSnapshotSchema.parse(snapshot);
 }
 
-/** Every row of Automation, Backlog and Activity draws its parts, its numbers on one edge. */
+/**
+ * Every row of Automation, Backlog and Activity draws its parts, its numbers on one edge; a row
+ * across forks, or one whose PRs were not read, may leave Open empty.
+ */
 async function assertLowerRows(
   context: TodayCaptureContext,
   centre: string,
@@ -801,7 +818,11 @@ async function assertLowerRows(
       if (!rows.length) faults.push(id + " draws no row");
       for (const row of rows) {
         const name = id + " " + (row.querySelector(".yours-what")?.textContent ?? "");
-        for (const part of [".today-tile svg", ".yours-where", ".yours-what", ".yours-n1 b", ".yours-n1 > span", ".yours-open > *"])
+        // A Backlog row across forks has its "n forks" card in Where, and one whose PRs were not read
+        // has none to open; either may leave Open empty.
+        const across = !!row.querySelector(".yours-where .row-card-pill");
+        const unread = !!row.querySelector(".yours-when > .today-gap");
+        for (const part of [".today-tile svg", ".yours-where", ".yours-what", ".yours-n1 b", ".yours-n1 > span", ...(across || unread ? [] : [".yours-open > *"])])
           if (!visible(row.querySelector(part))) faults.push(name + " does not draw " + part);
         const mark = row.querySelector(".yours-when > .today-gap");
         const cell = mark?.parentElement;
@@ -911,16 +932,9 @@ async function assertTodayRowBounds(
 ) {
   const expected = (snapshot.briefing.lines ?? []).map((line) => {
     const single = line.members.length === 1 && !line.rollout ? line.members[0] : undefined;
-    const dispatch = line.rollout?.tally?.find(({ state }) => state === "to-dispatch")?.forks;
-    const forks = single
-      ? []
-      : dispatch?.length
-        ? dispatch
-        : [...new Set(line.members.map(({ fork }) => fork))].filter((fork) => fork !== "fleet");
     const source = line.detail ?? line.proved;
     const detail = [
-      ...(source && source !== forks.join(", ") ? [source] : []),
-      ...(forks.length ? [forks.join(", ")] : []),
+      ...(source ? [source] : []),
       ...(single?.ids.some((id) => id.startsWith("port:")) ? ["counted on Upstream"] : []),
     ].join(" · ");
     return {
@@ -942,7 +956,7 @@ async function assertTodayRowBounds(
   const faults: string[] = await context.window.webContents.executeJavaScript(`(() => {
     const expected = ${JSON.stringify(expected)};
     const faults = [];
-    const rows = [...document.querySelectorAll(".today .yours-row:not(.yours-row--sub)")];
+    const rows = [...document.querySelectorAll(".today .yours-row")];
     const visible = (part) => {
       if (!part) return false;
       const style = getComputedStyle(part);
@@ -987,7 +1001,8 @@ async function assertTodayRowBounds(
         if (whereName.scrollWidth <= whereName.clientWidth)
           faults.push(row.id + " long Where fixture does not overflow");
       }
-      const head = required.what?.querySelector(".yours-head-button")?.textContent?.trim() ?? "";
+      const head = (required.what?.querySelector(":scope > .row-card > .row-card-trigger") ??
+        required.what?.querySelector(":scope > :not(small)"))?.textContent?.trim() ?? "";
       if (head !== row.what) faults.push(row.id + " What changed from " + row.what + " to " + head);
       const detail = required.what?.querySelector("small")?.textContent?.trim() ?? "";
       if (detail !== row.detail)

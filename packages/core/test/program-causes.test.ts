@@ -74,14 +74,17 @@ const release309 = () => {
   if (!release) throw new Error("8 Dec has #309");
   return clone(release);
 };
-const templateCounts = (lines: ReturnType<typeof project>["lines"]) =>
-  todayCounts({
-    lines: lines.filter(
-      (line) =>
-        line.members.some(({ home }) => home === "engineering") &&
-        line.members.every(({ home }) => home === "engineering"),
-    ),
-  });
+const homeCounts =
+  (home: "engineering" | "environment") => (lines: ReturnType<typeof project>["lines"]) =>
+    todayCounts({
+      lines: lines.filter(
+        (line) =>
+          line.members.some((member) => member.home === home) &&
+          line.members.every((member) => member.home === home),
+      ),
+    });
+const templateCounts = homeCounts("engineering");
+const stackCounts = homeCounts("environment");
 
 type Gate = ReturnType<typeof templatePrGate>;
 type GateCase = {
@@ -323,16 +326,16 @@ describe("the agreed program PR gate table", () => {
       if (row === "R4" || row === "R6") {
         expect(stackObject, `${row} is held by Stack's release-red row`).toBeUndefined();
         expect(stackAction, `${row} has no stack release action`).toBeUndefined();
-      } else if (!queued) {
+      } else if (row === "R3") {
         expect(stackObject, `${row} Stack Backlog`).toEqual(expected);
         expect(stackAction, `${row} has no stack release action`).toBeUndefined();
       } else {
-        if (stackObject) expect(stackObject, `${row} Stack Backlog`).toEqual(expected);
+        expect(stackObject, `${row} is not in Stack's Backlog`).toBeUndefined();
         expect(stackAction?.gate, `${row} stack release action`).toEqual(expected);
-        const stackLine = holding(stackProjected.lines, backlogPr.url);
-        if (stackLine)
-          expect(stackLine.members[0]?.gate, `${row} projected stack release`).toEqual(expected);
-        else expect(stackObject, `${row} Stack Backlog`).toEqual(expected);
+        expect(
+          holding(stackProjected.lines, backlogPr.url)?.members[0]?.gate,
+          `${row} projected stack release`,
+        ).toEqual(expected);
       }
 
       const bump = {
@@ -477,53 +480,50 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     [STACK_REPO, "release"],
     [STACK_REPO, "dependabot"],
     [STACK_REPO, "other"],
-  ] as const)("keeps %s's %s PR in its class row, including drafts", (repo, kind) => {
-    const base = release309();
-    const pr = {
-      ...base,
-      repo,
-      number: kind === "release" ? 901 : kind === "dependabot" ? 902 : 903,
-      draft: kind === "other",
-      title:
-        kind === "release"
-          ? "chore: release 2.1.0"
-          : kind === "dependabot"
-            ? "Bump a dependency"
-            : "Draft: carry a change",
-      head:
-        kind === "release"
-          ? "release-please--branches--main"
-          : kind === "dependabot"
-            ? "dependabot/maven/dependency-1234"
-            : "feature/provider-change",
-      author:
-        kind === "release"
-          ? "app/osdu-spi-automation"
-          : kind === "dependabot"
-            ? "app/dependabot"
-            : "octocat",
-      labels: kind === "release" ? ["autorelease: pending"] : [],
-      url: `https://github.com/${repo}/pull/${kind === "release" ? 901 : kind === "dependabot" ? 902 : 903}`,
-    };
-    const row = project(facts1208([pr])).causes.rows.find(
-      ({ repository, kind: rowKind }) => repository === repo && rowKind === kind,
-    );
-    expect(objects(row ?? { forks: [] })).toContain(pr.url);
-  });
+  ] as const)(
+    "keeps %s's %s PR in its class row, including drafts (an open stack release is To do)",
+    (repo, kind) => {
+      const base = release309();
+      const pr = {
+        ...base,
+        repo,
+        number: kind === "release" ? 901 : kind === "dependabot" ? 902 : 903,
+        draft: kind === "other" || (repo === STACK_REPO && kind === "release"),
+        title:
+          kind === "release"
+            ? "chore: release 2.1.0"
+            : kind === "dependabot"
+              ? "Bump a dependency"
+              : "Draft: carry a change",
+        head:
+          kind === "release"
+            ? "release-please--branches--main"
+            : kind === "dependabot"
+              ? "dependabot/maven/dependency-1234"
+              : "feature/provider-change",
+        author:
+          kind === "release"
+            ? "app/osdu-spi-automation"
+            : kind === "dependabot"
+              ? "app/dependabot"
+              : "octocat",
+        labels: kind === "release" ? ["autorelease: pending"] : [],
+        url: `https://github.com/${repo}/pull/${kind === "release" ? 901 : kind === "dependabot" ? 902 : 903}`,
+      };
+      const row = project(facts1208([pr])).causes.rows.find(
+        ({ repository, kind: rowKind }) => repository === repo && rowKind === kind,
+      );
+      expect(objects(row ?? { forks: [] })).toContain(pr.url);
+    },
+  );
 
-  test("osdu-spi-stack's release PR and two Dependabot PRs get rows of their own; the fork row counts forks only", () => {
-    const { causes } = project(facts1208());
+  test("osdu-spi-stack's two Dependabot PRs get a row of their own and its release PR is To do; the fork row counts forks only", () => {
+    const { causes, lines } = project(facts1208());
     const stack = causes.rows.filter(({ repository }) => repository === STACK_REPO);
+    expect(holding(lines, "https://github.com/Azure/osdu-spi-stack/pull/529")?.section).toBe(
+      "waiting",
+    );
     expect(stack).toMatchObject([
-      {
-        id: `release:${STACK_REPO}`,
-        kind: "release",
-        count: 1,
-        forkCount: 0,
-        home: "environment",
-        detail: "chore: release 2.2.0",
-        forks: [{ fork: "osdu-spi-stack", group: "program", objects: [{ label: "PR #529" }] }],
-      },
       {
         id: `dependabot:${STACK_REPO}`,
         kind: "dependabot",
@@ -678,21 +678,47 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     });
   });
 
-  test("the program PRs add nothing to To do, and no PR sits on two rows or on a row and a line", () => {
+  test("the program PRs add only osdu-spi-stack's release PR to To do, and no PR sits on two rows or on a row and a line", () => {
     const without = project(facts1208([]));
     const { causes, lines } = project(facts1208());
     const waiting = (held: typeof lines) =>
       held.filter(({ section }) => section === "waiting").flatMap(({ members }) => members.length);
-    expect(waiting(lines)).toEqual(waiting(without.lines));
+    expect(waiting(lines)).toEqual([...waiting(without.lines), 1]);
     const urls = causes.rows.flatMap(objects);
     expect(new Set(urls).size).toBe(urls.length);
     const held = lineUrls(lines);
     expect(urls.filter((url) => held.has(url))).toEqual([]);
     for (const { url } of recorded.prs)
-      expect(urls.filter((found) => found === url)).toHaveLength(1);
+      expect(urls.filter((found) => found === url).length + (held.has(url) ? 1 : 0)).toBe(1);
   });
 
-  test("of two release PRs on one program repository, the green one is Backlog and the red one the release-red line", () => {
+  test("#529 as recorded, its review decision not read, is one To do on Overview and Stack with its gate not read", () => {
+    const [release] = recorded.prs;
+    if (release?.number !== 529 || release.reviewDecision !== undefined)
+      throw new Error("8 Dec has #529 with no review decision read");
+    const without = project(facts1208(recorded.prs.filter((pr) => pr !== release)));
+    const { causes, lines } = project(facts1208());
+    const line = holding(lines, release.url);
+    expect(line).toMatchObject({
+      section: "waiting",
+      what: "Release 2.2.0",
+      members: [
+        {
+          home: "environment",
+          fork: "osdu-spi-stack",
+          gate: { state: "unread", text: "Gate not read" },
+        },
+      ],
+    });
+    expect(
+      lines.filter((held) => held.members.some((m) => m.primary?.url === release.url)),
+    ).toHaveLength(1);
+    expect(causes.rows.flatMap(objects)).not.toContain(release.url);
+    expect(todayCounts({ lines }).waiting).toBe(todayCounts({ lines: without.lines }).waiting + 1);
+    expect(stackCounts(lines).waiting).toBe(stackCounts(without.lines).waiting + 1);
+  });
+
+  test("of two release PRs on one program repository, the green one is To do and the red one the release-red line", () => {
     const [release] = recorded.prs;
     if (!release) throw new Error("8 Dec has #529");
     const red: PrFact = {
@@ -705,7 +731,10 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     };
     const { causes, lines } = project(facts1208([release, red]));
     const backlog = causes.rows.filter(({ kind }) => kind === "release").flatMap(objects);
-    expect(backlog.filter((url) => url.includes(STACK_REPO))).toEqual([release.url]);
+    expect(backlog.filter((url) => url.includes(STACK_REPO))).toEqual([]);
+    expect(holding(lines, release.url)?.members.map(({ id }) => id)).toEqual([
+      `stack-release:${release.number}`,
+    ]);
     const member = lines
       .flatMap((line) => line.members.map((m) => ({ section: line.section, ...m })))
       .find(({ id }) => id === `release-red:${STACK_REPO}#530`);
@@ -716,7 +745,6 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
       steps: ["Open the failed check on GitHub; SPI Code could not read its job."],
       evidence: { notRead: [`${release.checks[0]?.name} job`] },
     });
-    expect([...lineUrls(lines)].filter((url) => url === release.url)).toEqual([]);
   });
 
   test("a red release whose failed job was not read says cause not read beside its check on a program row, not on a fork's", () => {
@@ -739,7 +767,7 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     expect(forkLine).not.toHaveProperty("detail");
   });
 
-  test("a release PR whose failed check was retried and is running again is read by its latest check, so Backlog", () => {
+  test("a release PR whose failed check was retried and is running again is read by its latest check, so To do with checks running", () => {
     const [release] = recorded.prs;
     if (!release) throw new Error("8 Dec has #529");
     const [first] = release.checks;
@@ -752,27 +780,27 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
         ...release.checks.slice(1),
       ],
     };
-    const { causes } = project(facts1208([retried]));
-    expect(causes.rows.find(({ id }) => id === `release:${STACK_REPO}`)).toMatchObject({
-      count: 1,
-    });
+    const { lines } = project(facts1208([retried]));
+    expect(holding(lines, release.url)?.members).toMatchObject([
+      { id: `stack-release:${release.number}`, gate: { state: "running" } },
+    ]);
   });
 
   test("a program release PR carries when it opened only when the time was read; a fork's never does", () => {
-    const { causes } = project(facts1208());
+    const { causes, lines } = project(facts1208());
     const since = (repository?: string) =>
       causes.rows
         .filter((row) => row.kind === "release" && row.repository === repository)
         .flatMap(({ forks }) => forks.flatMap((fork) => fork.objects.map((o) => o.since)));
-    expect(since(STACK_REPO)).toEqual(["2026-12-08T20:36:04Z"]);
+    expect(holding(lines, recorded.prs[0]?.url ?? "")?.members[0]?.since).toBe(
+      "2026-12-08T20:36:04Z",
+    );
     expect(since(undefined).length).toBeGreaterThan(0);
     expect(since(undefined).every((at) => at === undefined)).toBe(true);
     const [release] = recorded.prs;
     if (!release) throw new Error("8 Dec has #529");
-    const { causes: unread } = project(facts1208([{ ...release, createdAt: "not read" }]));
-    expect(
-      unread.rows.find(({ id }) => id === `release:${STACK_REPO}`)?.forks[0]?.objects[0],
-    ).not.toHaveProperty("since");
+    const { lines: unread } = project(facts1208([{ ...release, createdAt: "not read" }]));
+    expect(holding(unread, release.url)?.members[0]).not.toHaveProperty("since");
   });
 });
 
@@ -788,7 +816,7 @@ describe("a program repository's list not read whole", () => {
     stack(facts).openPrs = 5;
     const rows = project(facts).causes.rows.filter(({ repository }) => repository === STACK_REPO);
     expect(rows.map(({ kind, count, forks }) => [kind, count, forks[0]?.notRead])).toEqual([
-      ["release", 1, true],
+      ["release", 0, true],
       ["dependabot", 2, true],
       ["other", 0, true],
     ]);
@@ -997,7 +1025,7 @@ describe("a program repository's labels and checks not read whole", () => {
     );
     expect(rows.flatMap(objects)).not.toContain(cut.url);
     expect(rows.map(({ kind, count, forks }) => [kind, count, forks[0]?.notRead])).toEqual([
-      ["release", 1, true],
+      ["release", 0, true],
       ["dependabot", 2, true],
       ["other", 0, true],
     ]);
@@ -1040,8 +1068,8 @@ describe("a program repository's labels and checks not read whole", () => {
     expect(read([approved]).line).toBeDefined();
     expect(read([{ ...approved, checksCut: true }])).toEqual({
       ready: [],
-      rung: 2,
-      line: undefined,
+      rung: 1,
+      line: `waiting:stack-release:${release.number}`,
     });
   });
 });

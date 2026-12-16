@@ -306,8 +306,8 @@ async function sizeCentre(
 }
 
 /**
- * Today on the calm, busy and bad mornings at each width and appearance, with its first row opened
- * in place, and busy with Sync PR pressed, each captured as the whole frame so blocks
+ * Today on the calm, busy and bad mornings at each width and appearance, with its first row's card
+ * pinned, and busy with Sync PR pressed, each captured as the whole frame so blocks
  * below the window's fold are in the image.
  */
 export async function captureMornings(
@@ -344,14 +344,17 @@ export async function captureMornings(
         let opened: string | undefined;
         if (surface.open) {
           await window.webContents.executeJavaScript(
-            'document.querySelector(".today [data-section] .yours-row .yours-what button").click()',
+            '(document.querySelector(".today [data-section] .yours-row .yours-what .row-card-trigger") ?? document.querySelector(".today [data-section] .yours-row .yours-where .row-card-trigger")).click()',
           );
           await rendered(
-            'document.querySelector(".today .yours-row[data-open] + .yours-body[data-open] .opened-body")',
+            `(() => { const card = document.querySelector(".today .yours-row .row-card[data-pinned][data-shown]");
+              const body = card?.querySelector(".row-card-body");
+              return !!body && getComputedStyle(body).display !== "none" && body.getBoundingClientRect().height > 0 &&
+                card.querySelector(".row-card-trigger").getAttribute("aria-expanded") === "true" &&
+                !document.querySelector(".today .yours-body, .today .opened-body, .today [data-expanded]"); })()`,
           );
           opened = await window.webContents.executeJavaScript(
-            `(() => { const button = document.querySelector(".today .yours-row[data-open] .yours-what button");
-              return button.getAttribute("aria-label") ?? button.textContent.trim(); })()`,
+            'document.querySelector(".today .yours-row .row-card[data-pinned] .row-card-trigger").getAttribute("aria-label")',
           );
         }
         await assertLabelsInside(window, `Today ${surface.id} at ${viewportWidth}`);

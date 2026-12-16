@@ -66,15 +66,15 @@ function snapshotAt(path: string) {
 }
 
 describe("Today's situation lines", () => {
-  test("16 Nov has 12 lines and 19 members, and all mornings put the same members in fork homes", () => {
-    expect(lines).toHaveLength(12);
-    expect(lines.flatMap((line) => line.members)).toHaveLength(19);
+  test("16 Nov has 13 lines and 20 members, and all mornings put the same members in fork homes", () => {
+    expect(lines).toHaveLength(13);
+    expect(lines.flatMap((line) => line.members)).toHaveLength(20);
     expect(
       lines.filter((line) => line.section === "blocked").flatMap((l) => l.members),
     ).toHaveLength(3);
     expect(
       lines.filter((line) => line.section === "waiting").flatMap((l) => l.members),
-    ).toHaveLength(16);
+    ).toHaveLength(17);
     expect(
       lines
         .flatMap(({ members }) => members)

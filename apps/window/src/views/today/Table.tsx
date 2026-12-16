@@ -282,6 +282,17 @@ function forkLines(line: TodayLine, pointer: string, items: readonly FocusItem[]
   ];
 }
 
+/** One row's forks on its card, when its one member covers several, as one alert does. */
+function spreadLines(line: TodayLine, member: TodayMember): CardLine[] {
+  const forks = [...new Set(line.forks ?? [])].filter((fork) => fork !== "fleet");
+  if (forks.length < 2) return [];
+  return forks.map((fork) => ({
+    key: fork,
+    fork,
+    links: member.primary?.url.includes(`-${fork}/`) ? [member.primary] : [],
+  }));
+}
+
 const singular = (what: string) => what.replace(/(PR|Issue|Alert)s$/, "$1");
 
 function LineRow({
@@ -323,6 +334,7 @@ function LineRow({
   if (!member) delete content.primary;
   const ask = useAskAbout(askTarget(content));
   const step = stepOf(line, member);
+  const spread = member && !row.sub ? spreadLines(line, member) : [];
   // A Maintenance row with no step of its own already says its age and that nothing is running.
   const restated =
     line.members.some(({ id }) => id === "stack:maintenance") && line.detail !== line.steps[0];
@@ -375,6 +387,17 @@ function LineRow({
             ask={ask}
             services={services}
             pullRequests
+          />
+        ) : spread.length > 0 ? (
+          <RowCard
+            pill
+            trigger={where}
+            name={`${plainTitle(line.what ?? line.headline)}: ${where}`}
+            tone={tone}
+            lead={step && plainTitle(step)}
+            groups={[{ lines: spread }]}
+            ask={ask}
+            services={services}
           />
         ) : (
           <ForkName fork={where} services={services} />

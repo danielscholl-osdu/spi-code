@@ -81,6 +81,7 @@ export function backlogSection(input: ViewInput, causes: Causes): TabSection | u
         [{ id: "open", rows: bumps.map(({ row: { from: _, ...row } }) => row) }],
         foldWhat(part, bumps.flatMap(({ open }) => (open ? [open] : []))),
         [{ count: { n: bumps.length, atLeast: false }, word: "open" }, ...(failing ? [{ count: { ...ONE, n: failing }, word: "failing" }] : [])],
+        "oldest",
       ),
       ...(from ? { from } : {}),
     };

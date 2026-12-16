@@ -66,7 +66,7 @@ const HELD = `(() => {
     /^Refresh v\\S+ failed \\d\\d:\\d\\d, at Wait for Flux/.test(why) &&
     document.querySelector(".place-tab-actions .env-version")?.textContent === "v0.35.3" &&
     !document.querySelector(".environment :is(.repository-facts-line, .place-item, .scope-threads)") &&
-    row?.querySelector(".yours-head-button")?.textContent === "Refresh v0.35.3 failed and holds the environment in maintenance" &&
+    (row?.querySelector(".yours-what > .row-card > .row-card-trigger") ?? row?.querySelector(".yours-what > :not(small)"))?.textContent === "Refresh v0.35.3 failed and holds the environment in maintenance" &&
     /^Fix the cause in Wait for Flux/.test(row.querySelector(".yours-what small")?.textContent ?? "");
 })()`;
 
@@ -91,16 +91,17 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
     );
     if (name === "stuck") {
       await window.webContents.executeJavaScript(
-        `document.querySelector('${ROW} button[aria-expanded]')?.click()`,
+        `document.querySelector('${ROW} .yours-what .row-card-trigger')?.click()`,
       );
+      const card = `document.querySelector('${ROW} .row-card[data-pinned][data-shown] .row-card-body')`;
       await rendered(
-        `document.querySelector(".today .opened-body")?.textContent.includes("Fix the cause in teardown, step spi down, then re-dispatch Reset.") &&
-          !document.querySelector(".today .opened-body").textContent.includes("with nothing running")`,
+        `${card}?.textContent.includes("Fix the cause in teardown, step spi down, then re-dispatch Reset.") &&
+          !${card}.textContent.includes("with nothing running")`,
       );
       assert.equal(
         await window.webContents.executeJavaScript(raw),
         false,
-        "Today's opened held row draws no raw time",
+        "Today's held row and its card draw no raw time",
       );
     }
     await captureTodayFrame(context, join(output, `today-reset-${name}-1440-light.png`));

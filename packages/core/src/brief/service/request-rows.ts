@@ -67,15 +67,16 @@ export const inOrder = (a: Open, b: Open) => {
   return partA - partB || humanA - humanB || b.number - a.number;
 };
 
-/** Several requests of one part as the one row that folds them. */
+/** Several requests of one part as the one row that folds them, dated by its newest or its oldest. */
 export function foldRow(
   id: string, part: Open["part"], groups: readonly Group[], what: string, status: ServiceRow["status"],
+  dating: "newest" | "oldest" = "newest",
 ): ServiceRow {
   const rows = groups.flatMap((group) => group.rows);
-  const [first] = [...rows].sort(newest);
+  const at = dating === "oldest" ? oldestOf(rows.map((row) => row.at)) : [...rows].sort(newest)[0]?.at;
   return {
     id, part: LOOKS[part].many, icon: LOOKS[part].icon, what, status,
-    ...(first?.at ? { at: first.at } : {}),
+    ...(at ? { at } : {}),
     fold: groups.filter((group) => group.rows.length).map((group) => ({ ...group, rows: [...group.rows] })),
     ...(rows.every(({ held }) => held) ? { held: true as const } : {}),
   };

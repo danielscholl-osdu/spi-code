@@ -501,8 +501,8 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     ]);
     expect(piles.map((p) => p.counts.map((c) => [c.kind, c.count]))).toEqual([
       [
-        ["open", 13],
-        ["ready", 1],
+        ["open", 12],
+        ["ready", 0],
         ["review", 12],
         ["failed", 0],
       ],
@@ -521,9 +521,13 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(human.map((url) => issues.find((i) => i.url === url)?.title)).toEqual(
       Array(8).fill(expect.stringContaining("CODEOWNERS")),
     );
-    expect(piles[0]?.counts.find((c) => c.kind === "ready")?.names).toEqual([
-      "osdu-spi-stack #474",
-    ]);
+    // The stack's open release PR is a To do line, so the pile holds none of it.
+    expect(piles[0]?.counts.find((c) => c.kind === "ready")?.names ?? []).toEqual([]);
+    expect(
+      lines.some((line) =>
+        line.members.some(({ primary }) => primary?.url === release.ready[0]?.url),
+      ),
+    ).toBe(true);
   });
 
   test.each(["all repositories", "one repository"])(

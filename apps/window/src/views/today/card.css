@@ -6,7 +6,7 @@
   display: inline-flex;
   max-width: 100%;
 }
-.row-card:is(:hover, :focus-within, [data-pinned]) {
+.row-card[data-shown] {
   z-index: 8;
 }
 .row-card-trigger {
@@ -92,7 +92,7 @@
   top: 100%;
   bottom: auto;
 }
-.row-card:is(:hover, :focus-within, [data-pinned]) .row-card-body {
+.row-card[data-shown] .row-card-body {
   display: grid;
 }
 .row-card-lead,

@@ -1105,7 +1105,7 @@ const evidence = (
   change: { [K in keyof MorningEvidence]?: MorningEvidence[K] | undefined },
 ) => ({ morning: { ...shot.morning, ...change } as MorningEvidence });
 
-it("lists Today on calm, busy and bad at 1440 and 740, busy also at 1000, a row opened at 1440, and busy with Sync PR pressed at 1440 and 752, in both appearances", () => {
+it("lists Today on calm, busy and bad at 1440 and 740, busy also at 1000, a row card pinned at 1440, and busy with Sync PR pressed at 1440 and 752, in both appearances", () => {
   expect(
     mornings.map(
       ({ surface, viewportWidth, appearance }) => `${surface}/${viewportWidth}/${appearance}`,
@@ -1314,7 +1314,7 @@ it("fails busy without Blocked, and a morning with lines that says nothing is yo
   ).toThrow("Unexpected block calm: today-calm/1440");
 });
 
-it("fails a morning without its fixture, design sections, headline, opened row or geometry", () => {
+it("fails a morning without its fixture, design sections, headline, pinned row card or geometry", () => {
   const cases: [string, (shot: SmokeReport["views"][number]) => object, string][] = [
     ["today-calm", () => ({ morning: undefined }), "Missing morning evidence"],
     ["today-busy", (shot) => evidence(shot, { fixture: "snapshot-1106.json" }), "Wrong fixture"],
@@ -1367,12 +1367,8 @@ it("fails a morning without its fixture, design sections, headline, opened row o
       (shot) => evidence(shot, { coreTodayCount: undefined }),
       "Missing core Today count",
     ],
-    [
-      "today-busy-open",
-      (shot) => evidence(shot, { opened: undefined }),
-      "Missing row opened in place",
-    ],
-    ["today-calm-open", (shot) => evidence(shot, { opened: "" }), "Missing row opened in place"],
+    ["today-busy-open", (shot) => evidence(shot, { opened: undefined }), "Missing pinned row card"],
+    ["today-calm-open", (shot) => evidence(shot, { opened: "" }), "Missing pinned row card"],
     [
       "today-busy",
       (shot) => evidence(shot, { opened: "Line › storage › Sync PR ›" }),
@@ -1428,7 +1424,7 @@ it("compares the sidebar with core membership when a morning regroups", () => {
   ).toThrow("Core Today count differs from snapshot Status");
 });
 
-it("names the settled Today design's rulings per morning, width and opened row", () => {
+it("names the settled Today design's rulings per morning, width and pinned row card", () => {
   expect(morningSections("calm", false, 1440)).toEqual([
     "Today, Fleet flow and D6: Upstream, Sync PR, Integration and Main with the four doors and Environment",
     "Today, Yours: Blocked, To do, pending, Automation, Backlog and Activity, in the shared six-column rows; no On Today chip or place link",
@@ -1444,7 +1440,7 @@ it("names the settled Today design's rulings per morning, width and opened row",
     ]),
   );
   expect(morningSections("busy", true, 1440)).toContain(
-    "Today, Yours: a headline expands its row in place",
+    "Today, Yours: a row's What or Where opens its card; no row opens in place",
   );
 });
 

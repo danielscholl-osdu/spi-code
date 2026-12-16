@@ -106,11 +106,11 @@ export function lineMembersText(
 }
 
 /**
- * In the window: each section's member ids as its collapsed rows carry them, a single line's item
- * id or a group's `data-member-ids`. Opened subrows are skipped; the group-open capture checks them.
+ * In the window: each section's member ids as its rows carry them, a single line's item id or a
+ * group's `data-member-ids`; a group's members are lines on its card, checked by the group capture.
  */
 export const DRAWN_MEMBERS = `Object.fromEntries(${JSON.stringify(TODAY_SECTIONS)}.map(section => [section,
-  [...document.querySelectorAll(".today [data-section=" + section + "] .yours-row:not(.yours-row--sub)")].flatMap(row => row.dataset.itemId ? [row.dataset.itemId] : (row.dataset.memberIds || "").split(" ").filter(Boolean))]))`;
+  [...document.querySelectorAll(".today [data-section=" + section + "] .yours-row")].flatMap(row => row.dataset.itemId ? [row.dataset.itemId] : (row.dataset.memberIds || "").split(" ").filter(Boolean))]))`;
 
 /** Throws unless Today's collapsed rows carry exactly the members of core's lines, each in its section. */
 export function assertDrawnMembers(drawn: unknown, members: unknown, label: string): void {
@@ -195,7 +195,7 @@ const DESIGN = {
     "Today, Filter: Sync PR pressed keeps its rows and group members in Yours, names its scope and count on the tab row, and hides every other section",
   bad: "Z4: what the sweep did not read opens Evidence",
   narrow: "Today's six-column rows at a narrow centre",
-  open: "Today, Yours: a headline expands its row in place",
+  open: "Today, Yours: a row's What or Where opens its card; no row opens in place",
 } as const;
 
 /** The spi-code-service-home.md rulings a reviewer checks this capture against. */
@@ -250,7 +250,7 @@ export interface MorningEvidence {
   clientHeight: number;
   pageHeight: number;
   blocks: MorningBlock[];
-  /** The headline of the row opened in place, its body drawn directly under that row. */
+  /** The name of the row card the capture pins open. */
   opened?: string;
 }
 
@@ -362,7 +362,7 @@ export function assertMorningEvidence(
   if (surface.open)
     assert(
       typeof evidence.opened === "string" && /\p{L}/u.test(evidence.opened),
-      `Missing row opened in place: ${label}`,
+      `Missing pinned row card: ${label}`,
     );
   else assert.equal(evidence.opened, undefined, `Unexpected opened row: ${label}`);
 }

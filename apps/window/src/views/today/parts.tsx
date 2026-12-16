@@ -393,6 +393,7 @@ export function ForkName({ fork, services }: { fork: string; services: ReadonlyS
 export function focusRow(row: Element | null | undefined) {
   row?.scrollIntoView?.({ block: "nearest" });
   const control =
+    row?.querySelector<HTMLElement>(".yours-what .row-card-trigger") ??
     row?.querySelector<HTMLElement>(".row-card-trigger") ??
     row?.querySelector<HTMLElement>("button, a[href]");
   control?.focus({ preventScroll: true });

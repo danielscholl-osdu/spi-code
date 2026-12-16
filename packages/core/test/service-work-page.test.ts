@@ -1141,6 +1141,25 @@ describe("Overview's Backlog holds what Today's does", () => {
     ],
   ])("%s ", overview("Backlog"));
 
+  test("a folded Backlog row reads its oldest request's age", () => {
+    const view = page(
+      "16 Nov",
+      "file",
+      quiet,
+      noAlerts,
+      noRuns,
+      open(7, { createdAt: "2026-11-02T00:00:00Z" }),
+      open(9, { title: "chore: audit manifests", createdAt: "2026-11-12T00:00:00Z" }),
+      bump(5),
+      bump(6),
+      (entry) =>
+        void Object.assign(entry.github.prs[2] ?? {}, { createdAt: "2026-11-03T00:00:00Z" }),
+    );
+    const rows = (view.overview.after ?? []).flatMap(({ rows }) => rows);
+    expect(rows.find(({ id }) => id === "backlog:other")?.at).toBe("2026-11-02T00:00:00Z");
+    expect(rows.find(({ id }) => id === "backlog:dependabot")?.at).toBe("2026-11-03T00:00:00Z");
+  });
+
   const objects = ({ rows, held = [] }: PageSection) =>
     [...rows, ...held.flatMap((band) => band.rows)]
       .flatMap((row) => row.fold?.flatMap(({ rows }) => rows) ?? [row])

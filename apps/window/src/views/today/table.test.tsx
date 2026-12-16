@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFileSync } from "node:fs";
 import {
   type CanWaitCause,
   type ProgramPrGate,
@@ -253,6 +254,51 @@ it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do",
     expect(row(group.id, member.id).querySelector(".yours-open a")?.getAttribute("href")).toBe(
       member.primary?.url,
     );
+});
+
+it("one alert on two forks opens a card of both forks and its step, keeping its count", async () => {
+  const body = loadFixture("snapshot-busy.json");
+  const alert = body.briefing.lines?.find(
+    ({ id }) => id === "waiting:security:dependabot:fixture-library",
+  );
+  const member = alert?.members[0];
+  if (!alert || !member) throw new Error("Busy has its fixture-library alert");
+  alert.forks = ["register", "notification"];
+  member.fork = "2 forks";
+  member.primary = {
+    label: "package async-http-client",
+    url: "https://github.com/Azure/osdu-spi-register/security/dependabot/4",
+    kind: "other",
+  };
+  await render(body);
+  const tr = row(alert.id);
+  expect(tr.querySelector(".yours-where .row-card-pill")?.textContent).toBe("2 forks");
+  expect(cardForks(tr)).toEqual(["register", "notification"]);
+  expect(
+    tr.querySelector('.yours-where .row-card-line[data-fork="register"] a')?.getAttribute("href"),
+  ).toBe(member.primary.url);
+  expect(tr.querySelector('.yours-where .row-card-line[data-fork="notification"] a')).toBeNull();
+  expect(tr.querySelector(".yours-where .row-card-lead")?.textContent).toBe(
+    plainTitle(alert.steps[0] ?? ""),
+  );
+  expect(tr.querySelector(".yours-status")?.textContent).toBe("1critical");
+});
+
+it("a marked row is drawn marked, not only focused", async () => {
+  await render();
+  await act(async () => setOpenSelection(todayRowOf(lines, "blocked:halt:crs-conversion")));
+  const style = document.createElement("style");
+  style.textContent = readFileSync("apps/window/src/views/today/table.css", "utf8");
+  document.head.append(style);
+  try {
+    const marked = getComputedStyle(row("blocked:halt:crs-conversion"));
+    expect(marked.boxShadow).toContain("inset");
+    const other = container.querySelector(".yours-row:not([data-open])");
+    if (!other) throw new Error("Today draws other rows");
+    expect(getComputedStyle(other).boxShadow).not.toContain("inset");
+  } finally {
+    style.remove();
+  }
 });
 
 it("a marked row clears on a click elsewhere on Today", async () => {
@@ -1071,7 +1117,9 @@ it.each([
   const held = { ...member, id, ids: [id], fork: "search", primary };
   const other = { ...held, id: "security:code:other", ids: ["security:code:other"], fork: "legal" };
   const pillOf = (root: Element | null | undefined) => {
-    const pill = root?.querySelector(`.kit-link[href="${url}"]`);
+    const pill = [...(root?.querySelectorAll(`.kit-link[href="${url}"]`) ?? [])].find(
+      (link) => !link.closest(".yours-where"),
+    );
     return [pill?.textContent, pill?.getAttribute("aria-label"), pill?.getAttribute("title")];
   };
   const drawn = [text, name, `${label}\n${url}`];
@@ -3400,6 +3448,58 @@ describe("Can wait by cause", () => {
         ],
       },
       { label: "Others", lines: [["file", [lone.url], "pyyaml 6.0.2"]] },
+    ]);
+  });
+
+  it("a fork with several PRs in one Dependabot group keeps each PR's age on its own line", async () => {
+    const snapshot = current();
+    const causes = snapshot.briefing.today?.causes;
+    if (!causes) throw new Error("6 Nov has causes");
+    const pull = (n: number, age: string, what: string) => ({
+      id: `https://github.com/Azure/osdu-spi-dataset/pull/${n}`,
+      url: `https://github.com/Azure/osdu-spi-dataset/pull/${n}`,
+      label: `PR #${n}`,
+      count: 1,
+      age,
+      what,
+    });
+    const held = [
+      pull(80, "2d", "pyyaml"),
+      pull(81, "14d", "jackson"),
+      pull(82, "4d 12h", "guava"),
+    ];
+    const other = {
+      ...pull(83, "1d", "netty"),
+      id: "file#83",
+      url: "https://github.com/Azure/osdu-spi-file/pull/83",
+    };
+    causes.rows.push({
+      id: "dependabot",
+      kind: "dependabot",
+      headline: "Dependabot PRs",
+      count: 4,
+      forkCount: 2,
+      forks: [
+        { fork: "dataset", group: "fork", count: 3, objects: held },
+        { fork: "file", group: "fork", count: 1, objects: [other] },
+      ],
+      groups: [{ label: "Others", objects: [...held, other].map(({ id }) => id) }],
+    });
+    await render(snapshot);
+    const lines = [
+      ...(causeRow("dependabot")?.querySelectorAll<HTMLElement>(".row-card-line") ?? []),
+    ]
+      .filter(({ dataset }) => dataset.fork === "dataset")
+      .map((line) => [
+        line.querySelector(".row-card-name")?.textContent,
+        line.querySelector("a.kit-link")?.getAttribute("href"),
+        line.querySelector(".row-card-what")?.textContent,
+        line.querySelector(".row-card-note")?.textContent,
+      ]);
+    expect(lines).toEqual([
+      ["dataset", held[0]?.url, "pyyaml", "2d"],
+      ["", held[1]?.url, "jackson", "14d"],
+      ["", held[2]?.url, "guava", "5d"],
     ]);
   });
 
