@@ -21,6 +21,9 @@ export type CardLine = {
 };
 export type CardGroup = { label?: string | undefined; lines: readonly CardLine[] };
 
+/** An Escape one open card has handled, so every other open card closes on it too. */
+const closing = new WeakSet<KeyboardEvent>();
+
 /**
  * A row's trigger and the card it shows on hover, on keyboard focus and, pinned, on click. The card
  * stays while the pointer or focus is inside it; Escape or a press outside closes it.
@@ -74,10 +77,13 @@ export function RowCard({
       setDismissed(true);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || (event.defaultPrevented && !closing.has(event))) return;
       event.preventDefault();
+      closing.add(event);
       setPinned(false);
       setDismissed(true);
+      const at = document.activeElement;
+      if (at && at !== document.body && !box.current?.contains(at)) return;
       returning.current = true;
       box.current?.querySelector<HTMLButtonElement>(".row-card-trigger")?.focus();
       returning.current = false;

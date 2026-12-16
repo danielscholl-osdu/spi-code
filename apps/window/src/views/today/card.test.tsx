@@ -113,6 +113,40 @@ it("Escape closes a focused card, though focus stays on its trigger, until focus
   expect(shown()).toBe(true);
 });
 
+it("one Escape closes a focused card and a hovered one, and focus stays where it was", async () => {
+  const second = document.createElement("div");
+  document.body.append(second);
+  const other = createRoot(second);
+  await act(async () =>
+    other.render(
+      <RowCard
+        pill
+        trigger="1 fork"
+        name="Sync PRs: 1 fork"
+        lead="Merge the sync PR."
+        groups={[{ lines: [{ key: "b", fork: "storage", links: [] }] }]}
+        services={new Set(["storage"])}
+      />,
+    ),
+  );
+  const hovered = second.querySelector<HTMLElement>(".row-card");
+  await act(async () => trigger()?.focus());
+  await act(async () => {
+    hovered?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    hovered?.dispatchEvent(new PointerEvent("pointerenter"));
+  });
+  expect(shown()).toBe(true);
+  expect(hovered?.hasAttribute("data-shown")).toBe(true);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  });
+  expect(shown()).toBe(false);
+  expect(hovered?.hasAttribute("data-shown")).toBe(false);
+  expect(document.activeElement).toBe(trigger());
+  await act(async () => other.unmount());
+  second.remove();
+});
+
 it("a press on empty space outside closes a pinned card while focus stays on its trigger", async () => {
   await act(async () => trigger()?.focus());
   await act(async () => trigger()?.click());
