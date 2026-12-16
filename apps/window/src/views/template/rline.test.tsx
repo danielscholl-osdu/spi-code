@@ -97,6 +97,21 @@ it("opens a held selection for a PR Forks draws at the Forks row, its card open"
   await expectForksRowAtDrawnPull(body);
 });
 
+it("keeps focus on the routed PR's link when a sweep refreshes Forks", async () => {
+  const body = loadFixture("snapshot-1106.json");
+  setOpenSelection({ kind: "rline", id: DRAWN });
+  await mountTemplate(body);
+  await expectForksRowAtDrawnPull(body);
+  const link = container.querySelector<HTMLElement>(
+    `tr[data-fork="storage"] .row-card-line [href="${PULL_58}"]`,
+  );
+  link?.focus();
+  expect(document.activeElement).toBe(link);
+  await mountForks(loadFixture("snapshot-1106.json"));
+  expect(document.activeElement).toBe(link);
+  expect(link?.closest(".row-card")?.hasAttribute("data-shown")).toBe(true);
+});
+
 it.each([
   ["a PR Forks does not draw", "storage|pr:Azure/osdu-spi-storage:71", "#service/storage/pulls/71"],
   [

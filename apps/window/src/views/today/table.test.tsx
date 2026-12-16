@@ -2204,6 +2204,24 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(cell?.querySelector("button:not(.row-card-trigger)")).toBeNull();
   });
 
+  it("lists every PR a door cell counts on its card, a failing one on Today included", async () => {
+    const body = loadFixture("snapshot-1106.json");
+    await render(body, "#today/forks");
+    for (const { service, home } of body.services ?? [])
+      for (const door of home?.doors ?? [])
+        if (door.id !== "template" && door.count && door.prs.length)
+          for (const { url } of door.prs) expect(cardLinks(service, door.id)).toContain(url);
+    const pr89 = "https://github.com/Azure/osdu-spi-entitlements/pull/89";
+    expect(words(fork("entitlements")?.querySelector('[data-column="release"]'))).toBe("1 · 16d");
+    expect(cardLinks("entitlements", "release")).toEqual([pr89]);
+    const line = card("entitlements", "release")?.querySelector(".row-card-line");
+    expect(line?.querySelector(".row-card-what")?.textContent).toContain("fails");
+    expect(line?.querySelector(".row-card-note")?.textContent).toBe("16d");
+    const storage = card("storage", "release")?.querySelector(".row-card-line");
+    expect(storage?.querySelector(".row-card-what")?.textContent).toBe("Release PR");
+    expect(storage?.querySelector(".row-card-note")?.textContent).toBe("2d");
+  });
+
   it("lists a fork's PRs in its cells' cards, and opens its service from its name", async () => {
     const body = whole();
     const name = "indexer";

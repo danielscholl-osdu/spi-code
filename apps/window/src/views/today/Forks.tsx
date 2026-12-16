@@ -450,13 +450,18 @@ const PULL_WORDS: Readonly<Record<PullColumn, string>> = {
 };
 const END_COLUMNS: ReadonlySet<Column> = new Set(["dependabot", "other", "issues"]);
 
+const DOOR_COLUMNS = ["release", "dependabot", "other"] as const;
+
 /** A fork's PRs by column, as its cards list them: each PR, what it is and its age. */
 export function forkPulls(
-  snapshot: Pick<ViewSnapshot, "briefing">,
+  snapshot: Pick<ViewSnapshot, "briefing" | "services">,
   fork: string,
 ): Partial<Record<PullColumn, Pull[]>> {
-  const sync = todayMembers(snapshot.briefing).flatMap(({ line, member }) =>
-    member.fork === fork && member.station === "sync" && member.primary
+  const members = todayMembers(snapshot.briefing).filter(
+    ({ member }) => member.fork === fork && member.primary,
+  );
+  const sync = members.flatMap(({ line, member }) =>
+    member.station === "sync" && member.primary
       ? [
           {
             key: member.id,
@@ -468,19 +473,46 @@ export function forkPulls(
       : [],
   );
   const pulls: Partial<Record<PullColumn, Pull[]>> = sync.length ? { sync } : {};
+  const held = new Map<string, { kind: PullColumn; pull: Pull }>();
   for (const cause of snapshot.briefing.today?.causes?.rows ?? []) {
     if (cause.repository || cause.kind === "issue" || cause.kind === "alert") continue;
-    const entry = cause.forks.find((held) => held.fork === fork);
-    if (!entry) continue;
-    pulls[cause.kind] = [
-      ...(pulls[cause.kind] ?? []),
-      ...entry.objects.map((held) => ({
-        key: held.id,
-        links: [{ kind: "pr", label: held.label, url: held.url } satisfies Link],
-        what: held.what,
-        note: ageInOneUnit(held.age),
-      })),
-    ];
+    for (const object of cause.forks.find((entry) => entry.fork === fork)?.objects ?? [])
+      held.set(object.url, {
+        kind: cause.kind,
+        pull: {
+          key: object.id,
+          links: [{ kind: "pr", label: object.label, url: object.url } satisfies Link],
+          what: object.what,
+          note: ageInOneUnit(object.age),
+        },
+      });
+  }
+  const home = snapshot.services?.find(({ service }) => service === fork)?.home;
+  for (const column of DOOR_COLUMNS) {
+    const lines: Pull[] = [];
+    for (const pr of home?.doors.find(({ id }) => id === column)?.prs ?? []) {
+      const backlog = held.get(pr.url);
+      if (backlog) {
+        held.delete(pr.url);
+        lines.push(backlog.pull);
+        continue;
+      }
+      const today = members.find(({ member }) => member.primary?.url === pr.url);
+      const release = column === "release" && home?.releasePr?.url === pr.url;
+      lines.push({
+        key: pr.url,
+        links: [{ kind: "pr", label: `PR #${pr.number}`, url: pr.url }],
+        what: today ? plainTitle(today.member.cause) : undefined,
+        note: ageInOneUnit(today?.member.age ?? (release ? home?.releasePr?.age : undefined)),
+      });
+    }
+    for (const [url, { kind, pull }] of held)
+      if (kind === column) {
+        held.delete(url);
+        lines.push(pull);
+      }
+    if (column === "release") for (const line of lines) if (!line.what) line.what = "Release PR";
+    if (lines.length) pulls[column] = lines;
   }
   return pulls;
 }
@@ -512,10 +544,16 @@ export function Forks({
   const selection = useOpenSelection();
   const section = useRef<HTMLElement>(null);
   const open = selection?.kind === "fork" ? selection.id : undefined;
+  const focused = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      focused.current = undefined;
+      return;
+    }
+    if (focused.current === open && pendingPull?.fork !== open) return;
     const row = section.current?.querySelector<HTMLElement>(`tr[data-fork="${CSS.escape(open)}"]`);
     if (!row) return;
+    focused.current = open;
     const target = pendingPull?.fork === open ? pendingPull : null;
     pendingPull = null;
     const holder = target

@@ -207,10 +207,11 @@ export async function captureForks(
     fixture("setup.state", setupState);
     await rendered(`${sheet}?.querySelector("tr[data-fork]") && !document.querySelector(".today-leaving") &&
       document.documentElement.dataset.theme === "${theme}" && ${viewportNear("innerWidth", 1440)}`);
+    const drawn: string[] = await window.webContents.executeJavaScript(rows(""));
     assert.deepEqual(
-      new Set(await window.webContents.executeJavaScript(rows(""))),
-      new Set(all),
-      "the Forks sheet draws every fork, with no fold",
+      [...drawn].sort(),
+      [...new Set(all)].sort(),
+      "the Forks sheet draws every fork once, with no fold",
     );
     assert.deepEqual(
       await window.webContents.executeJavaScript(rows('tbody[data-fork-group="quiet"]')),
