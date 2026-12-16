@@ -262,3 +262,34 @@ it("focuses the routed row when it no longer draws the PR", async () => {
     "true",
   );
 });
+
+it("keeps focus on a card's link when a sweep moves its fork to another group", async () => {
+  const fork = "indexer-queue";
+  const group = () =>
+    container.querySelector(`tr[data-fork="${fork}"]`)?.closest("tbody")?.dataset.forkGroup;
+  await mountForks(loadFixture("snapshot-1106.json"));
+  const before = group();
+  const link = container.querySelector<HTMLElement>(
+    `tr[data-fork="${fork}"] [data-column="release"] .row-card-line a[href]`,
+  );
+  const href = link?.getAttribute("href");
+  expect(href).toBeTruthy();
+  container
+    .querySelector<HTMLElement>(`tr[data-fork="${fork}"] [data-column="release"] .row-card-trigger`)
+    ?.focus();
+  link?.focus();
+  expect(document.activeElement).toBe(link);
+  const next = loadFixture("snapshot-1106.json");
+  const forks = next.briefing.today?.fleet?.forks;
+  if (!forks?.yours.includes(fork)) throw new Error("6 Nov has indexer-queue on Yours");
+  forks.yours = forks.yours.filter((name) => name !== fork);
+  forks.rest.forks = [...forks.rest.forks, fork];
+  await mountForks(next);
+  expect(group()).not.toBe(before);
+  const moved = container.querySelector(
+    `tr[data-fork="${fork}"] [data-column="release"] .row-card-line a[href="${href}"]`,
+  );
+  expect(moved).not.toBeNull();
+  expect(document.activeElement).toBe(moved);
+  expect(moved?.closest(".row-card")?.hasAttribute("data-shown")).toBe(true);
+});

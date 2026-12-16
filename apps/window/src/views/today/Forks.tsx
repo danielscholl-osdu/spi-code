@@ -13,7 +13,7 @@ import {
   todayMembers,
   type ViewSnapshot,
 } from "@spi-code/contracts";
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type FocusEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { useOpenSelection } from "../../app/navigation.js";
 import { gapNames } from "../../components/evidence/today-gaps.js";
 import { plainTitle } from "../../text.js";
@@ -517,6 +517,14 @@ export function forkPulls(
   return pulls;
 }
 
+/** The control last focused on the sheet, focused again when a sweep moves its fork's row. */
+type HeldFocus = {
+  element: HTMLElement;
+  fork: string;
+  column: string | undefined;
+  href: string | null;
+};
+
 /** A pull request routed to its fork's row, focused the next time Forks marks that row. */
 let pendingPull: { fork: string; url: string } | null = null;
 
@@ -569,6 +577,51 @@ export function Forks({
     control?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     control?.focus({ preventScroll: true });
   });
+  const held = useRef<HeldFocus | null>(null);
+  useLayoutEffect(() => {
+    const at = held.current;
+    if (!at || at.element.isConnected) return;
+    held.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const row = section.current?.querySelector(`tr[data-fork="${CSS.escape(at.fork)}"]`);
+    const place = at.column
+      ? row?.querySelector(`td[data-column="${CSS.escape(at.column)}"]`)
+      : row?.querySelector("th");
+    const link = at.href
+      ? place?.querySelector<HTMLElement>(`[href="${CSS.escape(at.href)}"]`)
+      : null;
+    const trigger =
+      place?.querySelector<HTMLElement>(".row-card-trigger") ??
+      place?.querySelector<HTMLElement>("button, a[href]");
+    if (!trigger && !link) return;
+    if (!link || link === trigger) return trigger?.focus({ preventScroll: true });
+    trigger?.focus({ preventScroll: true });
+    queueMicrotask(() => {
+      if (link.isConnected) link.focus({ preventScroll: true });
+    });
+  });
+  const remember = ({ target }: FocusEvent<HTMLElement>) => {
+    const fork = target.closest<HTMLElement>("tr[data-fork]")?.dataset.fork;
+    held.current = fork
+      ? {
+          element: target,
+          fork,
+          column: target.closest<HTMLElement>("td[data-column]")?.dataset.column,
+          href: target.getAttribute("href"),
+        }
+      : null;
+  };
+  const forget = ({ target, relatedTarget }: FocusEvent<HTMLElement>) => {
+    if (relatedTarget instanceof Node && section.current?.contains(relatedTarget)) return;
+    setTimeout(() => {
+      if (
+        held.current?.element === target &&
+        target.isConnected &&
+        document.activeElement !== target
+      )
+        held.current = null;
+    });
+  };
   if (!fleet) return <p className="today-not-read">The forks were not read.</p>;
 
   const { readings, yours, holding, unread: unreadForks, quiet } = sortForks(snapshot, fleet);
@@ -612,7 +665,13 @@ export function Forks({
     );
   };
   return (
-    <section data-section="forks" aria-labelledby={id} ref={section}>
+    <section
+      data-section="forks"
+      aria-labelledby={id}
+      ref={section}
+      onFocus={remember}
+      onBlur={forget}
+    >
       <h2 className="forks-head" id={id}>
         {forksWord(services.size)}
         <span className="forks-total">{pullsTotal(snapshot, fleet)} open pull requests</span>
