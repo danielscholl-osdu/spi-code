@@ -11,7 +11,7 @@ One bead, one worktree, one branch. You build it, someone from another provider 
 
 Check before you claim. Stop if:
 
-- the bead's epic (`bd show <id>` shows the parent) lacks the `breakdown:approved` label. A bead labelled `main-broken` is the exception: it has no epic and needs no approval.
+- the bead's epic (`bd show <id>` shows the parent) lacks the `breakdown:approved` label. A bead labelled `main-broken` is the exception: it has no epic and needs no approval. So is a bead labelled `lane:design`: it has no epic, and a comment on it records the maintainer's approval of the design.
 - a bead labelled `main-broken` is open and this isn't it.
 
 Pick a worker name once, your model plus four random hex characters (for example `sol-7f3a`), and pass it as `--actor` on every `bd` write. bd treats a repeat claim by the same actor as success, so two agents sharing a name could both claim one bead.
@@ -53,7 +53,7 @@ Never edit files in the main checkout.
 
 - Read the acceptance against the design or requirement it names before you write code. If they disagree, or a line can be read two ways, stop and ask the orchestrator; a ruling now costs minutes, and the same question found in review costs a round.
 - Do what the acceptance criteria ask, and nothing more. Something else you notice becomes a new bead: `bd create "<title>" -t task --parent <epic> --deps discovered-from:<id>`.
-- The roughly 800-line size cap counts product code only, not tests, smoke or fixtures.
+- The roughly 800-line size cap counts product code only, not tests, smoke or fixtures. A `lane:design` bead has no cap, and "The design-change lane" in `.agents/orchestration/README.md` has its steps.
 - Write the test named in the acceptance first when you can. "What to test" in `.agents/orchestration/rules.md` says which lines get a test and which a capture proves instead.
 - Follow `AGENTS.md` and `.agents/orchestration/rules.md`: the MIT header on new source files, no comments that narrate the change.
 - What you learn that a later builder could not get from the code and tests goes in `docs/notes/<area>.md`, in a line or two. Never in `docs/sdlc.md`.

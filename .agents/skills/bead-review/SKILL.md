@@ -45,8 +45,18 @@ Something outside the acceptance is not a finding. A fault already on `main` is 
 | `risk:std` | One reviewer from another provider. One review round; after a fix round only the fix is read ("Later rounds"). |
 | `risk:high` | Two seats, each a different vendor from the author, reviewing the same head at the same time. They may share a vendor with each other. Neither writes to the bead. The orchestrator writes one synthesis, sends one fix round, and one seat rechecks. After that only a blocker buys a cycle. Keelson's `adversarial-review` workflow is the alternative. |
 | `review:exempt` | None. `scripts/land` checks that the diff really is Markdown or pages in `design/`. The maintainer's approval is the review. |
+| `lane:design` | One reviewer from another vendor, two reads: the bead, then the fix. See below. |
 
 The roughly 800-line size cap counts product code only, not tests, smoke or fixtures.
+
+## A `lane:design` bead
+
+A design change the maintainer settled in a mock is one bead with no epic and no size cap ("The design-change lane" in `.agents/orchestration/README.md`). The mock your brief links is the acceptance: compare the captures with it state by state.
+
+- A blocker is wrong behaviour in a state the fleet's recorded history reaches, a broken gate or red CI. Say how the state is reached.
+- A fault already on `main` that the bead does not worsen, and a state nobody has met, are follow-ups. List them in your verdict; they do not hold the pass.
+- You read the bead once and the fix diff once. Give everything you have in the first read: nothing buys a third.
+- Don't write to the bead. The orchestrator records your verdict and files the follow-ups; there is no sweep bead.
 
 ## Later rounds
 

@@ -33,6 +33,7 @@ Work is tracked in beads (`bd`, prefix `spicode`), built in parallel worktrees, 
 5. Land with `scripts/land <id>`. The maintainer can make a direct design or process change by first passing CI on a `land/` branch, then fast-forwarding `main` to that commit.
 6. If a bead labelled `main-broken` is open, fixing it comes first.
 7. Never close a bead without a landed commit or a stated reason.
+8. A design change the maintainer settled in a mock is one bead labelled `lane:design`, with no epic: "Design-change lane" in `docs/sdlc.md`.
 
 | Skill | Use it to |
 |---|---|

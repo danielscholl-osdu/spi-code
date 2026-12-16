@@ -28,7 +28,7 @@ This file is the process and nothing else. What a builder learned about the prod
 
 There is one epic per milestone (M0 to M7), and one for each design pass the maintainer approves between them. Its description is the PRD's milestone row, or the approved design, and the requirement IDs it ships. Open maintainer questions are `decision` beads until the breakdown gathers them into one. Nothing finer is planned until an epic starts.
 
-A change to how the window looks or reads starts as a prototype bead: its own worktree, no review, no CI, never landed. The maintainer runs it against a live sweep and iterates there. What survives becomes a design-pass epic, and its builders start from the prototype's diff.
+A change to how the window looks or reads starts as a prototype bead: its own worktree, no review, no CI, never landed. The maintainer runs it against a live sweep and iterates there. What survives becomes a design-pass epic, and its builders start from the prototype's diff. A change the maintainer settles in a mock instead takes the design-change lane below.
 
 A probe, a `spike` bead whose only output is an answer, never lands either. It pushes its branch, writes its findings on its bead and is closed with that reason. Its note lands with the first bead that builds on the answer.
 
@@ -115,6 +115,17 @@ For a direct design or process change, push the commit to a fresh `land/` branch
 ## 7. Stop the line
 
 Skill: `stop-the-line`. When `main` breaks, locally or in CI, open a P0 bug labelled `main-broken`. `scripts/land` then refuses everything else. Revert if the cause isn't clear within about 30 minutes; otherwise fix forward. The fix gets a `risk:std` review and lands. If the break got past the checks, the fix adds the missing one.
+
+## Design-change lane
+
+A change to how the window looks or reads, settled with the maintainer in a mock, is built as one bead and one landing. The lane replaces §1 to §5 for that change; §6 and §7 hold as written. "The design-change lane" in `.agents/orchestration/README.md` has the steps.
+
+- **Entry:** the maintainer approves the mock, and the change is `risk:std`. A part that is `risk:high` is its own bead on the normal path.
+- **One bead**, labelled `lane:design`, with no epic, no breakdown and no size cap. The design page, core and the window land together. The mock is the acceptance, and the bead records the approval.
+- **Builder:** the agent that settled the design with the maintainer, contract first.
+- **Live run:** before review, the built app runs on a real sweep and the maintainer gets its captures.
+- **Review:** another vendor reads the bead once and the fix once. A blocker is wrong behaviour in a state the fleet's history reaches, a broken gate or red CI. With no pass after the second read, the finding goes to the maintainer.
+- **Differences from the mock** are told to the maintainer at landing, each one a follow-up bead.
 
 ## Release
 

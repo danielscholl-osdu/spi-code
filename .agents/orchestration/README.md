@@ -1,6 +1,6 @@
 # Orchestrating spi-code
 
-One orchestrator dispatches builders and reviewers, rules on disputes, and lands. It writes no product code and records no pass on code it wrote. `docs/sdlc.md` has the flow; `rules.md` beside this file has what every agent follows.
+One orchestrator dispatches builders and reviewers, rules on disputes, and lands. It writes no product code and records no pass on code it wrote, except in the design-change lane below, where it builds and records only the verdict another vendor gave. `docs/sdlc.md` has the flow; `rules.md` beside this file has what every agent follows.
 
 ## State lives on the beads
 
@@ -35,6 +35,7 @@ Put the worktree path, the head and the CI run id in a bead note at each handoff
 | A bead whose gate is rendered (captures, the packaged smoke's geometry), mostly `apps/window` | Claude Opus 5.5, high effort, builds; Codex Sol reviews |
 | A `risk:std` bead whose gate is logic | MAI Code 2 on Copilot builds; Claude Opus 5.5 reviews |
 | Every `risk:high` bead | Codex GPT-6.2 Sol builds; Claude Fable 5.2 and Claude Opus 5.5 review, two seats in parallel |
+| A `lane:design` bead | The agent that settled the design with the maintainer builds; Codex Sol reviews an Anthropic build, Claude Opus 5.5 an OpenAI one |
 
 Each review seat is a different vendor from the author. The two `risk:high` seats may share a vendor with each other. Opus reviews only beads OpenAI or Microsoft models built, and a `risk:high` bead an Anthropic model built needs other seats.
 
@@ -91,6 +92,29 @@ A council seat's brief is the same with one more line: `Don't write to the bead;
 ### Fix and recheck briefs
 
 A fix brief lists the findings that stand, each with its file and line, what must be true afterwards in each state it touches, and what must stay as on `main`; it says which you ruled out and why. Leave the mechanism to the builder. When the land order puts another bead first, its first step is to rebase onto that bead's head; for `risk:high` that happens before the recheck, so the seat reads the rebased head. After a recheck it lists blockers only. For every fix round (both `risk:std` and `risk:high`), the builder encodes each accepted reviewer counterexample as a regression test and pushes only when it passes (for `risk:high`, adding every row from the seats' probe files, or stopping if a ruling makes a row fail). Only `risk:high` gets a recheck brief: it names the reviewed head, the new head, and the findings to confirm. A `risk:std` fix you don't read yourself ("Review rounds") gets a fix-only brief: the same three things, to the bead's reviewer seat, with the council seat's line. All three follow the "Later rounds" section of the review skill.
+
+## The design-change lane
+
+`docs/sdlc.md` says when a change takes this lane. You settled the design with the maintainer, so you build it. The first run, spicode-btoz, took 2 h 10 min from bead to landing; the two design epics before it took about a day each, at 12 and 19 landings.
+
+1. **Bead.** One bead labelled `lane:design` and `risk:std`, with no parent. Its description links the approved mock and names the design page it changes. Its acceptance is the mock's states and what the maintainer ruled while settling them. Record the approval as a comment, in the maintainer's words. Claim it as the build skill says.
+2. **Contract first.** In the bead's worktree, write the design page's section and the contract fields, each new field optional so an older snapshot still draws. Core and the window then build at once on separate files, one of them by a forked agent in the same worktree. Core computes every word and number; the window draws them.
+3. **Live run.** Before review, run the built app on a real sweep and send the maintainer a capture of each state the fleet is in. Fix what the run shows. For a state the fleet is not in, the smoke's fixture state is the capture.
+4. **Review beside CI.** `scripts/check --quick`, push, and dispatch the review while CI runs, with the lines under "Review brief" below.
+5. **One fix round.** Fix the blockers, each with a regression test, and send the reviewer the fix diff. That second read is the last.
+6. **Pass or the maintainer.** Record the reviewer's pass with its `review.provider` and `review.model`, quote the verdict in the comment, and land. With no pass after the second read, stop: take the open finding to the maintainer with how often the fleet reaches the state, and what you would do. Never record a pass the reviewer did not give.
+7. **Follow-ups.** There is no sweep or hardening bead. A finding that changes what a user sees, or a bug, is its own bead (`--deps discovered-from:<id>`); the rest are one comment on the bead.
+8. **Report.** At landing, tell the maintainer each place the build differs from the mock and the bead that holds it. Cut a release only when asked.
+
+The lane's review brief is the review brief above, with:
+
+```
+This is a lane:design bead: it has no epic and no size cap, and the mock at <link> is its acceptance.
+A blocker is wrong behaviour in a state the fleet's recorded history reaches, a broken gate or red CI.
+For each blocker, say how the state is reached. A fault already on main that this bead does not
+worsen, and a state nobody has met, are follow-ups: list them; they do not hold the pass.
+Don't write to the bead; the orchestrator records the verdict.
+```
 
 ## Review rounds
 
