@@ -485,13 +485,17 @@ it.each(NAMES)(
         ".place-tiles, .place-tile, details, summary, .today-folded, .place-group, .place-item",
       ),
     ).toBeNull();
-    expect(today?.textContent).not.toMatch(/Before next sync|\bOwned\b|\bNew\b|\d+ more\b/);
+    expect(today?.textContent).not.toMatch(
+      /Before next sync|\bOwned\b|\bNew\b|\d+ more\b(?! in (Blocked|To do))/,
+    );
     const members = new Set(
       body.briefing.lines?.flatMap(({ members }) => members.map(({ id }) => id)),
     );
     for (const item of [...body.briefing.focus, ...body.briefing.rest])
       expect(
-        today?.querySelectorAll(`[data-item-id="${item.id}"], [data-member-ids~="${item.id}"]`),
+        today?.querySelectorAll(
+          `.yours-row[data-item-id="${item.id}"], .yours-row[data-member-ids~="${item.id}"]`,
+        ),
       ).toHaveLength(members.has(item.id) ? 1 : 0);
   },
 );

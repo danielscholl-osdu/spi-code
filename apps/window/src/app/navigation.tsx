@@ -68,7 +68,12 @@ export const TODAY_TAB_LABELS: Readonly<Record<TodayTab | "yours", string>> = {
 };
 
 /** What Overview can be filtered to: a member's station, or a failing Main. */
-export type TodayFilter = TodayMemberStation | "main";
+/** The flow's PR doors that filter Overview to one row per PR. */
+export const DOOR_FILTERS = ["release", "dependabot", "other"] as const;
+export type DoorFilter = (typeof DOOR_FILTERS)[number];
+export type TodayFilter = TodayMemberStation | "main" | DoorFilter;
+export const isDoorFilter = (filter: TodayFilter | undefined): filter is DoorFilter =>
+  (DOOR_FILTERS as readonly string[]).includes(filter ?? "");
 
 /**
  * Today, on one of its tabs: Overview or Forks with an optional station filter, Stack on an
@@ -252,7 +257,9 @@ function parseToday(parts: readonly string[]): Route | undefined {
   if (tab === "yours" || tab === "activity" || tab === "forks") {
     if (part === undefined) return tab === "forks" ? { kind: "today", tab } : { kind: "today" };
     return tab !== "activity" &&
-      (part === "main" || TodayMemberStationSchema.safeParse(part).success)
+      (part === "main" ||
+        (DOOR_FILTERS as readonly string[]).includes(part) ||
+        TodayMemberStationSchema.safeParse(part).success)
       ? { kind: "today", ...(tab === "forks" ? { tab } : {}), station: part as TodayFilter }
       : undefined;
   }

@@ -294,7 +294,14 @@ function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGro
         value: `cause:${cause.id}`,
         label: [where, what, detail].filter(Boolean).join(" · "),
         kind: "",
-        keywords: [plainTitle(cause.headline), ...cause.forks.map(({ fork }) => fork)],
+        keywords: [
+          plainTitle(cause.headline),
+          ...cause.forks.map(({ fork }) => fork),
+          ...new Set([
+            ...(cause.groups ?? []).flatMap(({ label }) => label ?? []),
+            ...cause.forks.flatMap(({ objects }) => objects.flatMap(({ what }) => what ?? [])),
+          ]),
+        ],
         target: { kind: "cause", id: cause.id },
       };
     }),

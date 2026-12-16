@@ -1,14 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CanWaitCause, CanWaitCauses, ViewSnapshot } from "@spi-code/contracts";
-import { Fragment, type ReactNode, useEffect, useRef } from "react";
+import type { CanWaitCause, CanWaitCauses, Link, ViewSnapshot } from "@spi-code/contracts";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   type EvidenceSelection,
-  FORKS,
   navigate,
   openEvidence,
-  openSelection,
   setOpenSelection,
   useOpenSelection,
 } from "../../app/navigation.js";
@@ -18,6 +16,7 @@ import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { dayClock } from "../../time.js";
+import { type CardGroup, RowCard } from "./Card.js";
 import { forksWord, gapSelection } from "./fleet.js";
 import { newIn, newWords } from "./fresh.js";
 import { figure, forksFigure, LOWER_PLACES, type LowerPlace } from "./Lower.js";
@@ -25,6 +24,7 @@ import {
   Ago,
   ageInOneUnit,
   ForkName,
+  focusRow,
   GateStatus,
   gateNeedsRead,
   NewDot,
@@ -77,6 +77,9 @@ function onePull(cause: CanWaitCause, count: number, gap: boolean) {
     : undefined;
 }
 
+const remainder = (n: number | undefined, section: string) =>
+  n ? `${n} more in ${section}` : undefined;
+
 const isCause = (open: { kind: string; id: string } | null, id: string) =>
   open?.kind === "cause" && open.id === id;
 
@@ -119,6 +122,7 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
 function causeWords({ kind, headline }: CanWaitCause, single: boolean) {
   const title = plainTitle(headline);
   const one = (name: string) => (single ? name.replace(/s$/, "") : name);
+  if (title === KIND_NAMES[kind]) return { what: one(title), detail: undefined };
   if (kind === "other") {
     const chore = /^chore(?:\([^)]*\))?!?:/i.test(title);
     return chore
@@ -140,152 +144,132 @@ export function causeRow(cause: CanWaitCause, notRead: readonly string[]) {
   const count = forks.length || programOnly ? cause.count : 0;
   const single = count === 1 && !gap;
   const title = plainTitle(cause.headline);
+  const where = one || programOnly || !forks.length ? subject : forksFigure(forks.length, gap);
+  if (cause.repository)
+    return {
+      ...reading,
+      count,
+      where,
+      what: single ? title.replace(/s$/, "") : title,
+      detail: cause.detail,
+    };
+  const words = causeWords(cause, single);
   return {
     ...reading,
     count,
-    where: one || programOnly || !forks.length ? subject : forksFigure(forks.length, gap),
-    ...(cause.repository
-      ? { what: single ? title.replace(/s$/, "") : title, detail: cause.detail }
-      : causeWords(cause, single)),
+    where,
+    ...words,
+    detail: words.detail ?? loneWhat(cause, words.what),
   };
 }
 
-/** What a fork holds of a cause: its PR's age, its one object, or its count. */
-function forkDetail(kind: CanWaitCause["kind"], fork: Fork): string {
-  const [only] = fork.objects;
-  if (kind === "release" && fork.objects.length === 1 && only?.age)
-    return ageInOneUnit(only.age) ?? only.age;
-  if ((kind === "other" || kind === "issue") && fork.objects.length === 1 && only)
-    return only.label;
-  return String(fork.count);
+/** What a row's one object is, when the row holds only it: its own words, else its group's. */
+function loneWhat(cause: CanWaitCause, what: string) {
+  const objects = cause.forks.flatMap(({ objects }) => objects);
+  const [only] = objects;
+  if (!only || objects.length > 1) return undefined;
+  const words = only.what ?? cause.groups?.find(({ objects }) => objects.includes(only.id))?.label;
+  return words && words !== "Others" && words !== what ? plainTitle(words) : undefined;
 }
 
-/** A fork opens its service page with the row holding the object open, or the cause's place. */
-function ForkPill({
-  cause,
-  fork,
-  snapshot,
-}: {
-  cause: CanWaitCause;
-  fork: Fork;
-  snapshot: ViewSnapshot;
-}) {
-  const words = `${fork.fork} ${forkDetail(cause.kind, fork)}`;
-  const home =
-    fork.group === "fork"
-      ? snapshot.services?.find(({ service }) => service === fork.fork)?.home
-      : undefined;
-  const urls = new Set(fork.objects.map(({ url }) => url));
-  const row = home?.overview.find(({ links }) => links.some(({ url }) => urls.has(url)));
-  const place = cause.place && PLACES[cause.place];
-  const [first] = fork.objects;
-  if (!home && !place)
-    return first ? (
-      <LinkPill link={{ kind: "other", label: words, url: first.url }} />
-    ) : (
-      <span className="today-cause-fork" data-fork={fork.fork}>
-        {fork.fork}
-      </span>
-    );
-  return (
-    <button
-      type="button"
-      className="today-cause-fork"
-      data-fork={fork.fork}
-      onClick={() =>
-        navigate(
-          home
-            ? { kind: "service", id: fork.fork, ...(row ? { tab: "overview", row: row.id } : {}) }
-            : (place?.destination ?? { kind: "today" }),
-        )
-      }
-    >
-      {words} ›
-    </button>
+type Held = Fork["objects"][number];
+
+const pullLink = ({ url, label }: Held): Link => ({ kind: "pr", label, url });
+
+/** A row's objects as its card draws them: core's groups by id, else one group of every object. */
+function cardGroups(cause: CanWaitCause, forks: readonly Fork[]) {
+  const ofId = new Map(
+    forks.flatMap((fork) => fork.objects.map((held) => [held.id, { fork, held }] as const)),
   );
+  const groups = cause.groups ?? [
+    { objects: forks.flatMap(({ objects }) => objects.map(({ id }) => id)) },
+  ];
+  return groups.flatMap(({ label, objects }) => {
+    const members = objects.flatMap((id) => {
+      const found = ofId.get(id);
+      return found ? [found] : [];
+    });
+    return members.length ? [{ label, members }] : [];
+  });
 }
 
-function CauseBody({
-  cause,
-  notRead,
-  programOnly,
-  snapshot,
-  onClose,
-}: {
-  cause: CanWaitCause;
-  notRead: readonly string[];
-  programOnly: boolean;
-  snapshot: ViewSnapshot;
-  onClose(): void;
-}) {
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
+/** A card of several forks: per group, one line per fork with its PRs, or its count of alerts. */
+function forksCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
+  if (cause.kind === "alert")
+    return [
+      {
+        lines: [...forks]
+          .sort((a, b) => b.count - a.count || a.fork.localeCompare(b.fork))
+          .map((fork) => ({
+            key: fork.fork,
+            fork: fork.fork,
+            links: [],
+            what: `${fork.count} open`,
+          })),
+      },
+    ];
+  return cardGroups(cause, forks).map(({ label, members }) => {
+    const byFork = new Map<string, { fork: Fork; held: Held[] }>();
+    for (const { fork, held } of members) {
+      const entry = byFork.get(fork.fork) ?? { fork, held: [] };
+      entry.held.push(held);
+      byFork.set(fork.fork, entry);
+    }
+    return {
+      label,
+      lines: [...byFork.values()].map(({ fork, held }) => {
+        const whats = [
+          ...new Set(held.flatMap(({ what }) => (what && what !== label ? [what] : []))),
+          ...(fork.notRead ? ["not read whole"] : []),
+        ];
+        return {
+          key: `${label ?? ""}/${fork.fork}`,
+          fork: fork.fork,
+          links: held.map(pullLink),
+          what: whats.join(", ") || undefined,
+          note: held.length === 1 ? ageInOneUnit(held[0]?.age) : undefined,
+        };
+      }),
     };
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, [onClose]);
-  useEffect(
-    () => () => {
-      if (isCause(openSelection(), cause.id)) setOpenSelection(null);
-    },
-    [cause.id],
-  );
-  const { packages = [], rules } = cause;
-  const entries = cause.forks.map((fork, index) => ({
-    fork,
-    pill: (
-      <span key={fork.objects[0]?.id ?? fork.fork} data-cause-entry={index}>
-        <ForkPill cause={cause} fork={fork} snapshot={snapshot} />
-        {PR_KINDS.has(cause.kind) &&
-          fork.objects.map(({ id, url }) => <RequestOwner key={id} url={url} compact />)}
-      </span>
-    ),
+  });
+}
+
+/** A card of one fork's PRs: per group, one line per PR with what it is and its age. */
+function pullsCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
+  return cardGroups(cause, forks).map(({ label, members }) => ({
+    label,
+    lines: members.map(({ held }) => ({
+      key: held.id,
+      name: <LinkPill link={pullLink(held)} />,
+      links: [],
+      what: held.what,
+      note: ageInOneUnit(held.age),
+    })),
   }));
-  const partial = entries.filter(({ fork }) => fork.notRead);
-  const remainder = cause.remainder;
-  return (
-    <div className="opened-body today-cause-body">
-      {packages.length > 0 && (
-        <ul className="today-cause-packages" aria-label="On more than one fork">
-          {packages.map(({ ecosystem, name, forks }) => (
-            <li key={`${ecosystem}/${name}`}>
-              {ecosystem}/{name} on {forks.join(", ")}
-            </li>
-          ))}
-        </ul>
-      )}
-      {rules && (
-        <p className="today-cause-rules">
-          Most alerts: {rules.mostAlerts.name} ({rules.mostAlerts.count}). On the most forks:{" "}
-          {rules.mostForks.name} ({forksWord(rules.mostForks.count)}).
-        </p>
-      )}
-      <nav
-        className={`today-cause-pills ${programOnly ? "today-cause-repositories" : "today-cause-forks"}`}
-        aria-label={programOnly ? "Program repositories" : `${plainTitle(cause.headline)} by fork`}
-      >
-        {entries.filter(({ fork }) => !fork.notRead).map(({ pill }) => pill)}
-      </nav>
-      {(notRead.length > 0 || partial.length > 0) && (
-        <div className="today-cause-unread">
-          <NotRead forks={notRead.length ? notRead : partial.map(({ fork }) => fork.fork)} />
-          {partial.length > 0 && (
-            <nav
-              className="today-cause-pills"
-              aria-label={`${programOnly ? "Held on repositories" : "PRs held on forks"} not fully read`}
-            >
-              {partial.map(({ pill }) => pill)}
-            </nav>
-          )}
-        </div>
-      )}
-      {!!remainder?.blocked && <p data-remainder="blocked">{remainder.blocked} more in Blocked</p>}
-      {!!remainder?.waiting && <p data-remainder="waiting">{remainder.waiting} more in To do</p>}
-    </div>
+}
+
+/** One row per object of a cause, for a flow cell pressed: its fork, what it is and its PR. */
+function objectRows(cause: CanWaitCause) {
+  const forks = cause.forks.filter(({ group }) => group !== "program");
+  return cardGroups(cause, forks).flatMap(({ label, members }) =>
+    members.map(({ fork, held }) => ({
+      fork,
+      held,
+      what: held.what ?? KIND_NAMES[cause.kind].replace(/s$/, ""),
+      detail: label && label !== held.what && label !== "Others" ? label : undefined,
+    })),
   );
+}
+
+/** What a row's card says first: how its alerts split and the rules behind most, or how many are ready. */
+function leadOf({ split, rules, kind }: CanWaitCause, ready: number) {
+  const parts = [
+    split && `${split.spi} SPI · ${split.upstream} upstream`,
+    kind === "release" && ready ? `${ready} ready to merge` : undefined,
+    rules &&
+      `Most alerts: ${rules.mostAlerts.name} (${rules.mostAlerts.count}). On the most forks: ${rules.mostForks.name} (${forksWord(rules.mostForks.count)}).`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 /** The forks a read missed, and the way to Evidence. */
@@ -350,7 +334,10 @@ const unreadKinds = (causes: CanWaitCauses) =>
 export const holdsCauses = (causes: CanWaitCauses) =>
   causes.rows.length > 0 || unreadKinds(causes).length > 0;
 
-/** Backlog by cause: each row's What opens its forks in place; Open goes to its place. */
+/**
+ * Backlog by cause: a row of several forks shows them in a card on its pill, a fork's several PRs
+ * in a card on its Open pill. Pressed flow cells draw `flat`, one row per PR.
+ */
 export function CanWait({
   causes,
   snapshot,
@@ -358,6 +345,7 @@ export function CanWait({
   head = false,
   own,
   more,
+  flat = false,
 }: {
   causes: CanWaitCauses;
   snapshot: ViewSnapshot;
@@ -366,94 +354,142 @@ export function CanWait({
   own?: OwnRepository | undefined;
   /** Rows the causes leave out, drawn after them. */
   more?: ReactNode;
+  flat?: boolean;
 }) {
   const open = useOpenSelection();
   const newFrom = snapshot.briefing.today?.newFrom;
-  const heads = useRef(new Map<string, HTMLButtonElement | null>());
+  const section = useRef<HTMLDivElement>(null);
   const openCauseId = open?.kind === "cause" ? open.id : undefined;
   useEffect(() => {
-    const head = openCauseId && heads.current.get(openCauseId);
-    if (!head) return;
-    head.focus({ preventScroll: true });
-    head.closest(".yours-row")?.scrollIntoView?.({ block: "nearest" });
+    if (!openCauseId) return;
+    focusRow(section.current?.querySelector(`.yours-row[data-row="${CSS.escape(openCauseId)}"]`));
   }, [openCauseId]);
   if (!holdsCauses(causes) && !more) return null;
   const placeLink = (place: CanWaitCause["place"], home?: CanWaitCause["home"]) => {
-    const { label, destination }: LowerPlace = home
+    const target: LowerPlace | undefined = home
       ? LOWER_PLACES[home]
       : place
         ? PLACES[place]
-        : { label: "Forks", destination: FORKS };
-    return <PlaceLink label={label} onOpen={() => navigate(destination)} />;
+        : undefined;
+    return target && <PlaceLink label={target.label} onOpen={() => navigate(target.destination)} />;
   };
+  if (flat)
+    return (
+      <Section id="can-wait" label="Backlog" head={head}>
+        <div ref={section} className="yours-line">
+          {causes.rows.flatMap((cause) =>
+            objectRows(cause).map(({ fork, held, what, detail }) => (
+              <Row
+                key={held.id}
+                data={{ "data-row": cause.id, "data-cause": cause.kind, "data-object": held.id }}
+                icon={ICONS[cause.kind]}
+                strong
+                where={<ForkName fork={fork.fork} services={services} />}
+                what={plainTitle(what)}
+                detail={detail}
+                status={<Status pairs={[{ n: held.count, word: "open" }]} />}
+                open={
+                  /\/pull\/\d+$/.test(held.url) ? (
+                    <>
+                      <LinkPill link={pullLink(held)} />
+                      <RequestOwner url={held.url} compact />
+                    </>
+                  ) : (
+                    placeLink(cause.place)
+                  )
+                }
+                when={<Ago age={held.age} />}
+              />
+            )),
+          )}
+        </div>
+      </Section>
+    );
   return (
     <Section id="can-wait" label="Backlog" head={head}>
-      {causes.rows.map((cause) => {
-        const opened = isCause(open, cause.id);
-        const notRead = causeNotRead(causes, cause);
-        const { where, what, detail, count, forks, one, gap, programOnly } = causeRow(
-          cause,
-          notRead,
-        );
-        const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
-        const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
-        const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
-        const kept = cause.retainedFrom;
-        const pull = onePull(cause, count, gap);
-        const heldObjects = cause.forks.flatMap(({ objects: held }) => held);
-        const oneObject = heldObjects.length === 1 ? heldObjects[0] : undefined;
-        const gate =
-          own &&
-          cause.repository &&
-          count === 1 &&
-          oneObject?.gate &&
-          (!gap || oneObject.gate.state === "unread")
-            ? oneObject.gate
-            : undefined;
-        const gateGap = gate && gateNeedsRead(gate) && !missed ? "the PR gate" : undefined;
-        const waits =
-          own?.waits &&
-          cause.forks.some(({ objects }) => objects.some(({ url }) => url === own.waits?.url))
-            ? own.waits.text
-            : undefined;
-        const pairs: StatusPair[] = [
-          { n: figure(count, gap), word: "open" },
-          ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
-          ...(kept ? [{ n: lastKnown(cause), word: "last known", title: dayClock(kept) }] : []),
-        ];
-        const close = () => {
-          setOpenSelection(null);
-          heads.current.get(cause.id)?.focus();
-        };
-        return (
-          <Fragment key={cause.id}>
+      <div ref={section} className="yours-line">
+        {causes.rows.map((cause) => {
+          const marked = isCause(open, cause.id);
+          const notRead = causeNotRead(causes, cause);
+          const { where, what, detail, count, forks, one, gap, programOnly } = causeRow(
+            cause,
+            notRead,
+          );
+          const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
+          const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
+          const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
+          const kept = cause.retainedFrom;
+          const pull = onePull(cause, count, gap);
+          const heldObjects = cause.forks.flatMap(({ objects: held }) => held);
+          const oneObject = heldObjects.length === 1 ? heldObjects[0] : undefined;
+          const gate =
+            own &&
+            cause.repository &&
+            count === 1 &&
+            oneObject?.gate &&
+            (!gap || oneObject.gate.state === "unread")
+              ? oneObject.gate
+              : undefined;
+          const gateGap = gate && gateNeedsRead(gate) && !missed ? "the PR gate" : undefined;
+          const waits =
+            own?.waits &&
+            cause.forks.some(({ objects }) => objects.some(({ url }) => url === own.waits?.url))
+              ? own.waits.text
+              : undefined;
+          const pairs: StatusPair[] = [
+            { n: figure(count, gap), word: "open" },
+            ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
+            ...(kept ? [{ n: lastKnown(cause), word: "last known", title: dayClock(kept) }] : []),
+          ];
+          const counted = cause.forks.filter(
+            ({ notRead, objects }) => !notRead || objects.length > 0,
+          );
+          const several = !one && forks.length > 1;
+          const lone =
+            one ?? (programOnly && cause.forks.length === 1 ? cause.forks[0] : undefined);
+          const card = {
+            name: `${what}: ${where}`,
+            foot: [
+              remainder(cause.remainder?.blocked, "Blocked"),
+              remainder(cause.remainder?.waiting, "To do"),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            lead: leadOf(cause, ready),
+            services,
+            above: true,
+            pullRequests: PR_KINDS.has(cause.kind),
+          };
+          const lonePulls =
+            !pull && lone && PR_KINDS.has(cause.kind) && lone.objects.length > 1 ? lone : undefined;
+          return (
             <Row
+              key={cause.id}
               data={{
                 "data-row": cause.id,
                 "data-cause": cause.kind,
                 "data-fork-count": String(forks.length),
                 "data-repository": cause.repository,
-                "data-open": opened ? "" : undefined,
+                "data-open": marked ? "" : undefined,
               }}
               icon={ICONS[cause.kind]}
-              strong={one !== undefined}
-              where={one ? <ForkName fork={one.fork} services={services} /> : where}
-              what={
-                <button
-                  type="button"
-                  className="yours-head-button"
-                  aria-expanded={opened}
-                  ref={(button) => {
-                    heads.current.set(cause.id, button);
-                  }}
-                  onClick={() => setOpenSelection(opened ? null : { kind: "cause", id: cause.id })}
-                >
-                  <span className="yours-chevron">
-                    <Icon name="chevR" size={13} stroke={2.25} />
-                  </span>
-                  {what}
-                </button>
+              strong={lone !== undefined}
+              where={
+                several ? (
+                  <RowCard
+                    pill
+                    trigger={where}
+                    groups={forksCard(cause, counted)}
+                    {...card}
+                    foot={card.foot || undefined}
+                  />
+                ) : lone ? (
+                  <ForkName fork={lone.fork} services={services} />
+                ) : (
+                  where
+                )
               }
+              what={what}
               fresh={fresh && <NewDot words={fresh} />}
               detail={waits ? [detail, waits].filter(Boolean).join(" · ") : detail}
               status={
@@ -468,9 +504,21 @@ export function CanWait({
               }
               open={
                 pull ? (
-                  <LinkPill
-                    link={{ kind: "pr", label: `PR #${pull.number}`, url: pull.url }}
-                    label={`#${pull.number}`}
+                  <>
+                    <LinkPill
+                      link={{ kind: "pr", label: `PR #${pull.number}`, url: pull.url }}
+                      label={`#${pull.number}`}
+                    />
+                    <RequestOwner url={pull.url} compact />
+                  </>
+                ) : lonePulls ? (
+                  <RowCard
+                    pill
+                    trigger={`${lonePulls.objects.length} PRs`}
+                    end
+                    groups={pullsCard(cause, [lonePulls])}
+                    {...card}
+                    foot={card.foot || undefined}
                   />
                 ) : own ? null : (
                   placeLink(cause.place, cause.home)
@@ -479,20 +527,9 @@ export function CanWait({
               gap={missed ?? (gateGap ? { what: gateGap, selection: undefined } : undefined)}
               when={kept ? <Relative at={kept} /> : <Ago age={cause.age} />}
             />
-            {opened && (
-              <div className="yours-body" data-open="">
-                <CauseBody
-                  cause={cause}
-                  notRead={notRead}
-                  programOnly={programOnly}
-                  snapshot={snapshot}
-                  onClose={close}
-                />
-              </div>
-            )}
-          </Fragment>
-        );
-      })}
+          );
+        })}
+      </div>
       {unreadKinds(causes).map((kind) => {
         const { what, sources, selection } = causeGap(kind, causes.notRead[kind], snapshot);
         const forks = sources.filter((source) => services.has(source));

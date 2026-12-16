@@ -539,7 +539,8 @@ function describe(
       return queued.words && member.steps[0]
         ? { ...base, headline: plain(item.title), detail: member.steps[0] }
         : { ...base, headline: plain(item.title) };
-    case "template-pr": {
+    case "template-pr":
+    case "stack-release": {
       if (!queued.prClass || !queued.prTitle)
         return { ...base, headline: plain(item.title) };
       const { what, detail, icon } = programPrRow(queued.prClass, queued.prTitle);

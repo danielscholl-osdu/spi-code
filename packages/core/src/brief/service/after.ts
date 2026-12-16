@@ -69,24 +69,28 @@ export function backlogSection(input: ViewInput, causes: Causes): TabSection | u
     const row = openRow(input, open, held);
     return { open, held, row: { ...(open.part === "release" ? release(input, row) : row), ...(held ? { from } : {}) } as Row };
   });
-  const folded = [false, true].flatMap((held): Row[] => {
-    const own = rows.filter((entry) => entry.held === held);
-    const bumps = own.filter(({ open }) => open.part === "dependabot");
-    if (bumps.length < 2) return own.map(({ row }) => row);
+  type Entry = { open?: (typeof rows)[number]["open"]; row: Row };
+  const fold = (own: readonly Entry[], part: "dependabot" | "other", held: boolean): Entry[] => {
+    const bumps = own.filter((entry) => entry.open?.part === part);
+    if (bumps.length < 2) return [...own];
     const failing = bumps.filter(({ row }) => row.status.length > 1).length;
     const from = bumps[0]?.row.from;
-    const fold: Row = {
+    const row: Row = {
       ...foldRow(
-        `backlog:dependabot${held ? ":held" : ""}`, "dependabot",
+        `backlog:${part}${held ? ":held" : ""}`, part,
         [{ id: "open", rows: bumps.map(({ row: { from: _, ...row } }) => row) }],
-        foldWhat("dependabot", bumps.map(({ open }) => open)),
+        foldWhat(part, bumps.flatMap(({ open }) => (open ? [open] : []))),
         [{ count: { n: bumps.length, atLeast: false }, word: "open" }, ...(failing ? [{ count: { ...ONE, n: failing }, word: "failing" }] : [])],
       ),
       ...(from ? { from } : {}),
     };
-    const at = own.findIndex(({ open }) => open.part === "dependabot");
-    const others = own.filter(({ open }) => open.part !== "dependabot").map(({ row }) => row);
-    return [...others.slice(0, at), fold, ...others.slice(at)];
+    const at = own.findIndex((entry) => entry.open?.part === part);
+    const others = own.filter((entry) => entry.open?.part !== part);
+    return [...others.slice(0, at), { row }, ...others.slice(at)];
+  };
+  const folded = [false, true].flatMap((held): Row[] => {
+    const own: Entry[] = rows.filter((entry) => entry.held === held).map(({ open, row }) => ({ open, row }));
+    return fold(fold(own, "dependabot", held), "other", held).map(({ row }) => row);
   });
   const alerts = alertsRow(input, causes);
   const all = [...folded, ...alerts];

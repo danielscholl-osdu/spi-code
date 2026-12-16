@@ -1,0 +1,137 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { Link } from "@spi-code/contracts";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { LinkPill } from "../../components/kit/LinkPill.js";
+import { type Ask, AskAboutThis } from "../../threads/AskAboutThis.js";
+import { RequestOwner } from "../../threads/RequestOwner.js";
+import { ForkName } from "./parts.js";
+import "./card.css";
+
+/** One line of a card: a fork or a repository, its links, what they are and how old. */
+export type CardLine = {
+  key: string;
+  fork?: string;
+  name?: ReactNode;
+  links: readonly Link[];
+  what?: ReactNode;
+  note?: ReactNode;
+  data?: Readonly<Record<`data-${string}`, string | undefined>>;
+};
+export type CardGroup = { label?: string | undefined; lines: readonly CardLine[] };
+
+/**
+ * A row's trigger and the card it shows on hover, on keyboard focus and, pinned, on click. The card
+ * stays while the pointer or focus is inside it; Escape or a press outside unpins it.
+ */
+export function RowCard({
+  trigger,
+  name,
+  pill = false,
+  tone,
+  lead,
+  groups,
+  foot,
+  ask,
+  services,
+  above = false,
+  end = false,
+  pullRequests = false,
+}: {
+  trigger: ReactNode;
+  name: string;
+  /** The trigger is a count pill, as "12 forks", rather than the row's own words. */
+  pill?: boolean;
+  tone?: "bad" | "warn" | undefined;
+  lead?: ReactNode;
+  groups: readonly CardGroup[];
+  foot?: ReactNode;
+  ask?: Ask | null | undefined;
+  services: ReadonlySet<string>;
+  /** Opens upward, for rows low on the page. */
+  above?: boolean;
+  /** Lines up with the trigger's right edge, for a trigger near the table's right. */
+  end?: boolean;
+  /** Its links are pull requests a thread may own. */
+  pullRequests?: boolean;
+}) {
+  const [pinned, setPinned] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!pinned) return;
+    const down = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setPinned(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setPinned(false);
+      box.current?.querySelector<HTMLButtonElement>(".row-card-trigger")?.focus();
+    };
+    document.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, [pinned]);
+  return (
+    <span
+      ref={box}
+      className="row-card"
+      data-pinned={pinned || undefined}
+      data-above={above || undefined}
+      data-end={end || undefined}
+    >
+      <button
+        type="button"
+        className={pill ? "row-card-trigger row-card-pill" : "row-card-trigger"}
+        data-tone={tone}
+        aria-expanded={pinned}
+        aria-controls={id}
+        aria-label={name}
+        onClick={(event) => {
+          event.stopPropagation();
+          setPinned(!pinned);
+        }}
+      >
+        {trigger}
+      </button>
+      {/* biome-ignore lint/a11y/useSemanticElements: a card of links, not form controls a fieldset would group */}
+      <span className="row-card-body" id={id} role="group" aria-label={name}>
+        {lead && <span className="row-card-lead">{lead}</span>}
+        {groups.map((group, at) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a group is its place in core's order
+          <span className="row-card-group" key={at}>
+            {group.label && <span className="row-card-label">{group.label}</span>}
+            {group.lines.map((line) => (
+              <span className="row-card-line" key={line.key} data-fork={line.fork} {...line.data}>
+                <span className="row-card-name">
+                  {line.name ?? (line.fork && <ForkName fork={line.fork} services={services} />)}
+                </span>
+                <span className="row-card-links">
+                  {line.links.map((link) => (
+                    <span className="row-card-link" key={link.url}>
+                      <LinkPill link={link} />
+                      {pullRequests && <RequestOwner url={link.url} compact />}
+                    </span>
+                  ))}
+                </span>
+                <span className="row-card-what">{line.what}</span>
+                <span className="row-card-note">{line.note}</span>
+              </span>
+            ))}
+          </span>
+        ))}
+        {(foot || ask) && (
+          <span className="row-card-foot">
+            <span>{foot}</span>
+            {ask && <AskAboutThis ask={ask} />}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}

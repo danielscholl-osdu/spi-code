@@ -1095,6 +1095,17 @@ describe("Overview's Backlog holds what Today's does", () => {
       ["Backlog", "  backlog:dependabot | 2 open, 1 failing", "    6 5", "  pulls:7 | 1 open"],
     ],
     [
+      "two Other PRs as one row beside the bumps",
+      [bump(5), bump(6), open(7), open(9, { title: "chore: audit manifests" })],
+      [
+        "Backlog",
+        "  backlog:dependabot | 2 open",
+        "    6 5",
+        "  backlog:other | 2 open",
+        "    9 7",
+      ],
+    ],
+    [
       "a release among them",
       [open(5, { title: "chore: release 1.2.3", head: "release-please--branches--main" }), bump(6)],
       ["Backlog", "  pulls:5 | 1 open", "  pulls:6 | 1 open"],

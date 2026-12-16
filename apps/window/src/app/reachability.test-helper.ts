@@ -16,6 +16,7 @@ import {
   TEMPLATE_TAB_EXEMPTIONS,
   templateTabCases,
 } from "../views/template/reachability.test-helper.js";
+import { causeNotRead, causeRow } from "../views/today/CanWait.js";
 import { sortForks } from "../views/today/Forks.js";
 import { ageInOneUnit } from "../views/today/parts.js";
 import {
@@ -265,7 +266,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       const where = home(reading.from.name, reading.from);
       if (reading.kind === "engineering") {
         const row = `.template-own .yours-row[data-item-id=${id}]`;
-        add(`${pointer}/title`, title, where, `${row} .yours-head-button`);
+        add(`${pointer}/title`, title, where, `${row} .yours-what [data-pointer]`);
         add(`${pointer}/rung`, `P${item.rung}`, where, "", {
           exempt:
             "spicode-0dp0.5: Template's own table draws the row's To do section, not its rung",
@@ -330,7 +331,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       from: reading.from,
       step:
         reading.kind === "engineering"
-          ? `.template-own .yours-row[data-item-id=${id}] .yours-head-button`
+          ? `.template-own .yours-row[data-item-id=${id}] .row-card-trigger`
           : `${placeBody(reading.name)} [data-selection-id=${id}]`,
     };
     if (!opener) continue;
@@ -961,17 +962,21 @@ export function briefingItems(briefing: ViewSnapshot["briefing"]) {
   ];
 }
 
-/** A member's row: its line's own row when it is the only member, else its sub-row. */
+/** A member's row: its line's own row when it is the only member, else its line on its group's card. */
 export const memberRow = (line: string, member: number, single: boolean) =>
   single
-    ? `.yours-row:not(.yours-row--sub)${at(line)}`
-    : `.yours-row--sub${at(`${line}/members/${member}`)}`;
+    ? `.yours-row${at(line)}`
+    : `.yours-row${at(line)} .row-card-line${at(`${line}/members/${member}`)}`;
 
-/** Where a member sits before anything opens: its own row, or its collapsed group's row. */
+/** The row a member is drawn in: its own, or its group's, whose card holds it. */
 export const memberHome = (line: string, member: number, single: boolean, id: string) =>
-  single
-    ? memberRow(line, member, single)
-    : `.yours-row:not(.yours-row--sub)${at(line)}[data-member-ids~=${quote(id)}]`;
+  single ? memberRow(line, member, single) : `.yours-row${at(line)}[data-member-ids~=${quote(id)}]`;
+
+/** A row's card: its trigger, and the card a click pins open. */
+const cardOf = (row: string) => ({
+  click: `${row} .row-card-trigger`,
+  opened: `${row} .row-card[data-pinned]`,
+});
 
 function currentAge(fallback: string, since: string | undefined): string {
   if (!since) return ageInOneUnit(fallback) ?? fallback;
@@ -1002,8 +1007,12 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
   const items = briefingItems(snapshot.briefing);
   (snapshot.briefing.lines ?? []).forEach((line, index) => {
     const pointer = `/briefing/lines/${index}`;
-    const head = `.yours-row:not(.yours-row--sub)${at(pointer)}`;
+    const head = `.yours-row${at(pointer)}`;
     const single = line.members.length === 1 && !line.rollout;
+    const card = cardOf(head);
+    const carded = home(`Today, ${line.id} card`, STARTS.today, card.click);
+    const named = `${head} .yours-where > .today-fork-name, ${head} .yours-where > .row-card > .row-card-trigger`;
+    const headline = `${head} .yours-what [data-pointer="${pointer}/headline"]`;
     add(`${pointer}/id`, line.id, TODAY, head, { attribute: "data-line-id" });
     add(
       `${pointer}/section`,
@@ -1013,18 +1022,10 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       { attribute: "data-section" },
     );
     const where = whereOf(line);
-    add(`${pointer}/where`, where, TODAY, `${head} .today-fork-name`, { derived: true });
-    if (where === line.subject)
-      add(`${pointer}/subject`, line.subject, TODAY, `${head} .today-fork-name`);
-    add(`${pointer}/headline`, plainTitle(line.headline), TODAY, `${head} .yours-what button`, {
-      attribute: "title",
-    });
-    add(
-      `${pointer}/what`,
-      plainTitle(line.what ?? line.headline),
-      TODAY,
-      `${head} .yours-what button`,
-    );
+    add(`${pointer}/where`, where, TODAY, named, { derived: true });
+    if (where === line.subject) add(`${pointer}/subject`, line.subject, TODAY, named);
+    add(`${pointer}/headline`, plainTitle(line.headline), TODAY, headline, { attribute: "title" });
+    add(`${pointer}/what`, plainTitle(line.what ?? line.headline), TODAY, headline);
     if (line.icon)
       add(`${pointer}/icon`, line.icon, TODAY, `${head} .today-tile`, {
         read: (element) => {
@@ -1055,22 +1056,16 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       if (item?.[1].origin)
         add(`${item[0]}/origin`, item[1].origin, TODAY, head, {
           attribute: "data-origin",
-          opens: {
-            click: `${head} .yours-what button`,
-            opened: `${head}[data-open] + .yours-body .opened-body`,
-          },
+          opens: card,
         });
     }
     line.rollout?.withoutPr.forEach((fork, at_) => {
-      const open = home("Today, rollout", STARTS.today, `${head} .yours-what button`);
       add(
         `${pointer}/rollout/withoutPr/${at_}`,
         fork,
-        open,
-        `${head} + .yours-body .today-rollout-detail span`,
-        {
-          contains: true,
-        },
+        carded,
+        `${head} .row-card-line[data-fork=${quote(fork)}]`,
+        { attribute: "data-fork" },
       );
     });
     if (line.age)
@@ -1117,9 +1112,7 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
           });
       });
     });
-    const opened = single
-      ? TODAY
-      : home(`Today, ${line.id} opened`, STARTS.today, `${head} .yours-what button`);
+    const opened = single ? TODAY : carded;
     line.members.forEach((member, at_) => {
       const base = `${pointer}/members/${at_}`;
       const row = memberRow(pointer, at_, single);
@@ -1127,8 +1120,12 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
       add(`${base}/id`, member.id, TODAY, row, { attribute: "data-item-id" });
       const fork = single ? line.subject : member.fork;
       const opens = {
-        click: `${row} .yours-what button`,
-        opened: `${row}[data-open] + .yours-body .opened-body`,
+        opens: single
+          ? card
+          : {
+              click: `${row} .today-fork-name`,
+              place: { kind: "service", id: member.fork } as Destination,
+            },
       };
       for (const [item, entry] of items) {
         if (entry.id !== member.id && !member.ids.includes(entry.id)) continue;
@@ -1136,17 +1133,17 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
           add(`${item}/origin`, entry.origin, TODAY, row, {
             attribute: "data-origin",
             contains: true,
-            opens,
+            ...opens,
           });
         if (entry.scope === fork)
-          add(`${item}/scope`, entry.scope, TODAY, `${row} .today-fork-name`, { opens });
+          add(`${item}/scope`, entry.scope, TODAY, `${row} .today-fork-name`, opens);
       }
       if (member.age)
         add(
           `${base}/age`,
           currentAge(member.age, member.since),
           TODAY,
-          `${row} .yours-${single && line.deadline ? "due" : "when"}`,
+          single ? `${row} .yours-${line.deadline ? "due" : "when"}` : `${row} .row-card-note`,
           {
             contains: true,
             ...(single && line.deadline ? { attribute: "data-tip" } : {}),
@@ -1172,9 +1169,13 @@ export function tableCases(snapshot: ViewSnapshot): Reach[] {
         }
       }
       if (member.primary)
-        add(`${base}/primary/url`, member.primary.url, TODAY, `${row} .yours-open a`, {
-          attribute: "href",
-        });
+        add(
+          `${base}/primary/url`,
+          member.primary.url,
+          TODAY,
+          single ? `${row} .yours-open a` : `${row} .row-card-links a`,
+          { attribute: "href" },
+        );
     });
   });
   return cases;
@@ -1449,10 +1450,9 @@ function fleetCases(today: Summary, add: Add) {
     if (!target) return;
     add(`${pointer}/target/kind`, target.kind, TODAY, door, {
       read: (element) =>
-        element.querySelector(".fleet-hit")?.hasAttribute("aria-pressed") ||
-        element.getAttribute("data-door") === "template"
-          ? "station"
-          : "cause",
+        element.hasAttribute("data-target") && element.getAttribute("data-door") !== "template"
+          ? "cause"
+          : "station",
     });
     if (target.kind === "station")
       add(`${pointer}/target/station`, target.station, TODAY, door, { attribute: "data-door" });
@@ -1461,7 +1461,7 @@ function fleetCases(today: Summary, add: Add) {
         attribute: "data-target",
         opens: {
           click: `${door} .fleet-hit`,
-          opened: `.yours-row[data-cause][data-row=${quote(target.row)}][data-open]`,
+          place: { kind: "today", station: figure.id } as Destination,
         },
       });
   });
@@ -1546,7 +1546,7 @@ function fleetCases(today: Summary, add: Add) {
   });
 }
 
-/** Backlog on Yours: a row per cause, and in its opened body the forks, packages and rules. */
+/** Backlog: a fork cause's row on Overview, a program repository's on its own tab, each card's forks. */
 function causeCases(today: Summary, add: Add) {
   const { causes } = today;
   if (!causes) return;
@@ -1554,10 +1554,19 @@ function causeCases(today: Summary, add: Add) {
   causes.rows.forEach((cause, index) => {
     const pointer = `${base}/rows/${index}`;
     const tr = `.yours-row[data-cause][data-row=${quote(cause.id)}]`;
-    const open = home(`Today, Backlog ${cause.id}`, STARTS.today, `${tr} .yours-what button`);
-    const body = `${tr} + .yours-body`;
-    add(`${pointer}/id`, cause.id, TODAY, tr, { attribute: "data-row" });
-    add(`${pointer}/kind`, cause.kind, TODAY, tr, { attribute: "data-cause" });
+    const where = !cause.repository
+      ? TODAY
+      : cause.home === "engineering"
+        ? home("Template", STARTS.engineering)
+        : home("Environment", STARTS.environment);
+    const missed = causeNotRead(causes, cause);
+    const { one, forks, programOnly, count } = causeRow(cause, missed);
+    const several = !one && forks.length > 1;
+    const lone = one ?? (programOnly && cause.forks.length === 1 ? cause.forks[0] : undefined);
+    const trigger = `${tr} .row-card-trigger`;
+    const carded = home(`${where.name}, Backlog ${cause.id} card`, where.start, trigger);
+    add(`${pointer}/id`, cause.id, where, tr, { attribute: "data-row" });
+    add(`${pointer}/kind`, cause.kind, where, tr, { attribute: "data-cause" });
     const title = plainTitle(cause.headline);
     const ownUnread = cause.repository
       ? cause.forks.some(({ notRead }) => notRead)
@@ -1568,22 +1577,19 @@ function causeCases(today: Summary, add: Add) {
         ? cause.count === 1 && !ownUnread
           ? title.replace(/s$/, "")
           : title
-        : cause.kind === "other"
+        : cause.kind === "other" && title !== "Other PRs"
           ? title.replace(/^chore(?:\([^)]*\))?:\s*/i, "")
-          : cause.count === 1
+          : count === 1 && !ownUnread
             ? title.replace(/s$/, "")
             : title,
-      TODAY,
+      where,
       `${tr} .yours-what`,
-      {
-        contains: true,
-        opens: { click: `${tr} .yours-what button`, opened: `${body} .today-cause-pills` },
-      },
+      { contains: true },
     );
     if (cause.age)
-      add(`${pointer}/age`, `${ageInOneUnit(cause.age)} ago`, TODAY, `${tr} .yours-when`);
+      add(`${pointer}/age`, `${ageInOneUnit(cause.age)} ago`, where, `${tr} .yours-when`);
     if (cause.retainedFrom)
-      add(`${pointer}/retainedFrom`, cause.retainedFrom, TODAY, `${tr} .yours-when time`, {
+      add(`${pointer}/retainedFrom`, cause.retainedFrom, where, `${tr} .yours-when time`, {
         attribute: "dateTime",
       });
     for (const lane of ["spi", "upstream"] as const)
@@ -1591,7 +1597,7 @@ function causeCases(today: Summary, add: Add) {
         add(
           `${pointer}/split/${lane}`,
           cause.split[lane],
-          TODAY,
+          where,
           `${tr} .yours-status [data-tip]`,
           {
             read: (element) =>
@@ -1603,66 +1609,119 @@ function causeCases(today: Summary, add: Add) {
     const groupUnread = cause.forks.some(({ group }) => group === undefined || group === "unknown");
     const legacy = cause.forks.some(({ group }) => group === undefined);
     const countUnread = cause.count === 0 && (groupUnread || ownUnread);
-    add(`${pointer}/count`, cause.count, TODAY, `${tr} .yours-n1 b`, {
+    add(`${pointer}/count`, cause.count, where, `${tr} .yours-n1 b`, {
       read: known,
       blank: legacy || countUnread,
     });
-    add(`${pointer}/forkCount`, legacy ? 0 : cause.forkCount, TODAY, tr, {
+    add(`${pointer}/forkCount`, legacy ? 0 : cause.forkCount, where, tr, {
       attribute: "data-fork-count",
     });
     if (cause.place && !cause.home)
-      add(`${pointer}/place`, cause.place, TODAY, `${tr} .yours-place`, { read: placeOf });
-    if (cause.home)
-      add(`${pointer}/home`, cause.home, TODAY, `${tr} .yours-place`, { read: placeOf });
-    if (cause.repository)
-      add(`${pointer}/repository`, cause.repository, TODAY, tr, { attribute: "data-repository" });
-    if (cause.detail) add(`${pointer}/detail`, cause.detail, TODAY, `${tr} .yours-what small`);
-    const programOnly = cause.forks.every(({ group }) => group === "program");
-    cause.forks.forEach(({ fork, group, notRead }, at) => {
-      const shelf = notRead
-        ? ".today-cause-unread"
-        : programOnly
-          ? ".today-cause-repositories"
-          : ".today-cause-forks";
-      const chip = `${body} ${shelf} [data-cause-entry="${at}"]`;
-      add(`${pointer}/forks/${at}/fork`, fork, open, chip, {
-        read: (element) => (element.textContent ?? "").split(" ")[0] ?? "",
+      add(`${pointer}/place`, cause.place, where, `${tr} .yours-place`, { read: placeOf });
+    if (cause.home && cause.repository)
+      add(`${pointer}/home`, cause.home, where, '.today-tab[aria-selected="true"]', {
+        read: (element) =>
+          ({ template: "engineering", stack: "environment" })[
+            element.getAttribute("data-today-tab") ?? ""
+          ] ?? "",
       });
-      if (group)
-        add(`${pointer}/forks/${at}/group`, group, open, chip, {
-          read: () => group,
-        });
+    else if (cause.home)
+      add(`${pointer}/home`, cause.home, where, `${tr} .yours-place`, { read: placeOf });
+    if (cause.repository)
+      add(`${pointer}/repository`, cause.repository, where, tr, { attribute: "data-repository" });
+    if (cause.detail) add(`${pointer}/detail`, cause.detail, where, `${tr} .yours-what small`);
+    cause.forks.forEach(({ fork, group, notRead, objects }, at) => {
+      const inCard = several && (!notRead || objects.length > 0);
+      const named =
+        cause.kind === "alert" || cause.kind === "issue" || new Set(missed.map(sourceOf)).size <= 4;
+      const listed = (root: ParentNode) =>
+        [...root.querySelectorAll<HTMLElement>(".evidence-not-read li")].find((item) =>
+          item.textContent?.includes(fork),
+        );
+      const [selector, extra]: [Selector, Partial<Reach>] = inCard
+        ? [
+            `${tr} .yours-where .row-card-line[data-fork=${quote(fork)}]`,
+            { attribute: "data-fork" },
+          ]
+        : notRead && named
+          ? [`${tr} .today-gap`, { attribute: "data-tip", contains: true }]
+          : notRead
+            ? [listed, { contains: true }]
+            : [`${tr} .yours-where .today-fork-name`, {}];
+      const at_ = inCard ? carded : notRead && !named ? EVIDENCE : where;
+      add(`${pointer}/forks/${at}/fork`, fork, at_, selector, extra);
+      if (group) add(`${pointer}/forks/${at}/group`, group, at_, selector, { read: () => group });
       if (notRead)
-        add(`${pointer}/forks/${at}/notRead`, notRead, open, chip, {
-          read: (element) => String(!!element.closest(".today-cause-unread")),
+        add(`${pointer}/forks/${at}/notRead`, notRead, at_, selector, {
+          read: (element) =>
+            String(
+              !!element.closest(".today-gap, .evidence-not-read") ||
+                !!element.querySelector(".row-card-what")?.textContent?.includes("not read whole"),
+            ),
         });
+    });
+    const cardFoot = several || (lone && lone.objects.length > 1 && cause.kind !== "alert");
+    const objects = cause.forks.flatMap(({ objects }) => objects);
+    const urlOf = new Map(objects.map(({ id, url }) => [id, url]));
+    const lineOf = (url: string | undefined) => (root: ParentNode) =>
+      [...root.querySelectorAll(`${tr} .row-card-line`)].find((line) =>
+        line.querySelector(`a[href=${quote(url ?? "")}]`),
+      );
+    const labelOf = (label: string) => (root: ParentNode) =>
+      [...root.querySelectorAll(`${tr} .row-card-label`)].find(
+        (element) => element.textContent === label,
+      );
+    const at_ = cardFoot ? carded : where;
+    cause.groups?.forEach(({ label, objects: ids }, group) => {
+      const leaf = `${pointer}/groups/${group}`;
+      if (label)
+        add(
+          `${leaf}/label`,
+          plainTitle(label),
+          at_,
+          cardFoot ? labelOf(label) : `${tr} .yours-what`,
+          cardFoot ? {} : { contains: true },
+        );
+      ids.forEach((id, i) => {
+        const url = urlOf.get(id);
+        add(`${leaf}/objects/${i}`, id, at_, cardFoot ? lineOf(url) : `${tr} .yours-open`, {
+          read: (element) => (element.querySelector(`a[href=${quote(url ?? "")}]`) ? id : ""),
+        });
+      });
+    });
+    cause.forks.forEach(({ objects }, f) => {
+      objects.forEach(({ what, url, id }, o) => {
+        if (!what) return;
+        const label = cause.groups?.find(({ objects }) => objects.includes(id))?.label;
+        add(
+          `${pointer}/forks/${f}/objects/${o}/what`,
+          plainTitle(what),
+          at_,
+          !cardFoot ? `${tr} .yours-what` : what === label ? labelOf(label) : lineOf(url),
+          { contains: true },
+        );
+      });
     });
     if (cause.remainder)
       for (const section of ["blocked", "waiting"] as const) {
-        const count = cause.remainder[section];
-        add(`${pointer}/remainder/${section}`, count, open, `${body} .today-cause-body`, {
+        const n = cause.remainder[section];
+        const words = section === "blocked" ? "Blocked" : "To do";
+        add(`${pointer}/remainder/${section}`, n, cardFoot ? carded : where, tr, {
           read: (element) =>
-            element.querySelector(`[data-remainder=${section}]`)?.textContent?.split(" ")[0] ?? "",
-          blank: count === 0,
+            new RegExp(`(\\d+) more in ${words}`).exec(
+              element.querySelector(".row-card-foot")?.textContent ?? "",
+            )?.[1] ?? "",
+          blank: n === 0,
         });
       }
-    cause.packages?.forEach((entry, at) => {
-      const li = `${body} .today-cause-packages li:nth-child(${at + 1})`;
-      const leaf = `${pointer}/packages/${at}`;
-      add(`${leaf}/ecosystem`, entry.ecosystem, open, li, { contains: true });
-      add(`${leaf}/name`, entry.name, open, li, { contains: true });
-      entry.forks.forEach((fork, i) => {
-        add(`${leaf}/forks/${i}`, fork, open, li, { contains: true });
-      });
-    });
     if (cause.rules)
       for (const which of ["mostAlerts", "mostForks"] as const)
         for (const key of ["name", "count"] as const)
           add(
             `${pointer}/rules/${which}/${key}`,
             cause.rules[which][key],
-            open,
-            `${body} .today-cause-rules`,
+            carded,
+            `${tr} .row-card-lead`,
             { contains: true },
           );
   });
@@ -1932,7 +1991,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       ...["id", "url", "label", "age", "since", "count"].map((leaf) => `forks/#/objects/#/${leaf}`),
     ].map((leaf) => `/briefing/today/causes/rows/#/${leaf}`),
     reason:
-      "spicode-mw0.12: a cause's fork pill names the fork and what it holds, and opens the service page row holding its objects",
+      "spicode-oxj0: a cause's card draws each object as its PR pill beside its fork, in the kit's words rather than these leaves",
   },
   "program-finished-requests": {
     patterns: ["/briefing/today/causes/finished/#"],

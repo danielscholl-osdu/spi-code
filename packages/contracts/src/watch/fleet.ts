@@ -68,10 +68,16 @@ const CauseSchema = z.strictObject({
           since: ObservedAtSchema.optional(),
           count: z.int().positive(),
           gate: ProgramPrGateSchema.optional(),
+          // What the object is on a card line: a bump's package and target, else its title.
+          what: z.string().optional(),
         }),
       ),
     }),
   ),
+  // How the row's card groups its objects, by object id; absent in snapshots stored before cards.
+  groups: z
+    .array(z.strictObject({ label: z.string().optional(), objects: z.array(z.string()) }))
+    .optional(),
   packages: z
     .array(z.strictObject({ ecosystem: z.string(), name: z.string(), forks: Forks }))
     .optional(),

@@ -673,21 +673,19 @@ it.each([
   }
 });
 
-it("opens an environment item in place on its row, never in a popover", async () => {
+it("shows an environment item's card on its row, never in a popover", async () => {
   const view = await renderRecorded(mixedSnapshot(mixed));
   const id = "approvals:Azure/osdu-spi-stack";
   try {
     const row = () => view.page.querySelector<HTMLElement>(`.yours-row[data-item-id='${id}']`);
-    const button = row()?.querySelector<HTMLButtonElement>(".yours-head-button");
+    const button = row()?.querySelector<HTMLButtonElement>(".yours-what .row-card-trigger");
     if (!button) throw new Error("Missing the stack's action row");
     await act(async () => button.click());
-    expect(openSelection()).toEqual({ kind: "item", id });
-    expect(row()?.hasAttribute("data-open")).toBe(true);
-    expect(row()?.nextElementSibling?.matches(".yours-body")).toBe(true);
-    expect(view.page.querySelector(".popover")).toBeNull();
+    expect(row()?.querySelector(".row-card")?.hasAttribute("data-pinned")).toBe(true);
+    expect(row()?.querySelector(".row-card-body")?.textContent).not.toBe("");
+    expect(view.page.querySelector(".yours-body, .popover")).toBeNull();
     await act(async () => button.click());
-    expect(openSelection()).toBeNull();
-    expect(view.page.querySelector(".yours-body")).toBeNull();
+    expect(row()?.querySelector(".row-card[data-pinned]")).toBeNull();
   } finally {
     await view.done();
   }

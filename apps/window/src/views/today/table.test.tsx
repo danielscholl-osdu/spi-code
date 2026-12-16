@@ -33,7 +33,7 @@ import { CALM, CalmContext } from "./calm.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
-import { ageInOneUnit, todayRowOf } from "./Table.js";
+import { ageInOneUnit, drawnCauses, todayRowOf } from "./Table.js";
 
 const recorded = ViewSnapshotSchema.parse(JSON.parse(snapshot1116)).briefing;
 const lines = recorded.lines ?? [];
@@ -104,13 +104,13 @@ async function render(snapshot: ViewSnapshot = nov16(), hash = "#today") {
 }
 
 const section = (id: string) => container.querySelector(`[data-section=${id}]`);
+/** A member's own row, drawn only under a station filter. */
+const isMember = (tr: HTMLElement) => !!tr.dataset.pointer?.includes("/members/");
 const row = (lineId: string, itemId?: string) => {
   const found = [...container.querySelectorAll<HTMLElement>(".yours-row")].find(
     (tr) =>
       tr.dataset.lineId === lineId &&
-      (itemId === undefined
-        ? !tr.classList.contains("yours-row--sub")
-        : tr.dataset.itemId === itemId && tr.classList.contains("yours-row--sub")),
+      (itemId === undefined ? !isMember(tr) : tr.dataset.itemId === itemId && isMember(tr)),
   );
   if (!found) throw new Error(`Missing row ${lineId} ${itemId ?? ""}`);
   return found;
@@ -123,15 +123,17 @@ const click = (element: Element | null | undefined) =>
     target?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     (target as HTMLElement).click();
   });
-const press = (key: string, init: KeyboardEventInit = {}) =>
-  act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, ...init }));
-  });
-const opened = () => [...container.querySelectorAll(".yours-body")];
-const bodyAfter = (tr: Element) =>
-  tr.nextElementSibling?.classList.contains("yours-body") ? tr.nextElementSibling : null;
+const opened = () => [...container.querySelectorAll(".yours-body, [data-pinned]")];
+const card = (tr: Element) => tr.querySelector(".row-card-body");
+const cardForks = (tr: Element) =>
+  [...tr.querySelectorAll<HTMLElement>(".row-card-line")].map(({ dataset }) => dataset.fork);
 
-const yoursRows = () => container.querySelectorAll(".yours-line .yours-row:not(.yours-row--sub)");
+const yoursRows = () =>
+  [
+    ...container.querySelectorAll<HTMLElement>(
+      ":is([data-section=blocked], [data-section=waiting]) .yours-row",
+    ),
+  ].filter((tr) => !isMember(tr));
 /** Every member Yours draws, a collapsed group's members by its row's data-member-ids. */
 const memberIds = () =>
   [
@@ -141,7 +143,6 @@ const memberIds = () =>
   ].flatMap(({ dataset }) =>
     dataset.itemId ? [dataset.itemId] : (dataset.memberIds?.split(" ") ?? []),
   );
-const expand = (lineId: string) => click(row(lineId).querySelector(".yours-what button"));
 const station = (id: string) =>
   container.querySelector<HTMLElement>(`.fleet-cell[data-station=${id}]`);
 const door = (id: string) => container.querySelector<HTMLElement>(`.fleet-cell[data-door=${id}]`);
@@ -178,30 +179,31 @@ it("draws 16 Nov as 3 Blocked and 22 To do in 11 rows, with no verb", async () =
   for (const verb of verbs) expect(container.textContent).not.toContain(verb);
 });
 
-it("a group's headline opens the group's body, a member's expander opens that member, one at a time", async () => {
+it("a group's pill card leads with its step and lists each member's fork, PR and age; no row opens", async () => {
   await render();
   const group = lines.find(({ id }) => id.includes("blocker:"));
-  const member = group?.members[1];
-  if (!group || !member) throw new Error("The red PRs are a group");
-  const header = row(group.id);
-  await click(header.querySelector(".yours-what button"));
-  expect(opened()).toHaveLength(1);
-  const body = bodyAfter(header);
-  expect([...(body?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(
-    group.steps,
+  if (!group) throw new Error("The red PRs are a group");
+  const head = row(group.id);
+  const pill = head.querySelector<HTMLButtonElement>(".yours-where .row-card-pill");
+  expect(pill?.dataset.tone).toBe(group.section === "blocked" ? "bad" : "warn");
+  expect(head.querySelector(".yours-chevron")).toBeNull();
+  expect(head.querySelector(".row-card-lead")?.textContent).toBe(group.steps[0]);
+  for (const member of group.members)
+    expect(head.querySelector(".row-card-lead")?.textContent).not.toContain(member.cause);
+  expect(cardForks(head)).toEqual(group.members.map(({ fork }) => fork));
+  for (const member of group.members) {
+    const line = head.querySelector(`.row-card-line[data-fork="${member.fork}"]`);
+    if (member.primary)
+      expect(line?.querySelector(".row-card-links a")?.getAttribute("href")).toBe(
+        member.primary.url,
+      );
+  }
+  await click(pill);
+  expect(pill?.getAttribute("aria-expanded")).toBe("true");
+  expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
+  expect(container.querySelectorAll(".yours-row")).toHaveLength(
+    container.querySelectorAll(".yours-row").length,
   );
-  expect(body?.textContent).not.toContain(member.fork);
-  expect(header.querySelector(".yours-what button")?.getAttribute("aria-expanded")).toBe("true");
-
-  const sub = row(group.id, member.id);
-  await click(sub.querySelector(".yours-what button"));
-  expect(opened()).toHaveLength(1);
-  expect(bodyAfter(header)).toBeNull();
-  expect(bodyAfter(sub)?.querySelector(".opened-body")).not.toBeNull();
-  expect(bodyAfter(sub)?.querySelector("a[href='#today'], a[href^='#service']")).toBeNull();
-
-  await click(sub.querySelector(".yours-what button"));
-  expect(opened()).toHaveLength(0);
 });
 
 it("a fork's name opens its service page and opens no row; a subject that is no fork is words", async () => {
@@ -209,14 +211,13 @@ it("a fork's name opens its service page and opens no row; a subject that is no 
   const halt = row("blocked:halt:crs-conversion");
   await click(halt.querySelector(".yours-where button"));
   expect(route()).toEqual({ kind: "service", id: "crs-conversion" });
-  expect(opened()).toHaveLength(0);
+  expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   await act(async () => navigate({ kind: "today" }));
-  await expand("waiting:blocker:stack:lanes:gate2");
-  const sub = row("waiting:blocker:stack:lanes:gate2", "gate2:legal");
-  await click(sub.querySelector(".yours-where button"));
+  const group = row("waiting:blocker:stack:lanes:gate2");
+  await click(group.querySelector('.row-card-line[data-fork="legal"] button'));
   expect(route()).toEqual({ kind: "service", id: "legal" });
   await act(async () => navigate({ kind: "today" }));
-  for (const id of ["waiting:rollout", "waiting:blocker:stack:lanes:gate2"]) {
+  for (const id of ["waiting:rollout", "waiting:port:entitlements"]) {
     const fork = row(id).querySelector(".yours-where");
     expect(fork?.querySelector("button")).toBeNull();
     expect(fork?.querySelector("span.today-fork-name")).not.toBeNull();
@@ -233,44 +234,39 @@ it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do",
   const status = row(group.id).querySelector(".yours-status");
   expect(status?.textContent).toBe("?not read");
   expect(status?.querySelector(".today-gap")).toBeNull();
-  await expand(group.id);
   for (const member of group.members) {
-    expect(todayRowOf(lines, member.id)).toEqual({ kind: "item", id: member.id });
-    expect(row(group.id, member.id).querySelector(".yours-open a")?.getAttribute("href")).toBe(
-      member.primary?.url,
-    );
+    expect(todayRowOf(lines, member.id)).toEqual({ kind: "line", id: group.id });
+    expect(
+      row(group.id)
+        .querySelector(`.row-card-line[data-fork="${member.fork}"] .row-card-links a`)
+        ?.getAttribute("href"),
+    ).toBe(member.primary?.url);
   }
   await act(async () => navigate({ kind: "today", station: "template" }));
-  expect(row(group.id).dataset.memberIds?.split(" ")).toEqual(group.members.map(({ id }) => id));
   expect(todayRowOf(lines, "rollout")).toEqual({ kind: "line", id: group.id });
-  await click(row(group.id).querySelector(".yours-what button"));
   expect(
     [...container.querySelectorAll<HTMLElement>(`[data-line="${group.id}"] [data-item-id]`)].map(
       ({ dataset }) => dataset.itemId,
     ),
   ).toEqual(group.members.map(({ id }) => id));
-  const body = bodyAfter(row(group.id));
-  expect(body?.querySelector("a[href='#today/template']")).not.toBeNull();
-  expect(body?.querySelector("a[href^='#evidence']")).not.toBeNull();
+  for (const member of group.members)
+    expect(row(group.id, member.id).querySelector(".yours-open a")?.getAttribute("href")).toBe(
+      member.primary?.url,
+    );
 });
 
-it("Esc closes the open row and a click elsewhere on Today closes it", async () => {
+it("a marked row clears on a click elsewhere on Today", async () => {
   await render();
-  const halt = row("blocked:halt:crs-conversion");
-  await click(halt.querySelector(".yours-what button"));
-  expect(opened()).toHaveLength(1);
-  await press("Escape");
-  expect(opened()).toHaveLength(0);
-  expect(document.activeElement).toBe(halt.querySelector(".yours-what button"));
-
-  await click(halt.querySelector(".yours-what button"));
+  await act(async () => setOpenSelection(todayRowOf(lines, "blocked:halt:crs-conversion")));
+  expect(row("blocked:halt:crs-conversion").hasAttribute("data-open")).toBe(true);
   await act(async () => {
     section("waiting")?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   });
-  expect(opened()).toHaveLength(0);
+  expect(openSelection()).toBeNull();
+  expect(row("blocked:halt:crs-conversion").hasAttribute("data-open")).toBe(false);
 });
 
-it("an opened Maintenance row keeps its step and does not repeat that nothing is running", async () => {
+it("a Maintenance row's card keeps its step and does not repeat that nothing is running", async () => {
   const body = nov16();
   const halt = lines.find(({ id }) => id === "blocked:halt:crs-conversion");
   const [first] = halt?.members ?? [];
@@ -303,31 +299,7 @@ it("an opened Maintenance row keeps its step and does not repeat that nothing is
   ];
   await render(body);
   const tr = row("blocked:stack:maintenance");
-  await click(tr.querySelector(".yours-what button"));
-  expect(
-    [...(bodyAfter(tr)?.querySelectorAll(".opened-body p") ?? [])].map((p) => p.textContent),
-  ).toEqual(words.steps);
-});
-
-it("an opened row never repeats its own pill, and ⌘↵ opens the row's pill only when it has one", async () => {
-  await render();
-  const halt = lines.find(({ id }) => id === "blocked:halt:crs-conversion");
-  const pill = halt?.members[0]?.primary;
-  if (!halt || !pill) throw new Error("The halt row has its issue");
-  const tr = row(halt.id);
-  expect(tr.querySelector(".yours-open a")?.getAttribute("href")).toBe(pill.url);
-  await click(tr.querySelector(".yours-what button"));
-  const sources = [...(bodyAfter(tr)?.querySelectorAll(".opened-body-sources a") ?? [])];
-  expect(sources.map((a) => a.getAttribute("href"))).not.toContain(pill.url);
-  await press("Enter", { metaKey: true });
-  expect(harness.spi.openExternal).toHaveBeenCalledExactlyOnceWith(pill.url);
-
-  harness.spi.openExternal.mockClear();
-  const group = row("waiting:blocker:stack:lanes:gate2");
-  expect(group.querySelector(".yours-open a")).toBeNull();
-  await click(group.querySelector(".yours-what button"));
-  await press("Enter", { metaKey: true });
-  expect(harness.spi.openExternal).not.toHaveBeenCalled();
+  expect(tr.querySelector(".yours-what .row-card-lead")?.textContent).toBe(words.steps[0]);
 });
 
 it("keeps a fleet operation's subject as Where instead of saying 0 forks", () => {
@@ -350,7 +322,6 @@ it("one triangle beside When opens Evidence for a row's own source, and a member
   );
   expect(storage.querySelector(".today-gap")?.textContent).toBe("");
   await click(storage.querySelector(".today-gap"));
-  expect(opened()).toHaveLength(0);
   expect(route()).toMatchObject({
     kind: "evidence",
     from: { kind: "today" },
@@ -360,12 +331,8 @@ it("one triangle beside When opens Evidence for a row's own source, and a member
   await act(async () => navigate({ kind: "today" }));
   const group = row("waiting:blocker:stack:lanes:gate2");
   expect(group.querySelector(".today-gap")).not.toBeNull();
-  await expand("waiting:blocker:stack:lanes:gate2");
-  const subs = container.querySelectorAll(
-    '.yours-row--sub[data-line-id="waiting:blocker:stack:lanes:gate2"]',
-  );
-  expect(subs).toHaveLength(5);
-  for (const sub of subs) expect(sub.querySelector(".today-gap")).toBeNull();
+  expect(cardForks(group)).toHaveLength(5);
+  expect(card(group)?.querySelector(".today-gap")).toBeNull();
   await click(group.querySelector(".today-gap"));
   expect(route()).toMatchObject({
     kind: "evidence",
@@ -377,15 +344,15 @@ it("a member's age refreshes from its object's time, without another sweep", asy
   vi.useFakeTimers();
   vi.setSystemTime("2026-11-17T00:02:00.000Z");
   await render();
-  await expand("waiting:upgrade:os-core-common");
-  const unit = row("waiting:upgrade:os-core-common", "gate1:unit");
-  expect(unit.querySelector(".yours-when")?.textContent).toBe("10d ago");
-  expect(unit.querySelector(".yours-where")?.textContent).toBe("unit");
-  expect(unit.textContent).not.toContain("59d");
+  const unit = row("waiting:upgrade:os-core-common").querySelector(
+    '.row-card-line[data-fork="unit"]',
+  );
+  expect(unit?.querySelector(".row-card-note")?.textContent).toBe("10d");
+  expect(unit?.textContent).not.toContain("59d");
   expect(row("waiting:release-approval").querySelector(".yours-when")?.textContent).toBe("7d ago");
   vi.setSystemTime("2026-11-18T00:02:00.000Z");
   await act(async () => vi.advanceTimersByTime(60_000));
-  expect(unit.querySelector(".yours-when")?.textContent).toBe("11d ago");
+  expect(unit?.querySelector(".row-card-note")?.textContent).toBe("11d");
   for (const [raw, shown] of [
     ["12s", "12s"],
     ["33m", "33m"],
@@ -462,45 +429,29 @@ it("refreshes the deadline age on its countdown tick and says overdue deadlines 
   expect(chip()?.getAttribute("data-tip")).toContain("open 1d");
 });
 
-it("a group stays collapsed and names its forks; one chevron button opens it, and one row at a time", async () => {
+it("a group's What is its noun with no names line, its forks only on the card", async () => {
   await render();
   const group = lines.find(({ id }) => id === "waiting:blocker:stack:lanes:gate2");
   if (!group) throw new Error("16 Nov has the red lanes group");
   const head = row(group.id);
-  const button = head.querySelector(".yours-what button");
-  expect(head.querySelectorAll(".yours-what button")).toHaveLength(1);
-  expect(button?.querySelector(".yours-chevron svg")).not.toBeNull();
-  expect(button?.textContent).toBe(group.headline);
-  expect(button?.getAttribute("aria-expanded")).toBe("false");
-  expect(head.querySelector(".yours-what small")?.textContent).toBe(
+  expect(head.querySelector(".yours-what button")).toBeNull();
+  expect(head.querySelector(".yours-what span")?.textContent).toBe(
+    plainTitle(group.what ?? group.headline),
+  );
+  expect(head.querySelector(".yours-what small")?.textContent ?? "").not.toContain(
     [...new Set(group.members.map(({ fork }) => fork))].join(", "),
   );
-  expect(container.querySelectorAll(`.yours-row--sub[data-line-id="${group.id}"]`)).toHaveLength(0);
-  await click(button);
-  expect(button?.getAttribute("aria-expanded")).toBe("true");
-  expect(head.querySelector(".yours-what small")).toBeNull();
-  const after = [...container.querySelectorAll(`[data-line="${group.id}"] > *`)];
-  expect(after[0]).toBe(head);
-  expect(after[1]?.classList.contains("yours-body")).toBe(true);
-  expect(after.slice(2).map((tr) => (tr as HTMLElement).dataset.itemId)).toEqual(
-    group.members.map(({ id }) => id),
-  );
-  const halt = row("blocked:halt:crs-conversion");
-  await click(halt.querySelector(".yours-what button"));
-  expect(opened()).toHaveLength(1);
-  expect(bodyAfter(halt)).not.toBeNull();
-  expect(container.querySelectorAll(`.yours-row--sub[data-line-id="${group.id}"]`)).toHaveLength(0);
-  expect(button?.getAttribute("aria-expanded")).toBe("false");
+  expect(container.querySelectorAll(`[data-line="${group.id}"] .yours-row`)).toHaveLength(1);
 });
 
-it("core's noun and detail read in What, with the proved headline available on hover", async () => {
+it("core's noun and detail read in What", async () => {
   const body = loadFixture("snapshot-bad.json");
   const line = body.briefing.lines?.find(({ what, detail }) => what && detail);
   if (!line?.what || !line.detail) throw new Error("The bad morning supplies core row words");
   await render(body);
   const what = row(line.id).querySelector(".yours-what");
-  expect(what?.querySelector("button")?.textContent).toBe(line.what);
-  expect(what?.querySelector("button")?.getAttribute("title")).toBe(plainTitle(line.headline));
+  const words = what?.querySelector(".row-card-trigger, span[title]");
+  expect(words?.textContent).toBe(line.what);
   expect(what?.querySelector("small")?.textContent).toBe(line.detail);
 });
 
@@ -554,7 +505,7 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     return { body, line };
   };
 
-  it("draws one segment per fork in track order and names the forks to dispatch", async () => {
+  it("draws one segment per fork in track order; its card lists members, then forks with no PR", async () => {
     const { body, line } = rollout([
       { state: "to-dispatch", forks: ["partition"] },
       { state: "not-started", forks: ["unit", "search"] },
@@ -587,7 +538,8 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
       "indexer-queue:merged",
       "indexer:not-read",
     ]);
-    expect(head.querySelector(".yours-what small")?.textContent).toBe("partition");
+    const withoutPr = line.rollout?.withoutPr.filter((fork) => !["legal", "file"].includes(fork));
+    expect(cardForks(head)).toEqual(["legal", "file", ...(withoutPr ?? [])]);
   });
 
   it("keeps an older status-less move readable as to do", async () => {
@@ -598,7 +550,7 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     expect(row(line.id).querySelector(".yours-status")?.textContent).toBe(`${n}to do`);
   });
 
-  it("each Template row keeps its tally, while the group names the forks to dispatch", async () => {
+  it("each Template row keeps its tally", async () => {
     const { body, line } = rollout([
       { state: "merged", forks: ["partition", "legal"] },
       { state: "to-review", forks: ["file"] },
@@ -610,10 +562,8 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
     lines.push({ ...line, id: `${line.id}:template`, subject: "Template", members: [] });
     await render(body);
     expect(row(line.id).querySelectorAll(".today-rollout-seg")).toHaveLength(5);
-    expect(row(line.id).querySelector(".yours-what small")?.textContent).toBe("unit, search");
     const template = row(`${line.id}:template`);
     expect(template.querySelectorAll(".today-rollout-seg")).toHaveLength(5);
-    expect(template.querySelector(".yours-what small")?.textContent).toBe("unit, search");
   });
 
   it.each([
@@ -634,9 +584,13 @@ describe("a rollout row draws its bar across the forks with the tally beneath", 
   );
 });
 
-it("an opened row on Today says one sentence, then its steps", async () => {
+it("a single row's card says its cause, then its step, never its effect", async () => {
   const body = nov16();
-  body.briefing.lines = structuredClone(lines);
+  body.briefing.lines = structuredClone(lines).map((line) =>
+    line.id === "waiting:upgrade:os-core-common"
+      ? { ...line, members: line.members.slice(0, 1) }
+      : line,
+  );
   const line = body.briefing.lines.find(({ id }) => id === "waiting:upgrade:os-core-common");
   if (!line) throw new Error("16 Nov waits on an upgrade");
   for (const said of [line, ...line.members]) {
@@ -644,13 +598,12 @@ it("an opened row on Today says one sentence, then its steps", async () => {
     said.effect = "Two later syncs queue behind it.";
   }
   await render(body);
-  await expand(line.id);
-  const [opened1] = opened();
-  expect(opened1?.textContent).toContain("needs the newer library");
-  expect(opened1?.textContent).not.toContain("queue behind it");
+  const lead = row(line.id).querySelector(".yours-what .row-card-lead")?.textContent;
+  expect(lead).toContain("needs the newer library");
+  expect(lead).not.toContain("queue behind it");
 });
 
-it("keeps each actionable row in six columns and its opened body under the row", async () => {
+it("keeps each actionable row in six columns", async () => {
   await render();
   for (const row of container.querySelectorAll(".yours-row"))
     expect(
@@ -670,11 +623,6 @@ it("keeps each actionable row in six columns and its opened body under the row",
       (id) => section(id)?.querySelectorAll(".yours-row").length,
     ),
   ).toEqual([3, 5, 2]);
-  await click(row("waiting:upgrade:os-core-common").querySelector(".yours-what button"));
-  const [body] = opened();
-  expect(body?.closest(".yours-line")).toBe(
-    row("waiting:upgrade:os-core-common").closest(".yours-line"),
-  );
 });
 
 it("keeps the shared calm line with no actionable rows, then draws lower sections without them", async () => {
@@ -1136,8 +1084,9 @@ it.each([
 
   body.briefing.lines = [{ ...found, members: [held, other] }];
   await render(body);
-  await click(row(found.id).querySelector("button.yours-head-button"));
-  expect(pillOf(row(found.id, id))).toEqual(drawn);
+  expect(
+    row(found.id).querySelector(`.row-card-line[data-fork="search"] .kit-link[href="${url}"]`),
+  ).not.toBeNull();
   await unmount();
   container.remove();
 
@@ -1273,28 +1222,24 @@ describe("the fleet flow filters Yours", () => {
     expect(memberIds()).toEqual(expect.arrayContaining(kept));
     expect(memberIds()).not.toContain(moved.id);
     expect(memberIds().sort()).toEqual(atStation(body, "sync").sort());
-    await expand("waiting:upgrade:os-core-common");
     expect(
-      container.querySelectorAll('.yours-row--sub[data-line-id="waiting:upgrade:os-core-common"]'),
+      container.querySelectorAll('.yours-row[data-line-id="waiting:upgrade:os-core-common"]'),
     ).toHaveLength(kept.length);
   });
 
-  it("a group filtered to one fork is named for it and opens its service; to several, counts them", async () => {
+  it("a group filtered to its members draws each as its own row, named for its fork", async () => {
     const id = "waiting:upgrade:os-core-common";
-    for (const kept of [1, 2]) {
-      const body = whole();
-      const group = body.briefing.lines?.find((line) => line.id === id);
-      if (!group) throw new Error("16 Nov has the os-core-common group");
-      for (const member of group.members.slice(kept)) member.station = "integration";
-      await render(body, "#today/yours/sync");
-      const head = container.querySelector(`.yours-row[data-line-id="${id}"] .today-fork-name`);
-      if (kept === 1) {
-        expect(head?.tagName).toBe("BUTTON");
-        expect(head?.textContent).toBe(group.members[0]?.fork);
-        await unmount();
-        container.remove();
-      } else expect(head?.textContent).toBe("2 forks");
-    }
+    const body = whole();
+    const group = body.briefing.lines?.find((line) => line.id === id);
+    if (!group) throw new Error("16 Nov has the os-core-common group");
+    for (const member of group.members.slice(2)) member.station = "integration";
+    await render(body, "#today/yours/sync");
+    const rows = [...container.querySelectorAll<HTMLElement>(`.yours-row[data-line-id="${id}"]`)];
+    expect(rows.map((tr) => tr.querySelector(".today-fork-name")?.textContent)).toEqual(
+      group.members.slice(0, 2).map(({ fork }) => fork),
+    );
+    expect(rows.every((tr) => tr.querySelector(".row-card-pill") === null)).toBe(true);
+    expect(rows[0]?.querySelector(".today-fork-name")?.tagName).toBe("BUTTON");
   });
 
   it("Integration keeps the cascade wait through a partial read and names those forks", async () => {
@@ -1683,9 +1628,9 @@ describe("the fleet flow's read states", () => {
         sync: "filter:warn",
         integration: "filter:warn",
         template: "link:warn",
-        release: "link:grey",
-        dependabot: "link:grey",
-        other: "link:grey",
+        release: "filter:grey",
+        dependabot: "filter:grey",
+        other: "filter:grey",
         main: "plain:ok",
         environment: "link:grey",
       },
@@ -1700,9 +1645,9 @@ describe("the fleet flow's read states", () => {
         sync: "link:grey",
         integration: "link:grey",
         template: "link:grey",
-        release: "link:grey",
-        dependabot: "link:grey",
-        other: "link:grey",
+        release: "filter:grey",
+        dependabot: "filter:grey",
+        other: "filter:grey",
         main: "plain:ok",
         environment: "link:grey",
       },
@@ -1716,16 +1661,16 @@ describe("the fleet flow's read states", () => {
       { upstream: "link:bad" },
     ],
     [
-      "doors with no target: plain, never a link",
+      "doors with no target still filter by their PRs, never link",
       (body) => {
         for (const figure of body.briefing.today?.fleet?.doors ?? []) delete figure.target;
         body.briefing.lines = [];
       },
       {
         template: "link:grey",
-        release: "plain:grey",
-        dependabot: "plain:grey",
-        other: "plain:grey",
+        release: "filter:grey",
+        dependabot: "filter:grey",
+        other: "filter:grey",
       },
     ],
     [
@@ -1848,7 +1793,7 @@ describe("the fleet flow's read states", () => {
     expect(door("template")?.dataset.tone).toBe("ok");
   });
 
-  it("every linked cell opens its place, and no flow arrow takes focus", async () => {
+  it("every linked cell opens its place, each PR cell filters, and no flow arrow takes focus", async () => {
     const body = whole();
     body.briefing.lines = [];
     const fleet = body.briefing.today?.fleet as Fleet;
@@ -1864,9 +1809,6 @@ describe("the fleet flow's read states", () => {
       "sync",
       "integration",
       "template",
-      "release",
-      "dependabot",
-      "other",
       "environment",
     ]);
     const opens = async (id: string) => {
@@ -1878,12 +1820,8 @@ describe("the fleet flow's read states", () => {
     expect(await opens("sync")).toEqual({ kind: "today", tab: "forks" });
     expect(await opens("environment")).toEqual({ kind: "today", tab: "stack" });
     for (const id of ["release", "dependabot", "other"]) {
-      expect(await opens(id)).toEqual({ kind: "today" });
-      const target = fleet.doors.find((figure) => figure.id === id)?.target;
-      expect(openSelection()).toEqual({
-        kind: "cause",
-        id: target?.kind === "cause" ? target.row : "",
-      });
+      expect(door(id)?.querySelector(".fleet-hit")?.tagName).toBe("BUTTON");
+      expect(await opens(id)).toEqual({ kind: "today", station: id });
     }
     const arrows = [...container.querySelectorAll<HTMLElement>(".fleet-flow .fleet-arrow")];
     expect(arrows.length).toBeGreaterThan(0);
@@ -2387,15 +2325,11 @@ describe("Forks on the 16 Nov sweep", () => {
     });
 
     const swap = await render(unswept);
-    await click(causeRow()?.querySelector(".yours-what button"));
     expect(marks(container)).toEqual({ pending: 1, owned: 0 });
     const before = reading();
     await swap(swept);
     expect(marks(container)).toEqual({ pending: 0, owned: 1 });
-    const entry = causeRow()
-      ?.nextElementSibling?.querySelector('[data-fork="search"]')
-      ?.closest("[data-cause-entry]");
-    expect(marks(entry)).toEqual({ pending: 0, owned: 1 });
+    expect(marks(causeRow())).toEqual({ pending: 0, owned: 1 });
     expect(reading()).toEqual(before);
 
     window.location.hash = "#today/forks";
@@ -2786,10 +2720,12 @@ describe("Can wait by cause", () => {
   const causeRow = (id: string) =>
     container.querySelector<HTMLElement>(`.yours-row[data-cause][data-row=${JSON.stringify(id)}]`);
 
-  it("draws one row per cause, each opening into its forks one at a time", async () => {
+  it("draws one row per fork cause, its forks in a card on its pill, and no row opens", async () => {
     const snapshot = current();
     await render(snapshot);
-    const rows = snapshot.briefing.today?.causes?.rows ?? [];
+    const rows = (snapshot.briefing.today?.causes?.rows ?? []).filter(
+      ({ repository }) => !repository,
+    );
     expect(
       [...container.querySelectorAll<HTMLElement>(".yours-row[data-cause]")].map(
         (tr) => tr.dataset.row,
@@ -2797,19 +2733,17 @@ describe("Can wait by cause", () => {
     ).toEqual(rows.map(({ id }) => id));
     const release = rows.find(({ kind }) => kind === "release");
     if (!release) throw new Error("6 Nov has its Release cause");
-    await click(causeRow(release.id)?.querySelector(".yours-what button"));
-    expect(openSelection()).toEqual({ kind: "cause", id: release.id });
-    const body = causeRow(release.id)?.nextElementSibling;
-    const forks = [...(body?.querySelectorAll(".today-cause-forks > *") ?? [])];
-    expect(forks).toHaveLength(release.forkCount);
-    expect(release.forks.every(({ group }) => group === "fork")).toBe(true);
-    await click(
-      causeRow(rows.find(({ kind }) => kind === "other")?.id ?? "")?.querySelector(
-        ".yours-what button",
-      ),
+    const tr = causeRow(release.id);
+    expect(tr?.querySelector(".yours-where .row-card-pill")?.textContent).toBe(
+      `${release.forkCount} forks`,
     );
-    expect(container.querySelectorAll(".yours-body")).toHaveLength(1);
-    await press("Escape");
+    expect(tr?.querySelector(".row-card-pill")?.hasAttribute("data-tone")).toBe(false);
+    expect(
+      [...(tr?.querySelectorAll<HTMLElement>(".row-card-line") ?? [])].map(
+        ({ dataset }) => dataset.fork,
+      ),
+    ).toEqual(release.forks.map(({ fork }) => fork));
+    expect(tr?.querySelector(".yours-what button")).toBeNull();
     expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   });
 
@@ -2858,7 +2792,7 @@ describe("Can wait by cause", () => {
   };
 
   it.each(["release", "dependabot", "other"] as const)(
-    "draws one %s class icon and PR pill for each program repository",
+    "draws one %s class icon and PR pill for each program repository on its own tab only",
     async (kind) => {
       const snapshot = current();
       const icon = kind === "release" ? "tag" : kind === "dependabot" ? "bot" : "pr";
@@ -2888,13 +2822,14 @@ describe("Can wait by cause", () => {
         });
       }
       await render(snapshot);
-      for (const [index, repository] of ["Azure/osdu-spi", "Azure/osdu-spi-stack"].entries()) {
-        const row = causeRow(`${kind}:${repository}:class-icon`);
-        expect(row?.querySelector(".today-tile path")?.getAttribute("d")).toBe(ICONS[icon]);
-        expect(row?.querySelector(".yours-open .kit-link")?.textContent).toContain(
-          `#${index === 0 ? 901 : 902}`,
-        );
-      }
+      expect(container.querySelector(`.yours-row[data-cause][data-repository]`)).toBeNull();
+      await unmount();
+      container.remove();
+      await render(snapshot, "#today/template");
+      const row = causeRow(`${kind}:Azure/osdu-spi:class-icon`);
+      expect(row?.querySelector(".today-tile path")?.getAttribute("d")).toBe(ICONS[icon]);
+      expect(row?.querySelector(".yours-open .kit-link")?.textContent).toContain("#901");
+      expect(causeRow(`${kind}:Azure/osdu-spi-stack:class-icon`)).toBeNull();
     },
   );
 
@@ -3153,28 +3088,30 @@ describe("Can wait by cause", () => {
         fork.count = cause.count = 2;
       }
       await render(snapshot);
+      expect(causeRow(cause.id)).toBeNull();
+      await unmount();
+      container.remove();
+      await render(snapshot, "#today/template");
       const row = causeRow(cause.id);
       expect(row?.dataset.repository).toBe("Azure/osdu-spi");
       expect(row?.dataset.forkCount).toBe("0");
       expect(row?.querySelector(".yours-where")?.textContent).toBe("osdu-spi");
-      expect(row?.querySelector(".yours-what")?.textContent).toBe(
+      expect(row?.querySelector(".yours-what")?.textContent).toContain(
         `${prs === 1 ? "Release PR" : "Release PRs"}chore: release 1.5.0`,
       );
-      expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${prs}open`);
       expect(row?.querySelector(".yours-gap, .today-gap")).toBeNull();
-      await click(row?.querySelector(".yours-what button"));
-      const body = row?.nextElementSibling;
-      expect(
-        [...(body?.querySelectorAll(".today-cause-repositories [data-cause-entry]") ?? [])].map(
-          (entry) => entry.textContent,
-        ),
-      ).toEqual([`osdu-spi ${prs === 1 ? "16d" : 2}↗`]);
       if (prs === 1) {
         await click(row?.querySelector(".yours-open .kit-link"));
         expect(harness.spi.openExternal).toHaveBeenCalledExactlyOnceWith(pull.url);
       } else {
-        await click(row?.querySelector(".yours-place"));
-        expect(route()).toEqual({ kind: "today", tab: "template" });
+        expect(row?.querySelector(".yours-n1")?.textContent).toBe("2open");
+        const pills = row?.querySelector(".yours-open .row-card");
+        expect(pills?.querySelector(".row-card-trigger")?.textContent).toBe("2 PRs");
+        expect(
+          [...(pills?.querySelectorAll(".row-card-line a") ?? [])].map((a) =>
+            a.getAttribute("href"),
+          ),
+        ).toEqual([pull.url, `${pull.url}0`]);
       }
     },
   );
@@ -3196,14 +3133,11 @@ describe("Can wait by cause", () => {
     const row = causeRow(dependabot.id);
     expect(row?.querySelector(".yours-n1")?.textContent).toBe(`${dependabot.count}open`);
     expect(row?.textContent).not.toMatch(/ on osdu-spi/);
-    await click(row?.querySelector(".yours-what button"));
-    const body = row?.nextElementSibling;
+    const body = row && card(row);
     expect(body?.textContent).not.toContain("Outside the forks");
-    expect(
-      [...(body?.querySelectorAll(".today-cause-forks [data-cause-entry]") ?? [])].map(
-        (entry) => entry.textContent?.split(" ")[0],
-      ),
-    ).toEqual(dependabot.forks.map(({ fork }) => fork));
+    expect(new Set(row && cardForks(row))).toEqual(
+      new Set(dependabot.forks.map(({ fork }) => fork)),
+    );
   });
 
   it.each([
@@ -3227,10 +3161,13 @@ describe("Can wait by cause", () => {
       for (const object of forkRelease?.forks.flatMap(({ objects }) => objects) ?? [])
         expect(object.since).toBeUndefined();
       await render(snapshot);
-      expect(causeRow(cause.id)?.querySelector(".yours-new") !== null).toBe(dot);
       expect(causeRow("release")?.querySelector(".yours-new")).toBeNull();
       expect(door("release")).not.toBeNull();
       expect(door("release")?.hasAttribute("data-new")).toBe(false);
+      await unmount();
+      container.remove();
+      await render(snapshot, "#today/template");
+      expect(causeRow(cause.id)?.querySelector(".yours-new") !== null).toBe(dot);
       if (partial)
         expect(causeRow(cause.id)?.querySelector(".yours-n1")?.textContent).toBe("1+open");
     },
@@ -3241,29 +3178,27 @@ describe("Can wait by cause", () => {
     const causes = snapshot.briefing.today?.causes;
     if (!causes) throw new Error("6 Nov has causes");
     causes.rows.push({
-      id: "dependabot:Azure/osdu-spi-stack",
+      id: "dependabot:Azure/osdu-spi",
       kind: "dependabot",
       headline: "Dependabot PRs",
       count: 0,
       forkCount: 0,
-      repository: "Azure/osdu-spi-stack",
-      home: "environment",
-      forks: [{ fork: "osdu-spi-stack", group: "program", count: 0, notRead: true, objects: [] }],
+      repository: "Azure/osdu-spi",
+      home: "engineering",
+      forks: [{ fork: "osdu-spi", group: "program", count: 0, notRead: true, objects: [] }],
     });
-    await render(snapshot);
-    const row = causeRow("dependabot:Azure/osdu-spi-stack");
-    expect(row?.querySelector(".yours-where")?.textContent).toBe("osdu-spi-stack");
+    await render(snapshot, "#today/template");
+    const row = causeRow("dependabot:Azure/osdu-spi");
+    expect(row?.querySelector(".yours-where")?.textContent).toBe("osdu-spi");
     expect(row?.querySelector(".yours-n1")?.textContent).toBe("?open");
     expect(row?.querySelector(".today-gap")?.getAttribute("data-tip")).toBe(
-      "Not read: Dependabot PRs on osdu-spi-stack",
+      "Not read: Dependabot PRs on osdu-spi",
     );
     expect(
       [...container.querySelectorAll<HTMLElement>(".today-gap")].filter(({ dataset }) =>
         dataset.tip?.includes("Dependabot PRs"),
       ),
     ).toHaveLength(1);
-    await click(row?.querySelector(".yours-place"));
-    expect(route()).toEqual({ kind: "today", tab: "stack" });
   });
 
   it("a program row kept from an earlier read says ? open with what it held as last known and when, never a count now", async () => {
@@ -3272,23 +3207,23 @@ describe("Can wait by cause", () => {
     if (!causes) throw new Error("6 Nov has causes");
     const kept = "2026-11-06T10:00:00.000Z";
     const object = (n: number) => ({
-      id: `https://github.com/Azure/osdu-spi-stack/pull/${n}`,
-      url: `https://github.com/Azure/osdu-spi-stack/pull/${n}`,
+      id: `https://github.com/Azure/osdu-spi/pull/${n}`,
+      url: `https://github.com/Azure/osdu-spi/pull/${n}`,
       label: `PR #${n}`,
       count: 1,
     });
     causes.rows.push({
-      id: "dependabot:Azure/osdu-spi-stack",
+      id: "dependabot:Azure/osdu-spi",
       kind: "dependabot",
       headline: "Dependabot PRs",
       count: 0,
       forkCount: 0,
-      repository: "Azure/osdu-spi-stack",
-      home: "environment",
+      repository: "Azure/osdu-spi",
+      home: "engineering",
       retainedFrom: kept,
       forks: [
         {
-          fork: "osdu-spi-stack",
+          fork: "osdu-spi",
           group: "program",
           count: 2,
           notRead: true,
@@ -3296,8 +3231,8 @@ describe("Can wait by cause", () => {
         },
       ],
     });
-    await render(snapshot);
-    const row = causeRow("dependabot:Azure/osdu-spi-stack");
+    await render(snapshot, "#today/template");
+    const row = causeRow("dependabot:Azure/osdu-spi");
     expect(row?.querySelector(".yours-n1")?.textContent).toBe("?open");
     const last = row?.querySelector(".yours-n2");
     expect(last?.textContent).toBe("2last known");
@@ -3305,7 +3240,7 @@ describe("Can wait by cause", () => {
     expect(row?.querySelector(".yours-when time")?.getAttribute("dateTime")).toBe(kept);
   });
 
-  it("a request a thread opened on osdu-spi is dashed on Overview until its row draws it, then the row holds its marker", async () => {
+  it("a request a thread opened on osdu-spi is dashed until a sweep holds it, then its row on Template holds its marker", async () => {
     const swept = current();
     const cause = programRelease(swept);
     const url = cause.forks[0]?.objects[0]?.url;
@@ -3337,61 +3272,135 @@ describe("Can wait by cause", () => {
     });
     const swap = await render(unswept);
     expect(marks(section("pending"))).toEqual({ pending: 1, owned: 0 });
-    await click(causeRow(cause.id)?.querySelector(".yours-what button"));
-    expect(marks(container)).toEqual({ pending: 1, owned: 0 });
     await swap(swept);
     expect(section("pending")).toBeNull();
+    expect(causeRow(cause.id)).toBeNull();
+    await unmount();
+    container.remove();
+    const home = await render(unswept, "#today/template");
+    expect(marks(container)).toEqual({ pending: 1, owned: 0 });
+    await home(swept);
+    expect(section("pending")).toBeNull();
     expect(marks(container)).toEqual({ pending: 0, owned: 1 });
-    expect(marks(causeRow(cause.id)?.nextElementSibling)).toEqual({ pending: 0, owned: 1 });
+    expect(marks(causeRow(cause.id))).toEqual({ pending: 0, owned: 1 });
   });
 
-  it("a fork pill opens its service page with the row holding its object, else the cause's place", async () => {
+  it("a card line names its fork, which opens the service page, beside its exact PR pill", async () => {
     await render(current());
-    await click(causeRow("release")?.querySelector(".yours-what button"));
-    const pill = (fork: string) =>
-      container.querySelector<HTMLElement>(`.today-cause-fork[data-fork=${JSON.stringify(fork)}]`);
-    await click(pill("search"));
-    expect(route()).toEqual({
-      kind: "service",
-      id: "search",
-      tab: "overview",
-      row: "can:releases:https://github.com/Azure/osdu-spi-search/pull/29",
-    });
-    await act(async () => navigate({ kind: "today" }));
-    expect(causeRow("release")?.hasAttribute("data-open")).toBe(true);
-    expect(pill("osdu-spi")).toBeNull();
+    const line = (fork: string) =>
+      causeRow("release")?.querySelector<HTMLElement>(
+        `.row-card-line[data-fork=${JSON.stringify(fork)}]`,
+      );
+    expect(line("search")?.querySelector("a.kit-link")?.getAttribute("href")).toBe(
+      "https://github.com/Azure/osdu-spi-search/pull/29",
+    );
+    expect(line("osdu-spi")).toBeNull();
+    await click(line("search")?.querySelector(".today-fork-name"));
+    expect(route()).toEqual({ kind: "service", id: "search" });
   });
 
-  it.each(["release", "dependabot", "other"])(
-    "the %s door opens the Can wait row core names",
+  it.each(["release", "dependabot", "other"] as const)(
+    "the %s door, pressed from Forks, filters Overview to one row per PR of its kind",
     async (id) => {
       const body = whole();
-      const target = body.briefing.today?.fleet?.doors.find((entry) => entry.id === id)?.target;
-      if (target?.kind !== "cause") throw new Error(`16 Nov's ${id} door has a row`);
+      const figure = body.briefing.today?.fleet?.doors.find((entry) => entry.id === id);
+      if (!figure?.count) throw new Error(`16 Nov's ${id} door counts PRs`);
       await render(body, "#today/forks");
       await click(door(id));
+      expect(route()).toEqual({ kind: "today", station: id });
+      const rows = [...container.querySelectorAll<HTMLElement>(".yours-row[data-cause]")];
+      expect(new Set(rows.map(({ dataset }) => dataset.cause))).toEqual(new Set([id]));
+      expect(rows.every(({ dataset }) => dataset.object)).toBe(true);
+      expect(container.querySelector(".row-card")).toBeNull();
+      expect(section("blocked")).toBeNull();
+      expect(section("waiting")).toBeNull();
+      expect(container.querySelector(".today-calm")).toBeNull();
+      expect(container.querySelector(".today-filter-scope")?.textContent).toBe(
+        `${{ release: "Release", dependabot: "Dependabot", other: "Other PRs" }[id]} · ${figure.count} open`,
+      );
+      await click(door(id));
       expect(route()).toEqual({ kind: "today" });
-      expect(openSelection()).toEqual({ kind: "cause", id: target.row });
-      expect(causeRow(target.row)?.hasAttribute("data-open")).toBe(true);
+      expect(container.querySelector(".today-filter-scope")).toBeNull();
     },
   );
 
-  it("a door opens its cause from Forks in view, with focus on it", async () => {
-    const scrolled: Element[] = [];
-    const scroll = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this);
+  it("draws fork rows on Overview, a program repository's rows on its own tab, and a door's kind alone", () => {
+    const { briefing } = current();
+    const rows = briefing.today?.causes?.rows ?? [];
+    const program = programRelease(current());
+    const withProgram = {
+      ...briefing,
+      today: briefing.today && {
+        ...briefing.today,
+        causes: briefing.today.causes && { ...briefing.today.causes, rows: [...rows, program] },
+      },
     };
-    try {
-      await render(whole(), "#today/forks");
-      await click(door("release"));
-      const head = causeRow("release")?.querySelector(".yours-what button");
-      expect(head?.getAttribute("aria-expanded")).toBe("true");
-      expect(document.activeElement).toBe(head);
-      expect(scrolled).toContain(causeRow("release"));
-    } finally {
-      Element.prototype.scrollIntoView = scroll;
-    }
+    const ids = (
+      station?: Parameters<typeof drawnCauses>[1],
+      home?: Parameters<typeof drawnCauses>[2],
+    ) => drawnCauses(withProgram, station, home)?.rows.map(({ id }) => id);
+    expect(ids()).toEqual(rows.filter(({ repository }) => !repository).map(({ id }) => id));
+    expect(ids()).not.toContain(program.id);
+    expect(ids(undefined, "engineering")).toEqual([program.id]);
+    expect(ids(undefined, "environment")).toEqual([]);
+    expect(ids("release")).toEqual(["release"]);
+    expect(drawnCauses(withProgram, "release")?.notRead.alert).toEqual([]);
+    expect(ids("upstream")).toBeUndefined();
+  });
+
+  it("a Dependabot card groups its PRs under core's package labels, each line its fork", async () => {
+    const snapshot = current();
+    const causes = snapshot.briefing.today?.causes;
+    if (!causes) throw new Error("6 Nov has causes");
+    const pull = (fork: string, n: number) => ({
+      id: `https://github.com/Azure/osdu-spi-${fork}/pull/${n}`,
+      url: `https://github.com/Azure/osdu-spi-${fork}/pull/${n}`,
+      label: `PR #${n}`,
+      count: 1,
+      age: "P3D",
+    });
+    const [legal, file, lone] = [pull("legal", 70), pull("file", 71), pull("file", 72)];
+    causes.rows.push({
+      id: "dependabot",
+      kind: "dependabot",
+      headline: "Dependabot PRs",
+      count: 3,
+      forkCount: 2,
+      forks: [
+        { fork: "legal", group: "fork", count: 1, objects: [legal] },
+        {
+          fork: "file",
+          group: "fork",
+          count: 2,
+          objects: [file, { ...lone, what: "pyyaml 6.0.2" }],
+        },
+      ],
+      groups: [
+        { label: "netty → 4.1.142.Final", objects: [legal.id, file.id] },
+        { label: "Others", objects: [lone.id] },
+      ],
+    });
+    await render(snapshot);
+    const row = causeRow("dependabot");
+    expect(row?.querySelector(".yours-where .row-card-trigger")?.textContent).toBe("2 forks");
+    const groups = [...(row?.querySelectorAll(".row-card-group") ?? [])].map((group) => ({
+      label: group.querySelector(".row-card-label")?.textContent,
+      lines: [...group.querySelectorAll<HTMLElement>(".row-card-line")].map((line) => [
+        line.dataset.fork,
+        [...line.querySelectorAll("a.kit-link")].map((a) => a.getAttribute("href")),
+        line.querySelector(".row-card-what")?.textContent,
+      ]),
+    }));
+    expect(groups).toEqual([
+      {
+        label: "netty → 4.1.142.Final",
+        lines: [
+          ["legal", [legal.url], ""],
+          ["file", [file.url], ""],
+        ],
+      },
+      { label: "Others", lines: [["file", [lone.url], "pyyaml 6.0.2"]] },
+    ]);
   });
 
   it("a door with nothing behind it is not a button", async () => {
@@ -3405,10 +3414,7 @@ describe("Can wait by cause", () => {
 
   it("a one-PR Backlog cause opens its exact PR pill and has no place door", async () => {
     const snapshot = current();
-    const cause = snapshot.briefing.today?.causes?.rows.find(
-      ({ id }) =>
-        id === "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
-    );
+    const cause = snapshot.briefing.today?.causes?.rows.find(({ id }) => id === "other");
     const url = cause?.forks[0]?.objects[0]?.url;
     if (!cause || !url) throw new Error("6 Nov has its one-PR NOTICE chore");
     await render(snapshot);
@@ -3422,14 +3428,11 @@ describe("Can wait by cause", () => {
   });
 
   it.each(["a gap", "more than one PR"])(
-    "a Backlog cause with %s keeps its Forks door",
+    "a one-fork Backlog cause with %s opens no single PR",
     async (state) => {
       const snapshot = current();
       const causes = snapshot.briefing.today?.causes;
-      const cause = causes?.rows.find(
-        ({ id }) =>
-          id === "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
-      );
+      const cause = causes?.rows.find(({ id }) => id === "other");
       const fork = cause?.forks[0];
       const pull = fork?.objects[0];
       if (!causes || !cause || !fork || !pull) throw new Error("6 Nov has its one-PR NOTICE chore");
@@ -3441,11 +3444,22 @@ describe("Can wait by cause", () => {
         ];
         fork.count = 2;
         cause.count = 2;
+        cause.groups?.[0]?.objects.push(`${pull.id}-second`);
       }
       await render(snapshot);
       const open = causeRow(cause.id)?.querySelector(".yours-open");
-      expect(open?.querySelector(".kit-link")).toBeNull();
-      expect(open?.querySelector(".yours-place")?.textContent).toBe("Forks ›");
+      expect(open?.querySelector(":scope > .kit-link")).toBeNull();
+      expect(open?.querySelector(".yours-place")).toBeNull();
+      const trigger = open?.querySelector(".row-card-trigger");
+      if (state === "a gap") expect(trigger).toBeNull();
+      else {
+        expect(trigger?.textContent).toBe("2 PRs");
+        expect(
+          [...(open?.querySelectorAll(".row-card-line a.kit-link") ?? [])].map((a) =>
+            a.getAttribute("href"),
+          ),
+        ).toEqual([pull.url, `${pull.url}0`]);
+      }
     },
   );
 
@@ -3464,24 +3478,21 @@ describe("Can wait by cause", () => {
     release.forkCount--;
     await render(body);
     const dependabot = container.querySelector("[data-unread=dependabot]");
-    expect(dependabot && cells(dependabot)).toEqual([
-      "2 forks",
-      "Dependabot PRs",
-      "?open",
-      "Forks ›",
-      "",
-    ]);
+    expect(dependabot && cells(dependabot)).toEqual(["2 forks", "Dependabot PRs", "?open", "", ""]);
     expect(dependabot?.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
       /^Not read: Dependabot PRs on indexer, search\./,
     );
-    expect(causeRow("release")?.querySelector(".yours-where")?.textContent).toBe("11+ forks");
+    expect(causeRow("release")?.querySelector(".yours-where .row-card-trigger")?.textContent).toBe(
+      "11+ forks",
+    );
     expect(causeRow("release")?.querySelector(".yours-n1")?.textContent).toBe("11+open");
     expect(causeRow("release")?.querySelector(".today-gap")?.getAttribute("aria-label")).toMatch(
       /^Not read: Release PRs on legal\./,
     );
-    await click(causeRow("release")?.querySelector(".yours-what button"));
-    expect(container.querySelector(".today-cause-unread [data-fork=legal]")).not.toBeNull();
-    expect(container.querySelector(".today-cause-forks [data-fork=legal]")).toBeNull();
+    expect(
+      causeRow("release")?.querySelector(".row-card-line[data-fork=legal] .row-card-what")
+        ?.textContent,
+    ).toContain("not read whole");
   });
 
   it.each([
@@ -3494,13 +3505,10 @@ describe("Can wait by cause", () => {
     if (!release) throw new Error("6 Nov has its Release cause");
     release.remainder = { blocked, waiting };
     await render(snapshot);
-    await click(causeRow("release")?.querySelector(".yours-what button"));
-    const body = causeRow("release")?.nextElementSibling;
-    expect(body?.querySelector("[data-remainder=blocked]")?.textContent).toBe(
-      blocked ? `${blocked} more in Blocked` : undefined,
-    );
-    expect(body?.querySelector("[data-remainder=waiting]")?.textContent).toBe(
-      waiting ? `${waiting} more in To do` : undefined,
+    expect(causeRow("release")?.querySelector(".row-card-foot")?.textContent).toBe(
+      [blocked && `${blocked} more in Blocked`, waiting && `${waiting} more in To do`]
+        .filter(Boolean)
+        .join(" · "),
     );
   });
 });

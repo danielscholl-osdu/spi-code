@@ -745,7 +745,7 @@ function describe(
       sub: [fact(item, "tree"), ago].filter(Boolean).join(" · "),
     };
   }
-  if (item.kind === "template-pr" && item.prClass && item.prTitle) {
+  if ((item.kind === "template-pr" || item.kind === "stack-release") && item.prClass && item.prTitle) {
     const row = programPrRow(item.prClass, item.prTitle);
     const rest = item.text.split(" · ").slice(1);
     return {
@@ -755,7 +755,7 @@ function describe(
   }
   const [lead = item.text, ...rest] = item.text.split(" · ");
   // A PR title carries its own colons, so only a sentence of the rib's is cut at one.
-  const cut = item.kind === "template-pr" ? null : /: |; /.exec(lead);
+  const cut = item.kind === "template-pr" || item.kind === "stack-release" ? null : /: |; /.exec(lead);
   const head = cut ? lead.slice(0, cut.index) : lead;
   const tail = cut ? lead.slice(cut.index + 2) : undefined;
   return {

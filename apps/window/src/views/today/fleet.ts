@@ -9,8 +9,10 @@ import {
   type ViewSnapshot,
 } from "@spi-code/contracts";
 import {
+  type DoorFilter,
   type EvidenceSelection,
   FORKS,
+  isDoorFilter,
   type Route,
   routeHash,
   type TodayFilter,
@@ -33,6 +35,9 @@ export const FILTER_NAMES: Readonly<Record<TodayFilter, string>> = {
   integration: "Integration",
   template: "Template",
   main: "Main",
+  release: "Release",
+  dependabot: "Dependabot",
+  other: "Other PRs",
 };
 
 export const STATION_LABELS: Readonly<Record<StationFigure["id"], string>> = {
@@ -493,6 +498,22 @@ function doorCell(
       clear: "0",
       partial,
     });
+    if (!read.unknown && figure.count > 0) {
+      const pressedNow = pressed === id;
+      return {
+        ...base,
+        ...read,
+        spoken: " open",
+        ...(fresh ? { fresh } : {}),
+        filter: id,
+        pressed: pressedNow,
+        open: () => on.filter(id),
+        title:
+          [fresh, title, pressedNow ? "Press again to show all" : "Shows each PR in Overview"]
+            .filter(Boolean)
+            .join("\n") || undefined,
+      };
+    }
     return {
       ...base,
       ...read,
@@ -589,7 +610,15 @@ export function filterLines(
   station: TodayFilter | undefined,
 ): TodayLine[] {
   if (!station) return [...lines];
+  if (isDoorFilter(station)) return [];
   return station === "main" ? lines.filter(isMainLine) : fleetLines(lines, station);
+}
+
+/** A PR door's open count as its filter's scope words: "Dependabot · 15 open". */
+export function doorScope(fleet: TodayFleet | undefined, door: DoorFilter): string {
+  const figure = fleet?.doors.find(({ id }) => id === door);
+  const n = figure ? plus(figure.count, figure.notRead.length > 0) : "?";
+  return `${FILTER_NAMES[door]} · ${n} open`;
 }
 
 export function filterFigure(
@@ -601,8 +630,8 @@ export function filterFigure(
       notRead: fleet?.stations.find(({ id }) => id === "main")?.notRead ?? [],
       cascade: [],
     };
-  if (station === "template") {
-    const door = fleet?.doors.find(({ id }) => id === "template");
+  if (station === "template" || isDoorFilter(station)) {
+    const door = fleet?.doors.find(({ id }) => id === station);
     return { notRead: door?.notRead ?? [], cascade: [] };
   }
   const figure = fleet?.stations.find(({ id }) => id === station);

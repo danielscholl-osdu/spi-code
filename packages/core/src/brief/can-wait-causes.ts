@@ -23,6 +23,7 @@ export type CauseObject = {
   package?: { ecosystem: string; name: string };
   rule?: string;
   gate?: ProgramPrGate;
+  what?: string;
 };
 
 /** How a program repository's kind was read: whole, a lower bound, not at all, or kept from an earlier read. */
@@ -119,6 +120,49 @@ function topRules(objects: readonly CauseObject[]): CanWaitCause["rules"] {
   return mostAlerts && mostForks ? { mostAlerts, mostForks } : undefined;
 }
 
+const BUMP = /\bbump (\S+) from (\S+) to (\S+?)(?:\s+in\s+\S+)?\s*$/i;
+
+/** A bump's artifact, family and target from its title: io.netty:netty-all to 4.1.142.Final is netty-all, netty, 4.1.142.Final. */
+export function bumpOf(title: string): { artifact: string; family: string; target: string } | undefined {
+  const match = BUMP.exec(plainText(title));
+  const [, name, , target] = match ?? [];
+  if (!name || !target) return undefined;
+  const bare = name.replace(/\.version$/i, "");
+  const colon = bare.lastIndexOf(":");
+  if (colon > 0) {
+    const group = bare.slice(0, colon);
+    return { artifact: bare.slice(colon + 1), family: group.split(".").at(-1) ?? group, target };
+  }
+  return { artifact: bare, family: bare.split(".")[0] ?? bare, target };
+}
+
+/** Dependabot PRs grouped for the card: one family and target on two or more forks, then the rest. */
+function bumpGroups(objects: readonly CauseObject[]) {
+  const parsed = objects.map((entry) => ({ entry, bump: bumpOf(entry.title) }));
+  const keyed = grouped(parsed.filter(({ bump }) => bump), ({ bump }) => `${bump?.family}\u0000${bump?.target}`);
+  const shared = [...keyed.values()]
+    .filter((members) => new Set(members.map(({ entry }) => entry.repo)).size > 1)
+    .map((members) => ({ label: `${members[0].bump?.family} → ${members[0].bump?.target}`, members }))
+    .sort((a, b) => b.members.length - a.members.length || byName(a.label, b.label));
+  const inShared = new Set(shared.flatMap(({ members }) => members.map(({ entry }) => entry.id)));
+  const rest = parsed.filter(({ entry }) => !inShared.has(entry.id));
+  const what = new Map(parsed.map(({ entry, bump }) => [entry.id,
+    !bump ? plainText(entry.title) : inShared.has(entry.id) ? bump.artifact : `${bump.artifact} → ${bump.target}`]));
+  const groups = [
+    ...shared.map(({ label, members }) => ({ label, objects: members.map(({ entry }) => entry.id) })),
+    ...(rest.length
+      ? [{ ...(shared.length ? { label: "Others" } : {}), objects: rest.map(({ entry }) => entry.id) }]
+      : []),
+  ];
+  return {
+    entries: objects.map((entry) => {
+      const words = what.get(entry.id);
+      return words ? { ...entry, what: words } : entry;
+    }),
+    groups,
+  };
+}
+
 export function canWaitCauses(
   objects: Readonly<Record<CauseKind, readonly CauseObject[]>>,
   notRead: CanWaitCauses["notRead"],
@@ -146,21 +190,30 @@ export function canWaitCauses(
       forks: groups.map((members) => ({
         fork: members[0].fork, group: members[0].group, count: countOf(members),
         ...(members[0].notRead ? { notRead: true as const } : {}),
-        objects: members.map(({ id, url, label, since, count, gate }) => ({
+        objects: members.map(({ id, url, label, since, count, gate, what }) => ({
           id, url, label, age: age(since, now), count: count ?? 1,
           ...(marked.has(kind) && OpenedAtSchema.safeParse(since).success ? { since } : {}),
           ...(gate ? { gate } : {}),
+          ...(what ? { what } : {}),
         })),
       })),
     };
   };
-  const singular = (kind: "other" | "issue") =>
-    [...grouped(objects[kind], ({ title }) => normalized(title))].flatMap(([key, entries]) => {
-      const first = entries[0];
-      if (!first) return [];
-      const row = make(kind, `${kind}:${encodeURIComponent(key)}`, first.title, entries);
-      return [{ row, oldest: Math.min(...entries.map(({ since }) => when(since))) }];
-    });
+  // Every fork object of a kind is one row; its card groups them by title.
+  const byTitle = (kind: "other" | "issue", title: string) => {
+    const entries = objects[kind].map((entry) => ({ ...entry, what: plainText(entry.title) }));
+    if (!entries.length) return [];
+    const groups = [...grouped(entries, ({ title }) => normalized(title)).values()]
+      .map((members) => ({
+        label: headline(members[0].title),
+        objects: members.map(({ id }) => id),
+        forks: new Set(members.map(({ repo }) => repo)).size,
+        oldest: Math.min(...members.map(({ since }) => when(since))),
+      }))
+      .sort((a, b) => b.forks - a.forks || a.oldest - b.oldest || byName(a.label, b.label))
+      .map(({ label, objects: ids }) => ({ label, objects: ids }));
+    return [{ ...make(kind, kind, title, entries), headline: title, groups }];
+  };
   // A list not read whole draws what it showed as a lower bound, or a row of its own that says not read;
   // a list kept from an earlier read draws what it held then, as last known, and counts nothing.
   const programRows = (kind: Exclude<CauseKind, "alert">) => program.flatMap(({ repository, name, home, read, objects }) => {
@@ -189,11 +242,12 @@ export function canWaitCauses(
     rows.push({ ...make("release", "release", "Release PRs", objects.release), place: "releases", remainder: remainders.release });
   rows.push(...programRows("release"));
   if (objects.dependabot.length || hasRemainder("dependabot"))
-    rows.push({ ...make("dependabot", "dependabot", "Dependabot PRs", objects.dependabot), packages: sharedPackages(objects.dependabot), remainder: remainders.dependabot });
+  {
+    const { entries, groups } = bumpGroups(objects.dependabot);
+    rows.push({ ...make("dependabot", "dependabot", "Dependabot PRs", entries), packages: sharedPackages(objects.dependabot), remainder: remainders.dependabot, ...(groups.length ? { groups } : {}) });
+  }
   rows.push(...programRows("dependabot"));
-  rows.push(...[...singular("other"), ...singular("issue")].sort((a, b) =>
-    b.row.forkCount - a.row.forkCount || a.oldest - b.oldest || byName(a.row.id, b.row.id),
-  ).map(({ row }) => row));
+  rows.push(...byTitle("other", "Other PRs"), ...byTitle("issue", "Issues"));
   rows.push(...programRows("other"), ...programRows("issue"));
   if (objects.alert.length)
     rows.push({ ...make("alert", "alert", "High alerts", objects.alert), place: "security",

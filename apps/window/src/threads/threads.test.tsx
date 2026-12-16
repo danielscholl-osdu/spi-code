@@ -258,8 +258,12 @@ afterEach(async () => {
   harness.restore();
 });
 
+/** The row an opened body was drawn in, so its Ask about this is the one a test presses. */
+let openedRow: HTMLElement | undefined;
+
 async function openRow(content: typeof halted) {
   const row = document.createElement("div");
+  openedRow = row;
   container.append(row);
   const root = createRoot(row);
   roots.push(root);
@@ -286,7 +290,8 @@ const buttonNamed = (name: string | RegExp) => {
   return found;
 };
 const click = (element: HTMLElement) => act(async () => element.click());
-const askAbout = () => container.querySelector<HTMLElement>(".ask-about");
+const askAbout = () =>
+  (openedRow?.isConnected ? openedRow : container).querySelector<HTMLElement>(".ask-about");
 
 async function type(text: string) {
   const area = container.querySelector("textarea");

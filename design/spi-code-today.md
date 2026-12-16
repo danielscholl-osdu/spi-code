@@ -40,9 +40,9 @@ Every cell has an icon tile. The icon is the station or place; the tile carries 
 
 ### Destinations and filters
 
-Release and Dependabot open their Backlog rows. Other PRs opens the cause on the most forks. Upstream and Environment open their places. Sync PR opens Forks. A door opens only when it has a target.
+Upstream and Environment open their places. Template opens its tab. A door opens only when it has a target.
 
-A red or amber cell filters Yours, including a failing Main. The pressed cell gets a dark outline; pressing it again shows all. The filter keeps matching rows and group members, and hides pending requests and Backlog. Other flow cells do not dim. The filter's own scope, such as “Integration · 8 waiting”, sits at the right of the tab row beside “Show all”. The Yours tab keeps fleet totals while a filter is active.
+A red or amber cell filters Yours, including a failing Main. Sync PR, Release, Dependabot and Other PRs filter Yours whenever they hold a PR. The pressed cell gets a dark outline; pressing it again shows all. A filter draws one row per PR: Sync PR keeps its To do and Blocked members, each a fork's row with its own PR, and hides pending requests and Backlog; Release, Dependabot and Other PRs keep only their Backlog row, drawn as one row per PR with its fork, what it is, “1 open”, its PR and its age. Other flow cells do not dim. The filter's own scope, such as “Integration · 8 waiting”, sits at the right of the tab row beside “Show all”. The Yours tab keeps fleet totals while a filter is active.
 
 The flow keeps the same reading width on both tabs, so it does not move when the tab changes.
 
@@ -84,7 +84,7 @@ The columns are:
 - **Where** — one fork or “n forks”
 - **What** — a noun, with grey detail beneath
 - **Status** — `<number> <word>`, with a right-aligned number and an optional second pair
-- **Open** — a link, blank when the row opens in place
+- **Open** — a link, or a pill whose card holds a fork's several PRs
 - **When** — relative time, with the exact time on hover; a deadline chip replaces the age and moves age to hover. Relative times refresh each minute.
 
 The What, Status, Open and When headings sit on the first section's heading line. They are hidden at the narrowest width.
@@ -99,15 +99,16 @@ The What, Status, Open and When headings sit on the first section's heading line
 
 ### Rows
 
-- Every expanding headline uses the same chevron. The chevron and headline are one button; a group's “n forks” is plain text. The chevron hangs in the gutter so headlines and plain rows share a left edge.
-- Groups start collapsed and name their forks on a second line. Nothing opens itself on load.
+- No row on Today opens in place, and there are no chevrons or folds. A group's Where is an “n forks” pill, amber in To do and red in Blocked. Hover, focus or a click on it shows a card: the row's next step, one line per fork with its PR and age, then Ask about this. A click pins the card; Escape or a click elsewhere puts it away. A rollout's card adds the forks with no open sync PR.
+- A row of one fork shows its next step in a card on its What, with Ask about this.
+- A link that used to open a row now marks it: the row scrolls into view and is outlined until a click elsewhere.
 - Deadlines come first in Blocked and To do, soonest first. Failing rows follow, then the rest, oldest first.
 - A deadline is a clock chip on its row: “Tue 02:00”, red in Blocked and amber in To do, with the reason on hover.
 - A proved cause follows the headline in muted text.
 - A row whose own source was not fully read carries a small amber alert beside When. That link names the missing read.
 - A teal dot marks a row that holds something new. New means since the last look on an earlier day, so the dots last all day and Friday night’s work is still marked on Monday. With no earlier look there is no dot. It is not a count and not an action: it changes no figure, chip, sidebar mark or “No action needed”.
 - A rollout row draws its bar across its forks, with the tally beneath.
-- An opened row shows one sentence, its steps and its buttons. › is never a separator in copy.
+- › is never a separator in copy.
 
 ### Automation
 
@@ -115,9 +116,22 @@ Automation lists every job the flow shows as running, then scheduled work. Runni
 
 ### Backlog
 
-Backlog holds work a person can take later. The alert row is named **High alerts** and reads “121 open”, with no colour. Hover or focus gives “24 SPI · 97 upstream”. A critical alert in SPI code stays its own item above it. Backlog rows show their oldest age.
+Backlog holds work a person can take later, on forks only: osdu-spi's PRs live on Template and osdu-spi-stack's on Stack. It has four rows at most: Release PRs, Dependabot PRs, Other PRs and High alerts, with Issues when a fork holds one. A row's Where is a grey “n forks” pill whose card lists what it holds:
 
-Dependabot and Other PR rows carry the new dot for a PR opened since the last look on an earlier day; hover says “2 new since 11-27 17:40”. A PR whose repository’s pull requests were not fully read is never marked. These rows count forks, so when program repositories hold PRs of the same cause the grey detail says “and 2 on osdu-spi-stack”, or “osdu-spi-stack not read”, and their new PRs mark the row too.
+- Release PRs: each fork's release PR and its age.
+- Dependabot PRs: grouped by package family and target version, as “netty → 4.1.142.Final”, when the same bump is open on two or more forks; then Others, one line per fork with each PR and its package.
+- Other PRs and Issues: grouped by title, the title on most forks first.
+- High alerts: forks by count, most first, with the SPI and upstream split above them.
+
+A row of one fork names the fork; its Open is the PR, or an “n PRs” pill with the same card when it holds several. A remainder counted above, such as “2 more in To do”, sits at the card's foot.
+
+The alert row is named **High alerts** and reads “121 open”, with no colour. Hover or focus gives “24 SPI · 97 upstream”. A critical alert in SPI code stays its own item above it. Backlog rows show their oldest age.
+
+Dependabot and Other PR rows carry the new dot for a PR opened since the last look on an earlier day; hover says “2 new since 11-27 17:40”. A PR whose repository’s pull requests were not fully read is never marked. These rows count forks only; program repositories' PRs never add a word or a dot to them.
+
+An open osdu-spi-stack release PR is a To do row, as osdu-spi's is, and counts on Overview and on Stack.
+
+The rows and cards are on the [Overview canvas](https://claude.ai/artifact/M81VUwqREfkUGRvywBZbh2).
 
 Human-required issues remain in Backlog.
 

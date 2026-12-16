@@ -173,7 +173,6 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
   ]);
   expect(rows("can-wait")).toEqual([
     "entitlements · Other PR · Test External Contribution flow",
-    "osdu-spi-stack · Other PRs · feat: add RAFS service · feat: onboard Seismic Store V3",
     "5 forks · High alerts",
   ]);
 });
@@ -184,16 +183,25 @@ it.each(WATCH_SNAPSHOTS)(
     const next = loadFixture(name);
     await act(async () => watchStore.setState({ snapshot: { cursor: next.cursor, body: next } }));
     await act(async () => navigate({ kind: "today" }));
+    const bare = (element: Element | null) => {
+      if (!element) return [];
+      const copy = element.cloneNode(true) as Element;
+      for (const hidden of copy.querySelectorAll(".row-card-body, small")) hidden.remove();
+      return copy.textContent ?? [];
+    };
     const drawn = (selector: string) =>
-      [...container.querySelectorAll(selector)].map(
-        (row) =>
-          `${row.querySelector(".yours-where")?.textContent} · ${row.querySelector(".yours-what button")?.textContent}`,
+      [...container.querySelectorAll(selector)].map((row) =>
+        [".yours-where", ".yours-what"]
+          .flatMap((part) => bare(row.querySelector(part)))
+          .join(" · "),
       );
-    const lines = (section: string) =>
-      drawn(`[data-section=${section}] .yours-line > .yours-row:not(.yours-row--sub)`);
+    const lines = (section: string) => drawn(`[data-section=${section}] .yours-line > .yours-row`);
     const causes = [...container.querySelectorAll(".yours-row[data-cause]")].map((row) =>
-      [".yours-where", ".yours-what button", ".yours-what small"]
-        .flatMap((part) => row.querySelector(part)?.textContent ?? [])
+      [
+        ...[".yours-where", ".yours-what"].flatMap((part) => bare(row.querySelector(part))),
+        row.querySelector(".yours-what small")?.textContent,
+      ]
+        .filter(Boolean)
         .join(" · "),
     );
     await shortcut({ ctrlKey: true });
@@ -204,7 +212,9 @@ it.each(WATCH_SNAPSHOTS)(
     const found = [...blocked, ...waiting];
     expect(found).toHaveLength(next.briefing.lines?.length ?? 0);
     expect(rows("can-wait")).toEqual(causes);
-    expect(rows("can-wait")).toHaveLength(next.briefing.today?.causes?.rows.length ?? 0);
+    expect(rows("can-wait")).toHaveLength(
+      next.briefing.today?.causes?.rows.filter(({ repository }) => !repository).length ?? 0,
+    );
     for (const label of [...found, ...rows("can-wait")]) expect(label).not.toMatch(/\bP[0-2]\b/);
     expect(labels()).not.toContain("Queue");
   },
@@ -636,19 +646,18 @@ it("opens a rollout line of one fork on its group row, as Today draws it", async
   expect(open[0]?.classList.contains("yours-row--sub")).toBe(false);
 });
 
-it("opens a Can wait row in place on Today", async () => {
+it("marks a Backlog row on Today, found by its PR's words", async () => {
   await act(async () => navigate({ kind: "today", tab: "forks" }));
   await shortcut({ ctrlKey: true });
-  await type("RAFS");
-  expect(rows("can-wait")).toEqual([
-    "osdu-spi-stack · Other PRs · feat: add RAFS service · feat: onboard Seismic Store V3",
-  ]);
-  await key("Enter");
+  await type("External Contribution");
+  expect(rows("can-wait")).toEqual(["entitlements · Other PR · Test External Contribution flow"]);
+  const option = palette()?.querySelector<HTMLElement>('[data-group="can-wait"] .palette-row');
+  await act(async () => option?.click());
   expect(palettes()).toHaveLength(0);
   expect(window.location.hash).toBe("#today");
   const open = [...container.querySelectorAll<HTMLElement>(".yours-row[data-open]")];
   expect(open).toHaveLength(1);
-  expect(open[0]?.dataset.row).toBe("other:Azure/osdu-spi-stack");
+  expect(open[0]?.dataset.row).toBe("other");
 });
 
 it("lands on Today with nothing open when the chosen line has gone", async () => {
@@ -662,7 +671,7 @@ it("lands on Today with nothing open when the chosen line has gone", async () =>
 it("lands on Today with nothing open when activating a stale Can wait result", async () => {
   await act(async () => navigate({ kind: "upstream" }));
   await shortcut({ ctrlKey: true });
-  await type("RAFS");
+  await type("External Contribution");
   const gone = {
     ...body,
     cursor: body.cursor + 1,

@@ -11,8 +11,18 @@ import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
 import { plainTitle } from "../../text.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { clockTime, timedText } from "../../time.js";
+import { RowCard } from "../today/Card.js";
 import { countText } from "../today/counts.js";
-import { Ago, Due, PlaceLink, Relative, Row, Status } from "../today/parts.js";
+import {
+  Ago,
+  ageInOneUnit,
+  Due,
+  PlaceLink,
+  Relative,
+  Row,
+  relative,
+  Status,
+} from "../today/parts.js";
 import { Group, ItemLink } from "../upstream/Rows.js";
 import "../upstream/upstream.css";
 import { gapSelection, gapText } from "../upstream/words.js";
@@ -278,11 +288,66 @@ function FoldBody({
   );
 }
 
+/** A Backlog fold's PRs, in a card on its "n PRs" pill: each PR, what it is, its gate and age. */
+function FoldCard({
+  row,
+  fold,
+  context,
+}: {
+  row: ServiceRow;
+  fold: readonly FoldGroup[];
+  context: RowContext;
+}) {
+  const rows = fold.flatMap(({ rows }) => rows);
+  return (
+    <RowCard
+      pill
+      trigger={`${rows.length} PRs`}
+      name={`${plainTitle(row.what)}: ${rows.length} PRs`}
+      groups={fold.map(({ label, rows }) => ({
+        label,
+        lines: rows.map((child) => {
+          const notes = [
+            ...(child.notes ?? []),
+            ...child.status
+              .filter(({ word }) => word === "failing")
+              .map(({ word }) => ({ text: word })),
+          ];
+          return {
+            key: child.id,
+            name: child.link && <LinkPill link={child.link} />,
+            links: [],
+            what: (
+              <>
+                {whatOf(child)}
+                {notes.length > 0 && (
+                  <>
+                    {" · "}
+                    <Parts parts={notes} />
+                  </>
+                )}
+              </>
+            ),
+            note:
+              ageInOneUnit(child.age) ??
+              (child.at ? relative(child.at, Date.now()).replace(/ ago$/, "") : undefined),
+          };
+        }),
+      }))}
+      services={new Set([context.id])}
+      above
+      end
+    />
+  );
+}
+
 /** One row under Today's columns, with the part of the fork it is about in place of its name. */
 export function ServiceRowView({ row, context }: { row: ServiceRow; context: RowContext }) {
-  const { link, notes, next, fold, closed = [] } = row;
+  const { link, notes, next, closed = [] } = row;
+  const carded = !!row.fold && row.id.startsWith("backlog:");
+  const fold = carded ? undefined : row.fold;
   const body = useId();
-  const child = fold?.flatMap(({ rows }) => rows).find((own) => opensAt(own, context));
+  const child = row.fold?.flatMap(({ rows }) => rows).find((own) => opensAt(own, context));
   const focused = opensAt(row, context);
   const routed = !!child || (!!fold && focused);
   const [unfolded, setUnfolded] = useState(routed);
@@ -291,7 +356,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
   }, [routed]);
   const opening = !!fold || opens(row, context);
   const opened = fold ? unfolded || routed : focused && opening;
-  const head = useFocus(focused, context.focus);
+  const head = useFocus(focused || (carded && !!child), context.focus);
   const press = () => {
     if (!fold) return toggle(row, context, !opened);
     if (routed) toggle(child ?? row, context, false);
@@ -302,7 +367,7 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
       <Row
         data={{
           "data-row": row.id,
-          "data-open": opened ? "" : undefined,
+          "data-open": opened || (carded && (focused || !!child)) ? "" : undefined,
           "data-held": row.held ? "" : undefined,
         }}
         icon={row.icon}
@@ -369,7 +434,9 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
           </>
         }
         open={
-          link ? (
+          carded && row.fold ? (
+            <FoldCard row={row} fold={row.fold} context={context} />
+          ) : link ? (
             <>
               <LinkPill
                 link={link}

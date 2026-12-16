@@ -509,9 +509,15 @@ test("Overview keeps sentence case while Backlog preserves conventional PR title
   github.openPrs = 1;
   github.openIssues = 1;
   const { home, causes } = project(facts, new Date("2026-11-17T20:00:00Z"));
-  for (const [object, overviewHeadline, backlogHeadline] of [
-    [change, "Chore: audit manifests", "chore: audit manifests"],
-    [task, "Review settings", "Review settings"],
+  for (const [object, overviewHeadline, backlogHeadline, group, what] of [
+    [
+      change,
+      "Chore: audit manifests",
+      "Other PRs",
+      "chore: audit manifests",
+      "chore: audit manifests",
+    ],
+    [task, "Review settings", "Issues", "Review settings", "review settings"],
   ] as const) {
     const row = home.overview.find(
       ({ section, links }) => section === "can-wait" && links.some(({ url }) => url === object.url),
@@ -519,8 +525,13 @@ test("Overview keeps sentence case while Backlog preserves conventional PR title
     const cause = causes.rows.find(({ forks }) =>
       forks.some(({ objects }) => objects.some(({ url }) => url === object.url)),
     );
+    const held = cause?.forks
+      .flatMap(({ objects }) => objects)
+      .find(({ url }) => url === object.url);
     expect(row?.headline).toBe(overviewHeadline);
     expect(cause?.headline).toBe(backlogHeadline);
+    expect(cause?.groups).toContainEqual({ label: group, objects: [held?.id] });
+    expect(held?.what).toBe(what);
   }
 });
 

@@ -127,9 +127,9 @@ const openRows = (container: HTMLElement) => [
 
 it.each([
   ["halt:crs-conversion", "blocked:halt:crs-conversion", "halt:crs-conversion"],
-  ["gate2:legal", "waiting:blocker:stack:lanes:gate2", "gate2:legal"],
+  ["gate2:legal", "waiting:blocker:stack:lanes:gate2", undefined],
   ["port:legal", "waiting:port:entitlements", "port:entitlements"],
-])("opens a tray item's Today row in place: %s", async (item, line, member) => {
+])("marks a tray item's Today row, a group's head for a member: %s", async (item, line, member) => {
   const container = await mount(nov16, "#upstream");
   const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   await act(async () => openDestination({ to: "today", item }));
@@ -138,6 +138,7 @@ it.each([
   expect(open).toHaveLength(1);
   expect(open[0]?.dataset.lineId).toBe(line);
   expect(open[0]?.dataset.itemId).toBe(member);
+  if (!member) expect(open[0]?.dataset.memberIds?.split(" ")).toContain(item);
   expect(scrolled.mock.contexts).toContain(open[0]);
   expect(selectionStore.getState().selected).toBeNull();
 });
@@ -185,7 +186,7 @@ it("opens the whole sweep's Evidence page from the tray, keeping the way back to
   expect(parseRoute(window.location.hash)).toEqual({
     kind: "evidence",
     from: { kind: "today" },
-    open: { kind: "item", id: "gate2:legal" },
+    open: { kind: "line", id: "waiting:blocker:stack:lanes:gate2" },
   });
   const page = container.querySelector(".evidence-page");
   expect(page).not.toBeNull();

@@ -126,19 +126,39 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
   expect(openRow()).toBe("pulls:29");
   expect(document.activeElement).toBe(head("pulls:29"));
 
+  const card = () => $('[data-row="backlog:dependabot"] .row-card-trigger');
   await click('[data-door="dependabot"] .fleet-hit');
-  expect(openRows()).toEqual(["backlog:dependabot", "pulls:68"]);
-  expect(document.activeElement).toBe(head("pulls:68"));
+  expect(openRows()).toEqual(["backlog:dependabot"]);
+  expect(document.activeElement).toBe(card());
+  expect($('[data-row="backlog:dependabot"] .row-card-body a[href$="/pull/68"]')).not.toBeNull();
 
   const again = $<HTMLAnchorElement>('[data-door="dependabot"] .fleet-hit');
   again?.focus();
   const scrolled = vi.fn();
-  const row = $('[data-row="pulls:68"]');
+  const row = $('[data-row="backlog:dependabot"]');
   if (row) row.scrollIntoView = scrolled;
   await act(async () => again?.click());
-  expect(openRows()).toEqual(["backlog:dependabot", "pulls:68"]);
-  expect(document.activeElement).toBe(head("pulls:68"));
+  expect(openRows()).toEqual(["backlog:dependabot"]);
+  expect(document.activeElement).toBe(card());
   expect(scrolled).toHaveBeenCalled();
+});
+
+it("draws a Backlog fold as an n PRs card that opens nothing, one PR pill and age per line", async () => {
+  await mount(current(), "#service/search");
+  const row = $('[data-row="backlog:dependabot"]');
+  expect(row?.querySelector(".yours-head-button")).toBeNull();
+  const lines = [...(row?.querySelectorAll(".row-card-line") ?? [])];
+  expect(lines.length).toBeGreaterThan(1);
+  expect(row?.querySelector(".yours-open .row-card-trigger")?.textContent).toBe(
+    `${lines.length} PRs`,
+  );
+  for (const line of lines) {
+    expect(line.querySelector(".row-card-name a.kit-link")?.getAttribute("href")).toMatch(
+      /\/pull\/\d+$/,
+    );
+    expect(line.querySelector(".row-card-note")?.textContent).toMatch(/^\d+[mhdw]$/);
+  }
+  expect(row?.nextElementSibling?.matches(".yours-body, .opened-body")).not.toBe(true);
 });
 
 const selected = () => $('[role="tab"][aria-selected="true"]')?.dataset.tab;

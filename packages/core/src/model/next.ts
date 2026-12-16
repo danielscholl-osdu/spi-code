@@ -60,6 +60,7 @@ const KIND_VERB: Readonly<Partial<Record<ItemKind, string>>> = Object.freeze({
   "template-set": "Review, then Roll out",
   releases: "Review on GitHub",
   "template-pr": "Review on GitHub",
+  "stack-release": "Review on GitHub",
   bump: "Merge",
 });
 
@@ -261,6 +262,8 @@ export function nextText(
       return item.prClass === "release"
         ? "Review the release PR on GitHub; the rollout keeps its target"
         : "Review the PR on GitHub; every fork takes it at the next Sync Template";
+    case "stack-release":
+      return "Review the release PR on GitHub and merge it";
     default:
       return failureNext(item, voice);
   }

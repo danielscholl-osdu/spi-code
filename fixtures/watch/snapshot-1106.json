@@ -1387,7 +1387,7 @@
             "id": "other",
             "target": {
               "kind": "cause",
-              "row": "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance"
+              "row": "other"
             }
           }
         ],
@@ -1681,9 +1681,9 @@
             ]
           },
           {
-            "id": "other:chore(notice)%3A%20refresh%20notice%20from%20component%20governance",
+            "id": "other",
             "kind": "other",
-            "headline": "chore(notice): refresh NOTICE from Component Governance",
+            "headline": "Other PRs",
             "count": 1,
             "forkCount": 1,
             "age": "1d 18h",
@@ -1699,9 +1699,16 @@
                     "label": "PR #218",
                     "age": "1d 18h",
                     "since": "2026-11-04T19:58:05Z",
-                    "count": 1
+                    "count": 1,
+                    "what": "chore(notice): refresh NOTICE from Component Governance"
                   }
                 ]
+              }
+            ],
+            "groups": [
+              {
+                "label": "chore(notice): refresh NOTICE from Component Governance",
+                "objects": ["https://github.com/Azure/osdu-spi-partition/pull/218"]
               }
             ]
           }

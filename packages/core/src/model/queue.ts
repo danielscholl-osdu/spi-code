@@ -82,6 +82,7 @@ export type ItemKind =
   | "release-red"
   | "releases"
   | "template-pr"
+  | "stack-release"
   | "template-main"
   | "bump"
   | "access"
@@ -1113,6 +1114,11 @@ function releaseItems(
   const items: QueueItem[] = [];
   for (const { repo, pr, tag, failures, real, ready } of releasePrs(repos, details, context)) {
     if (repo === TEMPLATE_REPO) continue;
+    if (repo === context.stackRepo && real.length === 0) {
+      const item = stackReleaseItem(pr, failures, now, context);
+      if (item) items.push(item);
+      continue;
+    }
     if (real.length > 0) {
         items.push({
           id: `release-red:${pr.repo}#${pr.number}`,
@@ -1169,6 +1175,34 @@ function releaseItems(
     });
   }
   return items;
+}
+
+// osdu-spi-stack's release PR is the maintainer's own move, a To do line like osdu-spi's release PR.
+function stackReleaseItem(pr: PrFact, failures: Failure[], now: Date, context: CoreContext): QueueItem | undefined {
+  if (pr.draft) return undefined;
+  const failed = failures.find((failure) => !failure.hidden && failure.cls !== "POLICY");
+  if (!failed && !templatePrGateRead(pr)) return undefined;
+  const ready =
+    !pr.checksCut &&
+    prVerdict(pr) === "green" &&
+    ["APPROVED", "REVIEW_REQUIRED"].includes(pr.reviewDecision ?? "");
+  return {
+    id: `stack-release:${pr.number}`,
+    kind: "stack-release",
+    prClass: "release",
+    rung: failed || ready ? 1 : 2,
+    scope: repoName(pr.repo, context),
+    text: `${CLASS_LABEL.release} #${pr.number} ${pr.title} · ${templatePrState(pr, failures)}`,
+    prTitle: pr.title,
+    since: pr.createdAt,
+    url: pr.url,
+    effects: [{ text: "This release stays on osdu-spi-stack" }],
+    cause: prFacts({ pr, prClass: "release", failures }, now, context),
+    gate: templatePrGate(pr, failures),
+    ...(templatePrAtLeast(pr) ? { atLeast: true as const } : {}),
+    incident: false,
+    blocks: 0,
+  };
 }
 
 // What a template PR waits on, in the words the banner and the panel use.

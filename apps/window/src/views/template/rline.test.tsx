@@ -142,7 +142,7 @@ it("opens an osdu-spi line on the Template tab at the row that holds it, focused
     '.template-own .yours-row[data-line-id="waiting:template-pr:263"]',
   );
   expect(row?.hasAttribute("data-open")).toBe(true);
-  expect(document.activeElement).toBe(row?.querySelector(".yours-head-button"));
+  expect(document.activeElement).toBe(row?.querySelector(".yours-what .row-card-trigger"));
 });
 
 it("opens an osdu-spi line a To do row holds at that row, focused", async () => {
@@ -174,7 +174,7 @@ it("opens an osdu-spi line a To do row holds at that row, focused", async () => 
   const row = container.querySelector('.template-own .yours-row[data-item-id="template-pr:271"]');
   expect(row?.closest("[data-section]")?.getAttribute("data-section")).toBe("waiting");
   expect(row?.hasAttribute("data-open")).toBe(true);
-  expect(document.activeElement).toBe(row?.querySelector(".yours-head-button"));
+  expect(document.activeElement).toBe(row?.querySelector(".yours-what .row-card-trigger"));
   expect(container.querySelectorAll(".popover")).toHaveLength(0);
 });
 

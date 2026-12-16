@@ -12,7 +12,7 @@ import { askAbout } from "./start.js";
 import { statusWord } from "./status.js";
 import { type AskTarget, type ThreadSummary, threadStore } from "./store.js";
 
-type Ask = { target: AskTarget & { scope?: string }; owner?: ThreadSummary };
+export type Ask = { target: AskTarget & { scope?: string }; owner?: ThreadSummary };
 
 /** Whether a row offers Ask about this: a thread that owns it, or a fork or place to scope a new one to. */
 export function useAskAbout(target: AskTarget | null): Ask | null {

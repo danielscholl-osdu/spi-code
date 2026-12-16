@@ -4,6 +4,7 @@
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { type ReactNode, useId } from "react";
 import {
+  isDoorFilter,
   navigate,
   TODAY_TAB_LABELS,
   type TodayFilter,
@@ -19,7 +20,7 @@ import { openCause } from "./CanWait.js";
 import { countText, countWords, tabCounts, yoursCounts } from "./counts.js";
 import { FleetFlow } from "./FleetFlow.js";
 import { Forks } from "./Forks.js";
-import { FILTER_NAMES, filterFigure, fleetCells } from "./fleet.js";
+import { doorScope, FILTER_NAMES, filterFigure, fleetCells } from "./fleet.js";
 import { TodayTable } from "./Table.js";
 
 type TabId = "yours" | TodayTab;
@@ -128,10 +129,12 @@ export function TodayHome({
   const yours = countWords(yoursCounts(snapshot));
   const scope =
     station &&
-    [
-      FILTER_NAMES[station],
-      ...countWords(yoursCounts(snapshot, station)).map(({ text }) => text),
-    ].join(" · ");
+    (isDoorFilter(station)
+      ? doorScope(fleet, station)
+      : [
+          FILTER_NAMES[station],
+          ...countWords(yoursCounts(snapshot, station)).map(({ text }) => text),
+        ].join(" · "));
   const { notRead, cascade } = station
     ? filterFigure(fleet, station)
     : { notRead: [], cascade: [] };
@@ -195,7 +198,7 @@ export function TodayHome({
           <Forks
             snapshot={snapshot}
             fleet={fleet}
-            station={station === "main" ? undefined : station}
+            station={station === "main" || isDoorFilter(station) ? undefined : station}
           />
         ) : (
           <>

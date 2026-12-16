@@ -80,7 +80,83 @@ test.each([
     now,
   );
   expect(rows).toHaveLength(1);
-  expect(rows[0]?.headline).toBe(headline);
+  expect(rows[0]?.headline).toBe("Other PRs");
+  expect(rows[0]?.groups).toEqual([
+    { label: headline, objects: ["https://github.com/Azure/osdu-spi-test/pull/111"] },
+  ]);
+});
+
+test("Dependabot groups by package family and target, and names each PR's artifact", () => {
+  const bump = (fork: string, number: number, title: string) => ({
+    id: `https://github.com/Azure/osdu-spi-${fork}/pull/${number}`,
+    repo: `Azure/osdu-spi-${fork}`,
+    fork,
+    group: "fork" as const,
+    label: `PR #${number}`,
+    url: `https://github.com/Azure/osdu-spi-${fork}/pull/${number}`,
+    title,
+  });
+  const netty =
+    "build(deps): bump io.netty:netty-all from 4.1.141.Final to 4.1.142.Final in /testing/indexer-test-azure";
+  const log4j =
+    "build(deps): bump log4j.version from 2.25.5 to 2.25.6 in /testing/indexer-queue-azure-enqueue";
+  const gremlin =
+    "chore(deps): bump gremlin.version from 3.8.2 to 3.8.3 in /provider/entitlements-v2-azure";
+  const dependabot = [
+    bump("indexer", 1, netty),
+    bump("search", 2, netty),
+    bump("indexer", 3, log4j),
+    bump("indexer-queue", 4, log4j),
+    bump("search", 5, log4j),
+    bump("entitlements", 6, gremlin),
+    bump("entitlements", 7, "Bump the java group across 1 directory with 3 updates"),
+  ];
+  const { rows } = canWaitCauses(
+    { release: [], dependabot, other: [], issue: [], alert: [] },
+    { release: [], dependabot: [], other: [], issue: [], alert: [] },
+    { release: { blocked: 0, waiting: 0 }, dependabot: { blocked: 0, waiting: 0 } },
+    now,
+  );
+  const row = rows.find(({ id }) => id === "dependabot");
+  const url = (fork: string, number: number) =>
+    `https://github.com/Azure/osdu-spi-${fork}/pull/${number}`;
+  expect(row?.groups).toEqual([
+    {
+      label: "log4j → 2.25.6",
+      objects: [url("indexer", 3), url("indexer-queue", 4), url("search", 5)],
+    },
+    { label: "netty → 4.1.142.Final", objects: [url("indexer", 1), url("search", 2)] },
+    { label: "Others", objects: [url("entitlements", 6), url("entitlements", 7)] },
+  ]);
+  const what = new Map(
+    row?.forks.flatMap(({ objects }) => objects).map(({ id, what }) => [id, what]),
+  );
+  expect(what.get(url("indexer", 1))).toBe("netty-all");
+  expect(what.get(url("search", 5))).toBe("log4j");
+  expect(what.get(url("entitlements", 6))).toBe("gremlin → 3.8.3");
+  expect(what.get(url("entitlements", 7))).toBe(
+    "Bump the java group across 1 directory with 3 updates",
+  );
+});
+
+test("a Dependabot family on one fork alone leaves the row ungrouped by label", () => {
+  const only = {
+    id: "https://github.com/Azure/osdu-spi-unit/pull/9",
+    repo: "Azure/osdu-spi-unit",
+    fork: "unit",
+    group: "fork" as const,
+    label: "PR #9",
+    url: "https://github.com/Azure/osdu-spi-unit/pull/9",
+    title:
+      "chore(deps): bump gremlin.version from 3.8.2 to 3.8.3 in /provider/entitlements-v2-azure",
+  };
+  const { rows } = canWaitCauses(
+    { release: [], dependabot: [only], other: [], issue: [], alert: [] },
+    { release: [], dependabot: [], other: [], issue: [], alert: [] },
+    { release: { blocked: 0, waiting: 0 }, dependabot: { blocked: 0, waiting: 0 } },
+    now,
+  );
+  expect(rows[0]?.groups).toEqual([{ objects: [only.id] }]);
 });
 
 test("Release, Dependabot and Other reconcile by PR URL on every complete fork in the watch mornings", () => {
@@ -653,14 +729,12 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       context,
     });
     const { rows } = causes;
-    expect(rows.map(({ kind, count, forkCount }) => [kind, count, forkCount])).toEqual([
+    expect(rows.map(({ id, count, forkCount }) => [id, count, forkCount])).toEqual([
       ["release", 1, 1],
       ["dependabot", 5, 4],
+      ["other", 10, 7],
       ["issue", 8, 8],
-      ["other", 8, 7],
-      ["other", 1, 1],
-      ["other", 1, 1],
-      ["other", 1, 0],
+      ["other:Azure/osdu-spi-stack", 1, 0],
       ["alert", 11, 3],
     ]);
     expect(rows[0]).toMatchObject({ place: "releases", forks: [{ objects: [{ age: "2d" }] }] });
@@ -668,18 +742,34 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(rows[1]?.packages).toEqual([
       { ecosystem: "maven", name: "library", forks: forks.slice(0, 4).map(({ id }) => id) },
     ]);
+    const other = rows[2];
+    const firstRepo = forks[0]?.repo;
+    const at = (number: number) => `https://github.com/${firstRepo}/pull/${number}`;
+    expect(other).toMatchObject({ id: "other", headline: "Other PRs" });
     expect(
-      rows[3]?.forks.find(({ fork }) => fork === first)?.objects.map(({ label }) => label),
-    ).toEqual(["PR #1", "PR #5"]);
-    expect(rows[3]?.forks.every(({ group }) => group === "fork")).toBe(true);
-    expect(rows[6]).toMatchObject({
+      other?.forks.find(({ fork }) => fork === first)?.objects.map(({ label }) => label),
+    ).toEqual(["PR #1", "PR #3", "PR #4", "PR #5"]);
+    expect(other?.forks.every(({ group }) => group === "fork")).toBe(true);
+    expect(other?.groups?.map(({ label, objects }) => [label, objects.length])).toEqual([
+      ["Chore: rotate certificates", 8],
+      ["chore: audit manifests", 1],
+      ["chore: clean tests", 1],
+    ]);
+    expect(other?.groups?.[0]?.objects).toContain(at(5));
+    expect(other?.groups?.slice(1).map(({ objects }) => objects)).toEqual([[at(3)], [at(4)]]);
+    expect(
+      (other?.forks.flatMap(({ objects }) => objects) ?? []).find(({ id }) => id === at(3))?.what,
+    ).toBe("chore: audit manifests");
+    expect(rows[3]).toMatchObject({
+      id: "issue",
+      headline: "Issues",
+      groups: [{ objects: expect.any(Array) }],
+    });
+    expect(rows[3]?.groups).toHaveLength(1);
+    expect(rows[4]).toMatchObject({
       id: "other:Azure/osdu-spi-stack",
       forks: [{ fork: "osdu-spi-stack", group: "program", objects: [{ url: programPr }] }],
     });
-    expect(rows.slice(4, 6)).toMatchObject([
-      { headline: "chore: audit manifests", forks: [{ fork: first }] },
-      { headline: "chore: clean tests", forks: [{ fork: first }] },
-    ]);
     expect(rows.at(-1)).toMatchObject({
       place: "security",
       rules: { mostAlerts: { name: "A rule", count: 5 }, mostForks: { name: "B rule", count: 3 } },

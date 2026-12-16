@@ -300,6 +300,13 @@ export function Relative({ at }: { at: string | number }) {
   );
 }
 
+/** An age in one unit, as "9d", that refreshes from its object's time when core says since when. */
+export function Age({ age, since }: { age: string | undefined; since?: string | undefined }) {
+  const now = useNow(60_000);
+  if (!age && !since) return null;
+  return <>{since ? relative(since, now).replace(/ ago$/, "") : ageInOneUnit(age)}</>;
+}
+
 /** An age core gave, as "9d ago"; exact on hover when core says since when. */
 export function Ago({ age, since }: { age: string | undefined; since?: string | undefined }) {
   const now = useNow(60_000);
@@ -380,4 +387,13 @@ export function ForkName({ fork, services }: { fork: string; services: ReadonlyS
       {fork}
     </span>
   );
+}
+
+/** Brings a marked row into view with focus on its card, else its first control. */
+export function focusRow(row: Element | null | undefined) {
+  row?.scrollIntoView?.({ block: "nearest" });
+  const control =
+    row?.querySelector<HTMLElement>(".row-card-trigger") ??
+    row?.querySelector<HTMLElement>("button, a[href]");
+  control?.focus({ preventScroll: true });
 }
