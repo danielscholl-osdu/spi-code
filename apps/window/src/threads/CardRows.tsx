@@ -70,7 +70,9 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
     case "executing":
       return (
         <>
-          <p className="thread-card-reason">Sent. Waiting to confirm its run.</p>
+          <p className="thread-card-reason">
+            {run.length ? "Sent. Waiting to confirm its run." : "Dispatching…"}
+          </p>
           <Runs label="Run" urls={run} onOpenLink={onOpenLink} />
         </>
       );
@@ -89,7 +91,7 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
       return (
         <>
           {reason}
-          <Runs label="Sent as" urls={run} onOpenLink={onOpenLink} />
+          <Runs label="Unverified receipt" urls={run} onOpenLink={onOpenLink} />
           <Runs
             label={candidates.length === 1 ? "Candidate run" : "Candidate runs"}
             urls={candidates}
