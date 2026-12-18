@@ -14,7 +14,7 @@ import { PaletteFrame } from "../palette/CommandPalette.js";
 import { usePins } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { closeScopePicker, scopePickerStore } from "./picker.js";
-import { PLACE_SCOPES } from "./scopes.js";
+import { ALL_SERVICES, PLACE_SCOPES, PROGRAM, scopeIcon } from "./scopes.js";
 import { askIn } from "./start.js";
 import { threadStore } from "./store.js";
 import "./threads.css";
@@ -28,7 +28,7 @@ export interface ScopeRow {
   divider?: boolean;
 }
 
-/** The scopes a thread can start in, in sidebar order: Environment, Template, the pinned services, then the others. */
+/** The scopes a thread can start in: All services, then in sidebar order Environment, Template, the pinned services and the others. */
 export function useScopeRows(): ScopeRow[] {
   const body = useStore(watchStore, (watch) => watch.snapshot?.body);
   const services = treeServices(body?.tree);
@@ -41,6 +41,7 @@ export function useScopeRows(): ScopeRow[] {
     mark: serviceMark(body, id),
   });
   return [
+    { id: PROGRAM, label: ALL_SERVICES, icon: scopeIcon(PROGRAM) },
     ...PLACE_SCOPES.map(({ id, label, icon }) => ({ id, label, icon })),
     ...pinned.map((id, index) => ({ ...row(id), divider: index === 0 })),
     ...others.map((id, index) => ({ ...row(id), divider: index === 0 })),

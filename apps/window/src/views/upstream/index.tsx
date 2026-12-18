@@ -68,7 +68,7 @@ function Tabs({
           </button>
         ))}
       </div>
-      <AskButton scope={PROGRAM} />
+      <AskButton scope={PROGRAM} name="New thread on Upstream" />
     </div>
   );
 }

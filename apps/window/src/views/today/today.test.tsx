@@ -13,6 +13,7 @@ import { midSweep, savedSweep } from "../../components/sweep/test-helper.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
+import { threadStore } from "../../threads/store.js";
 import { clockTime, dayLine } from "../../time.js";
 import { CALM, CALM_PARTIAL, calmLine as makeCalmLine, todayCalm } from "./calm.js";
 import Today from "./index.js";
@@ -128,21 +129,30 @@ const REQUEST = {
 
 describe("the header and the empty line", () => {
   it.each([
-    [undefined, "New Program thread"],
-    ["forks", "New Program thread"],
-    ["template", "New thread in Template"],
-    ["stack", "New thread in Stack"],
-    ["releases", "New Program thread"],
-    ["security", "New Program thread"],
+    [undefined, "New All services thread", "program"],
+    ["forks", "New All services thread", "program"],
+    ["template", "New thread in Template", "template"],
+    ["stack", "New thread in Stack", "environment"],
+    ["releases", "New All services thread", "program"],
+    ["security", "New All services thread", "program"],
   ] as const)(
-    "ends the tab row with New thread for %s, and the title row has none",
-    async (tab, label) => {
+    "ends the tab row with the Copilot mark alone for %s, named and starting its scope",
+    async (tab, label, scope) => {
+      const initial = threadStore.getState();
       const { container } = await mount(morning("calm"), null, tab);
       const control = container.querySelector<HTMLButtonElement>(".today-tabrow > .ask-in");
       expect(control?.getAttribute("aria-label")).toBe(label);
-      expect(control?.textContent).toBe(label);
+      expect(control?.getAttribute("title")).toBe(label);
+      expect(control?.textContent).toBe("");
+      expect(control?.querySelector('[data-octicon="copilot"]')).not.toBeNull();
       expect(container.querySelectorAll(".ask-in")).toHaveLength(1);
       expect(container.querySelector(".place-header .ask-in")).toBeNull();
+      try {
+        await act(async () => control?.click());
+        expect(threadStore.getState().draft?.scope).toBe(scope);
+      } finally {
+        threadStore.setState(initial, true);
+      }
     },
   );
 

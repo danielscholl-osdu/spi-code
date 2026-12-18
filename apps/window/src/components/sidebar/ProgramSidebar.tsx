@@ -681,7 +681,7 @@ export function ProgramSidebar({
                 ariaCurrent={ariaCurrent(todayItem)}
                 buttonRef={todayButton}
                 menu={[
-                  ...fixedMenu(todayItem, "New Program thread", () => askIn(PROGRAM)),
+                  ...fixedMenu(todayItem, "New All services thread", () => askIn(PROGRAM)),
                   ...programLinks,
                 ]}
               />
@@ -693,7 +693,7 @@ export function ProgramSidebar({
               <FixedItem
                 row={upstreamRow}
                 ariaCurrent={ariaCurrent(upstreamRow)}
-                menu={fixedMenu(upstreamRow, "New thread", startOnUpstream)}
+                menu={fixedMenu(upstreamRow, "New thread on Upstream", startOnUpstream)}
               />
               {nest(upstreamRow.key)}
             </>

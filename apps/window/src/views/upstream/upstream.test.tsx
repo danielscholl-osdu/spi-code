@@ -116,7 +116,9 @@ it("names and starts its tab row's Program draft on Upstream", async () => {
   await render(queued());
   expect(host.querySelector(".place-header .ask-in")).toBeNull();
   const control = host.querySelector<HTMLButtonElement>(".today-tabrow > .ask-in");
-  expect(control?.getAttribute("aria-label")).toBe("New Program thread");
+  expect(control?.getAttribute("aria-label")).toBe("New thread on Upstream");
+  expect(control?.getAttribute("title")).toBe("New thread on Upstream");
+  expect(control?.textContent).toBe("");
   await act(async () => control?.click());
   expect(threadStore.getState().draft).toMatchObject({
     scope: "program",

@@ -60,7 +60,7 @@ Decision 6 on `spicode-xia.1` accepts the SDK boundary for sandboxed built-ins. 
 
 ## Every scope and every way in
 
-- `apps/window/src/threads/scopes.ts` is the one place that names a scope's label, icon, whether it can start and which page gives which scope (`engineering-system` gives `template`). Program is never a picker row; ⌘K's ask and Continue in reach it.
+- `apps/window/src/threads/scopes.ts` is the one place that names a scope's label, icon, whether it can start and which page gives which scope (`engineering-system` gives `template`). Program is the picker's first row, All services (`ALL_SERVICES`), and the draft's Ask in and the tab row's control say All services too; the sidebar's sub-lines, Find's ask and the right panel still say Program.
 - Find's Ask Copilot row is added after filtering, so it is always the last group and the only row when the sentence matches nothing. A draft's `opened` serial keys its view: a second ask from Find replaces the words, while ⌘N's change mode keeps them.
 - Continue in offers the scopes the last completed answer names: fork ids as lowercase whole words, Template and Environment capitalised, so a sentence that opens with a fork's name does not offer it. Another scope… opens the picker carrying the same finding.
 - The Threads tab's count reads the thread list passed in as `threads`, which `Home` and Find subscribe to; null, before the host lists threads, reads ⌀.
