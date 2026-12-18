@@ -166,7 +166,19 @@ it.runIf(process.platform === "win32")(
       { pid: 20, started: fileTime("2026-11-06T01:00:01Z") },
       { pid: 30, started: fileTime("2026-11-06T01:00:02Z") },
     ]);
-    expect(exec).toHaveBeenCalled();
+    const executions = exec.mock.calls as unknown as [string, string[]][];
+    expect(executions.length).toBeGreaterThanOrEqual(1);
+    expect(executions.length).toBeLessThanOrEqual(3);
+    const first = executions[0];
+    if (!first) throw new Error("Windows capture did not execute");
+    const [file, args] = first;
+    const retries = executions.slice(1);
+    const script = args.at(-1) ?? "";
+    expect(
+      retries.every(([retryFile, retryArgs]) => retryFile === file && retryArgs.at(-1) === script),
+    ).toBe(true);
+    expect(file).toBe(system32PowerShell);
+    expect(script.match(/Get-CimInstance Win32_Process/g)).toHaveLength(1);
   },
 );
 
