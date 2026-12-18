@@ -259,6 +259,12 @@ export interface ThreadCard {
         lookup?: JsonValue | undefined;
         workflowResult?: string | undefined;
         mergeSha?: string | undefined;
+        merge?:
+          | {
+              source: "receipt" | "observed" | "outside";
+              mergedBy: { id: number; login: string };
+            }
+          | undefined;
       }
     | undefined;
 }

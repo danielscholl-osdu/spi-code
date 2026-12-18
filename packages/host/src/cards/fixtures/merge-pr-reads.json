@@ -1,0 +1,32 @@
+{
+  "graphql": {
+    "data": {
+      "repository": {
+        "nameWithOwner": "Azure/osdu-spi-partition",
+        "pullRequest": {
+          "number": 272,
+          "state": "MERGED",
+          "headRefOid": "3497dade8e5ade8eccd8aac791615b51bb0188c8",
+          "mergeQueueEntry": null,
+          "autoMergeRequest": null,
+          "mergeCommit": { "oid": "685d8fbfd12e3072b99f26095f65132692e66807" }
+        }
+      }
+    }
+  },
+  "pull": {
+    "number": 272,
+    "state": "closed",
+    "merged": true,
+    "merge_commit_sha": "685d8fbfd12e3072b99f26095f65132692e66807",
+    "merged_by": { "id": 26447046, "login": "danielscholl" },
+    "base": { "repo": { "full_name": "Azure/osdu-spi-partition" } }
+  },
+  "commit": {
+    "sha": "685d8fbfd12e3072b99f26095f65132692e66807",
+    "parents": [
+      { "sha": "6dc22b4ad5c6cf74a89e65ddf5cbf7bcd76b7a2b" },
+      { "sha": "3497dade8e5ade8eccd8aac791615b51bb0188c8" }
+    ]
+  }
+}

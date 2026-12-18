@@ -319,7 +319,7 @@ export function startHost(options: HostOptions) {
     }),
     exec,
     forgeCwd: join(appData, "forge"),
-    onCardError: () => console.error("Could not reconcile Sync Template cards."),
+    onCardError: () => console.error("Could not reconcile write cards."),
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) => {
       const runtime = new CopilotRuntime({

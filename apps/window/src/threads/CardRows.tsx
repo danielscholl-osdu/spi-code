@@ -7,6 +7,12 @@ import { bindingLine, CARD_STATE_WORDS, candidateRuns, cardTitle, runLabel } fro
 
 const NOTHING_SENT = "Nothing was sent.";
 
+const MERGE_RESULT_WORDS = {
+  receipt: "Merged by this card",
+  observed: "Merge observed",
+  outside: "Merged outside the app",
+} as const;
+
 function CardHead({ card }: { card: Card }) {
   return (
     <p className="thread-card-head">
@@ -71,12 +77,27 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
       return (
         <>
           <p className="thread-card-reason">
-            {run.length ? "Sent. Waiting to confirm its run." : "Dispatching…"}
+            {card.tool === "merge_pr"
+              ? "Waiting to confirm the merge."
+              : run.length
+                ? "Sent. Waiting to confirm its run."
+                : "Dispatching…"}
           </p>
           <Runs label="Run" urls={run} onOpenLink={onOpenLink} />
         </>
       );
     case "applied":
+      if (outcome.mergeSha) {
+        return (
+          <p className="thread-card-line">
+            <span className="thread-card-key">
+              {outcome.merge ? MERGE_RESULT_WORDS[outcome.merge.source] : "Merge"}
+            </span>
+            <span title={outcome.mergeSha}>{outcome.mergeSha.slice(0, 7)}</span>
+            {outcome.merge && ` · @${outcome.merge.mergedBy.login}`}
+          </p>
+        );
+      }
       return (
         <>
           <Runs label="Run" urls={run} onOpenLink={onOpenLink} />
@@ -97,7 +118,7 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
             urls={candidates}
             onOpenLink={onOpenLink}
           />
-          {!run.length && !candidates.length && (
+          {card.tool !== "merge_pr" && !run.length && !candidates.length && (
             <p className="thread-card-reason">No run identified yet.</p>
           )}
         </>
