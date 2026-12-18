@@ -26,10 +26,10 @@ import {
   type MergeSweepCoverage,
   releaseCoveredMergeLanes,
 } from "../sweep/template-dispatch.js";
+import { registerCardTools } from "../tools/card-offers.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
-import { SYNC_TEMPLATE_TOOL } from "../tools/tool-names.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
 import {
   type CommitOutcome,
@@ -189,36 +189,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     };
     let workspaces: ScopeWorkspaces | undefined;
     const tools = [...spiReadTools(options.savedSweep, spiRedactor), spiGuideTool()];
-    const turnTools = spiToolProvider(tools, (thread) => {
-      if (
-        options.env.SPI_CODE_SYNC_TEMPLATE !== "1" ||
-        !cards.hasExecutor(SYNC_TEMPLATE_TOOL) ||
-        thread.startedOn === "upstream" ||
-        thread.landsIn?.target === "upstream" ||
-        (thread.landsIn?.target === "request" && thread.landsIn.forge === "gitlab")
-      )
-        return;
-      const scope = scopes.lookup(thread.scope);
-      const repo = scope && scopes.fleetFork(scope);
-      if (!repo) return;
-      return {
-        description: syncTemplateDescription,
-        bind: (request) =>
-          syncTemplateTool(
-            {
-              cards: {
-                raise: (draft) => cards.raise(draft),
-                liveCard: (repo) => cards.liveCard(repo),
-              },
-              latest: options.savedSweep,
-              exec,
-              forgeCwd,
-            },
-            repo,
-            request,
-          ),
-      };
-    });
+    const turnTools = spiToolProvider(tools, (thread) => offerCardTools(thread));
     const engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
       workspace: {
@@ -309,20 +280,33 @@ export function openThreadHost(options: ThreadHostOptions) {
         })
         .catch(reportCardError);
     };
-    if (options.exec) {
-      cards.register(
-        SYNC_TEMPLATE_TOOL,
-        syncTemplateSender({
-          cards,
-          exec: cardExec,
-          lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
-          reconcile: (id) => {
-            void reconciler.reconcileCard(id).catch(reportCardError);
-          },
-          signal: cardAbort.signal,
-        }),
-      );
-    }
+    const offerCardTools = registerCardTools(
+      scopes,
+      cards,
+      options.exec
+        ? [
+            {
+              description: syncTemplateDescription,
+              enabled: () => options.env.SPI_CODE_SYNC_TEMPLATE === "1",
+              bind: (request, fork) =>
+                syncTemplateTool(
+                  { cards, latest: options.savedSweep, exec, forgeCwd },
+                  fork,
+                  request,
+                ),
+              execute: syncTemplateSender({
+                cards,
+                exec: cardExec,
+                lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
+                reconcile: (id) => {
+                  void reconciler.reconcileCard(id).catch(reportCardError);
+                },
+                signal: cardAbort.signal,
+              }),
+            },
+          ]
+        : [],
+    );
     const decisions = new Set<Promise<CardDecisionResult>>();
     const quiesceCards = () => {
       reconciler.stop();

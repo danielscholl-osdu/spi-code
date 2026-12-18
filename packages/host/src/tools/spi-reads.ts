@@ -503,30 +503,40 @@ export const offeredTools = (tools: readonly GatedTool[]) =>
   tools.map(({ name, tier, tool }) => ({ name, tier, description: tool.description ?? name }));
 
 type TurnThread = TurnRequest["thread"];
-interface ChangeOffer {
-  readonly description: ReturnType<typeof offeredTools>[number];
+export interface ChangeOffer {
+  readonly description: ReturnType<typeof offeredTools>[number] & {
+    tier: "Change" | "Consequential";
+  };
   bind(request: TurnRequest): GatedTool;
 }
 
 export function spiToolProvider(
   tools: readonly GatedTool[],
-  change?: (thread: TurnThread) => ChangeOffer | undefined,
+  changes?: (thread: TurnThread) => readonly ChangeOffer[],
 ) {
-  const choices = new WeakMap<TurnThread, ChangeOffer | null>();
+  const choices = new WeakMap<TurnThread, readonly ChangeOffer[]>();
   const offered = (thread: TurnThread) => {
-    if (!choices.has(thread)) choices.set(thread, change?.(thread) ?? null);
-    return choices.get(thread);
+    const existing = choices.get(thread);
+    if (existing) return existing;
+    const selected = changes?.(thread) ?? [];
+    choices.set(thread, selected);
+    return selected;
   };
   const descriptions = offeredTools(tools);
   const definitions = tools.map(({ tool }) => tool);
   return {
     describe(thread: TurnThread) {
-      const extra = offered(thread);
-      return extra ? [...descriptions, extra.description] : descriptions;
+      return [...descriptions, ...offered(thread).map(({ description }) => description)];
     },
     offer(request?: TurnRequest) {
-      const extra = request && offered(request.thread);
-      return extra ? [...definitions, extra.bind(request).tool] : definitions;
+      if (!request) return definitions;
+      const extra = offered(request.thread).map(({ description, bind }) => {
+        const { name, tier, tool } = bind(request);
+        if (name !== description.name || tool.name !== name || tier !== description.tier)
+          throw new Error("The card tool does not match its offer.");
+        return { ...tool, description: description.description };
+      });
+      return [...definitions, ...extra];
     },
   };
 }

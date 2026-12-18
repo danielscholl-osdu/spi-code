@@ -23,6 +23,7 @@ import type { TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import type { CardStore } from "../cards/store.js";
 import type { ActionEvidence, LatestSweep } from "../threads/context/sweep.js";
+import type { ResolveCardFork } from "./card-offers.js";
 import { buildGatedTool } from "./registry.js";
 import { SYNC_TEMPLATE_TOOL, type ToolMetadata } from "./tool-names.js";
 
@@ -33,7 +34,7 @@ const metadata = {
 } satisfies ToolMetadata;
 export const syncTemplateDescription = {
   name: metadata.name,
-  description: "Check this fork and raise a Sync Template card for the operator to decide.",
+  description: "Check a fork and raise a Sync Template card for the operator to decide.",
   tier: metadata.tier,
 } as const;
 
@@ -198,10 +199,10 @@ function savedEligibility(source: ActionEvidence, repo: string): Eligibility {
 
 export function syncTemplateTool(
   { cards, latest, exec, forgeCwd }: Dependencies,
-  repo: string,
+  fork: string | ResolveCardFork,
   { threadId, signal }: Pick<TurnRequest, "threadId" | "signal">,
 ) {
-  async function raise() {
+  async function raise(repo: string) {
     const existing = cards.liveCard(repo);
     if (existing) return { ...refused(liveCardReason), ...existing };
     const sweep = latest();
@@ -263,17 +264,34 @@ export function syncTemplateTool(
   }
 
   const calls = new Map<string, ReturnType<typeof raise>>();
+  function call(
+    repo: string,
+    { sessionId, toolCallId }: { sessionId: string; toolCallId: string },
+  ) {
+    const key = JSON.stringify([sessionId, toolCallId]);
+    const existing = calls.get(key);
+    if (existing) return existing;
+    const result = raise(repo);
+    calls.set(key, result);
+    return result;
+  }
+
+  if (typeof fork === "string")
+    return buildGatedTool(
+      metadata,
+      z.strictObject({}),
+      () => ({ allowed: true }),
+      (_args, invocation) => call(fork, invocation),
+      syncTemplateDescription.description,
+    );
+
   return buildGatedTool(
     metadata,
-    z.strictObject({}),
+    z.strictObject({ fork: z.string().min(1).describe("Fleet service ID or GitHub owner/repo") }),
     () => ({ allowed: true }),
-    (_args, call) => {
-      const key = JSON.stringify([call.sessionId, call.toolCallId]);
-      const existing = calls.get(key);
-      if (existing) return existing;
-      const result = raise();
-      calls.set(key, result);
-      return result;
+    ({ fork: name }, invocation) => {
+      const selected = fork(name);
+      return "repo" in selected ? call(selected.repo, invocation) : refused(selected.reason);
     },
     syncTemplateDescription.description,
   );

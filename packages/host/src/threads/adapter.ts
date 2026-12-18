@@ -26,8 +26,6 @@ import {
   sandboxFailureMessage,
 } from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
-import { isSpiReadTool } from "../tools/spi-reads.js";
-import { SYNC_TEMPLATE_TOOL } from "../tools/tool-names.js";
 import { trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 
@@ -264,7 +262,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     const resumeId = this.ids.get(threadId);
     let lease: Lease | undefined;
     const current = () => (lease?.active?.signal.aborted ? undefined : lease?.active?.events);
-    const spiReads = new Set(tools.map(({ name }) => name).filter(isSpiReadTool));
+    const offeredTools = new Set(tools.map(({ name }) => name));
     const report: Notice = (message, recovery) => {
       if (lease?.active) lease.active.notice(message, recovery);
       else this.reportSandbox(threadId, sandboxRecoveryMessage(message, recovery));
@@ -309,8 +307,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         },
       },
       onPermissionRequest: askingPermission(workspace, current, {
-        spiReads,
-        syncTemplateOffered: tools.some(({ name }) => name === SYNC_TEMPLATE_TOOL),
+        offeredTools,
         mode: settings.accessMode,
       }),
       onPermissionDenied: askingPermission(workspace, current, {

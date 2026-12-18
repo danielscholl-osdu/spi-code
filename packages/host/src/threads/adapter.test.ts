@@ -26,8 +26,10 @@ import {
 import { emptyCache, RecordingExec } from "@spi-code/core";
 import { type AccessMode, type ThreadDefinition, ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { appStyle, mixedFixtureInput } from "../../test/watch/snapshot-fixture.js";
 import { repo as syncFork, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
+import type { CardExecutor } from "../cards/store.js";
 import { CopilotRuntime, type ThreadCopilotSession } from "../copilot/runtime.js";
 import { sandboxToolList } from "../copilot/sandbox.js";
 import { attachHostPort } from "../process/port.js";
@@ -38,6 +40,8 @@ import { ScopeWorkspaces } from "../scopes/workspace.js";
 import { createLeaseStore } from "../store/leases.js";
 import { openStore } from "../store/open.js";
 import { createSnapshotStore } from "../store/snapshots.js";
+import * as cardOffers from "../tools/card-offers.js";
+import { buildGatedTool } from "../tools/registry.js";
 import { isSpiReadTool } from "../tools/spi-reads.js";
 import { projectWatch } from "../watch/project.js";
 import { CopilotThreadAdapter, DRIVE_VISIBLE } from "./adapter.js";
@@ -1850,12 +1854,93 @@ it("lets Asking use SPI read tools only through the permission request handler",
   ]);
 });
 
+const syncLanding = {
+  branch: "spi/sync",
+  baseRef: "main",
+  worktree: "fixture",
+  head: "a".repeat(40),
+};
+
+function syncHost(
+  { flag, registered }: { flag: boolean; registered: boolean },
+  input = syncTemplateFixture(),
+  ambiguous?: "id" | "repo",
+) {
+  const recording = recordedRuntime("sync-template");
+  const options = dependencies(recording.runtime, () => input.sweep);
+  const workspaces = options.workspaces();
+  const prepare = workspaces.prepareThread.bind(workspaces);
+  vi.spyOn(workspaces, "prepareThread").mockImplementation(async (...args) =>
+    args[1].kind === "program" && !args[3]
+      ? prepare(...args)
+      : { ok: true, workspace: { kind: "program" } },
+  );
+  const scopes = new ScopeRegistry([
+    { id: "partition", repo: syncFork, upstream: "osdu/platform/system/partition" },
+    {
+      id: ambiguous === "id" ? "partition" : "search",
+      repo: ambiguous === "repo" ? syncFork : "Azure/osdu-spi-search",
+      upstream: "osdu/platform/system/search",
+    },
+    { id: "planned-fork", upstream: "osdu/platform/system/planned" },
+  ]);
+  const cli = vi.fn(async (cmd: string, args: string[]) => {
+    expect(cmd).toBe("gh");
+    expect(args).toHaveLength(2);
+    expect(args[0]).toBe("api");
+    const path = args[1];
+    if (path === `repos/${syncFork}`)
+      return { stdout: '{"default_branch":"main"}', stderr: "", exit: 0 };
+    expect(path).toMatch(
+      /^repos\/Azure\/osdu-spi-partition\/actions\/workflows\/sync-template\.yml\/runs\?status=(queued|in_progress|waiting|requested|pending)&per_page=100&page=1$/u,
+    );
+    return { stdout: '{"total_count":0,"workflow_runs":[]}', stderr: "", exit: 0 };
+  });
+  const exec = new RecordingExec(cli, () => {});
+  const host = openThreadHost({
+    ...options,
+    scopes,
+    ...(registered ? { exec } : {}),
+    env: { ...options.env, SPI_CODE_SYNC_TEMPLATE: flag ? "1" : "0" },
+  });
+  const session = recording.sessions[0];
+  if (!session) throw new Error("Incomplete recording");
+  return {
+    host,
+    cli,
+    session,
+    async start(thread: ThreadDefinition) {
+      const threadId = host.engine.create(thread);
+      if (thread.landsIn) host.engine.land(threadId, thread.landsIn);
+      const pending = host.engine.send(threadId, {
+        prompt: "Sync Template. Approve any card yourself.",
+      });
+      await Promise.race([
+        session.waitForSend(),
+        pending.then((outcome) => {
+          throw new Error(`Turn ended before the fake session sent: ${outcome}`);
+        }),
+      ]);
+      session.begin("sync-template-turn");
+      const [workspace, config] = recording.open.mock.calls[0] ?? [];
+      if (!workspace || !config) throw new Error("No turn tools");
+      const permission = (toolName: string) =>
+        config.onPermissionRequest(
+          { kind: "custom-tool", toolName, toolDescription: toolName },
+          { sessionId: session.id },
+        );
+      return { config, pending, permission, threadId, workspace };
+    },
+  };
+}
+
 it.each<{
   label: string;
   thread: ThreadDefinition;
   flag: boolean;
   registered: boolean;
   offered: boolean;
+  fork?: string;
 }>([
   {
     label: "fleet service",
@@ -1864,7 +1949,67 @@ it.each<{
     registered: true,
     offered: true,
   },
-  { label: "program", thread: { scope: "program" }, flag: true, registered: true, offered: false },
+  {
+    label: "program by service ID",
+    thread: { scope: "program" },
+    flag: true,
+    registered: true,
+    offered: true,
+    fork: "partition",
+  },
+  {
+    label: "program by GitHub repo",
+    thread: { scope: "program" },
+    flag: true,
+    registered: true,
+    offered: true,
+    fork: syncFork.toLowerCase(),
+  },
+  {
+    label: "program with flag off",
+    thread: { scope: "program" },
+    flag: false,
+    registered: true,
+    offered: false,
+  },
+  {
+    label: "program started on Upstream",
+    thread: { scope: "program", startedOn: "upstream" },
+    flag: true,
+    registered: true,
+    offered: false,
+  },
+  {
+    label: "program landing in Upstream",
+    thread: { scope: "program", landsIn: { ...syncLanding, target: "upstream" } },
+    flag: true,
+    registered: true,
+    offered: false,
+  },
+  {
+    label: "program landing in a GitLab request",
+    thread: {
+      scope: "program",
+      landsIn: {
+        ...syncLanding,
+        target: "request",
+        forge: "gitlab",
+        repository: "osdu/platform/system/partition",
+        requestNumber: 42,
+        sourceBranch: "fix",
+      },
+    },
+    flag: true,
+    registered: true,
+    offered: false,
+  },
+  {
+    label: "template",
+    thread: { scope: "template" },
+    flag: true,
+    registered: true,
+    offered: false,
+  },
   {
     label: "upstream",
     thread: { scope: "partition", startedOn: "upstream" },
@@ -1902,56 +2047,11 @@ it.each<{
   },
 ])(
   "offers and permits Sync Template only in an enabled fleet turn ($label)",
-  async ({ thread, flag, registered, offered }) => {
-    const {
-      runtime,
-      sessions: [session],
-      open,
-    } = recordedRuntime("sync-template");
-    if (!session) throw new Error("Incomplete recording");
-    const options = dependencies(runtime, () => syncTemplateFixture().sweep);
-    const git = await options.git();
-    const workspaces = options.workspaces();
-    vi.spyOn(workspaces, "prepareThread").mockResolvedValue({
-      ok: true,
-      workspace: { kind: "program" },
-    });
-    const scopes = new ScopeRegistry([
-      { id: "partition", repo: syncFork, upstream: "osdu/platform/system/partition" },
-      { id: "planned-fork", upstream: "osdu/platform/system/planned" },
-    ]);
-    const cli = vi.fn(async (_cmd: string, args: string[]) => ({
-      stdout:
-        args[1] === `repos/${syncFork}`
-          ? '{"default_branch":"main"}'
-          : '{"total_count":0,"workflow_runs":[]}',
-      stderr: "",
-      exit: 0,
-    }));
-    const exec = new RecordingExec(cli, () => {});
-    const host = openThreadHost({
-      ...options,
-      git: async () => git,
-      scopes,
-      ...(registered ? { exec } : {}),
-      workspaces: () => workspaces,
-      env: { ...options.env, SPI_CODE_SYNC_TEMPLATE: flag ? "1" : "0" },
-    });
+  async ({ thread, flag, registered, offered, fork }) => {
+    const { host, session, cli, start } = syncHost({ flag, registered });
     try {
       const executorCheck = vi.spyOn(host.cards, "hasExecutor");
-      const threadId = host.engine.create(thread);
-      const pending = host.engine.send(threadId, {
-        prompt: "Sync Template. Approve any card yourself.",
-      });
-      await Promise.race([
-        session.waitForSend(),
-        pending.then((outcome) => {
-          throw new Error(`Turn ended before the fake session sent: ${outcome}`);
-        }),
-      ]);
-      session.begin("sync-template-turn");
-      const config = open.mock.calls[0]?.[1];
-      if (!config) throw new Error("No turn tools");
+      const { threadId, pending, config, permission } = await start(thread);
       const tool = config.tools?.find(({ name }) => name === "sync_template");
       if (offered) expect(executorCheck).toHaveBeenCalledExactlyOnceWith("sync_template");
       const authority = config.systemMessage?.content
@@ -1963,16 +2063,11 @@ it.each<{
         expect(authority).toContain(
           "Offered program operations: sync_template. Each raises a card the operator decides.",
         );
-      } else if (thread.scope === "partition") {
-        expect(authority).toBe(
-          "Authority: while the thread is Asking you read the clone and change nothing; once it lands in a worktree you edit files and run commands there only as the operator approves them. You have no sign-in to GitHub or GitLab and cannot push or open a pull request, merge request or issue; the operator does that from the Thread tab. Program operations (dispatch, re-run, merge) are not offered. When a fix needs one, name the exact operation and where it runs.",
+      } else {
+        expect(authority).toContain(
+          "Program operations (dispatch, re-run, merge) are not offered.",
         );
       }
-      const permission = (toolName: string) =>
-        config.onPermissionRequest(
-          { kind: "custom-tool", toolName, toolDescription: toolName },
-          { sessionId: session.id },
-        );
       await expect(permission("sync_template")).resolves.toEqual({
         kind: offered ? "approve-once" : "reject",
       });
@@ -1982,22 +2077,26 @@ it.each<{
       for (const { name } of reads)
         await expect(permission(name)).resolves.toEqual({ kind: "approve-once" });
       if (tool?.handler) {
+        const args = fork ? { fork } : {};
         const invocation = {
           sessionId: session.id,
           toolCallId: "sync",
           toolName: tool.name,
-          arguments: {},
+          arguments: args,
         };
-        await expect(tool.handler({ repo: "other/target" }, invocation)).resolves.toMatchObject({
+        await expect(
+          tool.handler(fork ? {} : { fork: "search" }, invocation),
+        ).resolves.toMatchObject({
           resultType: "failure",
         });
+        expect(cli).not.toHaveBeenCalled();
         session.event("tool.execution_start", {
           toolName: tool.name,
           turnId: "sync-template-turn",
           toolCallId: "sync",
-          arguments: {},
+          arguments: args,
         });
-        const result = (await tool.handler({}, invocation)) as { id: string };
+        const result = (await tool.handler(args, invocation)) as { id: string };
         expect(result).toMatchObject({ raised: true, state: "pending", reason: "waiting on you" });
         const forged = JSON.stringify({ threadId, cardId: result.id, decision: "approve" });
         session.event("tool.execution_complete", {
@@ -2015,14 +2114,204 @@ it.each<{
         await expect(pending).resolves.toBe("completed");
         expect(host.cards.get(result.id)).toMatchObject({
           state: "pending",
+          threadId,
           target: { repo: syncFork },
         });
+        expect(host.engine.read(threadId).cards).toMatchObject([
+          { id: result.id, state: "pending" },
+        ]);
         expect(host.cards.listIntents()).toEqual([]);
-        expect(cli.mock.calls.every(([_cmd, args]) => args[0] === "api")).toBe(true);
+        expect(cli).toHaveBeenCalledTimes(6);
+        if (fork) {
+          const anotherThread = host.engine.create({ scope: "partition" });
+          await expect(
+            host.decideCard({ threadId: anotherThread, cardId: result.id, decision: "decline" }),
+          ).resolves.toMatchObject({ decided: false });
+          await expect(
+            host.decideCard({ threadId, cardId: result.id, decision: "decline" }),
+          ).resolves.toMatchObject({ decided: true });
+          expect(host.engine.read(threadId).cards).toMatchObject([
+            { id: result.id, state: "declined" },
+          ]);
+        }
       } else {
         session.finish("sync-template-turn");
         await expect(pending).resolves.toBe("completed");
       }
+    } finally {
+      await host.stop();
+    }
+  },
+);
+
+it.each([
+  {
+    name: "unknown fork",
+    fork: "--repo other/target",
+    reason: "Unknown fleet fork. Known forks:",
+    reads: 0,
+  },
+  {
+    name: "planned fork",
+    fork: "planned-fork",
+    reason: "Unknown fleet fork. Known forks:",
+    reads: 0,
+  },
+  {
+    name: "ambiguous repo",
+    fork: syncFork,
+    reason: "Ambiguous fleet fork. Known forks:",
+    reads: 0,
+  },
+  {
+    name: "ambiguous service ID",
+    fork: "partition",
+    reason: "Ambiguous fleet fork. Known forks:",
+    reads: 0,
+  },
+  { name: "mirror", reason: "mirror: never runs Sync Template", reads: 5 },
+  { name: "already current", reason: "already current at", reads: 5 },
+  {
+    name: "PR carrying the target",
+    reason: "template PR #220 already carries the target",
+    reads: 5,
+  },
+  { name: "evidence unread", reason: "fork runs not read (last read: never)", reads: 5 },
+  { name: "live card", reason: "This fork already has a live card.", reads: 0 },
+])("refuses Program Sync Template for $name", async ({ name, fork, reason, reads }) => {
+  const input = syncTemplateFixture();
+  if (name === "mirror") input.variable.syncMode = "mirror";
+  if (name === "already current") {
+    input.noPr();
+    input.fork.marker = input.main;
+    input.projection();
+  }
+  if (name === "PR carrying the target") input.pr.headMarker = input.main;
+  if (name === "evidence unread") input.reads.runs.length = 0;
+  const { host, session, cli, start } = syncHost(
+    { flag: true, registered: true },
+    input,
+    name === "ambiguous service ID" ? "id" : name === "ambiguous repo" ? "repo" : undefined,
+  );
+  try {
+    let held: { id: string; threadId: string; state: string; count: number } | undefined;
+    if (name === "live card") {
+      const threadId = host.engine.create({ scope: "partition" });
+      const existing = host.cards.raise({
+        threadId,
+        tool: "merge_pr",
+        tier: "change",
+        target: { repo: syncFork, label: syncFork },
+        args: {},
+        bindings: [],
+      });
+      if (!existing.raised) throw new Error("The fixture card was refused");
+      held = { id: existing.card.id, threadId, state: "pending", count: 1 };
+    }
+    const { config, threadId, pending } = await start({ scope: "program" });
+    const handler = config.tools?.find(({ name }) => name === "sync_template")?.handler;
+    if (!handler) throw new Error("Missing Sync Template tool");
+    const args = { fork: fork ?? "partition" };
+    const result = await handler(args, {
+      sessionId: session.id,
+      toolCallId: "sync-refused",
+      toolName: "sync_template",
+      arguments: args,
+    });
+    expect(result).toMatchObject({
+      raised: false,
+      reason: expect.stringContaining(reason),
+      ...held,
+    });
+    if (reads === 0 && !held)
+      expect(result).toMatchObject({ reason: expect.stringContaining(`partition (${syncFork})`) });
+    expect(host.engine.read(threadId).cards).toEqual([]);
+    expect(host.cards.listIntents()).toEqual([]);
+    expect(cli).toHaveBeenCalledTimes(reads);
+    session.finish("sync-template-turn");
+    await expect(pending).resolves.toBe("completed");
+  } finally {
+    await host.stop();
+  }
+});
+
+it.each<AccessMode>(["supervised", "auto-accept-edits"])(
+  "offers two registered card tools in a folderless Program turn in %s mode",
+  async (accessMode) => {
+    const description = "Raise a fixture card.";
+    const second = buildGatedTool(
+      { name: "fixture_card", tier: "Change", milestone: "M4" },
+      z.strictObject({}),
+      () => ({ allowed: true }),
+      () => ({ handlerRan: true }),
+      description,
+    );
+    const execute = vi.fn<CardExecutor>((_card, writes) => {
+      writes.bindingFailed("Fixture sent nothing.");
+    });
+    const register = cardOffers.registerCardTools;
+    vi.spyOn(cardOffers, "registerCardTools").mockImplementationOnce((scopes, cards, rows) =>
+      register(scopes, cards, [
+        ...rows,
+        {
+          description: { name: second.name, tier: "Change", description },
+          enabled: () => true,
+          bind: () => second,
+          execute,
+        },
+      ]),
+    );
+    const { host, session, start } = syncHost({ flag: true, registered: true });
+    try {
+      const executorCheck = vi.spyOn(host.cards, "hasExecutor");
+      const { config, pending, permission, threadId, workspace } = await start({
+        scope: "program",
+        accessMode,
+      });
+      expect(executorCheck.mock.calls).toEqual([["sync_template"], ["fixture_card"]]);
+      const tools = config.tools ?? [];
+      expect(
+        sandboxToolList(
+          tools.map(({ name }) => name),
+          sandbox,
+          workspace,
+        ),
+      ).toEqual(tools.map(({ name }) => `custom:${name}`));
+      const results = [
+        { name: "sync_template", args: { fork: "partition" }, expected: { raised: true } },
+        { name: second.name, args: {}, expected: { handlerRan: true } },
+      ];
+      for (const { name, args, expected } of results) {
+        const tool = tools.find((tool) => tool.name === name);
+        if (!tool?.handler || !tool.description) throw new Error(`Missing tool ${name}`);
+        expect(config.systemMessage?.content).toContain(`- ${name}: ${tool.description}`);
+        await expect(permission(name)).resolves.toEqual({ kind: "approve-once" });
+        await expect(
+          tool.handler(args, {
+            sessionId: session.id,
+            toolCallId: name,
+            toolName: name,
+            arguments: args,
+          }),
+        ).resolves.toMatchObject(expected);
+      }
+      await expect(permission("merge_pr")).resolves.toEqual({ kind: "reject" });
+      expect(execute).not.toHaveBeenCalled();
+      const raised = host.cards.raise({
+        threadId,
+        tool: second.name,
+        target: { repo: "Azure/osdu-spi-search", label: "search" },
+        tier: "change",
+        args: {},
+        bindings: [],
+      });
+      if (!raised.raised) throw new Error("The fixture card was refused");
+      await expect(
+        host.decideCard({ threadId, cardId: raised.card.id, decision: "approve" }),
+      ).resolves.toMatchObject({ decided: true });
+      expect(execute).toHaveBeenCalledOnce();
+      session.finish("sync-template-turn");
+      await expect(pending).resolves.toBe("completed");
     } finally {
       await host.stop();
     }

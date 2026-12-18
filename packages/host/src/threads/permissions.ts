@@ -10,7 +10,6 @@ import { type AccessMode, REDACTION_MARKER, type RuntimeEvents } from "@spi-code
 import { isPlainWindowsPath, type SandboxWorkspace } from "../copilot/sandbox.js";
 import type { CheckedPermissionHandler } from "../copilot/thread-session.js";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
-import { SYNC_TEMPLATE_TOOL } from "../tools/tool-names.js";
 
 const nativeRealpath = promisify(realpath.native);
 const nativeLstat = promisify(lstat);
@@ -273,13 +272,11 @@ export function askingPermission(
   current: () => RuntimeEvents | undefined,
   {
     gateDenied = false,
-    spiReads,
-    syncTemplateOffered = false,
+    offeredTools,
     mode = "supervised",
   }: {
     gateDenied?: boolean;
-    spiReads?: ReadonlySet<string>;
-    syncTemplateOffered?: boolean;
+    offeredTools?: ReadonlySet<string>;
     mode?: AccessMode;
   } = {},
 ): CheckedPermissionHandler {
@@ -306,8 +303,7 @@ export function askingPermission(
       request.kind === "custom-tool" &&
       !gateDenied &&
       !carriesEscalation(request) &&
-      (spiReads?.has(request.toolName) ||
-        (syncTemplateOffered && request.toolName === SYNC_TEMPLATE_TOOL))
+      offeredTools?.has(request.toolName)
     )
       decision = "pass";
     if (events !== current() || check?.signal.aborted) return { kind: "reject" };

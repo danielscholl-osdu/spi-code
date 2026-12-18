@@ -41,7 +41,9 @@ describe("scope instructions", () => {
     expect(program).toContain("Lands in: Asking only.");
     expect(program).not.toContain("Fork · main");
     expect(program).not.toContain("File ownership follows");
-    expect(program).toContain("no edit or command is offered in a program thread");
+    expect(program).toContain("changes no code");
+    expect(program).toContain("You write only through the cards offered");
+    expect(program).toContain("no file, write or shell tools");
     expect(service).toContain("once it lands in a worktree you edit files and run commands");
   });
 
