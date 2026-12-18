@@ -11,7 +11,9 @@ import { PaneTitle } from "../app/title-row.js";
 import { Icon } from "../components/icons/Icon.js";
 import { routeAfterSettle } from "../components/sidebar/ThreadRows.js";
 import { watchStore } from "../store/watch.js";
+import { CardStrip } from "./CardStrip.js";
 import { ContinueIn } from "./ContinueIn.js";
+import { threadCards } from "./cards.js";
 import { threadEntries } from "./entries.js";
 import { AUTO } from "./ModelPicker.js";
 import { NeedsYou } from "./NeedsYou.js";
@@ -117,6 +119,13 @@ export function ThreadPage({ id }: { id: string }) {
   const { entries, running, activity } = useMemo(
     () => threadEntries(events ?? [], models, { scope: knownScope, pending }),
     [events, models, knownScope, pending],
+  );
+  const pendingCards = useMemo(
+    () =>
+      threadCards(events ?? [])
+        .map(({ card }) => card)
+        .filter(({ state }) => state === "pending"),
+    [events],
   );
   const stopping = isDraft ? draft?.sending?.stopping === true : state.stopping[id] === true;
   const shown = activity && (stopping ? { ...activity, phase: "Stopping" } : activity);
@@ -258,6 +267,13 @@ export function ThreadPage({ id }: { id: string }) {
           summary && scope === PROGRAM && !running && events ? (
             <ContinueIn thread={summary} events={events} />
           ) : undefined
+        }
+        strip={
+          <CardStrip
+            cards={pendingCards}
+            decisions={state.cardDecisions[id]}
+            onDecide={(card, decision) => state.decideCard(id, card.id, decision)}
+          />
         }
       />
     </>

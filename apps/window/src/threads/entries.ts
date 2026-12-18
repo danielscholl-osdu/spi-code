@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ThreadWireEvent } from "@spi-code/contracts";
+import { threadCards } from "./cards.js";
 import type {
   Activity,
   Approval,
@@ -110,6 +111,7 @@ export function threadEntries(
   options: ThreadEntriesOptions = {},
 ): { entries: TimelineEntry[]; running: boolean; activity?: Activity } {
   const entries: TimelineEntry[] = [];
+  const cards = new Map(threadCards(events).map((view) => [view.card.id, view]));
   const calls = new Map<string, ToolCall>();
   const approvals = new Map<string, Approval>();
   let previous: { model?: string; effort?: string } | null = null;
@@ -292,6 +294,16 @@ export function threadEntries(
                   ? "SPI Code quit before the edit was approved. The edit was not applied."
                   : "The approval ended before the edit was applied.",
           });
+        break;
+      }
+      case "card.raised":
+      case "card.state": {
+        const view = cards.get(event.card.id);
+        if (!view) break;
+        if (event.sequence === view.raisedAt)
+          entries.push({ kind: "card", id: `card:${view.card.id}`, card: view.card });
+        if (event.sequence === view.decidedAt)
+          entries.push({ kind: "card-result", id: `card-result:${view.card.id}`, card: view.card });
         break;
       }
       case "turn.finished": {

@@ -70,3 +70,7 @@ Decision 6 on `spicode-xia.1` accepts the SDK boundary for sandboxed built-ins. 
 ## The sidebar's thread groups
 
 - `components/sidebar/thread-groups.ts` routes a thread to its group from the summary alone (status, scope, `startedOn`); a thread whose group has no row (its place or services are off in the registry) falls to Other threads rather than vanishing. Folds are the operator's, stored by row key in `spi-code.sidebar.collapsed`; a group is open until folded. A click on a group row always opens its page, and on the open group it also toggles the fold.
+
+## Approval cards
+
+- A thread's cards come only from its journal's `card.raised` and `card.state` events (`threads/cards.ts`): its timeline row sits at the first event, its result row at the first event that left pending, and both show the latest state. Only `CardStrip` above the composer decides one; the host's `thread.card.decided` reply settles the strip, and a refusal stays on the card until the next decide or a host hello. Candidate runs on an unknown card are every Actions run URL found anywhere in `outcome.lookup`, so the lookup's shape can change without a window change.

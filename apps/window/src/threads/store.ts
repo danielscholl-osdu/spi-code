@@ -22,6 +22,10 @@ export type ThreadSummary = Extract<
   { type: "threads.result" }
 >["payload"]["threads"][number];
 export type ChipResult = Extract<Message, { type: "thread.chip.result" }>["payload"];
+/** A card decision this window sent: on its way, or refused with the host's reason. */
+export type CardDecisionState =
+  | { state: "deciding"; request: string }
+  | { state: "refused"; reason: string };
 
 /** The draft's route id: a thread not yet started. */
 export const NEW_THREAD = "new";
@@ -89,6 +93,8 @@ type ThreadsState = {
   undo: { id: string; title: string } | null;
   /** Why the last delete was refused. */
   notDeleted: string | null;
+  /** Card decisions sent from this window, by thread and card, until the host answers or refuses. */
+  cardDecisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
   setTarget(target: AskTarget | null): void;
   startDraft(
     scope: string,
@@ -109,6 +115,7 @@ type ThreadsState = {
   ): void;
   send(threadId: string, text: string): void;
   decideApproval(threadId: string, turnId: string, approvalId: string, approved: boolean): void;
+  decideCard(threadId: string, cardId: string, decision: "approve" | "decline"): void;
   stop(threadId: string): void;
   /** Stop pressed while the host starts the draft's thread: its turn is stopped once it begins. */
   stopDraft(): void;
@@ -136,6 +143,8 @@ const STATUS_EVENTS = new Set([
   "thread.settled",
   "thread.unsettled",
   "thread.seen",
+  "card.raised",
+  "card.state",
 ]);
 const failed = (message: Message) =>
   message.type === "error" ? message.payload.message : undefined;
@@ -212,8 +221,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
     payload: Request["payload"],
     then?: (message: Message) => void,
     serial?: number,
+    id: string = crypto.randomUUID(),
   ) => {
-    const id = crypto.randomUUID();
     const parsed = parseMessage({ version: PROTOCOL_VERSION, id, kind: "request", type, payload });
     if (!parsed.ok) throw new Error(`Window generated an invalid ${type}`);
     deliver({
@@ -291,6 +300,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         pending: without(state.pending, threadId),
         stopping: without(state.stopping, threadId),
         started: without(state.started, threadId),
+        cardDecisions: without(state.cardDecisions, threadId),
         undo: state.undo?.id === threadId ? null : state.undo,
       }));
       setListed(get().listed);
@@ -357,6 +367,31 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       });
     };
 
+    /** Decisions whose request the host will never answer are dropped, as are the refusals it gave. */
+    const keepDecisions = (posting: ReadonlySet<string>) =>
+      set(({ cardDecisions }) => ({
+        cardDecisions: Object.fromEntries(
+          Object.entries(cardDecisions).map(([threadId, cards]) => [
+            threadId,
+            Object.fromEntries(
+              Object.entries(cards).filter(
+                ([, decision]) => decision.state === "deciding" && posting.has(decision.request),
+              ),
+            ),
+          ]),
+        ),
+      }));
+    const setDecision = (threadId: string, cardId: string, decision?: CardDecisionState) =>
+      set(({ cardDecisions }) => {
+        const cards = without(cardDecisions[threadId] ?? {}, cardId);
+        return {
+          cardDecisions: {
+            ...cardDecisions,
+            [threadId]: decision ? { ...cards, [cardId]: decision } : cards,
+          },
+        };
+      });
+
     /** The host went away: its threads are not known, and what it was doing ends or starts again. */
     const lose = (gone: string | null, replayed: ReadonlySet<number> = new Set()) => {
       const { draft } = get();
@@ -393,6 +428,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       target: null,
       undo: null,
       notDeleted: null,
+      cardDecisions: {},
       setTarget: (target) => set({ target }),
       startDraft(scope, target, from, text, landsIn) {
         draftSerial += 1;
@@ -534,6 +570,27 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           if (reply.type !== "thread.approval.result" || reply.payload.decided) return;
           list();
         }),
+      decideCard(threadId, cardId, decision) {
+        if (get().cardDecisions[threadId]?.[cardId]?.state === "deciding") return;
+        const id = crypto.randomUUID();
+        setDecision(threadId, cardId, { state: "deciding", request: id });
+        const onReply = (reply: Message) => {
+          const current = get().cardDecisions[threadId]?.[cardId];
+          if (current?.state !== "deciding" || current.request !== reply.id) return;
+          if (reply.type === "thread.card.decided" && reply.payload.decided)
+            setDecision(threadId, cardId);
+          else
+            setDecision(threadId, cardId, {
+              state: "refused",
+              reason:
+                reply.type === "thread.card.decided" && !reply.payload.decided
+                  ? reply.payload.reason
+                  : (failed(reply) ?? "The host did not decide this card."),
+            });
+          list();
+        };
+        request("thread.card.decide", { threadId, cardId, decision }, onReply, undefined, id);
+      },
       stop(threadId) {
         set(({ stopping }) => ({ stopping: { ...stopping, [threadId]: true } }));
         request("thread.stop", { threadId }, () => {
@@ -621,6 +678,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const replayed = heldStarts();
           held = [];
           waiting.clear();
+          keepDecisions(new Set(queued.map(({ message }) => message.id)));
           lose(null, replayed);
           list();
           for (const threadId of Object.keys(get().events)) subscribe(threadId);
@@ -630,6 +688,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }
         if (reply.type === "error" && reply.payload.code === "host_unavailable") {
           waiting.clear();
+          keepDecisions(new Set(held.map(({ message }) => message.id)));
           lose(reply.payload.message, heldStarts());
           return;
         }
