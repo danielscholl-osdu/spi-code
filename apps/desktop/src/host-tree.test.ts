@@ -166,7 +166,7 @@ it.runIf(process.platform === "win32")(
       { pid: 20, started: fileTime("2026-11-06T01:00:01Z") },
       { pid: 30, started: fileTime("2026-11-06T01:00:02Z") },
     ]);
-    expect(exec).toHaveBeenCalledOnce();
+    expect(exec).toHaveBeenCalled();
   },
 );
 

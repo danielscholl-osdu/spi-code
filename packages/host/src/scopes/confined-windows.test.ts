@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -242,6 +242,26 @@ function run(program: string, args: string[]) {
   return result;
 }
 
+function runOnClose(program: string, args: string[]) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      const child = spawn(program, args, { windowsHide: true });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.once("error", reject);
+      child.once("close", (status) => resolve({ status, stdout, stderr }));
+    },
+  );
+}
+
 it.skipIf(process.platform !== "win32")(
   "runs the proof wrapper in Windows PowerShell with writable, missing and access-denied files",
   async () => {
@@ -264,7 +284,7 @@ it.skipIf(process.platform !== "win32")(
     async function execute(target: string, state: string) {
       const inside = join(root, `inside-${state}`);
       await writeFile(script, windowsWrapper(git, target, inside, config, proof));
-      const result = run(powershell, [
+      const result = await runOnClose(powershell, [
         "-NoLogo",
         "-NoProfile",
         "-NonInteractive",
