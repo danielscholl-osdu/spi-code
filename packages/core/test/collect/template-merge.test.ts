@@ -85,9 +85,15 @@ function rawPr(fork: RepoFact, pull = required(fork.prs[0])) {
   };
 }
 
-const review = (commit_id: string, state = "APPROVED") => ({
+const review = (
+  commit_id: string,
+  state = "APPROVED",
+  author_association = "OWNER",
+  reviewer = 71,
+) => ({
   id: 83,
-  user: { id: 71, login: "reviewer" },
+  user: { id: reviewer, login: "reviewer" },
+  author_association,
   commit_id,
   state,
   submitted_at: at,
@@ -132,6 +138,13 @@ interface Case {
   graphqlText?: string;
   restText?: string;
   two?: boolean;
+  siblingDraft?: boolean;
+  issuesCut?: boolean;
+  queueError?: boolean;
+  forkHead?: string;
+  mergeBase?: string;
+  rollupRed?: boolean;
+  peerPullUnread?: boolean;
   withoutPeer?: boolean;
   mirror?: boolean;
   noVariables?: boolean;
@@ -147,6 +160,20 @@ async function collected(options: Case) {
     context.fleet.forks.map(({ repo: name }, i) => {
       const fork = required(captured[name]);
       const primary = rawPr(fork);
+      if (name === repo && options.rollupRed) {
+        const rollup = required(primary.commits.nodes[0]).commit.statusCheckRollup.contexts;
+        rollup.totalCount = 1;
+        rollup.nodes = [
+          {
+            __typename: "CheckRun",
+            databaseId: 202,
+            name: checkName,
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            checkSuite: { workflowRun: { workflow: { name: "Validation" } } },
+          },
+        ];
+      }
       const nodes =
         name === repo
           ? [
@@ -155,7 +182,7 @@ async function collected(options: Case) {
                 ? [
                     {
                       ...rawPr(fork, sibling),
-                      isDraft: true,
+                      isDraft: options.siblingDraft ?? true,
                       url: `https://github.com/${repo}/pull/${sibling.number}`,
                     },
                   ]
@@ -169,13 +196,31 @@ async function collected(options: Case) {
         {
           nameWithOwner: name,
           url: fork.url,
-          defaultBranchRef: { target: { oid: fork.head?.sha, committedDate: fork.head?.at } },
+          defaultBranchRef: {
+            target: {
+              oid: (name === repo && options.forkHead) || fork.head?.sha,
+              committedDate: fork.head?.at,
+            },
+          },
           marker: { text: fork.marker },
           pullRequests: {
             totalCount: nodes.length + (name === repo && options.cut ? 1 : 0),
             nodes,
           },
-          issues: { totalCount: 0, nodes: [] },
+          issues:
+            name === repo && options.issuesCut
+              ? {
+                  totalCount: 60,
+                  nodes: Array.from({ length: 50 }, (_, index) => ({
+                    number: index + 1,
+                    title: "Open issue",
+                    url: `${fork.url}/issues/${index + 1}`,
+                    createdAt: at,
+                    updatedAt: at,
+                    labels: { totalCount: 0, nodes: [] },
+                  })),
+                }
+              : { totalCount: 0, nodes: [] },
           pastPrs: { nodes: [] },
           closedIssues: { nodes: [] },
         },
@@ -204,6 +249,17 @@ async function collected(options: Case) {
       }
       return rawOutput(
         JSON.stringify({
+          ...(alias && graph[alias]?.nameWithOwner === repo && options.queueError
+            ? {
+                errors: [
+                  {
+                    type: "FORBIDDEN",
+                    message: "Merge queue entry unavailable",
+                    path: [alias, "pullRequests", "nodes", 0, "mergeQueueEntry"],
+                  },
+                ],
+              }
+            : {}),
           data: { ...data, spicodeBudget: { cost: 1, remaining: 4990, resetAt: at } },
         }),
       );
@@ -255,6 +311,8 @@ async function collected(options: Case) {
       const pull = fork?.prs.find((pr) => pr.number === number);
       const sha = /\/commits\/([^/]+)/.exec(path)?.[1];
       const testHead = sha === legal.headSha && local;
+      if (name === peer && options.peerPullUnread && /\/pulls\/\d+$/.test(path))
+        return rawOutput("unavailable");
       if (pull && /\/pulls\/\d+$/.test(path))
         return rawOutput(
           JSON.stringify({
@@ -264,13 +322,29 @@ async function collected(options: Case) {
               ref: local && pull.number === legal.number ? legal.head : pull.head,
               repo: { full_name: name },
             },
-            base: { sha: fork?.head?.sha, ref: "main", repo: { full_name: name } },
+            base: { sha: local ? base : fork?.head?.sha, ref: "main", repo: { full_name: name } },
             auto_merge: null,
             ...(local && pull.number === legal.number ? options.pull : {}),
           }),
         );
       if (local && path.includes("/compare/") && options.compareText !== undefined)
         return rawOutput(options.compareText);
+      if (local && path.includes("/compare/") && options.mergeBase !== undefined)
+        return rawOutput(
+          JSON.stringify({
+            merge_base_commit: { sha: options.mergeBase },
+            files: [{ filename: ".github/template-workflows/sync.yml", status: "modified" }],
+          }),
+        );
+      if (local && options.mergeBase && path.includes(`/git/trees/${options.mergeBase}`))
+        return rawOutput(
+          JSON.stringify({
+            truncated: false,
+            tree: [
+              { path: ".github/template-workflows/sync.yml", type: "blob", sha: "sync-before" },
+            ],
+          }),
+        );
       if (path.includes("/rules/branches/"))
         return rawOutput(
           local && options.restText !== undefined
@@ -380,6 +454,11 @@ const runs = (...check_runs: ReturnType<typeof check>[]) => ({
 const green = check(legal.headSha, 101);
 const red = check(legal.headSha, 202, "failure");
 const conflict = runs(green, red);
+const [pullRule, checkRule] = rules();
+const boundReviewFlagOff = (flag: string) => [
+  { ...pullRule, parameters: { ...pullRule?.parameters, [flag]: false } },
+  checkRule,
+];
 
 describe("template merge evidence from the sweep's raw forge reads", () => {
   it.each([
@@ -426,11 +505,96 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
       { reviews: [review(legal.headSha), review(older)] },
       "no approval at the bound head",
     ],
+    [
+      "older owner approval with only an outsider at the head",
+      { reviews: [review(older), review(legal.headSha, "APPROVED", "CONTRIBUTOR", 99)] },
+      "no approval at the bound head",
+    ],
+    [
+      "approval followed by changes requested by another standing reviewer",
+      {
+        reviews: [review(legal.headSha), review(legal.headSha, "CHANGES_REQUESTED", "MEMBER", 72)],
+      },
+      "changes requested",
+    ],
+    [
+      "approval followed by changes requested by the same reviewer",
+      { reviews: [review(legal.headSha), review(legal.headSha, "CHANGES_REQUESTED")] },
+      "changes requested",
+    ],
+    [
+      "approval by an anonymous reviewer",
+      { reviews: [{ ...review(legal.headSha), user: null }] },
+      "bound approval not read",
+    ],
+    [
+      "approval with unknown standing",
+      { reviews: [{ ...review(legal.headSha), author_association: undefined }] },
+      "bound approval not read",
+    ],
     ["reviews null", { reviews: null }, "bound approval not read"],
     [
       "reviews cut",
       { reviews: Array.from({ length: 100 }, () => review(legal.headSha)) },
       "bound approval not read",
+    ],
+    ["no required checks", { rules: [] }, "no required checks proved"],
+    [
+      "no pull request rule",
+      { rules: [checkRule] },
+      "branch rules do not require the bound review",
+    ],
+    ...[
+      "require_last_push_approval",
+      "require_code_owner_review",
+      "dismiss_stale_reviews_on_push",
+    ].map((flag) => [
+      `${flag} off`,
+      { rules: boundReviewFlagOff(flag) },
+      "branch rules do not require the bound review",
+    ]),
+    [
+      "a second non-strict check rule",
+      {
+        rules: [
+          ...rules(),
+          {
+            type: "required_status_checks",
+            parameters: {
+              strict_required_status_checks_policy: false,
+              required_status_checks: [{ context: "x" }],
+            },
+          },
+        ],
+      },
+      "required checks are not strict",
+    ],
+    [
+      "an unpinned action and same-name legacy status",
+      {
+        checks: runs(green),
+        statuses: {
+          sha: legal.headSha,
+          total_count: 1,
+          statuses: [{ context: checkName, state: "failure" }],
+        },
+      },
+      "Validation Summary: conflicting sources",
+    ],
+    [
+      "a context required both pinned and unpinned",
+      { rules: [...rules(101), checkRule], checks: conflict },
+      "Validation Summary: conflicting sources",
+    ],
+    [
+      "check skipped",
+      { checks: runs(check(legal.headSha, 101, "skipped")) },
+      "Validation Summary: skipped",
+    ],
+    [
+      "check neutral",
+      { checks: runs(check(legal.headSha, 101, "neutral")) },
+      "Validation Summary: neutral",
     ],
     ["check failing", { checks: runs(red) }, "Validation Summary: failing"],
     [
@@ -482,6 +646,7 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
       "branch rules not read",
     ],
     ["auto-merge on", { pull: { auto_merge: { merge_method: "merge" } } }, "auto-merge is on"],
+    ["malformed boolean auto-merge", { pull: { auto_merge: false } }, "auto-merge not read"],
     ["auto-merge absent", { pull: { auto_merge: undefined } }, "auto-merge not read"],
     ["queue enabled", { pr: { isMergeQueueEnabled: true } }, "base requires a merge queue"],
     ["queue rule", { rules: [...rules(), { type: "merge_queue" }] }, "base requires a merge queue"],
@@ -499,6 +664,14 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     ["queue entry malformed", { pr: { mergeQueueEntry: {} } }, "merge queue entry not read"],
     ["merge state null", { pr: { mergeStateStatus: null } }, "merge state not read"],
     ["pull request list cut", { cut: true }, "pull request not read"],
+    ["fork issues list cut", { issuesCut: true }, "issues list cut (50 of 60)"],
+    ["queue field returned with a GraphQL error", { queueError: true }, "pull request not read"],
+    ["fork main moved", { forkHead: older }, "head or base moved"],
+    [
+      "merge base differs from bound base",
+      { mergeBase: older },
+      "merge base is not at the bound base",
+    ],
     ["delta unread", { compareText: "unavailable" }, "template delta not read"],
     ["mirror", { mirror: true }, "mirror fork"],
     ["variables unread", { noVariables: true }, "sync mode not read"],
@@ -535,7 +708,25 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
 
   it.each([
     ["one source, unpinned", {}],
-    ["matching pinned app with another app red", { pinned: 101, checks: conflict }],
+    [
+      "matching pinned app with another app red in rollup",
+      { pinned: 101, checks: conflict, rollupRed: true },
+    ],
+    ...["OWNER", "MEMBER", "COLLABORATOR"].map((standing) => [
+      `${standing} approval with outsider dissent`,
+      {
+        reviews: [
+          review(legal.headSha, "APPROVED", standing),
+          review(legal.headSha, "CHANGES_REQUESTED", "NONE", 99),
+        ],
+      },
+    ]),
+    [
+      "standing approval after changes requested by same reviewer",
+      {
+        reviews: [review(legal.headSha, "CHANGES_REQUESTED"), review(legal.headSha)],
+      },
+    ],
   ] as [string, Case][])("accepts %s", async (_name, input) => {
     const row = required((await collected(input)).target);
     expect(row).toMatchObject({
@@ -552,6 +743,114 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
         requiredChecks: [{ context: checkName, state: "green" }],
       },
     });
+  });
+
+  it("marks a fork unread when the queue field has a partial GraphQL error", async () => {
+    const report = await collected({ queueError: true });
+    expect(report.forksNotRead).toContain(repo);
+    expect(report.target).toMatchObject({ read: "not read", eligible: false });
+  });
+
+  it("marks the shared delta unread when a peer's pull binding could not be read", async () => {
+    const report = await collected({ peerPullUnread: true });
+    expect(report.target).toMatchObject({
+      eligible: false,
+      heldReason: "the group's delta is not read",
+      evidence: { coreHeldGates: ["not read"] },
+    });
+  });
+
+  it("reports failed delta and review reads once", async () => {
+    const delta = required((await collected({ compareText: "unavailable" })).target);
+    expect(delta.heldReason).toBe("template delta not read");
+    const review = required((await collected({ pr: { reviewDecision: null } })).target);
+    expect(review.heldReason).toBe("review decision not read");
+    const merge = required((await collected({ pr: { mergeStateStatus: null } })).target);
+    expect(merge.heldReason).not.toContain("mergeability not read");
+  });
+
+  it("reads legacy facts with missing merge fields without claiming the merge base moved", async () => {
+    const { facts, reads } = await collected({});
+    const pull = required(facts.github.data?.lists?.[repo]?.pullRequests.data?.rows[0]);
+    for (const field of [
+      "draftUnread",
+      "state",
+      "baseSha",
+      "headRepo",
+      "baseRepo",
+      "queueRequired",
+      "queueEntry",
+    ] as const) {
+      delete pull[field];
+    }
+    const proof = required(facts.template.data?.proofs?.[templateProofKey(repo, pull.number)]);
+    delete proof.pullState;
+    delete proof.pullRefs;
+    if (proof.rules) delete proof.rules.mergeQueueRequired;
+    for (const review of proof.reviews ?? []) delete review.reviewer;
+    const legacy = factsSchema.parse(JSON.parse(JSON.stringify(facts)));
+    const row = required(
+      projectTemplateMerges(legacy, context, reads).pullRequests.find((row) => row.repo === repo),
+    );
+    expect(row.eligible).toBe(false);
+    expect(row.evidence).toMatchObject({
+      baseSha: "not read",
+      headRepo: "not read",
+      baseRepo: "not read",
+      queueRequired: "not read",
+      queueEntry: "not read",
+      approvalAtHead: "not read",
+    });
+    expect(row.heldReason).toContain("merge base not read");
+    expect(row.heldReason).not.toContain("merge base is not at the bound base");
+  });
+
+  it.each([59, 61])("checks sync variables observed %s minutes ago", async (age) => {
+    const { facts, reads } = await collected({});
+    required(reads.fleet[0]).observedAt = new Date(+LIVE_NOW - age * 60_000).toISOString();
+    const row = required(
+      projectTemplateMerges(facts, context, reads).pullRequests.find((row) => row.repo === repo),
+    );
+    expect(row.eligible).toBe(age === 59);
+    expect(row.evidence.syncMode).toBe(age === 59 ? "unset" : "not read");
+  });
+
+  it.each([
+    ["expired", { observedAt: new Date(+LIVE_NOW - 11 * 60_000).toISOString() }],
+    ["retained", { retainedFrom: at }],
+    ["inferred", { inferred: true }],
+  ] as const)("holds an %s list or bound proof", async (_name, change) => {
+    const { facts, reads } = await collected({});
+    const list = required(facts.github.data?.lists?.[repo]).pullRequests;
+    const proof = required(facts.template.data?.proofs?.[templateProofKey(repo, legal.number)]);
+    const target = () =>
+      required(
+        projectTemplateMerges(facts, context, reads).pullRequests.find((row) => row.repo === repo),
+      );
+    const ruleRead = required(reads.template.find(({ object }) => object === proof.reads.rules));
+    Object.assign(ruleRead, change);
+    expect(target()).toMatchObject({
+      eligible: false,
+      heldReason: expect.stringContaining("branch rules not read"),
+    });
+    Object.assign(list.read, change);
+    expect(target()).toMatchObject({
+      read: "not read",
+      eligible: false,
+      heldReason: "pull request not read",
+    });
+  });
+
+  it("keeps two non-draft PRs in a fork eligible with a peer fork", async () => {
+    const report = await collected({ two: true, siblingDraft: false });
+    expect(report.pullRequests.filter((row) => row.repo === repo)).toMatchObject([
+      { number: legal.number, eligible: true, evidence: { headSha: legal.headSha, draft: false } },
+      {
+        number: legal.number + 1,
+        eligible: true,
+        evidence: { headSha: "e".repeat(40), draft: false },
+      },
+    ]);
   });
 
   it("projects two PRs on one fork with separate bindings and held reasons", async () => {

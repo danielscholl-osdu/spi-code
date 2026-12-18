@@ -12,7 +12,6 @@ import {
   isTemplateProofCandidate,
   type TemplateProofAssessment,
   templateProofKey,
-  templateReadCurrent,
 } from "./template-proof.js";
 
 const NOT_READ = "not read";
@@ -60,8 +59,14 @@ function checkResult(required: TemplateRequiredCheck, checks: NonNullable<Templa
       if (legacy || sources.includes("unknown app")) return "source not proved";
     }
     if (results.length === 0) return named.length > 0 || legacy ? "wrong source" : "missing";
-    if (results.some(({ status, conclusion }) => status === "COMPLETED" && conclusion !== "SUCCESS"))
+    const conclusions = results
+      .filter(({ status }) => status === "COMPLETED")
+      .map(({ conclusion }) => conclusion);
+    if (conclusions.some((conclusion) =>
+      conclusion !== "SUCCESS" && conclusion !== "SKIPPED" && conclusion !== "NEUTRAL"))
       return "failing";
+    if (conclusions.includes("SKIPPED")) return "skipped";
+    if (conclusions.includes("NEUTRAL")) return "neutral";
     return results.every(({ status }) => status === "COMPLETED") ? "green" : "pending";
   })();
   return {
@@ -71,6 +76,8 @@ function checkResult(required: TemplateRequiredCheck, checks: NonNullable<Templa
   };
 }
 
+const REVIEW_STANDING: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
 function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head: string) {
   const decisive = reviews.filter(({ state }) =>
     state === "APPROVED" || state === "CHANGES_REQUESTED" || state === "DISMISSED",
@@ -78,7 +85,18 @@ function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head
   if (decisive.some(({ reviewer }) => reviewer === undefined)) return NOT_READ;
   // GitHub returns reviews in chronological order. Only a reviewer's latest opinion counts.
   const latest = new Map(decisive.map((review) => [review.reviewer, review]));
-  return [...latest.values()].some(({ state, headSha }) => state === "APPROVED" && headSha === head);
+  const atHead = [...latest.values()].filter(({ headSha }) => headSha === head);
+  const standing = atHead.filter(({ authorAssociation }) =>
+    authorAssociation !== undefined && REVIEW_STANDING.has(authorAssociation),
+  );
+  if (standing.some(({ state }) => state === "CHANGES_REQUESTED")) return "changes requested";
+  if (atHead.some(({ authorAssociation }) => authorAssociation === undefined)) return NOT_READ;
+  return standing.some(({ state }) => state === "APPROVED");
+}
+
+function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRecord[], now: number) {
+  return !!proof?.mergeBaseSha && !!proof.delta && proof.reads.delta.length > 0 &&
+    proof.reads.delta.every((object) => freshProofRead(reads, object, now));
 }
 
 export interface TemplateMergeBinding {
@@ -183,9 +201,10 @@ export function evaluateTemplateMerge({
   else if (!bound || forkHead !== baseSha ||
     (binding && (binding.headSha !== headSha || binding.baseSha !== baseSha)))
     reasons.push("head or base moved");
-  if (!proof?.mergeBaseSha || !proof.delta || !proof.reads.delta.length ||
-    !proof.reads.delta.every((object) => templateReadCurrent(proofReads, object))) reasons.push("template delta not read");
-  else if (proof.mergeBaseSha !== baseSha) reasons.push("merge base is not at the bound base");
+  const deltaRead = freshDelta(proof, proofReads, now);
+  if (!deltaRead) reasons.push("template delta not read");
+  else if (baseSha === NOT_READ) reasons.push("merge base not read");
+  else if (proof?.mergeBaseSha !== baseSha) reasons.push("merge base is not at the bound base");
   if (pr.state !== "OPEN" || proof?.pullState !== "OPEN")
     reasons.push("open pull request not proved");
   if (draft !== false) reasons.push(draft === true ? "draft pull request" : "draft state not read");
@@ -199,6 +218,7 @@ export function evaluateTemplateMerge({
   if (reviewDecision === "REVIEW_REQUIRED") reasons.push("needs review");
   else if (reviewDecision === "CHANGES_REQUESTED") reasons.push("changes requested");
   else if (reviewDecision !== "APPROVED") reasons.push("review decision not read");
+  else if (approval === "changes requested") reasons.push(approval);
   else if (approval !== true) reasons.push(
     approval === NOT_READ ? "bound approval not read" : "no approval at the bound head",
   );
@@ -222,7 +242,13 @@ export function evaluateTemplateMerge({
   if (!modeRead || syncMode === "mirror")
     reasons.push(modeRead ? "mirror fork" : "sync mode not read");
   if (coreHeldGates === NOT_READ) reasons.push("core held gates not read");
-  else for (const gate of coreHeldGates) reasons.push(groupProof?.reasons[gate] ?? gate);
+  else for (const gate of coreHeldGates) {
+    const reason = groupProof?.reasons[gate] ?? gate;
+    if ((!deltaRead && reason === "the PR delta is not read") ||
+      (gate === "review not read" && reviewDecision === NOT_READ) ||
+      (gate === "mergeability not read" && mergeState === NOT_READ)) continue;
+    reasons.push(reason);
+  }
 
   return {
     eligible: reasons.length === 0,
@@ -230,7 +256,8 @@ export function evaluateTemplateMerge({
       : reasons.length ? { heldReason: [...new Set(reasons)].join(". ") } : {}),
     evidence: {
       author, automation, branch, headRepo, baseRepo, base, headSha, baseSha, draft,
-      reviewDecision, approvalAtHead: approval, requiresLastPushApproval: rules?.lastPushApproval ?? NOT_READ,
+      reviewDecision, approvalAtHead: approval === "changes requested" ? false : approval,
+      requiresLastPushApproval: rules?.lastPushApproval ?? NOT_READ,
       requiredChecks, mergeState, autoMerge, queueRequired, queueEntry, syncMode,
       coreHeldGates,
     },
@@ -255,55 +282,68 @@ export function projectTemplateMerges(
     const repoRead = (reads.github ?? []).find((record) =>
       record.source === "github" && record.object === repo,
     );
+    const cut = prRead?.completeness.kind === "cut" ? prRead.completeness
+      : repoRead?.completeness.kind === "cut" ? repoRead.completeness : undefined;
     const forkHead = listRead && freshRead(repoRead, now) ? repository?.head?.sha : undefined;
     const syncVariablesRead = facts.fleet.error === undefined
       ? reads.fleet?.find((record) => record.source === repo && record.object === "actions/variables")
       : undefined;
-    return { repo, service, listRead, prRead, forkHead, syncVariablesRead, rows, marker: repository?.marker };
+    return { repo, service, listRead, prRead, forkHead, syncVariablesRead, rows, cut, marker: repository?.marker };
   });
   const candidates = forks.flatMap((fork) => fork.rows.filter(isTemplateProofCandidate).map((pr) => ({
     fork, pr, proof: proofs?.[templateProofKey(fork.repo, pr.number)],
   })));
-  const shared = candidates.flatMap(({ fork, pr, proof }) => {
-    if (!fork.forkHead || !fork.marker || !pr.headMarker ||
-      !isAutomationAuthor(pr.author, pr.authorApp) ||
-      !pr.head.startsWith("template-sync/") || pr.head === "template-sync/" ||
-      pr.repo !== fork.repo || pr.base !== "main" ||
-      pr.headRepo?.toLowerCase() !== fork.repo.toLowerCase() ||
-      pr.baseRepo?.toLowerCase() !== fork.repo.toLowerCase() ||
-      !proof || proof.repo !== fork.repo || proof.number !== pr.number ||
-      proof.headSha !== pr.headSha || proof.baseSha !== pr.baseSha ||
-      !pullRefsMatch(pr, proof.pullRefs) ||
-      pr.state !== "OPEN" || proof.pullState !== "OPEN" ||
-      !freshProofRead(proofReads, proof.reads.pull, now)) return [];
-    const row: TemplateRow = {
+  const sharedProofs: Record<string, TemplateProofFact> = {};
+  const shared = candidates.map(({ fork, pr, proof }): TemplateRow => {
+    if (fork.forkHead && fork.marker && pr.headMarker &&
+      isAutomationAuthor(pr.author, pr.authorApp) &&
+      pr.head.startsWith("template-sync/") && pr.head !== "template-sync/" &&
+      pr.repo === fork.repo && pr.base === "main" &&
+      pr.headRepo?.toLowerCase() === fork.repo.toLowerCase() &&
+      pr.baseRepo?.toLowerCase() === fork.repo.toLowerCase() &&
+      proof && proof.repo === fork.repo && proof.number === pr.number &&
+      proof.headSha === pr.headSha && proof.baseSha === pr.baseSha &&
+      pullRefsMatch(pr, proof.pullRefs) &&
+      pr.state === "OPEN" && proof.pullState === "OPEN" &&
+      freshProofRead(proofReads, proof.reads.pull, now)) {
+      sharedProofs[templateProofKey(fork.repo, pr.number)] = freshDelta(proof, proofReads, now)
+        ? proof : { ...proof, delta: undefined };
+    }
+    return {
       service: fork.service, repo: fork.repo, forkHead: fork.forkHead, marker: fork.marker,
       pr, ready: false, failures: [], dependabot: [], delivery: { state: "unknown" },
     };
-    return [row];
   });
-  const { assessments } = assessTemplateProofs(shared, proofs, { template: proofReads }, () => false, true);
+  const { assessments } = assessTemplateProofs(shared, sharedProofs, { template: proofReads }, () => false, true);
   return {
-    forksNotRead: forks.filter((fork) => !fork.listRead || fork.rows.some(({ labelsCut }) => labelsCut))
+    forksNotRead: forks.filter((fork) => !fork.listRead || fork.cut || fork.rows.some(({ labelsCut }) => labelsCut))
       .map(({ repo }) => repo),
     pullRequests: candidates.map(({ fork, pr, proof }) => {
-      const assessment = assessments[templateProofKey(fork.repo, pr.number)];
+      const key = templateProofKey(fork.repo, pr.number);
+      const assessment = assessments[key];
+      const evaluated = evaluateTemplateMerge({
+        repo: fork.repo, pr, proof, proofReads, now,
+        prRead: fork.listRead ? fork.prRead : undefined,
+        forkHead: fork.forkHead,
+        syncVariables: facts.fleet.data?.vars[fork.repo],
+        syncVariablesRead: fork.syncVariablesRead,
+        held: sharedProofs[key] && proof && assessment
+          ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
+          : undefined,
+      });
+      const cut = fork.cut && `GitHub ${fork.cut.reason === "pullRequests"
+        ? "pull requests" : fork.cut.reason} list cut (${fork.cut.read} of ${fork.cut.total})`;
       return {
         service: fork.service,
         repo: fork.repo,
         number: pr.number,
         url: pr.url,
         read: fork.listRead ? "read" as const : NOT_READ,
-        ...evaluateTemplateMerge({
-          repo: fork.repo, pr, proof, proofReads, now,
-          prRead: fork.listRead ? fork.prRead : undefined,
-          forkHead: fork.forkHead,
-          syncVariables: facts.fleet.data?.vars[fork.repo],
-          syncVariablesRead: fork.syncVariablesRead,
-          held: proof && assessment
-            ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
-            : undefined,
-        }),
+        ...evaluated,
+        ...(cut ? {
+          eligible: false,
+          heldReason: [evaluated.heldReason, cut].filter(Boolean).join(". "),
+        } : {}),
       };
     }),
   };

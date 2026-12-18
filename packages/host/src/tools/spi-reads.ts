@@ -180,12 +180,7 @@ const READS: readonly SpiRead<Fields>[] = [
       if (!found) return { found: false, reason: "The saved sweep has no Template place." };
       const answer = placeAnswer(found);
       const merges = actionEvidence
-        ? projectTemplateMerges(
-            actionEvidence.facts,
-            actionEvidence.context,
-            actionEvidence.reads,
-            Date.parse(view.sweptAt),
-          )
+        ? projectTemplateMerges(actionEvidence.facts, actionEvidence.context, actionEvidence.reads)
         : undefined;
       const fork =
         service === undefined

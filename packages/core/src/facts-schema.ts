@@ -395,7 +395,12 @@ const templateFacts = z.object({
         })
         .optional(),
       reviews: z
-        .array(z.object({ headSha: z.string(), state: z.string(), reviewer: z.number().optional() }))
+        .array(z.object({
+          headSha: z.string(),
+          state: z.string(),
+          reviewer: z.number().optional(),
+          authorAssociation: z.string().optional(),
+        }))
         .optional(),
       checks: z
         .object({

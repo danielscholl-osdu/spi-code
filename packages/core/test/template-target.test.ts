@@ -637,6 +637,20 @@ describe("template review proof", () => {
     expect(legalFrom(collected.model).gates).toContain(gate);
   });
 
+  test("a failed fork compare leaves the delta unread without marking the proof stale", async () => {
+    const { model } = await collectedLiveModel(capturedLiveFacts(), (path) =>
+      proofRepo(path, "legal") && path.includes("/compare/")
+        ? new Error("compare unavailable")
+        : undefined,
+    );
+    expect(legalFrom(model).gates).toEqual(["needs review", "not read"]);
+    const row = required(model.template.rows.find(({ service }) => service === "legal"));
+    expect(row.proof).toMatchObject({
+      gates: ["not read"],
+      reasons: { "not read": "the PR delta is not read" },
+    });
+  });
+
   test("retained rules are not current proof", async () => {
     const facts = capturedLiveFacts();
     const good = await collectedLiveModel(facts);
