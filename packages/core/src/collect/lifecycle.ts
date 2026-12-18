@@ -240,7 +240,7 @@ export function jobsKey(run: Pick<RunFact, "id" | "attempt">): string {
   return `${run.id}#${run.attempt}`;
 }
 
-function jobsReadWhole(reads: readonly ReadRecord[], repo: string, run: Pick<RunFact, "id" | "attempt">): boolean {
+export function jobsReadWhole(reads: readonly ReadRecord[], repo: string, run: Pick<RunFact, "id" | "attempt">): boolean {
   const path = `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?`;
   const listing = reads.filter((r) => r.source === "github" && r.object.startsWith(path));
   return listing.length > 0 && listing.every((r) =>
@@ -325,9 +325,9 @@ async function readDeclaration(
 
 async function targetOf(
   gh: Gh, run: RunFact, files: LifecycleState["files"], pending: Declarations,
-  reads: ReadRecord[], ctx: CoreContext,
+  reads: ReadRecord[], ctx: CoreContext, byTitle = true,
 ): Promise<string | undefined> {
-  const title = /stackVersion to (v\d+\.\d+\.\d+)/.exec(run.title)?.[1];
+  const title = byTitle ? /stackVersion to (v\d+\.\d+\.\d+)/.exec(run.title)?.[1] : undefined;
   if (title) return title;
   const known = files[run.sha];
   if (known) { reads.push(...known.reads); return known.data; }
@@ -406,9 +406,11 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
             run: settledJobReads(jobs.reads) ? { status: run.status, updatedAt: run.updatedAt } : known?.run,
           };
         }
-        if (entry.jobs && jobsReadWhole(runReads, ctx.stackRepo, run))
+        if (run.status === "completed" && entry.jobs && jobsReadWhole(runReads, ctx.stackRepo, run))
           data.jobsWhole = { ...data.jobsWhole, [jobsKey(run)]: run.updatedAt };
-        entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx);
+        if (kind !== "reset") entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx);
+        else if (ctx.words === "app" && run.status === "completed" && run.conclusion === "success")
+          entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx, false);
         return { entry, reads: runReads };
       });
       data[kind] = entries.map((r) => r.entry);

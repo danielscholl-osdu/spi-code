@@ -1026,6 +1026,48 @@ test("whole marks only listings and job lists read whole, each job list at its r
   expect(cut.data.jobsWhole).toBeUndefined();
 });
 
+test("a run in flight is never stamped as read whole", async () => {
+  const read = await replay(
+    (gh) => readLifecycle(gh, {}, empty(), context()),
+    (path) =>
+      path.includes("/workflows/env-upgrade.yml/runs")
+        ? { total: 1, runs: [{ ...rawRun(), status: "in_progress", conclusion: null }] }
+        : lifecycle()(path),
+  );
+  expect(read.data.upgrade[0]?.jobs).toHaveLength(1);
+  expect(read.data.jobsWhole).toBeUndefined();
+});
+
+test("a green reset's target is its declaration at the head sha, read only under the app context", async () => {
+  const green = {
+    ...rawRun(),
+    id: 9,
+    name: "Environment Reset",
+    path: ".github/workflows/env-reset.yml",
+    display_title: "chore(env): bump shared stackVersion to v8.8.8",
+  };
+  const contents: string[] = [];
+  const fixture: Fixture = (path) => {
+    if (path.includes("/contents/")) {
+      contents.push(path);
+      return { text: "stackVersion: v9.9.9\n" };
+    }
+    if (path.includes("/workflows/env-reset.yml/runs")) return { total: 1, runs: [green] };
+    if (path.includes("/workflows/")) return { total: 0, runs: [] };
+    if (path.includes("/jobs?")) return { total: 1, jobs: [rawJob(2, "verify")] };
+    throw new Error(`Unexpected read ${path}`);
+  };
+  const app = createContext({ clock: { now: () => NOW }, words: "app" });
+  const read = await replay((gh) => readLifecycle(gh, {}, empty(), app), fixture);
+  expect(read.data.reset?.[0]?.target).toBe("v9.9.9");
+  expect(contents).toHaveLength(1);
+  contents.length = 0;
+  const rib = await replay((gh) => readLifecycle(gh, {}, empty(), context()), fixture);
+  expect(rib.data.reset?.[0]?.target).toBeUndefined();
+  expect(contents).toEqual([]);
+  expect(rib.reads.some((r) => r.object.includes("/contents/"))).toBe(false);
+});
+
 test("lifecycle pages deduplicate runs and report a non-progressing page as cut", async () => {
   const result = await replay(
     (gh) => readLifecycle(gh, {}, empty(), context()),

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { declarationPath, pollRun } from "../collect/lifecycle.js";
+import { declarationPath, jobsKey, jobsReadWhole, pollRun } from "../collect/lifecycle.js";
 import { readTemplateRuns } from "../collect/runs.js";
 import { LIFECYCLE_WORKFLOWS, type LifecycleKind } from "../config.js";
 import type { CoreContext } from "../context.js";
@@ -116,6 +116,15 @@ export async function pollInflight(
       if (kept) {
         kept.data = kept.data.map((r) => (r.id === run.id ? result.data : r));
         kept.reads = replaceRun(kept.reads, run, polled, ctx.stackRepo);
+      }
+      const jobs = result.data.jobs;
+      if (jobs && jobsReadWhole(result.reads, ctx.stackRepo, result.data)) {
+        const jobReads = result.reads.filter((r) => r.object !== `repos/${ctx.stackRepo}/actions/runs/${run.id}` &&
+          r.object !== declarationPath(result.data.sha, ctx));
+        cache.lifecycle.runJobs[jobsKey(result.data)] = {
+          data: jobs, reads: jobReads,
+          run: { status: result.data.status, updatedAt: result.data.updatedAt },
+        };
       }
       if (progress(result.data) !== progress(run)) changed = true;
       runs[i] = result.data;

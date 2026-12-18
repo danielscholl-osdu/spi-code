@@ -147,8 +147,8 @@ export interface StackModel {
 /** Why readiness is unknown, and the environment held, while the resets were not read. */
 export const RESETS_UNREAD = "resets not read";
 
-/** Why readiness is unknown after a green reset superseded a failure the reads cannot yet prove settled. */
-export const RECOVERY_UNPROVEN = "a reset recovered it, and the reads since do not yet prove it ready";
+/** Why readiness is unknown when a reset's clear would make it ready and the reads do not yet prove it. */
+export const RECOVERY_UNPROVEN = "a reset cleared maintenance, and the reads since do not yet prove it ready";
 
 const SET_STEP = /set maintenance/i;
 const CLEAR_STEP = /^Clear maintenance$/i;
@@ -380,12 +380,6 @@ function startedAfter(run: LifecycleRun, ended: LifecycleRun): boolean {
   return start !== undefined && end !== undefined && start >= end;
 }
 
-interface Recovery {
-  reset: LifecycleRun;
-  clearedAt: number;
-  superseded: ReadonlySet<LifecycleRun>;
-}
-
 function clearEnd(run: LifecycleRun): number | undefined {
   const at = steps(run.jobs).find(
     ({ step }) => CLEAR_STEP.test(step.name) && step.conclusion === "success",
@@ -394,33 +388,39 @@ function clearEnd(run: LifecycleRun): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-// The newest green reset that cleared maintenance and started after every attempt dispatched before it ended.
-function recoveryOf(
+const greenClear = (run: LifecycleRun): number | undefined =>
+  run.status === "completed" && run.conclusion === "success" ? clearEnd(run) : undefined;
+
+// Each completed attempt dispatched at or before a green reset that cleared maintenance and started after it ended.
+function supersededBy(
   tried: readonly LifecycleRun[],
   resets: readonly LifecycleRun[],
-): Recovery | undefined {
-  for (const reset of [...resets].sort((a, b) => byCreated(b, a))) {
-    if (reset.status !== "completed" || reset.conclusion !== "success") continue;
-    const clearedAt = clearEnd(reset);
-    if (clearedAt === undefined) continue;
-    const before = tried.filter((run) => byCreated(run, reset) <= 0);
-    if (before.length === 0) continue;
-    if (!before.every((run) => startedAfter(reset, run))) continue;
-    return { reset, clearedAt, superseded: new Set(before) };
+): ReadonlySet<LifecycleRun> {
+  const gone = new Set<LifecycleRun>();
+  for (const reset of resets) {
+    if (greenClear(reset) === undefined) continue;
+    for (const run of tried)
+      if (
+        byCreated(run, reset) <= 0 &&
+        startedAfter(reset, run)
+      )
+        gone.add(run);
   }
-  return undefined;
+  return gone;
 }
 
 const jobsWholeAt = (lifecycle: Partial<LifecycleData<unknown>> | undefined, run: LifecycleRun) =>
   lifecycle?.jobsWhole?.[`${run.id}#${run.attempt}`] === run.updatedAt;
 
-// Ready after a recovery needs every listing read whole since the reset ended, and every run since its clear read whole and quiet.
-function recoveryProven(
-  recovery: Recovery,
+// Ready on a reset's clear needs every listing read whole since it ended, and every run since its clear read whole and quiet.
+function resetProven(
+  reset: LifecycleRun,
   lifecycle: Partial<LifecycleData<unknown>> | undefined,
   held: readonly LifecycleRun[],
+  stale: boolean,
 ): boolean {
-  const { reset, clearedAt } = recovery;
+  const clearedAt = greenClear(reset);
+  if (stale || clearedAt === undefined) return false;
   const listings = (["refresh", "upgrade", "reset"] as const).every((kind) => {
     const at = lifecycle?.whole?.[kind];
     return (
@@ -431,7 +431,7 @@ function recoveryProven(
   });
   if (!listings || !jobsWholeAt(lifecycle, reset)) return false;
   return held
-    .filter((run) => run !== reset && Date.parse(run.updatedAt) > clearedAt)
+    .filter((run) => run !== reset && !(Date.parse(run.updatedAt) <= clearedAt))
     .every((run) => {
       if (run.conclusion === "skipped") return true;
       const start = attemptSpan(run)?.start;
@@ -545,7 +545,12 @@ export function inferRunning(runs: readonly LifecycleRun[]): StackModel["running
     }
   }
   events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return events[0];
+  const unnamed = runs.filter(
+    (run) => run.kind === "reset" && run.status === "completed" && run.conclusion === "success" && !run.target,
+  );
+  const newest = events[0];
+  if (newest && unnamed.some((run) => !(Date.parse(run.updatedAt) <= Date.parse(newest.at)))) return undefined;
+  return newest;
 }
 
 function stat(runs: readonly LifecycleRun[], now: Date): LifecycleStat {
@@ -704,7 +709,8 @@ export function buildStack(
   // Each fork whose repository was read, with its deploys to the lane environment.
   deploys?: readonly { fork: string; deployments: readonly DeploymentFact[] }[],
   // The rib does not read resets, so only the app replays them into maintenance.
-  opts: { reset?: boolean } = {},
+  // stale: the lifecycle area failed this sweep, so its reads prove nothing now.
+  opts: { reset?: boolean; stale?: boolean } = {},
 ): StackModel {
   const refresh = lifecycle?.refresh ?? [];
   const upgrade = lifecycle?.upgrade ?? [];
@@ -722,13 +728,12 @@ export function buildStack(
   const tried = both
     .filter((r) => r.conclusion !== "skipped" && Date.parse(r.createdAt) > sinceGreen)
     .sort(byCreated);
-  const recovery = reset ? recoveryOf(tried, reset) : undefined;
-  const standing = recovery ? tried.filter((r) => !recovery.superseded.has(r)) : tried;
+  const superseded = reset ? supersededBy(tried, reset) : new Set<LifecycleRun>();
+  const standing = tried.filter((r) => !superseded.has(r));
   const attempts = standing.slice(-8).map(viewRun);
   const fails = (run: LifecycleRun) =>
     run.status === "completed" && !SETTLED.has(run.conclusion ?? "");
   const failed = attempts.some((a) => fails(a.run));
-  const recovered = recovery !== undefined && tried.slice(-8).some(fails);
   const stopped = standing.filter((r) => r.status === "completed" && r.conclusion !== "success");
   const failures = stopped.filter(fails);
   const unhandled = failures.length > 0 ? failures : stopped;
@@ -753,7 +758,9 @@ export function buildStack(
   } else if (maintenance.state === "clear" && !failed) {
     deployable = resetsUnread
       ? { state: "unknown", reason: RESETS_UNREAD }
-      : recovery && recovered && !recoveryProven(recovery, lifecycle, held)
+      : reset &&
+          maintenance.run?.kind === "reset" &&
+          !resetProven(maintenance.run, lifecycle, held, opts.stale === true)
         ? { state: "unknown", reason: RECOVERY_UNPROVEN }
         : { state: "yes", reason: "maintenance clear after the last lifecycle run" };
   } else {
@@ -849,7 +856,7 @@ export function resetsHideReady({ deployable }: Pick<StackModel, "deployable">):
   return deployable.state === "unknown" && deployable.reason === RESETS_UNREAD;
 }
 
-/** A green reset superseded the failures, and the reads do not yet prove the environment ready. */
+/** A reset's clear would make the environment ready, and the reads do not yet prove it. */
 export function recoveryUnproven({ deployable }: Pick<StackModel, "deployable">): boolean {
   return deployable.state === "unknown" && deployable.reason === RECOVERY_UNPROVEN;
 }
@@ -925,6 +932,7 @@ export function attemptText(view: RunView, maintenanceRun?: number): string {
 
 // Why the environment takes no new lane: "env-upgrade in verify", or undefined when it may.
 export function heldText(stack: StackModel): string | undefined {
+  if (recoveryUnproven(stack)) return RECOVERY_UNPROVEN;
   if (stack.deployable.state !== "no") return stack.resetsUnread ? RESETS_UNREAD : undefined;
   const run = stack.inflight;
   if (!run) return "maintenance mode";

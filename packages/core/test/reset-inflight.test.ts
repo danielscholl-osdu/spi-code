@@ -303,7 +303,7 @@ describe("a reset in flight", () => {
     expect(stopped.stack.inflight).toBeUndefined();
     expect(maintenanceItem(stopped)?.id).toBe("stack:maintenance");
     expect(stopped.stack.attempts).toEqual([]);
-    const cleared = project(
+    const clearedFacts = () =>
       withResets([
         reset(
           [...declared(), drained(), job("verify", 600, 700, [["Clear maintenance", "success"]])],
@@ -312,11 +312,14 @@ describe("a reset in flight", () => {
             conclusion: "success",
           },
         ),
-      ]),
-    ).model;
+      ]);
+    const cleared = project(wholeReads(clearedFacts())).model;
     expect(cleared.stack.inflight).toBeUndefined();
     expect(cleared.stack.deployable.state).toBe("yes");
     expect(maintenanceItem(cleared)).toBeUndefined();
+    const unread = project(clearedFacts()).model;
+    expect(unread.stack.deployable).toEqual({ state: "unknown", reason: RECOVERY_UNPROVEN });
+    expect(maintenanceItem(unread)).toBeUndefined();
   });
 
   test("a reset that failed in teardown leads its Blocked row with the run, its job and the step", () => {
@@ -871,6 +874,9 @@ describe("a green reset after a failed refresh", () => {
     const { stack, item, rows } = recovery(wholeReads(failedThen([clearedReset()])));
     expect(stack.attempts).toEqual([]);
     expect(stack.deployable.state).toBe("yes");
+    expect(stack.running).toBeUndefined();
+    const named = recovery(wholeReads(failedThen([clearedReset({ target: "v9.9.9" })])));
+    expect(named.stack.running).toMatchObject({ version: "v9.9.9", source: "green env-reset" });
     expect(item).toBeUndefined();
     expect(rows).toEqual([]);
   });
@@ -1053,10 +1059,129 @@ describe("a green reset after a failed refresh", () => {
     expect(rows).toEqual([]);
   });
 
-  test("after only a cancelled refresh it reads ready as on main, whole reads or not", () => {
+  test("after only a cancelled refresh, the reset's clear reads ready only on whole reads", () => {
     const facts = failedThen([clearedReset()], [], { conclusion: "cancelled" });
-    expect(recovery(facts).stack.deployable.state).toBe("yes");
+    expect(recovery(facts).stack.deployable.reason).toBe(RECOVERY_UNPROVEN);
     expect(recovery(wholeReads(facts)).stack.deployable.state).toBe("yes");
+  });
+
+  test.each<[string, (facts: Facts) => Facts]>([
+    [
+      "a refresh listing unread that hides the failure",
+      (facts) => {
+        const data = lifecycle(wholeReads(facts));
+        data.refresh = data.refresh.filter(({ id }) => id !== 900);
+        data.whole = { upgrade: at(700), reset: at(700) };
+        return facts;
+      },
+    ],
+    [
+      "the lifecycle area failed this sweep",
+      (facts) => {
+        wholeReads(facts).lifecycle.error = "HTTP 502";
+        return facts;
+      },
+    ],
+    [
+      "eight later quiet cancellations, the newest with jobs unread",
+      (facts) => {
+        const data = lifecycle(facts);
+        const base = data.refresh.find(({ id }) => id === 900) as LifecycleRun;
+        data.refresh.unshift(
+          ...Array.from(
+            { length: 8 },
+            (_, i): LifecycleRun => ({
+              ...base,
+              id: 980 + i,
+              createdAt: at(660 + i * 10),
+              updatedAt: at(665 + i * 10),
+              conclusion: "cancelled",
+              jobs: [job("refresh", 661 + i * 10, 665 + i * 10, [["spi reconcile", "cancelled"]])],
+            }),
+          ),
+        );
+        wholeReads(facts);
+        delete lifecycle(facts).jobsWhole?.[`${987}#1`];
+        return facts;
+      },
+    ],
+    [
+      "a later failed reset with an unorderable updatedAt",
+      (facts) => {
+        lifecycle(facts).reset?.unshift(
+          reset(
+            [
+              job("declare", 700, 710, [
+                ["Gate on declaration presence and confirmation", "failure"],
+              ]),
+            ],
+            {
+              id: 46_298_877_300,
+              createdAt: at(695),
+              updatedAt: "not a time",
+              status: "completed",
+              conclusion: "failure",
+            },
+          ),
+        );
+        return wholeReads(facts, at(720));
+      },
+    ],
+  ])("with %s, a reset's clear does not read ready", (_, change) => {
+    const { stack, item, rows } = recovery(change(failedThen([clearedReset()])));
+    expect(stack.deployable).toEqual({ state: "unknown", reason: RECOVERY_UNPROVEN });
+    expect(item).toBeUndefined();
+    expect(rows).toEqual([]);
+  });
+
+  test.each<[string, () => Facts]>([
+    [
+      "an earlier cancelled refresh retried and queued",
+      () =>
+        failedThen(
+          [clearedReset()],
+          [
+            stopped({
+              createdAt: at(-300),
+              updatedAt: at(700),
+              status: "queued",
+              conclusion: undefined,
+              attempt: 2,
+              jobs: undefined,
+            }),
+          ],
+        ),
+    ],
+    [
+      "the failure itself re-run and queued",
+      () =>
+        failedThen([clearedReset()], [], {
+          status: "queued",
+          conclusion: undefined,
+          attempt: 2,
+          updatedAt: at(700),
+          jobs: undefined,
+        }),
+    ],
+  ])("with %s, the superseded failure is not filed again", (_, build) => {
+    const { stack, item, rows } = recovery(wholeReads(build()));
+    expect(item).toBeUndefined();
+    expect(rows.filter(({ section }) => section === "blocked")).toEqual([]);
+    expect(stack.deployable.state).toBe("no");
+  });
+
+  test("an unproven clear holds lane re-runs and the wait, and hands the rollout and upstream planners a hold", () => {
+    const unproven = project(failedThen([clearedReset()])).model;
+    expect(heldText(unproven.stack)).toBe(RECOVERY_UNPROVEN);
+    const [wait] = gates(unproven).lanes;
+    expect(wait).toMatchObject({
+      type: "rerun-when-deployable",
+      disabled: true,
+      reason: RECOVERY_UNPROVEN,
+    });
+    const proven = project(wholeReads(failedThen([clearedReset()]))).model;
+    expect(heldText(proven.stack)).toBeUndefined();
+    expect(gates(proven).lanes[0]?.disabled).toBeUndefined();
   });
 
   test("a later failed refresh stands under its own id, and the superseded one stays away", () => {

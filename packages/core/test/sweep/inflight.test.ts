@@ -3,12 +3,14 @@
 
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
+import { readLifecycle } from "../../src/collect/lifecycle.js";
 import { fleetOf, STACK_REPO as STACK } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import type { ReadRecord } from "../../src/evidence/index.js";
 import type { Exec, ExecOutput } from "../../src/exec/port.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
 import { AREAS, emptyFacts, type Facts, type LifecycleRun, type RunFact } from "../../src/facts.js";
+import { Gh } from "../../src/forge.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { type CollectorCache, cacheSchema, emptyCache } from "../../src/sweep/cache.js";
 import { collectorInflight, progress } from "../../src/sweep/inflight.js";
@@ -563,4 +565,61 @@ test("progress follows status and conclusions, not timestamps", () => {
   if (step) step.status = "in_progress";
   expect(progress(stepped)).not.toBe(progress(run));
   expect(progress({ ...run, jobs: undefined })).toBe(progress({ ...run, jobs: [] }));
+});
+
+test("a poll that finishes a reset keeps its completed jobs for a later sweep whose jobs read fails", async () => {
+  const state = { done: true };
+  const { target: _target, ...run } = inflightRun();
+  const reset: LifecycleRun = {
+    ...run,
+    kind: "reset",
+    name: "Environment Reset",
+    path: ".github/workflows/env-reset.yml",
+  };
+  const seed = seeded({ upgrade: [], reset: [reset] });
+  const ctx = createContext({ clock: { now: () => new Date(T0 + 15_000) }, words: "app" });
+  const route = stackRoute(state);
+  const exec = new RecordingExec(
+    async (_cmd, args): Promise<ExecOutput> => {
+      const value = route(args.find((a) => a.startsWith("repos/")) ?? "");
+      if (value instanceof Error) return { stdout: "", stderr: value.message, exit: 1 };
+      return { stdout: JSON.stringify(value), stderr: "", exit: 0 };
+    },
+    () => {},
+  );
+  await collectorInflight.poll({ ...seed, ctx, exec, clock: ctx.clock, force: false });
+  const kept = seed.cache.lifecycle.runJobs[`${RUN}#1`];
+  expect(kept?.run).toEqual({ status: "completed", updatedAt: rawRun(true).updated_at });
+  expect(kept?.data[0]?.steps.find((s) => s.name === "Clear maintenance")?.conclusion).toBe(
+    "success",
+  );
+  const sweep = new RecordingExec(
+    async (_cmd, args): Promise<ExecOutput> => {
+      const path = args.find((a) => a.startsWith("repos/")) ?? "";
+      if (path.includes("/workflows/env-reset.yml/"))
+        return {
+          stdout: JSON.stringify({
+            total: 1,
+            runs: [
+              {
+                ...rawRun(true),
+                name: "Environment Reset",
+                path: ".github/workflows/env-reset.yml",
+                display_title: "Environment Reset",
+              },
+            ],
+          }),
+          stderr: "",
+          exit: 0,
+        };
+      if (path.includes("/workflows/"))
+        return { stdout: JSON.stringify({ total: 0, runs: [] }), stderr: "", exit: 0 };
+      return { stdout: "", stderr: "HTTP 502", exit: 1 };
+    },
+    () => {},
+  );
+  const read = await readLifecycle(new Gh(sweep), seed.cache.details, seed.cache.lifecycle, ctx);
+  const jobs = read.data.reset?.[0]?.jobs ?? [];
+  expect(jobs[0]?.steps.find((s) => s.name === "Clear maintenance")?.conclusion).toBe("success");
+  expect(read.data.jobsWhole).toBeUndefined();
 });
