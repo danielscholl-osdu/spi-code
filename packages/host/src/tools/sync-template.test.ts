@@ -6,13 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ToolInvocation } from "@microsoft/copilot-sdk";
-import { type Exec, RecordingExec } from "@spi-code/core";
+import { type Exec, emptyCache, RecordingExec } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { syncTemplateFixture as fixture, repo } from "../../test/watch/sync-template-fixture.js";
 import { CardStore } from "../cards/store.js";
 import { HostExec } from "../exec/host-exec.js";
+import { WatchRoutes, watchFleet } from "../process/routes.js";
+import { createLeaseStore } from "../store/leases.js";
 import { openStore } from "../store/open.js";
+import { createSnapshotStore } from "../store/snapshots.js";
 import type { SavedSweep } from "../threads/context/sweep.js";
 import { syncTemplateTool } from "./sync-template.js";
 
@@ -73,12 +76,12 @@ const invocation = {
 function offer(
   sweep?: SavedSweep,
   exec: Pick<Exec, "runJSON"> = fakeGh(),
-  cards: Pick<CardStore, "raise"> = store,
+  cards: Pick<CardStore, "raise" | "liveCard"> = store,
 ) {
   const threadId = engine.create({ scope: "partition" });
   const tool = syncTemplateTool(
     {
-      cards: { raise: (draft) => cards.raise(draft) },
+      cards,
       exec,
       latest: () => sweep,
       forgeCwd: directory,
@@ -105,8 +108,7 @@ it.each(["fleet", "github", "runs", "template"] as const)(
     const label = { fleet: "fleet", github: "GitHub PRs", runs: "fork runs", template: "template" }[
       area
     ];
-    const index = area === "github" ? 2 : 0;
-    const read = input.reads[area][index];
+    const read = area === "github" ? input.pullRequests.read : input.reads[area][0];
     if (!read) throw new Error(`No recorded ${area} read`);
     const count = { kind: "cut" as const, read: 0, total: 1, reason: "capped" };
     for (const record of [
@@ -114,13 +116,15 @@ it.each(["fleet", "github", "runs", "template"] as const)(
       { ...read, retainedFrom: oldTime },
       { ...read, completeness: count },
     ]) {
-      input.reads[area][index] = record;
+      if (area === "github") input.pullRequests.read = record;
+      else input.reads[area][0] = record;
       await expect(offer(input.sweep).call()).resolves.toEqual({
         raised: false,
         reason: `${label} not read (last read: ${record.retainedFrom ?? record.observedAt})`,
       });
     }
-    input.reads[area].splice(index, 1);
+    if (area === "github") delete input.lists[repo];
+    else input.reads[area].length = 0;
     await expect(offer(input.sweep).call()).resolves.toEqual({
       raised: false,
       reason: `${label} not read (last read: never)`,
@@ -276,6 +280,38 @@ it.each([false, true])(
   },
 );
 
+it("raises a pending card through WatchRoutes for an eligible fork in a saved sweep", async () => {
+  const input = fixture();
+  input.noPr();
+  input.projection().codeowners = true;
+  const now = input.context.clock.now().getTime();
+  const fleet = watchFleet(input.context);
+  const owner = "fixture-sweeper";
+  const fence = createLeaseStore(db).acquire(fleet, owner, 60_000, now);
+  if (fence === undefined) throw new Error("No sweep lease");
+  createSnapshotStore(db).writeSnapshot(
+    { fleet, owner, fence },
+    { facts: input.facts, cache: emptyCache(), reads: input.reads },
+    input.sweep.view,
+    now,
+  );
+  const watch = new WatchRoutes({
+    db: () => db,
+    fleet,
+    ctx: input.context,
+    appData: directory,
+    exec: fakeGh(),
+    onError: (error) => {
+      throw error;
+    },
+  });
+
+  await expect(offer(watch.savedSweep()).call()).resolves.toMatchObject({
+    raised: true,
+    state: "pending",
+  });
+});
+
 it("binds the default ref and template main while reserving a pending card once for concurrent threads", async () => {
   const { sweep, main } = fixture();
   const a = offer(sweep);
@@ -306,9 +342,40 @@ it("binds the default ref and template main while reserving a pending card once 
   });
 });
 
+it("returns another thread's pending card when the fleet reads are unread", async () => {
+  const { sweep, reads } = fixture();
+  const threadId = engine.create({ scope: "partition" });
+  const existing = store.raise({
+    threadId,
+    tool: "sync_template",
+    tier: "change",
+    target: { repo, label: repo },
+    args: {},
+    bindings: [],
+  });
+  if (!existing.raised) throw new Error("Expected a pending card");
+  reads.fleet.length = 0;
+
+  const runJSON = vi.fn(async () => {
+    throw new Error("Unexpected forge read");
+  });
+  const other = offer(sweep, { runJSON });
+  expect(other.threadId).not.toBe(threadId);
+  await expect(other.call()).resolves.toMatchObject({
+    raised: false,
+    id: existing.card.id,
+    state: "pending",
+    threadId,
+    count: 1,
+  });
+  expect(runJSON).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT count(*) AS count FROM act_cards").get()?.count).toBe(1);
+});
+
 it("returns the newest live card and the live count when recovery left several cards", async () => {
   const { sweep } = fixture();
   const cards = {
+    liveCard: () => undefined,
     raise: vi.fn<CardStore["raise"]>().mockReturnValue({
       raised: false,
       id: "newest",

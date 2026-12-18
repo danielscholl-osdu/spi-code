@@ -10,9 +10,7 @@ import {
   type Exec,
   type ExecOptions,
   envelopeOf,
-  GITHUB_LIST_SOURCE,
   GITLAB_EVERY_MS,
-  githubListKey,
   githubUrl,
   type ReadRecord,
   readTemplateActiveRuns,
@@ -41,7 +39,7 @@ export const syncTemplateDescription = {
 
 type RefReadOptions = Pick<ExecOptions, "cwd" | "signal">;
 interface Dependencies {
-  readonly cards: Pick<CardStore, "raise">;
+  readonly cards: Pick<CardStore, "raise" | "liveCard">;
   readonly latest: LatestSweep;
   readonly exec: Pick<Exec, "runJSON">;
   readonly forgeCwd: string;
@@ -72,6 +70,7 @@ export async function readSyncTemplateRef(
   }
 }
 
+const liveCardReason = "This fork already has a live card.";
 const refused = (reason: string) => ({ raised: false as const, reason });
 const observedRun = ({ id, status, url }: { id: number; status: string; url: string }) => ({
   raised: false as const,
@@ -125,15 +124,9 @@ function savedEligibility(source: ActionEvidence, repo: string): Eligibility {
   if (!variableRead.fresh || !variables) return unread("sync mode", variableRead);
   if (variables.syncMode === "mirror") return refused("mirror: never runs Sync Template");
 
-  const prs = evidenceAt(
-    area(
-      "github",
-      (record) =>
-        record.source === GITHUB_LIST_SOURCE &&
-        record.object === githubListKey(repo, "pullRequests"),
-    ),
-    now.getTime(),
-  );
+  const prRead = facts.github.data?.lists?.[repo]?.pullRequests.read;
+  const githubAreaReads = (reads.github ?? []).filter(({ object }) => object === "github");
+  const prs = evidenceAt(prRead ? [prRead, ...githubAreaReads] : [], now.getTime());
   if (
     !prs.fresh ||
     repository.prsUnread ||
@@ -209,6 +202,8 @@ export function syncTemplateTool(
   { threadId, signal }: Pick<TurnRequest, "threadId" | "signal">,
 ) {
   async function raise() {
+    const existing = cards.liveCard(repo);
+    if (existing) return { ...refused(liveCardReason), ...existing };
     const sweep = latest();
     if (!sweep) return refused("not read yet");
     const source = sweep.actionEvidence;
@@ -263,7 +258,7 @@ export function syncTemplateTool(
         { name: "laneRoom", value: "checked on approval" },
       ],
     });
-    if (!result.raised) return { ...result, reason: "This fork already has a live card." };
+    if (!result.raised) return { ...result, reason: liveCardReason };
     return { raised: true, id: result.card.id, state: result.card.state, reason: "waiting on you" };
   }
 

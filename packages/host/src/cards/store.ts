@@ -115,18 +115,22 @@ export class CardStore {
       .all(fork) as Row[];
   }
 
+  liveCard(repo: string) {
+    const held = this.held(forkKey(repo));
+    const newest = held[0];
+    if (!newest) return undefined;
+    const { id, state, thread_id: threadId } = newest;
+    return { id, state, threadId, count: held.length };
+  }
+
   raise(draft: Draft) {
     const card = CardSchema.parse({ ...draft, id: randomUUID(), state: "pending" });
     this.requireUnredacted(card);
     return this.write((emit) => {
       if (!this.journal.hasThread(card.threadId)) throw new Error("Unknown thread.");
       const fork = forkKey(card.target.repo);
-      const held = this.held(fork);
-      const newest = held[0];
-      if (newest) {
-        const { id, state, thread_id: threadId } = newest;
-        return { raised: false as const, id, state, threadId, count: held.length };
-      }
+      const held = this.liveCard(card.target.repo);
+      if (held) return { raised: false as const, ...held };
       this.db
         .prepare(`
         INSERT INTO act_cards (id, thread_id, fork, state, card_json) VALUES (?, ?, ?, ?, ?)

@@ -173,7 +173,10 @@ export function openThreadHost(options: ThreadHostOptions) {
         bind: (request) =>
           syncTemplateTool(
             {
-              cards: { raise: (draft) => cards.raise(draft) },
+              cards: {
+                raise: (draft) => cards.raise(draft),
+                liveCard: (repo) => cards.liveCard(repo),
+              },
               latest: options.savedSweep,
               exec,
               forgeCwd,
