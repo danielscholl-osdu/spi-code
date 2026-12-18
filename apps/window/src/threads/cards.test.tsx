@@ -14,7 +14,7 @@ import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { Shell } from "../app/Shell.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
-import { threadCards } from "./cards.js";
+import { bindingLine, threadCards } from "./cards.js";
 import { createThreadStore, type ThreadSummary, threadStore } from "./store.js";
 
 type Request = Extract<Message, { kind: "request" }>;
@@ -28,8 +28,12 @@ const card = (id: string, state: Card["state"], outcome?: Card["outcome"]): Card
   target: { repo: "danielscholl-osdu/partition", label: "partition" },
   args: {},
   bindings: [
-    { name: "template main", value: "4e1c2a90b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6" },
-    { name: "no Sync Template running", value: true },
+    { name: "templateMain", value: "4e1c2a90b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6" },
+    { name: "templateTarget", value: "8d04c6e1a2b3c4d5e6f708192a3b4c5d6e7f8091" },
+    { name: "workflowRef", value: "main" },
+    { name: "noActiveRun", value: true },
+    { name: "notMirror", value: true },
+    { name: "laneRoom", value: "checked on approval" },
   ],
   state,
   ...(outcome ? { outcome } : {}),
@@ -290,7 +294,7 @@ it("decides an Act card only in its thread's composer strip, beside native edit 
     "Change · sync_template · legal",
   ]);
   expect(all(".thread-card-pending .thread-card-binds", strip)[0]?.textContent).toBe(
-    "Binds template main 4e1c2a9 · no Sync Template running · one call",
+    "Binds template main 4e1c2a9 · template target 8d04c6e · on main · no Sync Template running · not a mirror · lane room checked on approval · one call",
   );
   const live = named(/^(Approve|Decline) sync_template on /);
   expect(live.map((button) => button.getAttribute("aria-label"))).toEqual([
@@ -412,4 +416,43 @@ it("draws each decided state's result apart from the workflow's own result", asy
   await click(named(/^run 7718$/)[0]);
   expect(harness.spi.openExternal).toHaveBeenCalledWith(run);
   expect(container.querySelector(".thread-card-strip")).toBeNull();
+});
+
+it("names a binding the window has no words for by its own name, and never drops it", () => {
+  const line = bindingLine({
+    ...card("c1", "pending"),
+    bindings: [
+      { name: "forkHeadSHA", value: "4e1c2a90b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6" },
+      { name: "noActiveRun", value: false },
+      { name: "max_wave", value: 3 },
+      { name: "laneRoom", value: { borrowed: 1 } },
+    ],
+  });
+  expect(line).toBe(
+    'Binds fork head SHA 4e1c2a9 · no active run false · max wave 3 · lane room {"borrowed":1} · one call',
+  );
+});
+
+it("says a card is dispatching until it has a receipt, and never calls an unknown card's receipt sent", async () => {
+  await mount("Open");
+  const run = "https://github.com/danielscholl-osdu/partition/actions/runs/7718";
+  await act(async () =>
+    host.events([
+      { ...at(1), type: "thread.created", thread: { scope: "partition" } },
+      raised(2, card("dispatching", "pending")),
+      moved(3, card("dispatching", "executing")),
+      raised(4, card("sent", "pending")),
+      moved(5, card("sent", "executing", { runUrl: run })),
+      raised(6, card("rejected", "pending")),
+      moved(
+        7,
+        card("rejected", "unknown", { reason: "The run's actor is not the token.", runUrl: run }),
+      ),
+    ]),
+  );
+  expect(all(".thread-card-result").map((row) => row.textContent)).toEqual([
+    "Change · sync_template · partitionExecutingDispatching…",
+    "Change · sync_template · partitionExecutingSent. Waiting to confirm its run.Runrun 7718",
+    "Change · sync_template · partitionOutcome not knownThe run's actor is not the token.Unverified receiptrun 7718",
+  ]);
 });
