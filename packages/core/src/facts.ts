@@ -28,9 +28,17 @@ export interface PrFact {
   createdAt: string;
   updatedAt: string;
   draft: boolean;
+  draftUnread?: true;
   head: string;
   base: string;
   headSha: string;
+  state?: string;
+  baseSha?: string;
+  headRepo?: string;
+  baseRepo?: string;
+  queueRequired?: boolean;
+  // Null proves no entry. An omitted field says the queue entry was not read.
+  queueEntry?: string | null;
   // The head commit's committer date; undefined unless the last commit read is the head.
   headAt?: string;
   // The template marker at the PR head: where a template-sync PR takes the fork.
@@ -355,17 +363,20 @@ export interface TemplateProofFact {
   number: number;
   headSha: string;
   baseSha: string;
-  mergeBaseSha: string;
+  mergeBaseSha?: string;
+  pullState?: string;
+  pullRefs?: { head: string; base: string; headRepo: string; baseRepo: string };
   autoMerge?: boolean;
   delta?: TemplateDeltaFile[];
   rules?: {
     codeOwnerReview: boolean;
     dismissStaleReviews: boolean;
     lastPushApproval: boolean;
+    mergeQueueRequired?: boolean;
     strict: boolean;
     requiredChecks: TemplateRequiredCheck[];
   };
-  reviews?: { headSha: string; state: string }[];
+  reviews?: { headSha: string; state: string; reviewer?: number }[];
   checks?: {
     runs: { context: string; conclusion?: string; status: string; appId?: number }[];
     statuses: { context: string; state: string }[];

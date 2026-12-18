@@ -22,6 +22,8 @@ import { pool } from "../util.js";
 
 const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {
   number title url createdAt updatedAt isDraft headRefName baseRefName headRefOid mergeStateStatus reviewDecision
+  state baseRefOid headRepository { nameWithOwner } baseRepository { nameWithOwner }
+  isMergeQueueEnabled mergeQueueEntry { id }
   author { __typename login } authorAssociation
   reviewRequests(first: 5) { totalCount nodes { requestedReviewer { ... on Actor { login } ... on Team { slug } ... on EnterpriseTeam { slug } } } }
   latestReviews(first: 5) { totalCount nodes { author { login } state } }

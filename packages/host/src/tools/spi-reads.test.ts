@@ -88,6 +88,51 @@ const ARGS: Record<string, object> = {
   spi_evidence: { path: "/services/2/home" },
 };
 
+it("reports the recorded template PRs and says when their merge evidence was not read", async () => {
+  const { facts, context, reads } = recorded;
+  const candidates = context.fleet.forks.flatMap(({ repo }) =>
+    (facts.github.data?.repos[repo]?.prs ?? [])
+      .filter(
+        ({ head, labels }) => head.startsWith("template-sync/") || labels.includes("template-sync"),
+      )
+      .map(({ number }) => ({ repo, number })),
+  );
+  expect(candidates.length).toBeGreaterThan(0);
+  const out = await call(
+    "spi_template",
+    {},
+    {
+      ...saved(),
+      actionEvidence: { facts, context, reads },
+    },
+  );
+  expect(out.templatePullRequests).toHaveLength(candidates.length);
+  expect(out.templatePullRequests).toMatchObject(
+    candidates.map((candidate) => ({
+      ...candidate,
+      eligible: false,
+      heldReason: expect.stringContaining("not read"),
+      evidence: "not read",
+    })),
+  );
+  expect(out.templatePrsNotRead).toEqual(context.fleet.forks.map(({ repo }) => repo));
+  const first = candidates[0]?.repo;
+  expect(
+    await call(
+      "spi_template",
+      { service: first },
+      {
+        ...saved(),
+        actionEvidence: { facts, context, reads },
+      },
+    ),
+  ).toMatchObject({
+    templatePullRequests: candidates.filter(({ repo }) => repo === first),
+    templatePrsNotRead: [first],
+  });
+  expect(await call("spi_template")).toMatchObject({ templatePullRequests: "not read" });
+});
+
 describe("SPI read tools over the saved sweep", () => {
   it.each([
     ["spi_brief", (out: never) => expect(out).toMatchObject({ headline: view.briefing.headline })],

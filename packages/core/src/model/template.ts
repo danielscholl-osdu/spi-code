@@ -658,7 +658,7 @@ export function buildTemplate(
   };
 }
 
-export function heldGates(row: TemplateRow): string[] {
+export function heldGates(row: Pick<TemplateRow, "pr" | "failures" | "verdict" | "proof">): string[] {
   const pr = row.pr;
   if (!pr) return [];
   const gates: string[] = [];

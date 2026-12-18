@@ -46,9 +46,16 @@ const prFact = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   draft: z.boolean(),
+  draftUnread: z.literal(true).optional(),
   head: z.string(),
   base: z.string(),
   headSha: z.string(),
+  state: z.string().optional(),
+  baseSha: z.string().optional(),
+  headRepo: z.string().optional(),
+  baseRepo: z.string().optional(),
+  queueRequired: z.boolean().optional(),
+  queueEntry: z.string().nullable().optional(),
   headAt: z.string().optional(),
   headMarker: z.string().optional(),
   mergeState: z.string().optional(),
@@ -355,7 +362,14 @@ const templateFacts = z.object({
       number: z.number(),
       headSha: z.string(),
       baseSha: z.string(),
-      mergeBaseSha: z.string(),
+      mergeBaseSha: z.string().optional(),
+      pullState: z.string().optional(),
+      pullRefs: z.object({
+        head: z.string(),
+        base: z.string(),
+        headRepo: z.string(),
+        baseRepo: z.string(),
+      }).optional(),
       autoMerge: z.boolean().optional(),
       delta: z
         .array(
@@ -373,6 +387,7 @@ const templateFacts = z.object({
           codeOwnerReview: z.boolean(),
           dismissStaleReviews: z.boolean(),
           lastPushApproval: z.boolean(),
+          mergeQueueRequired: z.boolean().optional(),
           strict: z.boolean(),
           requiredChecks: z.array(
             z.object({ context: z.string(), integrationId: z.number().optional() }),
@@ -380,7 +395,7 @@ const templateFacts = z.object({
         })
         .optional(),
       reviews: z
-        .array(z.object({ headSha: z.string(), state: z.string() }))
+        .array(z.object({ headSha: z.string(), state: z.string(), reviewer: z.number().optional() }))
         .optional(),
       checks: z
         .object({
