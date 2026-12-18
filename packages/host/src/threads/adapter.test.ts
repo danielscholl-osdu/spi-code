@@ -1027,6 +1027,36 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
   }
 });
 
+it("invalidates a pending card and frees its fork when the host deletes its thread", async () => {
+  const { runtime } = recordedRuntime();
+  const host = openThreadHost(dependencies(runtime));
+  try {
+    const threadId = host.engine.create({ scope: "service:search" });
+    const nextThreadId = host.engine.create({ scope: "service:search" });
+    const draft = {
+      tool: "sync_template",
+      tier: "change" as const,
+      target: { repo: "Azure/search", label: "Search" },
+      args: { ref: "main" },
+      bindings: [{ name: "ref", value: "main" }],
+    };
+    const result = host.cards.raise({ ...draft, threadId });
+    if (!result.raised) throw new Error("Expected a fresh card.");
+    expect(result.card.state).toBe("pending");
+
+    await host.delete(threadId);
+
+    expect(host.engine.hasThread(threadId)).toBe(false);
+    expect(host.cards.get(result.card.id)?.state).toBe("invalidated");
+    expect(host.cards.raise({ ...draft, threadId: nextThreadId })).toMatchObject({
+      raised: true,
+      card: { state: "pending" },
+    });
+  } finally {
+    await host.stop();
+  }
+});
+
 it("commits journal deletion independently of SDK delete", async () => {
   const remove = vi.spyOn(CopilotClient.prototype, "deleteSession").mockResolvedValue();
   const { runtime } = recordedRuntime();

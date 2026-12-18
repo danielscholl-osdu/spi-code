@@ -384,6 +384,61 @@ it("recovers an unreadable older intent without displacing the newer card holdin
   ).toThrow();
 });
 
+async function raiseAfterRefusal() {
+  const { db, cards, engine } = open();
+  const older = raised(cards, engine.create({ scope: "service:search" }));
+  cards.register(tool, (_card, writes) => {
+    writes.record(input);
+    writes.executing();
+    writes.close({ state: "not applied", outcome: { reason: "refused" } });
+  });
+  await cards.decide(approval(older.threadId, older.id));
+  const newer = raised(cards, engine.create({ scope: "service:search" }));
+  return { db, older, newer };
+}
+
+it("refuses approval but allows decline when recovery restores an older fork hold", async () => {
+  const { db, older, newer } = await raiseAfterRefusal();
+  db.prepare("UPDATE act_intents SET intent_json = '{}', closed_as = NULL WHERE card_id = ?").run(
+    older.id,
+  );
+  const { cards } = await reopen();
+  expect(cards.get(older.id)).toMatchObject({
+    state: "unknown",
+    outcome: { reason: "record inconsistent" },
+  });
+  const execute = vi.fn<CardExecutor>();
+  cards.register(tool, execute);
+
+  expect(await cards.decide(approval(newer.threadId, newer.id))).toMatchObject({
+    decided: false,
+    reason: "Another card still holds this fork.",
+  });
+  expect(cards.get(newer.id)?.state).toBe("pending");
+  expect(await cards.decide(decline(newer.threadId, newer.id))).toMatchObject({
+    decided: true,
+    card: { state: "declined" },
+  });
+  expect(execute).not.toHaveBeenCalled();
+  expect(raise(cards, newer.threadId)).toMatchObject({ raised: false, id: older.id, count: 1 });
+});
+
+it("refuses to commit an approved intent when an older intent now holds the fork", async () => {
+  const { older, newer } = await raiseAfterRefusal();
+  const { db, cards } = await reopen();
+  cards.register(tool, (_card, writes) => {
+    db.prepare("UPDATE act_intents SET closed_as = NULL WHERE card_id = ?").run(older.id);
+    writes.record(input);
+  });
+
+  expect(await cards.decide(approval(newer.threadId, newer.id))).toMatchObject({
+    decided: true,
+    card: { state: "binding failed", outcome: { reason: "Executor stopped before sending." } },
+  });
+  expect(cards.get(older.id)?.state).toBe("not applied");
+  expect(cards.listIntents()).toMatchObject([{ card: { id: older.id }, closedAs: null }]);
+});
+
 it("recovers the card identity from its journal while retaining its canonical hold", async () => {
   const { db, cards, engine } = open();
   const thread = engine.create({ scope: "service:search" });
