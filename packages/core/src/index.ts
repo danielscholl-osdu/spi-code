@@ -19,6 +19,13 @@ export * from "./exec/index.js";
 export * from "./act/index.js";
 export * from "./evidence/index.js";
 export * from "./collect/index.js";
+export {
+  listTemplateDispatchRuns,
+  matchesTemplateDispatch,
+  readDispatchAccount,
+  readTemplateDispatchRun,
+  templateDispatchRunId,
+} from "./collect/template-dispatch-runs.js";
 export { Gh, Glab, GraphqlBudget, type GraphqlBudgetSnapshot } from "./forge.js";
 export * from "./sweep/index.js";
 export * from "./inspect/index.js";
