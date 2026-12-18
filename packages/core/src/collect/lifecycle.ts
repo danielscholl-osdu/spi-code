@@ -240,6 +240,13 @@ export function jobsKey(run: Pick<RunFact, "id" | "attempt">): string {
   return `${run.id}#${run.attempt}`;
 }
 
+function jobsReadWhole(reads: readonly ReadRecord[], repo: string, run: Pick<RunFact, "id" | "attempt">): boolean {
+  const path = `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?`;
+  const listing = reads.filter((r) => r.source === "github" && r.object.startsWith(path));
+  return listing.length > 0 && listing.every((r) =>
+    r.failure === undefined && r.retainedFrom === undefined && r.completeness.kind === "complete");
+}
+
 export async function readRunJobs(
   gh: Gh, state: unknown, repo: string, run: Pick<RunFact, "id" | "attempt">, ctx: CoreContext,
   previous?: LifecycleRead<JobDetail[]>,
@@ -367,6 +374,9 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
         break;
       }
     }
+    const listed = evidence[0];
+    if (!failed && listed && evidence.every((r) => r.completeness.kind === "complete"))
+      data.whole = { ...data.whole, [kind]: listed.observedAt };
     if (failed) {
       const kept = retain(state.lifecycle?.[kind], evidence);
       if (kept) {
@@ -396,7 +406,9 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
             run: settledJobReads(jobs.reads) ? { status: run.status, updatedAt: run.updatedAt } : known?.run,
           };
         }
-        if (kind !== "reset") entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx);
+        if (entry.jobs && jobsReadWhole(runReads, ctx.stackRepo, run))
+          data.jobsWhole = { ...data.jobsWhole, [jobsKey(run)]: run.updatedAt };
+        entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx);
         return { entry, reads: runReads };
       });
       data[kind] = entries.map((r) => r.entry);

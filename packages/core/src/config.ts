@@ -172,6 +172,10 @@ export type LifecycleData<T> = {
   reset?: T;
   // Kinds a failed listing kept from an earlier one, with when that listing was read (null: unknown).
   retainedFrom?: Partial<Record<LifecycleKind, string | null>>;
+  // Kinds this sweep listed whole, with when.
+  whole?: Partial<Record<LifecycleKind, string>>;
+  // Each run attempt ("id#attempt") whose jobs were read whole, with the run's updatedAt then.
+  jobsWhole?: Record<string, string>;
 };
 
 export const HISTORY_DAYS = 21;

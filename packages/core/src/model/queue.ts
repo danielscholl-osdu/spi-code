@@ -27,6 +27,7 @@ import type { RolloutModel } from "./rollout.js";
 import {
   attemptText,
   nothingClears,
+  recoveryUnproven,
   resetsHideReady,
   overdue,
   runName,
@@ -307,7 +308,13 @@ function stackItems(
     stack.maintenance.run;
   const first = stopped[0];
   const last = stack.attempts[stack.attempts.length - 1];
-  if (first && last && stack.deployable.state !== "yes" && !resetsHideReady(stack)) {
+  if (
+    first &&
+    last &&
+    stack.deployable.state !== "yes" &&
+    !resetsHideReady(stack) &&
+    !recoveryUnproven(stack)
+  ) {
     const setter = stack.maintenance.run?.id;
     const effects: Effect[] = stack.attempts
       .filter((a) => a !== last)

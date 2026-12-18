@@ -646,7 +646,7 @@ test("run-job migration requests only obsolete logs, keeping complete and oversi
       return lifecycle()(path);
     },
   );
-  expect(settled.data).toEqual(migrated.data);
+  expect({ ...settled.data, whole: undefined }).toEqual({ ...migrated.data, whole: undefined });
   expect(settled.reads.filter((r) => r.completeness.kind === "cut")).toHaveLength(2);
 });
 
@@ -991,6 +991,39 @@ test("a failed smoke listing keeps the earlier runs and says when they were list
   );
   expect(failed.data.smoke).toEqual([]);
   expect(failed.data.retainedFrom).toEqual({ smoke: listed.toISOString() });
+});
+
+test("whole marks only listings and job lists read whole, each job list at its run's updatedAt", async () => {
+  const read = await replay((gh) => readLifecycle(gh, {}, empty(), context()), lifecycle());
+  expect(read.data.whole).toEqual(
+    Object.fromEntries(
+      ["refresh", "upgrade", "smoke", "sweeper", "reset"].map((k) => [k, NOW.toISOString()]),
+    ),
+  );
+  expect(read.data.jobsWhole).toEqual({ "7#1": rawRun().updated_at });
+  const failedJobs = await replay(
+    (gh) => readLifecycle(gh, {}, empty(), context()),
+    (path) => (path.includes("/jobs?") ? new Error("HTTP 502") : lifecycle()(path)),
+  );
+  expect(failedJobs.data.jobsWhole).toBeUndefined();
+  expect(failedJobs.data.whole?.upgrade).toBe(NOW.toISOString());
+  const failedListing = await replay(
+    (gh) => readLifecycle(gh, {}, empty(), context()),
+    (path) =>
+      path.includes("/workflows/env-upgrade.yml/") ? new Error("HTTP 502") : lifecycle()(path),
+  );
+  expect(failedListing.data.whole).not.toHaveProperty("upgrade");
+  const cut = await replay(
+    (gh) => readLifecycle(gh, {}, empty(), context()),
+    (path) =>
+      path.includes("/jobs?")
+        ? { total: 2, jobs: [rawJob()] }
+        : path.includes("/workflows/smoke.yml/")
+          ? { total: 3, runs: [{ ...rawRun(), id: 8 }] }
+          : lifecycle()(path),
+  );
+  expect(cut.data.whole).not.toHaveProperty("smoke");
+  expect(cut.data.jobsWhole).toBeUndefined();
 });
 
 test("lifecycle pages deduplicate runs and report a non-progressing page as cut", async () => {

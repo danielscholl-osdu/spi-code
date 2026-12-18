@@ -1,0 +1,1402 @@
+{
+  "upgrade": {
+    "run": {
+      "conclusion": "failure",
+      "created_at": "2026-12-18T15:47:19Z",
+      "display_title": "chore(env): bump shared stackVersion to v2.5.0 (#548)",
+      "event": "push",
+      "head_branch": "main",
+      "head_sha": "a2e7165da4a1b7ccfae62110d1938d898615f8db",
+      "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974",
+      "id": 50330455974,
+      "name": "Environment Upgrade",
+      "path": ".github/workflows/env-upgrade.yml",
+      "run_attempt": 2,
+      "status": "completed",
+      "updated_at": "2026-12-18T17:46:31Z"
+    },
+    "jobs": {
+      "jobs": [
+        {
+          "completed_at": "2026-12-18T15:47:51Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974/job/155298579303",
+          "id": 155298579303,
+          "name": "declare",
+          "run_attempt": 2,
+          "started_at": "2026-12-18T15:47:41Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T15:47:43Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T15:47:41Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:46Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 2,
+              "started_at": "2026-12-18T15:47:43Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:47Z",
+              "conclusion": "success",
+              "name": "Set up uv + Python",
+              "number": 3,
+              "started_at": "2026-12-18T15:47:46Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:49Z",
+              "conclusion": "success",
+              "name": "Validate and export declaration",
+              "number": 4,
+              "started_at": "2026-12-18T15:47:47Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:49Z",
+              "conclusion": "success",
+              "name": "Detect first activation",
+              "number": 5,
+              "started_at": "2026-12-18T15:47:49Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:49Z",
+              "conclusion": "success",
+              "name": "Gate on declaration presence and first activation",
+              "number": 6,
+              "started_at": "2026-12-18T15:47:49Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:49Z",
+              "conclusion": "success",
+              "name": "Post Set up uv + Python",
+              "number": 11,
+              "started_at": "2026-12-18T15:47:49Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:49Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 12,
+              "started_at": "2026-12-18T15:47:49Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:47:49Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 13,
+              "started_at": "2026-12-18T15:47:49Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T17:46:31Z",
+          "conclusion": "failure",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974/job/155298579877",
+          "id": 155298579877,
+          "name": "provision",
+          "run_attempt": 2,
+          "started_at": "2026-12-18T16:50:45Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T16:50:49Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T16:50:46Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:50:51Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 2,
+              "started_at": "2026-12-18T16:50:49Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:50:51Z",
+              "conclusion": "success",
+              "name": "Install kubectl",
+              "number": 3,
+              "started_at": "2026-12-18T16:50:51Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:50:52Z",
+              "conclusion": "success",
+              "name": "Install kubelogin",
+              "number": 4,
+              "started_at": "2026-12-18T16:50:51Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:50:53Z",
+              "conclusion": "success",
+              "name": "Install Helm",
+              "number": 5,
+              "started_at": "2026-12-18T16:50:52Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:50:54Z",
+              "conclusion": "success",
+              "name": "Install Flux CLI",
+              "number": 6,
+              "started_at": "2026-12-18T16:50:53Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:50:58Z",
+              "conclusion": "success",
+              "name": "Install Bicep CLI",
+              "number": 7,
+              "started_at": "2026-12-18T16:50:54Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:51:00Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 8,
+              "started_at": "2026-12-18T16:50:58Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:51:02Z",
+              "conclusion": "success",
+              "name": "Pre-cache Azure tokens and resolve deployer OID",
+              "number": 9,
+              "started_at": "2026-12-18T16:51:00Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T16:51:08Z",
+              "conclusion": "success",
+              "name": "Install exact release wheel",
+              "number": 10,
+              "started_at": "2026-12-18T16:51:02Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:46:01Z",
+              "conclusion": "failure",
+              "name": "spi up",
+              "number": 11,
+              "started_at": "2026-12-18T16:51:08Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:46:26Z",
+              "conclusion": "success",
+              "name": "Capture diagnostics on failure",
+              "number": 12,
+              "started_at": "2026-12-18T17:46:01Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:46:27Z",
+              "conclusion": "success",
+              "name": "Upload diagnostics artifact",
+              "number": 13,
+              "started_at": "2026-12-18T17:46:26Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:46:28Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 25,
+              "started_at": "2026-12-18T17:46:27Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:46:28Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 26,
+              "started_at": "2026-12-18T17:46:28Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:46:28Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 27,
+              "started_at": "2026-12-18T17:46:28Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T15:48:03Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974/job/155298581285",
+          "id": 155298581285,
+          "name": "verify-release",
+          "run_attempt": 2,
+          "started_at": "2026-12-18T15:47:59Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T15:48:00Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T15:48:00Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:01Z",
+              "conclusion": "success",
+              "name": "Verify the release and wheel asset exist",
+              "number": 2,
+              "started_at": "2026-12-18T15:48:01Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:01Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 3,
+              "started_at": "2026-12-18T15:48:01Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T15:49:23Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974/job/155298581314",
+          "id": 155298581314,
+          "name": "quiesce-existing-environment",
+          "run_attempt": 2,
+          "started_at": "2026-12-18T15:48:40Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T15:48:44Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T15:48:41Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:45Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 2,
+              "started_at": "2026-12-18T15:48:44Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:46Z",
+              "conclusion": "success",
+              "name": "Install kubectl",
+              "number": 3,
+              "started_at": "2026-12-18T15:48:45Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:46Z",
+              "conclusion": "success",
+              "name": "Install kubelogin",
+              "number": 4,
+              "started_at": "2026-12-18T15:48:46Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:47Z",
+              "conclusion": "success",
+              "name": "Install Flux CLI",
+              "number": 5,
+              "started_at": "2026-12-18T15:48:46Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:54Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 6,
+              "started_at": "2026-12-18T15:48:47Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:56Z",
+              "conclusion": "success",
+              "name": "Pre-cache Azure tokens",
+              "number": 7,
+              "started_at": "2026-12-18T15:48:54Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:07Z",
+              "conclusion": "success",
+              "name": "Install exact release wheel",
+              "number": 8,
+              "started_at": "2026-12-18T15:48:56Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:10Z",
+              "conclusion": "success",
+              "name": "Connect for deployment-state detection",
+              "number": 9,
+              "started_at": "2026-12-18T15:49:07Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:11Z",
+              "conclusion": "success",
+              "name": "Detect initialized deployment",
+              "number": 10,
+              "started_at": "2026-12-18T15:49:10Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:14Z",
+              "conclusion": "success",
+              "name": "spi connect",
+              "number": 11,
+              "started_at": "2026-12-18T15:49:11Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:17Z",
+              "conclusion": "success",
+              "name": "Set maintenance",
+              "number": 12,
+              "started_at": "2026-12-18T15:49:14Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:18Z",
+              "conclusion": "success",
+              "name": "Snapshot image lock",
+              "number": 13,
+              "started_at": "2026-12-18T15:49:17Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:19Z",
+              "conclusion": "success",
+              "name": "Upload image lock snapshot",
+              "number": 14,
+              "started_at": "2026-12-18T15:49:18Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:19Z",
+              "conclusion": "skipped",
+              "name": "Capture diagnostics on failure",
+              "number": 15,
+              "started_at": "2026-12-18T15:49:19Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:19Z",
+              "conclusion": "skipped",
+              "name": "Upload diagnostics artifact",
+              "number": 16,
+              "started_at": "2026-12-18T15:49:19Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:20Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 31,
+              "started_at": "2026-12-18T15:49:19Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:20Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 32,
+              "started_at": "2026-12-18T15:49:20Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:49:20Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 33,
+              "started_at": "2026-12-18T15:49:20Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T15:48:28Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974/job/155298581647",
+          "id": 155298581647,
+          "name": "detect-existing-environment",
+          "run_attempt": 2,
+          "started_at": "2026-12-18T15:48:16Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T15:48:17Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T15:48:16Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:23Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 2,
+              "started_at": "2026-12-18T15:48:17Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:26Z",
+              "conclusion": "success",
+              "name": "Detect existing resource group and AKS cluster",
+              "number": 3,
+              "started_at": "2026-12-18T15:48:23Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:27Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 6,
+              "started_at": "2026-12-18T15:48:26Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T15:48:27Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 7,
+              "started_at": "2026-12-18T15:48:27Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T17:46:31Z",
+          "conclusion": "skipped",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50330455974/job/155335154691",
+          "id": 155335154691,
+          "name": "verify",
+          "run_attempt": 2,
+          "started_at": "2026-12-18T17:46:31Z",
+          "status": "completed",
+          "steps": []
+        }
+      ],
+      "total": 6
+    }
+  },
+  "reset": {
+    "run": {
+      "conclusion": "success",
+      "created_at": "2026-12-18T17:56:53Z",
+      "display_title": "Environment Reset",
+      "event": "workflow_dispatch",
+      "head_branch": "main",
+      "head_sha": "f79f0d9b0b078b379bd236a186ee592dfeb183b0",
+      "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656",
+      "id": 50354959656,
+      "name": "Environment Reset",
+      "path": ".github/workflows/env-reset.yml",
+      "run_attempt": 1,
+      "status": "completed",
+      "updated_at": "2026-12-18T19:22:02Z"
+    },
+    "jobs": {
+      "jobs": [
+        {
+          "completed_at": "2026-12-18T17:57:13Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155341776677",
+          "id": 155341776677,
+          "name": "declare",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T17:57:03Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T17:57:05Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T17:57:03Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:06Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 2,
+              "started_at": "2026-12-18T17:57:05Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:07Z",
+              "conclusion": "success",
+              "name": "Set up uv + Python",
+              "number": 3,
+              "started_at": "2026-12-18T17:57:06Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:11Z",
+              "conclusion": "success",
+              "name": "Validate and export declaration",
+              "number": 4,
+              "started_at": "2026-12-18T17:57:07Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:11Z",
+              "conclusion": "success",
+              "name": "Gate on declaration presence and confirmation",
+              "number": 5,
+              "started_at": "2026-12-18T17:57:11Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:11Z",
+              "conclusion": "success",
+              "name": "Post Set up uv + Python",
+              "number": 9,
+              "started_at": "2026-12-18T17:57:11Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:11Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 10,
+              "started_at": "2026-12-18T17:57:11Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:11Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 11,
+              "started_at": "2026-12-18T17:57:11Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T17:57:30Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155341989904",
+          "id": 155341989904,
+          "name": "verify-release",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T17:57:25Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T17:57:25Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T17:57:25Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:28Z",
+              "conclusion": "success",
+              "name": "Verify the release and wheel asset exist",
+              "number": 2,
+              "started_at": "2026-12-18T17:57:26Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:28Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 3,
+              "started_at": "2026-12-18T17:57:28Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T17:58:00Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155342149352",
+          "id": 155342149352,
+          "name": "detect-existing-environment",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T17:57:42Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T17:57:44Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T17:57:43Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:51Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 2,
+              "started_at": "2026-12-18T17:57:44Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:56Z",
+              "conclusion": "success",
+              "name": "Detect existing resource group and AKS cluster",
+              "number": 3,
+              "started_at": "2026-12-18T17:57:51Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:56Z",
+              "conclusion": "success",
+              "name": "Require the retained tags to match the declaration",
+              "number": 4,
+              "started_at": "2026-12-18T17:57:56Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:57Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 8,
+              "started_at": "2026-12-18T17:57:56Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:57:57Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 9,
+              "started_at": "2026-12-18T17:57:57Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T18:07:02Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155342460669",
+          "id": 155342460669,
+          "name": "quiesce-and-drain",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T17:58:10Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T17:58:12Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T17:58:11Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:13Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 2,
+              "started_at": "2026-12-18T17:58:12Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:14Z",
+              "conclusion": "success",
+              "name": "Install kubectl",
+              "number": 3,
+              "started_at": "2026-12-18T17:58:13Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:14Z",
+              "conclusion": "success",
+              "name": "Install kubelogin",
+              "number": 4,
+              "started_at": "2026-12-18T17:58:14Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:15Z",
+              "conclusion": "success",
+              "name": "Install Flux CLI",
+              "number": 5,
+              "started_at": "2026-12-18T17:58:14Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:21Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 6,
+              "started_at": "2026-12-18T17:58:15Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:22Z",
+              "conclusion": "success",
+              "name": "Pre-cache Azure tokens",
+              "number": 7,
+              "started_at": "2026-12-18T17:58:21Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:30Z",
+              "conclusion": "success",
+              "name": "Install exact release wheel",
+              "number": 8,
+              "started_at": "2026-12-18T17:58:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:31Z",
+              "conclusion": "success",
+              "name": "Connect for deployment-state detection",
+              "number": 9,
+              "started_at": "2026-12-18T17:58:30Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:33Z",
+              "conclusion": "success",
+              "name": "Detect initialized deployment",
+              "number": 10,
+              "started_at": "2026-12-18T17:58:31Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:37Z",
+              "conclusion": "success",
+              "name": "spi connect",
+              "number": 11,
+              "started_at": "2026-12-18T17:58:33Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T17:58:40Z",
+              "conclusion": "success",
+              "name": "Set maintenance",
+              "number": 12,
+              "started_at": "2026-12-18T17:58:37Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:06:57Z",
+              "conclusion": "success",
+              "name": "Sweep stale pins and drain fork deploys",
+              "number": 13,
+              "started_at": "2026-12-18T17:58:40Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:06:58Z",
+              "conclusion": "success",
+              "name": "Snapshot image lock",
+              "number": 14,
+              "started_at": "2026-12-18T18:06:57Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:06:59Z",
+              "conclusion": "success",
+              "name": "Upload image lock snapshot",
+              "number": 15,
+              "started_at": "2026-12-18T18:06:58Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:06:59Z",
+              "conclusion": "skipped",
+              "name": "Capture diagnostics on failure",
+              "number": 16,
+              "started_at": "2026-12-18T18:06:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:06:59Z",
+              "conclusion": "skipped",
+              "name": "Upload diagnostics artifact",
+              "number": 17,
+              "started_at": "2026-12-18T18:06:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:00Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 33,
+              "started_at": "2026-12-18T18:06:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:00Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 34,
+              "started_at": "2026-12-18T18:07:00Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:00Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 35,
+              "started_at": "2026-12-18T18:07:00Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T18:22:11Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155348266729",
+          "id": 155348266729,
+          "name": "teardown",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T18:07:14Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T18:07:15Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T18:07:14Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:15Z",
+              "conclusion": "success",
+              "name": "Require detection and drain from this attempt",
+              "number": 2,
+              "started_at": "2026-12-18T18:07:15Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:16Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 3,
+              "started_at": "2026-12-18T18:07:15Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:22Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 4,
+              "started_at": "2026-12-18T18:07:16Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:23Z",
+              "conclusion": "success",
+              "name": "Pre-cache Azure tokens",
+              "number": 5,
+              "started_at": "2026-12-18T18:07:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:07:31Z",
+              "conclusion": "success",
+              "name": "Install exact release wheel",
+              "number": 6,
+              "started_at": "2026-12-18T18:07:23Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:05Z",
+              "conclusion": "success",
+              "name": "spi down",
+              "number": 7,
+              "started_at": "2026-12-18T18:07:31Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:08Z",
+              "conclusion": "success",
+              "name": "Confirm only managed identities remain",
+              "number": 8,
+              "started_at": "2026-12-18T18:22:05Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:08Z",
+              "conclusion": "skipped",
+              "name": "Report remaining inventory on failure",
+              "number": 9,
+              "started_at": "2026-12-18T18:22:08Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:08Z",
+              "conclusion": "skipped",
+              "name": "Capture diagnostics on failure",
+              "number": 10,
+              "started_at": "2026-12-18T18:22:08Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:08Z",
+              "conclusion": "skipped",
+              "name": "Upload diagnostics artifact",
+              "number": 11,
+              "started_at": "2026-12-18T18:22:08Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:09Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 21,
+              "started_at": "2026-12-18T18:22:08Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:09Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 22,
+              "started_at": "2026-12-18T18:22:09Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:09Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 23,
+              "started_at": "2026-12-18T18:22:09Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T18:52:24Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155358011428",
+          "id": 155358011428,
+          "name": "provision",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T18:22:21Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T18:22:23Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T18:22:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:23Z",
+              "conclusion": "success",
+              "name": "Require teardown from this attempt",
+              "number": 2,
+              "started_at": "2026-12-18T18:22:23Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:24Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 3,
+              "started_at": "2026-12-18T18:22:23Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:25Z",
+              "conclusion": "success",
+              "name": "Set up uv + Python",
+              "number": 4,
+              "started_at": "2026-12-18T18:22:24Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:28Z",
+              "conclusion": "success",
+              "name": "Read the declaration main holds now",
+              "number": 5,
+              "started_at": "2026-12-18T18:22:25Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:29Z",
+              "conclusion": "success",
+              "name": "Install kubectl",
+              "number": 6,
+              "started_at": "2026-12-18T18:22:28Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:30Z",
+              "conclusion": "success",
+              "name": "Install kubelogin",
+              "number": 7,
+              "started_at": "2026-12-18T18:22:29Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:30Z",
+              "conclusion": "success",
+              "name": "Install Helm",
+              "number": 8,
+              "started_at": "2026-12-18T18:22:30Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:33Z",
+              "conclusion": "success",
+              "name": "Install Flux CLI",
+              "number": 9,
+              "started_at": "2026-12-18T18:22:30Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:43Z",
+              "conclusion": "success",
+              "name": "Install Bicep CLI",
+              "number": 10,
+              "started_at": "2026-12-18T18:22:33Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:45Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 11,
+              "started_at": "2026-12-18T18:22:43Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:49Z",
+              "conclusion": "success",
+              "name": "Pre-cache Azure tokens and resolve deployer OID",
+              "number": 12,
+              "started_at": "2026-12-18T18:22:45Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:22:52Z",
+              "conclusion": "success",
+              "name": "Install exact release wheel",
+              "number": 13,
+              "started_at": "2026-12-18T18:22:49Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:22Z",
+              "conclusion": "success",
+              "name": "spi up",
+              "number": 14,
+              "started_at": "2026-12-18T18:22:52Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:22Z",
+              "conclusion": "skipped",
+              "name": "Capture diagnostics on failure",
+              "number": 15,
+              "started_at": "2026-12-18T18:52:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:22Z",
+              "conclusion": "skipped",
+              "name": "Upload diagnostics artifact",
+              "number": 16,
+              "started_at": "2026-12-18T18:52:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:22Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 30,
+              "started_at": "2026-12-18T18:52:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:23Z",
+              "conclusion": "success",
+              "name": "Post Set up uv + Python",
+              "number": 31,
+              "started_at": "2026-12-18T18:52:22Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:23Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 32,
+              "started_at": "2026-12-18T18:52:23Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:23Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 33,
+              "started_at": "2026-12-18T18:52:23Z",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "completed_at": "2026-12-18T19:22:02Z",
+          "conclusion": "success",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/50354959656/job/155377231416",
+          "id": 155377231416,
+          "name": "verify",
+          "run_attempt": 1,
+          "started_at": "2026-12-18T18:52:36Z",
+          "status": "completed",
+          "steps": [
+            {
+              "completed_at": "2026-12-18T18:52:38Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "started_at": "2026-12-18T18:52:37Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:39Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 2,
+              "started_at": "2026-12-18T18:52:38Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:39Z",
+              "conclusion": "success",
+              "name": "Install kubectl",
+              "number": 3,
+              "started_at": "2026-12-18T18:52:39Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:40Z",
+              "conclusion": "success",
+              "name": "Install kubelogin",
+              "number": 4,
+              "started_at": "2026-12-18T18:52:39Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:42Z",
+              "conclusion": "success",
+              "name": "Install Flux CLI",
+              "number": 5,
+              "started_at": "2026-12-18T18:52:40Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:45Z",
+              "conclusion": "success",
+              "name": "Azure login (OIDC)",
+              "number": 6,
+              "started_at": "2026-12-18T18:52:42Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:46Z",
+              "conclusion": "success",
+              "name": "Pre-cache Azure tokens",
+              "number": 7,
+              "started_at": "2026-12-18T18:52:45Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:53Z",
+              "conclusion": "success",
+              "name": "Install exact release wheel",
+              "number": 8,
+              "started_at": "2026-12-18T18:52:46Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:58Z",
+              "conclusion": "success",
+              "name": "spi connect",
+              "number": 9,
+              "started_at": "2026-12-18T18:52:53Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:52:59Z",
+              "conclusion": "success",
+              "name": "Keep kubectl on a renewable federated login",
+              "number": 10,
+              "started_at": "2026-12-18T18:52:58Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T18:53:01Z",
+              "conclusion": "success",
+              "name": "Resolve the deployed source revision",
+              "number": 11,
+              "started_at": "2026-12-18T18:52:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:32Z",
+              "conclusion": "success",
+              "name": "Wait for Flux Kustomizations to be Ready",
+              "number": 12,
+              "started_at": "2026-12-18T18:53:01Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:34Z",
+              "conclusion": "success",
+              "name": "Renew Azure login (OIDC)",
+              "number": 13,
+              "started_at": "2026-12-18T19:15:32Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:35Z",
+              "conclusion": "success",
+              "name": "Acceptance probe (gateway reachable)",
+              "number": 14,
+              "started_at": "2026-12-18T19:15:34Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:36Z",
+              "conclusion": "success",
+              "name": "Acceptance probe (HTTPS terminates)",
+              "number": 15,
+              "started_at": "2026-12-18T19:15:35Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:38Z",
+              "conclusion": "success",
+              "name": "Verify deployed stack matches the declaration",
+              "number": 16,
+              "started_at": "2026-12-18T19:15:36Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:41Z",
+              "conclusion": "success",
+              "name": "Clear maintenance",
+              "number": 17,
+              "started_at": "2026-12-18T19:15:38Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:15:43Z",
+              "conclusion": "success",
+              "name": "Require deployable status",
+              "number": 18,
+              "started_at": "2026-12-18T19:15:41Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:21:59Z",
+              "conclusion": "success",
+              "name": "Load default datasets",
+              "number": 19,
+              "started_at": "2026-12-18T19:15:43Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:21:59Z",
+              "conclusion": "skipped",
+              "name": "Capture diagnostics on failure",
+              "number": 20,
+              "started_at": "2026-12-18T19:21:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:21:59Z",
+              "conclusion": "skipped",
+              "name": "Upload diagnostics artifact",
+              "number": 21,
+              "started_at": "2026-12-18T19:21:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:22:00Z",
+              "conclusion": "success",
+              "name": "Post Renew Azure login (OIDC)",
+              "number": 40,
+              "started_at": "2026-12-18T19:21:59Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:22:01Z",
+              "conclusion": "success",
+              "name": "Post Azure login (OIDC)",
+              "number": 41,
+              "started_at": "2026-12-18T19:22:00Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:22:01Z",
+              "conclusion": "success",
+              "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "number": 42,
+              "started_at": "2026-12-18T19:22:01Z",
+              "status": "completed"
+            },
+            {
+              "completed_at": "2026-12-18T19:22:01Z",
+              "conclusion": "success",
+              "name": "Complete job",
+              "number": 43,
+              "started_at": "2026-12-18T19:22:01Z",
+              "status": "completed"
+            }
+          ]
+        }
+      ],
+      "total": 7
+    }
+  },
+  "declaration": {
+    "sha": "f79f0d9b0b078b379bd236a186ee592dfeb183b0",
+    "response": {
+      "text": "env: shared\nstackVersion: v2.5.0\nprofile: core\nlocation: westus3\ningressMode: azure\nnameSuffix: a43c7\nforks:\n  - service: partition\n    repo: Azure/osdu-spi-partition\n    canonicalSource: fork\n  - service: entitlements\n    repo: Azure/osdu-spi-entitlements\n    canonicalSource: fork\n  - service: legal\n    repo: Azure/osdu-spi-legal\n    canonicalSource: fork\n  - service: schema\n    repo: Azure/osdu-spi-schema\n    canonicalSource: fork\n  - service: file\n    repo: Azure/osdu-spi-file\n    canonicalSource: fork\n  - service: storage\n    repo: Azure/osdu-spi-storage\n    canonicalSource: fork\n  - service: indexer\n    repo: Azure/osdu-spi-indexer\n    canonicalSource: fork\n  - service: search\n    repo: Azure/osdu-spi-search\n    canonicalSource: fork\n  - service: workflow\n    repo: Azure/osdu-spi-workflow\n    canonicalSource: fork\n  - service: indexer-queue\n    repo: Azure/osdu-spi-indexer-queue\n    canonicalSource: fork\n  - service: unit\n    repo: Azure/osdu-spi-unit\n    canonicalSource: fork\n  - service: crs-catalog\n    repo: Azure/osdu-spi-crs-catalog\n    canonicalSource: fork\n  - service: crs-conversion\n    repo: Azure/osdu-spi-crs-conversion\n    canonicalSource: fork\n  - service: dataset\n    repo: Azure/osdu-spi-dataset\n    canonicalSource: fork\n  - service: secret\n    repo: Azure/osdu-spi-secret\n    canonicalSource: fork\n  - service: register\n    repo: Azure/osdu-spi-register\n    canonicalSource: fork\n  - service: notification\n    repo: Azure/osdu-spi-notification\n    canonicalSource: fork\nresources:\n  postgres:\n    walStorage: 8Gi\n"
+    }
+  },
+  "annotations": {
+    "job": 155298579877,
+    "rows": [
+      {
+        "level": "failure",
+        "message": "Process completed with exit code 1.",
+        "title": ""
+      }
+    ]
+  },
+  "logExcerpt": "2026-12-18T17:45:51.5564672Z \n2026-12-18T17:45:51.5564797Z Configuring secrets...\n2026-12-18T17:45:52.1739672Z   Seed secret 'spi-secrets' exists, reusing seed values\n2026-12-18T17:46:01.0134524Z   Failed to apply secret osdu/indexer-elastic-secret: Error: failed to get \n2026-12-18T17:46:01.0135053Z token: expected an empty error but received: AzureCLICredential: ERROR: \n2026-12-18T17:46:01.0135486Z AADSTS700024: Client assertion is not within its valid time range. Current time:\n2026-12-18T17:46:01.0136029Z 2026-12-18T17:46:00.6870668Z, assertion valid from 2026-12-18T16:50:59.0000000Z,\n2026-12-18T17:46:01.0136500Z expiry time of assertion 2026-12-18T16:55:59.0000000Z. Review the documentation \n2026-12-18T17:46:01.0144059Z Deployment failed: \n2026-12-18T17:46:01.0620214Z ##[error]Process completed with exit code 1."
+}

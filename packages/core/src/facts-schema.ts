@@ -595,6 +595,8 @@ const schema = z.strictObject({
     refresh: z.array(lifecycleRun), upgrade: z.array(lifecycleRun), sweeper: z.array(lifecycleRun),
     smoke: z.array(lifecycleRun).optional(), reset: z.array(lifecycleRun).optional(),
     retainedFrom: z.partialRecord(lifecycleKind, z.string().nullable()).optional(),
+    whole: z.partialRecord(lifecycleKind, z.string()).optional(),
+    jobsWhole: z.record(z.string(), z.string()).optional(),
   })),
   details: measured(z.record(z.string(), jobDetail)),
   upstream: measured(z.record(z.string(), upstreamFact)),

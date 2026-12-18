@@ -12,7 +12,13 @@ import { createContext, defaultContext } from "../src/context";
 import type { Facts, JobDetail, LifecycleRun } from "../src/facts";
 import { inspectItem } from "../src/inspect/item";
 import { buildModel, type Model } from "../src/model/index";
-import { heldText, overdue, usualText } from "../src/model/stack";
+import {
+  heldText,
+  overdue,
+  RECOVERY_UNPROVEN,
+  recoveryUnproven,
+  usualText,
+} from "../src/model/stack";
 import { environmentReading } from "../src/readings/environment";
 import { settled } from "./flow-states";
 import { FIXTURE_NOW, fixtureFacts } from "./harness";
@@ -827,16 +833,274 @@ describe("a failed refresh while a run is in flight", () => {
   });
 });
 
-test("a green reset after a failed refresh leaves attempts and readiness as they were", () => {
-  const cleared = reset(
-    [...declared(), drained(), job("verify", 600, 640, [["Clear maintenance", "success"]])],
-    { status: "completed", conclusion: "success", updatedAt: at(650) },
+const clearedReset = (
+  over: Partial<LifecycleRun> = {},
+  verify = job("verify", 600, 640, [["Clear maintenance", "success"]]),
+) =>
+  reset([...declared(), drained(), verify], {
+    status: "completed",
+    conclusion: "success",
+    updatedAt: at(650),
+    ...over,
+  });
+
+/** Every listing read whole after the reset ended, and every run's jobs read whole at its updatedAt. */
+function wholeReads(facts: Facts, listedAt = at(700)): Facts {
+  const data = lifecycle(facts);
+  data.whole = { refresh: listedAt, upgrade: listedAt, reset: listedAt };
+  data.jobsWhole = Object.fromEntries(
+    [...data.refresh, ...data.upgrade, ...(data.reset ?? [])].map((run) => [
+      `${run.id}#${run.attempt}`,
+      run.updatedAt,
+    ]),
   );
-  const { stack } = project(failedThen([cleared])).model;
-  expect(stack.maintenance.state).toBe("clear");
-  expect(stack.attempts.map(({ run }) => run.id)).toEqual([900]);
-  expect(stack.deployable).toEqual({
-    state: "unknown",
-    reason: "no lifecycle run in the window says",
+  return facts;
+}
+
+function recovery(facts: Facts) {
+  const { model, items } = project(facts);
+  return {
+    stack: model.stack,
+    item: items.find(({ id }) => id === "stack:900"),
+    rows: environmentLines(today(facts).lines),
+  };
+}
+
+describe("a green reset after a failed refresh", () => {
+  test("proven by whole reads, it supersedes the failure: ready, no item, no Blocked row", () => {
+    const { stack, item, rows } = recovery(wholeReads(failedThen([clearedReset()])));
+    expect(stack.attempts).toEqual([]);
+    expect(stack.deployable.state).toBe("yes");
+    expect(item).toBeUndefined();
+    expect(rows).toEqual([]);
+  });
+
+  test.each<[string, (facts: Facts) => Facts]>([
+    ["no listing read whole", (facts) => facts],
+    ["the refresh listing retained", (facts) => retained(wholeReads(facts), "refresh")],
+    [
+      "the reset listing read before the reset ended",
+      (facts) => {
+        const data = lifecycle(wholeReads(facts));
+        data.whole = { ...data.whole, reset: at(640) };
+        return facts;
+      },
+    ],
+    [
+      "the reset's jobs read at an older updatedAt",
+      (facts) => {
+        const data = lifecycle(wholeReads(facts));
+        data.jobsWhole = { ...data.jobsWhole, [`${46_298_877_101}#1`]: at(600) };
+        return facts;
+      },
+    ],
+    [
+      "a later green reset whose jobs were not read whole",
+      (facts) => {
+        lifecycle(wholeReads(facts)).reset?.unshift(
+          reset(
+            [
+              job("declare", 661, 690, [
+                ["Gate on declaration presence and confirmation", "success"],
+              ]),
+            ],
+            {
+              id: 46_298_877_150,
+              createdAt: at(660),
+              updatedAt: at(690),
+              status: "completed",
+              conclusion: "success",
+            },
+          ),
+        );
+        return facts;
+      },
+    ],
+    [
+      "a later reset that failed and set nothing",
+      (facts) => {
+        const data = lifecycle(facts);
+        data.reset?.unshift(
+          reset(
+            [
+              job("declare", 700, 710, [
+                ["Gate on declaration presence and confirmation", "failure"],
+              ]),
+            ],
+            {
+              id: 46_298_877_200,
+              createdAt: at(695),
+              updatedAt: at(710),
+              status: "completed",
+              conclusion: "failure",
+            },
+          ),
+        );
+        return wholeReads(facts, at(720));
+      },
+    ],
+  ])("with %s, the failure stays away but readiness is not claimed", (_, prove) => {
+    const { stack, item, rows } = recovery(prove(failedThen([clearedReset()])));
+    expect(stack.attempts).toEqual([]);
+    expect(stack.deployable).toEqual({ state: "unknown", reason: RECOVERY_UNPROVEN });
+    expect(recoveryUnproven(stack)).toBe(true);
+    expect(item).toBeUndefined();
+    expect(rows).toEqual([]);
+  });
+
+  test("a later cancelled refresh that set nothing stays an attempt but files no item while unproven", () => {
+    const facts = failedThen(
+      [clearedReset()],
+      [
+        stopped({
+          createdAt: at(660),
+          updatedAt: at(690),
+          conclusion: "cancelled",
+          jobs: [job("refresh", 661, 690, [["spi reconcile", "cancelled"]])],
+        }),
+      ],
+    );
+    const unproven = recovery(facts);
+    expect(unproven.stack.attempts.map(({ run }) => run.id)).toEqual([901]);
+    expect(unproven.stack.deployable.reason).toBe(RECOVERY_UNPROVEN);
+    expect(environmentLines(today(facts).lines)).toEqual([]);
+    expect(project(facts).model.queue.items.filter(({ kind }) => kind === "stack")).toEqual([]);
+    expect(recovery(wholeReads(facts)).stack.deployable.state).toBe("yes");
+  });
+
+  test.each<[string, () => Facts]>([
+    ["the reset failed", () => failedThen([ended("failure")])],
+    [
+      "the reset is green with Clear maintenance skipped",
+      () =>
+        failedThen([clearedReset({}, job("verify", 600, 640, [["Clear maintenance", "skipped"]]))]),
+    ],
+    [
+      "the reset's Clear maintenance has no end",
+      () =>
+        failedThen([
+          clearedReset(
+            {},
+            {
+              ...job("verify", 600, 640, [["Clear maintenance", "success"]]),
+              steps: [
+                {
+                  number: 1,
+                  name: "Clear maintenance",
+                  status: "completed",
+                  conclusion: "success",
+                  startedAt: at(600),
+                },
+              ],
+            },
+          ),
+        ]),
+    ],
+    [
+      "the reset cleared maintenance and then failed",
+      () =>
+        failedThen([
+          clearedReset(
+            { conclusion: "failure" },
+            job("verify", 600, 640, [
+              ["Clear maintenance", "success", 600, 610],
+              ["Require deployable status", "failure", 610, 640],
+            ]),
+          ),
+        ]),
+    ],
+    [
+      "the reset started before the failure ended",
+      () => failedThen([clearedReset()], [], { updatedAt: at(30), jobs: [failedJob(-115, 30)] }),
+    ],
+    [
+      "the reset was dispatched before the failure",
+      () => failedThen([clearedReset({ createdAt: at(-200) })]),
+    ],
+    [
+      "the failure was re-run and ended after the reset started",
+      () => failedThen([clearedReset()], [], rerun(590, 600)),
+    ],
+    ...UNPROVEN.map(([name, build]): [string, () => Facts] => [
+      name,
+      () => build([clearedReset()]),
+    ]),
+  ])("when %s, the failure stands as on main", (_, build) => {
+    const { stack, item, rows } = recovery(wholeReads(build()));
+    expect(stack.attempts.map(({ run }) => run.id)).toContain(900);
+    expect(stack.deployable.state).not.toBe("yes");
+    expect(stack.deployable.reason).not.toBe(RECOVERY_UNPROVEN);
+    expect(item).toBeDefined();
+    expect(rows).toMatchObject([{ section: "blocked" }]);
+  });
+
+  test("a later cancelled refresh that started before the clear ended leaves readiness unproven", () => {
+    const facts = failedThen(
+      [clearedReset()],
+      [
+        stopped({
+          createdAt: at(590),
+          updatedAt: at(690),
+          conclusion: "cancelled",
+          jobs: [job("refresh", 595, 690, [["spi reconcile", "cancelled"]])],
+        }),
+      ],
+    );
+    const { stack, item, rows } = recovery(wholeReads(facts));
+    expect(stack.attempts.map(({ run }) => run.id)).toEqual([901]);
+    expect(stack.deployable.reason).toBe(RECOVERY_UNPROVEN);
+    expect(item).toBeUndefined();
+    expect(rows).toEqual([]);
+  });
+
+  test("after only a cancelled refresh it reads ready as on main, whole reads or not", () => {
+    const facts = failedThen([clearedReset()], [], { conclusion: "cancelled" });
+    expect(recovery(facts).stack.deployable.state).toBe("yes");
+    expect(recovery(wholeReads(facts)).stack.deployable.state).toBe("yes");
+  });
+
+  test("a later failed refresh stands under its own id, and the superseded one stays away", () => {
+    const facts = wholeReads(
+      failedThen(
+        [clearedReset()],
+        [
+          stopped({
+            createdAt: at(660),
+            updatedAt: at(690),
+            conclusion: "failure",
+            jobs: [failedJob(661, 690)],
+          }),
+        ],
+      ),
+    );
+    const { model, items } = project(facts);
+    expect(model.stack.attempts.map(({ run }) => run.id)).toEqual([901]);
+    expect(items.map(({ id }) => id)).toContain("stack:901");
+    expect(items.map(({ id }) => id)).not.toContain("stack:900");
+  });
+
+  test.each<[string, (facts: Facts) => Facts]>([
+    [
+      "a refresh in flight after it",
+      (facts) => {
+        lifecycle(facts).refresh.unshift({
+          ...(lifecycle(facts).refresh[0] as LifecycleRun),
+          id: 960,
+          ...later({
+            createdAt: at(660),
+            updatedAt: at(680),
+            jobs: [job("refresh", 661, undefined, [["spi reconcile", undefined, 662]])],
+          }),
+        } as LifecycleRun);
+        return facts;
+      },
+    ],
+    ["the reset listing retained", (facts) => retained(facts, "reset")],
+  ])("with %s, the superseded failure is not offered again", (_, change) => {
+    const facts = change(wholeReads(failedThen([clearedReset()])));
+    const { stack, item } = recovery(facts);
+    expect(stack.attempts.map(({ run }) => run.id)).not.toContain(900);
+    expect(item).toBeUndefined();
+    expect(stack.deployable.state).not.toBe("yes");
   });
 });
