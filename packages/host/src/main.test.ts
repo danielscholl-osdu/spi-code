@@ -25,8 +25,10 @@ import {
   Sweeper,
 } from "@spi-code/core";
 import { expect, it, vi } from "vitest";
+import { startHost } from "./host.js";
 import type { HostConnection } from "./process/connections.js";
 import type { ConversationBackend } from "./process/conversation.js";
+import { WatchRoutes, watchFleet } from "./process/routes.js";
 import type { SetupService, SetupServiceOptions } from "./setup/service.js";
 import { createSnapshotStore } from "./store/snapshots.js";
 import type { SweepServiceOptions } from "./sweep/service.js";
@@ -647,8 +649,6 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("saves only the services file roster when the host sweep has discovered more forks", async () => {
-  const { startHost } = await import("./host.js");
-  const { WatchRoutes, watchFleet } = await import("./process/routes.js");
   const pin = [{ id: "unit", repo: "Azure/osdu-spi-unit", upstream: "osdu/unit" }];
   const capture = JSON.parse(
     readFileSync(new URL("./sweep/fixtures/fleet-cursor-1342.json", import.meta.url), "utf8"),

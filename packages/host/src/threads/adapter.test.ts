@@ -532,7 +532,7 @@ it.each(["resolves", "rejects", "stalls"] as const)(
     await port.waitForSend(session, sending);
     session.begin("aborted-turn");
     const stopping = port.stop();
-    expect(await port.response(stopping, 1200)).toMatchObject({ type: "thread.stopped" });
+    expect(await port.response(stopping)).toMatchObject({ type: "thread.stopped" });
     expect(await port.response(sending)).toMatchObject({ payload: { outcome: "stopped" } });
     expect(session.abort).toHaveBeenCalledOnce();
   },
