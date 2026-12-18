@@ -32,7 +32,7 @@ A thread has one scope, picked from a fixed list SPI Code seeds from the fleet i
 
 | Scope | Folder the engine works in | Remotes |
 |---|---|---|
-| Program | None. It clones nothing and reads through SPI tools | none |
+| Program | None. It clones nothing, reads through SPI tools and writes only through the cards it raises | none |
 | A service (one of 13) | `repos/<service>`, one clone; a worktree per thread that changes code | origin, the fork on GitHub (`Azure/osdu-spi-partition`); upstream, the project on GitLab (`osdu/platform/system/partition`) |
 | Template | `repos/osdu-spi` | origin, `Azure/osdu-spi` |
 | Environment | `repos/osdu-spi-stack` | origin, `Azure/osdu-spi-stack` |
@@ -41,7 +41,8 @@ A thread has one scope, picked from a fixed list SPI Code seeds from the fleet i
 - Before the first message the draft's Ask in control changes the scope, through the same picker, and keeps the typed text. After that it is fixed, because the worktree and history belong to one folder.
 - A fork and its upstream share history through the fork's upstream branch, so one clone holds both.
 - A scope's repositories are cloned on first use, and the clone is the first row of the timeline. Nothing is cloned for a scope the operator never opens a thread in.
-- A program thread reads across everything and changes nothing (ruling T3). It has no folder, so Copilot has no file, write or shell tools in it; its timeline says so on each turn, where another scope's would report its sandbox.
+- A program thread reads across everything and changes no code (ruling T3); it writes only through the cards the operator approves ([Cards a thread raises](#cards-a-thread-raises)). It has no folder, so Copilot has no file, write or shell tools in it; its timeline says so on each turn, where another scope's would report its sandbox.
+- In the window the Program scope is called **All services**: its picker row, its draft's Ask in and the tab row's control read so.
 
 ## Lands in
 
@@ -83,7 +84,7 @@ A message carries up to eight chips. Each is at most 6,000 UTF-8 bytes, about 2,
 
 Rules and guides hold what stays true between sweeps. A failure's signature is not one of them: a failure is classified where it is raised, and the sweep carries the result. Neither names a person, a tenant or a subscription.
 
-SPI tools only read. Program operations that write (dispatch, re-run, merge) are not offered to a thread and arrive with M4 as typed tools that raise a card.
+SPI tools only read. A program operation that writes is a typed tool that raises a card, and [Cards a thread raises](#cards-a-thread-raises) lists the ones a thread is offered. A Program thread's instructions say it changes no code and writes only through the cards offered.
 
 ## Starting a thread
 
@@ -91,8 +92,8 @@ A thread starts as a draft in the centre, and nothing is sent until the operator
 
 | From | How | Scope | Context chip |
 |---|---|---|---|
-| Anywhere | ⌘N, or the compose icon beside Find or ask at the head of the sidebar | Picked in the scope picker, which opens over the page with nothing preselected: Environment and Template, then the pinned services, then the others, in sidebar order. Program is not a row | None |
-| A view with a tab row | New thread at the end of the tab row, named for its scope ("New thread in <scope>", "New Program thread"); see [Today's tabs](spi-code-today-tabs.md#starting-a-thread) | The scope the open tab follows | None |
+| Anywhere | ⌘N, or the compose icon beside Find or ask at the head of the sidebar | Picked in the scope picker, which opens over the page with nothing preselected: All services first, which starts a Program thread with no service picked, then Environment and Template, then the pinned services, then the others, in sidebar order | None |
+| A view with a tab row | The Copilot icon alone at the end of the tab row; its words, "New thread in <scope>" or "New All services thread", are its tooltip and accessible name; see [Today's tabs](spi-code-today-tabs.md#starting-a-thread) | The scope the open tab follows | None |
 | An opened row or a popover | Ask about this, one control at the end of the source pills that reads Ask after the Copilot mark | The row's fork when it has one; otherwise Program | That row or popover's subject |
 | Find or ask | A sentence typed into ⌘K, then ↵ on Ask Copilot | The open service, Template or Environment; otherwise Program | The open row or popover if one is open; the sentence becomes the draft's text |
 | A program thread's answer | Continue in, on the scopes the answer names, or Another scope… | The scope chosen | The answer, as a finding; the new thread shows it as lineage |
@@ -158,13 +159,30 @@ A command the host spawns itself, such as its own `git add` and `git commit` (ru
 
 The sandbox has been observed on macOS only. The Windows checks (spicode-xia.17) ran on Windows Server 2025 in CI: MXC loaded, but the host offered no ProcessContainer, so nothing ran confined, and a Windows 11 client was not observed. A Windows thread therefore asks and reads and offers no shell or file tools, and Commit says confined Git is not available on this platform.
 
+## Cards a thread raises
+
+A write to GitHub is a typed tool Copilot calls. The tool raises a card in the thread and writes nothing; the card is drawn and decided only in the thread's composer strip (AU-10). Which tools a thread is offered depends on its scope (decided 2026-12-18 on spicode-svy.12, S1 and S5):
+
+| Scope | Tools that raise a card |
+|---|---|
+| All services (Program) | `merge_pr` for a named fork's template PR; `roll_out`, a wave of approved template PRs; `sync_template` for a named fork; `sync_all_forks` |
+| A service | `sync_template` and `merge_pr`, for its own fork and its own fork's template PR |
+| Template, Environment | None |
+
+- The host resolves a named fork against the fleet's forks by service id or repository. An unknown or ambiguous name raises no card, and the tool says which names it knows.
+- A thread started on Upstream, or landing in an upstream or GitLab request, is offered none of them.
+- One offer decision per turn sets the tool lines in Copilot's instructions, the permission offer and the handlers, in both access modes, and may offer several tools.
+- What each tool binds and how its outcome is looked up after an interruption are in the PRD's appendix A. A merge is never sent twice: its outcome comes from the lookup.
+- A card for several forks is one Consequential card per wave, confirmed by typing its name. Merges come first, then syncs. [Template](spi-code-template.md#cards-from-a-thread) owns how a wave card and its ledger read.
+- The single-fork cards come first; `roll_out` and `sync_all_forks` follow them in build order, and their design stands (S16).
+
 ## Rulings
 
 | # | Ruling |
 |---|---|
 | T1 | gh and glab get no sign-in inside the sandbox. Copilot reads the forges through SPI tools, and the host sends. |
 | T2 | The composer on every place is retired. A thread starts as a draft in the centre. |
-| T3 | Program threads are Asking only. A change continues in a child thread in a service, the template or the environment. |
+| T3 | Program threads are Asking only and change no code; they write only through the cards the operator approves. A code change continues in a child thread in a service, the template or the environment. Narrowed from "changes nothing" on 2026-12-18 (spicode-svy.12, S1). |
 | T4 | The hosts a build may reach from the sandbox are GitHub, the OSDU GitLab, Maven Central and the OSDU package registry, listed in Settings. |
 | T5 | The access modes are Supervised and Auto-accept edits. A command always asks. T3 Code's Auto and Full access are not offered. |
 | T6 | The journal redacts results before writing them. SPI results, errors and chips go through those same rules before Copilot sees them. A horizon card keeps its theme name after the text is checked for credentials. The sandbox is the control for built-in tools. They read a fresh clone and have no sign-in, token variable, credential store or access to Azure hosts. The host masks GitHub and GitLab token prefixes, PEM blocks and known credential values on success. A failed built-in result reaches Copilot as the runtime produced it. |

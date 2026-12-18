@@ -1,6 +1,6 @@
 # Template
 
-This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10. On 2026-12-15 the maintainer settled a redesign of the tab, [The tab by template commit](#the-tab-by-template-commit) below, with rulings 4 to 6; its mock is the Rethink board of [this canvas](https://claude.ai/artifact/2NjDBtKYhMtdCNb1z46Xyf#play-Rethink), and where it disagrees with T1 to T18 or the older mock it wins.
+This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10. On 2026-12-15 the maintainer settled a redesign of the tab, [The tab by template commit](#the-tab-by-template-commit) below, with rulings 4 to 6; its mock is the Rethink board of [this canvas](https://claude.ai/artifact/2NjDBtKYhMtdCNb1z46Xyf#play-Rethink), and where it disagrees with T1 to T18 or the older mock it wins. On 2026-12-18 the maintainer ruled where the rollout's cards are decided: in a thread, as [Cards from a thread](#cards-from-a-thread) says, with ruling 7.
 
 ## The tab
 
@@ -71,6 +71,46 @@ Not built yet. Until it is (spicode-ww4x), osdu-spi's rows keep T16's form under
 ### T24. Links
 
 A link out is the app's link pill and nothing else: a PR in the accent colour with the pull-request icon, an issue in the work colour, a run in muted ink with the play icon, each ending in ↗. A link inside the app is the place link, as `Security ›`.
+
+## Cards from a thread
+
+Ruling 4 stands: the tab raises and decides nothing. The rollout's cards come from a thread. In an All services thread the operator asks which template PRs still need their approval, then asks Copilot to merge or sync; Copilot raises a card, and the operator decides it in that thread's composer strip (AU-10). A service thread raises the single-fork cards for its own fork ([threads](spi-code-threads.md#cards-a-thread-raises)). Reviews are given on GitHub (T12): no tool submits one, and `approve_and_merge_template_prs` (T11) is not offered. Decided on 2026-12-18 (spicode-svy.12, S1 to S16); the wave cards come after the single-fork cards in build order (S16).
+
+### T25. One template PR is one `merge_pr` card
+
+A Change card for one fork's template PR, bound and looked up as the PRD's appendix A says (S6, S7). The same contract decides whether Copilot may raise the card and whether the operator's approval sends it. When the PR has merged at the bound head, the card says whether the operator's account merged it, which is this card's receipt, or someone else did, shown apart as merged outside the app. An older PR the operator names is its own `merge_pr` card, never part of a wave.
+
+### T26. A wave is one Consequential card
+
+`roll_out` merges a wave of approved template PRs, and `sync_all_forks` dispatches Sync Template to a wave of forks. Merges come first, then syncs. Each is one card per wave with one ledger entry per fork (RN-04).
+
+- `roll_out` plans from core's `RolloutModel`: which PRs carry the target, ordering, stop and recovery, environment holds, and T13's settled gate before the next wave. The host feeds its recorded merge receipts into the plan, so a merge the sweep has not yet seen still holds the next wave. Only a PR approved at its bound head is merged; one that needs review is named on the card and never merged (S8).
+- `sync_all_forks` takes each fork that a single `sync_template` card would take, paced by lane room, and names every fork it leaves out with the reason. Each target is bound again under admission and dispatched one at a time (S9).
+
+### T27. The wave's name is typed
+
+When a wave card is raised, the store gives it its campaign, the rollout's target, and its wave number, both at once. The card's phrase is `Template <target short SHA> wave <n>`, as `Template dd100f6 wave 1`; it replaces the `Template v2.0.0 +7 wave 1` form T3, T13 and T14 use. The field starts empty, Approve stays disabled until the text typed equals the phrase exactly, and the host checks the phrase too, not only the window. Membership is kept from Sync to Merge, a part-done wave keeps its phrase, superseded bindings are kept (T13), and a retarget keeps the numbers (T14): after a fix forward the next press is `Template <the fix's short SHA> wave 3` (S10).
+
+### T28. What a wave card shows
+
+Before it is decided: its phrase; each target and what it will do; the held and waiting forks, each with its reason, a held one linking the card that holds it; the empty field; Approve and Decline.
+
+After approval it shows its ledger, a row per target with its state in the operator's words:
+
+| State | Means |
+|---|---|
+| Approved | Not sent yet; it waits its turn under admission |
+| Executing | Sent; its outcome not yet read |
+| Applied | Merged at the bound head, with its merge SHA, or dispatched with the run identified as this send's. A merge someone else made at the bound head shows apart, as merged outside the app |
+| Not applied | Proved not to have happened, by a refusal or the bounded lookup |
+| Outcome not known | Neither proved. It is never sent again, and the fork is held out of new waves and named (RN-04) |
+| Binding failed | A binding changed before the send. The row names the field, and the old binding is kept as superseded |
+
+A wave can end part-done, with applied rows beside not applied, failed or unknown ones. It stays the same wave under the same phrase: its next card offers the members still eligible, a member whose head moved shows again with its new head before it can be pressed, and an unknown member stays held (T13). Whether an applied merge has settled on main (T13) is read apart and never changes its row's state.
+
+### T29. What a card holds
+
+A live single card holds its fork. A wave member that is pending, executing or unknown holds its fork; a resolved member frees its fork once the wave's gate allows. Held and waiting rows on a wave card hold nothing. A fork held by another card is listed on a new wave as held, linking that card (S11).
 
 ## Before M4
 
@@ -228,7 +268,7 @@ The rollout is one row on Overview and on Template, with the same Status, and co
 | The track of five stages (T5) | The Timeline's groups (T21). Core still names each fork's stage. |
 | The move card, its headline and its buttons (T8) | Next move's table (T22) |
 | What the forks take | The hovers of the Timeline's nodes (T20) |
-| Approve and merge, and the typed wave cards (T11, T13) | Not offered on the tab (ruling 4). The operator opens the PR on GitHub or asks Copilot. |
+| Approve and merge, and the typed wave cards (T11, T13) | Not offered on the tab (ruling 4). The operator opens the PR on GitHub or asks Copilot, and decides the card Copilot raises in that thread (ruling 7). |
 | Stopped as the rollout's state (T14) | A red group and a red row; the state stays Rolling out (ruling 6) |
 | The forks table by stage, and rows that open in place (T15) | Next move's rows, which link out (T22) |
 | osdu-spi's rows in Overview's form (T16) | One flat table (T23), once it is built |
@@ -283,3 +323,7 @@ Answered by the maintainer on 2026-12-15, with the redesign.
 4. **The tab is read-only.** No button on Template changes anything: no Approve and merge, no Merge n approved, no Sync next n, no typed card. The operator follows a link to GitHub or asks Copilot. This sets aside rulings 1 to 3 for the tab; the tools they describe are not removed by it.
 5. **Status in words on this tab.** Next move and osdu-spi's table write their status as words, coloured by how urgent it is, in place of T17's icons.
 6. **The state is Rolling out or Current.** A failed fork does not change the rollout's state word; its group and its row turn red.
+
+Answered by the maintainer on 2026-12-18, with the template rollout slice of M4 (spicode-svy.12).
+
+7. **The rollout's cards are decided in a thread.** A card Copilot raises, one `merge_pr` or a wave's `roll_out` or `sync_all_forks`, is decided in that thread's composer strip (T25 to T29). Ruling 4 stands: the tab draws no card and no button, and no card is decided on a move card as ruling 3 had it.
