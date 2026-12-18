@@ -646,7 +646,7 @@ test("run-job migration requests only obsolete logs, keeping complete and oversi
       return lifecycle()(path);
     },
   );
-  expect({ ...settled.data, whole: undefined }).toEqual({ ...migrated.data, whole: undefined });
+  expect(settled.data).toEqual(migrated.data);
   expect(settled.reads.filter((r) => r.completeness.kind === "cut")).toHaveLength(2);
 });
 
@@ -991,51 +991,6 @@ test("a failed smoke listing keeps the earlier runs and says when they were list
   );
   expect(failed.data.smoke).toEqual([]);
   expect(failed.data.retainedFrom).toEqual({ smoke: listed.toISOString() });
-});
-
-test("whole marks only listings and job lists read whole, each job list at its run's updatedAt", async () => {
-  const read = await replay((gh) => readLifecycle(gh, {}, empty(), context()), lifecycle());
-  expect(read.data.whole).toEqual(
-    Object.fromEntries(
-      ["refresh", "upgrade", "smoke", "sweeper", "reset"].map((k) => [k, NOW.toISOString()]),
-    ),
-  );
-  expect(read.data.jobsWhole).toEqual({ "7#1": rawRun().updated_at });
-  const failedJobs = await replay(
-    (gh) => readLifecycle(gh, {}, empty(), context()),
-    (path) => (path.includes("/jobs?") ? new Error("HTTP 502") : lifecycle()(path)),
-  );
-  expect(failedJobs.data.jobsWhole).toBeUndefined();
-  expect(failedJobs.data.whole?.upgrade).toBe(NOW.toISOString());
-  const failedListing = await replay(
-    (gh) => readLifecycle(gh, {}, empty(), context()),
-    (path) =>
-      path.includes("/workflows/env-upgrade.yml/") ? new Error("HTTP 502") : lifecycle()(path),
-  );
-  expect(failedListing.data.whole).not.toHaveProperty("upgrade");
-  const cut = await replay(
-    (gh) => readLifecycle(gh, {}, empty(), context()),
-    (path) =>
-      path.includes("/jobs?")
-        ? { total: 2, jobs: [rawJob()] }
-        : path.includes("/workflows/smoke.yml/")
-          ? { total: 3, runs: [{ ...rawRun(), id: 8 }] }
-          : lifecycle()(path),
-  );
-  expect(cut.data.whole).not.toHaveProperty("smoke");
-  expect(cut.data.jobsWhole).toBeUndefined();
-});
-
-test("a run in flight is never stamped as read whole", async () => {
-  const read = await replay(
-    (gh) => readLifecycle(gh, {}, empty(), context()),
-    (path) =>
-      path.includes("/workflows/env-upgrade.yml/runs")
-        ? { total: 1, runs: [{ ...rawRun(), status: "in_progress", conclusion: null }] }
-        : lifecycle()(path),
-  );
-  expect(read.data.upgrade[0]?.jobs).toHaveLength(1);
-  expect(read.data.jobsWhole).toBeUndefined();
 });
 
 test("a green reset's target is its declaration at the head sha, read only under the app context", async () => {

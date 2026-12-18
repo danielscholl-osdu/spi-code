@@ -95,7 +95,7 @@ export function buildModel(
       const repo = repos[f.repo];
       return repo ? [{ fork: f.id, deployments: repo.deployments }] : [];
     }),
-    { reset: context.words === "app", stale: facts.lifecycle.error !== undefined },
+    { reset: context.words === "app" },
   );
   const next = upgradeNext(
     repos[context.stackRepo]?.prs ?? [],

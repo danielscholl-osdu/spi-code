@@ -374,9 +374,6 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
         break;
       }
     }
-    const listed = evidence[0];
-    if (!failed && listed && evidence.every((r) => r.completeness.kind === "complete"))
-      data.whole = { ...data.whole, [kind]: listed.observedAt };
     if (failed) {
       const kept = retain(state.lifecycle?.[kind], evidence);
       if (kept) {
@@ -406,8 +403,6 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
             run: settledJobReads(jobs.reads) ? { status: run.status, updatedAt: run.updatedAt } : known?.run,
           };
         }
-        if (run.status === "completed" && entry.jobs && jobsReadWhole(runReads, ctx.stackRepo, run))
-          data.jobsWhole = { ...data.jobsWhole, [jobsKey(run)]: run.updatedAt };
         if (kind !== "reset") entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx);
         else if (ctx.words === "app" && run.status === "completed" && run.conclusion === "success")
           entry.target = await targetOf(gh, run, state.files, declarations, runReads, ctx, false);

@@ -83,25 +83,15 @@ function project(facts: Facts, context = app) {
   return { model, items, fleet, blocked };
 }
 
-test("the live green reset after the failed v2.5.0 upgrade reads ready on v2.5.0, with no Blocked row", async () => {
+test("the live green reset after the failed v2.5.0 upgrade clears the Blocked row and leaves readiness unknown on v2.5.0", async () => {
   const { data } = await collect();
   expect(data.reset?.[0]).toMatchObject({ id: live.reset.run.id, target: "v2.5.0" });
-  expect(Object.keys(data.whole ?? {}).sort()).toEqual([
-    "refresh",
-    "reset",
-    "smoke",
-    "sweeper",
-    "upgrade",
-  ]);
-  expect(data.jobsWhole).toEqual({
-    [`${live.upgrade.run.id}#2`]: live.upgrade.run.updated_at,
-    [`${live.reset.run.id}#1`]: live.reset.run.updated_at,
-  });
   const { model, items, fleet, blocked } = project(factsOf(data));
   expect(model.stack.attempts).toEqual([]);
-  expect(model.stack.deployable.state).toBe("yes");
+  expect(model.stack.maintenance.state).toBe("clear");
+  expect(model.stack.deployable.state).toBe("unknown");
   expect(model.stack.running).toMatchObject({ version: "v2.5.0", source: "green env-reset" });
-  expect(fleet.environment).toMatchObject({ state: "ready", version: "v2.5.0" });
+  expect(fleet.environment).toMatchObject({ state: "unread", version: "v2.5.0" });
   expect(blocked).toEqual([]);
   expect(items.filter(({ id }) => id === `stack:${live.upgrade.run.id}`)).toEqual([]);
 });

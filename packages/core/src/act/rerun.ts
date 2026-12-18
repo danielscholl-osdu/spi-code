@@ -5,14 +5,7 @@ import { LIFECYCLE_WORKFLOWS, shortRepo, STACK_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { LaneLoad } from "../model/lanes.js";
 import type { LaneRun, QueueItem } from "../model/queue.js";
-import {
-  RECOVERY_UNPROVEN,
-  RESETS_UNREAD,
-  recoveryUnproven,
-  runName,
-  type StackModel,
-  stoppedAttempts,
-} from "../model/stack.js";
+import { RESETS_UNREAD, runName, type StackModel, stoppedAttempts } from "../model/stack.js";
 import { plural, stamp } from "../util.js";
 import type { AreaName } from "../facts.js";
 import { APP_VOICE, type Voice } from "../voice.js";
@@ -155,7 +148,7 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
       ), from),
     ];
   }
-  const unseen = unseenRun(stack) ?? (recoveryUnproven(stack) ? RECOVERY_UNPROVEN : undefined);
+  const unseen = unseenRun(stack);
   const disabled =
     opts.blocked ??
     unseen ??

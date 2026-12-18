@@ -567,7 +567,7 @@ test("progress follows status and conclusions, not timestamps", () => {
   expect(progress({ ...run, jobs: undefined })).toBe(progress({ ...run, jobs: [] }));
 });
 
-test("a poll that finishes a reset keeps its completed jobs for a later sweep whose jobs read fails", async () => {
+test("in the app, a poll that finishes a reset keeps its completed jobs for a later sweep whose jobs read fails", async () => {
   const state = { done: true };
   const { target: _target, ...run } = inflightRun();
   const reset: LifecycleRun = {
@@ -621,5 +621,8 @@ test("a poll that finishes a reset keeps its completed jobs for a later sweep wh
   const read = await readLifecycle(new Gh(sweep), seed.cache.details, seed.cache.lifecycle, ctx);
   const jobs = read.data.reset?.[0]?.jobs ?? [];
   expect(jobs[0]?.steps.find((s) => s.name === "Clear maintenance")?.conclusion).toBe("success");
-  expect(read.data.jobsWhole).toBeUndefined();
+  const rib = seeded({ upgrade: [], reset: [reset] });
+  const plain = createContext({ clock: { now: () => new Date(T0 + 15_000) } });
+  await collectorInflight.poll({ ...rib, ctx: plain, exec, clock: plain.clock, force: false });
+  expect(rib.cache.lifecycle.runJobs).toEqual({});
 });

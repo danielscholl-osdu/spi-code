@@ -147,9 +147,6 @@ export interface StackModel {
 /** Why readiness is unknown, and the environment held, while the resets were not read. */
 export const RESETS_UNREAD = "resets not read";
 
-/** Why readiness is unknown when a reset's clear would make it ready and the reads do not yet prove it. */
-export const RECOVERY_UNPROVEN = "a reset cleared maintenance, and the reads since do not yet prove it ready";
-
 const SET_STEP = /set maintenance/i;
 const CLEAR_STEP = /^Clear maintenance$/i;
 
@@ -407,38 +404,6 @@ function supersededBy(
         gone.add(run);
   }
   return gone;
-}
-
-const jobsWholeAt = (lifecycle: Partial<LifecycleData<unknown>> | undefined, run: LifecycleRun) =>
-  lifecycle?.jobsWhole?.[`${run.id}#${run.attempt}`] === run.updatedAt;
-
-// Ready on a reset's clear needs every listing read whole since it ended, and every run since its clear read whole and quiet.
-function resetProven(
-  reset: LifecycleRun,
-  lifecycle: Partial<LifecycleData<unknown>> | undefined,
-  held: readonly LifecycleRun[],
-  stale: boolean,
-): boolean {
-  const clearedAt = greenClear(reset);
-  if (stale || clearedAt === undefined) return false;
-  const listings = (["refresh", "upgrade", "reset"] as const).every((kind) => {
-    const at = lifecycle?.whole?.[kind];
-    return (
-      lifecycle?.retainedFrom?.[kind] === undefined &&
-      at !== undefined &&
-      Date.parse(at) >= Date.parse(reset.updatedAt)
-    );
-  });
-  if (!listings || !jobsWholeAt(lifecycle, reset)) return false;
-  return held
-    .filter((run) => run !== reset && !(Date.parse(run.updatedAt) <= clearedAt))
-    .every((run) => {
-      if (run.conclusion === "skipped") return true;
-      const start = attemptSpan(run)?.start;
-      const quiet =
-        run.conclusion === "success" || (run.conclusion === "cancelled" && !setStep(run));
-      return quiet && jobsWholeAt(lifecycle, run) && start !== undefined && start >= clearedAt;
-    });
 }
 
 // Every hold in maintenance the runs show: from a run's set step to the next
@@ -709,8 +674,7 @@ export function buildStack(
   // Each fork whose repository was read, with its deploys to the lane environment.
   deploys?: readonly { fork: string; deployments: readonly DeploymentFact[] }[],
   // The rib does not read resets, so only the app replays them into maintenance.
-  // stale: the lifecycle area failed this sweep, so its reads prove nothing now.
-  opts: { reset?: boolean; stale?: boolean } = {},
+  opts: { reset?: boolean } = {},
 ): StackModel {
   const refresh = lifecycle?.refresh ?? [];
   const upgrade = lifecycle?.upgrade ?? [];
@@ -733,7 +697,8 @@ export function buildStack(
   const attempts = standing.slice(-8).map(viewRun);
   const fails = (run: LifecycleRun) =>
     run.status === "completed" && !SETTLED.has(run.conclusion ?? "");
-  const failed = attempts.some((a) => fails(a.run));
+  // Readiness still counts a superseded failure: the reset's clear alone does not prove it ready.
+  const failed = tried.slice(-8).some(fails);
   const stopped = standing.filter((r) => r.status === "completed" && r.conclusion !== "success");
   const failures = stopped.filter(fails);
   const unhandled = failures.length > 0 ? failures : stopped;
@@ -758,11 +723,7 @@ export function buildStack(
   } else if (maintenance.state === "clear" && !failed) {
     deployable = resetsUnread
       ? { state: "unknown", reason: RESETS_UNREAD }
-      : reset &&
-          maintenance.run?.kind === "reset" &&
-          !resetProven(maintenance.run, lifecycle, held, opts.stale === true)
-        ? { state: "unknown", reason: RECOVERY_UNPROVEN }
-        : { state: "yes", reason: "maintenance clear after the last lifecycle run" };
+      : { state: "yes", reason: "maintenance clear after the last lifecycle run" };
   } else {
     deployable = { state: "unknown", reason: "no lifecycle run in the window says" };
   }
@@ -856,11 +817,6 @@ export function resetsHideReady({ deployable }: Pick<StackModel, "deployable">):
   return deployable.state === "unknown" && deployable.reason === RESETS_UNREAD;
 }
 
-/** A reset's clear would make the environment ready, and the reads do not yet prove it. */
-export function recoveryUnproven({ deployable }: Pick<StackModel, "deployable">): boolean {
-  return deployable.state === "unknown" && deployable.reason === RECOVERY_UNPROVEN;
-}
-
 /** Maintenance is set and every run that could clear it was read, with none in flight. */
 export function nothingClears(stack: StackModel): boolean {
   return stack.maintenance.state === "set" && !stack.inflight && !stack.resetsUnread;
@@ -932,7 +888,6 @@ export function attemptText(view: RunView, maintenanceRun?: number): string {
 
 // Why the environment takes no new lane: "env-upgrade in verify", or undefined when it may.
 export function heldText(stack: StackModel): string | undefined {
-  if (recoveryUnproven(stack)) return RECOVERY_UNPROVEN;
   if (stack.deployable.state !== "no") return stack.resetsUnread ? RESETS_UNREAD : undefined;
   const run = stack.inflight;
   if (!run) return "maintenance mode";

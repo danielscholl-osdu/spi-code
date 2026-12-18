@@ -118,7 +118,7 @@ export async function pollInflight(
         kept.reads = replaceRun(kept.reads, run, polled, ctx.stackRepo);
       }
       const jobs = result.data.jobs;
-      if (jobs && jobsReadWhole(result.reads, ctx.stackRepo, result.data)) {
+      if (ctx.words === "app" && jobs && jobsReadWhole(result.reads, ctx.stackRepo, result.data)) {
         const jobReads = result.reads.filter((r) => r.object !== `repos/${ctx.stackRepo}/actions/runs/${run.id}` &&
           r.object !== declarationPath(result.data.sha, ctx));
         cache.lifecycle.runJobs[jobsKey(result.data)] = {

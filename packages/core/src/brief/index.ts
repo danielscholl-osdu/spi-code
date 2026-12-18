@@ -41,11 +41,9 @@ import { toolchainScopes } from "../model/toolchain.js";
 import { nextFire, toCrons } from "../model/schedule.js";
 import type { SweepReads } from "../sweep/index.js";
 import {
-  RECOVERY_UNPROVEN,
   RESETS_UNREAD,
   type RunView,
   replayHolds,
-  recoveryUnproven,
   resetsHideReady,
   runName,
   runResult,
@@ -1433,7 +1431,6 @@ function envHeadline(
   }
   if (held) return sentence(`The environment is ${app ? "in maintenance" : "held"}: ${held}`);
   if (resetsHideReady(stack)) return `Readiness is unknown; ${RESETS_UNREAD}.`;
-  if (recoveryUnproven(stack)) return `Readiness is unknown; ${RECOVERY_UNPROVEN}.`;
   if (stack.deployable.state !== "yes") {
     const last = stoppedAttempts(stack).at(-1);
     return last
