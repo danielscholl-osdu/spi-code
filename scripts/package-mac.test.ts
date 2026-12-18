@@ -923,14 +923,14 @@ describe("packaged smoke gate", () => {
   it("records a thrown probe section as not run", async () => {
     const rows: { check: string; observation: string; how: string; error?: unknown }[] = [];
     await runProbeSection(rows, ["PID wait"], "owner probe failed", async () =>
-      Promise.reject(new Error("probe failed")),
+      waitFor(async () => undefined, 10),
     );
     expect(rows).toEqual([
       {
         check: "PID wait",
         observation: "not run",
         how: "owner probe failed",
-        error: "probe failed",
+        error: "Timed out waiting for probe state",
       },
     ]);
   });
