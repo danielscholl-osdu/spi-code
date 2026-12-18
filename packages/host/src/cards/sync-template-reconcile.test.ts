@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,16 @@ const secondRun = {
 const details = `repos/${repo}/actions/runs/${runId}`;
 const listPath = `repos/${repo}/actions/workflows/sync-template.yml/runs`;
 const beforeBoth = Date.parse("2026-11-30T19:25:35.900Z");
+function listPage(page: number) {
+  const query = new URLSearchParams({
+    event: "workflow_dispatch",
+    created: ">=2026-11-30T19:25:35Z",
+    per_page: "100",
+    page: String(page),
+  });
+  return `${listPath}?${query}`;
+}
+const getRoutes = new Set(["user", details, listPage(1), listPage(2)]);
 const forbidden = {
   GH_TOKEN: "fixture-gh-token",
   GITHUB_TOKEN: "fixture-github-token",
@@ -75,15 +85,16 @@ beforeEach(() => {
     expect(args?.slice(0, 3)).toEqual(["api", "--hostname", "github.com"]);
     expect(args).toHaveLength(4);
     const path = args?.[3];
-    if (!path || (path !== "user" && path !== details && !path.startsWith(`${listPath}?`)))
+    if (!path || !getRoutes.has(path))
       throw new Error("Fake gh only accepts the reconciliation GET routes.");
     calls.push(path);
-    const reply = route(path);
+    const replyFile = join(directory, `gh-reply-${calls.length}.json`);
+    writeFileSync(replyFile, JSON.stringify(route(path)));
     return realSpawn(
       process.execPath,
       [
         "-e",
-        `const reply = ${JSON.stringify(reply)};
+        `const reply = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
         if (${JSON.stringify(Object.keys(forbidden))}.some((key) => key in process.env)) {
           process.stderr.write("unsafe child environment");
           process.exitCode = 2;
@@ -93,6 +104,7 @@ beforeEach(() => {
           if (reply.body !== undefined) process.stdout.write(JSON.stringify(reply.body));
           process.exitCode = reply.error ? 1 : 0;
         }`,
+        replyFile,
       ],
       opts,
     );
@@ -102,11 +114,13 @@ beforeEach(() => {
 afterEach(async () => {
   try {
     await cleanup?.();
-    for (const [file, args, opts] of vi.mocked(spawn).mock.calls) {
+    const spawns = vi.mocked(spawn).mock.calls;
+    for (const [index, [file, args, opts]] of spawns.entries()) {
       expect(file).toBe("gh");
-      expect(args?.[0]).toBe("api");
+      expect(args).toEqual(["api", "--hostname", "github.com", calls[index]]);
       for (const key of Object.keys(forbidden)) expect(opts?.env).not.toHaveProperty(key);
     }
+    expect(spawns).toHaveLength(calls.length);
   } finally {
     cleanup = undefined;
     vi.useRealTimers();
@@ -151,13 +165,13 @@ function raise(cards: CardStore, threadId: string) {
   });
 }
 
-async function dispatched(reply: IntentReceipt, finish?: CardExecutor) {
+function sending(reply: IntentReceipt | Promise<IntentReceipt>, finish?: CardExecutor) {
   const { db, cards, engine, reconciler } = open();
   const threadId = engine.create({ scope: "service:search" });
   const offered = raise(cards, threadId);
   if (!offered.raised) throw new Error("Expected a fresh card.");
   const { id: cardId } = offered.card;
-  cards.register("sync_template", (card, writes) => {
+  cards.register("sync_template", async (card, writes) => {
     // Only the store's synchronous intent commit uses this clock.
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
@@ -170,11 +184,17 @@ async function dispatched(reply: IntentReceipt, finish?: CardExecutor) {
       clock.mockRestore();
     }
     writes.executing();
-    writes.attachReceipt(reply);
+    writes.attachReceipt(await reply);
     return finish?.(card, writes);
   });
-  await cards.decide({ threadId, cardId, decision: "approve" });
-  return { db, cards, engine, reconciler, cardId, threadId };
+  const decision = cards.decide({ threadId, cardId, decision: "approve" });
+  return { db, cards, engine, reconciler, cardId, threadId, decision };
+}
+
+async function dispatched(reply: IntentReceipt, finish?: CardExecutor) {
+  const dispatch = sending(reply, finish);
+  await dispatch.decision;
+  return dispatch;
 }
 
 function listing(workflow_runs: unknown[], total_count = workflow_runs.length): Route {
@@ -270,17 +290,32 @@ it.each([
   },
 );
 
-it("expires the executing visibility window even if no sweep commits", async () => {
+it.each([
+  [
+    "applies a receipt that became visible",
+    { body: run },
+    { state: "applied", outcome: { runUrl, workflowResult: "success" } },
+  ],
+  [
+    "records the latest read failure",
+    { error: "gh: HTTP 502" },
+    { state: "unknown", outcome: { reason: "run not read: gh: HTTP 502", lookup: null } },
+  ],
+])("%s at the visibility deadline without a sweep", async (_kind, reply, expected) => {
   const { cards, threadId, cardId, reconciler } = await dispatched(receipt);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   route = () => ({ error: "gh: Not Found (HTTP 404)" });
   await reconciler.reconcileCard(cardId);
+  now += RECEIPT_VISIBILITY_MS - 1;
   await vi.advanceTimersByTimeAsync(RECEIPT_VISIBILITY_MS - 1);
   expect(cards.get(cardId)?.state).toBe("executing");
-  await vi.advanceTimersByTimeAsync(1);
-  expectHeld(cards, threadId, cardId);
-  expect(cards.get(cardId)?.outcome?.reason).toBe("run not read: gh: Not Found (HTTP 404)");
   expect(calls).toEqual([details]);
+  route = () => reply;
+  now++;
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(cards.get(cardId)).toMatchObject(expected));
+  if (expected.state === "unknown") expectHeld(cards, threadId, cardId);
+  expect(calls).toEqual([details, details]);
 });
 
 it("cancels scheduled visibility expiry at shutdown", async () => {
@@ -298,7 +333,8 @@ it.each([
   ["one candidate", [run], [runId]],
   ["several candidates", [run, secondRun], [runId, secondRun.id]],
   ["another actor", [{ ...run, actor: { id: accountId + 1 } }], []],
-  ["before the intent", [{ ...run, created_at: "2026-11-30T19:25:35Z" }], []],
+  ["a candidate in the intent's second", [{ ...run, created_at: "2026-11-30T19:25:35Z" }], [runId]],
+  ["before the intent", [{ ...run, created_at: "2026-11-30T19:25:34Z" }], []],
   ["a scheduled run", [{ ...run, event: "schedule" }], []],
   ["no runs", [], []],
 ] as const)(
@@ -334,12 +370,11 @@ it.each([
   expect(cards.get(cardId)?.outcome?.lookup).toEqual({
     candidates: [expect.objectContaining({ id: runId })],
   });
-  calls.length = 0;
   route = () => reply;
   await reconciler.reconcileAll();
   expectHeld(cards, threadId, cardId);
   expect(cards.get(cardId)?.outcome).toMatchObject({ reason, lookup: null });
-  expect(calls).toEqual(["user"]);
+  expect(calls).toEqual(["user", listPage(1), "user"]);
 });
 
 it.each([
@@ -384,6 +419,25 @@ it("reads a full next page and lists every own-account candidate", async () => {
     expect.stringContaining("page=1"),
     expect.stringContaining("page=2"),
   ]);
+});
+
+it("leaves the card executing while a sweep overlaps the sender before it records a receipt", async () => {
+  let finishSend!: (receipt: IntentReceipt) => void;
+  const reply = new Promise<IntentReceipt>((resolve) => {
+    finishSend = resolve;
+  });
+  const { cards, cardId, reconciler, decision } = sending(reply);
+  route = listing([run]);
+  try {
+    expect(cards.get(cardId)?.state).toBe("executing");
+    expect(cards.listIntents()[0]?.intent.receipt).toBeUndefined();
+    await reconciler.reconcileAll(() => true);
+    expect(cards.get(cardId)?.state).toBe("executing");
+    expect(calls).toEqual([]);
+  } finally {
+    finishSend(receipt);
+    await decision;
+  }
 });
 
 it("reconciles a startup-recovered unknown from its durable receipt", async () => {

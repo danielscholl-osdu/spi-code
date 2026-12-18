@@ -121,7 +121,7 @@ export class SyncTemplateReconciler {
       const outcome = { reason: `run not read: ${run.cause}`, lookup: null };
       const remaining = RECEIPT_VISIBILITY_MS - (this.now() - intent.intentAt);
       if (current.state === "executing" && remaining > 0) {
-        this.expireUnreadReceipt(id, outcome, Math.min(remaining, RECEIPT_VISIBILITY_MS));
+        this.retryUnreadReceipt(id, Math.min(remaining, RECEIPT_VISIBILITY_MS));
       } else {
         this.cards.markUnknown(id, outcome);
       }
@@ -162,14 +162,12 @@ export class SyncTemplateReconciler {
       this.cards.markUnknown(card.id, outcome);
   }
 
-  private expireUnreadReceipt(id: string, outcome: CardOutcome, remaining: number): void {
+  private retryUnreadReceipt(id: string, remaining: number): void {
     const timer = setTimeout(() => {
       this.visibilityTimers.delete(id);
-      try {
-        if (this.cards.get(id)?.state === "executing") this.cards.markUnknown(id, outcome);
-      } catch {
-        console.error("Could not expire a Sync Template receipt lookup.");
-      }
+      void this.reconcileCard(id).catch(() => {
+        console.error("Could not retry a Sync Template receipt lookup.");
+      });
     }, remaining);
     timer.unref();
     this.visibilityTimers.set(id, timer);
@@ -195,9 +193,11 @@ export class SyncTemplateReconciler {
     }
     try {
       const runs = await listTemplateDispatchRuns(this.exec, repo, intentAt);
+      const intentSecond = Math.floor(intentAt / 1000) * 1000;
       const candidates = runs.filter(
         (run) =>
-          matchesTemplateDispatch(run, repo, accountId) && Date.parse(run.createdAt) > intentAt,
+          matchesTemplateDispatch(run, repo, accountId) &&
+          Date.parse(run.createdAt) >= intentSecond,
       );
       return {
         reason: candidates.length ? "dispatch receipt missing" : "no matching dispatch run read",
