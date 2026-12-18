@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/icons/Icon.js";
+import { CardResultRow, CardTimelineRow } from "./CardRows.js";
 import { elapsed } from "./entries.js";
 import { Markdown } from "./Markdown.js";
 import { type TimelineRow, timelineRows, workSummary } from "./rows.js";
@@ -229,6 +230,10 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision }: RowProps) {
           )}
         </section>
       );
+    case "card":
+      return <CardTimelineRow card={row.card} />;
+    case "card-result":
+      return <CardResultRow card={row.card} {...(onOpenLink ? { onOpenLink } : {})} />;
     case "working":
       return <WorkingLine since={row.since} {...(row.phase ? { phase: row.phase } : {})} />;
   }
@@ -244,6 +249,8 @@ const ESTIMATES: Record<Item["kind"], number> = {
   "model-switch": 40,
   sandbox: 56,
   approval: 144,
+  card: 64,
+  "card-result": 64,
   working: 32,
 };
 

@@ -18,6 +18,7 @@ export function ThreadView({
   landsIn,
   below,
   onApprovalDecision,
+  strip,
   ...composer
 }: ThreadViewProps) {
   if (!composer.draft)
@@ -32,6 +33,7 @@ export function ThreadView({
           onApprovalDecision={onApprovalDecision}
         />
         {below}
+        {strip}
         <Composer {...composer} />
       </section>
     );

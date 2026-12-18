@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { Card } from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import type { IconName } from "../components/icons/Icon.js";
 import type { LandsInChipProps } from "./LandsInChip.js";
@@ -66,6 +67,20 @@ export interface Approval {
   reason?: string;
 }
 
+/** A card Copilot raised: its row shows it, its bindings and its state, and decides nothing. */
+export interface CardRow {
+  kind: "card";
+  id: string;
+  card: Card;
+}
+
+/** Where a card left pending: its latest state and what came of it. */
+export interface CardResult {
+  kind: "card-result";
+  id: string;
+  card: Card;
+}
+
 /** A turn under way, or a message waiting for one: what the Working line shows. */
 export interface Activity {
   /** When the message was sent. */
@@ -88,6 +103,8 @@ export type TimelineEntry =
   | SetupStep
   | TurnEnd
   | Approval
+  | CardRow
+  | CardResult
   | ModelSwitch
   | { kind: "sandbox"; id: string; message: string; report?: "confined" };
 
@@ -179,4 +196,6 @@ export interface ThreadViewProps extends ComposerProps {
   /** What a draft shows under its composer, and a thread between its timeline and composer. */
   below?: ReactNode;
   onApprovalDecision?(approval: Approval, approved: boolean): void;
+  /** The thread's pending cards, drawn above its composer where they are decided. */
+  strip?: ReactNode;
 }
