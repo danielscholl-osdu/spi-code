@@ -52,6 +52,12 @@ export * from "./model/rollout.js";
 export * from "./model/schedule.js";
 export * from "./model/stack.js";
 export * from "./model/template.js";
+export {
+  evaluateTemplateMerge,
+  projectTemplateMerges,
+  type TemplateMergeBinding,
+  type TemplateMergeInput,
+} from "./model/template-merge.js";
 export * from "./model/upstream.js";
 export * from "./model/work.js";
 export * from "./brief/index.js";

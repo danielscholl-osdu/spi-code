@@ -46,6 +46,12 @@ interface RawPr {
   headRefName: string;
   baseRefName: string;
   headRefOid: string;
+  state?: string | null;
+  baseRefOid?: string | null;
+  headRepository?: { nameWithOwner?: string } | null;
+  baseRepository?: { nameWithOwner?: string } | null;
+  isMergeQueueEnabled?: boolean | null;
+  mergeQueueEntry?: { id?: string } | null;
   mergeStateStatus?: string;
   reviewDecision?: string | null;
   author?: { __typename?: string; login?: string } | null;
@@ -182,10 +188,19 @@ function parsePr(repo: string, p: RawPr): PrFact {
     url: p.url,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
-    draft: p.isDraft,
-    head: p.headRefName,
-    base: p.baseRefName,
-    headSha: p.headRefOid,
+    draft: p.isDraft === true,
+    ...(typeof p.isDraft === "boolean" ? {} : { draftUnread: true as const }),
+    head: p.headRefName ?? "",
+    base: p.baseRefName ?? "",
+    headSha: p.headRefOid ?? "",
+    ...(p.state ? { state: p.state } : {}),
+    ...(p.baseRefOid ? { baseSha: p.baseRefOid } : {}),
+    ...(p.headRepository?.nameWithOwner ? { headRepo: p.headRepository.nameWithOwner } : {}),
+    ...(p.baseRepository?.nameWithOwner ? { baseRepo: p.baseRepository.nameWithOwner } : {}),
+    ...(typeof p.isMergeQueueEnabled === "boolean" ? { queueRequired: p.isMergeQueueEnabled } : {}),
+    ...(p.mergeQueueEntry === null || p.mergeQueueEntry?.id
+      ? { queueEntry: p.mergeQueueEntry?.id ?? null }
+      : {}),
     ...(headAt ? { headAt } : {}),
     headMarker: p.headRef?.target?.file?.object?.text?.trim() || undefined,
     mergeState: p.mergeStateStatus ?? undefined,

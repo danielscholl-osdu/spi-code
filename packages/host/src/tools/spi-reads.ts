@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { resolvePointer, type ViewSnapshot } from "@spi-code/contracts";
+import { projectTemplateMerges } from "@spi-code/core";
 import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import { cutReading } from "../threads/context/chip.js";
@@ -78,7 +79,7 @@ const metadata = (name: string): ToolMetadata =>
 const reading = (view: ViewSnapshot, match: (anchor: Fields) => boolean) =>
   view.readings.find(({ anchor }) => match(anchor))?.content ?? NOT_READ;
 
-function placeAnswer(found: PlaceRead): Answer {
+function placeAnswer(found: PlaceRead): Exclude<Answer, { found: false }> {
   const { reading, fit, kind, ...rest } = found;
   const value = { ...(kind === undefined ? {} : { kind }), reading };
   return fit && isUpstreamFit(found)
@@ -171,9 +172,48 @@ const READS: readonly SpiRead<Fields>[] = [
   }),
   define({
     metadata: metadata("spi_template"),
-    description: "Template: which template commit each fork runs and what it has not adopted.",
-    args: none,
-    ...place("place:engineering-system"),
+    description:
+      "Template: which template commit each fork runs, open template pull requests, and what holds each merge. Use service for one fork's merge evidence if the answer was cut.",
+    args: z.strictObject({ service: z.string().min(1).optional() }),
+    read: ({ view, actionEvidence }, { service }) => {
+      const found = readPlace(view, "place:engineering-system");
+      if (!found) return { found: false, reason: "The saved sweep has no Template place." };
+      const answer = placeAnswer(found);
+      const merges = actionEvidence
+        ? projectTemplateMerges(
+            actionEvidence.facts,
+            actionEvidence.context,
+            actionEvidence.reads,
+            Date.parse(view.sweptAt),
+          )
+        : undefined;
+      const fork =
+        service === undefined
+          ? undefined
+          : actionEvidence?.context.fleet.forks.find(
+              ({ id, repo }) => service === id || service.toLowerCase() === repo.toLowerCase(),
+            );
+      if (service !== undefined && actionEvidence && !fork) {
+        return { found: false, reason: `The saved sweep has no service ${service}.` };
+      }
+      const rows = merges?.pullRequests
+        .filter((row) => fork === undefined || row.repo === fork.repo)
+        .map((row) => (row.read === NOT_READ ? { ...row, evidence: NOT_READ } : row));
+      const unread = merges?.forksNotRead.filter(
+        (repo) => fork === undefined || repo === fork.repo,
+      );
+      return {
+        ...answer,
+        always: true,
+        value: {
+          ...answer.value,
+          ...(answer.state.read === NOT_READ ? { reading: NOT_READ } : {}),
+          templatePullRequests: rows ?? NOT_READ,
+          ...(unread?.length ? { templatePrsNotRead: unread } : {}),
+        },
+        lists: ["templatePullRequests"],
+      };
+    },
   }),
   define({
     metadata: metadata("spi_stack"),

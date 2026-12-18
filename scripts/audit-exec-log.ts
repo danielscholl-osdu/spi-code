@@ -592,6 +592,7 @@ export const FRAGMENT_HASHES: Readonly<Record<string, readonly string[]>> = {
   Base: [
     "e49ae8c28e12b69f20c6dc66090abbb06bd351d64ed96c42c28cd1c3067b38c3",
     "3a87e2ceb4a3fb3657ee8b58cfee4bc7e897c30201fa42cb70d67c7e319b9b33",
+    "bd2dd43cdb453999a5d983b1aec04ec254b1c736471de1c67e8d004623265106",
   ],
   Template: [
     "051eb0040285b270a2419bbbeb6fb0df3a873b999d12f6cefe69e96a36070875",

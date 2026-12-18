@@ -23,7 +23,7 @@ import {
 import { dependabotChanged } from "../model/next-sync.js";
 import { semverCmp } from "../model/stack.js";
 import { consequenceOf } from "../model/template.js";
-import { templateProofKey, templateProofObject } from "../model/template-proof.js";
+import { isTemplateProofCandidate, templateProofKey, templateProofObject } from "../model/template-proof.js";
 import { usedAtSchema } from "./recency.js";
 import { errorText, short } from "../util.js";
 
@@ -43,8 +43,15 @@ const compareSchema = positionSchema.extend({
 const pathsSchema = z.object({ dirs: z.array(z.string()), files: z.array(z.string()) });
 const treeSchema = z.object({ truncated: z.boolean(), paths: z.array(z.string()) });
 const proofPullSchema = z.object({
-  headSha: z.string(),
-  baseSha: z.string(),
+  headSha: z.string().min(1),
+  baseSha: z.string().min(1),
+  pullState: z.string().optional(),
+  pullRefs: z.object({
+    head: z.string(),
+    base: z.string(),
+    headRepo: z.string(),
+    baseRepo: z.string(),
+  }).optional(),
   autoMerge: z.boolean().optional(),
 });
 const proofCompareSchema = z.object({
@@ -65,12 +72,17 @@ const proofRulesSchema = z.object({
   codeOwnerReview: z.boolean(),
   dismissStaleReviews: z.boolean(),
   lastPushApproval: z.boolean(),
+  mergeQueueRequired: z.boolean().optional(),
   strict: z.boolean(),
   requiredChecks: z.array(
     z.object({ context: z.string(), integrationId: z.number().optional() }),
   ),
 });
-const proofReviewsSchema = z.array(z.object({ headSha: z.string(), state: z.string() }));
+const proofReviewsSchema = z.array(z.object({
+  headSha: z.string(),
+  state: z.string(),
+  reviewer: z.int().positive().optional(),
+}));
 const proofRunsSchema = z.array(
   z.object({
     name: z.string(),
@@ -643,7 +655,7 @@ export async function readTemplate(
 
   const proofPrs = ctx.fleet.forks.flatMap(({ repo }) =>
     (repos[repo]?.prs ?? [])
-      .filter((pr) => pr.head.startsWith("template-sync/") || pr.labels.includes("template-sync"))
+      .filter(isTemplateProofCandidate)
       .map((pr) => ({ repo, pr })),
   );
   if (proofPrs.length > 0) {
@@ -656,16 +668,31 @@ export async function readTemplate(
     for (const { repo, pr } of proofPrs) {
       const pullObject = templateProofObject(repo, pr.number, "pull");
       const pull = await read(pullObject, proofPullSchema, async () => {
+        const ref = z.object({
+          sha: z.string(),
+          ref: z.string().nullish(),
+          repo: z.object({ full_name: z.string() }).nullish(),
+        });
         const raw = z.object({
-          head: z.object({ sha: z.string() }),
-          base: z.object({ sha: z.string() }),
-          auto_merge: z.unknown().optional(),
+          head: ref,
+          base: ref,
+          state: z.string().optional(),
+          auto_merge: z.record(z.string(), z.unknown()).nullable().optional(),
         }).parse(await gh.rest(`repos/${repo}/pulls/${pr.number}`));
         return {
           value: {
             headSha: raw.head.sha,
             baseSha: raw.base.sha,
-            ...(Object.hasOwn(raw, "auto_merge") ? { autoMerge: raw.auto_merge !== null } : {}),
+            ...(raw.state ? { pullState: raw.state.toUpperCase() } : {}),
+            ...(raw.head.ref && raw.base.ref && raw.head.repo?.full_name && raw.base.repo?.full_name
+              ? { pullRefs: {
+                  head: raw.head.ref,
+                  base: raw.base.ref,
+                  headRepo: raw.head.repo.full_name,
+                  baseRepo: raw.base.repo.full_name,
+                } }
+              : {}),
+            ...(raw.auto_merge !== undefined ? { autoMerge: raw.auto_merge !== null } : {}),
           },
         };
       }, undefined, pullObject, false, true);
@@ -698,15 +725,16 @@ export async function readTemplate(
             : {}),
         };
       });
-      if (!compared) continue;
-      const baseObject = templateProofObject(repo, pr.number, "tree", compared.mergeBaseSha);
+      const baseObject = compared
+        ? templateProofObject(repo, pr.number, "tree", compared.mergeBaseSha)
+        : undefined;
       const headObject = templateProofObject(repo, pr.number, "tree", pull.headSha);
       const tree = async (object: string, sha: string) => read(
         object,
         proofBlobTreeSchema,
         async () => {
           const raw = z.object({
-            truncated: z.boolean().default(false),
+            truncated: z.boolean(),
             tree: z.array(z.object({
               path: z.string(),
               sha: z.string(),
@@ -734,9 +762,11 @@ export async function readTemplate(
           };
         },
       );
-      const baseTree = await tree(baseObject, compared.mergeBaseSha);
-      const headTree = await tree(headObject, pull.headSha);
-      const delta = baseTree && headTree ? proofDelta(compared.files, baseTree, headTree) : undefined;
+      const baseTree = baseObject && compared && await tree(baseObject, compared.mergeBaseSha);
+      const headTree = compared && await tree(headObject, pull.headSha);
+      const delta = compared && baseTree && headTree
+        ? proofDelta(compared.files, baseTree, headTree)
+        : undefined;
 
       const rulesObject = templateProofObject(repo, pr.number, "rules", pr.base);
       const rules = await read(rulesObject, proofRulesSchema, async () => {
@@ -745,7 +775,9 @@ export async function readTemplate(
             type: z.string(),
             parameters: z.record(z.string(), z.unknown()).optional(),
           }),
-        ).parse(await gh.rest(`repos/${repo}/rules/branches/${pr.base}`));
+        ).parse(await gh.rest(
+          `repos/${repo}/rules/branches/${encodeURIComponent(pr.base)}?per_page=100&page=1`,
+        ));
         const pullRules = raw.filter(({ type }) => type === "pull_request");
         const checkRules = raw.filter(({ type }) => type === "required_status_checks");
         const bool = (parameters: Record<string, unknown> | undefined, name: string) =>
@@ -754,11 +786,10 @@ export async function readTemplate(
           const checks = z
             .array(
               z.object({
-                context: z.string(),
-                integration_id: z.number().nullable().optional(),
+                context: z.string().min(1),
+                integration_id: z.int().positive().nullable().optional(),
               }),
             )
-            .catch([])
             .parse(parameters?.required_status_checks);
           return checks.map(({ context, integration_id }) => ({
             context,
@@ -775,6 +806,7 @@ export async function readTemplate(
               bool(parameters, "dismiss_stale_reviews_on_push")),
             lastPushApproval: pullRules.some(({ parameters }) =>
               bool(parameters, "require_last_push_approval")),
+            mergeQueueRequired: raw.some(({ type }) => type === "merge_queue"),
             strict: checkRules.length > 0 && checkRules.every(({ parameters }) =>
               bool(parameters, "strict_required_status_checks_policy")),
             requiredChecks: [
@@ -786,6 +818,16 @@ export async function readTemplate(
               ).values(),
             ],
           },
+          ...(raw.length >= 100
+            ? {
+                completeness: {
+                  kind: "cut" as const,
+                  reason: "GitHub branch rules page limit",
+                  read: raw.length,
+                  total: raw.length,
+                },
+              }
+            : {}),
         };
       }, undefined, rulesObject, false, true);
 
@@ -795,10 +837,15 @@ export async function readTemplate(
           z.object({
             commit_id: z.string(),
             state: z.string(),
+            user: z.object({ id: z.int().positive() }).nullish(),
           }),
         ).parse(await gh.rest(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100&page=1`));
         return {
-          value: raw.map((review) => ({ headSha: review.commit_id, state: review.state })),
+          value: raw.map(({ commit_id, state, user }) => ({
+            headSha: commit_id,
+            state,
+            ...(user ? { reviewer: user.id } : {}),
+          })),
           ...(raw.length >= 100
             ? {
                 completeness: {
@@ -816,18 +863,25 @@ export async function readTemplate(
       const statusesObject = templateProofObject(repo, pr.number, "statuses", pull.headSha);
       const runs = await read(checksObject, proofRunsSchema, async () => {
         const raw = z.object({
-          total_count: z.number(),
+          total_count: z.int().nonnegative(),
           check_runs: z.array(
             z.object({
               name: z.string(),
               status: z.string(),
               conclusion: z.string().nullable(),
-              app: z.object({ id: z.number() }).nullable().optional(),
+              app: z.object({ id: z.int().positive() }).nullable().optional(),
+              head_sha: z.string().min(1).optional(),
             }),
           ),
         }).parse(await gh.rest(
           `repos/${repo}/commits/${pull.headSha}/check-runs?filter=latest&per_page=100&page=1`,
         ));
+        if (raw.check_runs.some((run) => run.head_sha !== undefined && run.head_sha !== pull.headSha)) {
+          throw new Error("GitHub returned check runs for a different head");
+        }
+        if (raw.total_count < raw.check_runs.length) {
+          throw new Error("GitHub returned an inconsistent check run count");
+        }
         return {
           value: raw.check_runs,
           ...(raw.total_count > raw.check_runs.length
@@ -845,19 +899,26 @@ export async function readTemplate(
       const statuses = await read(statusesObject, proofStatusesSchema, async () => {
         const raw = z.object({
           statuses: z.array(z.object({ context: z.string(), state: z.string() })),
-          total_count: z.number().optional(),
+          total_count: z.int().nonnegative(),
+          sha: z.string().min(1).optional(),
         }).parse(await gh.rest(
           `repos/${repo}/commits/${pull.headSha}/status?per_page=100&page=1`,
         ));
+        if (raw.sha !== undefined && raw.sha !== pull.headSha) {
+          throw new Error("GitHub returned commit statuses for a different head");
+        }
+        if (raw.total_count < raw.statuses.length) {
+          throw new Error("GitHub returned an inconsistent commit status count");
+        }
         return {
           value: raw.statuses,
-          ...((raw.total_count ?? raw.statuses.length) > raw.statuses.length
+          ...(raw.total_count > raw.statuses.length || raw.statuses.length >= 100
             ? {
                 completeness: {
                   kind: "cut" as const,
                   reason: "GitHub commit status page limit",
                   read: raw.statuses.length,
-                  total: raw.total_count as number,
+                  total: Math.max(raw.total_count, raw.statuses.length),
                 },
               }
             : {}),
@@ -879,7 +940,7 @@ export async function readTemplate(
         : undefined;
 
       const codeownersObject = templateProofObject(repo, pr.number, "codeowners", pull.baseSha);
-      const codeowners = await read(codeownersObject, z.string(), async () => ({
+      const codeowners = compared && await read(codeownersObject, z.string(), async () => ({
         value: contentSchema.parse(
           await gh.rest(`repos/${repo}/contents/.github/CODEOWNERS?ref=${pull.baseSha}`, CONTENT_JQ),
         ).text,
@@ -933,7 +994,9 @@ export async function readTemplate(
         number: pr.number,
         headSha: pull.headSha,
         baseSha: pull.baseSha,
-        mergeBaseSha: compared.mergeBaseSha,
+        ...(compared ? { mergeBaseSha: compared.mergeBaseSha } : {}),
+        ...(pull.pullState ? { pullState: pull.pullState } : {}),
+        ...(pull.pullRefs ? { pullRefs: pull.pullRefs } : {}),
         ...(pull.autoMerge === undefined ? {} : { autoMerge: pull.autoMerge }),
         ...(delta ? { delta } : {}),
         ...(rules ? { rules } : {}),
@@ -942,7 +1005,7 @@ export async function readTemplate(
         ...(operatorCodeOwner !== undefined ? { operatorCodeOwner } : {}),
         reads: {
           pull: pullObject,
-          delta: [deltaObject, baseObject, headObject],
+          delta: baseObject ? [deltaObject, baseObject, headObject] : [deltaObject],
           rules: rulesObject,
           reviews: reviewsObject,
           checks: [checksObject, statusesObject],

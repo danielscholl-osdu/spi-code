@@ -4,6 +4,7 @@
 import { AUTOMATION_APP, TEMPLATE_REPO } from "../config.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type {
+  PrFact,
   TemplateDeltaFile,
   TemplateProofFact,
   TemplateRequiredCheck,
@@ -25,6 +26,10 @@ export function templateProofKey(repo: string, number: number): string {
   return `${repo}#${number}`;
 }
 
+export function isTemplateProofCandidate(pr: PrFact): boolean {
+  return pr.head.startsWith("template-sync/") || pr.labels.includes("template-sync");
+}
+
 export function templateProofObject(
   repo: string,
   number: number | "viewer",
@@ -43,7 +48,7 @@ export function templateReadCurrent(
   const found = records?.filter((record) => record.source === source && record.object === object);
   if (!found?.length) return false;
   const latest = Math.max(...found.map((record) => Date.parse(record.observedAt)));
-  return found
+  return Number.isFinite(latest) && found
     .filter((record) => Date.parse(record.observedAt) === latest)
     .every(
       (record) =>
@@ -114,6 +119,7 @@ function assessed(
   row: TemplateRow,
   proof: TemplateProofFact | undefined,
   reads: { github?: readonly ReadRecord[]; template?: readonly ReadRecord[] },
+  byPull: boolean,
 ): TemplateProofAssessment {
   const gates: string[] = [];
   const reasons: Record<string, string> = {};
@@ -121,6 +127,12 @@ function assessed(
   if (!pr) return { gates, reasons };
   if (!proof) {
     add(gates, reasons, "not read", "template proof not read");
+    return { gates, reasons };
+  }
+  if (byPull) {
+    if (!proof.delta || !allCurrent(reads.template, proof.reads.delta)) {
+      add(gates, reasons, "not read", "the PR delta is not read");
+    }
     return { gates, reasons };
   }
   if (
@@ -197,6 +209,7 @@ export function assessTemplateProofs(
   proofs: Record<string, TemplateProofFact> | undefined,
   reads: { github?: readonly ReadRecord[]; template?: readonly ReadRecord[] },
   reviewing: (row: TemplateRow, proof: TemplateProofAssessment) => boolean,
+  byPull = false,
 ): {
   assessments: Record<string, TemplateProofAssessment>;
   reviewPosition?: TemplateReviewPosition;
@@ -204,7 +217,9 @@ export function assessTemplateProofs(
   const carrying = rows.filter((row) => row.pr);
   const groups = new Map<string, TemplateRow[]>();
   for (const row of carrying) {
-    const group = row.marker ? `${row.marker}\0${row.pr?.headMarker ?? ""}` : `unread:${row.service}`;
+    const group = row.marker && (!byPull || row.pr?.headMarker)
+      ? `${row.marker}\0${row.pr?.headMarker ?? ""}`
+      : `unread:${byPull ? `${row.repo}#${row.pr?.number}` : row.service}`;
     groups.set(group, [...(groups.get(group) ?? []), row]);
   }
   const assessments = new Map(
@@ -214,6 +229,7 @@ export function assessTemplateProofs(
         row,
         row.pr ? proofs?.[templateProofKey(row.repo, row.pr.number)] : undefined,
         reads,
+        byPull,
       ),
     ]),
   );
@@ -224,33 +240,39 @@ export function assessTemplateProofs(
     );
     const deltas = items.map(([row, assessment]) => {
       const proof = row.pr ? proofs?.[templateProofKey(row.repo, row.pr.number)] : undefined;
+      const currentBinding = byPull
+        ? proof?.mergeBaseSha === row.forkHead && proof?.headSha === row.pr?.headSha
+        : !assessment.gates.includes("stale");
       return {
         row,
         assessment,
         proof,
         readable:
           !!proof?.delta &&
-          !assessment.gates.includes("stale") &&
+          currentBinding &&
           allCurrent(reads.template, proof.reads.delta),
       };
     });
     const complete = deltas.every(({ readable }) => readable);
-    const frequencies = new Map<string, { count: number; delta: TemplateDeltaFile[] }>();
+    const frequencies = new Map<string, { forks: Set<string>; delta: TemplateDeltaFile[] }>();
     if (complete) {
-      for (const { proof } of deltas) {
+      for (const { proof, row } of deltas) {
         if (!proof?.delta) continue;
         const key = signature(proof.delta);
-        const prior = frequencies.get(key);
-        frequencies.set(key, { count: (prior?.count ?? 0) + 1, delta: proof.delta });
+        const prior = frequencies.get(key) ?? { forks: new Set(), delta: proof.delta };
+        prior.forks.add(byPull ? row.repo : row.service);
+        frequencies.set(key, prior);
       }
     }
-    const ranked = [...frequencies.values()].sort((a, b) => b.count - a.count);
-    const tied = !!ranked[1] && ranked[0]?.count === ranked[1].count;
+    const ranked = [...frequencies.values()].sort((a, b) => b.forks.size - a.forks.size);
+    const tied = !!ranked[1] && ranked[0]?.forks.size === ranked[1].forks.size;
     for (const { assessment, proof } of deltas) {
       if (!complete) {
         add(assessment.gates, assessment.reasons, "not read", "the group's delta is not read");
       } else if (tied) {
         add(assessment.gates, assessment.reasons, "not read", "the group has no proved shared delta");
+      } else if (byPull && (ranked[0]?.forks.size ?? 0) < 2) {
+        add(assessment.gates, assessment.reasons, "not read", SINGLETON_REASON);
       } else if (
         proof?.delta &&
         ranked[0] &&
@@ -292,7 +314,8 @@ export function assessTemplateProofs(
       if (complete && !tied && group.length === 1 && !singleton) {
         add(assessment.gates, assessment.reasons, "not read", SINGLETON_REASON);
       }
-      out[row.service] = assessment;
+      const key = byPull && row.pr ? templateProofKey(row.repo, row.pr.number) : row.service;
+      out[key] = assessment;
     }
   }
   return {
