@@ -6,6 +6,7 @@ import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
 import type { HostRoutes } from "../process/port.js";
+import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
 import { openThreadHost, type ThreadHostOptions } from "./wiring.js";
@@ -61,8 +62,8 @@ export class ThreadRoutes {
     return this.host?.dispatched(facts, reads) ?? {};
   }
 
-  afterSweep(covered: CommittedSweepCoverage): void {
-    this.host?.reconcileAll(covered);
+  afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
+    this.host?.reconcileAll(covered, coveredMerge);
   }
 
   private engine() {

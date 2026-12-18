@@ -12,49 +12,37 @@ import {
   templateDispatchRunId,
 } from "@spi-code/core";
 import { ghScopeFix, ghStatus, missingGhScopes } from "../setup/status.js";
-import type { AdmissionLanes } from "../sweep/template-dispatch.js";
 import { readSyncTemplateRef } from "../tools/sync-template.js";
-import type { CardExecutor, CardStore, IntentWriter } from "./store.js";
+import type { CardExecutor, IntentWriter } from "./store.js";
 import {
   commitSha,
   currentnessFailure,
   readSyncMode,
   readTemplateMain,
 } from "./sync-template-bindings.js";
+import {
+  type AdmissionOptions,
+  admitTemplateWrite,
+  bindingExec,
+  type TemplateWriteBinding,
+} from "./template-admission.js";
 
 const POSITIVE_REFUSAL =
   /^could not create workflow dispatch event: HTTP (400|401|403|404|422|429)(?=[:\s(]|$)/u;
 const SEND_TIMEOUT_MS = 30_000;
 
-interface Options {
-  cards: Pick<CardStore, "laneCharges">;
+interface Options extends AdmissionOptions {
   exec: Exec;
-  lanes: () => AdmissionLanes;
   reconcile: (id: string) => void;
-  signal: AbortSignal;
 }
 
-function laneRoom({ load, observedAt }: AdmissionLanes, charges: string[]) {
-  if (load?.cap === null) return "no lane cap set";
-  if (!load || load.unread) return { reason: `lanes not read since ${observedAt ?? "never"}` };
-  const occupied = new Set([
-    ...load.inflight.map(({ repo }) => repo.toLowerCase()),
-    ...(load.claims ?? []).map(({ repo }) => repo.toLowerCase()),
-    ...charges,
-  ]);
-  if (occupied.size >= load.cap) return { reason: `lane full (${occupied.size} of ${load.cap})` };
-  return `${occupied.size} of ${load.cap} before dispatch`;
-}
-
-async function admit(card: Card, writes: IntentWriter, { cards, exec, lanes, signal }: Options) {
+async function bind(card: Card, exec: Exec): Promise<TemplateWriteBinding> {
   const bindings = new Map(card.bindings.map(({ name, value }) => [name, value]));
   const main = commitSha.safeParse(bindings.get("templateMain"));
   const target = commitSha.safeParse(bindings.get("templateTarget"));
   const ref = bindings.get("workflowRef");
   const { repo } = card.target;
-  const fail = (reason: string) => {
-    writes.bindingFailed(reason);
-  };
+  const fail = (reason: string) => ({ reason });
   if (repo.split("/").some((part) => part === "." || part === "..")) return fail("fork not read");
   if (!main.success || !target.success || typeof ref !== "string" || !ref)
     return fail("Sync Template bindings not read");
@@ -89,17 +77,14 @@ async function admit(card: Card, writes: IntentWriter, { cards, exec, lanes, sig
   const currentness = await currentnessFailure(exec, repo, main.data, target.data);
   if (currentness) return fail(currentness);
 
-  signal.throwIfAborted();
-  // The latest committed sweep and charges are read synchronously with the intent commit.
-  const room = laneRoom(lanes(), cards.laneCharges());
-  if (typeof room !== "string") return fail(room.reason);
-  return writes.record({
-    argv: ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", repo, "--ref", ref],
-    bindings: card.bindings.map((binding) =>
-      binding.name === "laneRoom" ? { ...binding, value: room } : binding,
-    ),
-    accountId,
-  });
+  return {
+    intent: {
+      argv: ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", repo, "--ref", ref],
+      bindings: card.bindings,
+      accountId,
+    },
+    borrow: "borrows",
+  };
 }
 
 function receiptUrls(stdout: string, repo: string): string[] {
@@ -159,14 +144,10 @@ async function send(exec: Exec, argv: string[], repo: string, writes: IntentWrit
 }
 
 export function syncTemplateSender(options: Options): CardExecutor {
-  let admission = Promise.resolve();
   return async (card, writes) => {
-    const approved = admission.then(() => admit(card, writes, options));
-    admission = approved.then(
-      () => {},
-      () => {},
+    const intent = await admitTemplateWrite(options, writes, (signal) =>
+      bind(card, bindingExec(options.exec, signal)),
     );
-    const intent = await approved;
     if (!intent) return;
     await send(options.exec, intent.argv, card.target.repo, writes);
     options.reconcile(card.id);

@@ -258,6 +258,7 @@ export interface ThreadCard {
         reason?: string | undefined;
         lookup?: JsonValue | undefined;
         workflowResult?: string | undefined;
+        mergeSha?: string | undefined;
       }
     | undefined;
 }

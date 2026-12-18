@@ -49,7 +49,11 @@ import { projectWatch } from "../watch/project.js";
 import { sweepEvidence } from "./evidence.js";
 import { SweepProgressFeed } from "./progress.js";
 import type { SweepSchedulerStatus } from "./status.js";
-import { templateRunCoverage } from "./template-dispatch.js";
+import {
+  type MergeSweepCoverage,
+  mergeRunCoverage,
+  templateRunCoverage,
+} from "./template-dispatch.js";
 
 export const DAY_MS = 24 * 60 * 60_000;
 /** A forced request this soon after a forced sweep ended runs at cadence, so Sweep now cannot drain the budget. */
@@ -86,7 +90,10 @@ export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | 
   /** Called when a timer is armed, a sweep starts or finishes, cooldown expires, and on stop. */
   readonly onStatus?: (status: SweepSchedulerStatus) => void;
   readonly createSweeper?: typeof createSweeper;
-  readonly onCommitted?: (covered: CommittedSweepCoverage) => void;
+  readonly onCommitted?: (
+    covered: CommittedSweepCoverage,
+    coveredMerge: MergeSweepCoverage,
+  ) => void;
 }
 
 interface Holder {
@@ -643,7 +650,10 @@ export class SweepService {
               throw error;
             }
             try {
-              this.options.onCommitted?.(templateRunCoverage(state.facts, state.reads, context));
+              this.options.onCommitted?.(
+                templateRunCoverage(state.facts, state.reads, context),
+                mergeRunCoverage(state.facts, state.reads, context),
+              );
             } catch (error) {
               this.options.onError(error);
             }

@@ -20,12 +20,12 @@ import { type CardEvent, journalOutputRedactor, type ThreadEngine } from "@spi-c
 type ThreadJournal = Pick<ThreadEngine<never>, "hasThread" | "read" | "transactCards">;
 type Emit = (event: CardEvent) => void;
 type Draft = Omit<Card, "id" | "state" | "outcome">;
-type IntentInput = Omit<CardIntent, "cardId" | "tool" | "intentAt" | "receipt">;
+export type IntentInput = Omit<CardIntent, "cardId" | "tool" | "intentAt" | "receipt">;
 type Result = { state: "applied" | "not applied"; outcome: CardOutcome };
 export type CardExecutor = (card: Card, writes: IntentWriter) => Promise<void> | void;
 
 export interface IntentWriter {
-  record(input: IntentInput): CardIntent;
+  record(input: IntentInput, chargeLane?: boolean): CardIntent;
   executing(): Card;
   attachReceipt(receipt: IntentReceipt): CardIntent;
   bindingFailed(reason: string): Card;
@@ -172,7 +172,7 @@ export class CardStore {
       let failed = false;
       try {
         await execute(approved, {
-          record: (input) => this.recordIntent(cardId, input),
+          record: (input, chargeLane = true) => this.recordIntent(cardId, input, chargeLane),
           executing: () => this.executing(cardId),
           attachReceipt: (receipt) => this.attachReceipt(cardId, receipt),
           bindingFailed: (reason) => this.bindingFailed(cardId, reason),
@@ -193,7 +193,7 @@ export class CardStore {
     return { threadId, cardId, decided: true, card };
   }
 
-  private recordIntent(id: string, input: IntentInput): CardIntent {
+  private recordIntent(id: string, input: IntentInput, chargeLane: boolean): CardIntent {
     return this.write(() => {
       const { row, card } = this.requireCard(id);
       if (
@@ -212,8 +212,8 @@ export class CardStore {
       if (intent.receipt) throw new Error("A new intent cannot contain a receipt.");
       this.requireUnredacted(intent);
       this.db
-        .prepare("INSERT INTO act_intents (card_id, intent_json) VALUES (?, ?)")
-        .run(id, JSON.stringify(intent));
+        .prepare("INSERT INTO act_intents (card_id, intent_json, charged) VALUES (?, ?, ?)")
+        .run(id, JSON.stringify(intent), chargeLane ? 1 : 0);
       return intent;
     });
   }
@@ -272,7 +272,7 @@ export class CardStore {
       const { row, card, intent } = this.requireIntent(id, ["executing", "unknown"], "lookup");
       if (
         (state !== "applied" && state !== "not applied") ||
-        (state === "applied" && !outcome.runUrl) ||
+        (state === "applied" && !!outcome.runUrl === !!outcome.mergeSha) ||
         (row.closed_as !== null && row.closed_as !== state)
       )
         throw new Error("An intent needs a conclusive result.");
@@ -296,7 +296,12 @@ export class CardStore {
   updateWorkflowResult(id: string, workflowResult: string): Card {
     return this.write((emit) => {
       const { row, card } = this.requireCard(id);
-      if (card.state !== "applied" || row.closed_as !== "applied" || !readIntent(row, card))
+      if (
+        card.state !== "applied" ||
+        row.closed_as !== "applied" ||
+        !card.outcome?.runUrl ||
+        !readIntent(row, card)
+      )
         throw new Error("There is no identified run for this card.");
       return this.save({ ...card, outcome: { ...card.outcome, workflowResult } }, emit);
     });
@@ -323,14 +328,14 @@ export class CardStore {
       .map(({ fork }) => String(fork));
   }
 
-  /** Call after a committed sweep accounts for the identified run or proves it cleared. */
-  releaseLane(id: string, runUrl: string): boolean {
+  /** Call after a committed sweep accounts for the write identified by this URL or SHA. */
+  releaseLane(id: string, identity: string): boolean {
     return this.write(() => {
       const { row, card } = this.requireCard(id);
       if (
         row.closed_as !== "applied" ||
         card.state !== "applied" ||
-        card.outcome?.runUrl !== runUrl ||
+        (card.outcome?.runUrl ?? card.outcome?.mergeSha) !== identity ||
         !readIntent(row, card)
       )
         return false;

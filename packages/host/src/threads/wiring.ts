@@ -19,7 +19,12 @@ import type { CopilotRuntime } from "../copilot/runtime.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
-import { admissionLanes, dispatchedTemplateForks } from "../sweep/template-dispatch.js";
+import {
+  admissionLanes,
+  dispatchedTemplateForks,
+  type MergeSweepCoverage,
+  releaseCoveredMergeLanes,
+} from "../sweep/template-dispatch.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
@@ -292,7 +297,8 @@ export function openThreadHost(options: ThreadHostOptions) {
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
     };
-    const reconcileAll = (covered?: CommittedSweepCoverage) => {
+    const reconcileAll = (covered?: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage) => {
+      if (coveredMerge) releaseCoveredMergeLanes(cards, coveredMerge);
       void reconciler.reconcileAll(covered).catch(reportCardError);
     };
     if (options.exec) {

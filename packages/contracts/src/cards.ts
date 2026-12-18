@@ -18,6 +18,10 @@ export const CardStateSchema = z.enum([
 ]);
 export const CardOutcomeSchema = z.strictObject({
   runUrl: https.optional(),
+  mergeSha: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u)
+    .optional(),
   reason: id.optional(),
   lookup: z.json().optional(),
   workflowResult: id.optional(),
