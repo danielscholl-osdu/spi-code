@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { type Message, PROTOCOL_VERSION, ThreadEventSchema } from "@spi-code/contracts";
+import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
+import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
 import type { HostRoutes } from "../process/port.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
@@ -45,6 +47,18 @@ export class ThreadRoutes {
       this.known.clear();
     }
     return this.host;
+  }
+
+  start(): void {
+    this.open();
+  }
+
+  dispatched(facts: Facts, reads: SweepReads) {
+    return this.host?.dispatched(facts, reads) ?? {};
+  }
+
+  afterSweep(covered: CommittedSweepCoverage): void {
+    this.host?.reconcileAll(covered);
   }
 
   private engine() {
@@ -259,7 +273,7 @@ export class ThreadRoutes {
     },
     "thread.card.decide": async (request, send) => {
       if (request.type !== "thread.card.decide") return;
-      const payload = await this.open().cards.decide(request.payload);
+      const payload = await this.open().decideCard(request.payload);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -421,6 +435,10 @@ export class ThreadRoutes {
     this.publishThreads = undefined;
     for (const unsubscribe of this.subscriptions.values()) unsubscribe();
     this.subscriptions.clear();
+  }
+
+  close(): void {
+    this.host?.close();
   }
 
   async stop() {

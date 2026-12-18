@@ -59,6 +59,26 @@ vi.mock("./store/open.js", async (original) => {
     },
   };
 });
+vi.mock("./threads/routes.js", async (original) => {
+  const actual = await original<typeof import("./threads/routes.js")>();
+  return {
+    ThreadRoutes: class extends actual.ThreadRoutes {
+      constructor(
+        private readonly fixtureOptions: ConstructorParameters<typeof actual.ThreadRoutes>[0],
+      ) {
+        super(fixtureOptions);
+      }
+
+      override start(): void {
+        if (
+          this.fixtureOptions.storePath !== mocks.fakeStore &&
+          this.fixtureOptions.storePath !== "/tmp/unused.sqlite"
+        )
+          super.start();
+      }
+    },
+  };
+});
 // The stub records what main.ts wires; the real-wiring test swaps in the real SetupService.
 vi.mock("./setup/service.js", async (original) => {
   const actual = await original<typeof import("./setup/service.js")>();

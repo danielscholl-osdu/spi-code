@@ -35,7 +35,7 @@ import { type CollectorCache, cacheSchema, emptyCache, pruneCache } from "./cach
 import { due } from "./cadence.js";
 import { collectorInflight } from "./inflight.js";
 import {
-  type SweepArea, type SweepInput, type SweepPersist, Sweeper, type SweepState,
+  type SweepArea, type SweepInput, type SweepPersist, Sweeper, type SweeperOptions, type SweepState,
   type SweepProgressHook, type SweepReadDecision, sweepFailureProgress, sweepReadProgress,
   type SweepSource,
   type SweepReasonCode,
@@ -52,6 +52,7 @@ export interface CollectorOptions {
   readonly readFile?: FleetFileReader;
   readonly replay?: () => Promise<SweepState<CollectorCache>>;
   readonly progress?: SweepProgressHook;
+  readonly dispatched?: NonNullable<SweeperOptions<CollectorCache>["dispatched"]>;
 }
 
 export function resolveSweepContext(

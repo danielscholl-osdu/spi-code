@@ -6,13 +6,20 @@ import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Tool } from "@microsoft/copilot-sdk";
-import type { Exec } from "@spi-code/core";
+import type { CardDecision, CardDecisionResult } from "@spi-code/contracts";
+import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { CardStore } from "../cards/store.js";
+import {
+  type CommittedSweepCoverage,
+  SyncTemplateReconciler,
+} from "../cards/sync-template-reconcile.js";
+import { syncTemplateSender } from "../cards/sync-template-send.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
+import { admissionLanes, dispatchedTemplateForks } from "../sweep/template-dispatch.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
@@ -48,6 +55,7 @@ export interface ThreadHostOptions {
   git: () => Promise<PrivilegedGit>;
   exec?: Exec;
   forgeCwd?: string;
+  onCardError?: (error: unknown) => void;
   workspaces: (git: PrivilegedGit) => ScopeWorkspaces;
   runtime: (onCredential: (token: string) => void) => Promise<CopilotRuntime>;
   env: NodeJS.ProcessEnv;
@@ -66,6 +74,25 @@ export function openThreadHost(options: ThreadHostOptions) {
     runText: async () => ({ ok: false, error: "Forge tools are unavailable.", code: null }),
   };
   const forgeCwd = options.forgeCwd ?? join(dirname(storePath), "forge");
+  const cardAbort = new AbortController();
+  let madeForgeCwd: Promise<string | undefined> | undefined;
+  const cardCommand = async (opts: ExecOptions = {}) => {
+    const signal = opts.signal
+      ? AbortSignal.any([opts.signal, cardAbort.signal])
+      : cardAbort.signal;
+    signal.throwIfAborted();
+    madeForgeCwd ??= mkdir(forgeCwd, { recursive: true, mode: 0o700 }).catch((error: unknown) => {
+      madeForgeCwd = undefined;
+      throw error;
+    });
+    await madeForgeCwd;
+    return { ...opts, cwd: forgeCwd, signal };
+  };
+  const cardExec: Exec = {
+    runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
+      exec.runJSON<T>(cmd, args, await cardCommand(opts)),
+    runText: async (cmd, args, opts) => exec.runText(cmd, args, await cardCommand(opts)),
+  };
   const lock = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
@@ -261,6 +288,33 @@ export function openThreadHost(options: ThreadHostOptions) {
       recoverDeletedThread: queueDeletion,
     });
     const cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged);
+    const reconciler = new SyncTemplateReconciler(cards, cardExec);
+    const reportCardError = (error: unknown) => {
+      if (!cardAbort.signal.aborted) options.onCardError?.(error);
+    };
+    const reconcileAll = (covered?: CommittedSweepCoverage) => {
+      void reconciler.reconcileAll(covered).catch(reportCardError);
+    };
+    if (options.exec) {
+      cards.register(
+        SYNC_TEMPLATE_TOOL,
+        syncTemplateSender({
+          cards,
+          exec: cardExec,
+          lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
+          reconcile: (id) => {
+            void reconciler.reconcileCard(id).catch(reportCardError);
+          },
+          signal: cardAbort.signal,
+        }),
+      );
+    }
+    const decisions = new Set<Promise<CardDecisionResult>>();
+    const quiesceCards = () => {
+      reconciler.stop();
+      cardAbort.abort();
+    };
+    reconcileAll();
     const settlement = setInterval(
       () => {
         try {
@@ -419,6 +473,17 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       engine,
       cards,
+      async decideCard(input: CardDecision) {
+        const pending = cards.decide(input);
+        decisions.add(pending);
+        try {
+          return await pending;
+        } finally {
+          decisions.delete(pending);
+        }
+      },
+      reconcileAll,
+      dispatched: (facts: Facts, reads: SweepReads) => dispatchedTemplateForks(cards, facts, reads),
       remember,
       chip: async (id: string) =>
         id.startsWith(FINDING_PREFIX)
@@ -463,18 +528,27 @@ export function openThreadHost(options: ThreadHostOptions) {
         workspaces ??= options.workspaces(git);
         return workspaces.keptWorktrees(db);
       },
+      close: () => {
+        clearInterval(settlement);
+        quiesceCards();
+        if (lock.isOpen) lock.close();
+      },
       stop: () => {
+        quiesceCards();
         stopping ??= Promise.resolve()
           .then(async () => {
             clearInterval(settlement);
             const results = await Promise.allSettled([
               engine.shutdown(),
+              ...decisions,
               adapter?.then((instance) => instance.stop()),
             ]);
             const failure = results.find((result) => result.status === "rejected");
             if (failure) throw failure.reason;
           })
-          .finally(() => lock.close());
+          .finally(() => {
+            if (lock.isOpen) lock.close();
+          });
         return stopping;
       },
     };

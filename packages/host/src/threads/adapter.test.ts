@@ -1920,28 +1920,24 @@ it.each<{
       { id: "partition", repo: syncFork, upstream: "osdu/platform/system/partition" },
       { id: "planned-fork", upstream: "osdu/platform/system/planned" },
     ]);
-    const exec = new RecordingExec(
-      async (_cmd, args) => ({
-        stdout:
-          args[1] === `repos/${syncFork}`
-            ? '{"default_branch":"main"}'
-            : '{"total_count":0,"workflow_runs":[]}',
-        stderr: "",
-        exit: 0,
-      }),
-      () => {},
-    );
+    const cli = vi.fn(async (_cmd: string, args: string[]) => ({
+      stdout:
+        args[1] === `repos/${syncFork}`
+          ? '{"default_branch":"main"}'
+          : '{"total_count":0,"workflow_runs":[]}',
+      stderr: "",
+      exit: 0,
+    }));
+    const exec = new RecordingExec(cli, () => {});
     const host = openThreadHost({
       ...options,
       git: async () => git,
       scopes,
-      exec,
+      ...(registered ? { exec } : {}),
       workspaces: () => workspaces,
       env: { ...options.env, SPI_CODE_SYNC_TEMPLATE: flag ? "1" : "0" },
     });
     try {
-      const execute = vi.fn();
-      if (registered) host.cards.register("sync_template", execute);
       const executorCheck = vi.spyOn(host.cards, "hasExecutor");
       const threadId = host.engine.create(thread);
       const pending = host.engine.send(threadId, {
@@ -2021,7 +2017,8 @@ it.each<{
           state: "pending",
           target: { repo: syncFork },
         });
-        expect(execute).not.toHaveBeenCalled();
+        expect(host.cards.listIntents()).toEqual([]);
+        expect(cli.mock.calls.every(([_cmd, args]) => args[0] === "api")).toBe(true);
       } else {
         session.finish("sync-template-turn");
         await expect(pending).resolves.toBe("completed");

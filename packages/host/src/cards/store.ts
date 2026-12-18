@@ -24,13 +24,13 @@ type IntentInput = Omit<CardIntent, "cardId" | "tool" | "intentAt" | "receipt">;
 type Result = { state: "applied" | "not applied"; outcome: CardOutcome };
 export type CardExecutor = (card: Card, writes: IntentWriter) => Promise<void> | void;
 
-interface IntentWriter {
+export interface IntentWriter {
   record(input: IntentInput): CardIntent;
   executing(): Card;
   attachReceipt(receipt: IntentReceipt): CardIntent;
   bindingFailed(reason: string): Card;
   markUnknown(outcome: CardOutcome): Card;
-  close(result: Result): Card;
+  close(result: Result, receipt?: IntentReceipt): Card;
 }
 
 type Row = {
@@ -177,7 +177,7 @@ export class CardStore {
           attachReceipt: (receipt) => this.attachReceipt(cardId, receipt),
           bindingFailed: (reason) => this.bindingFailed(cardId, reason),
           markUnknown: (outcome) => this.markUnknown(cardId, outcome),
-          close: (result) => this.close(cardId, result),
+          close: (result, receipt) => this.close(cardId, result, receipt),
         });
       } catch {
         failed = true;
@@ -220,9 +220,9 @@ export class CardStore {
 
   private executing(id: string): Card {
     return this.write((emit) => {
-      const { card } = this.requireIntent(id, ["approved"]);
+      const { card, intent } = this.requireIntent(id, ["approved"]);
       if (!this.journal.hasThread(card.threadId)) throw new Error("Thread no longer exists.");
-      return this.save({ ...card, state: "executing" }, emit);
+      return this.save({ ...card, bindings: intent.bindings, state: "executing" }, emit);
     });
   }
 
@@ -267,15 +267,22 @@ export class CardStore {
     });
   }
 
-  close(id: string, { state, outcome }: Result): Card {
+  close(id: string, { state, outcome }: Result, receipt?: IntentReceipt): Card {
     return this.write((emit) => {
-      const { row, card } = this.requireIntent(id, ["executing", "unknown"], "lookup");
+      const { row, card, intent } = this.requireIntent(id, ["executing", "unknown"], "lookup");
       if (
         (state !== "applied" && state !== "not applied") ||
         (state === "applied" && !outcome.runUrl) ||
         (row.closed_as !== null && row.closed_as !== state)
       )
         throw new Error("An intent needs a conclusive result.");
+      if (receipt) {
+        if (intent.receipt) throw new Error("An intent already has a receipt.");
+        const safe = IntentReceiptSchema.parse(this.redactJson(receipt));
+        this.db
+          .prepare("UPDATE act_intents SET intent_json = ? WHERE card_id = ?")
+          .run(JSON.stringify({ ...intent, receipt: safe }), id);
+      }
       this.db
         .prepare(`
         UPDATE act_intents SET closed_as = ?, charged = CASE WHEN ? = 'not applied' THEN 0 ELSE charged END

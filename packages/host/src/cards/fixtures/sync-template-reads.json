@@ -1,0 +1,116 @@
+{
+  "main": {
+    "sha": "831a536cfae6cf9599a40386579ded2c6545689f"
+  },
+  "active": {
+    "total_count": 0,
+    "workflow_runs": []
+  },
+  "vars": {
+    "total_count": 10,
+    "variables": [
+      {
+        "name": "OTHER_0",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_1",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_2",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_3",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_4",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_5",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_6",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_7",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_8",
+        "value": "[omitted]"
+      },
+      {
+        "name": "OTHER_9",
+        "value": "[omitted]"
+      }
+    ]
+  },
+  "fork": {
+    "data": {
+      "repository": {
+        "marker": {
+          "text": "dd100f64db467752a61c65f06ba40868f9638ca3\n"
+        },
+        "pullRequests": {
+          "totalCount": 2,
+          "nodes": [
+            {
+              "number": 271,
+              "headRefName": "release-please--branches--main",
+              "headRef": {
+                "target": {
+                  "file": {
+                    "object": {
+                      "text": "dd100f64db467752a61c65f06ba40868f9638ca3\n"
+                    }
+                  }
+                }
+              },
+              "labels": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "name": "autorelease: pending"
+                  }
+                ]
+              }
+            },
+            {
+              "number": 272,
+              "headRefName": "template-sync/20261218-003840",
+              "headRef": {
+                "target": {
+                  "file": {
+                    "object": {
+                      "text": "831a536cfae6cf9599a40386579ded2c6545689f\n"
+                    }
+                  }
+                }
+              },
+              "labels": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "name": "template-sync"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "ref": {
+    "default_branch": "main"
+  },
+  "compare": {
+    "status": "ahead"
+  }
+}

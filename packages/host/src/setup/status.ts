@@ -87,15 +87,23 @@ export async function ghStatus(exec: Exec): Promise<ToolStatus> {
   }
   // Fine-grained and app tokens print no scope list, so there is nothing to compare.
   if (!scopes) return { state: "ready", action: null };
-  const missingScopes = GH_REQUIRED_SCOPES.filter((scope) => !scopes.includes(scope));
+  const missingScopes = missingGhScopes(scopes);
   if (missingScopes.length === 0) return { state: "ready", action: null, scopes };
   return {
     state: "scope-missing",
     action: "signin",
     scopes,
     missingScopes,
-    reason: `gh is missing the ${missingScopes.join(" and ")} scope. Sign in again to grant it.`,
+    reason: ghScopeFix(missingScopes),
   };
+}
+
+export function missingGhScopes(scopes: readonly string[]) {
+  return GH_REQUIRED_SCOPES.filter((scope) => !scopes.includes(scope));
+}
+
+export function ghScopeFix(missing: readonly string[]) {
+  return `gh is missing the ${missing.join(" and ")} scope. Sign in again to grant it.`;
 }
 
 const PatSelfSchema = z.object({ scopes: z.array(z.string()) });

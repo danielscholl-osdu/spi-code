@@ -40,6 +40,7 @@ import {
   sweepStateSchema,
 } from "@spi-code/core";
 import { z } from "zod";
+import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
 import { createLeaseStore, type LeaseIdentity } from "../store/leases.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { type AttentionInput, previousAttention, projectedAttention } from "../watch/attention.js";
@@ -48,6 +49,7 @@ import { projectWatch } from "../watch/project.js";
 import { sweepEvidence } from "./evidence.js";
 import { SweepProgressFeed } from "./progress.js";
 import type { SweepSchedulerStatus } from "./status.js";
+import { templateRunCoverage } from "./template-dispatch.js";
 
 export const DAY_MS = 24 * 60 * 60_000;
 /** A forced request this soon after a forced sweep ended runs at cadence, so Sweep now cannot drain the budget. */
@@ -84,6 +86,7 @@ export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | 
   /** Called when a timer is armed, a sweep starts or finishes, cooldown expires, and on stop. */
   readonly onStatus?: (status: SweepSchedulerStatus) => void;
   readonly createSweeper?: typeof createSweeper;
+  readonly onCommitted?: (covered: CommittedSweepCoverage) => void;
 }
 
 interface Holder {
@@ -594,7 +597,14 @@ export class SweepService {
             holder.saves++;
             this.guard(holder);
             const { at, ...releases } = state.cache.releases;
+            const context = snapshotContext(
+              this.options.ctx,
+              state.resolvedServices,
+              state.resolvedRollout,
+            );
+            const dispatched = this.options.dispatched?.(state.facts, state.reads);
             const { cursor: _cursor, ...view } = projectWatch({
+              ...(dispatched ? { dispatched } : {}),
               facts: state.facts,
               ...sweepEvidence(state, this.interval, this.options.ctx.clock.now()),
               releases: { ...releases, ...(at === undefined ? {} : { at }) },
@@ -607,11 +617,7 @@ export class SweepService {
                 }),
               ),
               doctor: this.options.doctor(),
-              context: snapshotContext(
-                this.options.ctx,
-                state.resolvedServices,
-                state.resolvedRollout,
-              ),
+              context,
               appData: this.options.appData,
               intervalMs: this.interval,
               cursor: 0,
@@ -635,6 +641,11 @@ export class SweepService {
             } catch (error) {
               this.lose(holder, "save");
               throw error;
+            }
+            try {
+              this.options.onCommitted?.(templateRunCoverage(state.facts, state.reads, context));
+            } catch (error) {
+              this.options.onError(error);
             }
           },
         },

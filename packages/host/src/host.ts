@@ -111,6 +111,7 @@ export function startHost(options: HostOptions) {
     };
     return new HostExec({
       appData,
+      env,
       capturedPath: await capturedPath(),
       installer: managed,
       ...(git ? { managedTools: ["gh", "glab", "git"] } : {}),
@@ -194,6 +195,8 @@ export function startHost(options: HostOptions) {
         onProgress: (progress) => watch.publishProgress(progress),
         onStatus: (status) => watch.publishStatus(status),
         createSweeper: watch.sweeper(),
+        dispatched: (facts, reads) => threads.dispatched(facts, reads),
+        onCommitted: (covered) => threads.afterSweep(covered),
       }),
     onError: console.error,
   });
@@ -316,6 +319,7 @@ export function startHost(options: HostOptions) {
     }),
     exec,
     forgeCwd: join(appData, "forge"),
+    onCardError: () => console.error("Could not reconcile Sync Template cards."),
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) => {
       const runtime = new CopilotRuntime({
@@ -332,6 +336,7 @@ export function startHost(options: HostOptions) {
       return runtime;
     },
   });
+  threads.start();
   const registrations: HostRoutes = {
     ...watch.routes,
     ...setup.routes,
@@ -360,6 +365,7 @@ export function startHost(options: HostOptions) {
   function closeStore() {
     if (closed) return;
     closed = true;
+    threads.close();
     db.close();
   }
   function stop(): Promise<void> {

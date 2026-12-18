@@ -197,6 +197,7 @@ export interface SweeperOptions<C> {
   readonly afterAreas?: (input: SweepInput<C>) => Promise<void>;
   readonly replay?: () => Promise<unknown>;
   readonly inflight?: SweepInflight<C>;
+  readonly dispatched?: (facts: Facts, reads: SweepReads) => Record<string, string>;
   readonly progress?: SweepProgressHook;
 }
 
@@ -494,7 +495,9 @@ export class Sweeper<C> {
   }
 
   rebuild(context = this.context()): void {
-    this.model = buildModel(this.facts, this.clock.now(), { reads: this.reads }, context);
+    this.model = buildModel(this.facts, this.clock.now(), {
+      reads: this.reads, dispatched: this.opts.dispatched?.(this.facts, this.reads),
+    }, context);
     keepStops(this.facts, this.model);
   }
 
