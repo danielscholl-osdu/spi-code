@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const [file, ...argv] = process.argv.slice(2);
@@ -33,7 +33,9 @@ if (reply === undefined) {
   process.exit(95);
 }
 if (command === "workflow" && checkpoint === "sent") {
-  writeFileSync(`${file}.sent`, String(process.pid));
+  const marker = `${file}.sent`;
+  writeFileSync(`${marker}.tmp`, String(process.pid));
+  renameSync(`${marker}.tmp`, marker);
   await new Promise(() => {
     setInterval(() => {}, 1000);
   });

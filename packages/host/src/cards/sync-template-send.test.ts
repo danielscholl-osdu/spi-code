@@ -16,7 +16,10 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { MessageChannel } from "node:worker_threads";
+import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
 import {
   cacheSchema,
   type Exec,
@@ -34,7 +37,11 @@ import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { HostExec } from "../exec/host-exec.js";
-import { startHost } from "../host.js";
+import { type HostOptions, startHost } from "../host.js";
+import type { HostConnection } from "../process/connections.js";
+import { WatchRoutes, watchFleet } from "../process/routes.js";
+import { ScopeRegistry } from "../scopes/registry.js";
+import type { SetupServiceOptions } from "../setup/service.js";
 import { openStore } from "../store/open.js";
 import { SweepService } from "../sweep/service.js";
 import {
@@ -42,9 +49,24 @@ import {
   admissionLanes,
   dispatchedTemplateForks,
 } from "../sweep/template-dispatch.js";
+import { openThreadHost } from "../threads/wiring.js";
 import { syncTemplateTool } from "../tools/sync-template.js";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
+
+let createHostSweep: SetupServiceOptions["createSweep"] | undefined;
+vi.mock("../setup/service.js", async (original) => {
+  const actual = await original<typeof import("../setup/service.js")>();
+  return {
+    ...actual,
+    SetupService: class extends actual.SetupService {
+      constructor(options: SetupServiceOptions) {
+        super(options);
+        createHostSweep = options.createSweep;
+      }
+    },
+  };
+});
 
 const second = "Azure/osdu-spi-search";
 const accountId = 26447046;
@@ -154,6 +176,7 @@ let lanes: () => AdmissionLanes;
 let dispose: (() => Promise<void>) | undefined;
 let beforeCommand: ((args: string[]) => void | Promise<void>) | undefined;
 let sendTimeout: number | undefined;
+let statusTimeout: number | undefined;
 
 beforeEach(() => {
   directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-send-")));
@@ -188,6 +211,8 @@ beforeEach(() => {
   lanes = () => ({ load: { cap: 2, inflight: [] } });
   beforeCommand = undefined;
   sendTimeout = undefined;
+  statusTimeout = undefined;
+  createHostSweep = undefined;
 });
 
 function writeConfig(checkpoint?: string) {
@@ -233,8 +258,9 @@ function fakeExec(): Exec {
     if (args[0] === "workflow") expect(opts?.timeoutMs).toBe(30_000);
     return {
       ...opts,
-      cwd: forge,
+      cwd: opts?.cwd ?? forge,
       ...(args[0] === "workflow" && sendTimeout ? { timeoutMs: sendTimeout } : {}),
+      ...(args[0] === "auth" && statusTimeout ? { timeoutMs: statusTimeout } : {}),
     };
   };
   return {
@@ -282,21 +308,23 @@ function open() {
     engine,
     exec,
     reconcile,
-    offer(target = repo) {
-      const threadId = engine.create({ scope: "service:partition" });
-      const raised = cards.raise({ ...draft(target), threadId });
-      if (!raised.raised) throw new Error("Expected pending card");
-      const id = raised.card.id;
-      const input = { cardId: id, threadId, decision: "approve" as const };
-      return {
-        id,
-        input,
-        async approve() {
-          const decided = await cards.decide(input);
-          if (!decided.decided) throw new Error(decided.reason);
-          return decided.card;
-        },
-      };
+    offer: (target = repo) => offerCard(engine, cards, target),
+  };
+}
+
+function offerCard(engine: Pick<ThreadEngine<unknown>, "create">, cards: CardStore, target = repo) {
+  const threadId = engine.create({ scope: "service:partition" });
+  const raised = cards.raise({ ...draft(target), threadId });
+  if (!raised.raised) throw new Error("Expected pending card");
+  const id = raised.card.id;
+  const input = { cardId: id, threadId, decision: "approve" as const };
+  return {
+    id,
+    input,
+    async approve() {
+      const decided = await cards.decide(input);
+      if (!decided.decided) throw new Error(decided.reason);
+      return decided.card;
     },
   };
 }
@@ -477,7 +505,8 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
   [
     "credential probe failed",
     () => {
-      replies["auth status --hostname github.com"] = { kill: true };
+      statusTimeout = 800;
+      replies["auth status --hostname github.com"] = { wait: 5000, stderr: ready };
     },
     /did not report its sign-in state/u,
   ],
@@ -670,7 +699,10 @@ it.each<[string, Reply]>([
   ["a 503", { stderr: postError(503), exit: 1 }],
   ["a 404 in workflow discovery", { stderr: "HTTP 404: Not Found (GET workflow)", exit: 1 }],
   ["unparseable failure", { stderr: "unexpected CLI error", exit: 1 }],
-  ["killed without exit code", { kill: true }],
+  [
+    "a warning before the refusal",
+    { stderr: `warning: config unread\n${postError(403)}`, exit: 1 },
+  ],
   ["timeout", { wait: 5000, stderr: postError(403), exit: 1 }],
 ])("keeps the charge and fork hold for %s", async (name, reply) => {
   const host = open();
@@ -680,9 +712,27 @@ it.each<[string, Reply]>([
   expect(await card.approve()).toMatchObject({ state: "unknown" });
   expect(host.cards.liveCard(repo)?.id).toBe(card.id);
   expect(host.cards.laneCharges()).toEqual([repo.toLowerCase()]);
+  expect(host.cards.listIntents()[0]?.intent.receipt).toMatchObject({
+    exitCode: name === "timeout" ? null : (reply.exit ?? 0),
+  });
   expect(host.cards.listIntents()[0]?.intent.receipt?.runUrl).toBeUndefined();
   expect(sends()).toHaveLength(1);
 });
+
+it.skipIf(process.platform === "win32")(
+  "keeps the charge and fork hold when gh exits by signal",
+  async () => {
+    const host = open();
+    const card = host.offer();
+    dispatch[argvFor(repo).join(" ")] = { kill: true };
+    expect(await card.approve()).toMatchObject({ state: "unknown" });
+    expect(host.cards.liveCard(repo)?.id).toBe(card.id);
+    expect(host.cards.listIntents()).toMatchObject([
+      { charged: true, intent: { receipt: { exitCode: null } } },
+    ]);
+    expect(sends()).toHaveLength(1);
+  },
+);
 
 it("serializes final-lane approvals and counts the first committed intent before it can send", async () => {
   const host = open();
@@ -784,7 +834,6 @@ it("uses a sweep committed during preflight before admitting the approval", asyn
   runs.template = [{ ...completed, status: "in_progress" }];
   const sweep = sweepService(host, { ...restricted }, facts, reads);
   const before = { load: { cap: 1, inflight: [] } };
-  const { WatchRoutes, watchFleet } = await import("../process/routes.js");
   const watch = new WatchRoutes({
     db: () => host.db,
     fleet: watchFleet(restricted),
@@ -851,6 +900,14 @@ it.each(["stale", "retained", "capped", "unread"] as const)(
   },
 );
 
+function stopFixture(pid: number) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
 it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
   "recovers without sending twice after a crash at %s",
   async (step) => {
@@ -881,7 +938,9 @@ it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
       const [info] = await line;
       ({ cardId, threadId } = JSON.parse(String(info)));
       if (step === "sent")
-        await vi.waitFor(() => expect(existsSync(`${configFile}.sent`)).toBe(true));
+        await vi.waitFor(() => expect(existsSync(`${configFile}.sent`)).toBe(true), {
+          timeout: 5000,
+        });
     } finally {
       output.close();
       const marker = `${configFile}.sent`;
@@ -889,8 +948,7 @@ it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
         child.kill("SIGKILL");
       }
       await exit;
-      if (step === "sent" && existsSync(marker))
-        process.kill(Number(readFileSync(marker, "utf8")), "SIGKILL");
+      if (step === "sent" && existsSync(marker)) stopFixture(Number(readFileSync(marker, "utf8")));
     }
     const { cards } = open();
     const expected = ["sent", "receipt", "closed"].includes(step) ? 1 : 0;
@@ -908,7 +966,7 @@ it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
 
 type SnapshotFixture = ReturnType<typeof syncTemplateFixture>;
 function sweepService(
-  { db, cards, exec }: ReturnType<typeof open>,
+  { db, cards, exec }: Pick<ReturnType<typeof open>, "db" | "cards" | "exec">,
   ctx: SnapshotFixture["context"],
   facts: SnapshotFixture["facts"],
   reads: SnapshotFixture["reads"],
@@ -940,6 +998,82 @@ function sweepService(
       }),
   });
 }
+
+it("admits against the saved Watch sweep through the thread host", async () => {
+  const { context, facts, reads, runs } = syncTemplateFixture();
+  const ctx = {
+    ...context,
+    fleet: fleetOf(
+      context.fleet.services.filter((service) => service.repo === repo),
+      context.stackRepo,
+    ),
+    paths: { ...context.paths, lanesOverride: 1 },
+  };
+  const run = runs.template[0];
+  if (!run) throw new Error("Missing captured template run");
+  runs.template = [{ ...run, status: "in_progress" }];
+  const db = openStore(database);
+  dispose = async () => db.close();
+  const exec = fakeExec();
+  const watch = new WatchRoutes({
+    db: () => db,
+    fleet: watchFleet(ctx),
+    ctx,
+    appData: directory,
+    exec,
+    onError(error) {
+      throw error;
+    },
+  });
+  const unavailable = () => {
+    throw new Error("Approval only uses the forge");
+  };
+  const host = openThreadHost({
+    db,
+    storePath: database,
+    scopes: new ScopeRegistry(context.fleet.services),
+    savedSweep: watch.savedSweep,
+    git: unavailable,
+    runtime: unavailable,
+    workspaces: unavailable,
+    exec,
+    forgeCwd: forge,
+    env: {},
+  });
+  const sweep = sweepService({ db, cards: host.cards, exec }, ctx, facts, reads);
+  dispose = async () => {
+    await sweep.stop();
+    await host.stop();
+    db.close();
+  };
+  const decide = () => host.decideCard(offerCard(host.engine, host.cards, second).input);
+  expect(await decide()).toMatchObject({
+    decided: true,
+    card: { state: "binding failed", outcome: { reason: "lanes not read since never" } },
+  });
+  expect(await sweep.start()).toBe(true);
+  expect(await decide()).toMatchObject({
+    decided: true,
+    card: { state: "binding failed", outcome: { reason: "lane full (1 of 1)" } },
+  });
+  expect(host.cards.listIntents()).toEqual([]);
+  expect(sends()).toEqual([]);
+  expect(calls().every(({ cwd }) => cwd === forge)).toBe(true);
+});
+
+it("omits an acknowledged dispatch after its lane charge is released", async () => {
+  const { cards, offer } = open();
+  const card = offer();
+  await card.approve();
+  const { facts, reads } = syncTemplateFixture();
+  expect(dispatchedTemplateForks(cards, facts, reads)).toHaveProperty([repo]);
+  cards.close(card.id, { state: "applied", outcome: { runUrl } });
+  expect(cards.releaseLane(card.id, runUrl)).toBe(true);
+  expect(cards.listIntents()).toMatchObject([
+    { charged: false, intent: { receipt: { exitCode: 0, runUrl } } },
+  ]);
+  expect(dispatchedTemplateForks(cards, facts, reads)).toEqual({});
+});
 
 it("projects an acknowledged dispatch on the next committed sweep and never covers a missing run", async () => {
   const host = open();
@@ -1010,12 +1144,21 @@ it.each(["completed", "in_progress", "retained"] as const)(
   },
 );
 
-it("starts the reconciler on host restart without any thread request or another dispatch", async () => {
-  const initial = open();
-  const card = initial.offer();
-  expect(await card.approve()).toMatchObject({ state: "executing" });
-  await dispose?.();
-  dispose = undefined;
+function startTestHost(options: Partial<HostOptions> = {}) {
+  return startHost({
+    storePath: database,
+    stub: false,
+    smoke: false,
+    parentPort: { on() {} },
+    env: {},
+    platform: process.platform,
+    pid: process.pid,
+    lifecycle: { once: vi.fn(), exit: vi.fn<() => never>() },
+    ...options,
+  });
+}
+
+function completedReceiptRead() {
   replies[`repos/${repo}/actions/runs/${runId}`] = {
     json: {
       id: runId,
@@ -1030,18 +1173,144 @@ it("starts the reconciler on host restart without any thread request or another 
       repository: { full_name: repo },
     },
   };
+}
+
+it("counts a dispatch in the host sweep and releases its charge when a committed sweep covers it", async () => {
+  const initial = open();
+  const card = initial.offer();
+  await card.approve();
+  await dispose?.();
+  dispose = undefined;
+  completedReceiptRead();
+
+  const { context, facts, reads, runs, noPr } = syncTemplateFixture();
+  noPr();
+  const actual = runs.template[0];
+  if (!actual) throw new Error("Missing captured template run");
+  runs.template = [];
+  let core: Sweeper<ReturnType<typeof emptyCache>> | undefined;
+  const wrapSweeper = WatchRoutes.prototype.sweeper;
+  using _replay = vi.spyOn(WatchRoutes.prototype, "sweeper").mockImplementation(function (
+    this: WatchRoutes,
+  ) {
+    return wrapSweeper.call(this, (options) => {
+      core = new Sweeper({
+        ...options,
+        cacheSchema,
+        emptyCache,
+        areas: [],
+        context: () => context,
+        beforeSweep: ({ facts }) => {
+          const forkRuns = facts.runs.data?.[repo];
+          if (!forkRuns) throw new Error("Missing captured fork runs");
+          forkRuns.template = runs.template;
+        },
+        persist: {
+          ...options.persist,
+          load: async () => ({ facts, reads, cache: emptyCache() }),
+        },
+      });
+      return core;
+    });
+  });
+  using lookup = vi.spyOn(HostExec.prototype, "runJSON").mockImplementation(fakeExec().runJSON);
+  const runtime = startTestHost();
+  const observer = openStore(database);
+  const sweep = createHostSweep?.();
+  const state = () =>
+    observer
+      .prepare(
+        "SELECT c.state, i.charged FROM act_cards c JOIN act_intents i ON i.card_id = c.id WHERE c.id = ?",
+      )
+      .get(card.id);
+  try {
+    if (!(sweep instanceof SweepService)) throw new Error("Host did not create its sweep service");
+    await vi.waitFor(() => expect(state()).toMatchObject({ state: "applied", charged: 1 }), {
+      timeout: 4000,
+    });
+    expect(await sweep.start()).toBe(true);
+    expect(
+      core?.model.template.rows.find(({ service }) => service === "partition")?.dispatched,
+    ).toBeTypeOf("string");
+    expect(state()).toMatchObject({ state: "applied", charged: 1 });
+    expect(lookup).toHaveBeenCalledOnce();
+
+    const firstCursor = sweep.latest()?.cursor ?? 0;
+    runs.template = [{ ...actual, id: runId, url: runUrl, status: "completed" }];
+    expect(await sweep.sweep()).toBe(true);
+    expect(sweep.latest()?.cursor).toBeGreaterThan(firstCursor);
+    await vi.waitFor(() => expect(state()).toMatchObject({ state: "applied", charged: 0 }));
+    expect(sends()).toHaveLength(1);
+  } finally {
+    await sweep?.stop();
+    observer.close();
+    await runtime.stop();
+  }
+});
+
+it("starts with threads locked and retries opening them after the lock clears", async () => {
+  using lock = new DatabaseSync(`${database}.threads-lock`);
+  lock.exec("BEGIN EXCLUSIVE");
+  using logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  let connect: ((event: HostConnection) => void) | undefined;
+  const runtime = startTestHost({
+    stub: true,
+    smoke: true,
+    parentPort: {
+      on: (_event, listener) => {
+        connect = listener;
+      },
+    },
+  });
+  const { port1, port2 } = new MessageChannel();
+  const received = vi.fn();
+  port2.on("message", received);
+  const request = (id: string, type: "ping" | "threads.list"): Message => ({
+    version: PROTOCOL_VERSION,
+    id,
+    type,
+    kind: "request",
+    payload: {},
+  });
+  try {
+    expect(logged).toHaveBeenCalledWith("Could not start the thread host.", expect.any(Error));
+    connect?.({ data: request("connect", "ping"), ports: [port1] });
+    port2.postMessage({ data: request("alive", "ping") });
+    port2.postMessage({ data: request("locked", "threads.list") });
+    await vi.waitFor(() => {
+      expect(received).toHaveBeenCalledWith(expect.objectContaining({ id: "alive", type: "pong" }));
+      expect(received).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "locked", type: "error" }),
+      );
+    });
+    lock.exec("ROLLBACK");
+    port2.postMessage({ data: request("retry", "threads.list") });
+    await vi.waitFor(() =>
+      expect(received).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "retry",
+          type: "threads.result",
+          payload: { threads: [] },
+        }),
+      ),
+    );
+  } finally {
+    port2.close();
+    port1.close();
+    await runtime.stop();
+  }
+});
+
+it("starts the reconciler on host restart without any thread request or another dispatch", async () => {
+  const initial = open();
+  const card = initial.offer();
+  expect(await card.approve()).toMatchObject({ state: "executing" });
+  await dispose?.();
+  dispose = undefined;
+  completedReceiptRead();
   const fake = fakeExec();
   using lookup = vi.spyOn(HostExec.prototype, "runJSON").mockImplementation(fake.runJSON);
-  const runtime = startHost({
-    storePath: database,
-    stub: false,
-    smoke: false,
-    parentPort: { on() {} },
-    env: {},
-    platform: process.platform,
-    pid: process.pid,
-    lifecycle: { once: vi.fn(), exit: vi.fn<() => never>() },
-  });
+  const runtime = startTestHost();
   const observer = openStore(database);
   try {
     const row = () => observer.prepare("SELECT state FROM act_cards WHERE id = ?").get(card.id);

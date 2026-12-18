@@ -50,7 +50,11 @@ export class ThreadRoutes {
   }
 
   start(): void {
-    this.open();
+    try {
+      this.open();
+    } catch (error) {
+      console.error("Could not start the thread host.", error);
+    }
   }
 
   dispatched(facts: Facts, reads: SweepReads) {
