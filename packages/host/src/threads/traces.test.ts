@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { type Message, PROTOCOL_VERSION, type ThreadWireEvent } from "@spi-code/contracts";
@@ -32,6 +32,7 @@ import { attachHostPort } from "../process/port.js";
 import { PrivilegedGit } from "../scopes/git.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { ScopeWorkspaces } from "../scopes/workspace.js";
+import { openStore } from "../store/open.js";
 import { trackTurn } from "./events.js";
 import { ThreadRoutes } from "./routes.js";
 
@@ -109,7 +110,7 @@ async function replay(
   after?: (current: Port, threadId: string, reopen: () => Promise<Port>) => Promise<void>,
 ): Promise<Replayed> {
   const storePath = join(mkdtempSync(join(root, `${name}-`)), "runs.sqlite");
-  const database = new DatabaseSync(storePath);
+  const database = openStore(storePath);
   const player = new TracePlayer(ops);
   const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" });
   vi.spyOn(runtime, "openThreadSession").mockImplementation(player.openThreadSession);

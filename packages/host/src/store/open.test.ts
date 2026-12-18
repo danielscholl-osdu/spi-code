@@ -53,6 +53,7 @@ it("returns a migrated connection with every durability pragma set explicitly", 
     { version: 6 },
     { version: 7 },
     { version: 8 },
+    { version: 9 },
   ]);
   const runs = createRunStore(db);
   runs.create({ id: "one", kind: "test", createdAt: "2026-11-12T00:00:00Z" });

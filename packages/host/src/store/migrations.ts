@@ -156,6 +156,27 @@ const migrations: Array<string | { sql: string; shrink: boolean }> = [
       PRIMARY KEY (fleet, id)
     ) STRICT;
   `,
+  `
+    CREATE TABLE act_cards (
+      raised_order INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      thread_id TEXT NOT NULL,
+      fork TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN (
+        'pending', 'approved', 'binding failed', 'executing', 'applied',
+        'not applied', 'unknown', 'declined', 'invalidated'
+      )),
+      card_json TEXT NOT NULL CHECK (json_valid(card_json))
+    ) STRICT;
+    CREATE INDEX act_cards_fork ON act_cards (fork, raised_order DESC);
+    CREATE INDEX act_cards_thread ON act_cards (thread_id);
+    CREATE TABLE act_intents (
+      card_id TEXT PRIMARY KEY NOT NULL REFERENCES act_cards(id),
+      intent_json TEXT NOT NULL CHECK (json_valid(intent_json)),
+      closed_as TEXT CHECK (closed_as IN ('applied', 'not applied')),
+      charged INTEGER NOT NULL DEFAULT 1 CHECK (charged IN (0, 1))
+    ) STRICT;
+  `,
 ];
 
 /** Reclaims the pages a migration freed; VACUUM cannot run inside the migration transaction. */

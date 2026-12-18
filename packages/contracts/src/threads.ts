@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
+import { CardDecisionResultSchema, CardDecisionSchema, CardSchema } from "./cards.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
 
 const id = z.string().min(1);
@@ -141,6 +142,8 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     request: threadRequest.optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.deleted") }),
+  z.strictObject({ ...event, type: z.literal("card.raised"), card: CardSchema }),
+  z.strictObject({ ...event, type: z.literal("card.state"), card: CardSchema }),
   z.strictObject({ ...event, type: z.literal("message.sent"), messageId: id, message }),
   z.strictObject({
     ...event,
@@ -214,6 +217,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     reason: cancellation.optional(),
     failure: z.string().max(500).optional(),
     partialTextSeen: unknown.optional(),
+    cardSummaryThrough: sequence.optional(),
   }),
 ]);
 
@@ -348,6 +352,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   ),
   envelope("thread.send", "request", threadId.extend({ message }).strict()),
   envelope("thread.sent", "response", threadId.extend({ outcome }).strict()),
+  envelope("thread.card.decide", "request", CardDecisionSchema),
+  envelope("thread.card.decided", "response", CardDecisionResultSchema),
   envelope(
     "thread.approval",
     "request",

@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Tool } from "@microsoft/copilot-sdk";
 import type { Exec } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
+import { CardStore } from "../cards/store.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
@@ -227,6 +228,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
+    const cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged);
     const settlement = setInterval(
       () => {
         try {
@@ -384,6 +386,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         }
       },
       engine,
+      cards,
       remember,
       chip: async (id: string) =>
         id.startsWith(FINDING_PREFIX)
@@ -417,6 +420,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           const activeWorkspaces = workspaces;
           return engine.delete(id, () => {
             const kept = activeWorkspaces.keepWorktree(db, id);
+            cards.deleteThread(id);
             queueDeletion(id);
             return kept;
           });

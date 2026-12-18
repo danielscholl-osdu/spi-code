@@ -228,11 +228,43 @@ type TurnEvent = { turnId: string } & (
 );
 
 export type TurnEnd =
-  | { outcome: "completed" }
+  | { outcome: "completed"; cardSummaryThrough?: number }
   | { outcome: "failed"; failure?: string }
   | { outcome: "stopped"; reason: StopReason }
   | { outcome: "cancelled"; reason: InterruptionReason };
 export type TurnOutcome = TurnEnd["outcome"];
+
+export interface ThreadCard {
+  id: string;
+  threadId: string;
+  tool: string;
+  tier: "change" | "consequential";
+  target: { repo: string; label: string };
+  args: JsonValue;
+  bindings: readonly { name: string; value: JsonValue }[];
+  state:
+    | "pending"
+    | "approved"
+    | "binding failed"
+    | "executing"
+    | "applied"
+    | "not applied"
+    | "unknown"
+    | "declined"
+    | "invalidated";
+  outcome?:
+    | {
+        runUrl?: string | undefined;
+        reason?: string | undefined;
+        lookup?: JsonValue | undefined;
+        workflowResult?: string | undefined;
+      }
+    | undefined;
+}
+
+export type CardEvent =
+  | { type: "card.raised"; card: ThreadCard }
+  | { type: "card.state"; card: ThreadCard };
 
 export type JournalEntry =
   | { type: "thread.created"; thread: ThreadDefinition }
@@ -250,6 +282,7 @@ export type JournalEntry =
   | { type: "thread.deleted" }
   | { type: "message.sent"; messageId: string; message: ThreadMessage }
   | { type: "message.cancelled"; messageId: string; reason: InterruptionReason }
+  | CardEvent
   | TurnEvent;
 
 export type ThreadEvent = JournalEntry & { threadId: string; sequence: number; at: number };
@@ -301,4 +334,5 @@ export interface ThreadSummary {
 export interface ThreadTimeline extends ThreadSummary {
   messages: TimelineMessage[];
   turns: TimelineTurn[];
+  cards: ThreadCard[];
 }

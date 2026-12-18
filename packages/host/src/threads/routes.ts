@@ -153,7 +153,7 @@ export class ThreadRoutes {
           );
         }
       }
-      const { messages: _, turns: __, ...thread } = this.engine().read(threadId);
+      const { messages: _, turns: __, cards: ___, ...thread } = this.engine().read(threadId);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -256,6 +256,17 @@ export class ThreadRoutes {
       } catch (error) {
         this.failed(request, send, error, "thread_send_failed");
       }
+    },
+    "thread.card.decide": async (request, send) => {
+      if (request.type !== "thread.card.decide") return;
+      const payload = await this.open().cards.decide(request.payload);
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.card.decided",
+        payload,
+      });
     },
     "thread.approval": (request, send) => {
       if (request.type !== "thread.approval") return;

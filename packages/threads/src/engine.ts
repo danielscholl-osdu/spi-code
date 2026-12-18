@@ -8,6 +8,7 @@ import { ThreadJournal } from "./journal.js";
 import { type JournalOutputRedactor, journalOutputRedactor } from "./redaction.js";
 import { finishTurn, Timeline } from "./timeline.js";
 import type {
+  CardEvent,
   JournalEntry,
   RuntimeEvents,
   ThreadDefinition,
@@ -68,7 +69,7 @@ export class ThreadEngine<Tool> {
   }
 
   constructor(
-    db: DatabaseSync,
+    private readonly db: DatabaseSync,
     private readonly options: ThreadEngineOptions<Tool>,
   ) {
     this.journal = new ThreadJournal(db);
@@ -153,6 +154,30 @@ export class ThreadEngine<Tool> {
 
   read(id: string): ThreadTimeline {
     return this.get(id).snapshot();
+  }
+
+  hasThread(id: string): boolean {
+    return this.threads.has(id);
+  }
+
+  transactCards<T>(write: (emit: (event: CardEvent) => void) => T): T {
+    this.assertOpen();
+    const events: ThreadEvent[] = [];
+    this.db.exec("BEGIN IMMEDIATE");
+    let result: T;
+    try {
+      result = write((entry) => {
+        const id = entry.card.threadId;
+        if (this.hasThread(id)) events.push(...this.journal.append(id, [entry]));
+      });
+      this.db.exec("COMMIT");
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const event of events) this.apply(event);
+    for (const id of new Set(events.map((event) => event.threadId))) this.deliver(id);
+    return result;
   }
 
   eventsSince(id: string, sequence: number): ThreadEvent[] {
@@ -463,6 +488,10 @@ export class ThreadEngine<Tool> {
 
   private record(id: string, entries: JournalEntry[]): void {
     for (const event of this.journal.append(id, entries)) this.apply(event);
+    this.deliver(id);
+  }
+
+  private deliver(id: string): void {
     for (const { deliver } of this.subscriptions.get(id) ?? []) deliver();
   }
 
@@ -587,11 +616,16 @@ export class ThreadEngine<Tool> {
       signal.throwIfAborted();
       const recovery = timeline.instructions();
       const instructions = [context.instructions, recovery].filter(Boolean).join("\n\n");
+      const summary = timeline.cardSummary();
+      const attachments = summary
+        ? [...context.attachments, summary.attachment]
+        : context.attachments;
       const stopped = await this.options.runtime.run(
-        { ...request, workspace, context: { ...context, instructions }, tools },
+        { ...request, workspace, context: { attachments, instructions }, tools },
         this.runtimeEvents(threadId, running),
       );
       if (stopped) outcome = stopped;
+      else if (summary) outcome = { outcome: "completed", cardSummaryThrough: summary.through };
     } catch (error) {
       const message = error instanceof Error ? error.message : "The turn could not finish.";
       outcome = { outcome: "failed", failure: this.redactor.text(message).slice(0, 500) };

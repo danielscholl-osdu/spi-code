@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import type {
   EventOf,
   JournalEntry,
+  ThreadCard,
   ThreadDefinition,
   ThreadEvent,
   ThreadLanding,
@@ -21,6 +22,8 @@ export class Timeline {
   private readonly turns: TimelineTurn[] = [];
   private readonly messagesById = new Map<string, TimelineMessage>();
   private readonly recovery: string[] = [];
+  private readonly cards = new Map<string, { card: ThreadCard; sequence: number }>();
+  private cardSummaryThrough = 0;
   private landsIn: ThreadLanding = { target: "asking" };
   private request: ThreadDefinition["request"];
   private pushedHead: string | undefined;
@@ -48,6 +51,9 @@ export class Timeline {
   }
 
   summary(): ThreadSummary {
+    const waiting =
+      [...this.cards.values()].some(({ card }) => card.state === "pending") ||
+      this.active?.approvals.some(({ request, end }) => request.asked !== false && !end);
     return {
       id: this.created.threadId,
       thread: {
@@ -56,7 +62,7 @@ export class Timeline {
         ...(this.request === undefined ? {} : { request: this.request }),
         ...(this.pushedHead === undefined ? {} : { pushedHead: this.pushedHead }),
       },
-      status: this.active?.approvals.some(({ request, end }) => request.asked !== false && !end)
+      status: waiting
         ? "Waiting on you"
         : this.active
           ? "Working"
@@ -91,7 +97,28 @@ export class Timeline {
   snapshot(): ThreadTimeline {
     return {
       ...this.summary(),
-      ...structuredClone({ messages: this.messages, turns: this.turns }),
+      ...structuredClone({
+        messages: this.messages,
+        turns: this.turns,
+        cards: [...this.cards.values()].map(({ card }) => card),
+      }),
+    };
+  }
+
+  cardSummary() {
+    const cards = [...this.cards.values()]
+      .filter(({ sequence }) => sequence > this.cardSummaryThrough)
+      .map(({ card: { id, tool, target, state, outcome } }) => ({
+        id,
+        tool,
+        target,
+        state,
+        outcome,
+      }));
+    if (!cards.length) return undefined;
+    return {
+      through: this.sequence,
+      attachment: { name: "Approval cards since the last turn", content: JSON.stringify(cards) },
     };
   }
 
@@ -146,6 +173,10 @@ export class Timeline {
         return;
       case "thread.deleted":
       case "thread.sandbox":
+        return;
+      case "card.raised":
+      case "card.state":
+        this.cards.set(event.card.id, { card: event.card, sequence: event.sequence });
         return;
       case "message.sent": {
         this.activeAt = event.at;
@@ -218,8 +249,18 @@ export class Timeline {
         if (event.outcome === "failed" && event.failure !== undefined) turn.failure = event.failure;
         if (event.outcome === "stopped") turn.stopReason = event.reason;
         if (event.partialTextSeen !== undefined) turn.partialTextSeen = event.partialTextSeen;
-        if (event.outcome === "completed") this.recovery.length = 0;
-        else this.reportInterruption(turn);
+        if (event.outcome === "completed") {
+          this.recovery.length = 0;
+          if (event.cardSummaryThrough !== undefined) {
+            assert(
+              Number.isSafeInteger(event.cardSummaryThrough) &&
+                event.cardSummaryThrough >= this.cardSummaryThrough &&
+                event.cardSummaryThrough < event.sequence,
+              "Card summary is outside the journal",
+            );
+            this.cardSummaryThrough = event.cardSummaryThrough;
+          }
+        } else this.reportInterruption(turn);
         break;
       default:
         throw new Error("Unknown journal event");

@@ -176,8 +176,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "spi-thread-adapter-")));
   storePath = join(root, "runs.sqlite");
-  database = new DatabaseSync(storePath);
-  database.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL");
+  database = openStore(storePath);
 });
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
@@ -248,24 +247,6 @@ function dependencies(
 }
 
 function storeWorktree(threadId: string, deletedAt: number | null = null) {
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS thread_workspaces (
-      thread_id TEXT PRIMARY KEY NOT NULL,
-      repository TEXT NOT NULL,
-      clone_path TEXT NOT NULL,
-      path TEXT NOT NULL,
-      worktree_id TEXT NOT NULL,
-      branch TEXT NOT NULL,
-      base_ref TEXT NOT NULL,
-      head_sha TEXT NOT NULL,
-      target TEXT NOT NULL,
-      source_repository TEXT,
-      source_branch TEXT,
-      created_at INTEGER NOT NULL,
-      deleted_at INTEGER,
-      reason TEXT
-    ) STRICT
-  `);
   database
     .prepare(
       `INSERT INTO thread_workspaces
@@ -1684,7 +1665,6 @@ it("records unconfirmed Auto effort once and resumes with desired settings after
 });
 
 function savedFixtureSweep(releaseObject = "password: readable fixture-copilot-value") {
-  openStore(storePath).close();
   const input = appStyle(mixedFixtureInput());
   const now = input.context.clock.now().getTime();
   const fleet = watchFleet(input.context);

@@ -34,6 +34,57 @@ function nonemptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid card journal event");
+  return value as Record<string, unknown>;
+}
+
+function validateCard(value: unknown): void {
+  const card = object(value);
+  strictKeys(
+    card,
+    ["id", "threadId", "tool", "tier", "target", "args", "bindings", "state"],
+    ["outcome"],
+  );
+  const target = object(card.target);
+  strictKeys(target, ["repo", "label"]);
+  if (
+    ![card.id, card.threadId, card.tool, target.repo, target.label].every(nonemptyString) ||
+    !/^[\w.-]+\/[\w.-]+$/u.test(String(target.repo)) ||
+    (card.tier !== "change" && card.tier !== "consequential") ||
+    ![
+      "pending",
+      "approved",
+      "binding failed",
+      "executing",
+      "applied",
+      "not applied",
+      "unknown",
+      "declined",
+      "invalidated",
+    ].includes(String(card.state)) ||
+    typeof card.state !== "string" ||
+    !Array.isArray(card.bindings)
+  )
+    throw new Error("Invalid card journal event");
+  for (const value of card.bindings) {
+    const binding = object(value);
+    strictKeys(binding, ["name", "value"]);
+    if (!nonemptyString(binding.name)) throw new Error("Invalid card binding");
+  }
+  if (card.outcome === undefined) return;
+  const outcome = object(card.outcome);
+  strictKeys(outcome, [], ["runUrl", "reason", "lookup", "workflowResult"]);
+  if (
+    (outcome.runUrl !== undefined &&
+      (!nonemptyString(outcome.runUrl) || URL.parse(outcome.runUrl)?.protocol !== "https:")) ||
+    (outcome.reason !== undefined && !nonemptyString(outcome.reason)) ||
+    (outcome.workflowResult !== undefined && !nonemptyString(outcome.workflowResult))
+  )
+    throw new Error("Invalid card outcome");
+}
+
 function validRequest(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const request = value as Record<string, unknown>;
@@ -139,6 +190,11 @@ function journalEntry(payload: string): JournalEntry {
     case "thread.deleted":
       strictKeys(entry, ["type"]);
       break;
+    case "card.raised":
+    case "card.state":
+      strictKeys(entry, ["type", "card"]);
+      validateCard(entry.card);
+      break;
   }
   return parsed as JournalEntry;
 }
@@ -146,8 +202,14 @@ function journalEntry(payload: string): JournalEntry {
 function decode(row: Row): ThreadEvent {
   if (!Number.isSafeInteger(row.sequence) || row.sequence <= 0 || !nonnegativeInteger(row.at))
     throw new Error("Invalid thread journal row");
+  const entry = journalEntry(row.payload);
+  if (
+    (entry.type === "card.raised" || entry.type === "card.state") &&
+    entry.card.threadId !== row.thread_id
+  )
+    throw new Error("Card belongs to another thread");
   return {
-    ...journalEntry(row.payload),
+    ...entry,
     threadId: row.thread_id,
     sequence: row.sequence,
     at: row.at,

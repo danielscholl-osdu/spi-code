@@ -15,6 +15,8 @@ import { createSnapshotStore } from "./snapshots.js";
 /** Takes a migrated database back to v5, where every sweep added a snapshot row. */
 function toV5(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE act_intents;
+    DROP TABLE act_cards;
     DROP TABLE known_services;
     ALTER TABLE seen_baselines DROP COLUMN earlier_at;
     ALTER TABLE seen_baselines DROP COLUMN pulls_at;
@@ -63,7 +65,7 @@ describe("store migrations", () => {
   });
 
   it.each(["empty", "v1"] as const)(
-    "migrates a %s database to the ten NF-04 tables and the seen baseline",
+    "migrates a %s database to the NF-04 tables, seen baseline and card ledger",
     (from) => {
       const db = open();
       if (from === "v1") db.exec(v1);
@@ -79,6 +81,8 @@ describe("store migrations", () => {
           .all()
           .map((row) => row.name),
       ).toEqual([
+        "act_cards",
+        "act_intents",
         "approvals",
         "facts_snapshots",
         "intents",
@@ -112,6 +116,7 @@ describe("store migrations", () => {
         { version: 6 },
         { version: 7 },
         { version: 8 },
+        { version: 9 },
       ]);
     },
   );
@@ -170,7 +175,7 @@ describe("store migrations", () => {
     expect(db.prepare("SELECT * FROM run_events").all()).toEqual(events);
     db.exec("DROP TABLE facts_snapshots");
     migrate(db);
-    expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(8);
+    expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(9);
   });
 });
 
@@ -233,7 +238,7 @@ describe("the v6 snapshot migration", () => {
       expect(db.prepare("SELECT * FROM facts_snapshots ORDER BY cursor").all()).toEqual(latest);
       expect(db.prepare("SELECT COUNT(*) AS count FROM snapshots_shown").get()?.count).toBe(0);
       expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(
-        8,
+        9,
       );
       expect(bytes()).toBeLessThan(before / 10);
       createLeaseStore(db).acquire("a", "sweeper", 100, 2000);
