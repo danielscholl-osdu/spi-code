@@ -9,6 +9,7 @@ import type { Tool } from "@microsoft/copilot-sdk";
 import type { CardDecision, CardDecisionResult } from "@spi-code/contracts";
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
+import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { CardStore } from "../cards/store.js";
 import {
   type CommittedSweepCoverage,
@@ -294,12 +295,19 @@ export function openThreadHost(options: ThreadHostOptions) {
     });
     const cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged);
     const reconciler = new SyncTemplateReconciler(cards, cardExec);
+    const mergeReconciler = new MergePrReconciler(cards, cardExec);
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
     };
     const reconcileAll = (covered?: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage) => {
-      if (coveredMerge) releaseCoveredMergeLanes(cards, coveredMerge);
       void reconciler.reconcileAll(covered).catch(reportCardError);
+      void mergeReconciler
+        .reconcileAll()
+        .finally(() => {
+          if (coveredMerge && !cardAbort.signal.aborted)
+            releaseCoveredMergeLanes(cards, coveredMerge);
+        })
+        .catch(reportCardError);
     };
     if (options.exec) {
       cards.register(
@@ -318,6 +326,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     const decisions = new Set<Promise<CardDecisionResult>>();
     const quiesceCards = () => {
       reconciler.stop();
+      mergeReconciler.stop();
       cardAbort.abort();
     };
     reconcileAll();
@@ -489,6 +498,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         }
       },
       reconcileAll,
+      reconcileMergeCard: (id: string) => mergeReconciler.reconcileCard(id).catch(reportCardError),
       dispatched: (facts: Facts, reads: SweepReads) => dispatchedTemplateForks(cards, facts, reads),
       remember,
       chip: async (id: string) =>

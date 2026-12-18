@@ -75,7 +75,7 @@ function validateCard(value: unknown): void {
   }
   if (card.outcome === undefined) return;
   const outcome = object(card.outcome);
-  strictKeys(outcome, [], ["runUrl", "mergeSha", "reason", "lookup", "workflowResult"]);
+  strictKeys(outcome, [], ["runUrl", "mergeSha", "merge", "reason", "lookup", "workflowResult"]);
   if (
     (outcome.runUrl !== undefined &&
       (!nonemptyString(outcome.runUrl) || URL.parse(outcome.runUrl)?.protocol !== "https:")) ||
@@ -86,6 +86,19 @@ function validateCard(value: unknown): void {
     (outcome.workflowResult !== undefined && !nonemptyString(outcome.workflowResult))
   )
     throw new Error("Invalid card outcome");
+  if (outcome.merge !== undefined) {
+    const merge = object(outcome.merge);
+    strictKeys(merge, ["source", "mergedBy"]);
+    const actor = object(merge.mergedBy);
+    strictKeys(actor, ["id", "login"]);
+    if (
+      (merge.source !== "receipt" && merge.source !== "observed" && merge.source !== "outside") ||
+      !nonnegativeInteger(actor.id) ||
+      actor.id === 0 ||
+      !nonemptyString(actor.login)
+    )
+      throw new Error("Invalid merge outcome");
+  }
 }
 
 function validRequest(value: unknown): boolean {

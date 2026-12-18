@@ -5,6 +5,8 @@ import { z } from "zod";
 
 const id = z.string().min(1);
 const https = z.url({ protocol: /^https$/ });
+const commitSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
+const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 export const CardStateSchema = z.enum([
   "pending",
   "approved",
@@ -18,9 +20,12 @@ export const CardStateSchema = z.enum([
 ]);
 export const CardOutcomeSchema = z.strictObject({
   runUrl: https.optional(),
-  mergeSha: z
-    .string()
-    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u)
+  mergeSha: commitSha.optional(),
+  merge: z
+    .strictObject({
+      source: z.enum(["receipt", "observed", "outside"]),
+      mergedBy: z.strictObject({ id: z.int().positive(), login: id }),
+    })
     .optional(),
   reason: id.optional(),
   lookup: z.json().optional(),
@@ -33,7 +38,7 @@ export const CardSchema = z.strictObject({
   tool: id,
   tier: z.enum(["change", "consequential"]),
   target: z.strictObject({
-    repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/u),
+    repo: repository,
     label: id,
   }),
   args: z.json(),
@@ -43,6 +48,7 @@ export const CardSchema = z.strictObject({
 });
 export const IntentReceiptSchema = z.strictObject({
   exitCode: z.int().nullable(),
+  sendEndedAt: z.int().nonnegative().optional(),
   runUrl: https.optional(),
   output: z.string().optional(),
 });
@@ -53,6 +59,16 @@ export const CardIntentSchema = z.strictObject({
   bindings,
   accountId: id,
   intentAt: z.int().nonnegative(),
+  mergePr: z
+    .strictObject({
+      repo: repository.refine((repo) =>
+        repo.split("/").every((part) => part !== "." && part !== ".."),
+      ),
+      number: z.int().positive(),
+      headSha: commitSha,
+      baseSha: commitSha,
+    })
+    .optional(),
   receipt: IntentReceiptSchema.optional(),
 });
 export const CardDecisionSchema = z.strictObject({
