@@ -138,7 +138,7 @@ function assessed(
   if (
     proof.headSha !== pr.headSha ||
     proof.baseSha !== row.forkHead ||
-    proof.mergeBaseSha !== proof.baseSha
+    (proof.mergeBaseSha !== undefined && proof.mergeBaseSha !== proof.baseSha)
   ) {
     add(gates, reasons, "stale", "the PR head or merge base moved since the proof was read");
   }

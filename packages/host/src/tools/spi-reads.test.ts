@@ -3,7 +3,15 @@
 
 import { readFileSync } from "node:fs";
 import type { InspectResult, ViewSnapshot } from "@spi-code/contracts";
-import { emptyFacts } from "@spi-code/core";
+import {
+  AUTOMATION_APP,
+  emptyFacts,
+  fleetOf,
+  type ReadRecord,
+  SWEEP_MS,
+  TEMPLATE_REPO,
+  templateProofKey,
+} from "@spi-code/core";
 import { journalOutputRedactor, type ToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it } from "vitest";
 import {
@@ -131,6 +139,148 @@ it("reports the recorded template PRs and says when their merge evidence was not
     templatePrsNotRead: [first],
   });
   expect(await call("spi_template")).toMatchObject({ templatePullRequests: "not read" });
+});
+
+it("returns eligible template merge rows while their saved evidence is fresh", async () => {
+  const facts = structuredClone(recorded.facts);
+  const github = facts.github.data;
+  const template = facts.template.data;
+  if (!github || !template) throw new Error("Expected recorded GitHub and template facts");
+
+  const forks = recorded.context.fleet.forks.filter(({ id }) => id === "legal" || id === "schema");
+  const read = (source: string, object: string): ReadRecord => ({
+    source,
+    object,
+    observedAt: view.sweptAt,
+    completeness: { kind: "complete" },
+  });
+  let now = Date.parse(view.sweptAt);
+  const context = {
+    ...recorded.context,
+    fleet: fleetOf(forks),
+    clock: { now: () => new Date(now) },
+  };
+  const reads = {
+    github: [] as ReadRecord[],
+    template: [] as ReadRecord[],
+    fleet: [] as ReadRecord[],
+  };
+  const vars: NonNullable<typeof facts.fleet.data>["vars"] = {};
+  github.lists = {};
+  template.proofs = {};
+  const check = {
+    id: 101,
+    name: "Validation Summary",
+    workflow: "Validation",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+  };
+
+  for (const { repo } of forks) {
+    const fork = github.repos[repo];
+    const candidate = fork?.prs.find(({ head }) => head.startsWith("template-sync/"));
+    if (!fork?.head || !candidate) throw new Error(`Expected a recorded template PR for ${repo}`);
+    const baseSha = fork.head.sha;
+    const pr = {
+      ...candidate,
+      baseSha,
+      state: "OPEN",
+      headRepo: repo,
+      baseRepo: repo,
+      headMarker: "target-marker",
+      author: AUTOMATION_APP,
+      authorApp: true,
+      draft: false,
+      mergeState: "CLEAN",
+      reviewDecision: "APPROVED",
+      queueRequired: false,
+      queueEntry: null,
+      checks: [check],
+    };
+    fork.marker = "current-marker";
+    const listRead = read("github-list", `${repo}@pullRequests`);
+    github.lists[repo] = {
+      pullRequests: { read: listRead, data: { total: 1, rows: [pr] } },
+      issues: { read: read("github-list", `${repo}@issues`) },
+      pastPrs: { read: read("github-list", `${repo}@pastPrs`) },
+      closedIssues: { read: read("github-list", `${repo}@closedIssues`) },
+    };
+    const key = templateProofKey(repo, pr.number);
+    const object = (part: string) => `proof:${key}:${part}`;
+    const objects = {
+      pull: object("pull"),
+      delta: [object("delta")],
+      rules: object("rules"),
+      reviews: object("reviews"),
+      checks: [object("checks"), object("statuses")],
+      owner: [],
+    };
+    template.proofs[key] = {
+      repo,
+      number: pr.number,
+      headSha: pr.headSha,
+      baseSha,
+      mergeBaseSha: baseSha,
+      pullState: "OPEN",
+      pullRefs: { head: pr.head, base: pr.base, headRepo: repo, baseRepo: repo },
+      autoMerge: false,
+      delta: [],
+      rules: {
+        codeOwnerReview: true,
+        dismissStaleReviews: true,
+        lastPushApproval: true,
+        strict: true,
+        requiredChecks: [{ context: check.name, integrationId: check.id }],
+      },
+      reviews: [
+        { headSha: pr.headSha, state: "APPROVED", reviewer: 71, authorAssociation: "OWNER" },
+      ],
+      checks: { runs: [{ ...check, context: check.name, appId: check.id }], statuses: [] },
+      reads: objects,
+    };
+    reads.github.push(read("github", repo));
+    reads.template.push(
+      ...Object.values(objects)
+        .flat()
+        .map((part) => read(TEMPLATE_REPO, part)),
+    );
+    reads.fleet.push(read(repo, "actions/variables"));
+    vars[repo] = {};
+  }
+  facts.fleet = { at: view.sweptAt, data: { vars } };
+  const sweep = { ...saved(), actionEvidence: { facts, context, reads } };
+  const out = await call("spi_template", {}, sweep);
+  expect(out.templatePullRequests).toMatchObject(
+    forks.map(({ repo, id }) => ({
+      repo,
+      service: id,
+      eligible: true,
+      evidence: {
+        approvalAtHead: true,
+        autoMerge: false,
+        queueRequired: false,
+        queueEntry: null,
+        requiredChecks: [{ context: check.name, integrationId: check.id, state: "green" }],
+        coreHeldGates: [],
+      },
+    })),
+  );
+  expect(out).not.toHaveProperty("templatePrsNotRead");
+  const legal = await call("spi_template", { service: "legal" }, sweep);
+  expect(legal.templatePullRequests).toMatchObject([{ service: "legal", eligible: true }]);
+  expect(await call("spi_template", { service: "nope" }, sweep)).toMatchObject({ found: false });
+
+  now += 2 * SWEEP_MS + 1;
+  const aged = await call("spi_template", {}, sweep);
+  expect(aged.templatePullRequests).toMatchObject(
+    forks.map(({ repo }) => ({
+      repo,
+      eligible: false,
+      heldReason: "pull request not read",
+      evidence: "not read",
+    })),
+  );
+  expect(aged.templatePrsNotRead).toEqual(forks.map(({ repo }) => repo));
 });
 
 describe("SPI read tools over the saved sweep", () => {

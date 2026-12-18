@@ -58,6 +58,11 @@ export {
   type TemplateMergeBinding,
   type TemplateMergeInput,
 } from "./model/template-merge.js";
+export {
+  assessTemplateProofs,
+  type TemplateProofAssessment,
+  templateProofKey,
+} from "./model/template-proof.js";
 export * from "./model/upstream.js";
 export * from "./model/work.js";
 export * from "./brief/index.js";
