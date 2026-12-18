@@ -135,11 +135,22 @@ class RecordedSession {
     }
   }
 
-  async waitForRelease(count = 1) {
+  async waitForRelease(count = 1, timeoutMs = WAIT_TIMEOUT_MS) {
     while (this.release.mock.calls.length < count) {
       await new Promise<void>((resolve) => {
-        this.releaseWaiters.push(resolve);
+        const wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = globalThis.setTimeout(() => {
+          const index = this.releaseWaiters.indexOf(wake);
+          if (index !== -1) this.releaseWaiters.splice(index, 1);
+          resolve();
+        }, timeoutMs);
+        this.releaseWaiters.push(wake);
       });
+      if (this.release.mock.calls.length < count)
+        throw new Error(`Timed out after ${timeoutMs}ms waiting for session ${this.id}.release`);
     }
   }
 
@@ -532,6 +543,7 @@ it.each(["resolves", "rejects", "stalls"] as const)(
     await port.waitForSend(session, sending);
     session.begin("aborted-turn");
     const stopping = port.stop();
+    await session.waitForRelease();
     expect(await port.response(stopping)).toMatchObject({ type: "thread.stopped" });
     expect(await port.response(sending)).toMatchObject({ payload: { outcome: "stopped" } });
     expect(session.abort).toHaveBeenCalledOnce();
