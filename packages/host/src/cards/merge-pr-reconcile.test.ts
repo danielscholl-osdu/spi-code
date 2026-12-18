@@ -16,6 +16,7 @@ import { startHost } from "../host.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { SweepService } from "../sweep/service.js";
+import { mergeRunCoverage, releaseCoveredMergeLanes } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { MERGE_VISIBILITY_MS, MergePrReconciler } from "./merge-pr-reconcile.js";
 
@@ -80,7 +81,7 @@ const otherHead = "fe448fb7ca38dabccfee9cf9aa768995ea84653b";
 
 let directory: string;
 let database: string;
-let replies: Record<string, { json?: unknown; stdout?: string; exit?: number }>;
+let replies: Record<string, { json?: unknown; stdout?: string; exit?: number; wait?: number }>;
 let calls: string[];
 let dispose: (() => Promise<void>) | undefined;
 let sendEndedAt: number;
@@ -272,6 +273,7 @@ it.each([
     },
   ],
   ["cut acknowledgment", { output: `✓ Merged pull request ${repo}#${number} (Sync Templ` }],
+  ["empty title", { output: `✓ Merged pull request ${repo}#${number} ()` }],
 ] satisfies Array<[string, Partial<IntentReceipt>]>)(
   "records the same account's merge as observed after %s",
   async (_name, overrides) => {
@@ -290,15 +292,142 @@ it.each([
   ["reversed parents", [headSha, baseSha]],
   ["one parent", [headSha]],
   ["three parents", [baseSha, headSha, otherHead]],
-] as const)("names %s without claiming the merge", async (_name, parents) => {
+] as const)("releases an outside merge with %s", async (_name, parents) => {
   replies[restCommit] = { json: { sha: mergeSha, parents: parents.map((sha) => ({ sha })) } };
   const { cards, id, reconciler } = await recorded();
   await reconciler.reconcileCard(id);
   expect(cards.get(id)).toMatchObject({
-    state: "unknown",
-    outcome: { reason: expect.stringContaining("bound PR head") },
+    state: "not applied",
+    outcome: {
+      mergeSha,
+      reason: "Pull request merged, but not by a merge commit of the approved head.",
+      merge: { source: "outside" },
+    },
   });
-  expect(cards.get(id)?.outcome?.mergeSha).toBeUndefined();
+  expect(cards.laneCharges()).toEqual([]);
+});
+
+it("names a merge at another head even after a crash with no send end", async () => {
+  replies.graphql = {
+    json: {
+      data: {
+        repository: {
+          nameWithOwner: repo,
+          pullRequest: {
+            ...pr,
+            headRefOid: otherHead,
+          },
+        },
+      },
+    },
+  };
+  const { cards, id, reconciler } = await recorded(receipt({ sendEndedAt: undefined }));
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)).toMatchObject({
+    state: "not applied",
+    outcome: { mergeSha, reason: "Pull request merged at another head." },
+  });
+  expect(cards.laneCharges()).toEqual([]);
+});
+
+it("proves the bound merge despite lingering queue and auto-merge fields", async () => {
+  replies.graphql = {
+    json: {
+      data: {
+        repository: {
+          nameWithOwner: repo,
+          pullRequest: {
+            ...pr,
+            mergeQueueEntry: { id: "MQE_1" },
+            autoMergeRequest: { mergeMethod: "MERGE" },
+          },
+        },
+      },
+    },
+  };
+  const { cards, id, reconciler } = await recorded();
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)).toMatchObject({ state: "applied", outcome: { mergeSha } });
+});
+
+it.each([headSha, otherHead])(
+  "keeps an acknowledged merge unknown when it still reads open at %s",
+  async (headRefOid) => {
+    readOpen({ headRefOid });
+    const { cards, id, reconciler } = await recorded();
+    now += MERGE_VISIBILITY_MS + 1;
+    await reconciler.reconcileCard(id);
+    expect(cards.get(id)).toMatchObject({
+      state: "unknown",
+      outcome: { reason: expect.stringContaining("acknowledged") },
+    });
+    expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
+  },
+);
+
+it.each([
+  [{ headRefOid: otherHead }, "head changed"],
+  [{ state: "CLOSED" }, "closed without merging"],
+] as const)(
+  "releases an ambiguous terminated send after the bound for %j",
+  async (patch, reason) => {
+    readOpen(patch);
+    const { cards, id, reconciler } = await recorded(receipt({ exitCode: null }));
+    await reconciler.reconcileCard(id);
+    expect(cards.get(id)?.state).toBe("executing");
+    now += MERGE_VISIBILITY_MS + 1;
+    await reconciler.reconcileCard(id);
+    expect(cards.get(id)).toMatchObject({
+      state: "not applied",
+      outcome: { reason: expect.stringContaining(reason) },
+    });
+    expect(cards.laneCharges()).toEqual([]);
+  },
+);
+
+it("distinguishes a later terminal closure from an open PR after an unterminated recovery", async () => {
+  readOpen({ headRefOid: otherHead });
+  const { cards, id, reconciler } = await recorded(
+    receipt({ exitCode: null, sendEndedAt: undefined }),
+  );
+  now += MERGE_VISIBILITY_MS + 1;
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)?.state).toBe("unknown");
+  expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
+  readOpen({ state: "CLOSED", headRefOid: otherHead });
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)?.state).toBe("not applied");
+  expect(cards.laneCharges()).toEqual([]);
+});
+
+it("does not close on a read begun before the bound even if it returns after the bound", async () => {
+  readOpen();
+  const { cards, id, exec, reconciler } = await recorded(receipt({ exitCode: null }));
+  const deadline = sendEndedAt + MERGE_VISIBILITY_MS;
+  now = deadline - 1;
+  const run = exec.runText.bind(exec);
+  vi.spyOn(exec, "runText").mockImplementationOnce(async (...args) => {
+    const result = await run(...args);
+    now = deadline + 1;
+    return result;
+  });
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)?.state).toBe("executing");
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)?.state).toBe("not applied");
+});
+
+it("does not accept an end recorded before the intent", async () => {
+  readOpen();
+  const { cards, id, reconciler } = await recorded(
+    receipt({ exitCode: null, sendEndedAt: Date.now() - 1 }),
+  );
+  now += 2 * MERGE_VISIBILITY_MS;
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)).toMatchObject({
+    state: "unknown",
+    outcome: { reason: expect.stringContaining("send end time") },
+  });
   expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
 });
 
@@ -345,8 +474,11 @@ it("cannot prove not applied after recovering without the end of a send", async 
 });
 
 it.each([
-  ["another head", { headRefOid: otherHead }, "head changed"],
-  ["closed unmerged", { state: "CLOSED" }, "closed without merging"],
+  [
+    "contradictory closure",
+    { state: "CLOSED", mergeCommit: { oid: mergeSha } },
+    "reported a merge commit",
+  ],
   ["queued", { mergeQueueEntry: { id: "MQE_1" } }, "merge queue"],
   ["auto-merge enabled", { autoMergeRequest: { mergeMethod: "MERGE" } }, "auto-merge"],
   ["missing queue evidence", { mergeQueueEntry: undefined }, "not read"],
@@ -494,4 +626,97 @@ it("looks up unknown cards after a committed sweep and releases an applied charg
   await vi.waitFor(() => expect(cards.laneCharges()).toEqual([]));
   expect(calls.slice(0, 2)).toEqual(["graphql", "graphql"]);
   expect(calls.slice(2).sort()).toEqual([restCommit, restPull]);
+});
+
+it.each([
+  ["later main push", true, false, false, true],
+  ["path-filtered push", false, true, false, true],
+  ["retained later push", true, false, true, false],
+  ["retained path filter", false, true, true, false],
+  ["a run before the merge and no path proof", false, false, false, false],
+] as const)(
+  "releases a charged applied merge only on direct committed evidence (%s)",
+  async (_name, later, filtered, retained, released) => {
+    const { cards, id, reconciler } = await recorded();
+    await reconciler.reconcileCard(id);
+    expect(cards.get(id)?.state).toBe("applied");
+    const { context, facts, reads, runs, fork, template } = syncTemplateFixture();
+    const mergedAt = new Date(context.clock.now().getTime() - 60_000).toISOString();
+    const createdAt = new Date(
+      context.clock.now().getTime() + (later ? -1000 : -120_000),
+    ).toISOString();
+    const current = runs.main[0];
+    if (!current || !fork.head) throw new Error("Missing recorded fork history.");
+    runs.main = [{ ...current, sha: otherHead, createdAt }];
+    fork.pastPrs = [
+      {
+        ...fixture.graphql.data.repository.pullRequest,
+        title: "Sync Template",
+        head: "template-sync/example",
+        base: "main",
+        url: `https://github.com/${repo}/pull/${number}`,
+        mergeSha,
+        mergedAt,
+        createdAt: mergedAt,
+      },
+    ];
+    if (filtered) {
+      const objects = { rules: "borrow:rules", delta: "borrow:merge" };
+      template.borrow = {
+        [repo]: {
+          forkHead: fork.head.sha,
+          merge: {
+            number,
+            sha: mergeSha,
+            reads: objects,
+            files: [{ path: "docs/adr.md" }],
+            rules: {
+              pushIgnore: ["docs/**"],
+              configRegex: "",
+              never: [],
+              legal: [],
+              pushBorrowsConfigOnly: false,
+            },
+          },
+        },
+      };
+      for (const object of Object.values(objects))
+        reads.template.push({
+          source: "Azure/osdu-spi",
+          object,
+          observedAt: context.clock.now().toISOString(),
+          completeness: { kind: "complete" },
+        });
+    }
+    const records = (values: typeof reads.template) =>
+      values.map((read) => (retained ? { ...read, retainedFrom: read.observedAt } : read));
+    releaseCoveredMergeLanes(
+      cards,
+      mergeRunCoverage(
+        facts,
+        {
+          ...reads,
+          runs: records(reads.runs),
+          template: records(reads.template),
+        },
+        context,
+      ),
+    );
+    expect(cards.laneCharges()).toEqual(released ? [] : [repo.toLowerCase()]);
+  },
+);
+
+it("covers a later push after the applied merge has left the pull history", async () => {
+  const { context, facts, reads, runs, fork } = syncTemplateFixture();
+  const mergedAt = new Date(context.clock.now().getTime() - 60_000).toISOString();
+  replies[restPull] = { json: { ...fixture.pull, merged_at: mergedAt } };
+  const { cards, id, reconciler } = await recorded();
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)?.outcome?.mergedAt).toBe(mergedAt);
+  const current = runs.main[0];
+  if (!current) throw new Error("Missing recorded main Validation run.");
+  fork.pastPrs = [];
+  runs.main = [{ ...current, sha: otherHead, createdAt: context.clock.now().toISOString() }];
+  releaseCoveredMergeLanes(cards, mergeRunCoverage(facts, reads, context));
+  expect(cards.laneCharges()).toEqual([]);
 });

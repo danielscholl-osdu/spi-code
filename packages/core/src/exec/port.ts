@@ -14,6 +14,8 @@ export interface ExecOptions {
   acceptNonZeroExit?: boolean;
   stdin?: string;
   signal?: AbortSignal;
+  /** Called when the spawned process is observed to exit, including termination by signal. */
+  onExit?: () => void;
   /**
    * Redacted output, including a final buffered snapshot when cancellation, a timeout or a
    * failure interrupts the command.

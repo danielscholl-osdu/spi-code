@@ -21,6 +21,7 @@ export const CardStateSchema = z.enum([
 export const CardOutcomeSchema = z.strictObject({
   runUrl: https.optional(),
   mergeSha: commitSha.optional(),
+  mergedAt: z.iso.datetime().optional(),
   merge: z
     .strictObject({
       source: z.enum(["receipt", "observed", "outside"]),

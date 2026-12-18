@@ -8,11 +8,12 @@ import type {
   RepoFact,
   TemplateBorrowEvidence,
   TemplateFacts,
+  TemplateProofFact,
   ValidationRules,
 } from "../facts.js";
 import { changedPath, validationRules } from "../facts-schema.js";
 import type { Gh } from "../forge.js";
-import { changedFiles, parseValidation, touchesValidation } from "../model/borrow.js";
+import { changedFiles, forkBorrow, parseValidation, touchesValidation } from "../model/borrow.js";
 import { latestTemplateMerge } from "../model/verified.js";
 
 type Loaded<T> = { value: T; completeness?: ReadCompleteness };
@@ -55,6 +56,13 @@ function rules(read: Reader, gh: Gh, repo: string, sha: string): Promise<Validat
     ).text;
     return { value: parseValidation(text) ?? null };
   });
+}
+
+export async function readMergePrediction(gh: Gh, read: Reader, proof: TemplateProofFact | undefined) {
+  if (!proof?.delta) return forkBorrow(undefined, undefined);
+  const files = changedFiles(proof.delta);
+  const workflow = await rules(read, gh, proof.repo, touchesValidation(files) ? proof.headSha : proof.baseSha);
+  return forkBorrow(undefined, { rules: workflow ?? undefined, files });
 }
 
 /** The commit a release tag points at, peeled through annotated tags; undefined when the tag cannot be resolved. */

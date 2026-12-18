@@ -31,6 +31,7 @@ export * from "./sweep/index.js";
 export * from "./inspect/index.js";
 export * from "./model/index.js";
 export * from "./model/attribution.js";
+export { forkBorrow } from "./model/borrow.js";
 export * from "./model/checks.js";
 export * from "./model/dismiss.js";
 export * from "./model/filter.js";

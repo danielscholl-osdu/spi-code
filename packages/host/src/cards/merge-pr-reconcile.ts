@@ -48,6 +48,7 @@ const mergedPull = z.object({
   state: z.literal("closed"),
   merged: z.literal(true),
   merge_commit_sha: sha,
+  merged_at: z.iso.datetime().nullish().catch(undefined),
   merged_by: z.object({ id: z.int().positive(), login: z.string().min(1) }),
   base: z.object({ repo: z.object({ full_name: z.string() }) }),
 });
@@ -73,13 +74,19 @@ function reportsMerge(intent: CardIntent, target: MergeTarget): boolean {
   const prefix = `✓ merged pull request ${target.repo.toLowerCase()}#${target.number} (`;
   return stripVTControlCharacters(receipt.output)
     .split(/\r?\n/u)
-    .some((line) => line.toLowerCase().startsWith(prefix) && line.endsWith(")"));
+    .some(
+      (line) =>
+        line.length > prefix.length + 1 &&
+        line.toLowerCase().startsWith(prefix) &&
+        line.endsWith(")"),
+    );
 }
 
 type Observation =
-  | { kind: "open" }
+  | { kind: "open"; moved: boolean }
+  | { kind: "closed" }
   | { kind: "unknown"; reason: string }
-  | { kind: "applied"; outcome: CardOutcome };
+  | { kind: "applied" | "not applied"; outcome: CardOutcome };
 
 const unknown = (reason: string): Observation => ({ kind: "unknown", reason });
 
@@ -107,16 +114,23 @@ async function observe(exec: Exec, intent: CardIntent, target: MergeTarget): Pro
   const pr = repository?.pullRequest;
   if (!repository || !pr || !sameRepo(repository.nameWithOwner, repo) || pr.number !== number)
     return unknown("Pull request not read.");
-  if (pr.mergeQueueEntry) return unknown("Pull request is in the merge queue.");
-  if (pr.autoMergeRequest) return unknown("Pull request has auto-merge enabled.");
-  if (pr.state === "CLOSED") return unknown("Pull request closed without merging.");
+  if (pr.state === "CLOSED") {
+    if (pr.mergeCommit) return unknown("Closed pull request reported a merge commit.");
+    return { kind: "closed" };
+  }
   if (pr.state === "OPEN") {
-    if (pr.headRefOid !== headSha) return unknown("Pull request head changed.");
+    if (pr.mergeQueueEntry) return unknown("Pull request is in the merge queue.");
+    if (pr.autoMergeRequest) return unknown("Pull request has auto-merge enabled.");
     if (pr.mergeCommit) return unknown("Open pull request reported a merge commit.");
-    return { kind: "open" };
+    return { kind: "open", moved: pr.headRefOid !== headSha };
   }
 
   const mergeSha = pr.mergeCommit?.oid;
+  if (pr.headRefOid !== headSha)
+    return {
+      kind: "not applied",
+      outcome: { mergeSha, reason: "Pull request merged at another head." },
+    };
   if (!mergeSha) return unknown("Merge commit not read.");
   const [merged, history] = await Promise.all([
     read(exec, [`repos/${repo}/pulls/${number}`], mergedPull),
@@ -130,18 +144,35 @@ async function observe(exec: Exec, intent: CardIntent, target: MergeTarget): Pro
   )
     return unknown("Merge or merging account not confirmed.");
   if (!history || history.sha !== mergeSha) return unknown("Merge commit parents not read.");
+  const mergedBy = merged.merged_by;
   if (
     history.parents.length !== 2 ||
     history.parents[1]?.sha !== headSha ||
     history.parents[0]?.sha === headSha
   )
-    return unknown("Could not confirm a two-parent merge with the bound PR head second.");
+    return {
+      kind: "not applied",
+      outcome: {
+        mergeSha,
+        merge: { mergedBy, source: "outside" },
+        reason: "Pull request merged, but not by a merge commit of the approved head.",
+      },
+    };
 
-  const mergedBy = merged.merged_by;
-  if (String(mergedBy.id) !== intent.accountId)
-    return { kind: "applied", outcome: { mergeSha, merge: { mergedBy, source: "outside" } } };
-  const source = reportsMerge(intent, target) ? "receipt" : "observed";
-  return { kind: "applied", outcome: { mergeSha, merge: { mergedBy, source } } };
+  const source =
+    String(mergedBy.id) !== intent.accountId
+      ? "outside"
+      : reportsMerge(intent, target)
+        ? "receipt"
+        : "observed";
+  return {
+    kind: "applied",
+    outcome: {
+      mergeSha,
+      ...(merged.merged_at ? { mergedAt: merged.merged_at } : {}),
+      merge: { mergedBy, source },
+    },
+  };
 }
 
 function unresolved({ card, intent, closedAs }: IntentRecord): boolean {
@@ -217,8 +248,8 @@ export class MergePrReconciler {
     if (this.stopped) return;
     const latest = this.current(id);
     if (!latest || !unresolved(latest)) return;
-    if (observation.kind === "applied") {
-      this.cards.close(id, { state: "applied", outcome: observation.outcome });
+    if ("outcome" in observation) {
+      this.cards.close(id, { state: observation.kind, outcome: observation.outcome });
       return;
     }
     if (observation.kind === "unknown") {
@@ -228,15 +259,35 @@ export class MergePrReconciler {
 
     // A lookup that began before the deadline can still reflect the server's earlier state.
     const ended = intent.receipt?.sendEndedAt;
-    if (ended === undefined || ended < intent.intentAt) {
+    const deadline =
+      ended !== undefined && ended >= intent.intentAt ? ended + MERGE_VISIBILITY_MS : undefined;
+    if (observation.kind === "closed") {
+      if (deadline !== undefined && readAt <= deadline) this.retryAtBound(id, deadline);
+      else
+        this.cards.close(id, {
+          state: "not applied",
+          outcome: { reason: "Pull request closed without merging." },
+        });
+      return;
+    }
+    if (deadline === undefined) {
       this.cards.markUnknown(id, { reason: "Merge send end time not recorded." });
       return;
     }
-    const deadline = ended + MERGE_VISIBILITY_MS;
     if (readAt > deadline) {
+      if (reportsMerge(intent, target)) {
+        this.cards.markUnknown(id, {
+          reason: "GitHub acknowledged the merge, but the pull request still reads open.",
+        });
+        return;
+      }
       this.cards.close(id, {
         state: "not applied",
-        outcome: { reason: "Pull request still open at the bound head after the merge wait." },
+        outcome: {
+          reason: observation.moved
+            ? "Pull request head changed."
+            : "Pull request still open at the bound head after the merge wait.",
+        },
       });
       return;
     }

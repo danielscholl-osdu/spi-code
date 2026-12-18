@@ -1862,7 +1862,7 @@ const syncLanding = {
 };
 
 function syncHost(
-  { flag, registered }: { flag: boolean; registered: boolean },
+  { flag, registered, rollout }: { flag: boolean; registered: boolean; rollout?: boolean },
   input = syncTemplateFixture(),
   ambiguous?: "id" | "repo",
 ) {
@@ -1901,7 +1901,11 @@ function syncHost(
     ...options,
     scopes,
     ...(registered ? { exec } : {}),
-    env: { ...options.env, SPI_CODE_SYNC_TEMPLATE: flag ? "1" : "0" },
+    env: {
+      ...options.env,
+      SPI_CODE_SYNC_TEMPLATE: flag ? "1" : "0",
+      ...(rollout ? { SPI_CODE_ROLLOUT: "1" } : {}),
+    },
   });
   const session = recording.sessions[0];
   if (!session) throw new Error("Incomplete recording");
@@ -1924,9 +1928,9 @@ function syncHost(
       session.begin("sync-template-turn");
       const [workspace, config] = recording.open.mock.calls[0] ?? [];
       if (!workspace || !config) throw new Error("No turn tools");
-      const permission = (toolName: string) =>
+      const permission = (toolName: string, extras: Record<string, unknown> = {}) =>
         config.onPermissionRequest(
-          { kind: "custom-tool", toolName, toolDescription: toolName },
+          { kind: "custom-tool", toolName, toolDescription: toolName, ...extras },
           { sessionId: session.id },
         );
       return { config, pending, permission, threadId, workspace };
@@ -2228,6 +2232,55 @@ it.each([
     expect(host.engine.read(threadId).cards).toEqual([]);
     expect(host.cards.listIntents()).toEqual([]);
     expect(cli).toHaveBeenCalledTimes(reads);
+    session.finish("sync-template-turn");
+    await expect(pending).resolves.toBe("completed");
+  } finally {
+    await host.stop();
+  }
+});
+
+it.each([
+  [{ scope: "program", accessMode: "supervised" }, true],
+  [{ scope: "program", accessMode: "auto-accept-edits" }, true],
+  [{ scope: "partition" }, true],
+  [{ scope: "environment" }, false],
+  [{ scope: "template" }, false],
+  [{ scope: "planned-fork" }, false],
+  [{ scope: "partition", startedOn: "upstream" }, false],
+] as const)("only offers merge_pr for allowed rollout turns (%j)", async (thread, offered) => {
+  const { host, session, start } = syncHost({ flag: true, registered: true, rollout: true });
+  try {
+    const { config, pending, permission } = await start(thread);
+    const tool = config.tools?.find(({ name }) => name === "merge_pr");
+    expect(Boolean(tool)).toBe(offered);
+    expect(config.systemMessage?.content?.includes("- merge_pr: ")).toBe(offered);
+    await expect(permission("merge_pr")).resolves.toEqual({
+      kind: offered ? "approve-once" : "reject",
+    });
+    if (tool?.handler && thread.scope === "program") {
+      const args = { fork: "invented", number: 1 };
+      await expect(
+        tool.handler(args, {
+          sessionId: session.id,
+          toolCallId: "unresolved",
+          toolName: "merge_pr",
+          arguments: args,
+        }),
+      ).resolves.toMatchObject({
+        raised: false,
+        reason: expect.stringContaining(`partition (${syncFork})`),
+      });
+    }
+    if (offered) {
+      await expect(permission("merge_pr", { requestSandboxBypass: true })).resolves.toEqual({
+        kind: "reject",
+      });
+      await expect(
+        permission("merge_pr", {
+          sandboxPathGrant: { access: "readWrite", path: "/outside" },
+        }),
+      ).resolves.toEqual({ kind: "reject" });
+    }
     session.finish("sync-template-turn");
     await expect(pending).resolves.toBe("completed");
   } finally {

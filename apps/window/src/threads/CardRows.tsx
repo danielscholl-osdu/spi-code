@@ -68,6 +68,19 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
   const { outcome = {} } = card;
   const reason = outcome.reason && <p className="thread-card-reason">{outcome.reason}</p>;
   const run = outcome.runUrl ? [outcome.runUrl] : [];
+  const merge = outcome.mergeSha && (
+    <p className="thread-card-line">
+      <span className="thread-card-key">
+        {outcome.merge
+          ? MERGE_RESULT_WORDS[outcome.merge.source]
+          : card.state === "not applied"
+            ? MERGE_RESULT_WORDS.outside
+            : "Merge"}
+      </span>
+      <span title={outcome.mergeSha}>{outcome.mergeSha.slice(0, 7)}</span>
+      {outcome.merge && ` · @${outcome.merge.mergedBy.login}`}
+    </p>
+  );
   switch (card.state) {
     case "pending":
       return null;
@@ -87,17 +100,7 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
         </>
       );
     case "applied":
-      if (outcome.mergeSha) {
-        return (
-          <p className="thread-card-line">
-            <span className="thread-card-key">
-              {outcome.merge ? MERGE_RESULT_WORDS[outcome.merge.source] : "Merge"}
-            </span>
-            <span title={outcome.mergeSha}>{outcome.mergeSha.slice(0, 7)}</span>
-            {outcome.merge && ` · @${outcome.merge.mergedBy.login}`}
-          </p>
-        );
-      }
+      if (merge) return merge;
       return (
         <>
           <Runs label="Run" urls={run} onOpenLink={onOpenLink} />
@@ -125,6 +128,13 @@ function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
       );
     }
     case "not applied":
+      if (merge)
+        return (
+          <>
+            {merge}
+            {reason}
+          </>
+        );
       return reason ?? <p className="thread-card-reason">It was not applied.</p>;
     case "binding failed":
     case "invalidated":

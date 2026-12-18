@@ -6,9 +6,11 @@ import {
   type CoreContext,
   envelopeOf,
   type Facts,
+  forkBorrow,
   type ReadRecord,
   SWEEP_MS,
   type SweepReads,
+  TEMPLATE_REPO,
   templateDispatchRunId,
 } from "@spi-code/core";
 import type { CardStore } from "../cards/store.js";
@@ -133,7 +135,42 @@ export function templateMergeBorrow(
   return borrow.merge ? "borrows" : "no borrow";
 }
 
-export type MergeSweepCoverage = (repo: string, mergeSha: string) => boolean;
+export type MergeSweepCoverage = (repo: string, mergeSha: string, mergedAt?: string) => boolean;
+
+function latestReads(records: readonly ReadRecord[]) {
+  const at = Math.max(...records.map(({ observedAt }) => Date.parse(observedAt)));
+  return records.filter(({ observedAt }) => Date.parse(observedAt) === at);
+}
+
+function pushStartedNoRun(
+  facts: Facts,
+  reads: SweepReads,
+  repo: string,
+  sha: string,
+  mergedAt: number,
+) {
+  const merge = facts.template.data?.borrow?.[repo]?.merge;
+  if (facts.template.error !== undefined || merge?.sha !== sha) return false;
+  const direct = [merge.reads.rules, merge.reads.delta].every((object) => {
+    const records = latestReads(
+      (reads.template ?? []).filter(
+        (record) => record.source === TEMPLATE_REPO && record.object === object,
+      ),
+    );
+    return (
+      records.length > 0 &&
+      records.every(
+        (record) =>
+          directlyRead(record) &&
+          record.completeness.kind === "complete" &&
+          Date.parse(record.observedAt) >= mergedAt,
+      )
+    );
+  });
+  if (!direct) return false;
+  const push = forkBorrow(undefined, undefined, sha, merge).push;
+  return push?.proved.run === true && !push.run;
+}
 
 export function mergeRunCoverage(
   facts: Facts,
@@ -141,30 +178,44 @@ export function mergeRunCoverage(
   context: CoreContext,
 ): MergeSweepCoverage {
   let occupied: Set<string> | undefined;
-  return (repo, mergeSha) => {
-    if (facts.runs.error !== undefined) return false;
-    const run = facts.runs.data?.[repo]?.main.find(
+  return (repo, mergeSha, recordedMergeAt) => {
+    const main = facts.runs.error === undefined ? (facts.runs.data?.[repo]?.main ?? []) : [];
+    const validation = main.filter(
       (run) =>
-        run.sha === mergeSha &&
         run.event === "push" &&
         run.branch === "main" &&
         run.path === ".github/workflows/validate.yml" &&
         templateDispatchRunId(repo, run.url) === run.id,
     );
-    if (!run) return false;
-    const records = (reads.runs ?? []).filter(
-      ({ source, object }) => source === repo && object === "fork-runs",
+    const run = validation.find(({ sha }) => sha === mergeSha);
+    const latest = latestReads(
+      (reads.runs ?? []).filter(({ source, object }) => source === repo && object === "fork-runs"),
     );
-    const at = Math.max(...records.map(({ observedAt }) => Date.parse(observedAt)));
-    const latest = records.filter(({ observedAt }) => Date.parse(observedAt) === at);
-    if (!latest.length || !latest.every(directlyRead)) return false;
-    if (run.status === "completed") return true;
-    occupied ??= new Set(
-      buildModel(facts, context.clock.now(), { reads }, context).lanes.inflight.map(
-        ({ repo }) => repo,
-      ),
+    const direct = latest.length > 0 && latest.every(directlyRead);
+    if (run) {
+      if (!direct) return false;
+      if (run.status === "completed") return true;
+      occupied ??= new Set(
+        buildModel(facts, context.clock.now(), { reads }, context).lanes.inflight.map(
+          ({ repo }) => repo,
+        ),
+      );
+      return occupied.has(repo);
+    }
+    const merge =
+      facts.github.error === undefined
+        ? facts.github.data?.repos[repo]?.pastPrs?.find(
+            (pr) => pr.mergeSha === mergeSha && pr.base === "main" && pr.mergedAt,
+          )
+        : undefined;
+    const mergedAt = Date.parse(recordedMergeAt ?? merge?.mergedAt ?? "");
+    if (!Number.isFinite(mergedAt)) return false;
+    return (
+      (direct &&
+        latest.every(({ completeness }) => completeness.kind === "complete") &&
+        validation.some((later) => Date.parse(later.createdAt) > mergedAt)) ||
+      pushStartedNoRun(facts, reads, repo, mergeSha, mergedAt)
     );
-    return occupied.has(repo);
   };
 }
 
@@ -176,10 +227,11 @@ export function releaseCoveredMergeLanes(
     const mergeSha = card.outcome?.mergeSha;
     if (
       charged &&
+      card.tool === "merge_pr" &&
       card.state === "applied" &&
       closedAs === "applied" &&
       mergeSha &&
-      covered(card.target.repo, mergeSha)
+      covered(card.target.repo, mergeSha, card.outcome?.mergedAt)
     )
       cards.releaseLane(card.id, mergeSha);
   }

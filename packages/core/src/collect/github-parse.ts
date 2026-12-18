@@ -178,7 +178,7 @@ function parseReviewers(p: RawPr): PrFact["reviewers"] {
 const cut = (list: { totalCount?: number; nodes?: unknown[] } | null | undefined) =>
   typeof list?.totalCount === "number" && list.totalCount > (list.nodes ?? []).filter(Boolean).length;
 
-function parsePr(repo: string, p: RawPr): PrFact {
+export function parsePr(repo: string, p: RawPr): PrFact {
   const last = p.commits?.nodes?.[0]?.commit;
   const headAt = last?.oid === p.headRefOid ? last.committedDate ?? undefined : undefined;
   return {

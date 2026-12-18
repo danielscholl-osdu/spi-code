@@ -321,15 +321,16 @@ export function projectTemplateMerges(
     pullRequests: candidates.map(({ fork, pr, proof }) => {
       const key = templateProofKey(fork.repo, pr.number);
       const assessment = assessments[key];
+      const held = sharedProofs[key] && proof && assessment
+        ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
+        : undefined;
       const evaluated = evaluateTemplateMerge({
         repo: fork.repo, pr, proof, proofReads, now,
         prRead: fork.listRead ? fork.prRead : undefined,
         forkHead: fork.forkHead,
         syncVariables: facts.fleet.data?.vars[fork.repo],
         syncVariablesRead: fork.syncVariablesRead,
-        held: sharedProofs[key] && proof && assessment
-          ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
-          : undefined,
+        held,
       });
       const cut = fork.cut && `GitHub ${fork.cut.reason === "pullRequests"
         ? "pull requests" : fork.cut.reason} list cut (${fork.cut.read} of ${fork.cut.total})`;
@@ -338,6 +339,8 @@ export function projectTemplateMerges(
         repo: fork.repo,
         number: pr.number,
         url: pr.url,
+        templateCommit: pr.headMarker,
+        held,
         read: fork.listRead ? "read" as const : NOT_READ,
         ...evaluated,
         ...(cut ? {

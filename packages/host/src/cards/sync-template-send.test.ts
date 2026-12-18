@@ -54,6 +54,11 @@ import { syncTemplateTool } from "../tools/sync-template.js";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
+vi.mock("../env/shell-environment.js", async (original) => ({
+  ...(await original<typeof import("../env/shell-environment.js")>()),
+  captureLoginShellPath: async () => ({ path: "", captured: true, failures: [] }),
+}));
+
 let createHostSweep: SetupServiceOptions["createSweep"] | undefined;
 vi.mock("../setup/service.js", async (original) => {
   const actual = await original<typeof import("../setup/service.js")>();

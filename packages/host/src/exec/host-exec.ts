@@ -212,6 +212,13 @@ export class HostExec implements Exec {
           if (child.pid === undefined) spawnFailed = true;
           error ??= safe(failure.message);
         });
+        child.on("exit", () => {
+          try {
+            opts.onExit?.();
+          } catch (failure) {
+            error ??= safe(String(failure));
+          }
+        });
         child.on("close", async (exit) => {
           clearTimeout(timer);
           await termination;

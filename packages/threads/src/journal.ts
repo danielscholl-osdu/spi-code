@@ -75,13 +75,21 @@ function validateCard(value: unknown): void {
   }
   if (card.outcome === undefined) return;
   const outcome = object(card.outcome);
-  strictKeys(outcome, [], ["runUrl", "mergeSha", "merge", "reason", "lookup", "workflowResult"]);
+  strictKeys(
+    outcome,
+    [],
+    ["runUrl", "mergeSha", "mergedAt", "merge", "reason", "lookup", "workflowResult"],
+  );
   if (
     (outcome.runUrl !== undefined &&
       (!nonemptyString(outcome.runUrl) || URL.parse(outcome.runUrl)?.protocol !== "https:")) ||
     (outcome.mergeSha !== undefined &&
       (typeof outcome.mergeSha !== "string" ||
         !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(outcome.mergeSha))) ||
+    (outcome.mergedAt !== undefined &&
+      (typeof outcome.mergedAt !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/u.test(outcome.mergedAt) ||
+        !Number.isFinite(Date.parse(outcome.mergedAt)))) ||
     (outcome.reason !== undefined && !nonemptyString(outcome.reason)) ||
     (outcome.workflowResult !== undefined && !nonemptyString(outcome.workflowResult))
   )

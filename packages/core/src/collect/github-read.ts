@@ -19,8 +19,9 @@ import type { GithubLists } from "../facts.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import { ForgeError, type Gh, type GqlError } from "../forge.js";
 import { pool } from "../util.js";
+import { parsePr } from "./github-parse.js";
 
-const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {
+const PULL_FIELDS = `
   number title url createdAt updatedAt isDraft headRefName baseRefName headRefOid mergeStateStatus reviewDecision
   state baseRefOid headRepository { nameWithOwner } baseRepository { nameWithOwner }
   isMergeQueueEnabled mergeQueueEntry { id }
@@ -33,7 +34,8 @@ const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT
     __typename
     ... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl checkSuite { workflowRun { databaseId workflow { name } } } }
   } } } } } }
-} }`;
+`;
+const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {${PULL_FIELDS}} }`;
 
 const ISSUES = `issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {
   number title url createdAt updatedAt author { __typename login } authorAssociation
@@ -94,6 +96,29 @@ fragment Stack on Repository {
 function repoField(alias: string, repo: string, spread: string): string {
   const [owner = "", name = ""] = repo.split("/");
   return `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${spread} }`;
+}
+
+export async function readMergePull(gh: Gh, repo: string, number: number, now: Date) {
+  const field = repoField("fork", repo, `
+    nameWithOwner
+    main: ref(qualifiedName: "refs/heads/main") { target { oid } }
+    pullRequest(number: ${number}) { ${PULL_FIELDS} }
+  `);
+  const { data, errors } = await gh.graphql<{
+    fork?: {
+      nameWithOwner?: string;
+      main?: { target?: { oid?: string } | null } | null;
+      pullRequest?: Parameters<typeof parsePr>[1] | null;
+    } | null;
+  }>(`query { ${field} }`, 1, { resend: false });
+  const fork = data.fork;
+  if (errors.length || fork?.nameWithOwner?.toLowerCase() !== repo.toLowerCase() ||
+    fork.pullRequest?.number !== number) return;
+  const read: ReadRecord = {
+    source: "github", object: `${repo}#${number}`, observedAt: now.toISOString(),
+    completeness: { kind: "complete" },
+  };
+  return { pr: parsePr(repo, fork.pullRequest), prRead: read, forkHead: fork.main?.target?.oid };
 }
 
 /** Most GraphQL requests one GitHub read keeps in flight. Each fork is its own request, so a

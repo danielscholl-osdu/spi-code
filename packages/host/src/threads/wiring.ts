@@ -10,6 +10,7 @@ import type { CardDecision, CardDecisionResult } from "@spi-code/contracts";
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
+import { mergePrSender } from "../cards/merge-pr-send.js";
 import { CardStore } from "../cards/store.js";
 import {
   type CommittedSweepCoverage,
@@ -27,6 +28,7 @@ import {
   releaseCoveredMergeLanes,
 } from "../sweep/template-dispatch.js";
 import { registerCardTools } from "../tools/card-offers.js";
+import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
@@ -270,6 +272,8 @@ export function openThreadHost(options: ThreadHostOptions) {
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
     };
+    const reconcileMergeCard = (id: string) =>
+      mergeReconciler.reconcileCard(id).catch(reportCardError);
     const reconcileAll = (covered?: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage) => {
       void reconciler.reconcileAll(covered).catch(reportCardError);
       void mergeReconciler
@@ -304,6 +308,28 @@ export function openThreadHost(options: ThreadHostOptions) {
                 signal: cardAbort.signal,
               }),
             },
+            ...(options.env.SPI_CODE_ROLLOUT === "1"
+              ? [
+                  {
+                    description: mergePrDescription,
+                    enabled: () => options.env.SPI_CODE_ROLLOUT === "1",
+                    bind: (
+                      request: Parameters<typeof mergePrTool>[2],
+                      fork: Parameters<typeof mergePrTool>[1],
+                    ) => mergePrTool({ cards, latest: options.savedSweep }, fork, request),
+                    execute: mergePrSender({
+                      cards,
+                      exec: cardExec,
+                      lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
+                      latest: () => options.savedSweep()?.actionEvidence,
+                      reconcile: (id) => {
+                        void reconcileMergeCard(id);
+                      },
+                      signal: cardAbort.signal,
+                    }),
+                  },
+                ]
+              : []),
           ]
         : [],
     );
@@ -482,7 +508,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         }
       },
       reconcileAll,
-      reconcileMergeCard: (id: string) => mergeReconciler.reconcileCard(id).catch(reportCardError),
+      reconcileMergeCard,
       dispatched: (facts: Facts, reads: SweepReads) => dispatchedTemplateForks(cards, facts, reads),
       remember,
       chip: async (id: string) =>

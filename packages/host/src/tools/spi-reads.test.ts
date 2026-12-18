@@ -12,8 +12,13 @@ import {
   TEMPLATE_REPO,
   templateProofKey,
 } from "@spi-code/core";
-import { journalOutputRedactor, type ToolOutputRedactor } from "@spi-code/threads";
+import {
+  journalOutputRedactor,
+  type ToolOutputRedactor,
+  type TurnRequest,
+} from "@spi-code/threads";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   appStyle,
   detailFeedPath,
@@ -25,7 +30,7 @@ import { FakeSession } from "../testing/fake-session.js";
 import type { CollectorReads, SavedSweep } from "../threads/context/sweep.js";
 import { projectWatch, type WatchInput } from "../watch/project.js";
 import { buildPermissionGate } from "./permission-gate.js";
-import type { TierCheck } from "./registry.js";
+import { buildGatedTool, type TierCheck } from "./registry.js";
 import { SPI_RESULT_BYTE_BUDGET, spiReadTools, spiToolProvider } from "./spi-reads.js";
 
 const view: ViewSnapshot = JSON.parse(readFileSync(recordedSnapshotPath, "utf8"));
@@ -497,4 +502,39 @@ describe("SPI read tools over the saved sweep", () => {
       JSON.stringify({ marked: name }),
     );
   });
+});
+
+it.each([
+  ["wrong_name", "Change"],
+  ["merge_pr", "Consequential"],
+] as const)("rejects a second tool whose bound name or tier differs (%s, %s)", (name, tier) => {
+  const request: TurnRequest = {
+    threadId: "thread",
+    thread: { scope: "program" },
+    turnId: "turn",
+    message: { prompt: "Raise a card." },
+    signal: new AbortController().signal,
+  };
+  const bound = (tool: string, level: typeof tier | "Change") =>
+    buildGatedTool(
+      { name: tool, tier: level, milestone: "M4" },
+      z.strictObject({}),
+      () => ({ allowed: true }),
+      () => ({}),
+    );
+  const provider = spiToolProvider([], () => [
+    {
+      description: { name: "sync_template", tier: "Change", description: "Sync the fork." },
+      bind: () => bound("sync_template", "Change"),
+    },
+    {
+      description: { name: "merge_pr", tier: "Change", description: "Merge the template PR." },
+      bind: () => bound(name, tier),
+    },
+  ]);
+  expect(provider.describe(request.thread).map((tool) => tool.name)).toEqual([
+    "sync_template",
+    "merge_pr",
+  ]);
+  expect(() => provider.offer(request)).toThrow("The card tool does not match its offer.");
 });
