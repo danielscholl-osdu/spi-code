@@ -7,6 +7,9 @@ import type { IconName } from "../components/icons/Icon.js";
 
 export const PROGRAM = "program";
 
+/** What the window calls the Program scope where a thread starts: the picker, the draft and the tab row. */
+export const ALL_SERVICES = "All services";
+
 /** The scopes that are a place rather than a fork, in sidebar order, with the Today tab they read. */
 export const PLACE_SCOPES = [
   {

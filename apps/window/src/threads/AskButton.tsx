@@ -5,19 +5,20 @@ import { useStore } from "zustand";
 import { isReachable, useRegistry } from "../app/routes.js";
 import { Octicon } from "../components/icons/Octicon.js";
 import { watchStore } from "../store/watch.js";
-import { canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
+import { ALL_SERVICES, canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
 import { askIn } from "./start.js";
 import { NEW_THREAD } from "./store.js";
 import "./threads.css";
 
-/** New thread at the end of a view's tab row: a draft in the scope the open tab follows, named in words. */
-export function AskButton({ scope }: { scope: string }) {
+/** New thread at the end of a view's tab row: the Copilot mark alone, its scope in words as its tooltip and name. */
+export function AskButton({ scope, name: named }: { scope: string; name?: string }) {
   const registry = useRegistry();
   const tree = useStore(watchStore, (watch) => watch.snapshot?.body.tree);
   if (!isReachable({ kind: "thread", id: NEW_THREAD }, registry)) return null;
   if (!canStartIn(scope, tree)) return null;
   const label = scope === "environment" ? "Stack" : scopeLabel(scope);
-  const name = scope === PROGRAM ? "New Program thread" : `New thread in ${label}`;
+  const name =
+    named ?? (scope === PROGRAM ? `New ${ALL_SERVICES} thread` : `New thread in ${label}`);
   return (
     <button
       type="button"
@@ -27,7 +28,6 @@ export function AskButton({ scope }: { scope: string }) {
       onClick={() => askIn(scope)}
     >
       <Octicon name="copilot" size={14} />
-      <span className="ask-in-name">{name}</span>
     </button>
   );
 }

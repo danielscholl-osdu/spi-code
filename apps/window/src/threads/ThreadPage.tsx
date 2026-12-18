@@ -18,7 +18,7 @@ import { threadEntries } from "./entries.js";
 import { AUTO } from "./ModelPicker.js";
 import { NeedsYou } from "./NeedsYou.js";
 import { openScopePicker } from "./picker.js";
-import { canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
+import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
 import { statusWord } from "./status.js";
 import { type Draft, lastChoice, NEW_THREAD, threadStore } from "./store.js";
 import { ThreadView } from "./ThreadView.js";
@@ -183,7 +183,11 @@ export function ThreadPage({ id }: { id: string }) {
             initialText={draft.failure?.words ?? draft.text}
             draft
             running={false}
-            scope={{ id: scope, label: scopeLabel(scope), icon: scopeIcon(scope) }}
+            scope={{
+              id: scope,
+              label: scope === PROGRAM ? ALL_SERVICES : scopeLabel(scope),
+              icon: scopeIcon(scope),
+            }}
             onChangeScope={() => openScopePicker({ mode: "change", current: scope })}
             landsIn={
               scope === "template" || scope === "environment"

@@ -291,12 +291,12 @@ it("ends a typed query with Ask Copilot in the page's scope, and never lands on 
 });
 
 it.each([
-  [{ kind: "today" }, "Program", "New Program thread"],
-  [{ kind: "today", tab: "forks" }, "Program", "New Program thread"],
+  [{ kind: "today" }, "Program", "New All services thread"],
+  [{ kind: "today", tab: "forks" }, "Program", "New All services thread"],
   [{ kind: "today", tab: "template" }, "Template", "New thread in Template"],
   [{ kind: "today", tab: "stack", range: "7-days" }, "Stack", "New thread in Stack"],
-  [{ kind: "today", tab: "releases" }, "Program", "New Program thread"],
-  [{ kind: "today", tab: "security" }, "Program", "New Program thread"],
+  [{ kind: "today", tab: "releases" }, "Program", "New All services thread"],
+  [{ kind: "today", tab: "security" }, "Program", "New All services thread"],
   [{ kind: "environment" }, "Stack", "New thread in Stack"],
   [{ kind: "engineering-system" }, "Template", "New thread in Template"],
 ] as const)("asks from %o in the %s scope", async (route, scope, header) => {

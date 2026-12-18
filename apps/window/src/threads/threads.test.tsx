@@ -395,6 +395,7 @@ it("opens the scope picker over the page from ⌘N and the compose icon, in side
   await newKey();
   expect(window.location.hash).toBe("#today");
   expect(pickerRows()).toEqual([
+    "All services",
     "Stack",
     "Template",
     "search",
@@ -430,10 +431,33 @@ it("opens the scope picker over the page from ⌘N and the compose icon, in side
   expect(compose.getAttribute("title")).toBe("New thread Ctrl+N");
   await click(compose);
   expect(window.location.hash).toBe("#upstream");
-  expect(pickerRows()[2]).toBe("search");
+  expect(pickerRows()[3]).toBe("search");
   await pickerKey("Escape");
   expect(picker()).toBeNull();
   expect(window.location.hash).toBe("#upstream");
+});
+
+it("starts an All services thread from the picker's first row, a Program thread with no service", async () => {
+  await newKey();
+  expect(scopeOf(picker()?.querySelector("[data-highlighted]"))).toBe("All services");
+  expect(picker()?.querySelector("[aria-current]")).toBeNull();
+  await pickerKey("ArrowDown");
+  expect(scopeOf(picker()?.querySelector("[data-highlighted]"))).toBe("Stack");
+  await pickerKey("ArrowUp");
+  await pickerKey("Enter");
+  expect(window.location.hash).toBe("#thread/new");
+  expect(heading()).toBe("Ask in All services▾");
+  expect(buttonNamed("Ask in All services, change")).not.toBeNull();
+  await type("Which template PRs still need my approval?");
+  await click(buttonNamed("Send"));
+  expect(host.sent("thread.start").map(({ payload }) => payload)).toEqual([
+    expect.objectContaining({ scope: "program" }),
+  ]);
+  expect(host.sent("thread.start")[0]?.payload).not.toHaveProperty("startedOn");
+
+  await click(buttonNamed("New thread"));
+  await filterPicker("services");
+  expect(pickerRows()).toEqual(["All services"]);
 });
 
 it("closes the scope picker when Find opens, and Find when the picker opens", async () => {
@@ -1615,7 +1639,7 @@ it("opens a draft holding a sentence asked in Find, in the page's scope, and sen
   );
 
   await askFind("And which of them have a release PR open?");
-  expect(heading()).toBe("Ask in Program▾");
+  expect(heading()).toBe("Ask in All services▾");
   expect(container.querySelector("textarea")?.value).toBe(
     "And which of them have a release PR open?",
   );
@@ -1824,7 +1848,7 @@ it("starts from an exact opened Upstream row and carries it from Find in Program
   });
   expect(threadStore.getState().target).toEqual(target);
   await askFind("What is open upstream for storage?");
-  expect(heading()).toBe("Ask in Program▾");
+  expect(heading()).toBe("Ask in All services▾");
   expect(threadStore.getState().draft).toMatchObject({
     scope: "program",
     subject: { id: openFork },
@@ -2336,7 +2360,7 @@ describe("threads in the sidebar", () => {
     );
     const items = [...document.querySelectorAll('[data-sidebar-menu="today"] [role="menuitem"]')];
     expect(items.map((item) => `${item.textContent}:${copilot(item)}`)).toEqual([
-      "New Program thread:copilot",
+      "New All services thread:copilot",
       "Open:none",
       "Open osdu-spi on GitHub:none",
       "Open osdu-spi-stack on GitHub:none",

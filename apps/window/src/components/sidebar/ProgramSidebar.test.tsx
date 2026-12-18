@@ -374,7 +374,7 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
     const { onNavigate } = await render();
     await openMenu("today");
     expect(menuItems("today")).toEqual([
-      "New Program thread",
+      "New All services thread",
       "Open",
       "—",
       "Open osdu-spi on GitHub",
@@ -385,7 +385,7 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
       "https://github.com/Azure/osdu-spi-stack",
     );
     await openMenu("upstream");
-    expect(menuItems("upstream")).toEqual(["New thread", "Open"]);
+    expect(menuItems("upstream")).toEqual(["New thread on Upstream", "Open"]);
     await openMenu("service/schema");
     expect(menuItems("service/schema")).toEqual([
       "New thread in schema",
@@ -445,7 +445,7 @@ it("offers no repository link core did not read, and no separator for none", asy
   await render({ kind: "today" }, vi.fn(), body);
   await openMenu("today");
   expect(menuItems("today")).toEqual([
-    "New Program thread",
+    "New All services thread",
     "Open",
     "—",
     "Open osdu-spi-stack on GitHub",
@@ -457,7 +457,7 @@ it("offers no repository link core did not read, and no separator for none", asy
   for (const row of body.briefing.repositories.rows) delete row.repo;
   await render({ kind: "today" }, vi.fn(), body);
   await openMenu("today");
-  expect(menuItems("today")).toEqual(["New Program thread", "Open"]);
+  expect(menuItems("today")).toEqual(["New All services thread", "Open"]);
 });
 
 it("starts a thread from each menu in the row's scope, and on Upstream a Program thread started there", async () => {
@@ -467,9 +467,9 @@ it("starts a thread from each menu in the row's scope, and on Upstream a Program
   await choose("service/schema", "New thread in schema");
   expect(draft()?.scope).toBe("schema");
   expect(window.location.hash).toBe("#thread/new");
-  await choose("today", "New Program thread");
+  await choose("today", "New All services thread");
   expect(draft()?.scope).toBe("program");
-  await choose("upstream", "New thread");
+  await choose("upstream", "New thread on Upstream");
   expect(draft()).toMatchObject({ scope: "program", from: { route: { kind: "upstream" } } });
 });
 
