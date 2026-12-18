@@ -27,6 +27,7 @@ import {
 } from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
 import { isSpiReadTool } from "../tools/spi-reads.js";
+import { SYNC_TEMPLATE_TOOL } from "../tools/tool-names.js";
 import { trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 
@@ -309,6 +310,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       },
       onPermissionRequest: askingPermission(workspace, current, {
         spiReads,
+        syncTemplateOffered: tools.some(({ name }) => name === SYNC_TEMPLATE_TOOL),
         mode: settings.accessMode,
       }),
       onPermissionDenied: askingPermission(workspace, current, {

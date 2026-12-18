@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { resolvePointer, type ViewSnapshot } from "@spi-code/contracts";
-import type { JsonValue } from "@spi-code/threads";
+import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import { cutReading } from "../threads/context/chip.js";
 import { SPI_GUIDE } from "../threads/context/knowledge.js";
@@ -464,10 +464,34 @@ export function spiReadTools(
   });
 }
 
-/** The engine's tools seam: the same tools for every turn. */
-export function spiToolProvider(tools: readonly GatedTool[]) {
-  return { offer: () => tools.map(({ tool }) => tool) };
+export const offeredTools = (tools: readonly GatedTool[]) =>
+  tools.map(({ name, tier, tool }) => ({ name, tier, description: tool.description ?? name }));
+
+type TurnThread = TurnRequest["thread"];
+interface ChangeOffer {
+  readonly description: ReturnType<typeof offeredTools>[number];
+  bind(request: TurnRequest): GatedTool;
 }
 
-export const offeredTools = (tools: readonly GatedTool[]) =>
-  tools.map(({ name, tool }) => ({ name, description: tool.description ?? name }));
+export function spiToolProvider(
+  tools: readonly GatedTool[],
+  change?: (thread: TurnThread) => ChangeOffer | undefined,
+) {
+  const choices = new WeakMap<TurnThread, ChangeOffer | null>();
+  const offered = (thread: TurnThread) => {
+    if (!choices.has(thread)) choices.set(thread, change?.(thread) ?? null);
+    return choices.get(thread);
+  };
+  const descriptions = offeredTools(tools);
+  const definitions = tools.map(({ tool }) => tool);
+  return {
+    describe(thread: TurnThread) {
+      const extra = offered(thread);
+      return extra ? [...descriptions, extra.description] : descriptions;
+    },
+    offer(request?: TurnRequest) {
+      const extra = request && offered(request.thread);
+      return extra ? [...definitions, extra.bind(request).tool] : definitions;
+    },
+  };
+}

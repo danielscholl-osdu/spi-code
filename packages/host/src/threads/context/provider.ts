@@ -12,7 +12,9 @@ import { type OfferedTool, scopeInstructions } from "./instructions.js";
 
 export interface ThreadContextOptions {
   readonly scopes: { lookup(id: string): Scope | undefined; list(): readonly Scope[] };
-  readonly tools: readonly OfferedTool[];
+  readonly tools:
+    | readonly OfferedTool[]
+    | ((thread: TurnRequest["thread"]) => readonly OfferedTool[]);
   readonly redactor: Pick<ToolOutputRedactor, "text">;
 }
 
@@ -23,7 +25,11 @@ export function threadContext({ scopes, tools, redactor }: ThreadContextOptions)
       const scope = scopes.lookup(thread.scope);
       if (!scope) throw new Error(`No scope ${thread.scope}.`);
       return {
-        instructions: scopeInstructions(scope, scopes.list(), tools),
+        instructions: scopeInstructions(
+          scope,
+          scopes.list(),
+          typeof tools === "function" ? tools(thread) : tools,
+        ),
         attachments: (message.attachments ?? []).map(({ name, content }) => ({
           name: redactor.text(name),
           content: redactor.text(content),

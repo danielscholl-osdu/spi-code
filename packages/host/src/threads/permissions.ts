@@ -10,6 +10,7 @@ import { type AccessMode, REDACTION_MARKER, type RuntimeEvents } from "@spi-code
 import { isPlainWindowsPath, type SandboxWorkspace } from "../copilot/sandbox.js";
 import type { CheckedPermissionHandler } from "../copilot/thread-session.js";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
+import { SYNC_TEMPLATE_TOOL } from "../tools/tool-names.js";
 
 const nativeRealpath = promisify(realpath.native);
 const nativeLstat = promisify(lstat);
@@ -263,7 +264,7 @@ function deniedReason(
   if (request.kind === "shell")
     return "Commands are not offered in threads yet. Use the host actions instead.";
   if (request.kind === "read") return "The requested path is not an approved read path.";
-  if (request.kind === "custom-tool") return "This tool is not an approved SPI read tool.";
+  if (request.kind === "custom-tool") return "This SPI tool is not offered in this turn.";
   return `Permission kind ${request.kind} is not allowed.`;
 }
 
@@ -273,10 +274,12 @@ export function askingPermission(
   {
     gateDenied = false,
     spiReads,
+    syncTemplateOffered = false,
     mode = "supervised",
   }: {
     gateDenied?: boolean;
     spiReads?: ReadonlySet<string>;
+    syncTemplateOffered?: boolean;
     mode?: AccessMode;
   } = {},
 ): CheckedPermissionHandler {
@@ -303,7 +306,8 @@ export function askingPermission(
       request.kind === "custom-tool" &&
       !gateDenied &&
       !carriesEscalation(request) &&
-      spiReads?.has(request.toolName)
+      (spiReads?.has(request.toolName) ||
+        (syncTemplateOffered && request.toolName === SYNC_TEMPLATE_TOOL))
     )
       decision = "pass";
     if (events !== current() || check?.signal.aborted) return { kind: "reject" };

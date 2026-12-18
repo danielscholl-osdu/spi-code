@@ -47,6 +47,7 @@ function serviceScope(service: ServiceDef, canStart: boolean): RepositoryScope {
 
 export class ScopeRegistry {
   private readonly scopes = new Map<string, Scope>();
+  private forks = new Map<string, string>();
 
   constructor(
     services: readonly ServiceDef[] = KNOWN_SERVICES,
@@ -80,6 +81,7 @@ export class ScopeRegistry {
 
   replaceServices(services: readonly ServiceDef[]): void {
     const present = new Map(services.map((service) => [service.id, service]));
+    this.forks = new Map(services.flatMap(({ id, repo }) => (repo ? [[id, repo]] : [])));
     for (const [id, scope] of this.scopes) {
       if (scope.kind === "service" && !present.has(id)) {
         this.scopes.set(id, { ...scope, canStart: false });
@@ -99,5 +101,10 @@ export class ScopeRegistry {
 
   lookup(id: string): Scope | undefined {
     return this.scopes.get(id);
+  }
+
+  fleetFork(scope: Scope): string | undefined {
+    const repo = this.forks.get(scope.id);
+    return scope.kind === "service" && scope.origin.repo === repo ? repo : undefined;
   }
 }

@@ -14,7 +14,9 @@ import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
-import { offeredTools, spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
+import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
+import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
+import { SYNC_TEMPLATE_TOOL } from "../tools/tool-names.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
 import {
   type CommitOutcome,
@@ -154,6 +156,33 @@ export function openThreadHost(options: ThreadHostOptions) {
     };
     let workspaces: ScopeWorkspaces | undefined;
     const tools = [...spiReadTools(options.savedSweep, spiRedactor), spiGuideTool()];
+    const turnTools = spiToolProvider(tools, (thread) => {
+      if (
+        options.env.SPI_CODE_SYNC_TEMPLATE !== "1" ||
+        !cards.hasExecutor(SYNC_TEMPLATE_TOOL) ||
+        thread.startedOn === "upstream" ||
+        thread.landsIn?.target === "upstream" ||
+        (thread.landsIn?.target === "request" && thread.landsIn.forge === "gitlab")
+      )
+        return;
+      const scope = scopes.lookup(thread.scope);
+      const repo = scope && scopes.fleetFork(scope);
+      if (!repo) return;
+      return {
+        description: syncTemplateDescription,
+        bind: (request) =>
+          syncTemplateTool(
+            {
+              cards: { raise: (draft) => cards.raise(draft) },
+              latest: options.savedSweep,
+              exec,
+              forgeCwd,
+            },
+            repo,
+            request,
+          ),
+      };
+    });
     const engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
       workspace: {
@@ -208,8 +237,8 @@ export function openThreadHost(options: ThreadHostOptions) {
           };
         },
       },
-      context: threadContext({ scopes, tools: offeredTools(tools), redactor: chipRedactor }),
-      tools: spiToolProvider(tools),
+      context: threadContext({ scopes, tools: turnTools.describe, redactor: chipRedactor }),
+      tools: turnTools,
       redactor: {
         text: (value) => profiles.journal.text(value),
         value: (value) => profiles.journal.value(value),

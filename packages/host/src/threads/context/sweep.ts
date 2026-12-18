@@ -9,6 +9,7 @@ import type {
   ValueSource,
   ViewSnapshot,
 } from "@spi-code/contracts";
+import type { CoreContext, Facts, SweepReads } from "@spi-code/core";
 import {
   INSPECT_TABLE,
   type InspectDependencies,
@@ -16,6 +17,7 @@ import {
   type InspectSnapshot,
   inspectScope,
 } from "../../inspect/resolve.js";
+import { snapshotContext } from "../../watch/context.js";
 
 export const NOT_READ = "not read";
 
@@ -27,17 +29,29 @@ export interface InspectAnswer {
 /** Each collector's own read records as the sweep saved them: the areas and the Releases reader. */
 export type CollectorReads = Partial<Record<AreaName | "releases", readonly ReadRecord[]>>;
 
+export interface ActionEvidence {
+  readonly facts: Facts;
+  readonly context: CoreContext;
+  readonly reads: SweepReads;
+}
+
 /** The latest persisted sweep, as threads read it. */
 export interface SavedSweep {
   readonly view: ViewSnapshot;
   readonly reads: CollectorReads;
+  readonly actionEvidence?: ActionEvidence;
   inspect(id: string): Promise<InspectAnswer | undefined>;
 }
 export type LatestSweep = () => SavedSweep | undefined;
 
 /** Answers ids through the inspect table from the saved sweep alone, naming the row that claimed each one. */
 export function latestSweep(
-  latest: () => (InspectSnapshot & { readonly reads: CollectorReads }) | undefined,
+  latest: () =>
+    | (InspectSnapshot & {
+        readonly reads: CollectorReads;
+        readonly envelopeReads?: SweepReads;
+      })
+    | undefined,
   { exec: _onDemand, ...saved }: InspectDependencies,
 ): LatestSweep {
   return () => {
@@ -47,6 +61,11 @@ export function latestSweep(
     return {
       view: snapshot.view,
       reads: snapshot.reads,
+      actionEvidence: {
+        facts: snapshot.facts,
+        context: snapshotContext(saved.ctx, snapshot.resolvedServices, snapshot.resolvedRollout),
+        reads: snapshot.envelopeReads ?? {},
+      },
       async inspect(id) {
         scope ??= inspectScope(snapshot, saved);
         const at = scope;

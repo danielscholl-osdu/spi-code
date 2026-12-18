@@ -181,14 +181,22 @@ export class WatchRoutes {
       const snapshot = this.latest();
       if (!snapshot?.facts) return undefined;
       const state = sweepStateSchema(factsSchema, cacheSchema).safeParse(snapshot.state);
+      const evidence = state.success
+        ? sweepEvidence(state.data, SWEEP_MS, new Date(snapshot.view.sweptAt))
+        : undefined;
       const reads = state.success
-        ? {
-            ...sweepEvidence(state.data, SWEEP_MS, new Date(snapshot.view.sweptAt)).reads,
-            releases: state.data.cache.releases.records,
-          }
+        ? { ...evidence?.reads, releases: state.data.cache.releases.records }
         : {};
       const { view, facts, releases, resolvedServices, resolvedRollout } = snapshot;
-      return { view, facts, releases, resolvedServices, resolvedRollout, reads };
+      return {
+        view,
+        facts,
+        releases,
+        resolvedServices,
+        resolvedRollout,
+        reads,
+        ...(evidence ? { envelopeReads: evidence.envelopeReads } : {}),
+      };
     }, options);
     if (options.onResolvedServices) {
       try {
