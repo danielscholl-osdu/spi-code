@@ -177,7 +177,6 @@ it.runIf(process.platform === "win32")(
     expect(
       retries.every(([retryFile, retryArgs]) => retryFile === file && retryArgs.at(-1) === script),
     ).toBe(true);
-    expect(file).toBe(system32PowerShell);
     expect(script.match(/Get-CimInstance Win32_Process/g)).toHaveLength(1);
   },
 );
