@@ -2078,11 +2078,11 @@ it.each<{
       expect(config.systemMessage?.content?.includes("- sync_template: ")).toBe(offered);
       if (offered) {
         expect(authority).toContain(
-          "Offered program operations: sync_template. Each raises a card the operator decides.",
+          "Offered program operations: sync_template. Calling one raises a card for the operator to decide; it does not take the action.",
         );
       } else {
         expect(authority).toContain(
-          "Program operations (dispatch, re-run, merge) are not offered.",
+          "Program operations (sync, merge) are not offered in this thread.",
         );
       }
       await expect(permission("sync_template")).resolves.toEqual({
