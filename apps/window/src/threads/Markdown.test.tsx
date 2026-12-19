@@ -102,6 +102,7 @@ it.each([
   ["pads a short row", "| a |", ["a", "", ""]],
   ["drops extra cells", "| a | b | c | d | e |", ["a", "b", "c"]],
   ["keeps an escaped pipe in its cell", "| a \\| b | c | d |", ["a | b", "c", "d"]],
+  ["keeps an escaped pipe in a padded row", "north \\| south", ["north | south", "", ""]],
   ["keeps a pipe inside code in its cell", "| `x|y` | ``p`|`q`` | d |", ["x|y", "`p|q`", "d"]],
   ["splits at a pipe after an unclosed backtick", "| `a | b | c |", ["`a", "b", "c"]],
   ["reads a row without outer pipes", "a | b | c", ["a", "b", "c"]],
@@ -122,10 +123,34 @@ it.each([
   ["a delimiter cell without a dash", "| A | B |\n|---|:|\n| a | b |"],
   ["a header without a pipe", "Title\n---|---"],
   ["an empty header", "|\n|"],
+  ["a bare delimiter under two columns", "| A | B |\n:---:\n| a | b |"],
 ])("leaves the lines a paragraph for %s", (_, text) => {
   render(text);
   expect(host.querySelector("table")).toBeNull();
   expect(paragraphs()).toEqual([text]);
+});
+
+it.each([
+  ["a bare delimiter", "| Name |\n:---:\n| value |", [["Name"], ["value"]], ["center"]],
+  [
+    "an escaped pipe",
+    "| Name |\n|:---:|\nnorth \\| south",
+    [["Name"], ["north | south"]],
+    ["center"],
+  ],
+  [
+    "no outer pipes",
+    "A | B\n:--|--:\na | b",
+    [
+      ["A", "B"],
+      ["a", "b"],
+    ],
+    ["left", "right"],
+  ],
+])("renders a table whose delimiter matches its header: %s", (_, text, rows, align) => {
+  render(text);
+  expect(tables()).toEqual([rows]);
+  expect([...host.querySelectorAll("td")].map((td) => td.dataset.align)).toEqual(align);
 });
 
 it("ends a table at a blank line or a new block, and starts one inside a paragraph", () => {
