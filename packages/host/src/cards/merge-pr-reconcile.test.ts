@@ -208,7 +208,9 @@ function open(wired = false) {
   return { db, exec, host, cards: host.cards, reconciler };
 }
 
-async function recorded(attempt: IntentReceipt | null = receipt()) {
+async function recorded(
+  attempt: IntentReceipt | null | ((intentAt: number) => IntentReceipt) = receipt(),
+) {
   const context = open();
   const { host, cards } = context;
   const threadId = host.engine.create({ scope: "service:partition" });
@@ -223,14 +225,15 @@ async function recorded(attempt: IntentReceipt | null = receipt()) {
   if (!offered.raised) throw new Error("Expected a fresh card.");
   const { id } = offered.card;
   cards.register("merge_pr", (_, writes) => {
-    writes.record({
+    const intent = writes.record({
       argv: mergeArgv,
       bindings: [],
       accountId: String(account.id),
       mergePr: target,
     });
     writes.executing();
-    if (attempt) writes.attachReceipt(attempt);
+    if (attempt)
+      writes.attachReceipt(typeof attempt === "function" ? attempt(intent.intentAt) : attempt);
   });
   await host.decideCard({ threadId, cardId: id, decision: "approve" });
   expect(cards.get(id)?.state).toBe("executing");
@@ -433,7 +436,10 @@ it("does not accept an end recorded before the intent", async () => {
 
 it("starts the negative lookup bound only after the send ends", async () => {
   readOpen();
-  const { cards, id, reconciler } = await recorded(receipt({ exitCode: null, output: "" }));
+  const { cards, id, reconciler } = await recorded((intentAt) => {
+    sendEndedAt = intentAt + 1000;
+    return receipt({ exitCode: null, output: "" });
+  });
   const intent = cards.listIntents()[0]?.intent;
   expect(intent?.intentAt).toBeLessThan(sendEndedAt);
   now = sendEndedAt + MERGE_VISIBILITY_MS;
