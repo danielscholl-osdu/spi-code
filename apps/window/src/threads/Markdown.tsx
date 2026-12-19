@@ -3,17 +3,87 @@
 
 import type { ReactNode } from "react";
 
+type Align = "left" | "center" | "right" | undefined;
+
 type Block =
   | { kind: "p"; text: string }
   | { kind: "h"; level: number; text: string }
   | { kind: "code"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] };
+  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "table"; align: Align[]; head: string[]; rows: string[][] };
 
 const FENCE = /^\s*```/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const LIST_ITEM = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/;
+const DELIMITER_CELL = /^\s*(:?)-+(:?)\s*$/;
 const startsBlock = (line: string) =>
   FENCE.test(line) || HEADING.test(line) || LIST_ITEM.test(line);
+
+/** A table row's cells. Escaped pipes and pipes inside a closed code span stay in their cell. */
+function cells(line: string): string[] | undefined {
+  const text = line.trim();
+  const out: string[] = [];
+  let cell = "";
+  let piped = false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\" && text[i + 1] === "|") {
+      cell += "|";
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let run = 1;
+      while (text[i + run] === "`") run++;
+      const fence = "`".repeat(run);
+      let close = text.indexOf(fence, i + run);
+      while (close !== -1 && text[close + run] === "`") {
+        let past = close;
+        while (text[past] === "`") past++;
+        close = text.indexOf(fence, past);
+      }
+      if (close === -1) {
+        cell += fence;
+        i += run;
+        continue;
+      }
+      cell += text.slice(i, close + run).replaceAll("\\|", "|");
+      i = close + run;
+      continue;
+    }
+    if (ch === "|") {
+      piped = true;
+      if (i > 0) out.push(cell);
+      cell = "";
+      i++;
+      continue;
+    }
+    cell += ch;
+    i++;
+  }
+  if (!piped) return undefined;
+  if (cell.trim() || !text.endsWith("|")) out.push(cell);
+  return out.map((c) => c.trim());
+}
+
+function alignments(line: string, width: number): Align[] | undefined {
+  const row = cells(line);
+  if (row?.length !== width) return undefined;
+  const out: Align[] = [];
+  for (const cell of row) {
+    const m = DELIMITER_CELL.exec(cell);
+    if (!m) return undefined;
+    out.push(m[1] && m[2] ? "center" : m[2] ? "right" : m[1] ? "left" : undefined);
+  }
+  return out;
+}
+
+function tableAt(lines: string[], i: number) {
+  const head = cells(lines[i] ?? "");
+  const align = head?.length && alignments(lines[i + 1] ?? "", head.length);
+  return head && align ? { head, align } : undefined;
+}
 
 function blocks(source: string): Block[] {
   const out: Block[] = [];
@@ -50,13 +120,31 @@ function blocks(source: string): Block[] {
       out.push({ kind: "list", ordered, items });
       continue;
     }
+    const table = tableAt(lines, i);
+    if (table) {
+      const width = table.head.length;
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && (lines[i] ?? "").trim() && !startsBlock(lines[i] ?? "")) {
+        const row = (cells(lines[i] ?? "") ?? [(lines[i] ?? "").trim()]).slice(0, width);
+        rows.push([...row, ...Array<string>(width - row.length).fill("")]);
+        i++;
+      }
+      out.push({ kind: "table", ...table, rows });
+      continue;
+    }
     if (!line.trim()) {
       i++;
       continue;
     }
     const para = [line];
     i++;
-    while (i < lines.length && (lines[i] ?? "").trim() && !startsBlock(lines[i] ?? "")) {
+    while (
+      i < lines.length &&
+      (lines[i] ?? "").trim() &&
+      !startsBlock(lines[i] ?? "") &&
+      !tableAt(lines, i)
+    ) {
       para.push(lines[i] ?? "");
       i++;
     }
@@ -102,7 +190,7 @@ function inline(text: string, onOpenLink?: (url: string) => void): ReactNode[] {
   return out;
 }
 
-/** The markdown Copilot writes: paragraphs, headings, lists, code and inline marks. No HTML passes through. */
+/** The markdown Copilot writes: paragraphs, headings, lists, tables, code and inline marks. No HTML passes through. */
 export function Markdown({
   text,
   onOpenLink,
@@ -125,6 +213,36 @@ export function Markdown({
             <p key={key} className="thread-md-h" data-level={Math.min(block.level, 3)}>
               {inline(block.text, onOpenLink)}
             </p>
+          );
+        if (block.kind === "table")
+          return (
+            <div key={key} className="thread-md-table">
+              <table>
+                <thead>
+                  <tr>
+                    {block.head.map((cell, n) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: cells have no identity beyond their place
+                      <th key={n} data-align={block.align[n]}>
+                        {inline(cell, onOpenLink)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, r) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity beyond their place
+                    <tr key={r}>
+                      {row.map((cell, n) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: cells have no identity beyond their place
+                        <td key={n} data-align={block.align[n]}>
+                          {inline(cell, onOpenLink)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           );
         if (block.kind === "list") {
           const List = block.ordered ? "ol" : "ul";

@@ -7,6 +7,7 @@
 - Highlighted rows in the composer's menus and the model picker sit on `--surface-raised`, never `--hover`: muted words on `--hover` fall under 4.5:1 in Warm dark, and the palette test gates every text role on `--surface-raised`.
 - macOS resolves imports case-insensitively, so a `timeline.ts` beside `Timeline.tsx` shadows it under Vite. The pure row module is `rows.ts`.
 - The list mounts at most `ROW_BUDGET` rows and follows the end while the reader is there; a work group's open state lives in the timeline, so a row scrolled out and back keeps it.
+- `Markdown.tsx` tables follow GitHub except that a pipe inside a closed code span stays in its cell. A table can interrupt a paragraph (Copilot puts one straight under a bold line), and a line without a pipe continues the table until a blank line or another block. Cells keep to one line, so a wide table scrolls in `.thread-md-table`; a streaming table appears once its delimiter row has as many cells as the header.
 
 ## Tool output redaction
 
