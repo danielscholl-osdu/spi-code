@@ -41,11 +41,7 @@ function Words({ row }: { row: TodoRow }) {
 function StatusWords({ row }: { row: TodoRow }) {
   const now = useNow(60_000);
   return (
-    <span
-      className="todo-status"
-      data-tone={statusTone(row)}
-      title={row.hover?.split("\n").map(plainTitle).join("\n")}
-    >
+    <span className="todo-status" data-tone={statusTone(row)}>
       <Words row={row} />
       {row.since && (
         <>
@@ -89,7 +85,13 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
   const members = row.kind === "group" ? (row.members ?? []) : [];
   return (
     <>
-      <tr className="todo-row" data-row={at} data-kind={row.kind} data-tone={row.tone}>
+      <tr
+        className="todo-row"
+        data-row={at}
+        data-kind={row.kind}
+        data-tone={row.tone}
+        title={row.hover?.split("\n").map(plainTitle).join("\n")}
+      >
         <th scope="row">
           <span className="todo-name">
             <Mark row={row} />

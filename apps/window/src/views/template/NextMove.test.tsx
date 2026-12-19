@@ -117,7 +117,8 @@ it("keeps a hold only some forks have off the status, in the hover and on their 
   const [merge] = stateProjection("later").todo.rows;
   const status = rows()[0]?.querySelector<HTMLElement>(".todo-status");
   expect(status?.textContent).not.toContain("mergeability");
-  expect(status?.title).toBe(merge?.hover);
+  expect(rows()[0]?.title).toBe(merge?.hover);
+  expect(rows()[0]?.querySelector(".todo-status time")?.getAttribute("title")).toBeTruthy();
   await act(async () => rows()[0]?.querySelector<HTMLButtonElement>("button.todo-group")?.click());
   expect(
     tab.all(".todo-row--member").map((row) => row.querySelector(".todo-status")?.textContent),

@@ -180,8 +180,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         add(`${pointer}/lead/words`, plainTitle(row.lead.words), `${tr} .todo-lead`);
         add(`${pointer}/lead/tone`, row.lead.tone, `${tr} .todo-lead`, { attribute: "data-tone" });
       }
-      if (row.hover)
-        add(`${pointer}/hover`, row.hover, `${tr} .todo-status`, { attribute: "title" });
+      if (row.hover) add(`${pointer}/hover`, row.hover, tr, { attribute: "title" });
       if (row.since)
         add(`${pointer}/since`, row.since, `${tr} .todo-status time[title]`, {
           attribute: "dateTime",
