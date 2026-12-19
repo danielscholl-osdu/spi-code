@@ -78,7 +78,7 @@ function Runs({
   );
 }
 
-function detail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
+export function cardDetail(card: Card, onOpenLink?: (url: string) => void): ReactNode {
   const { outcome = {} } = card;
   const reason = outcome.reason && <p className="thread-card-reason">{outcome.reason}</p>;
   const run = outcome.runUrl ? [outcome.runUrl] : [];
@@ -174,7 +174,7 @@ export function CardResultRow({
   return (
     <section className="thread-card thread-card-result" data-state={card.state}>
       <CardHead card={card} />
-      {detail(card, onOpenLink)}
+      {cardDetail(card, onOpenLink)}
     </section>
   );
 }

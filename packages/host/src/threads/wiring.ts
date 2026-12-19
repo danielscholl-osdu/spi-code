@@ -6,7 +6,13 @@ import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Tool } from "@microsoft/copilot-sdk";
-import type { CardDecision, CardDecisionResult } from "@spi-code/contracts";
+import {
+  type CardDecision,
+  type CardDecisionResult,
+  type RolloutBoard,
+  rolloutCardTarget,
+  type ThreadRollouts,
+} from "@spi-code/contracts";
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
@@ -54,6 +60,7 @@ import {
   publishChanges,
   requestFromLanding,
 } from "./publication.js";
+import { projectRolloutBoards } from "./rollout-board.js";
 
 export interface ThreadHostOptions {
   db: DatabaseSync;
@@ -509,6 +516,51 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       engine,
       cards,
+      rollouts(threadId: string): ThreadRollouts {
+        const thread = engine.list().find(({ id }) => id === threadId)?.thread;
+        const empty = { threadId, boards: [], sync: false, merge: false };
+        if (!thread) return empty;
+        const all = cards.listCards();
+        if (!all.some((card) => card.threadId === threadId && rolloutCardTarget(card)))
+          return empty;
+        const saved = options.savedSweep();
+        const sweep = saved?.actionEvidence;
+        const forks = sweep?.context.fleet.forks ?? scopes.fleetForks();
+        const { load } = admissionLanes(sweep);
+        let laneRoom: RolloutBoard["laneRoom"] = "not read";
+        if (load && !load.unread) {
+          const occupied = new Set([
+            ...load.inflight.map(({ repo }) => repo.toLowerCase()),
+            ...(load.claims ?? []).map(({ repo }) => repo.toLowerCase()),
+            ...cards.laneCharges(),
+          ]);
+          laneRoom =
+            load.cap === null
+              ? "no lane cap set"
+              : { available: Math.max(0, load.cap - occupied.size), cap: load.cap };
+        }
+        const liveRepos = new Set(
+          forks.filter(({ repo }) => cards.liveCard(repo)).map(({ repo }) => repo.toLowerCase()),
+        );
+        const offers = new Set(offerCardTools(thread).map(({ description }) => description.name));
+        const scope = scopes.lookup(thread.scope);
+        const fork = scope && scopes.fleetFork(scope);
+        return {
+          threadId,
+          boards: projectRolloutBoards({
+            cards: all,
+            threadId,
+            forks,
+            sweep,
+            laneRoom,
+            readAt: saved?.view.sweptAt,
+            liveRepos,
+          }),
+          sync: offers.has("sync_template"),
+          merge: offers.has("merge_pr"),
+          ...(fork ? { fork } : {}),
+        };
+      },
       async decideCard(input: CardDecision): Promise<CardDecisionResult> {
         if (cardAbort.signal.aborted)
           return {

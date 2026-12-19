@@ -18,6 +18,7 @@ export function ThreadView({
   landsIn,
   below,
   onApprovalDecision,
+  renderRollout,
   strip,
   ...composer
 }: ThreadViewProps) {
@@ -31,6 +32,7 @@ export function ThreadView({
           activity={activity}
           onOpenLink={composer.onOpenLink}
           onApprovalDecision={onApprovalDecision}
+          {...(renderRollout ? { renderRollout } : {})}
         />
         {below}
         {strip}

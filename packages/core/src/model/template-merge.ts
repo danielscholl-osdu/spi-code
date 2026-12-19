@@ -397,7 +397,7 @@ export function projectTemplateMerges(
       const held = sharedProofs[key] && proof && assessment
         ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
         : undefined;
-      const { bindingHolds: _bindingHolds, ...evaluated } = evaluateTemplateMerge({
+      const evaluated = evaluateTemplateMerge({
         repo: fork.repo, pr, proof, proofReads, now,
         prRead: fork.listRead ? fork.prRead : undefined,
         forkHead: fork.forkHead,

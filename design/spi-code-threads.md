@@ -161,7 +161,7 @@ The sandbox has been observed on macOS only. The Windows checks (spicode-xia.17)
 
 ## Cards a thread raises
 
-A write to GitHub is a typed tool Copilot calls. The tool raises a card in the thread and writes nothing; the card is drawn and decided only in the thread's composer strip (AU-10). Which tools a thread is offered depends on its scope (decided 2026-12-18 on spicode-svy.12, S1 and S5):
+A write to GitHub is a typed tool Copilot calls. The tool raises a card in the thread. The operator decides it in the composer strip or on its row in the rollout board (AU-10). Which tools a thread is offered depends on its scope (decided 2026-12-18 on spicode-svy.12, S1 and S5):
 
 | Scope | Tools that raise a card |
 |---|---|
@@ -175,6 +175,14 @@ A write to GitHub is a typed tool Copilot calls. The tool raises a card in the t
 - What each tool binds and how its outcome is looked up after an interruption are in the PRD's appendix A. A merge is never sent twice: its outcome comes from the lookup.
 - A card for several forks is one Consequential card per wave, confirmed by typing its name. Merges come first, then syncs. [Template](spi-code-template.md#cards-from-a-thread) owns how a wave card and its ledger read.
 - The single-fork cards come first; `roll_out` and `sync_all_forks` follow them in build order, and their design stands (S16).
+
+## The rollout board
+
+A Sync Template card opens a board for its template target. Every thread with a card for that rollout shows the same board where its first card appeared. Cards on the board appear there once, with the newest card for each fork on its row. The host rebuilds the board from the saved sweep and the cards across threads after restart.
+
+Rows keep fleet order inside each group. The header shows the target, available lane room, read time and group counts. Fork, Sync, PR, Required checks, Review and Next read left to right. Open a fork row to see its card's bindings and result. An unread lane load, fork, PR or merge proof says “not read.” A PR covers the rollout when its marker matches the target or is proved newer under Sync Template's currentness rule. A newer marker is named on the row. A PR carrying an older revision is held.
+
+**Review** opens the PR's files on GitHub. **Merge** asks Copilot in this thread to raise the merge card. **Sync** asks Copilot for a new Sync Template card. Each request appears only where that tool is offered. **Approve** and **Decline** decide the card in the thread that raised it. The host rechecks its bindings on approval before sending anything to GitHub.
 
 ## Rulings
 

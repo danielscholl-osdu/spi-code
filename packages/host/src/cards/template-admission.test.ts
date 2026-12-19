@@ -21,6 +21,7 @@ import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixtur
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { SweepService } from "../sweep/service.js";
+import * as dispatch from "../sweep/template-dispatch.js";
 import { mergeRunCoverage, templateMergeBorrow } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { MergePrReconciler } from "./merge-pr-reconcile.js";
@@ -264,6 +265,28 @@ it.each(["sync", "merge"] as const)(
     expect(host.cards.laneCharges()).toEqual([admitted.target.repo.toLowerCase()]);
   },
 );
+
+it("subtracts charged forks from the room shown on the rollout board", async () => {
+  const { cards, host, sync } = open();
+  const pending = sync();
+  await pending.approve();
+  expect(cards.laneCharges()).toEqual([syncRepo.toLowerCase()]);
+  const load = vi.spyOn(dispatch, "admissionLanes").mockReturnValue({
+    load: { cap: 2, inflight: [] },
+  });
+  try {
+    expect(host.rollouts(pending.threadId).boards[0]?.laneRoom).toEqual({ available: 1, cap: 2 });
+    load.mockReturnValue({
+      load: {
+        cap: 2,
+        inflight: [{ repo: syncRepo, service: "search", what: "Sync Template running" }],
+      },
+    });
+    expect(host.rollouts(pending.threadId).boards[0]?.laneRoom).toEqual({ available: 1, cap: 2 });
+  } finally {
+    load.mockRestore();
+  }
+});
 
 it("admits a merge while the sync send is stalled", async () => {
   const sent = deferred<void>();

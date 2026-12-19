@@ -35,6 +35,17 @@ export class ThreadRoutes {
   private readonly previews = new Map<string, Attachment>();
   private readonly known = new Set<string>();
   private publishThreads: (() => void) | undefined;
+  private readonly publishRollouts = new Map<string, () => void>();
+
+  private refreshRollouts() {
+    for (const publish of this.publishRollouts.values()) {
+      try {
+        publish();
+      } catch {
+        console.error("Could not publish a rollout board.");
+      }
+    }
+  }
 
   constructor(private readonly options: ThreadHostOptions) {}
 
@@ -42,7 +53,10 @@ export class ThreadRoutes {
     if (!this.host) {
       this.host = openThreadHost({
         ...this.options,
-        onThreadsChanged: () => this.publishThreads?.(),
+        onThreadsChanged: () => {
+          this.publishThreads?.();
+          this.refreshRollouts();
+        },
       });
       for (const token of this.known) this.host.remember(token);
       this.known.clear();
@@ -64,6 +78,7 @@ export class ThreadRoutes {
 
   afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
     this.host?.reconcileAll(covered, coveredMerge);
+    this.refreshRollouts();
   }
 
   private engine() {
@@ -203,6 +218,8 @@ export class ThreadRoutes {
       const { threadId } = request.payload;
       try {
         const kept = await this.open().delete(threadId);
+        this.publishRollouts.delete(threadId);
+        this.refreshRollouts();
         send({
           version: PROTOCOL_VERSION,
           id: request.id,
@@ -433,11 +450,27 @@ export class ThreadRoutes {
       });
       this.subscriptions.get(threadId)?.();
       this.subscriptions.set(threadId, unsubscribe);
+      let showedBoard = false;
+      const publish = () => {
+        const payload = this.open().rollouts(threadId);
+        if (payload.boards.length === 0 && !showedBoard) return;
+        showedBoard = payload.boards.length > 0;
+        send({
+          version: PROTOCOL_VERSION,
+          id: request.id,
+          kind: "event",
+          type: "thread.rollouts",
+          payload,
+        });
+      };
+      this.publishRollouts.set(threadId, publish);
+      publish();
     },
   };
 
   disconnect() {
     this.publishThreads = undefined;
+    this.publishRollouts.clear();
     for (const unsubscribe of this.subscriptions.values()) unsubscribe();
     this.subscriptions.clear();
   }

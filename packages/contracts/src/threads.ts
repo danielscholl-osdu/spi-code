@@ -3,7 +3,10 @@
 
 import { z } from "zod";
 import { CardDecisionResultSchema, CardDecisionSchema, CardSchema } from "./cards.js";
+import { ThreadRolloutsSchema } from "./rollout-board.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
+
+export * from "./rollout-board.js";
 
 const id = z.string().min(1);
 const sequence = z.int().nonnegative();
@@ -430,6 +433,7 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     "event",
     threadId.extend({ events: z.array(ThreadEventSchema) }).strict(),
   ),
+  envelope("thread.rollouts", "event", ThreadRolloutsSchema),
 ]);
 
 export const ModelCatalogSchema = z.strictObject({

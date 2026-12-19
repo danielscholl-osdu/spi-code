@@ -522,6 +522,26 @@ it("feeds each changed card's latest state to the next Copilot turn after restar
   ]);
 });
 
+it("lists persisted cards in raise order across threads, including a re-raised fork", async () => {
+  const { engine, cards } = open();
+  const first = engine.create({ scope: "service:search" });
+  const second = engine.create({ scope: "service:search" });
+  const original = raised(cards, first);
+  const other = raised(cards, first, "Azure/legal");
+  await cards.decide(decline(first, original.id));
+  const latest = raised(cards, second);
+
+  const { engine: restarted, cards: stored } = await reopen();
+  expect(stored.listCards().map(({ id, threadId, state }) => [id, threadId, state])).toEqual([
+    [original.id, first, "declined"],
+    [other.id, first, "pending"],
+    [latest.id, second, "pending"],
+  ]);
+  await restarted.delete(first, () => stored.deleteThread(first));
+  expect(stored.get(other.id)).toBeDefined();
+  expect(stored.listCards().map(({ id }) => id)).toEqual([latest.id]);
+});
+
 it("keeps Copilot tool calls, tool results and messages outside the card decision gate", async () => {
   const makeAttempt = (threadId: string, cardId: string) => ({
     ...approval(threadId, cardId),
@@ -545,90 +565,146 @@ it("keeps Copilot tool calls, tool results and messages outside the card decisio
   expect(engine.read(thread)).toMatchObject({ status: "Waiting on you", lastOutcome: "completed" });
 });
 
-it("routes only a decision request to the owned card and streams the resulting state", async () => {
-  const { cards, engine } = open();
-  const thread = engine.create({ scope: "service:search" });
-  const card = raised(cards, thread);
-  await dispose?.();
-  const db: DatabaseSync = openStore(path);
-  const unavailable = () => {
-    throw new Error("Not required in the decision route.");
-  };
-  const threadRoutes = new ThreadRoutes({
-    db,
-    storePath: path,
-    env: {},
-    scopes: new ScopeRegistry(),
-    savedSweep: () => undefined,
-    git: unavailable,
-    workspaces: unavailable,
-    runtime: unavailable,
-  });
-  const messages: Message[] = [];
-  let receive: (event: { data: unknown }) => void = unavailable;
-  const detach = attachHostPort(
-    {
-      on: (_event, listener) => {
-        receive = listener;
-      },
-      start: () => {},
-      postMessage: (message) => messages.push(message as Message),
-    },
-    process.pid,
-    threadRoutes.routes,
-  );
-  dispose = async () => {
-    detach();
-    await threadRoutes.stop();
-    db.close();
-  };
-  const send = (type: string, payload: unknown, kind = "request") =>
-    receive({ data: { id: type, type, kind, version: PROTOCOL_VERSION, payload } });
-  send("thread.subscribe", { threadId: thread, fromSequence: 1 });
-  await vi.waitFor(() =>
-    expect(messages).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "thread.events",
-          payload: {
-            threadId: thread,
-            events: [expect.objectContaining({ type: "card.raised", card })],
-          },
-        }),
+it.each([false, true])(
+  "streams rollout changes after restart with merge offer %s",
+  async (merge) => {
+    const { cards, engine } = open();
+    const thread = engine.create({ scope: "search" });
+    const other = engine.create({ scope: "legal" });
+    const target = "a".repeat(40);
+    const rolloutCard = (threadId: string, repo: string) => {
+      const result = cards.raise({
+        threadId,
+        target: { repo, label: repo },
+        tool,
+        tier: "change",
+        args: {},
+        bindings: [{ name: "templateTarget", value: target }],
+      });
+      if (!result.raised) throw new Error("Expected a rollout card.");
+      return result.card;
+    };
+    const card = rolloutCard(thread, "Azure/search");
+    const remote = rolloutCard(other, "Azure/legal");
+    await dispose?.();
+    const db: DatabaseSync = openStore(path);
+    const unavailable = () => {
+      throw new Error("Not required in the decision route.");
+    };
+    const threadRoutes = new ThreadRoutes({
+      db,
+      storePath: path,
+      env: { SPI_CODE_ROLLOUT: merge ? "1" : "0" },
+      scopes: new ScopeRegistry([
+        { id: "search", repo: "Azure/search", upstream: "search" },
+        { id: "legal", repo: "Azure/legal", upstream: "legal" },
       ]),
-    ),
-  );
-  send("thread.card.decide", decline("other-thread", card.id));
-  await vi.waitFor(() =>
-    expect(messages).toContainEqual(
-      expect.objectContaining({
-        type: "thread.card.decided",
-        payload: expect.objectContaining({ decided: false }),
-      }),
-    ),
-  );
-  send("thread.card.decide", decline(thread, card.id), "event");
-  send("thread.card.decide", decline(thread, card.id));
-  await vi.waitFor(() =>
-    expect(messages).toContainEqual(
-      expect.objectContaining({
-        type: "thread.card.decided",
-        payload: expect.objectContaining({ decided: true, card: { ...card, state: "declined" } }),
-      }),
-    ),
-  );
-  expect(messages).toContainEqual(
-    expect.objectContaining({
-      type: "thread.events",
-      payload: {
-        threadId: thread,
-        events: [
-          expect.objectContaining({ type: "card.state", card: { ...card, state: "declined" } }),
-        ],
+      savedSweep: () => undefined,
+      exec: { runJSON: unavailable, runText: unavailable },
+      git: unavailable,
+      workspaces: unavailable,
+      runtime: unavailable,
+    });
+    const messages: Message[] = [];
+    let failRefresh = false;
+    let receive: (event: { data: unknown }) => void = unavailable;
+    const detach = attachHostPort(
+      {
+        on: (_event, listener) => {
+          receive = listener;
+        },
+        start: () => {},
+        postMessage: (message) => {
+          const parsed = message as Message;
+          if (
+            failRefresh &&
+            parsed.type === "thread.rollouts" &&
+            parsed.payload.threadId === thread
+          )
+            throw new Error("This subscriber cannot receive a rollout");
+          messages.push(parsed);
+        },
       },
-    }),
-  );
-});
+      process.pid,
+      threadRoutes.routes,
+    );
+    dispose = async () => {
+      detach();
+      await threadRoutes.stop();
+      db.close();
+    };
+    const send = (type: string, payload: unknown, kind = "request") =>
+      receive({ data: { id: type, type, kind, version: PROTOCOL_VERSION, payload } });
+    send("thread.subscribe", { threadId: thread, fromSequence: 1 });
+    await vi.waitFor(() =>
+      expect(messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "thread.events",
+            payload: {
+              threadId: thread,
+              events: [expect.objectContaining({ type: "card.raised", card })],
+            },
+          }),
+        ]),
+      ),
+    );
+    const updates = (id: string) =>
+      messages.flatMap((message) =>
+        message.type === "thread.rollouts" && message.payload.threadId === id
+          ? [message.payload]
+          : [],
+      );
+    expect(updates(thread).at(-1)).toMatchObject({ merge, fork: "Azure/search" });
+    send("thread.subscribe", { threadId: other, fromSequence: 1 });
+    await vi.waitFor(() => expect(updates(other)).toHaveLength(1));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      failRefresh = true;
+      threadRoutes.afterSweep(() => false);
+      expect(updates(other)).toHaveLength(2);
+      expect(error).toHaveBeenCalledWith("Could not publish a rollout board.");
+    } finally {
+      failRefresh = false;
+      error.mockRestore();
+    }
+    const rolloutRows = () => updates(thread).at(-1)?.boards[0]?.rows;
+    const remoteRow = () => rolloutRows()?.find((row) => row.card?.id === remote.id);
+    expect(remoteRow()?.card).toMatchObject({ threadId: other, state: "pending" });
+    send("thread.card.decide", decline(other, remote.id));
+    await vi.waitFor(() => expect(remoteRow()?.card?.state).toBe("declined"));
+    send("thread.card.decide", decline("other-thread", card.id));
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          type: "thread.card.decided",
+          payload: expect.objectContaining({ decided: false }),
+        }),
+      ),
+    );
+    send("thread.card.decide", decline(thread, card.id), "event");
+    send("thread.card.decide", decline(thread, card.id));
+    await vi.waitFor(() =>
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          type: "thread.card.decided",
+          payload: expect.objectContaining({ decided: true, card: { ...card, state: "declined" } }),
+        }),
+      ),
+    );
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "thread.events",
+        payload: {
+          threadId: thread,
+          events: [
+            expect.objectContaining({ type: "card.state", card: { ...card, state: "declined" } }),
+          ],
+        },
+      }),
+    );
+  },
+);
 
 const boundaries = [
   ["raised", "pending", ""],

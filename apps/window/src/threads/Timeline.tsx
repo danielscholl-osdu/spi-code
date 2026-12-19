@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/icons/Icon.js";
 import { CardResultRow, CardTimelineRow } from "./CardRows.js";
 import { elapsed } from "./entries.js";
@@ -109,9 +109,10 @@ interface RowProps {
   toggle(id: string): void;
   onOpenLink?: (url: string) => void;
   onApprovalDecision?(approval: Approval, approved: boolean): void;
+  renderRollout?(target: string): ReactNode;
 }
 
-function Row({ row, open, toggle, onOpenLink, onApprovalDecision }: RowProps) {
+function Row({ row, open, toggle, onOpenLink, onApprovalDecision, renderRollout }: RowProps) {
   switch (row.kind) {
     case "user":
       return (
@@ -234,6 +235,8 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision }: RowProps) {
       return <CardTimelineRow card={row.card} />;
     case "card-result":
       return <CardResultRow card={row.card} {...(onOpenLink ? { onOpenLink } : {})} />;
+    case "rollout":
+      return renderRollout?.(row.target);
     case "working":
       return <WorkingLine since={row.since} {...(row.phase ? { phase: row.phase } : {})} />;
   }
@@ -251,6 +254,7 @@ const ESTIMATES: Record<Item["kind"], number> = {
   approval: 144,
   card: 64,
   "card-result": 64,
+  rollout: 400,
   working: 32,
 };
 
@@ -261,6 +265,7 @@ export function Timeline({
   activity,
   onOpenLink,
   onApprovalDecision,
+  renderRollout,
 }: {
   entries: readonly TimelineEntry[];
   contextLine?: string | undefined;
@@ -268,6 +273,7 @@ export function Timeline({
   activity?: Activity | undefined;
   onOpenLink?: ((url: string) => void) | undefined;
   onApprovalDecision?: ((approval: Approval, approved: boolean) => void) | undefined;
+  renderRollout?: (target: string) => ReactNode;
 }) {
   const rows = useMemo(() => timelineRows(entries), [entries]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -307,6 +313,7 @@ export function Timeline({
             toggle={toggle}
             {...(onOpenLink ? { onOpenLink } : {})}
             {...(onApprovalDecision ? { onApprovalDecision } : {})}
+            {...(renderRollout ? { renderRollout } : {})}
           />
         )}
       </VirtualList>
