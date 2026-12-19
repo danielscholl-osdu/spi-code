@@ -22,6 +22,7 @@ import {
   PROTOCOL_VERSION,
   type ThreadWireEvent,
   todayMembers,
+  type ViewSnapshot,
 } from "@spi-code/contracts";
 import { emptyCache, RecordingExec } from "@spi-code/core";
 import { type AccessMode, type ThreadDefinition, ThreadEngine } from "@spi-code/threads";
@@ -1648,6 +1649,63 @@ it("returns the new thread's summary from thread.start", async () => {
     settledAt: null,
     unread: false,
   });
+});
+
+it("keeps one thread per template commit's rollout, found again after a restart, and settles it once done", async () => {
+  const { runtime } = recordedRuntime();
+  const sha = "77e1a05c3b6f8e2d9a4b1c0d7e6f5a4b3c2d1e0f";
+  let state: "not-read" | "rolling" | "current" = "not-read";
+  const savedSweep: LatestSweep = () => ({
+    view: {
+      briefing: {
+        places: [
+          {
+            place: "engineering",
+            visual: {
+              kind: "rollout",
+              target: "osdu-spi",
+              slots: [],
+              projection: { status: { state }, target: { sha, label: "77e1a05" } },
+            },
+          },
+        ],
+      },
+    } as unknown as ViewSnapshot,
+    reads: {},
+    inspect: async () => undefined,
+  });
+  const rollout = async (port: Awaited<ReturnType<typeof connect>>, commit = sha) => {
+    const reply = await port.response(port.dispatch("thread.rollout", { sha: commit }));
+    if (reply.type !== "thread.rollout.result") throw new Error("No rollout thread");
+    return reply.payload;
+  };
+  const first = await connect(runtime, undefined, savedSweep, undefined, false);
+  const opened = await rollout(first);
+  expect(opened.thread.thread).toEqual({
+    scope: "template",
+    title: "Rollout 77e1a05",
+    rollout: sha,
+    landsIn: { target: "asking" },
+  });
+  expect((await rollout(first)).threadId).toBe(opened.threadId);
+  expect((await rollout(first, "1".repeat(40))).threadId).not.toBe(opened.threadId);
+
+  await first.host.stop();
+  const second = await connect(runtime, opened.threadId, savedSweep, undefined, false);
+  expect((await rollout(second)).threadId).toBe(opened.threadId);
+  const status = async () => {
+    const listed = await second.response(second.dispatch("threads.list", {}));
+    if (listed.type !== "threads.result") throw new Error("No thread list");
+    return listed.payload.threads.find(({ id }) => id === opened.threadId)?.status;
+  };
+  for (const read of ["not-read", "rolling"] as const) {
+    state = read;
+    second.host.afterSweep(() => false);
+    expect(await status()).toBe("Open");
+  }
+  state = "current";
+  second.host.afterSweep(() => false);
+  expect(await status()).toBe("Settled");
 });
 
 it("stops a turn whose stop arrives right behind its send, before Copilot is asked", async () => {

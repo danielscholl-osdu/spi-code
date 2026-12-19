@@ -125,9 +125,9 @@ export async function captureRollout(
       );
       assert(
         await js<boolean>(
-          '[...document.querySelectorAll(".template-cards button")].every((button) => button.matches(".ask-about, .todo-group, .tl-dot, .tl-group"))',
+          '[...document.querySelectorAll(".template-cards button")].every((button) => button.matches(".template-thread-link, .todo-rollout, .todo-group, .tl-dot, .tl-group"))',
         ),
-        `${name}: the cards draw no button but Ask about this, a group row's toggle and the hovers`,
+        `${name}: the cards draw no button but the rollout thread links, a group row's toggle and the hovers`,
       );
       assert(
         await js<boolean>(

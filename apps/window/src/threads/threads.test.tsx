@@ -114,6 +114,27 @@ function fakeHost() {
           thread: summaries().find((summary) => summary.id === id),
         });
       }
+      case "thread.rollout": {
+        const { sha } = request.payload;
+        const known = started.find(({ thread }) => thread.rollout === sha);
+        const id = known?.id ?? `t${started.length + 1}`;
+        if (!known) {
+          started.push({
+            id,
+            thread: {
+              scope: "template",
+              title: `Rollout ${sha.slice(0, 7)}`,
+              rollout: sha,
+              landsIn: { target: "asking" },
+            },
+          });
+          statuses.set(id, "Open");
+        }
+        return send("thread.rollout.result", request.id, {
+          threadId: id,
+          thread: summaries().find((summary) => summary.id === id),
+        });
+      }
       case "thread.subscribe":
         subscriptions.set(request.payload.threadId, request.id);
         return;
@@ -636,6 +657,37 @@ it("starts a thread from the row through the routes, and the row then opens that
   expect(owned?.textContent).toBe("✦Why is the sync halted? · Working");
   await click(owned as HTMLElement);
   expect(window.location.hash).toBe("#thread/t1");
+});
+
+it("opens the rollout's one thread from its sidebar row and the Template tab, and drops the row once done", async () => {
+  const sha = "7d269b57e9b114711a7de9d0052b5ae4fd261e97";
+  const row = () =>
+    container.querySelector<HTMLElement>('#app-sidebar [data-sidebar-row="rollout"]');
+  expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 7d269b5");
+  expect(row()?.querySelector(".sidebar-thread-sub")?.textContent).toBe(
+    "Not read · 0 of 13 merged",
+  );
+  await click(row() as HTMLElement);
+  expect(host.sent("thread.rollout").map(({ payload }) => payload)).toEqual([{ sha }]);
+  expect(window.location.hash).toBe("#thread/t1");
+  expect(row()?.getAttribute("aria-current")).toBe("page");
+  expect(container.querySelector('#app-sidebar [data-thread-row="t1"]')).toBeNull();
+
+  window.location.hash = "#today/template";
+  await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
+  await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
+  expect(window.location.hash).toBe("#thread/t1");
+  await click(row() as HTMLElement);
+  expect(host.sent("thread.rollout")).toHaveLength(1);
+  expect(host.sent("thread.start")).toHaveLength(0);
+
+  const body = structuredClone(watchStore.getState().snapshot?.body);
+  const visual = body?.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (!body || visual?.kind !== "rollout" || !visual.projection) throw new Error("No rollout");
+  visual.projection.status = { state: "current" };
+  await act(async () => watchStore.setState({ snapshot: { cursor: body.cursor, body } }));
+  expect(row()).toBeNull();
+  expect(container.querySelector('#app-sidebar [data-thread-row="t1"]')).not.toBeNull();
 });
 
 it("settles with Undo, keeps settled threads in the footer, and nests below a pinned service", async () => {

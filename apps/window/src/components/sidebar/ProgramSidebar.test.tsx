@@ -39,7 +39,7 @@ afterEach(async () => {
 
 const recordedBody = ViewSnapshotSchema.parse(JSON.parse(recorded));
 const currentBody = ViewSnapshotSchema.parse(JSON.parse(current));
-const FIXED_LABELS = ["Today", "Upstream"];
+const FIXED_LABELS = ["Today", "Rollout bb49a03", "Upstream"];
 const storePins = (pins: readonly string[]) =>
   localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(pins));
 

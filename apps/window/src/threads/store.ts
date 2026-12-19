@@ -122,6 +122,8 @@ type ThreadsState = {
   /** Stop pressed while the host starts the draft's thread: its turn is stopped once it begins. */
   stopDraft(): void;
   open(threadId: string, entered?: boolean): void;
+  /** Opens the one thread that follows a template commit's rollout, which the host starts the first time. */
+  openRollout(sha: string, onOpened: (threadId: string) => void): void;
   settle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
   unsettle(threadId: string, options?: { restore?: boolean }): void;
   toggle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
@@ -619,6 +621,21 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         if (get().events[threadId]) return;
         set(({ events }) => ({ events: { ...events, [threadId]: [] } }));
         subscribe(threadId);
+      },
+      openRollout(sha, onOpened) {
+        const known = get().threads?.find(({ thread }) => thread.rollout === sha);
+        if (known) {
+          onOpened(known.id);
+          return;
+        }
+        request("thread.rollout", { sha }, (reply) => {
+          if (reply.type !== "thread.rollout.result") return;
+          const { threadId, thread } = reply.payload;
+          if (!get().listed?.some(({ id }) => id === threadId))
+            set(({ started }) => ({ started: { ...started, [threadId]: thread } }));
+          showThreads();
+          onOpened(threadId);
+        });
       },
       settle(thread, onSettled) {
         request("thread.settle", { threadId: thread.id }, (reply) => {

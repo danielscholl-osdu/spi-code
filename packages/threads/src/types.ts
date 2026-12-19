@@ -20,6 +20,8 @@ export interface ThreadDefinition {
   subject?: string;
   /** The thread this one continues. */
   parent?: string;
+  /** The template commit whose rollout this thread follows. */
+  rollout?: string;
   startedOn?: "upstream";
   landsIn?: ThreadLanding;
   request?: ThreadRequest;

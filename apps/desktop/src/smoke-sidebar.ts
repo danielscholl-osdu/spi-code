@@ -210,12 +210,17 @@ export async function captureSidebarPins(
     await rendered(
       `${JSON.stringify(PINS.map((pin) => `service/${pin}`))}.every((row) => document.querySelector('#app-sidebar [data-group=services] li[data-pin] [data-sidebar-row="' + row + '"]')) && document.querySelector('#app-sidebar [data-group=fixed] [data-sidebar-row=upstream]') && document.querySelector('[data-sidebar-row=${hoveredRow}] .sidebar-mark')`,
     );
+    const fixed = await js<string[]>(
+      `[...document.querySelectorAll("#app-sidebar [data-group=fixed] [data-sidebar-row]")].map((row) => row.getAttribute("data-sidebar-row"))`,
+    );
     assert.deepEqual(
-      await js<string[]>(
-        `[...document.querySelectorAll("#app-sidebar [data-group=fixed] [data-sidebar-row]")].map((row) => row.getAttribute("data-sidebar-row"))`,
-      ),
+      fixed.filter((row) => row !== "rollout"),
       ["today", "upstream"],
-      "Sidebar top holds Today and Upstream only",
+      "Sidebar top holds Today and Upstream, and nothing else but a rollout's row",
+    );
+    assert(
+      !fixed.includes("rollout") || fixed.indexOf("rollout") === 1,
+      "A rollout's row sits under Today",
     );
     assert(
       await js<boolean>(

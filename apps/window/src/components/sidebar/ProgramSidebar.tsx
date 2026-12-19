@@ -50,6 +50,7 @@ import { observePinFeedback, useJustPinned } from "../../store/pin-feedback.js";
 import { movePin, movePinBeside, pin, unpin, usePins } from "../../store/pins.js";
 import { selectStrip } from "../../store/strip.js";
 import type { createWatchStore } from "../../store/watch.js";
+import { openRollout, useRollout } from "../../threads/rollout.js";
 import { canStartIn, PROGRAM } from "../../threads/scopes.js";
 import { askIn, newThread } from "../../threads/start.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
@@ -67,6 +68,7 @@ import {
 import { UpdateBand } from "../update/UpdateBand.js";
 import { useFolds } from "./collapse.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
+import { RolloutRow } from "./RolloutRow.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
 import { type ServiceRowKind, serviceEntries } from "./service-rows.js";
 import {
@@ -502,7 +504,11 @@ export function ProgramSidebar({
   };
   const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
   const threadsOn = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
-  const threadRows = useSidebarThreads();
+  const found = useRollout(body);
+  const rollout = threadsOn && found && !found.rollout.done ? found : null;
+  const threadRows = useSidebarThreads().filter(
+    ({ thread }) => !rollout || thread.rollout !== rollout.rollout.sha,
+  );
   const grouped = new Map<string, ThreadSummary[]>();
   for (const thread of threadRows) {
     const group = threadGroup(thread);
@@ -687,6 +693,14 @@ export function ProgramSidebar({
               />
               {nest(todayItem.key)}
             </>
+          )}
+          {rollout && (
+            <RolloutRow
+              rollout={rollout.rollout}
+              thread={rollout.thread}
+              current={route.kind === "thread" && route.id === rollout.thread?.id}
+              onOpen={() => openRollout(rollout.rollout.sha, closeMobile)}
+            />
           )}
           {upstreamRow && (
             <>

@@ -64,6 +64,8 @@ const identity = {
 };
 const definition = z.strictObject({
   ...identity,
+  /** The template commit whose rollout this thread follows: one thread per commit. */
+  rollout: sha.optional(),
   landsIn: landing.optional(),
   request: threadRequest.optional(),
   pushedHead: sha.optional(),
@@ -323,6 +325,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     "response",
     threadId.extend({ landsIn: landing, thread: summary, notice: id.optional() }).strict(),
   ),
+  envelope("thread.rollout", "request", z.strictObject({ sha })),
+  envelope("thread.rollout.result", "response", threadId.extend({ thread: summary }).strict()),
   envelope("thread.land", "request", threadId.extend({ landsIn: landingRequest }).strict()),
   envelope("thread.landed", "response", threadId.extend({ landsIn: landing }).strict()),
   envelope("thread.delete", "request", threadId.strict()),

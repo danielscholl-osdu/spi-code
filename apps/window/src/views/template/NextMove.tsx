@@ -1,13 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ViewSnapshot } from "@spi-code/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useOpenSelection } from "../../app/navigation.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
-import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
+import { openRollout, type Rollout, useRollout } from "../../threads/rollout.js";
 import { dayClock } from "../../time.js";
 import { GapMark } from "../today/marks.js";
 import type { Projection, Todo } from "./projection.js";
@@ -80,9 +81,23 @@ function Name({ row }: { row: TodoRow }) {
   );
 }
 
-function Row({ row, at }: { row: TodoRow; at: number }) {
+/** The rollout's thread, from the card's head and the forks-behind row; it only navigates. */
+function RolloutLink({ rollout }: { rollout: Rollout }) {
+  return (
+    <button type="button" className="template-thread-link" onClick={() => openRollout(rollout.sha)}>
+      {`${rollout.title} ›`}
+    </button>
+  );
+}
+
+function Row({ row, at, rollout }: { row: TodoRow; at: number; rollout: Rollout | undefined }) {
   const [open, setOpen] = useState(false);
   const members = row.kind === "group" ? (row.members ?? []) : [];
+  const toggle = (
+    <span className="todo-chevron" aria-hidden="true">
+      <Icon name="chevR" size={13} stroke={2.25} />
+    </span>
+  );
   return (
     <>
       <tr
@@ -95,7 +110,17 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
         <th scope="row">
           <span className="todo-name">
             <Mark row={row} />
-            {members.length > 0 ? (
+            {members.length > 0 && rollout ? (
+              <button
+                type="button"
+                className="todo-rollout"
+                title={`Opens ${rollout.title}`}
+                onClick={() => openRollout(rollout.sha)}
+              >
+                <Name row={row} />
+                {" ›"}
+              </button>
+            ) : members.length > 0 ? (
               <button
                 type="button"
                 className="todo-group"
@@ -103,9 +128,7 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
                 onClick={() => setOpen(!open)}
               >
                 <Name row={row} />
-                <span className="todo-chevron" aria-hidden="true">
-                  <Icon name="chevR" size={13} stroke={2.25} />
-                </span>
+                {toggle}
               </button>
             ) : (
               <Name row={row} />
@@ -121,6 +144,17 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
               what={`${row.name}'s template position`}
               selection={{ kind: "item", id: "rollout" }}
             />
+          ) : members.length > 0 && rollout ? (
+            <button
+              type="button"
+              className="todo-group todo-count"
+              aria-expanded={open}
+              aria-label={`${row.links ?? `${members.length} forks`}, one a line`}
+              onClick={() => setOpen(!open)}
+            >
+              {row.links ?? "Forks"}
+              {toggle}
+            </button>
           ) : (
             row.links && <span className="todo-count">{row.links}</span>
           )}
@@ -163,13 +197,15 @@ function NextSync({ sync }: { sync: NonNullable<Projection["nextSync"]> }) {
   );
 }
 
-/** Every fork not yet green on latest and the release PR, most urgent first; links and Ask only. */
+/** Every fork not yet green on latest and the release PR, most urgent first; links only. */
 export function NextMove({
   todo,
   nextSync,
+  snapshot,
 }: {
   todo: Todo;
   nextSync: Projection["nextSync"] | undefined;
+  snapshot: Pick<ViewSnapshot, "briefing">;
 }) {
   const marked = useOpenSelection();
   const selected = marked?.kind === "item" && marked.id === "rollout";
@@ -178,18 +214,9 @@ export function NextMove({
     if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   const { rows, idle } = todo;
-  const urls = [
-    ...rows.flatMap(({ link, members }) => [link, ...(members ?? []).map((held) => held.link)]),
-    idle?.link,
-  ].flatMap((link) => (link ? [link.url] : []));
-  const label = idle && rows.length === 0 ? plainTitle(idle.title) : "Template next move";
-  const ask = useAskAbout({
-    subject: "rollout",
-    label,
-    scope: "template",
-    urls,
-    origin: `Started from Template › ${label}`,
-  });
+  const found = useRollout(snapshot);
+  // A done rollout keeps its link only to the thread it already has.
+  const rollout = found && (!found.rollout.done || found.thread) ? found.rollout : undefined;
   if (rows.length === 0 && !idle) return null;
   return (
     <section
@@ -203,7 +230,7 @@ export function NextMove({
         <h2 className="template-label">Next move</h2>
         <span className="template-card-acts">
           {nextSync && <NextSync sync={nextSync} />}
-          {ask && <AskAboutThis ask={ask} />}
+          {rollout && <RolloutLink rollout={rollout} />}
         </span>
       </header>
       {rows.length > 0 ? (
@@ -219,7 +246,7 @@ export function NextMove({
           <tbody>
             {rows.map((row, at) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place in core's urgent order
-              <Row row={row} at={at} key={at} />
+              <Row row={row} at={at} key={at} rollout={rollout} />
             ))}
           </tbody>
         </table>

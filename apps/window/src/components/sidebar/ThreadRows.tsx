@@ -51,7 +51,7 @@ export function useSidebarThreads(): ThreadSummary[] {
   return [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-function EndMark({ thread, now }: { thread: ThreadSummary; now: number }) {
+export function EndMark({ thread, now }: { thread: ThreadSummary; now: number }) {
   if (thread.status === "Can't be read") return null;
   if (thread.status === "Working")
     return (

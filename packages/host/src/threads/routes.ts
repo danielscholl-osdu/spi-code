@@ -9,6 +9,7 @@ import type { HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
+import { doneRollout, ROLLOUT_SCOPE, rolloutThread } from "./rollout-thread.js";
 import { openThreadHost, type ThreadHostOptions } from "./wiring.js";
 
 type ThreadChipResult = Extract<Message, { type: "thread.chip.result" }>["payload"];
@@ -36,6 +37,8 @@ export class ThreadRoutes {
   private readonly known = new Set<string>();
   private publishThreads: (() => void) | undefined;
   private readonly publishRollouts = new Map<string, () => void>();
+  /** Template commits whose rollout threads were settled once the sweep read the rollout done. */
+  private readonly settledRollouts = new Set<string>();
 
   private refreshRollouts() {
     for (const publish of this.publishRollouts.values()) {
@@ -79,6 +82,24 @@ export class ThreadRoutes {
   afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
     this.host?.reconcileAll(covered, coveredMerge);
     this.refreshRollouts();
+    this.settleDoneRollout();
+  }
+
+  /** Settles a rollout's thread once, when the sweep reads every fork verified; a busy thread waits. */
+  private settleDoneRollout() {
+    if (!this.host) return;
+    const sha = doneRollout(this.options.savedSweep()?.view);
+    if (!sha || this.settledRollouts.has(sha)) return;
+    const engine = this.engine();
+    const open = engine
+      .list()
+      .filter(
+        ({ thread, status }) =>
+          thread.rollout === sha && status !== "Settled" && status !== "Can't be read",
+      );
+    const settled = open.filter(({ id }) => engine.settle(id));
+    if (settled.length === open.length) this.settledRollouts.add(sha);
+    if (settled.length > 0) this.publishThreads?.();
   }
 
   private engine() {
@@ -195,6 +216,23 @@ export class ThreadRoutes {
         type: "thread.started",
         payload: { threadId, landsIn, thread, ...(notice ? { notice } : {}) },
       });
+    },
+    "thread.rollout": (request, send) => {
+      if (request.type !== "thread.rollout") return;
+      if (!this.options.scopes.lookup(ROLLOUT_SCOPE)?.canStart)
+        throw new Error("Thread scope is unavailable.");
+      const engine = this.engine();
+      const threadId = rolloutThread(engine, request.payload.sha);
+      const thread = engine.list().find(({ id }) => id === threadId);
+      if (!thread) throw new Error("The rollout's thread could not be read.");
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.rollout.result",
+        payload: { threadId, thread },
+      });
+      this.publishThreads?.();
     },
     "thread.land": async (request, send) => {
       if (request.type !== "thread.land") return;

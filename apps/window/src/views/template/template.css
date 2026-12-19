@@ -113,8 +113,36 @@
   gap: 8px;
   margin-left: auto;
 }
-.template-card-acts .ask-about {
-  margin-left: 0;
+.template-thread-link {
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-surface);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.template-thread-link:hover {
+  text-decoration: underline;
+}
+.todo-rollout {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.todo-rollout:hover {
+  text-decoration: underline;
+}
+.todo-count.todo-group {
+  font-weight: 400;
 }
 .template-sync {
   padding: 1px 10px;
@@ -135,7 +163,7 @@
 .template-not-read a:hover {
   text-decoration: underline;
 }
-.template :is(.template-state-word, .tl-dot, .tl-group, .todo-group, .template-sync, .template-not-read a):focus-visible {
+.template :is(.template-state-word, .tl-dot, .tl-group, .todo-group, .todo-rollout, .template-thread-link, .template-sync, .template-not-read a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }

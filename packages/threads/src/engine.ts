@@ -137,6 +137,7 @@ export class ThreadEngine<Tool> {
           ...(thread.title === undefined ? {} : { title: text(thread.title) }),
           ...(thread.subject === undefined ? {} : { subject: text(thread.subject) }),
           ...(thread.parent === undefined ? {} : { parent: text(thread.parent) }),
+          ...(thread.rollout === undefined ? {} : { rollout: thread.rollout }),
           ...(thread.startedOn === undefined ? {} : { startedOn: thread.startedOn }),
           ...(thread.accessMode === undefined ? {} : { accessMode: thread.accessMode }),
         },

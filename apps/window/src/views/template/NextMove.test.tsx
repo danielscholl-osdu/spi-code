@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { act } from "react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { setOpenSelection } from "../../app/navigation.js";
+import { threadStore } from "../../threads/store.js";
 import { dayClock } from "../../time.js";
 import { stateProjection } from "./states.test-helper.js";
 import { templateTab } from "./tab.test-helper.js";
@@ -12,6 +13,7 @@ import { templateTab } from "./tab.test-helper.js";
 const tab = templateTab(readFixture);
 const card = () => tab.container.querySelector<HTMLElement>(".template-next");
 const rows = () => tab.all("tr.todo-row:not(.todo-row--member)");
+const SHA = "7d269b57e9b114711a7de9d0052b5ae4fd261e97";
 const cells = (row: Element) => [...row.children].map(({ textContent }) => textContent);
 
 it("heads the card Next move, with one table of To do, Version, Link and Status", async () => {
@@ -99,8 +101,8 @@ it("gives a row not read the Evidence affordance in place of a link", async () =
 it("leads each row with its move, merge before review, and approved in green", async () => {
   await tab.inState("later");
   expect(rows().map(cells)).toEqual([
-    ["Merge 2 forks", "v2.1.0", "2 PRs", "approved · checks passed · 4 hours"],
-    ["Review 15 forks", "v2.1.0", "15 PRs", "review required · checks passed · 4 hours"],
+    ["Merge 2 forks ›", "v2.1.0", "2 PRs", "approved · checks passed · 4 hours"],
+    ["Review 15 forks ›", "v2.1.0", "15 PRs", "review required · checks passed · 4 hours"],
     ["osdu-spi", "release 2.2.0", "PR #319↗", "open 4 hours"],
   ]);
   expect(tab.text(".todo-verb")).toEqual(["Merge ", "Review "]);
@@ -185,18 +187,43 @@ it("reads the next sync as a chip, amber while it would undo work, with its reas
   expect(card()?.querySelector(".template-sync")).toBeNull();
 });
 
-it.each(["today", "after", "released", "later", "broke"] as const)(
-  "holds no button on %s but Ask about this and a group's own toggle",
-  async (name) => {
+it.each([
+  ["today", 1],
+  ["after", 0],
+  ["released", 0],
+  ["later", 1],
+  ["broke", 1],
+] as const)(
+  "holds no button on %s but the rollout's links and a group's own toggle",
+  async (name, links) => {
     await tab.inState(name);
     const buttons = tab.all("button", card() ?? tab.container);
-    expect(buttons.filter((button) => button.matches(".ask-about"))).toHaveLength(1);
+    expect(card()?.querySelector(".ask-about")).toBeNull();
+    expect(tab.text(".template-next .template-thread-link")).toEqual(
+      links ? ["Rollout 7d269b5 ›"] : [],
+    );
     expect(
-      buttons.every((button) => button.matches(".ask-about") || button.matches(".todo-group")),
+      buttons.every((button) =>
+        button.matches(".template-thread-link, .todo-rollout, .todo-group"),
+      ),
     ).toBe(true);
-    expect(card()?.querySelector(".ask-about")?.textContent).toBe("Ask");
   },
 );
+
+it("opens the rollout's thread from the card's link and from a forks-behind row", async () => {
+  const opened = vi.spyOn(threadStore.getState(), "openRollout").mockImplementation(() => {});
+  try {
+    await tab.inState("later");
+    await act(async () =>
+      card()?.querySelector<HTMLButtonElement>(".template-thread-link")?.click(),
+    );
+    await act(async () => rows()[1]?.querySelector<HTMLButtonElement>(".todo-rollout")?.click());
+    expect(opened.mock.calls.map(([sha]) => sha)).toEqual([SHA, SHA]);
+    expect(tab.all(".todo-row--member")).toHaveLength(0);
+  } finally {
+    opened.mockRestore();
+  }
+});
 
 it("marks the card for the rollout's selection, and opens no popover", async () => {
   await tab.inState("today");
