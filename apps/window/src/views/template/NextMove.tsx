@@ -23,11 +23,30 @@ function statusTone(row: TodoRow): "failed" | "verifying" | "warn" | "quiet" {
   return "quiet";
 }
 
+/** The status, with the words that lead it set apart: approved in green, review required plain. */
+function Words({ row }: { row: TodoRow }) {
+  const status = plainTitle(row.status);
+  const lead = row.lead && plainTitle(row.lead.words);
+  if (!row.lead || !lead || !status.startsWith(lead)) return <>{status}</>;
+  return (
+    <>
+      <span className="todo-lead" data-tone={row.lead.tone}>
+        {lead}
+      </span>
+      {status.slice(lead.length)}
+    </>
+  );
+}
+
 function StatusWords({ row }: { row: TodoRow }) {
   const now = useNow(60_000);
   return (
-    <span className="todo-status" data-tone={statusTone(row)}>
-      {plainTitle(row.status)}
+    <span
+      className="todo-status"
+      data-tone={statusTone(row)}
+      title={row.hover?.split("\n").map(plainTitle).join("\n")}
+    >
+      <Words row={row} />
       {row.since && (
         <>
           {/\s/.test(row.status) ? " · " : " "}
@@ -56,6 +75,15 @@ function Mark({ row }: { row: TodoRow }) {
   );
 }
 
+function Name({ row }: { row: TodoRow }) {
+  return (
+    <>
+      {row.verb && <span className="todo-verb">{row.verb} </span>}
+      {row.name}
+    </>
+  );
+}
+
 function Row({ row, at }: { row: TodoRow; at: number }) {
   const [open, setOpen] = useState(false);
   const members = row.kind === "group" ? (row.members ?? []) : [];
@@ -72,13 +100,13 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
                 aria-expanded={open}
                 onClick={() => setOpen(!open)}
               >
-                {row.name}
+                <Name row={row} />
                 <span className="todo-chevron" aria-hidden="true">
                   <Icon name="chevR" size={13} stroke={2.25} />
                 </span>
               </button>
             ) : (
-              row.name
+              <Name row={row} />
             )}
           </span>
         </th>
@@ -100,14 +128,14 @@ function Row({ row, at }: { row: TodoRow; at: number }) {
         </td>
       </tr>
       {open &&
-        members.map(({ service, version, link }) => (
+        members.map(({ service, version, link, note }) => (
           <tr className="todo-row todo-row--member" key={service} data-member={service}>
             <th scope="row">
               <span className="todo-name">{service}</span>
             </th>
             <td>{version && <code>{version}</code>}</td>
             <td className="todo-link">{link && <LinkPill link={link} />}</td>
-            <td />
+            <td>{note && <span className="todo-status">{plainTitle(note)}</span>}</td>
           </tr>
         ))}
     </>

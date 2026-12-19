@@ -467,7 +467,7 @@ describe("Next move", () => {
     row: { service, pr: { createdAt } as PrFact },
   });
 
-  test("forks behind from one node with the same words are one row that opens", () => {
+  test("forks behind from one node with the same move are one row that opens, merge before review", () => {
     const forks = [
       open("partition", 270, ["needs review"], "2026-12-15T08:05:00Z"),
       open("legal", 142, ["needs review"], "2026-12-15T08:01:00Z"),
@@ -480,12 +480,25 @@ describe("Next move", () => {
     );
     expect(built.todo.rows).toEqual([
       {
+        kind: "fork",
+        verb: "Merge",
+        name: "file",
+        version: sha("v2").slice(0, 7),
+        tone: "behind",
+        status: "approved · checks passed",
+        lead: { words: "approved", tone: "ok" },
+        link: { kind: "pr", label: "PR #133", url: pr(133, "file").url },
+        since: "2026-12-15T08:03:00Z",
+      },
+      {
         kind: "group",
+        verb: "Review",
         links: "2 PRs",
         name: "2 forks",
         version: "v2.0.0",
         tone: "behind",
-        status: "checks passed · review required",
+        status: "review required · checks passed",
+        lead: { words: "review required", tone: "plain" },
         since: "2026-12-15T08:01:00Z",
         members: [
           {
@@ -509,16 +522,64 @@ describe("Next move", () => {
         link: { kind: "pr", label: "PR #156", url: pr(156, "schema").url },
         since: "2026-12-15T08:02:00Z",
       },
-      {
-        kind: "fork",
-        name: "file",
-        version: sha("v2").slice(0, 7),
-        tone: "behind",
-        status: "checks passed · approved",
-        link: { kind: "pr", label: "PR #133", url: pr(133, "file").url },
-        since: "2026-12-15T08:03:00Z",
-      },
     ]);
+  });
+
+  test("15 to review and 2 approved read as Review 15 forks and Merge 2 forks, merge first", () => {
+    const review = Array.from({ length: 15 }, (_, at) =>
+      open(`r${at}`, 100 + at, ["needs review"], "2026-12-18T22:00:00Z"),
+    );
+    const approved = ["a0", "a1"].map((service, at) =>
+      open(service, 200 + at, ["mergeability not read"], "2026-12-18T23:00:00Z"),
+    );
+    const forks = [...review, ...approved];
+    const built = build(
+      forks.map(({ fork: entry }) => entry),
+      { rows: forks.map(({ row }) => row) },
+    );
+    expect(
+      built.todo.rows.map(({ verb, name, status, lead, hover }) => [
+        verb,
+        name,
+        status,
+        lead?.tone,
+        hover,
+      ]),
+    ).toEqual([
+      [
+        "Merge",
+        "2 forks",
+        "approved · checks passed",
+        "ok",
+        "a0: mergeability not read\na1: mergeability not read",
+      ],
+      ["Review", "15 forks", "review required · checks passed", "plain", undefined],
+    ]);
+    expect(built.todo.rows[0]?.members?.map(({ service, note }) => [service, note])).toEqual([
+      ["a0", "mergeability not read"],
+      ["a1", "mergeability not read"],
+    ]);
+  });
+
+  test("a hold only some forks of a move have stays off the row and on their own lines", () => {
+    const forks = [
+      open("one", 1, ["needs review", "behind main"], "2026-12-18T22:00:00Z"),
+      open("two", 2, ["needs review", "behind main", "conflicts"], "2026-12-18T22:00:00Z"),
+      open("three", 3, ["checks running: Validation", "needs review"], "2026-12-18T22:00:00Z"),
+      open("solo", 4, ["mergeability not read"], "2026-12-18T22:00:00Z"),
+    ];
+    const built = build(
+      forks.map(({ fork: entry }) => entry),
+      { rows: forks.map(({ row }) => row) },
+    );
+    expect(
+      built.todo.rows.map(({ verb, name, status, hover }) => [verb, name, status, hover]),
+    ).toEqual([
+      ["Merge", "solo", "approved · checks passed", "mergeability not read"],
+      ["Review", "2 forks", "review required · checks passed · behind main", "two: conflicts"],
+      ["Review", "three", "review required · checks running", undefined],
+    ]);
+    expect(built.todo.rows[1]?.members?.map(({ note }) => note)).toEqual([undefined, "conflicts"]);
   });
 
   test("a fork with no PR says when the next sync opens one, and the release PR comes last", () => {
@@ -564,7 +625,11 @@ describe("Next move", () => {
 
   test.each([
     [["checks not green", "needs review"], {}, "checks not green · review required"],
-    [["not read", "own diff"], {}, "checks passed · approved"],
+    [["not read", "own diff"], {}, "approved · checks passed"],
+    [["changes requested"], {}, "checks passed · changes requested"],
+    [["needs review"], {}, "review required · checks passed"],
+    [["fails Validation", "needs review"], {}, "checks failing · review required"],
+    [["conflicts"], {}, "checks passed · approved · conflicts"],
     [
       ["merge blocked", "held by policy"],
       {},
@@ -668,8 +733,8 @@ test("the live 10 December rollout projects a timeline and rows the contract acc
   expect(
     projection.todo?.rows.map(({ kind, name, version, status }) => [kind, name, version, status]),
   ).toEqual([
-    ["group", "13 forks", chain.marker.slice(0, 7), "checks passed · review required"],
-    ["fork", "secret", "secret-", "checks passed · review required"],
+    ["group", "13 forks", chain.marker.slice(0, 7), "review required · checks passed"],
+    ["fork", "secret", "secret-", "review required · checks passed"],
     ["release", "osdu-spi", "release 2.1.0", "open"],
   ]);
 });

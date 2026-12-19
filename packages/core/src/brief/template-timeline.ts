@@ -29,18 +29,26 @@ export interface TemplateTimeline {
   unread?: string;
 }
 
+type Verb = "Merge" | "Review";
+
 export interface TodoRow {
   kind: "fork" | "group" | "release";
+  /** The move an open PR waits on, written before the name. */
+  verb?: Verb;
   name: string;
   version?: string;
   tone: "failed" | "not-read" | "behind" | "verifying" | "release";
   link?: Link;
   status: string;
+  /** The words that open the status and how they read. */
+  lead?: { words: string; tone: "ok" | "plain" };
+  /** Holds the status leaves out, one a line. */
+  hover?: string;
   since?: string;
   opens?: string;
   /** A group's links as one count, as `17 PRs`. */
   links?: string;
-  members?: { service: string; version?: string; link?: Link }[];
+  members?: { service: string; version?: string; link?: Link; note?: string }[];
 }
 
 export interface TemplateTodo {
@@ -339,23 +347,39 @@ const OWN_PROOF: readonly string[] = Object.freeze([
   "not the sync branch",
 ]);
 
-/** What an open template PR waits on, in the fewest words: its checks, its review, then every other hold. */
-function prStatus(fork: RolloutFork): string {
+// GitHub works mergeability out only when asked, so a fresh read often lacks it.
+const UNASKED = "mergeability not read";
+
+/** What an open template PR waits on: its move when it has one, else its checks, its review, then every other hold. */
+interface PrRead {
+  status: string;
+  verb?: Verb;
+  /** What the move's rows share: the move's own words and its checks word. */
+  words?: string;
+  /** Holds beyond the move's words. */
+  holds?: string[];
+}
+
+function prRead(fork: RolloutFork): PrRead {
   if (!fork.carries)
-    return fork.note?.startsWith("PR carries") ? fork.note : "PR carries an older template";
+    return { status: fork.note?.startsWith("PR carries") ? fork.note : "PR carries an older template" };
   const gates = fork.gates;
-  const checked = CHECKS.find(([matches]) => gates.some(matches));
+  const checks = CHECKS.find(([matches]) => gates.some(matches))?.[1] ?? "checks passed";
   const review = gates.find((gate) => REVIEW[gate]);
-  const rest = gates.filter(
-    (gate) =>
-      gate !== review && !OWN_PROOF.includes(gate) && !CHECKS.some(([matches]) => matches(gate)),
-  );
-  return [
-    checked?.[1] ?? "checks passed",
-    review ? REVIEW[review] : "approved",
-    ...rest,
+  const rest = [
+    ...gates.filter(
+      (gate) =>
+        gate !== review && !OWN_PROOF.includes(gate) && !CHECKS.some(([matches]) => matches(gate)),
+    ),
     ...(fork.merge.text === "env" ? ["environment held"] : []),
-  ].join(" · ");
+  ];
+  const reviewWords = review ? REVIEW[review] : "approved";
+  const status = [checks, reviewWords, ...rest].join(" · ");
+  if (review === "needs review" && (checks === "checks passed" || checks === "checks running"))
+    return { status, verb: "Review", words: `${reviewWords} · ${checks}`, holds: rest };
+  if (!review && checks === "checks passed" && rest.every((gate) => gate === UNASKED))
+    return { status, verb: "Merge", words: `approved · ${checks}`, holds: rest };
+  return { status };
 }
 
 const VERIFY_WORDS = Object.freeze({
@@ -408,10 +432,11 @@ function forkRow(one: Standing, rollout: RolloutModel | undefined): TodoRow {
     };
   }
   if (fork.pr) {
+    const read = prRead(fork);
     return {
       ...base,
       tone: "behind",
-      status: prStatus(fork),
+      status: read.status,
       link: prLink(fork.pr),
       ...(row?.pr ? { since: row.pr.createdAt } : {}),
     };
@@ -445,6 +470,68 @@ function releaseRow(pr: PrFact, next: string | undefined): TodoRow {
 }
 
 const URGENCY: readonly TodoRow["tone"][] = Object.freeze(["failed", "not-read", "behind", "verifying", "release"]);
+const MOVES: readonly (Verb | undefined)[] = Object.freeze(["Merge", "Review", undefined]);
+
+interface Behind {
+  node: string | undefined;
+  read: PrRead | undefined;
+  members: { row: TodoRow; holds: string[] }[];
+}
+
+/** One row for forks behind from one node: a move's row names the holds all share and leaves the rest to each fork's line. */
+function behindRow({ node, read, members }: Behind, first: TodoRow): TodoRow {
+  const verb = read?.verb;
+  const shared = verb
+    ? (members[0]?.holds ?? []).filter(
+        (hold) => hold !== UNASKED && members.every(({ holds }) => holds.includes(hold)),
+      )
+    : [];
+  const noteOf = (holds: string[]) => holds.filter((hold) => !shared.includes(hold)).join(" · ");
+  const moved = verb
+    ? {
+        verb,
+        status: [read?.words, ...shared].join(" · "),
+        lead:
+          verb === "Merge"
+            ? { words: "approved", tone: "ok" as const }
+            : { words: "review required", tone: "plain" as const },
+      }
+    : {};
+  if (members.length === 1) {
+    const note = verb ? noteOf(members[0]?.holds ?? []) : "";
+    return { ...first, ...moved, ...(note ? { hover: note } : {}) };
+  }
+  const since = members.flatMap(({ row }) => (row.since ? [row.since] : [])).sort()[0];
+  const version = node ?? first.version;
+  const listed = members.map(({ row, holds }) => {
+    const note = verb ? noteOf(holds) : "";
+    return {
+      service: row.name,
+      ...(row.version ? { version: row.version } : {}),
+      ...(row.link ? { link: row.link } : {}),
+      ...(note ? { note } : {}),
+    };
+  });
+  const hover = listed.flatMap(({ service, note }) => (note ? [`${service}: ${note}`] : [])).join("\n");
+  return {
+    kind: "group",
+    ...(verb ? { verb } : {}),
+    name: `${members.length} forks`,
+    ...(version ? { version } : {}),
+    tone: "behind",
+    status: first.status,
+    ...moved,
+    ...(hover ? { hover } : {}),
+    ...(since ? { since } : {}),
+    ...(first.opens ? { opens: first.opens } : {}),
+    ...(members.every(({ row }) => row.link?.kind === "pr")
+      ? { links: plural(members.length, "PR") }
+      : members.some(({ row }) => row.link)
+        ? { links: plural(members.filter(({ row }) => row.link).length, "link") }
+        : {}),
+    members: listed,
+  };
+}
 
 function todoOf(
   rollout: RolloutModel | undefined,
@@ -453,8 +540,8 @@ function todoOf(
   nodeOf: (service: string) => string | undefined,
 ): TemplateTodo {
   const rows: TodoRow[] = [];
-  // Forks behind from one node of the line with the same words are one row that opens.
-  const behind = new Map<string, { node: string | undefined; rows: TodoRow[] }>();
+  // Forks behind from one node of the line with the same move, or else the same words, are one row that opens.
+  const behind = new Map<string, Behind>();
   for (const one of standings) {
     if (one.tone === "current") continue;
     const row = forkRow(one, rollout);
@@ -463,42 +550,23 @@ function todoOf(
       continue;
     }
     const node = nodeOf(one.service);
-    const key = [node ?? row.version, row.status, row.opens ?? "", row.link?.kind ?? ""].join("\0");
-    const group = behind.get(key) ?? { node, rows: [] };
-    group.rows.push(row);
+    const read = one.fork?.pr ? prRead(one.fork) : undefined;
+    const said = read?.verb ? [read.verb, read.words] : [row.status, row.opens ?? ""];
+    const key = [node ?? row.version, ...said, row.link?.kind ?? ""].join("\0");
+    const group = behind.get(key) ?? { node, read, members: [] };
+    group.members.push({ row, holds: read?.holds ?? [] });
     behind.set(key, group);
   }
-  for (const { node, rows: members } of behind.values()) {
-    const [first] = members;
-    if (!first) continue;
-    if (members.length === 1) {
-      rows.push(first);
-      continue;
-    }
-    const since = members.flatMap((member) => (member.since ? [member.since] : [])).sort()[0];
-    const version = node ?? first.version;
-    rows.push({
-      kind: "group",
-      name: `${members.length} forks`,
-      ...(version ? { version } : {}),
-      tone: "behind",
-      status: first.status,
-      ...(since ? { since } : {}),
-      ...(first.opens ? { opens: first.opens } : {}),
-      ...(members.every(({ link }) => link?.kind === "pr")
-        ? { links: plural(members.length, "PR") }
-        : members.some(({ link }) => link)
-          ? { links: plural(members.filter(({ link }) => link).length, "link") }
-          : {}),
-      members: members.map((member) => ({
-        service: member.name,
-        ...(member.version ? { version: member.version } : {}),
-        ...(member.link ? { link: member.link } : {}),
-      })),
-    });
+  for (const group of behind.values()) {
+    const first = group.members[0]?.row;
+    if (first) rows.push(behindRow(group, first));
   }
   if (template.releasePr) rows.push(releaseRow(template.releasePr, template.next));
-  rows.sort((a, b) => URGENCY.indexOf(a.tone) - URGENCY.indexOf(b.tone));
+  rows.sort(
+    (a, b) =>
+      URGENCY.indexOf(a.tone) - URGENCY.indexOf(b.tone) ||
+      MOVES.indexOf(a.verb) - MOVES.indexOf(b.verb),
+  );
   // Fleet Release is the move only while a fork that is on latest has no release yet.
   if (rows.length > 0 || rollout?.next !== "release" || rollout.released >= rollout.total)
     return { rows };

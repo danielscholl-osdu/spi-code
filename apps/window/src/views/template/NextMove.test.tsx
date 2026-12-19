@@ -20,7 +20,7 @@ it("heads the card Next move, with one table of To do, Version, Link and Status"
   expect(card()?.querySelector("h2")?.textContent).toBe("Next move");
   expect(tab.text(".template-next thead th")).toEqual(["To do", "Version", "Link", "Status"]);
   expect(rows().map(cells)).toEqual([
-    ["indexer-queue", "58ac171", "PR #114↗", "checks passed · review required · 6 days"],
+    ["Review indexer-queue", "58ac171", "PR #114↗", "review required · checks passed · 6 days"],
     ["osdu-spi", "release 2.1.0", "PR #309↗", "open 15 days"],
   ]);
 });
@@ -96,14 +96,38 @@ it("gives a row not read the Evidence affordance in place of a link", async () =
   expect(gap?.getAttribute("href")).toMatch(/^#evidence/);
 });
 
-it("opens a group row to its members, each with its commit and its PR", async () => {
+it("leads each row with its move, merge before review, and approved in green", async () => {
   await tab.inState("later");
-  const [group] = stateProjection("later").todo.rows;
   expect(rows().map(cells)).toEqual([
-    ["17 forks", "v2.1.0", "17 PRs", "checks passed · review required · 4 hours"],
+    ["Merge 2 forks", "v2.1.0", "2 PRs", "approved · checks passed · 4 hours"],
+    ["Review 15 forks", "v2.1.0", "15 PRs", "review required · checks passed · 4 hours"],
     ["osdu-spi", "release 2.2.0", "PR #319↗", "open 4 hours"],
   ]);
-  const toggle = rows()[0]?.querySelector<HTMLButtonElement>("button.todo-group");
+  expect(tab.text(".todo-verb")).toEqual(["Merge ", "Review "]);
+  expect(
+    tab.all(".todo-lead").map(({ dataset, textContent }) => [dataset.tone, textContent]),
+  ).toEqual([
+    ["ok", "approved"],
+    ["plain", "review required"],
+  ]);
+});
+
+it("keeps a hold only some forks have off the status, in the hover and on their own lines", async () => {
+  await tab.inState("later");
+  const [merge] = stateProjection("later").todo.rows;
+  const status = rows()[0]?.querySelector<HTMLElement>(".todo-status");
+  expect(status?.textContent).not.toContain("mergeability");
+  expect(status?.title).toBe(merge?.hover);
+  await act(async () => rows()[0]?.querySelector<HTMLButtonElement>("button.todo-group")?.click());
+  expect(
+    tab.all(".todo-row--member").map((row) => row.querySelector(".todo-status")?.textContent),
+  ).toEqual(merge?.members?.map(({ note }) => note));
+});
+
+it("opens a group row to its members, each with its commit and its PR", async () => {
+  await tab.inState("later");
+  const group = stateProjection("later").todo.rows[1];
+  const toggle = rows()[1]?.querySelector<HTMLButtonElement>("button.todo-group");
   expect(toggle?.getAttribute("aria-expanded")).toBe("false");
   expect(tab.all(".todo-row--member")).toHaveLength(0);
   await act(async () => toggle?.click());
@@ -118,7 +142,7 @@ it("opens a group row to its members, each with its commit and its PR", async ()
   expect(members.map((row) => row.querySelector<HTMLAnchorElement>("a.kit-link")?.href)).toEqual(
     group?.members?.map(({ link }) => link?.url),
   );
-  expect(members[0]?.previousElementSibling).toBe(rows()[0]);
+  expect(members[0]?.previousElementSibling).toBe(rows()[1]);
   await act(async () => toggle?.click());
   expect(tab.all(".todo-row--member")).toHaveLength(0);
 });

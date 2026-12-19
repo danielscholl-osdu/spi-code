@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Template Next move: the move leads the row</title><style>
+:root{--card:#fff;--border:#e4e4e7;--muted-foreground:#52525b;--radius:10px;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#27272a;background:#f4f4f5;padding:24px;max-width:760px}
+:root{--teal:#1d7a6c;--amber:#94560a;--amber-s:color-mix(in srgb,#e0a63a 22%,transparent)}
+.lbl{font-size:12px;font-weight:600;color:var(--muted-foreground);margin:0 0 6px 2px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px 6px;margin-bottom:18px}
+.head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.head h4{margin:0;font-size:12px;letter-spacing:.12em;font-weight:600;color:var(--muted-foreground);flex:1}
+.chip{font-size:12px;font-weight:600;color:var(--amber);background:var(--amber-s);border-radius:999px;padding:3px 10px}
+.ask{font-size:12px;border:1px solid var(--border);border-radius:999px;padding:2px 9px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:600;font-size:12px;color:var(--muted-foreground);padding:8px 8px 8px 0;border-bottom:1px solid var(--border)}
+td{padding:11px 8px 11px 0;border-bottom:1px solid var(--border);vertical-align:middle;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);margin-right:8px;vertical-align:middle}
+.todo{font-weight:600}.todo .chev{color:var(--muted-foreground);font-weight:400;margin-left:4px}
+.verb{color:var(--amber)}
+.mono{font-family:var(--font-mono);font-size:12px}
+.muted{color:var(--muted-foreground)}
+.pill{color:var(--teal);border:1px solid var(--teal);border-radius:999px;padding:1px 8px;font-size:12px}
+.lead{font-weight:600}
+.ok{color:var(--teal)}
+.diff{background:color-mix(in srgb,#e0a63a 30%,transparent);border-radius:3px;padding:0 2px}
+.note{font-size:12px;color:var(--muted-foreground);margin:-10px 0 18px 2px}
+</style></head><body>
+
+<div class="lbl">Now</div>
+<div class="card">
+  <div class="head"><h4>NEXT MOVE</h4><span class="chip">Next sync Sun 02:00</span><span class="ask">Ask</span></div>
+  <table>
+    <tr><th>To do</th><th>Version</th><th>Link</th><th>Status</th></tr>
+    <tr><td class="todo"><span class="dot"></span>15 forks<span class="chev">›</span></td><td class="mono">831a536</td><td>15 PRs</td><td>checks passed · <span class="diff">review required</span> · 10 hours</td></tr>
+    <tr><td class="todo"><span class="dot"></span>2 forks<span class="chev">›</span></td><td class="mono">831a536</td><td>2 PRs</td><td>checks passed · <span class="diff">approved</span> · mergeability not read · 9 hours</td></tr>
+    <tr><td class="todo">◇ osdu-spi</td><td class="mono">release 2.1.0</td><td><span class="pill">PR #309 ↗</span></td><td>open 18 days</td></tr>
+  </table>
+</div>
+<div class="note">The only difference is the highlighted word, in the middle of each status line.</div>
+
+<div class="lbl">Proposed</div>
+<div class="card">
+  <div class="head"><h4>NEXT MOVE</h4><span class="chip">Next sync Sun 02:00</span><span class="ask">Ask</span></div>
+  <table>
+    <tr><th>To do</th><th>Version</th><th>Link</th><th>Status</th></tr>
+    <tr><td class="todo"><span class="dot"></span><span class="verb">Merge</span> 2 forks<span class="chev">›</span></td><td class="mono">831a536</td><td>2 PRs</td><td><span class="lead ok">approved</span> <span class="muted">· checks passed · 9 hours</span></td></tr>
+    <tr><td class="todo"><span class="dot"></span><span class="verb">Review</span> 15 forks<span class="chev">›</span></td><td class="mono">831a536</td><td>15 PRs</td><td><span class="lead">review required</span> <span class="muted">· checks passed · 10 hours</span></td></tr>
+    <tr><td class="todo">◇ osdu-spi</td><td class="mono">release 2.1.0</td><td><span class="pill">PR #309 ↗</span></td><td>open 18 days</td></tr>
+  </table>
+</div>
+<div class="note">The action leads the row, merge sorts above review, the gate that differs leads Status, and "mergeability not read" moves to hover unless it lasts past one sweep.</div>
+
+</body></html>

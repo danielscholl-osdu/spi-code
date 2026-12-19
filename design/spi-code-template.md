@@ -60,6 +60,19 @@ Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, 
 
 Forks behind from one node with the same words are one row, `17 forks`, that opens to list each fork with its commit and PR. A fork whose words differ keeps its own row. A fork that waits on the environment says so in its status. Rows do not open in place.
 
+### T23. The move leads the row
+
+Settled 2026-12-19 in [this mock](spi-code-template-next-move.html), after 15 forks to review and 2 approved on one commit read as two rows that differed only in the middle of their Status. Where it disagrees with T22, it wins.
+
+An open PR that carries the target names its move before its name, in To do:
+
+| Move | When | To do | Status |
+|---|---|---|---|
+| Merge | approved, checks passed, and no hold but `mergeability not read` | `Merge 2 forks`, `Merge partition` | `approved · checks passed`, `approved` in green |
+| Review | review required, checks passed or running | `Review 15 forks`, `Review partition` | `review required · checks passed`, or `· checks running` |
+
+Forks behind from one node with the same move and the same checks word are one row: a hold only some of them have does not split it. Status names the holds every member shares; a hold only some have is written on that fork's line when the row opens, and in the row's hover. `mergeability not read` never reaches the Status words, since GitHub works mergeability out only when it is asked: it is in the hover, and the fork still reads Merge. Among behind rows Merge comes first, then Review, then the rest. Every other row keeps T22's words and grouping.
+
 With no row and the forks still to release, the card says `Release the forks`, how many are on latest and how many have released, and links Fleet Release. It replaces "Nothing ready yet".
 
 ### T23. osdu-spi's table is flat

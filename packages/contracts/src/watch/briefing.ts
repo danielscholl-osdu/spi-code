@@ -623,11 +623,17 @@ export const TemplateProjectionSchema = z.strictObject({
       rows: z.array(
         z.strictObject({
           kind: z.enum(["fork", "group", "release"]),
+          /** The move an open PR waits on, written before the name. */
+          verb: z.enum(["Merge", "Review"]).optional(),
           name: z.string(),
           version: z.string().optional(),
           tone: z.enum(["failed", "not-read", "behind", "verifying", "release"]),
           link: LinkSchema.optional(),
           status: z.string(),
+          /** The words that open the status and how they read: approved in green. */
+          lead: z.strictObject({ words: z.string(), tone: z.enum(["ok", "plain"]) }).optional(),
+          /** Holds the status leaves out, one a line, for the row's hover. */
+          hover: z.string().optional(),
           /** When the status began, for the window to write its age. */
           since: ObservedAtSchema.optional(),
           /** When the next sync opens this fork's PR, for the window to write in local time. */
@@ -641,6 +647,8 @@ export const TemplateProjectionSchema = z.strictObject({
                 service: IdentifierSchema,
                 version: z.string().optional(),
                 link: LinkSchema.optional(),
+                /** A hold this fork has that the group's status leaves out. */
+                note: z.string().optional(),
               }),
             )
             .optional(),

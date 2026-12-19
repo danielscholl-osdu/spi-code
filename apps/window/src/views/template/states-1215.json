@@ -226,6 +226,7 @@
         "rows": [
           {
             "kind": "fork",
+            "verb": "Review",
             "name": "indexer-queue",
             "version": "58ac171",
             "tone": "behind",
@@ -234,8 +235,12 @@
               "label": "PR #114",
               "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/114"
             },
-            "status": "checks passed · review required",
-            "since": "2026-12-09T09:20:00.000Z"
+            "status": "review required · checks passed",
+            "since": "2026-12-09T09:20:00.000Z",
+            "lead": {
+              "words": "review required",
+              "tone": "plain"
+            }
           },
           {
             "kind": "release",
@@ -954,11 +959,54 @@
         "rows": [
           {
             "kind": "group",
-            "name": "17 forks",
+            "verb": "Merge",
+            "name": "2 forks",
             "version": "v2.1.0",
             "tone": "behind",
-            "status": "checks passed · review required",
+            "status": "approved · checks passed",
+            "lead": {
+              "words": "approved",
+              "tone": "ok"
+            },
+            "hover": "notification: mergeability not read\nregister: mergeability not read",
             "since": "2026-12-15T13:40:00.000Z",
+            "links": "2 PRs",
+            "members": [
+              {
+                "service": "notification",
+                "version": "1abbfc6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #29",
+                  "url": "https://github.com/Azure/osdu-spi-notification/pull/29"
+                },
+                "note": "mergeability not read"
+              },
+              {
+                "service": "register",
+                "version": "1abbfc6",
+                "link": {
+                  "kind": "pr",
+                  "label": "PR #30",
+                  "url": "https://github.com/Azure/osdu-spi-register/pull/30"
+                },
+                "note": "mergeability not read"
+              }
+            ]
+          },
+          {
+            "kind": "group",
+            "verb": "Review",
+            "name": "15 forks",
+            "version": "v2.1.0",
+            "tone": "behind",
+            "status": "review required · checks passed",
+            "lead": {
+              "words": "review required",
+              "tone": "plain"
+            },
+            "since": "2026-12-15T13:40:00.000Z",
+            "links": "15 PRs",
             "members": [
               {
                 "service": "partition",
@@ -1094,27 +1142,8 @@
                   "label": "PR #31",
                   "url": "https://github.com/Azure/osdu-spi-dataset/pull/31"
                 }
-              },
-              {
-                "service": "notification",
-                "version": "1abbfc6",
-                "link": {
-                  "kind": "pr",
-                  "label": "PR #29",
-                  "url": "https://github.com/Azure/osdu-spi-notification/pull/29"
-                }
-              },
-              {
-                "service": "register",
-                "version": "1abbfc6",
-                "link": {
-                  "kind": "pr",
-                  "label": "PR #30",
-                  "url": "https://github.com/Azure/osdu-spi-register/pull/30"
-                }
               }
-            ],
-            "links": "17 PRs"
+            ]
           },
           {
             "kind": "release",

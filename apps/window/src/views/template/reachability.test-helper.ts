@@ -170,11 +170,18 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
       const tr = `.template-next .todo-row[data-row="${at}"]`;
       add(`${pointer}/kind`, row.kind, tr, { attribute: "data-kind" });
       add(`${pointer}/tone`, row.tone, tr, { attribute: "data-tone" });
-      add(`${pointer}/name`, row.name, `${tr} .todo-name`);
+      add(`${pointer}/name`, row.name, `${tr} .todo-name`, { contains: true });
+      if (row.verb) add(`${pointer}/verb`, row.verb, `${tr} .todo-verb`, { contains: true });
       if (row.version) add(`${pointer}/version`, row.version, `${tr} > td:nth-child(2) code`);
       link(`${pointer}/link`, row.link, `${tr} .todo-link a.kit-link`);
       if (row.links) add(`${pointer}/links`, row.links, `${tr} .todo-count`);
       add(`${pointer}/status`, plainTitle(row.status), `${tr} .todo-status`, { contains: true });
+      if (row.lead) {
+        add(`${pointer}/lead/words`, plainTitle(row.lead.words), `${tr} .todo-lead`);
+        add(`${pointer}/lead/tone`, row.lead.tone, `${tr} .todo-lead`, { attribute: "data-tone" });
+      }
+      if (row.hover)
+        add(`${pointer}/hover`, row.hover, `${tr} .todo-status`, { attribute: "title" });
       if (row.since)
         add(`${pointer}/since`, row.since, `${tr} .todo-status time[title]`, {
           attribute: "dateTime",
@@ -199,6 +206,8 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
         add(`${held}/service`, member.service, line, { attribute: "data-member" }, opened);
         if (member.version) add(`${held}/version`, member.version, `${line} code`, {}, opened);
         link(`${held}/link`, member.link, `${line} a.kit-link`, opened);
+        if (member.note)
+          add(`${held}/note`, plainTitle(member.note), `${line} .todo-status`, {}, opened);
       });
     });
     if (todo?.idle) {

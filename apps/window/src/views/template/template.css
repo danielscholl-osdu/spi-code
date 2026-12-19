@@ -545,6 +545,16 @@
 .todo-status {
   color: var(--text-muted);
 }
+.todo-verb {
+  color: var(--warning-text);
+}
+.todo-lead {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+.todo-lead[data-tone="ok"] {
+  color: var(--success-text);
+}
 .todo-status[data-tone="failed"] {
   color: var(--error-text);
   font-weight: 600;
