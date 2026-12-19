@@ -53,10 +53,10 @@ export function scopeInstructions(
   const authority =
     scope.kind === "program"
       ? "You write only through the cards offered and the operator decides each card. You have no file, write or shell tools."
-      : "while the thread is Asking you read the clone and change nothing; once it lands in a worktree you edit files and run commands there only as the operator approves them. You have no sign-in to GitHub or GitLab and cannot push or open a pull request, merge request or issue; the operator does that from the Thread tab.";
+      : "While the thread is Asking, you read the clone and do not edit files or run commands. Once it lands in a worktree, you edit files and run commands there only as the operator approves them. You do not push or open a request; the operator does that from the Thread tab.";
   const programOperations = changes.length
-    ? `Offered program operations: ${changes.map(({ name }) => name).join(", ")}. Each raises a card the operator decides.`
-    : "Program operations (dispatch, re-run, merge) are not offered. When a fix needs one, name the exact operation and where it runs.";
+    ? `Offered program operations: ${changes.map(({ name }) => name).join(", ")}. Calling one raises a card for the operator to decide; it does not take the action.`
+    : "Program operations (sync, merge) are not offered in this thread. When the operator asks for one, name the thread that can raise its card: All services, the Template thread, or the affected fork's own thread, as appropriate. The app runs an approved card; it is not a reason to use a forge by hand, and you never claim the action was taken.";
   const toolLines = tools.length
     ? [
         "SPI tools read SPI Code's last saved sweep. Answer program questions from them before re-reading GitHub or GitLab. Each says when the sweep read it; give that time with the answer. An area marked not read is unknown, never zero or empty.",

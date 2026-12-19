@@ -44,7 +44,7 @@ describe("scope instructions", () => {
     expect(program).toContain("changes no code");
     expect(program).toContain("You write only through the cards offered");
     expect(program).toContain("no file, write or shell tools");
-    expect(service).toContain("once it lands in a worktree you edit files and run commands");
+    expect(service).toContain("Once it lands in a worktree, you edit files and run commands");
   });
 
   it("list exactly the SPI tools offered, and the fleet they are given", () => {
@@ -56,6 +56,29 @@ describe("scope instructions", () => {
     expect(narrowed).toContain(scopes.lookup(first.id)?.title ?? first.id);
     const retired = scopes.lookup(second.id);
     expect(retired?.kind === "service" && narrowed.includes(retired.origin.repo)).toBe(false);
+  });
+
+  it("tells a thread without change tools where an operator can raise a card", () => {
+    const instructions = prepare("environment");
+    expect(instructions).toContain(
+      "Program operations (sync, merge) are not offered in this thread. When the operator asks for one, name the thread that can raise its card: All services, the Template thread, or the affected fork's own thread, as appropriate. The app runs an approved card; it is not a reason to use a forge by hand, and you never claim the action was taken.",
+    );
+    expect(instructions).not.toContain("You have no sign-in");
+  });
+
+  it("does not describe an offered card tool as changing nothing", () => {
+    const instructions = prepare("template", [
+      ...tools,
+      {
+        name: "sync_template",
+        description: "Raise a Sync Template card.",
+        tier: "Change",
+      },
+    ]);
+    expect(instructions).toContain(
+      "Offered program operations: sync_template. Calling one raises a card for the operator to decide; it does not take the action.",
+    );
+    expect(instructions).not.toContain("change nothing");
   });
 });
 
