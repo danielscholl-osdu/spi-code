@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { Card } from "@spi-code/contracts";
 import type { Exec, ExecOptions, LaneLoad } from "@spi-code/core";
 import type { CardStore, IntentInput, IntentWriter } from "./store.js";
 
@@ -18,14 +19,16 @@ export interface AdmissionOptions {
 
 export type TemplateBorrow = "borrows" | "no borrow" | "no run" | "unread";
 export type TemplateWriteBinding =
-  | { reason: string }
-  | { intent: IntentInput; borrow: TemplateBorrow };
+  | { kind: "unread" | "false"; reason: string }
+  | { kind: "holds"; intent: IntentInput; borrow: TemplateBorrow };
+
+const borrowsLane = (borrow: TemplateBorrow) => borrow !== "no borrow" && borrow !== "no run";
 
 const admissions = new WeakMap<AdmissionOptions["cards"], Promise<void>>();
 const BINDING_TIMEOUT_MS = 60_000;
 
 function laneRoom({ load, observedAt }: AdmissionLanes, charges: string[]) {
-  if (load?.cap === null) return "no lane cap set";
+  if (load?.cap === null) return { value: "no lane cap set", limited: false };
   if (!load || load.unread) return { reason: `lanes not read since ${observedAt ?? "never"}` };
   const occupied = new Set([
     ...load.inflight.map(({ repo }) => repo.toLowerCase()),
@@ -33,7 +36,7 @@ function laneRoom({ load, observedAt }: AdmissionLanes, charges: string[]) {
     ...charges,
   ]);
   if (occupied.size >= load.cap) return { reason: `lane full (${occupied.size} of ${load.cap})` };
-  return `${occupied.size} of ${load.cap} before dispatch`;
+  return { value: `${occupied.size} of ${load.cap} before dispatch`, limited: true };
 }
 
 /** Use for binding reads. The sender uses its ordinary exec after admission has finished. */
@@ -52,10 +55,19 @@ export function bindingExec(exec: Exec, signal: AbortSignal): Exec {
 /** The binding callback only reads. The lock ends at intent commit, before the caller can send. */
 export function admitTemplateWrite(
   { cards, lanes, signal, bindingTimeoutMs = BINDING_TIMEOUT_MS }: AdmissionOptions,
+  card: Card,
   writes: IntentWriter,
   bind: (signal: AbortSignal) => Promise<TemplateWriteBinding>,
+  wakeBorrow?: () => TemplateBorrow,
 ) {
   const task = (admissions.get(cards) ?? Promise.resolve()).then(async () => {
+    if (card.state === "waiting" && borrowsLane(wakeBorrow?.() ?? "unread")) {
+      const room = laneRoom(lanes(), cards.laneCharges());
+      if ("reason" in room) {
+        writes.wait(room.reason);
+        return;
+      }
+    }
     const deadline = new AbortController();
     const bindingSignal = AbortSignal.any([signal, deadline.signal]);
     const timer = setTimeout(() => deadline.abort(), bindingTimeoutMs);
@@ -69,30 +81,42 @@ export function admitTemplateWrite(
       bindingSignal.throwIfAborted();
       bound = await Promise.race([Promise.resolve().then(() => bind(bindingSignal)), interrupted]);
       bindingSignal.throwIfAborted();
-    } catch (error) {
-      if (!deadline.signal.aborted || signal.aborted) throw error;
-      writes.bindingFailed("binding reads timed out");
+    } catch {
+      writes.wait(
+        signal.aborted
+          ? "Binding reads interrupted."
+          : deadline.signal.aborted
+            ? "binding reads timed out"
+            : "Bindings not read.",
+      );
       return;
     } finally {
       clearTimeout(timer);
       bindingSignal.removeEventListener("abort", abort);
     }
-    if ("reason" in bound) {
-      writes.bindingFailed(bound.reason);
+    if (bound.kind !== "holds") {
+      if (bound.kind === "unread") writes.wait(bound.reason);
+      else writes.bindingFailed(bound.reason);
       return;
     }
     const { intent, borrow } = bound;
-    const borrows = borrow !== "no borrow" && borrow !== "no run";
-    const room = borrows ? laneRoom(lanes(), cards.laneCharges()) : "does not borrow";
-    if (typeof room !== "string") {
-      writes.bindingFailed(room.reason);
+    const borrows = borrowsLane(borrow);
+    const room = borrows
+      ? laneRoom(lanes(), cards.laneCharges())
+      : { value: "does not borrow", limited: false };
+    if ("reason" in room) {
+      writes.wait(room.reason);
+      return;
+    }
+    if (card.state !== "waiting" && room.limited && writes.hasEarlierWait()) {
+      writes.wait("Earlier cards are waiting for lane room.");
       return;
     }
     return writes.record(
       {
         ...intent,
         bindings: intent.bindings.map((binding) =>
-          binding.name === "laneRoom" ? { ...binding, value: room } : binding,
+          binding.name === "laneRoom" ? { ...binding, value: room.value } : binding,
         ),
       },
       borrows,

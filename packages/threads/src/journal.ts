@@ -45,7 +45,7 @@ function validateCard(value: unknown): void {
   strictKeys(
     card,
     ["id", "threadId", "tool", "tier", "target", "args", "bindings", "state"],
-    ["outcome"],
+    ["outcome", "approvedAt"],
   );
   const target = object(card.target);
   strictKeys(target, ["repo", "label"]);
@@ -56,6 +56,7 @@ function validateCard(value: unknown): void {
     ![
       "pending",
       "approved",
+      "waiting",
       "binding failed",
       "executing",
       "applied",
@@ -65,6 +66,10 @@ function validateCard(value: unknown): void {
       "invalidated",
     ].includes(String(card.state)) ||
     typeof card.state !== "string" ||
+    (card.approvedAt !== undefined &&
+      (typeof card.approvedAt !== "number" ||
+        !Number.isSafeInteger(card.approvedAt) ||
+        card.approvedAt < 0)) ||
     !Array.isArray(card.bindings)
   )
     throw new Error("Invalid card journal event");

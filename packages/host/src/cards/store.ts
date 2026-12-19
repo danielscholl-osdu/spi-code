@@ -19,7 +19,7 @@ import { type CardEvent, journalOutputRedactor, type ThreadEngine } from "@spi-c
 
 type ThreadJournal = Pick<ThreadEngine<never>, "hasThread" | "read" | "transactCards">;
 type Emit = (event: CardEvent) => void;
-type Draft = Omit<Card, "id" | "state" | "outcome">;
+type Draft = Omit<Card, "id" | "state" | "outcome" | "approvedAt">;
 export type IntentInput = Omit<CardIntent, "cardId" | "tool" | "intentAt" | "receipt">;
 type Result = { state: "applied" | "not applied"; outcome: CardOutcome };
 export type CardExecutor = (card: Card, writes: IntentWriter) => Promise<void> | void;
@@ -29,6 +29,8 @@ export interface IntentWriter {
   executing(): Card;
   attachReceipt(receipt: IntentReceipt): CardIntent;
   bindingFailed(reason: string): Card;
+  wait(reason: string): Card;
+  hasEarlierWait(): boolean;
   markUnknown(outcome: CardOutcome): Card;
   close(result: Result, receipt?: IntentReceipt): Card;
 }
@@ -47,8 +49,9 @@ type Row = {
 const rows = `
   SELECT c.id, c.thread_id, c.fork, c.state, c.card_json, i.intent_json, i.closed_as, i.charged
   FROM act_cards c LEFT JOIN act_intents i ON i.card_id = c.id`;
-const live = `(c.state IN ('pending', 'approved', 'executing', 'unknown')
+const live = `(c.state IN ('pending', 'approved', 'waiting', 'executing', 'unknown')
   OR (i.card_id IS NOT NULL AND i.closed_as IS NULL))`;
+const WAIT_MS = 2 * 60 * 60 * 1000;
 const forkKey = (repo: string) => repo.toLowerCase();
 
 function readJson(text: string): unknown {
@@ -82,6 +85,9 @@ function readIntent(row: Row, card: Card): CardIntent | undefined {
 export class CardStore {
   private readonly executors = new Map<string, CardExecutor>();
 
+  private waitTimer: NodeJS.Timeout | undefined;
+  private waitingStopped = false;
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly journal: ThreadJournal,
@@ -89,6 +95,7 @@ export class CardStore {
     private readonly changed?: () => void,
   ) {
     this.recover();
+    this.scheduleExpiry();
   }
 
   register(tool: string, executor: CardExecutor): void {
@@ -152,10 +159,14 @@ export class CardStore {
       const card = row && readCard(row);
       if (!row || !card || card.threadId !== threadId || !this.journal.hasThread(threadId))
         return { reason: "Unknown card in this thread." };
-      if (card.state !== "pending" || row.intent_json !== null)
+      if (
+        row.intent_json !== null ||
+        (card.state !== "pending" && !(card.state === "waiting" && decision === "decline"))
+      )
         return { reason: "This card is no longer pending." };
       if (decision === "decline") {
-        this.save({ ...card, state: "declined" }, emit);
+        if (!this.expire(card, emit))
+          this.save({ ...card, state: "declined", outcome: undefined }, emit);
         return {};
       }
       if (card.tier === "consequential" && confirmation !== card.target.label)
@@ -164,41 +175,125 @@ export class CardStore {
       if (!execute) return { reason: "This card's executor is unavailable." };
       if (this.held(row.fork).length !== 1)
         return { reason: "Another card still holds this fork." };
-      return { execute, approved: this.save({ ...card, state: "approved" }, emit) };
+      this.db
+        .prepare(`
+        UPDATE act_cards SET approval_order = (SELECT COALESCE(MAX(approval_order), 0) + 1 FROM act_cards)
+        WHERE id = ?
+      `)
+        .run(card.id);
+      return {
+        execute,
+        approved: this.save({ ...card, state: "approved", approvedAt: Date.now() }, emit),
+      };
     });
     if (executor.reason) return { threadId, cardId, decided: false, reason: executor.reason };
     const { execute, approved } = executor;
-    if (execute && approved) {
-      let failed = false;
-      try {
-        await execute(approved, {
-          record: (input, chargeLane = true) => this.recordIntent(cardId, input, chargeLane),
-          executing: () => this.executing(cardId),
-          attachReceipt: (receipt) => this.attachReceipt(cardId, receipt),
-          bindingFailed: (reason) => this.bindingFailed(cardId, reason),
-          markUnknown: (outcome) => this.markUnknown(cardId, outcome),
-          close: (result, receipt) => this.close(cardId, result, receipt),
-        });
-      } catch {
-        failed = true;
-      }
-      const row = this.row(cardId);
-      if (row?.state === "approved" && row.intent_json === null)
-        this.bindingFailed(cardId, "Executor stopped before sending.");
-      else if (row?.state === "approved" || (failed && row?.state === "executing"))
-        this.markUnknown(cardId, { reason: "Executor stopped while sending." });
-    }
+    if (execute && approved) await this.execute(approved, execute);
     const card = this.get(cardId);
     if (!card) throw new Error("The decided card could not be read.");
     return { threadId, cardId, decided: true, card };
   }
 
-  private recordIntent(id: string, input: IntentInput, chargeLane: boolean): CardIntent {
-    return this.write(() => {
+  async wakeWaiting(signal: AbortSignal): Promise<void> {
+    for (const { id } of this.waitingRows()) {
+      if (signal.aborted) return;
+      const card = this.write((emit) => {
+        const current = this.get(id);
+        if (current?.state === "waiting" && !this.expire(current, emit)) return current;
+      });
+      const execute = card && this.executors.get(card.tool);
+      if (card && execute) await this.execute(card, execute);
+    }
+  }
+
+  stopWaiting(): void {
+    this.waitingStopped = true;
+    clearTimeout(this.waitTimer);
+  }
+
+  private waitingRows(): Row[] {
+    return this.db
+      .prepare(`${rows} WHERE c.state = 'waiting' AND i.card_id IS NULL ORDER BY c.approval_order`)
+      .all() as Row[];
+  }
+
+  private expire(card: Card, emit: Emit): boolean {
+    if (card.state !== "waiting" || Date.now() < (card.approvedAt ?? 0) + WAIT_MS) return false;
+    this.save({ ...card, state: "invalidated", outcome: { reason: "Expired." } }, emit);
+    return true;
+  }
+
+  private scheduleExpiry(): void {
+    if (this.waitingStopped) return;
+    clearTimeout(this.waitTimer);
+    const deadlines = this.waitingRows().map((row) => (readCard(row)?.approvedAt ?? 0) + WAIT_MS);
+    if (deadlines.length === 0) return;
+    this.waitTimer = setTimeout(
+      () => {
+        this.write((emit) => {
+          for (const row of this.waitingRows()) {
+            const card = readCard(row);
+            if (card) this.expire(card, emit);
+          }
+        });
+        this.scheduleExpiry();
+      },
+      Math.max(0, Math.min(...deadlines) - Date.now()),
+    );
+    this.waitTimer.unref();
+  }
+
+  private wait(id: string, reason: string): Card {
+    const result = this.write((emit) => {
       const { row, card } = this.requireCard(id);
+      if (row.intent_json !== null || (card.state !== "approved" && card.state !== "waiting"))
+        return card;
+      const waiting = { ...card, state: "waiting" as const };
+      if (this.expire(waiting, emit)) return this.requireCard(id).card;
+      return this.save({ ...waiting, outcome: { reason } }, emit);
+    });
+    this.scheduleExpiry();
+    return result;
+  }
+
+  private async execute(card: Card, execute: CardExecutor): Promise<void> {
+    const id = card.id;
+    let failed = false;
+    try {
+      await execute(card, {
+        record: (input, chargeLane = true) => this.recordIntent(id, input, chargeLane),
+        executing: () => this.executing(id),
+        attachReceipt: (receipt) => this.attachReceipt(id, receipt),
+        bindingFailed: (reason) => this.bindingFailed(id, reason),
+        wait: (reason) => this.wait(id, reason),
+        hasEarlierWait: () =>
+          !!this.db
+            .prepare(`
+            SELECT 1 FROM act_cards WHERE state = 'waiting'
+              AND approval_order < (SELECT approval_order FROM act_cards WHERE id = ?)
+            LIMIT 1
+          `)
+            .get(id),
+        markUnknown: (outcome) => this.markUnknown(id, outcome),
+        close: (result, receipt) => this.close(id, result, receipt),
+      });
+    } catch {
+      failed = true;
+    }
+    const row = this.row(id);
+    if (row?.state === "approved" && row.intent_json === null)
+      this.bindingFailed(id, "Executor stopped before sending.");
+    else if (row?.state === "approved" || (failed && row?.state === "executing"))
+      this.markUnknown(id, { reason: "Executor stopped while sending." });
+  }
+
+  private recordIntent(id: string, input: IntentInput, chargeLane: boolean): CardIntent {
+    const recorded = this.write((emit) => {
+      const { row, card } = this.requireCard(id);
+      if (this.expire(card, emit)) return;
       if (
         !this.journal.hasThread(card.threadId) ||
-        card.state !== "approved" ||
+        (card.state !== "approved" && card.state !== "waiting") ||
         row.intent_json !== null ||
         this.held(row.fork).length !== 1
       )
@@ -214,8 +309,12 @@ export class CardStore {
       this.db
         .prepare("INSERT INTO act_intents (card_id, intent_json, charged) VALUES (?, ?, ?)")
         .run(id, JSON.stringify(intent), chargeLane ? 1 : 0);
+      if (card.state === "waiting")
+        this.save({ ...card, state: "approved", outcome: undefined }, emit);
       return intent;
     });
+    if (!recorded) throw new Error("This approval expired before sending.");
+    return recorded;
   }
 
   private executing(id: string): Card {
@@ -243,8 +342,9 @@ export class CardStore {
   private bindingFailed(id: string, reason: string): Card {
     return this.write((emit) => {
       const { row, card } = this.requireCard(id);
-      if (card.state !== "approved" || row.intent_json !== null)
+      if ((card.state !== "approved" && card.state !== "waiting") || row.intent_json !== null)
         throw new Error("This approval cannot fail a binding.");
+      if (this.expire(card, emit)) return this.requireCard(id).card;
       return this.save({ ...card, state: "binding failed", outcome: { reason } }, emit);
     });
   }
@@ -352,12 +452,12 @@ export class CardStore {
     if (!this.db.isTransaction) throw new Error("Thread deletion needs a transaction.");
     const cards = this.db
       .prepare(`${rows}
-      WHERE c.thread_id = ? AND c.state IN ('pending', 'approved') AND i.card_id IS NULL
+      WHERE c.thread_id = ? AND c.state IN ('pending', 'approved', 'waiting') AND i.card_id IS NULL
     `)
       .all(threadId) as Row[];
     for (const row of cards) {
       const card = readCard(row);
-      if (card) this.save({ ...card, state: "invalidated" });
+      if (card) this.save({ ...card, state: "invalidated", outcome: undefined });
     }
   }
 
@@ -414,6 +514,8 @@ export class CardStore {
             },
             emit,
           );
+        } else if (card.state === "waiting") {
+          this.expire(card, emit);
         } else if (card.state === "approved") {
           this.save(
             { ...card, state: "binding failed", outcome: { reason: "stopped before sending" } },

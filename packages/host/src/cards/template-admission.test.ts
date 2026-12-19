@@ -16,15 +16,20 @@ import {
   Sweeper,
   TEMPLATE_REPO,
 } from "@spi-code/core";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { SweepService } from "../sweep/service.js";
-import { templateMergeBorrow } from "../sweep/template-dispatch.js";
+import { mergeRunCoverage, templateMergeBorrow } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
+import { MergePrReconciler } from "./merge-pr-reconcile.js";
 import { syncTemplateSender } from "./sync-template-send.js";
-import { admitTemplateWrite, type TemplateBorrow } from "./template-admission.js";
+import {
+  type AdmissionLanes,
+  admitTemplateWrite,
+  type TemplateBorrow,
+} from "./template-admission.js";
 
 const captured = JSON.parse(
   readFileSync(new URL("./fixtures/sync-template-reads.json", import.meta.url), "utf8"),
@@ -119,7 +124,12 @@ function fakeGh(before?: (args: string[], opts?: ExecOptions) => Promise<void>):
   };
 }
 
-function open(exec = fakeGh(), cap = 1) {
+function open(
+  exec = fakeGh(),
+  cap = 1,
+  laneSource: () => AdmissionLanes = () => ({ load: { cap, inflight: [] } }),
+  controller = new AbortController(),
+) {
   const database = join(directory, "store.sqlite");
   const db = openStore(database);
   const unavailable = () => {
@@ -138,8 +148,8 @@ function open(exec = fakeGh(), cap = 1) {
   const { cards } = host;
   const admission = {
     cards,
-    lanes: () => ({ load: { cap, inflight: [] } }),
-    signal: new AbortController().signal,
+    lanes: laneSource,
+    signal: controller.signal,
   };
   cards.register("sync_template", syncTemplateSender({ ...admission, exec, reconcile: () => {} }));
   dispose = async () => {
@@ -165,6 +175,8 @@ function open(exec = fakeGh(), cap = 1) {
     const { id: cardId } = result.card;
     return {
       cardId,
+      threadId,
+      decline: () => host.decideCard({ threadId, cardId, decision: "decline" }),
       async approve() {
         const decision = await host.decideCard({ threadId, cardId, decision: "approve" });
         if (!decision.decided) throw new Error(decision.reason);
@@ -186,10 +198,12 @@ function open(exec = fakeGh(), cap = 1) {
     cards.register("merge_pr", async (card, writer) => {
       const intent = await admitTemplateWrite(
         bindingTimeoutMs === undefined ? admission : { ...admission, bindingTimeoutMs },
+        card,
         writer,
         async (signal) => {
           await read?.(signal);
           return {
+            kind: "holds",
             intent: {
               argv: [
                 "pr",
@@ -217,7 +231,19 @@ function open(exec = fakeGh(), cap = 1) {
     });
     return offer("merge_pr", repo);
   };
-  return { cards, db, exec, host, merge, sync: () => offer("sync_template", syncRepo) };
+  const wake = async () => {
+    await host.reconcileAll(() => false);
+  };
+  return {
+    cards,
+    db,
+    exec,
+    host,
+    merge,
+    wake,
+    offer,
+    sync: () => offer("sync_template", syncRepo),
+  };
 }
 
 it.each(["sync", "merge"] as const)(
@@ -226,13 +252,13 @@ it.each(["sync", "merge"] as const)(
     const host = open();
     const merge = host.merge();
     const sync = host.sync();
-    const [admitted, refused] = await Promise.all(
+    const [admitted, waiting] = await Promise.all(
       first === "sync" ? [sync.approve(), merge.approve()] : [merge.approve(), sync.approve()],
     );
     expect(writes).toEqual([first === "sync" ? "workflow" : "pr"]);
     expect(admitted.state).toBe(first === "sync" ? "unknown" : "executing");
-    expect(refused).toMatchObject({
-      state: "binding failed",
+    expect(waiting).toMatchObject({
+      state: "waiting",
       outcome: { reason: "lane full (1 of 1)" },
     });
     expect(host.cards.laneCharges()).toEqual([admitted.target.repo.toLowerCase()]);
@@ -277,10 +303,14 @@ it("times out a stalled binding and ignores its late result", async () => {
   const stuck = merge.approve();
   try {
     const signal = await whileBlocked(started.promise);
-    await whileBlocked(host.sync().approve());
+    const sync = await whileBlocked(host.sync().approve());
+    expect(sync.state).toBe("waiting");
+    expect(writes).toEqual([]);
+    await host.wake();
+    expect(host.cards.get(sync.id)?.state).toBe("unknown");
     expect(signal.aborted).toBe(true);
     expect(await stuck).toMatchObject({
-      state: "binding failed",
+      state: "waiting",
       outcome: { reason: "binding reads timed out" },
     });
     expect(host.cards.laneCharges()).toEqual([syncRepo.toLowerCase()]);
@@ -363,10 +393,9 @@ it.each([
   expect(host.cards.laneCharges()).toEqual(charged ? [repo.toLowerCase()] : []);
 });
 
-async function sweep(
-  { db, exec, host }: ReturnType<typeof open>,
-  variant: "other SHA" | "unread" | "retained" | "running" | "completed",
-) {
+type SweepVariant = "other SHA" | "unread" | "retained" | "running" | "completed";
+
+function sweepEvidence(variant: SweepVariant) {
   const { context, facts, reads, runs } = syncTemplateFixture();
   runs.main = [
     {
@@ -382,6 +411,12 @@ async function sweep(
       : variant === "retained"
         ? [{ ...record, retainedFrom: record.observedAt }]
         : reads.runs;
+  return { context, facts, reads: { ...reads, runs: forkReads } };
+}
+
+async function sweep({ db, exec, host }: ReturnType<typeof open>, variant: SweepVariant) {
+  const { context, facts, reads } = sweepEvidence(variant);
+  let reconcile: Promise<void> | undefined;
   const service = new SweepService({
     db,
     ctx: context,
@@ -393,7 +428,9 @@ async function sweep(
     onError: (error) => {
       throw error;
     },
-    onCommitted: host.reconcileAll,
+    onCommitted: (covered, coveredMerge) => {
+      reconcile = host.reconcileAll(covered, coveredMerge);
+    },
     createSweeper: (options) =>
       new Sweeper({
         ...options,
@@ -402,12 +439,13 @@ async function sweep(
         areas: [],
         persist: {
           ...options.persist,
-          load: async () => ({ facts, reads: { ...reads, runs: forkReads }, cache: emptyCache() }),
+          load: async () => ({ facts, reads, cache: emptyCache() }),
         },
       }),
   });
   try {
     expect(await service.start()).toBe(true);
+    await reconcile;
   } finally {
     await service.stop();
   }
@@ -424,19 +462,23 @@ it.each(["running", "completed"] as const)(
     await dispose?.();
 
     const restarted = open();
+    const reconcile = (variant: SweepVariant) => {
+      const { context, facts, reads } = sweepEvidence(variant);
+      return restarted.host.reconcileAll(() => false, mergeRunCoverage(facts, reads, context));
+    };
     expect(restarted.cards.get(merge.cardId)).toMatchObject({ state: "unknown" });
     expect(restarted.cards.laneCharges()).toEqual([repo.toLowerCase()]);
-    await sweep(restarted, status);
+    await reconcile(status);
     expect(restarted.cards.laneCharges()).toEqual([repo.toLowerCase()]);
 
     restarted.cards.close(merge.cardId, { state: "applied", outcome: { mergeSha } });
     expect(restarted.cards.laneCharges()).toEqual([repo.toLowerCase()]);
     expect(restarted.cards.releaseLane(merge.cardId, headSha)).toBe(false);
     for (const variant of ["other SHA", "unread", "retained"] as const) {
-      await sweep(restarted, variant);
+      await reconcile(variant);
       expect(restarted.cards.laneCharges()).toEqual([repo.toLowerCase()]);
     }
-    await sweep(restarted, status);
+    await reconcile(status);
     expect(restarted.cards.laneCharges()).toEqual([]);
     expect(restarted.cards.get(merge.cardId)).toMatchObject({
       state: "applied",
@@ -451,4 +493,336 @@ it("releases a conclusive refusal independently of a sweep", async () => {
   const card = await host.merge({ result: "not applied" }).approve();
   expect(card.state).toBe("not applied");
   expect(host.cards.laneCharges()).toEqual([]);
+});
+
+it("releases a covered lane before waking and rereading a waiting dispatch", async () => {
+  let reads = 0;
+  const env = open(
+    fakeGh(async (args) => {
+      if (args[0] === "auth") reads++;
+    }),
+  );
+  await env.merge({ result: "applied" }).approve();
+  const sync = env.sync();
+  expect(await sync.approve()).toMatchObject({ state: "waiting" });
+  expect(reads).toBe(1);
+  await sweep(env, "other SHA");
+  expect(reads).toBe(1);
+  expect(writes).toEqual(["pr"]);
+
+  const released = deferred<void>();
+  const reconciling = deferred<void>();
+  const original = MergePrReconciler.prototype.reconcileAll;
+  const reconcile = vi
+    .spyOn(MergePrReconciler.prototype, "reconcileAll")
+    .mockImplementation(async function (this: MergePrReconciler) {
+      reconciling.resolve();
+      await released.promise;
+      await original.call(this);
+    });
+  const wake = vi.spyOn(env.cards, "wakeWaiting");
+  const pending = sweep(env, "completed");
+  try {
+    await whileBlocked(reconciling.promise);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(wake).not.toHaveBeenCalled();
+    expect(reads).toBe(1);
+  } finally {
+    released.resolve();
+    await pending;
+    reconcile.mockRestore();
+    wake.mockRestore();
+  }
+  expect(reads).toBe(2);
+  expect(env.cards.get(sync.cardId)?.state).toBe("unknown");
+  expect(env.cards.laneCharges()).toEqual([syncRepo.toLowerCase()]);
+  expect(writes).toEqual(["pr", "workflow"]);
+});
+
+it("leaves unread lane load waiting without starting binding reads on wake", async () => {
+  let reads = 0;
+  let load: AdmissionLanes = {};
+  const env = open(
+    fakeGh(async (args) => {
+      if (args[0] === "auth") reads++;
+    }),
+    1,
+    () => load,
+  );
+  const sync = env.sync();
+  expect(await sync.approve()).toMatchObject({
+    state: "waiting",
+    outcome: { reason: "lanes not read since never" },
+  });
+  await env.wake();
+  expect(reads).toBe(1);
+  expect(writes).toEqual([]);
+  load = { load: { cap: 1, inflight: [] } };
+  await env.wake();
+  expect(reads).toBe(2);
+  expect(writes).toEqual(["workflow"]);
+});
+
+it.each(["unread", "moved"] as const)(
+  "rereads the template binding on wake when main is %s",
+  async (variant) => {
+    let free = false;
+    let read: "hold" | typeof variant = "hold";
+    const original = fakeGh();
+    const env = open(
+      {
+        ...original,
+        async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
+          if (args.includes(`repos/${TEMPLATE_REPO}/commits/main`)) {
+            if (read === "unread") throw new Error("read interrupted");
+            if (read === "moved") return { ok: true, data: { sha: headSha } as T };
+          }
+          return original.runJSON<T>(cmd, args, opts);
+        },
+      },
+      1,
+      () => ({ load: { cap: free ? 1 : 0, inflight: [] } }),
+    );
+    const sync = env.sync();
+    expect(await sync.approve()).toMatchObject({ state: "waiting" });
+    free = true;
+    read = variant;
+    await env.wake();
+    expect(env.cards.get(sync.cardId)).toMatchObject({
+      state: variant === "unread" ? "waiting" : "binding failed",
+      outcome: { reason: expect.stringContaining(variant === "unread" ? "not read" : "moved") },
+    });
+    expect(writes).toEqual([]);
+    expect(env.cards.listIntents()).toEqual([]);
+    read = "hold";
+    await env.wake();
+    expect(writes).toEqual(variant === "unread" ? ["workflow"] : []);
+  },
+);
+
+it("ignores a binding read that returns after shutdown interrupts the wake", async () => {
+  let cap = 0;
+  const controller = new AbortController();
+  const blocked = deferred<void>();
+  const resume = deferred<void>();
+  let reads = 0;
+  const env = open(fakeGh(), cap, () => ({ load: { cap, inflight: [] } }), controller);
+  const merge = env.merge({
+    read: async () => {
+      if (++reads < 2) return;
+      blocked.resolve();
+      await resume.promise;
+    },
+  });
+  expect(await merge.approve()).toMatchObject({ state: "waiting" });
+  cap = 1;
+  const wake = env.wake();
+  try {
+    await whileBlocked(blocked.promise);
+    controller.abort();
+    await whileBlocked(wake);
+    expect(env.cards.get(merge.cardId)).toMatchObject({ state: "waiting" });
+    expect(env.cards.listIntents()).toEqual([]);
+  } finally {
+    resume.resolve();
+    await wake;
+  }
+  expect(writes).toEqual([]);
+});
+
+it.each(["no borrow", "no run", "no cap"] as const)(
+  "wakes a write with %s without needing lane room",
+  async (variant) => {
+    let cap: number | null = 0;
+    const borrow = variant === "no cap" ? "unread" : variant;
+    let read = false;
+    const env = open(fakeGh(), 1, () => ({ load: { cap, inflight: [] } }));
+    env.cards.register("merge_pr", async (card, writer) => {
+      const intent = await admitTemplateWrite(
+        {
+          cards: env.cards,
+          lanes: () => ({ load: { cap, inflight: [] } }),
+          signal: new AbortController().signal,
+        },
+        card,
+        writer,
+        async () =>
+          read
+            ? {
+                kind: "holds",
+                borrow,
+                intent: { argv: ["pr"], accountId: "123", bindings: card.bindings },
+              }
+            : { kind: "unread", reason: "Proof not read." },
+        () => borrow,
+      );
+      if (!intent) return;
+      writer.executing();
+      writer.close({ state: "applied", outcome: { mergeSha } });
+    });
+    const merge = env.offer("merge_pr", repo);
+    expect(await merge.approve()).toMatchObject({ state: "waiting" });
+    read = true;
+    if (variant === "no cap") cap = null;
+    await env.wake();
+    expect(env.cards.get(merge.cardId)?.state).toBe("applied");
+    expect(env.cards.laneCharges()).toEqual(variant === "no cap" ? [repo.toLowerCase()] : []);
+  },
+);
+
+it("wakes in approval order through the cap, before a new approval", async () => {
+  let cap = 0;
+  const env = open(fakeGh(), 1, () => ({ load: { cap, inflight: [] } }));
+  const raisedFirst = env.offer("merge_pr", "Azure/osdu-spi-a");
+  const approvedFirst = env.merge({ result: "applied" });
+  const newApproval = env.offer("merge_pr", "Azure/osdu-spi-b");
+  expect(await approvedFirst.approve()).toMatchObject({ state: "waiting" });
+  expect(await raisedFirst.approve()).toMatchObject({ state: "waiting" });
+  cap = 1;
+  expect(await newApproval.approve()).toMatchObject({ state: "waiting" });
+  expect(writes).toEqual([]);
+  await env.wake();
+  expect(env.cards.listIntents().map(({ card }) => card.id)).toEqual([approvedFirst.cardId]);
+  expect(env.cards.get(raisedFirst.cardId)?.state).toBe("waiting");
+  expect(env.cards.get(newApproval.cardId)?.state).toBe("waiting");
+  expect(env.cards.releaseLane(approvedFirst.cardId, mergeSha)).toBe(true);
+  await env.wake();
+  expect(env.cards.listIntents().map(({ card }) => card.id)).toEqual([
+    approvedFirst.cardId,
+    raisedFirst.cardId,
+  ]);
+  expect(writes).toEqual(["pr", "pr"]);
+});
+
+it("keeps the waiting approval and its timestamp across a restart", async () => {
+  const initial = open(fakeGh(), 0);
+  const sync = initial.sync();
+  const waiting = await sync.approve();
+  expect(waiting).toMatchObject({ state: "waiting", approvedAt: expect.any(Number) });
+  await dispose?.();
+  const reopened = open();
+  expect(reopened.cards.get(sync.cardId)).toEqual(waiting);
+  expect(reopened.host.engine.read(sync.threadId).cards).toEqual([waiting]);
+  expect(reopened.cards.listIntents()).toEqual([]);
+  await reopened.wake();
+  expect(writes).toEqual(["workflow"]);
+});
+
+it.each(["decline", "delete"] as const)(
+  "holds a waiting fork and prevents a send if the operator chooses %s during re-read",
+  async (decision) => {
+    const blocked = deferred<void>();
+    const resume = deferred<void>();
+    let cap = 0;
+    let reading = false;
+    const env = open(fakeGh(), 1, () => ({ load: { cap, inflight: [] } }));
+    const merge = env.merge({
+      read: async () => {
+        if (!reading) return;
+        blocked.resolve();
+        await resume.promise;
+      },
+    });
+    const waiting = await merge.approve();
+    expect(waiting.state).toBe("waiting");
+    expect(() => env.offer("sync_template", repo.toUpperCase())).toThrow("Expected a fresh card");
+    cap = 1;
+    reading = true;
+    const wake = env.wake();
+    try {
+      await whileBlocked(blocked.promise);
+      if (decision === "decline") {
+        expect(await merge.decline()).toMatchObject({ decided: true, card: { state: "declined" } });
+      } else {
+        env.db.exec("BEGIN");
+        env.cards.deleteThread(merge.threadId);
+        env.db.exec("COMMIT");
+      }
+    } finally {
+      resume.resolve();
+      await wake;
+    }
+    expect(env.cards.get(merge.cardId)?.state).toBe(
+      decision === "delete" ? "invalidated" : "declined",
+    );
+    expect(env.cards.liveCard(repo)).toBeUndefined();
+    expect(env.cards.listIntents()).toEqual([]);
+    expect(writes).toEqual([]);
+  },
+);
+
+it("expires a two-hour wait even when the lane is never read again", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const env = open(fakeGh(), 0);
+    const sync = env.sync();
+    const approved = await sync.approve();
+    expect(approved).toMatchObject({ state: "waiting", approvedAt: Date.now() });
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000 - 1);
+    expect(env.cards.get(sync.cardId)?.state).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.cards.get(sync.cardId)).toMatchObject({
+      state: "invalidated",
+      outcome: { reason: "Expired." },
+    });
+    await env.wake();
+    expect(env.cards.listIntents()).toEqual([]);
+    expect(writes).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("ends a wait that expires during a successful re-read before committing an intent", async () => {
+  const clock = vi.spyOn(Date, "now");
+  let cap = 0;
+  let reading = false;
+  try {
+    const env = open(fakeGh(), 1, () => ({ load: { cap, inflight: [] } }));
+    const merge = env.merge({
+      read: async () => {
+        if (reading) clock.mockReturnValue(approvedAt + 2 * 60 * 60 * 1000);
+      },
+    });
+    const approved = await merge.approve();
+    const approvedAt = required(approved.approvedAt);
+    expect(approved.state).toBe("waiting");
+    cap = 1;
+    reading = true;
+    await env.wake();
+    expect(env.cards.get(merge.cardId)).toMatchObject({
+      state: "invalidated",
+      outcome: { reason: "Expired." },
+    });
+    expect(env.cards.listIntents()).toEqual([]);
+    expect(writes).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("journals an interrupted approval before closing the thread engine", async () => {
+  const env = open();
+  const entered = deferred<void>();
+  const interrupt = deferred<void>();
+  env.cards.register("probe", async (_card, writes) => {
+    entered.resolve();
+    await interrupt.promise;
+    writes.wait("Binding reads interrupted.");
+  });
+  const card = env.offer("probe", repo);
+  const pending = card.approve();
+  await entered.promise;
+  const closing = env.host.stop();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  } finally {
+    interrupt.resolve();
+  }
+  try {
+    expect(await pending).toMatchObject({ state: "waiting" });
+    expect(env.host.engine.read(card.threadId).cards).toMatchObject([{ state: "waiting" }]);
+  } finally {
+    await closing;
+  }
 });
