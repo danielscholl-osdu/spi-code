@@ -123,3 +123,5 @@
 .thread-delete-button[data-danger]:hover { opacity: 0.9; }
 .sidebar-rule { flex: none; height: 1px; margin: 10px 4px 6px; border: 0; background: var(--border-soft); }
 .sidebar-rollout[data-unread] .sidebar-row-label { font-weight: 600; }
+.sidebar-rollout .sidebar-thread-sub { white-space: normal; }
+.sidebar-rollout-part { white-space: nowrap; }

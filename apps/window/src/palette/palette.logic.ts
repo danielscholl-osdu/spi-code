@@ -42,6 +42,7 @@ import {
 } from "../components/repository/homes.js";
 import { pinOf } from "../store/pins.js";
 import { plainTitle } from "../text.js";
+import { rolloutOf } from "../threads/rollout.js";
 import { scopeLabel } from "../threads/scopes.js";
 import { statusWord } from "../threads/status.js";
 import type { ThreadSummary } from "../threads/store.js";
@@ -58,6 +59,7 @@ export type PaletteTarget =
   | { kind: "cause"; id: string }
   | { kind: "ask"; text: string }
   | { kind: "link"; url: string }
+  | { kind: "rollout"; sha: string }
   | { kind: "settings" };
 
 export type PaletteItem = {
@@ -329,12 +331,24 @@ export function buildPaletteGroups(
     const children = swept ? serviceChildren(swept, route.id, threads) : undefined;
     return children ? { ...item, children } : item;
   });
+  const rollout = swept && reachable({ kind: "thread", id: "new" }) ? rolloutOf(swept) : null;
   const groups: PaletteGroup[] = [
     {
       value: "go-to",
       label: "Go to",
       items: [
         ...(reachable(TODAY) ? [routeItem(TODAY, "page"), ...todayTabItems()] : []),
+        ...(rollout
+          ? [
+              {
+                value: `rollout:${rollout.sha}`,
+                label: rollout.title,
+                kind: "Thread",
+                keywords: ["Template", rollout.sha],
+                target: { kind: "rollout" as const, sha: rollout.sha },
+              },
+            ]
+          : []),
         ...PLACES.filter((route) => route.kind === "upstream" && reachable(route)).map((route) =>
           routeItem(route, "page"),
         ),

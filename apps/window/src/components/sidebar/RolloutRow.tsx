@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { Fragment } from "react";
 import type { Rollout } from "../../threads/rollout.js";
 import type { ThreadSummary } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
@@ -40,7 +41,14 @@ export function RolloutRow({
         <Icon name="layers" className="sidebar-icon" />
         <span className="sidebar-thread-text">
           <span className="sidebar-row-label">{rollout.title}</span>
-          <span className="sidebar-thread-sub">{rollout.progress}</span>
+          <span className="sidebar-thread-sub">
+            {rollout.progress.split(" · ").map((part, at, parts) => (
+              <Fragment key={part}>
+                <span className="sidebar-rollout-part">{part}</span>
+                {at < parts.length - 1 && " · "}
+              </Fragment>
+            ))}
+          </span>
         </span>
         {busy && thread && <EndMark thread={thread} now={now} />}
       </SidebarMenuButton>

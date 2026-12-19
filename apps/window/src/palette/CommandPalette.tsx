@@ -38,6 +38,7 @@ import { PinControl } from "../components/pin/PinControl.js";
 import { ServiceMark, serviceMark } from "../components/sidebar/service-mark.js";
 import { pin, togglePin, usePins } from "../store/pins.js";
 import type { createWatchStore } from "../store/watch.js";
+import { openRollout } from "../threads/rollout.js";
 import { scopeOfRoute } from "../threads/scopes.js";
 import { askFromFind } from "../threads/start.js";
 import { NEW_THREAD, threadStore } from "../threads/store.js";
@@ -195,6 +196,7 @@ function PaletteContent({
     else if (target.kind === "settings") onSettings();
     else if (target.kind === "ask") onAsk(target.text);
     else if (target.kind === "link") void window.spi?.openExternal(target.url);
+    else if (target.kind === "rollout") openRollout(target.sha);
     else if (target.kind === "line") openTodayLine(body?.briefing.lines, target.id);
     else if (body?.briefing.today?.causes?.rows.some(({ id }) => id === target.id))
       openCause(target.id);

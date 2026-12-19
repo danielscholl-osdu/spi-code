@@ -623,16 +623,13 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         subscribe(threadId);
       },
       openRollout(sha, onOpened) {
-        const known = get().threads?.find(({ thread }) => thread.rollout === sha);
-        if (known) {
-          onOpened(known.id);
-          return;
-        }
         request("thread.rollout", { sha }, (reply) => {
           if (reply.type !== "thread.rollout.result") return;
           const { threadId, thread } = reply.payload;
-          if (!get().listed?.some(({ id }) => id === threadId))
-            set(({ started }) => ({ started: { ...started, [threadId]: thread } }));
+          set(({ started, listed }) => ({
+            started: { ...started, [threadId]: thread },
+            listed: listed?.map((known) => (known.id === threadId ? thread : known)) ?? null,
+          }));
           showThreads();
           onOpened(threadId);
         });

@@ -194,6 +194,7 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     "Stack",
     "Releases",
     "Security",
+    "Rollout bb49a03",
     "Settings",
   ]);
   expect(palette?.querySelectorAll('[data-group="go-to"] .pin-control')).toHaveLength(0);

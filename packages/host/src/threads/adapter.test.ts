@@ -1651,10 +1651,10 @@ it("returns the new thread's summary from thread.start", async () => {
   });
 });
 
-it("keeps one thread per template commit's rollout, found again after a restart, and settles it once done", async () => {
+it("keeps one thread per template commit's rollout: reopened when settled, started again when deleted, settled once done", async () => {
   const { runtime } = recordedRuntime();
   const sha = "77e1a05c3b6f8e2d9a4b1c0d7e6f5a4b3c2d1e0f";
-  let state: "not-read" | "rolling" | "current" = "not-read";
+  let state: "not-read" | "ready" | "rolling" | "stopped" | "current" = "ready";
   const savedSweep: LatestSweep = () => ({
     view: {
       briefing: {
@@ -1679,6 +1679,12 @@ it("keeps one thread per template commit's rollout, found again after a restart,
     if (reply.type !== "thread.rollout.result") throw new Error("No rollout thread");
     return reply.payload;
   };
+  const status = async (port: Awaited<ReturnType<typeof connect>>, threadId: string) => {
+    const listed = await port.response(port.dispatch("threads.list", {}));
+    if (listed.type !== "threads.result") throw new Error("No thread list");
+    return listed.payload.threads.find(({ id }) => id === threadId)?.status;
+  };
+
   const first = await connect(runtime, undefined, savedSweep, undefined, false);
   const opened = await rollout(first);
   expect(opened.thread.thread).toEqual({
@@ -1690,22 +1696,31 @@ it("keeps one thread per template commit's rollout, found again after a restart,
   expect((await rollout(first)).threadId).toBe(opened.threadId);
   expect((await rollout(first, "1".repeat(40))).threadId).not.toBe(opened.threadId);
 
+  await first.response(first.dispatch("thread.settle", { threadId: opened.threadId }));
+  expect(await status(first, opened.threadId)).toBe("Settled");
+  const reopened = await rollout(first);
+  expect([reopened.threadId, reopened.thread.status]).toEqual([opened.threadId, "Open"]);
+
+  await first.response(first.dispatch("thread.delete", { threadId: opened.threadId }));
+  const restarted = await rollout(first);
+  expect(restarted.threadId).not.toBe(opened.threadId);
+  expect(restarted.thread.thread.rollout).toBe(sha);
+
   await first.host.stop();
-  const second = await connect(runtime, opened.threadId, savedSweep, undefined, false);
-  expect((await rollout(second)).threadId).toBe(opened.threadId);
-  const status = async () => {
-    const listed = await second.response(second.dispatch("threads.list", {}));
-    if (listed.type !== "threads.result") throw new Error("No thread list");
-    return listed.payload.threads.find(({ id }) => id === opened.threadId)?.status;
-  };
-  for (const read of ["not-read", "rolling"] as const) {
+  const second = await connect(runtime, restarted.threadId, savedSweep, undefined, false);
+  expect((await rollout(second)).threadId).toBe(restarted.threadId);
+  for (const read of ["not-read", "ready", "rolling", "stopped"] as const) {
     state = read;
     second.host.afterSweep(() => false);
-    expect(await status()).toBe("Open");
+    expect(await status(second, restarted.threadId)).toBe("Open");
   }
   state = "current";
   second.host.afterSweep(() => false);
-  expect(await status()).toBe("Settled");
+  expect(await status(second, restarted.threadId)).toBe("Settled");
+  const afterDone = await rollout(second);
+  expect([afterDone.threadId, afterDone.thread.status]).toEqual([restarted.threadId, "Open"]);
+  second.host.afterSweep(() => false);
+  expect(await status(second, restarted.threadId)).toBe("Open");
 });
 
 it("stops a turn whose stop arrives right behind its send, before Copilot is asked", async () => {

@@ -214,9 +214,7 @@ export function NextMove({
     if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   const { rows, idle } = todo;
-  const found = useRollout(snapshot);
-  // A done rollout keeps its link only to the thread it already has.
-  const rollout = found && (!found.rollout.done || found.thread) ? found.rollout : undefined;
+  const rollout = useRollout(snapshot)?.rollout;
   if (rows.length === 0 && !idle) return null;
   return (
     <section

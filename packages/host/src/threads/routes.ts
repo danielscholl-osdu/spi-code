@@ -217,12 +217,13 @@ export class ThreadRoutes {
         payload: { threadId, landsIn, thread, ...(notice ? { notice } : {}) },
       });
     },
-    "thread.rollout": (request, send) => {
+    "thread.rollout": async (request, send) => {
       if (request.type !== "thread.rollout") return;
       if (!this.options.scopes.lookup(ROLLOUT_SCOPE)?.canStart)
         throw new Error("Thread scope is unavailable.");
       const engine = this.engine();
-      const threadId = rolloutThread(engine, request.payload.sha);
+      const { id: threadId, reopened } = rolloutThread(engine, request.payload.sha);
+      if (reopened) await this.open().reopen(threadId);
       const thread = engine.list().find(({ id }) => id === threadId);
       if (!thread) throw new Error("The rollout's thread could not be read.");
       send({

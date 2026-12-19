@@ -158,6 +158,7 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
     "StackToday",
     "ReleasesToday",
     "SecurityToday",
+    "Rollout bb49a03Thread",
     "Upstreampage",
     "SettingsReadiness",
   ]);
