@@ -16,6 +16,9 @@ import {
 } from "./template-proof.js";
 
 const NOT_READ = "not read";
+const unreadCoreGate = (gate: string) =>
+  gate === NOT_READ || gate === "rules not read" || gate === "checks not read" ||
+  gate === "review not read" || gate === "mergeability not read";
 const ACTIONS_APP_ID = 15368;
 const PASSING_CONCLUSIONS: ReadonlySet<string> = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 const IN_FLIGHT_CHECKS: ReadonlySet<string> = new Set([
@@ -104,23 +107,23 @@ function checkResult(required: TemplateRequiredCheck, checks: Checks) {
 }
 
 function unstableChecks(rules: readonly TemplateRequiredCheck[], checks: Checks) {
-  const holds: string[] = [];
+  const holds: { reason: string; unread?: boolean }[] = [];
   const unrequired: { context: string; source: string | number; status: string }[] = [];
   for (const run of checks.runs) {
     if (rules.some((rule) => matchesRule(run, rule))) continue;
     if (run.status === "COMPLETED") {
-      if (!PASSING_CONCLUSIONS.has(run.conclusion ?? "")) holds.push(`fails ${run.context}`);
+      if (!PASSING_CONCLUSIONS.has(run.conclusion ?? "")) holds.push({ reason: `fails ${run.context}` });
     } else if (run.appId === ACTIONS_APP_ID || run.appSlug === "github-actions") {
-      holds.push(`checks running: ${run.context}`);
+      holds.push({ reason: `checks running: ${run.context}` });
     } else if (run.appId === undefined || !IN_FLIGHT_CHECKS.has(run.status)) {
-      holds.push("checks not read");
+      holds.push({ reason: "checks not read", unread: true });
     } else {
       unrequired.push({ context: run.context, source: checkSource(run), status: run.status });
     }
   }
   for (const status of checks.statuses) {
     if (status.state !== "SUCCESS" && !rules.some((rule) => rule.integrationId === undefined && rule.context === status.context))
-      holds.push(`commit status ${status.context}: ${status.state.toLowerCase()}`);
+      holds.push({ reason: `commit status ${status.context}: ${status.state.toLowerCase()}` });
   }
   return { holds, unrequired };
 }
@@ -235,81 +238,95 @@ export function evaluateTemplateMerge({
       }).filter((gate) => mergeState !== "UNSTABLE" || gate !== "mergeability not read")
     : NOT_READ;
 
-  const reasons: string[] = [];
-  if (!read) reasons.push("pull request not read");
+  const bindingHolds: { reason: string; unread: boolean }[] = [];
+  const hold = (reason: string, unread = false) => bindingHolds.push({ reason, unread });
+  if (!read) hold("pull request not read", true);
   if (!isAutomationAuthor(pr.author, pr.authorApp) || !read)
-    reasons.push("template automation author not proved");
+    hold("template automation author not proved", author === NOT_READ || automation === NOT_READ);
   if (!branch.startsWith("template-sync/") || branch === "template-sync/")
-    reasons.push("template-sync branch not proved");
-  if (headRepo.toLowerCase() !== repo.toLowerCase()) reasons.push(
+    hold("template-sync branch not proved", branch === NOT_READ);
+  if (headRepo.toLowerCase() !== repo.toLowerCase()) hold(
     headRepo === NOT_READ ? "head repository not read" : "head is in another repository",
+    headRepo === NOT_READ,
   );
-  if (baseRepo.toLowerCase() !== repo.toLowerCase() || base !== "main") reasons.push(
+  if (baseRepo.toLowerCase() !== repo.toLowerCase() || base !== "main") hold(
     baseRepo === NOT_READ || base === NOT_READ ? "base branch not read" : "base is not the fork's main",
+    baseRepo === NOT_READ || base === NOT_READ,
   );
   if (pr.repo !== repo || headSha === NOT_READ || baseSha === NOT_READ ||
     !forkHead || !pullRead || !proof?.pullRefs)
-    reasons.push("head and base binding not read");
-  else if (!bound || forkHead !== baseSha ||
-    (binding && (binding.headSha !== headSha || binding.baseSha !== baseSha)))
-    reasons.push("head or base moved");
-  const deltaRead = freshDelta(proof, proofReads, now);
-  if (!deltaRead) reasons.push("template delta not read");
-  else if (baseSha === NOT_READ) reasons.push("merge base not read");
-  else if (proof?.mergeBaseSha !== baseSha) reasons.push("merge base is not at the bound base");
-  if (pr.state !== "OPEN" || proof?.pullState !== "OPEN")
-    reasons.push("open pull request not proved");
-  if (draft !== false) reasons.push(draft === true ? "draft pull request" : "draft state not read");
-
-  if (!rules) reasons.push("branch rules not read");
+    hold("head and base binding not read", true);
   else {
-    if (!rules.strict) reasons.push("required checks are not strict");
-    if (!rules.codeOwnerReview || !rules.dismissStaleReviews || !rules.lastPushApproval)
-      reasons.push("branch rules do not require the bound review");
+    const moved = forkHead !== baseSha || proof.headSha !== headSha || proof.baseSha !== baseSha ||
+      (binding && (binding.headSha !== headSha || binding.baseSha !== baseSha));
+    if (!bound || moved) hold("head or base moved", !moved &&
+      [branch, base, headRepo, baseRepo].includes(NOT_READ));
   }
-  if (reviewDecision === "REVIEW_REQUIRED") reasons.push("needs review");
-  else if (reviewDecision === "CHANGES_REQUESTED") reasons.push("changes requested");
-  else if (reviewDecision !== "APPROVED") reasons.push("review decision not read");
-  else if (approval === "changes requested") reasons.push(approval);
-  else if (approval !== true) reasons.push(
+  const deltaRead = freshDelta(proof, proofReads, now);
+  if (!deltaRead) hold("template delta not read", true);
+  else if (baseSha === NOT_READ) hold("merge base not read", true);
+  else if (proof?.mergeBaseSha !== baseSha) hold("merge base is not at the bound base");
+  if (pr.state !== "OPEN" || proof?.pullState !== "OPEN")
+    hold("open pull request not proved", !((read && pr.state && pr.state !== "OPEN") ||
+      (pullRead && proof?.pullState && proof.pullState !== "OPEN")));
+  if (draft !== false) hold(draft === true ? "draft pull request" : "draft state not read", draft === NOT_READ);
+
+  if (!rules) hold("branch rules not read", true);
+  else {
+    if (!rules.strict) hold("required checks are not strict");
+    if (!rules.codeOwnerReview || !rules.dismissStaleReviews || !rules.lastPushApproval)
+      hold("branch rules do not require the bound review");
+  }
+  if (reviewDecision === "REVIEW_REQUIRED") hold("needs review");
+  else if (reviewDecision === "CHANGES_REQUESTED") hold("changes requested");
+  else if (reviewDecision !== "APPROVED") hold("review decision not read", true);
+  else if (approval === "changes requested") hold(approval);
+  else if (approval !== true) hold(
     approval === NOT_READ ? "bound approval not read" : "no approval at the bound head",
+    approval === NOT_READ,
   );
 
   if (requiredChecks !== NOT_READ) {
-    if (requiredChecks.length === 0) reasons.push("no required checks proved");
+    if (requiredChecks.length === 0) hold("no required checks proved");
     for (const check of requiredChecks) {
       if (check.state !== "green") {
         const detail = "detail" in check && check.detail;
-        reasons.push(`${check.context}: ${check.state}${detail ? ` (${detail})` : ""}`);
+        hold(`${check.context}: ${check.state}${detail ? ` (${detail})` : ""}`,
+          check.state === NOT_READ || check.state === "source not proved");
       }
     }
   }
   if (mergeState === "UNSTABLE") {
-    if (!checks) reasons.push("checks not read");
-    reasons.push(...(unstable?.holds ?? []));
-  } else if (mergeState !== "CLEAN") reasons.push(
+    if (!checks) hold("checks not read", true);
+    for (const { reason, unread } of unstable?.holds ?? []) hold(reason, unread);
+  } else if (mergeState !== "CLEAN") hold(
     mergeState === NOT_READ ? "merge state not read" : `merge state ${mergeState}`,
+    mergeState === NOT_READ || mergeState === "UNKNOWN",
   );
-  if (autoMerge !== false) reasons.push(autoMerge === true ? "auto-merge is on" : "auto-merge not read");
-  if (queueRequired !== false) reasons.push(
+  if (autoMerge !== false) hold(autoMerge === true ? "auto-merge is on" : "auto-merge not read", autoMerge === NOT_READ);
+  if (queueRequired !== false) hold(
     queueRequired === true ? "base requires a merge queue" : "merge queue requirement not read",
+    queueRequired === NOT_READ,
   );
-  if (queueEntry !== null) reasons.push(
+  if (queueEntry !== null) hold(
     queueEntry === NOT_READ ? "merge queue entry not read" : "pull request is in the merge queue",
+    queueEntry === NOT_READ,
   );
   if (!modeRead || syncMode === "mirror")
-    reasons.push(modeRead ? "mirror fork" : "sync mode not read");
-  if (coreHeldGates === NOT_READ) reasons.push("core held gates not read");
+    hold(modeRead ? "mirror fork" : "sync mode not read", !modeRead);
+  if (coreHeldGates === NOT_READ) hold("core held gates not read", true);
   else for (const gate of coreHeldGates) {
     const reason = groupProof?.reasons[gate] ?? gate;
     if ((!deltaRead && reason === "the PR delta is not read") ||
       (gate === "review not read" && reviewDecision === NOT_READ) ||
       (gate === "mergeability not read" && mergeState === NOT_READ)) continue;
-    reasons.push(reason);
+    hold(reason, unreadCoreGate(gate));
   }
 
+  const reasons = bindingHolds.map(({ reason }) => reason);
   return {
     eligible: reasons.length === 0,
+    bindingHolds,
     ...(!read ? { heldReason: "pull request not read" }
       : reasons.length ? { heldReason: [...new Set(reasons)].join(". ") } : {}),
     evidence: {
@@ -383,7 +400,7 @@ export function projectTemplateMerges(
       const held = sharedProofs[key] && proof && assessment
         ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
         : undefined;
-      const evaluated = evaluateTemplateMerge({
+      const { bindingHolds: _bindingHolds, ...evaluated } = evaluateTemplateMerge({
         repo: fork.repo, pr, proof, proofReads, now,
         prRead: fork.listRead ? fork.prRead : undefined,
         forkHead: fork.forkHead,

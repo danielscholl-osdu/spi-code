@@ -74,3 +74,4 @@ Decision 6 on `spicode-xia.1` accepts the SDK boundary for sandboxed built-ins. 
 ## Approval cards
 
 - A thread's cards come only from its journal's `card.raised` and `card.state` events (`threads/cards.ts`): its timeline row sits at the first event, its result row at the first event that left pending, and both show the latest state. Only `CardStrip` above the composer decides one; the host's `thread.card.decided` reply settles the strip, and a refusal stays on the card until the next decide or a host hello. Candidate runs on an unknown card are every Actions run URL found anywhere in `outcome.lookup`, so the lookup's shape can change without a window change.
+- A lane wait lives on the card with its original approval time. The committed sweep accounts for released reservations before it wakes cards in approval order. The wake can only send through a fresh binding read and the ordinary intent transaction.

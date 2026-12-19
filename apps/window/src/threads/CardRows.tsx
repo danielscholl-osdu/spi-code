@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Card } from "@spi-code/contracts";
+import { type Card, timeUnit } from "@spi-code/contracts";
 import type { ReactNode } from "react";
+import { useNow } from "../components/evidence/useNow.js";
 import { bindingLine, CARD_STATE_WORDS, candidateRuns, cardTitle, runLabel } from "./cards.js";
 
 const NOTHING_SENT = "Nothing was sent.";
@@ -13,13 +14,26 @@ const MERGE_RESULT_WORDS = {
   outside: "Merged outside the app",
 } as const;
 
+function WaitAge({ at }: { at: number }) {
+  const minutes = Math.max(0, Math.floor((useNow(30_000) - at) / 60_000));
+  return <> · {minutes ? timeUnit(minutes, "min") : "<1 min"}</>;
+}
+
 function CardHead({ card }: { card: Card }) {
   return (
     <p className="thread-card-head">
       <span className="thread-card-title" title={card.target.repo}>
         {cardTitle(card)}
       </span>
-      <span className="thread-card-state">{CARD_STATE_WORDS[card.state]}</span>
+      <span
+        className="thread-card-state"
+        title={card.state === "waiting" ? card.outcome?.reason : undefined}
+      >
+        {CARD_STATE_WORDS[card.state]}
+        {card.state === "waiting" && card.approvedAt !== undefined && (
+          <WaitAge at={card.approvedAt} />
+        )}
+      </span>
     </p>
   );
 }

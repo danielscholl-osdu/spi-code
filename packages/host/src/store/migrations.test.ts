@@ -117,9 +117,47 @@ describe("store migrations", () => {
         { version: 7 },
         { version: 8 },
         { version: 9 },
+        { version: 10 },
       ]);
     },
   );
+
+  it("migrates v9 cards and charged intents before accepting a waiting card", () => {
+    const db = open();
+    db.exec(`
+      CREATE TABLE schema_version (version INTEGER PRIMARY KEY) STRICT;
+      INSERT INTO schema_version VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9);
+      CREATE TABLE act_cards (
+        raised_order INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE, thread_id TEXT NOT NULL, fork TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'applied')),
+        card_json TEXT NOT NULL CHECK (json_valid(card_json))
+      ) STRICT;
+      CREATE TABLE act_intents (
+        card_id TEXT PRIMARY KEY NOT NULL REFERENCES act_cards(id),
+        intent_json TEXT NOT NULL CHECK (json_valid(intent_json)),
+        closed_as TEXT, charged INTEGER NOT NULL
+      ) STRICT;
+      INSERT INTO act_cards VALUES (17, 'a', 'thread', 'azure/first', 'applied', '{"id":"a"}');
+      INSERT INTO act_intents VALUES ('a', '{"cardId":"a"}', 'applied', 1);
+    `);
+    migrate(db);
+    expect(db.prepare("SELECT * FROM act_intents").all()).toEqual([
+      { card_id: "a", intent_json: '{"cardId":"a"}', closed_as: "applied", charged: 1 },
+    ]);
+    expect(db.prepare("SELECT card_json FROM act_cards WHERE id = 'a'").get()).toEqual({
+      card_json: '{"id":"a"}',
+    });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(() => db.exec("DELETE FROM act_cards WHERE id = 'a'")).toThrow("FOREIGN KEY");
+    db.exec(`
+      INSERT INTO act_cards (id, thread_id, fork, state, card_json, approval_order)
+      VALUES ('b', 'thread', 'azure/second', 'waiting', '{"id":"b"}', 1);
+    `);
+    expect(
+      db.prepare("SELECT raised_order, approval_order FROM act_cards WHERE id = 'b'").get(),
+    ).toEqual({ raised_order: 18, approval_order: 1 });
+  });
 
   it("keeps a v3 seen baseline readable, with no runs observation or earlier look", () => {
     const db = open();
@@ -175,7 +213,9 @@ describe("store migrations", () => {
     expect(db.prepare("SELECT * FROM run_events").all()).toEqual(events);
     db.exec("DROP TABLE facts_snapshots");
     migrate(db);
-    expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(9);
+    expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(
+      10,
+    );
   });
 });
 
@@ -238,7 +278,7 @@ describe("the v6 snapshot migration", () => {
       expect(db.prepare("SELECT * FROM facts_snapshots ORDER BY cursor").all()).toEqual(latest);
       expect(db.prepare("SELECT COUNT(*) AS count FROM snapshots_shown").get()?.count).toBe(0);
       expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(
-        9,
+        10,
       );
       expect(bytes()).toBeLessThan(before / 10);
       createLeaseStore(db).acquire("a", "sweeper", 100, 2000);

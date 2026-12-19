@@ -816,7 +816,7 @@ const cases: [string, () => void, string][] = [
   ],
 ];
 
-it.each(cases)("holds %s both when raising and when approving", async (_field, change, reason) => {
+it.each(cases)("holds %s both when raising and when approving", async (field, change, reason) => {
   const exec = fixtureExec();
   const original = await validSweep(exec);
   const { host, threadId, raise } = open(exec);
@@ -853,11 +853,62 @@ it.each(cases)("holds %s both when raising and when approving", async (_field, c
   });
   expect(result).toMatchObject({
     decided: true,
-    card: { state: "binding failed", outcome: { reason: expect.stringContaining(reason) } },
+    card: {
+      state: [
+        "head repository",
+        "draft",
+        "required checks page cut",
+        "core held gates",
+        "delta JSON cut",
+        "sync mode unread",
+      ].includes(field)
+        ? "waiting"
+        : "binding failed",
+      outcome: { reason: expect.stringContaining(reason) },
+    },
   });
   expect(host.cards.listIntents()).toEqual([]);
   expect(sends()).toEqual([]);
 });
+
+it.each(["unread", "moved"] as const)(
+  "distinguishes a %s template marker after a lane wait",
+  async (variant) => {
+    const exec = fixtureExec();
+    saved = await validSweep(exec);
+    const { host, threadId, raise } = open(exec);
+    const id = cardId(await raise());
+    const original = saved;
+    const linked = need(original.actionEvidence);
+    saved = {
+      ...original,
+      actionEvidence: {
+        ...linked,
+        facts: {
+          ...linked.facts,
+          runs: { ...linked.facts.runs, error: "not read" },
+        },
+      },
+    };
+    expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
+      card: { state: "waiting" },
+    });
+    saved = original;
+    graphPull({
+      headRef: { target: { file: { object: variant === "moved" ? { text: other } : null } } },
+    });
+    await host.reconcileAll(() => false);
+    expect(host.cards.get(id)).toMatchObject({
+      state: variant === "moved" ? "binding failed" : "waiting",
+      outcome: { reason: "Template commit moved or is not read." },
+    });
+    expect(host.cards.listIntents()).toEqual([]);
+    expect(sends()).toEqual([]);
+    graphPull({});
+    await host.reconcileAll(() => false);
+    expect(sends()).toEqual(variant === "unread" ? [mergeArgv] : []);
+  },
+);
 
 it.each(["peer author", "peer pull", "peer delta"] as const)(
   "uses the latest sweep assessment when the %s cannot prove a shared delta",
@@ -883,7 +934,7 @@ it.each(["peer author", "peer pull", "peer delta"] as const)(
     }
     expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
       card: {
-        state: "binding failed",
+        state: "waiting",
         outcome: { reason: expect.stringContaining("group's delta is not read") },
       },
     });
@@ -1016,7 +1067,7 @@ it("admits one write when merge and Sync Template race for the last lane", async
   const approve = (cardId: string) => host.decideCard({ threadId, cardId, decision: "approve" });
   const [, lost] = await Promise.all([approve(mergeId), approve(sync.card.id)]);
   expect(lost).toMatchObject({
-    card: { state: "binding failed", outcome: { reason: "lane full (1 of 1)" } },
+    card: { state: "waiting", outcome: { reason: "lane full (1 of 1)" } },
   });
   expect(readWhileSending).toHaveBeenCalledOnce();
   expect(sends()).toEqual([mergeArgv]);

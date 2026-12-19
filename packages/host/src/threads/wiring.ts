@@ -274,15 +274,25 @@ export function openThreadHost(options: ThreadHostOptions) {
     };
     const reconcileMergeCard = (id: string) =>
       mergeReconciler.reconcileCard(id).catch(reportCardError);
+    let wake = Promise.resolve();
     const reconcileAll = (covered?: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage) => {
-      void reconciler.reconcileAll(covered).catch(reportCardError);
-      void mergeReconciler
-        .reconcileAll()
-        .finally(() => {
-          if (coveredMerge && !cardAbort.signal.aborted)
-            releaseCoveredMergeLanes(cards, coveredMerge);
-        })
+      if (cardAbort.signal.aborted) return;
+      const reconciled = Promise.all([
+        reconciler.reconcileAll(covered).catch(reportCardError),
+        mergeReconciler
+          .reconcileAll()
+          .finally(() => {
+            if (coveredMerge && !cardAbort.signal.aborted)
+              releaseCoveredMergeLanes(cards, coveredMerge);
+          })
+          .catch(reportCardError),
+      ]);
+      if (!covered && !coveredMerge) return;
+      wake = wake
+        .then(() => reconciled)
+        .then(() => cards.wakeWaiting(cardAbort.signal))
         .catch(reportCardError);
+      return wake;
     };
     const offerCardTools = registerCardTools(
       scopes,
@@ -338,6 +348,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       reconciler.stop();
       mergeReconciler.stop();
       cardAbort.abort();
+      cards.stopWaiting();
     };
     reconcileAll();
     const settlement = setInterval(
@@ -498,7 +509,14 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       engine,
       cards,
-      async decideCard(input: CardDecision) {
+      async decideCard(input: CardDecision): Promise<CardDecisionResult> {
+        if (cardAbort.signal.aborted)
+          return {
+            threadId: input.threadId,
+            cardId: input.cardId,
+            decided: false,
+            reason: "The host is stopping.",
+          };
         const pending = cards.decide(input);
         decisions.add(pending);
         try {
@@ -564,12 +582,14 @@ export function openThreadHost(options: ThreadHostOptions) {
         stopping ??= Promise.resolve()
           .then(async () => {
             clearInterval(settlement);
+            const cardResults = await Promise.allSettled([...decisions, wake]);
             const results = await Promise.allSettled([
               engine.shutdown(),
-              ...decisions,
               adapter?.then((instance) => instance.stop()),
             ]);
-            const failure = results.find((result) => result.status === "rejected");
+            const failure = [...cardResults, ...results].find(
+              (result) => result.status === "rejected",
+            );
             if (failure) throw failure.reason;
           })
           .finally(() => {

@@ -177,6 +177,35 @@ const migrations: Array<string | { sql: string; shrink: boolean }> = [
       charged INTEGER NOT NULL DEFAULT 1 CHECK (charged IN (0, 1))
     ) STRICT;
   `,
+  `
+    ALTER TABLE act_intents RENAME TO old_act_intents;
+    ALTER TABLE act_cards RENAME TO old_act_cards;
+    CREATE TABLE act_cards (
+      raised_order INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      thread_id TEXT NOT NULL,
+      fork TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN (
+        'pending', 'approved', 'waiting', 'binding failed', 'executing', 'applied',
+        'not applied', 'unknown', 'declined', 'invalidated'
+      )),
+      card_json TEXT NOT NULL CHECK (json_valid(card_json)),
+      approval_order INTEGER UNIQUE
+    ) STRICT;
+    INSERT INTO act_cards (raised_order, id, thread_id, fork, state, card_json)
+      SELECT raised_order, id, thread_id, fork, state, card_json FROM old_act_cards;
+    CREATE TABLE act_intents (
+      card_id TEXT PRIMARY KEY NOT NULL REFERENCES act_cards(id),
+      intent_json TEXT NOT NULL CHECK (json_valid(intent_json)),
+      closed_as TEXT CHECK (closed_as IN ('applied', 'not applied')),
+      charged INTEGER NOT NULL DEFAULT 1 CHECK (charged IN (0, 1))
+    ) STRICT;
+    INSERT INTO act_intents SELECT card_id, intent_json, closed_as, charged FROM old_act_intents;
+    DROP TABLE old_act_intents;
+    DROP TABLE old_act_cards;
+    CREATE INDEX act_cards_fork ON act_cards (fork, raised_order DESC);
+    CREATE INDEX act_cards_thread ON act_cards (thread_id);
+  `,
 ];
 
 /** Reclaims the pages a migration freed; VACUUM cannot run inside the migration transaction. */

@@ -42,42 +42,47 @@ async function bind(card: Card, exec: Exec): Promise<TemplateWriteBinding> {
   const target = commitSha.safeParse(bindings.get("templateTarget"));
   const ref = bindings.get("workflowRef");
   const { repo } = card.target;
-  const fail = (reason: string) => ({ reason });
+  const unread = (reason: string) => ({ kind: "unread" as const, reason });
+  const fail = (reason: string) => ({ kind: "false" as const, reason });
   if (repo.split("/").some((part) => part === "." || part === "..")) return fail("fork not read");
   if (!main.success || !target.success || typeof ref !== "string" || !ref)
-    return fail("Sync Template bindings not read");
+    return unread("Sync Template bindings not read");
 
   const status = await ghStatus(exec).catch(() => undefined);
-  if (!status) return fail("gh did not report its sign-in state.");
+  if (!status) return unread("gh did not report its sign-in state.");
   if (status.state === "classic-token") {
     const missing = missingGhScopes(status.scopes ?? []);
     if (missing.length) return fail(ghScopeFix(missing));
   } else if (status.state !== "ready") {
-    return fail(status.reason ?? "GitHub credentials not read");
+    const reason = status.reason ?? "GitHub credentials not read";
+    return status.state === "signed-out" || status.state === "scope-missing"
+      ? fail(reason)
+      : unread(reason);
   }
   const accountId = await readDispatchAccount(exec).catch(() => undefined);
-  if (!accountId) return fail("GitHub account id not read");
+  if (!accountId) return unread("GitHub account id not read");
 
   const observedMain = await readTemplateMain(exec);
-  if (!observedMain) return fail("template main not read");
+  if (!observedMain) return unread("template main not read");
   if (observedMain !== main.data)
     return fail(`template main moved ${main.data} to ${observedMain}`);
   const active = await readTemplateActiveRuns(exec, repo);
-  if (!active.ok) return fail("runs not read");
+  if (!active.ok) return unread("runs not read");
   const run = active.runs[0];
   if (run)
     return fail(`Sync Template run #${run.id} is ${run.status.replaceAll("_", " ")} (${run.url})`);
 
   const mode = await readSyncMode(exec, repo);
-  if (!mode) return fail("SYNC_MODE not read");
+  if (!mode) return unread("SYNC_MODE not read");
   if (mode.mode === "mirror") return fail("SYNC_MODE changed to mirror");
   const observedRef = await readSyncTemplateRef(exec, repo, {});
-  if (!observedRef) return fail("default branch not read");
+  if (!observedRef) return unread("default branch not read");
   if (observedRef !== ref) return fail(`default branch moved ${ref} to ${observedRef}`);
   const currentness = await currentnessFailure(exec, repo, main.data, target.data);
-  if (currentness) return fail(currentness);
+  if (currentness) return currentness;
 
   return {
+    kind: "holds",
     intent: {
       argv: ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", repo, "--ref", ref],
       bindings: card.bindings,
@@ -145,7 +150,7 @@ async function send(exec: Exec, argv: string[], repo: string, writes: IntentWrit
 
 export function syncTemplateSender(options: Options): CardExecutor {
   return async (card, writes) => {
-    const intent = await admitTemplateWrite(options, writes, (signal) =>
+    const intent = await admitTemplateWrite(options, card, writes, (signal) =>
       bind(card, bindingExec(options.exec, signal)),
     );
     if (!intent) return;
