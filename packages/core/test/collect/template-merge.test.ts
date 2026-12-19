@@ -592,9 +592,9 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
       "Validation Summary: skipped",
     ],
     [
-      "check neutral",
-      { checks: runs(check(legal.headSha, 101, "neutral")) },
-      "Validation Summary: neutral",
+      "a required check with neutral and skipped runs",
+      { checks: runs(check(legal.headSha, 101, "neutral"), check(legal.headSha, 202, "skipped")) },
+      "Validation Summary: skipped",
     ],
     ["check failing", { checks: runs(red) }, "Validation Summary: failing"],
     [
@@ -702,6 +702,11 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
 
   it.each([
     ["one source, unpinned", {}],
+    ["one neutral source, unpinned", { checks: runs(check(legal.headSha, 101, "neutral")) }],
+    [
+      "one neutral source, pinned",
+      { pinned: 101, checks: runs(check(legal.headSha, 101, "neutral"), red) },
+    ],
     [
       "matching pinned app with another app red in rollup",
       { pinned: 101, checks: conflict, rollupRed: true },

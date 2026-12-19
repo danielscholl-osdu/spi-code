@@ -52,7 +52,7 @@ export function mergePrTool(
     const required = Array.isArray(requiredChecks)
       ? requiredChecks.flatMap((check) =>
           "sources" in check
-            ? [`${check.context}: ${check.state} (${check.sources.join(", ")})`]
+            ? [`${check.context}: ${check.state} (${check.detail ?? check.sources.join(", ")})`]
             : [],
         )
       : [];

@@ -598,46 +598,66 @@ it("records the bound merge and charge before sending once, then looks up the re
 
 const liveChecks = `${commits}/check-runs?filter=latest&per_page=100&page=1`;
 
-it("shows both required check apps and the unrequired queued CLA on the raised merge card", async () => {
-  graphPull({ mergeStateStatus: "UNSTABLE" });
-  replies[liveChecks] = {
-    json: {
-      total_count: 3,
-      check_runs: [
-        { ...check(headSha, 15368), app: { id: 15368, slug: "github-actions" } },
-        { ...check(headSha, 57789), app: { id: 57789, slug: "github-advanced-security" } },
+it.each([
+  ["both required check apps", "success", null, "github-actions, github-advanced-security"],
+  [
+    "the neutral run's title",
+    "neutral",
+    "1 configuration\nnot found",
+    "code scanning neutral: 1 configuration not found",
+  ],
+])(
+  "shows %s and the unrequired queued CLA on the raised merge card",
+  async (_label, conclusion, title, detail) => {
+    graphPull({ mergeStateStatus: "UNSTABLE" });
+    replies[liveChecks] = {
+      json: {
+        total_count: 3,
+        check_runs: [
+          {
+            ...check(headSha, 15368),
+            conclusion,
+            app: { id: 15368, slug: "github-actions" },
+          },
+          {
+            ...check(headSha, 57789),
+            conclusion,
+            output: { title },
+            app: { id: 57789, slug: "github-advanced-security" },
+          },
+          {
+            ...check(headSha, 95686),
+            name: "license/cla",
+            status: "queued",
+            conclusion: null,
+            app: { id: 95686, slug: "microsoft-github-policy-service" },
+          },
+        ],
+      },
+    };
+    saved = await collect(fixtureExec());
+    const { host, raise } = open();
+    const id = cardId(
+      await raise((name) => (name === repo ? { repo } : { reason: "Fork not read" }), {
+        fork: repo,
+        number,
+      }),
+    );
+    expect(host.cards.get(id)?.bindings).toEqual(
+      expect.arrayContaining([
         {
-          ...check(headSha, 95686),
-          name: "license/cla",
-          status: "queued",
-          conclusion: null,
-          app: { id: 95686, slug: "microsoft-github-policy-service" },
+          name: "Required checks",
+          value: `${checkName}: green (${detail})`,
         },
-      ],
-    },
-  };
-  saved = await collect(fixtureExec());
-  const { host, raise } = open();
-  const id = cardId(
-    await raise((name) => (name === repo ? { repo } : { reason: "Fork not read" }), {
-      fork: repo,
-      number,
-    }),
-  );
-  expect(host.cards.get(id)?.bindings).toEqual(
-    expect.arrayContaining([
-      {
-        name: "Required checks",
-        value: `${checkName}: green (github-actions, github-advanced-security)`,
-      },
-      {
-        name: "Checks not required",
-        value: "license/cla: queued (microsoft-github-policy-service)",
-      },
-    ]),
-  );
-  expect(sends()).toEqual([]);
-});
+        {
+          name: "Checks not required",
+          value: "license/cla: queued (microsoft-github-policy-service)",
+        },
+      ]),
+    );
+    expect(sends()).toEqual([]);
+  },
+);
 const cases: [string, () => void, string][] = [
   [
     "automation author",

@@ -6,6 +6,7 @@ import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { Facts, PrFact, TemplateProofFact, TemplateRequiredCheck } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
+import { clip } from "../util.js";
 import { heldGates, type TemplateRow } from "./template.js";
 import {
   assessTemplateProofs,
@@ -72,7 +73,7 @@ function checkResult(required: TemplateRequiredCheck, checks: Checks) {
     if (run.appSlug || !sources.has(run.appId)) sources.set(run.appId, checkSource(run));
   }
   const completed = results.filter(({ status }) => status === "COMPLETED");
-  const neutral = completed.find(({ conclusion }) => conclusion === "NEUTRAL");
+  const neutral = completed.find(({ conclusion, title }) => conclusion === "NEUTRAL" && title?.trim());
   const state = (() => {
     if (!pinned) {
       if (legacy && named.length > 0) return "conflicting sources";
@@ -83,10 +84,7 @@ function checkResult(required: TemplateRequiredCheck, checks: Checks) {
     if (completed.some(({ conclusion }) => !PASSING_CONCLUSIONS.has(conclusion ?? "")))
       return "failing";
     if (!pinned && completed.length < results.length) return "pending";
-    const skipped = completed.some(({ conclusion }) => conclusion === "SKIPPED");
-    if (pinned && skipped) return "skipped";
-    if (neutral) return "neutral";
-    if (skipped) return "skipped";
+    if (completed.some(({ conclusion }) => conclusion === "SKIPPED")) return "skipped";
     return completed.length === results.length ? "green" : "pending";
   })();
   const source = neutral && checkSource(neutral);
@@ -94,8 +92,13 @@ function checkResult(required: TemplateRequiredCheck, checks: Checks) {
     ...required,
     sources: [...sources.values(), ...(legacy && !pinned ? ["commit status"] : [])],
     state,
-    ...(state === "neutral" && neutral?.title
-      ? { detail: `${source === "github-advanced-security" ? "code scanning" : source}: ${neutral.title}` }
+    ...(state === "green" && neutral?.title
+      ? {
+          detail: clip(
+            `${source === "github-advanced-security" ? "code scanning" : source} neutral: ${neutral.title}`,
+            100,
+          ),
+        }
       : {}),
   };
 }

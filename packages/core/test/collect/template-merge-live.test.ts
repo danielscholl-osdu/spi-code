@@ -140,13 +140,29 @@ describe("captured template merge checks", () => {
     });
   });
 
-  it("holds #130 on the code scanning neutral run and names its captured title", async () => {
-    const input = await collect(captures["schema-130"]);
-    const result = evaluateTemplateMerge(input);
+  it("holds #130 for review while the code scanning neutral run is green", async () => {
+    const result = evaluateTemplateMerge(await collect(captures["schema-130"]));
     expect(result.eligible).toBe(false);
-    expect(result.heldReason).toContain(
-      "CodeQL: neutral (code scanning: 1 configuration not found)",
-    );
+    expect(result.heldReason).toBe("needs review. merge state BLOCKED");
+    expect(result.evidence.requiredChecks).toContainEqual({
+      context: "CodeQL",
+      sources: ["github-actions", "github-advanced-security"],
+      state: "green",
+      detail: "code scanning neutral: 1 configuration not found",
+    });
+  });
+
+  it("accepts #130 with the code scanning neutral run once the review gates pass", async () => {
+    const capture = structuredClone(captures["schema-130"]);
+    Object.assign(capture.pr, { mergeStateStatus: "UNSTABLE", reviewDecision: "APPROVED" });
+    Object.assign(required(capture.reviews[0]), {
+      state: "APPROVED",
+      author_association: "OWNER",
+      commit_id: capture.pr.headRefOid,
+    });
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.heldReason).toBeUndefined();
+    expect(result.eligible).toBe(true);
   });
 
   it("uses GitHub's latest attempt on #92 instead of an earlier failed attempt", async () => {
@@ -213,6 +229,7 @@ describe("captured template merge checks", () => {
       null,
       "checks running: Analyze Code (actions)",
     ],
+    ["an unknown external check status", "license/cla", "unknown_status", null, "checks not read"],
   ] as const)(
     "holds when only the exact-head read shows %s",
     async (_label, name, status, conclusion, reason) => {
@@ -224,6 +241,17 @@ describe("captured template merge checks", () => {
       const result = evaluateTemplateMerge(await collect(capture));
       expect(result.eligible).toBe(false);
       expect(result.heldReason).toBe(reason);
+    },
+  );
+
+  it.each(["pending", "failure"])(
+    "holds UNSTABLE for an unrequired %s commit status",
+    async (state) => {
+      const capture = structuredClone(captures["crs-catalog-94"]);
+      Object.assign(capture.statuses, { total_count: 1, statuses: [{ context: "ci/ext", state }] });
+      const result = evaluateTemplateMerge(await collect(capture));
+      expect(result.eligible).toBe(false);
+      expect(result.heldReason).toBe(`commit status ci/ext: ${state}`);
     },
   );
 
