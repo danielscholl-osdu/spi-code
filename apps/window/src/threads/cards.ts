@@ -33,7 +33,7 @@ export const TIER_WORDS: Record<Card["tier"], string> = {
   consequential: "Consequential",
 };
 
-export const CARD_STATE_WORDS: Record<Card["state"], string> = {
+const CARD_STATE_WORDS: Record<Card["state"], string> = {
   pending: "Waiting on you",
   approved: "Approved",
   waiting: "Waiting for lane room…",
@@ -45,6 +45,9 @@ export const CARD_STATE_WORDS: Record<Card["state"], string> = {
   declined: "Declined",
   invalidated: "Invalidated",
 };
+
+export const cardStateWords = ({ state, outcome }: Card) =>
+  (state === "waiting" ? outcome?.reason : undefined) ?? CARD_STATE_WORDS[state];
 
 export const cardTitle = ({ tier, tool, target }: Card) =>
   `${TIER_WORDS[tier]} · ${tool} · ${target.label}`;

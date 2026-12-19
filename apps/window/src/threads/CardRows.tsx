@@ -4,7 +4,7 @@
 import { type Card, timeUnit } from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import { useNow } from "../components/evidence/useNow.js";
-import { bindingLine, CARD_STATE_WORDS, candidateRuns, cardTitle, runLabel } from "./cards.js";
+import { bindingLine, candidateRuns, cardStateWords, cardTitle, runLabel } from "./cards.js";
 
 const NOTHING_SENT = "Nothing was sent.";
 
@@ -29,7 +29,7 @@ function CardHead({ card }: { card: Card }) {
         className="thread-card-state"
         title={card.state === "waiting" ? card.outcome?.reason : undefined}
       >
-        {CARD_STATE_WORDS[card.state]}
+        {cardStateWords(card)}
         {card.state === "waiting" && card.approvedAt !== undefined && (
           <WaitAge at={card.approvedAt} />
         )}

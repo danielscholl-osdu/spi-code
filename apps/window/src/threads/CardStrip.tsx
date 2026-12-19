@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Card } from "@spi-code/contracts";
-import { bindingLine, cardTitle } from "./cards.js";
+import { bindingLine, cardStateWords, cardTitle } from "./cards.js";
 import type { CardDecisionState } from "./store.js";
 
 export function CardActions({
@@ -32,15 +32,17 @@ export function CardActions({
         >
           Decline
         </button>
-        <button
-          type="button"
-          className="thread-card-approve"
-          aria-label={`Approve ${on}`}
-          disabled={deciding}
-          onClick={() => onDecide(card, "approve")}
-        >
-          Approve
-        </button>
+        {card.state === "pending" && (
+          <button
+            type="button"
+            className="thread-card-approve"
+            aria-label={`Approve ${on}`}
+            disabled={deciding}
+            onClick={() => onDecide(card, "approve")}
+          >
+            Approve
+          </button>
+        )}
       </div>
     </>
   );
@@ -65,11 +67,13 @@ export function CardStrip({
               <span className="thread-card-title" title={card.target.repo}>
                 {cardTitle(card)}
               </span>
-              {cards.length > 1 && (
+              {card.state === "waiting" ? (
+                <span className="thread-card-state">{cardStateWords(card)}</span>
+              ) : cards.length > 1 ? (
                 <span className="thread-card-state">
                   {index + 1} of {cards.length}
                 </span>
-              )}
+              ) : null}
             </p>
             <p className="thread-card-binds">{bindingLine(card)}</p>
             <CardActions card={card} decision={decisions[card.id]} onDecide={onDecide} />

@@ -11,7 +11,7 @@ import { Fragment, useState } from "react";
 import { clockTime } from "../time.js";
 import { cardDetail } from "./CardRows.js";
 import { CardActions } from "./CardStrip.js";
-import { bindingLine, CARD_STATE_WORDS, runLabel } from "./cards.js";
+import { bindingLine, cardStateWords, runLabel } from "./cards.js";
 import type { CardDecisionState } from "./store.js";
 import "./rollout-board.css";
 
@@ -115,6 +115,7 @@ export function RolloutBoard({
                   {rows.map((row) => {
                     const { card, checks, pr, repo, service, sync } = row;
                     const pending = card?.state === "pending";
+                    const waiting = card?.state === "waiting";
                     const open = expanded[repo] ?? (pending && card.tool === "merge_pr");
                     const request = rolloutRequest(row, offers);
                     const button = (url: string, label: string, title?: string) => (
@@ -162,9 +163,13 @@ export function RolloutBoard({
                           <td>{row.review === "approved" ? "✓ approved" : (row.review ?? "—")}</td>
                           <td>
                             {row.reason ??
-                              (card && (row.group === "Running" || row.group === "Waiting for you")
-                                ? CARD_STATE_WORDS[card.state]
+                              (card &&
+                              (waiting ||
+                                row.group === "Running" ||
+                                row.group === "Waiting for you")
+                                ? cardStateWords(card)
                                 : undefined)}
+                            {row.reason && waiting && <p>{cardStateWords(card)}</p>}
                             {row.carried && (
                               <p className="rollout-carried">
                                 carries {row.carried.slice(0, 7)}, newer than the target
@@ -181,7 +186,7 @@ export function RolloutBoard({
                                 {request.label}
                               </button>
                             )}
-                            {pending && card && (
+                            {(pending || waiting) && card && (
                               <CardActions
                                 card={card}
                                 decision={decisions[card.threadId]?.[card.id]}

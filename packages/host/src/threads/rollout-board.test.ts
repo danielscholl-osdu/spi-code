@@ -203,8 +203,13 @@ describe("thread rollout boards", () => {
     const { board } = fixture();
     const rows = board().rows;
     expect(
-      rows.filter(({ group, action }) => group === "Ready to merge" && action === "merge"),
-    ).toHaveLength(2);
+      rows
+        .filter(({ group, action }) => group === "Ready to merge" && action === "merge")
+        .map(({ service, pr }) => [service, pr?.number]),
+    ).toEqual([
+      ["crs-catalog", 94],
+      ["crs-conversion", 85],
+    ]);
     expect(
       rows.filter(
         ({ group, action }) => group === "Needs your review on GitHub" && action === "review",

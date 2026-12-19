@@ -127,11 +127,13 @@ export function ThreadPage({ id }: { id: string }) {
       }),
     [events, models, knownScope, pending, rollouts],
   );
-  const pendingCards = useMemo(() => {
+  const decisionCards = useMemo(() => {
     const onBoard = new Set(rollouts?.boards.flatMap(({ cardIds }) => cardIds));
     return threadCards(events ?? [])
       .map(({ card }) => card)
-      .filter((card) => card.state === "pending" && !onBoard.has(card.id));
+      .filter(
+        (card) => (card.state === "pending" || card.state === "waiting") && !onBoard.has(card.id),
+      );
   }, [events, rollouts]);
   const stopping = isDraft ? draft?.sending?.stopping === true : state.stopping[id] === true;
   const shown = activity && (stopping ? { ...activity, phase: "Stopping" } : activity);
@@ -296,7 +298,7 @@ export function ThreadPage({ id }: { id: string }) {
         }
         strip={
           <CardStrip
-            cards={pendingCards}
+            cards={decisionCards}
             decisions={state.cardDecisions[id]}
             onDecide={(card, decision) => state.decideCard(id, card.id, decision)}
           />

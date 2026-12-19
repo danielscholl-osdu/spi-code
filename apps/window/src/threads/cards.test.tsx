@@ -336,6 +336,60 @@ it("replaces rollout cards in the timeline and sends each decision to the owner"
   expect(host.sent("thread.card.decide")).toHaveLength(1);
 });
 
+it.each(["rollout board", "composer strip"])(
+  "declines a waiting card from the %s",
+  async (place) => {
+    await mount("Open");
+    const waiting = card("waiting", "waiting", { reason: "lanes not read since never" });
+    const target = rolloutCardTarget(waiting);
+    if (!target) throw new Error("No target in the fixture.");
+    await act(async () => {
+      host.events([
+        { ...at(1), type: "thread.created", thread: { scope: "partition" } },
+        raised(2, { ...waiting, state: "pending" }),
+        moved(3, waiting),
+      ]);
+      if (place === "rollout board")
+        threadStore.getState().receive({
+          version: PROTOCOL_VERSION,
+          id: "sub",
+          kind: "event",
+          type: "thread.rollouts",
+          payload: {
+            threadId: "t1",
+            merge: true,
+            sync: true,
+            boards: [
+              {
+                target,
+                cardIds: [waiting.id],
+                laneRoom: "not read",
+                rows: [
+                  {
+                    group: "Running",
+                    service: "partition",
+                    repo: waiting.target.repo,
+                    card: waiting,
+                  },
+                ],
+              },
+            ],
+          },
+        });
+    });
+
+    const actions = named(/^(Approve|Decline) sync_template on partition$/);
+    expect(actions.map((button) => button.textContent)).toEqual(["Decline"]);
+    expect(
+      actions[0]?.closest(place === "rollout board" ? ".rollout-board" : ".thread-card-strip"),
+    ).toBeTruthy();
+    await click(actions[0]);
+    expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
+      { threadId: "t1", cardId: waiting.id, decision: "decline" },
+    ]);
+  },
+);
+
 it("decides an Act card only in its thread's composer strip, beside native edit approvals", async () => {
   await mount("Waiting on you");
   await act(async () =>
