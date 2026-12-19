@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import type { Card, InspectResult, ViewSnapshot } from "@spi-code/contracts";
 import {
   AUTOMATION_APP,
+  buildModel,
   emptyFacts,
   fleetOf,
+  projectTemplateMerges,
   type ReadRecord,
   SWEEP_MS,
   TEMPLATE_REPO,
@@ -25,6 +27,7 @@ import {
   mixedFixtureInput,
   recordedInput,
   recordedSnapshotPath,
+  unverifiedForkInput,
 } from "../../test/watch/snapshot-fixture.js";
 import { FakeSession } from "../testing/fake-session.js";
 import type { CollectorReads, SavedSweep } from "../threads/context/sweep.js";
@@ -371,10 +374,6 @@ it("keeps eligible rows from a 17-row result that the byte budget trims", async 
   expect(
     out.templatePullRequests.slice(0, 2).map(({ service }: { service: string }) => service),
   ).toEqual([...ready].map((index) => forks[index]?.id));
-  expect(out.templateMergeOrder).toEqual([{ service: forks[1]?.id, after: [forks[0]?.id] }]);
-  expect(out.templatePullRequests).toContainEqual(
-    expect.objectContaining({ service: forks[1]?.id, mergeAfter: [forks[0]?.id] }),
-  );
   expect(out.leftOut.templatePullRequests).toBeGreaterThan(0);
 });
 
@@ -395,7 +394,10 @@ it("overlays an applied merge card on an older template sweep", async () => {
     tier: "change",
     target: { repo: fork.repo, label: `${fork.repo}#${row.number} → main` },
     args: { number: row.number },
-    bindings: [{ name: "templateCommit", value: row.templateCommit }],
+    bindings: [
+      { name: "templateCommit", value: row.templateCommit },
+      { name: "headSha", value: row.evidence.headSha },
+    ],
     state: "applied",
     outcome: { mergeSha },
   };
@@ -412,6 +414,99 @@ it("overlays an applied merge card on an older template sweep", async () => {
     }),
   );
   expect(out.templatePullRequestCounts).toMatchObject({ merged: 1, ready: 1 });
+
+  const movedHead = await callWithCards("spi_template", {}, sweep, () => [
+    {
+      ...card,
+      bindings: [
+        { name: "templateCommit", value: row.templateCommit },
+        { name: "headSha", value: "f".repeat(40) },
+      ],
+    },
+  ]);
+  expect(movedHead.templatePullRequests).toContainEqual(
+    expect.objectContaining({ repo: fork.repo, state: "ready", eligible: true }),
+  );
+  expect(movedHead.templatePullRequests).not.toContainEqual(
+    expect.objectContaining({ repo: fork.repo, mergedByCard: card.id }),
+  );
+});
+
+it("counts every fleet fork when merged and unread PRs are absent from open rows", async () => {
+  const input = unverifiedForkInput();
+  const initial = buildModel(
+    input.facts,
+    input.context.clock.now(),
+    { reads: input.reads },
+    input.context,
+  );
+  const rollout = initial.rollout;
+  if (!rollout) throw new Error("Expected the recorded rollout");
+  const merged = rollout.forks.find(({ stage }) => stage === "Verify" || stage === "Current");
+  const unread = rollout.forks.find(
+    ({ repo, stage }) => stage !== "Verify" && stage !== "Current" && repo !== merged?.repo,
+  );
+  if (!merged || !unread) throw new Error("Expected merged and pending rollout forks");
+  const github = input.facts.github.data;
+  if (!github) throw new Error("Expected GitHub facts");
+  delete github.repos[unread.repo];
+
+  const mergeProjection = projectTemplateMerges(input.facts, input.context, input.reads);
+  const cardRow = mergeProjection.pullRequests.find(
+    ({ repo }) => repo !== merged.repo && repo !== unread.repo,
+  );
+  if (!cardRow?.templateCommit)
+    throw new Error("Expected an open template PR with a target for the applied card");
+  const cardRepo = github.repos[cardRow.repo];
+  if (!cardRepo) throw new Error("Expected card-only repository");
+  const cardList = github.lists?.[cardRow.repo]?.pullRequests;
+  cardRepo.prs = cardRepo.prs.filter(({ number }) => number !== cardRow.number);
+  if (cardList?.data) {
+    cardList.data.rows = cardList.data.rows.filter(({ number }) => number !== cardRow.number);
+    cardList.data.total = cardList.data.rows.length;
+  }
+
+  const card: Card = {
+    id: "closed-merge-card",
+    threadId: "thread",
+    tool: "merge_pr",
+    tier: "change",
+    target: { repo: cardRow.repo, label: `${cardRow.repo}#${cardRow.number} → main` },
+    args: { number: cardRow.number },
+    bindings: [{ name: "templateCommit", value: cardRow.templateCommit }],
+    state: "applied",
+    outcome: { mergeSha: "e".repeat(40) },
+  };
+  const savedSweep = {
+    ...projected(input),
+    actionEvidence: {
+      facts: input.facts,
+      context: input.context,
+      reads: input.reads,
+    },
+  };
+  const out = await callWithCards("spi_template", {}, savedSweep, () => [card]);
+
+  expect(out.templatePullRequests.map(({ repo }: { repo: string }) => repo)).not.toContain(
+    merged.repo,
+  );
+  expect(out.templatePullRequests.map(({ repo }: { repo: string }) => repo)).not.toContain(
+    cardRow.repo,
+  );
+  expect(out.templatePullRequestCounts.merged).toBeGreaterThanOrEqual(
+    rollout.forks.filter(({ stage }) => stage === "Verify").length + 1,
+  );
+  expect(out.templatePullRequestCounts.verified).toBe(
+    rollout.forks.filter(({ stage }) => stage === "Current").length,
+  );
+  expect(out.templatePullRequestCounts.notRead).toBeGreaterThanOrEqual(1);
+  expect(
+    Object.values(out.templatePullRequestCounts).reduce(
+      (sum: number, count) => sum + Number(count),
+      0,
+    ),
+  ).toBe(input.context.fleet.forks.length);
+  expect(out.templateMergeOrder).toEqual(rollout.ordering);
 });
 
 describe("SPI read tools over the saved sweep", () => {

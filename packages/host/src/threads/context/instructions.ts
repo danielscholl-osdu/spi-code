@@ -59,7 +59,7 @@ export function scopeInstructions(
     : "Program operations (sync, merge) are not offered in this thread. When the operator asks for one, name the thread that can raise its card: All services, the Template thread, or the affected fork's own thread, as appropriate. The app runs an approved card; it is not a reason to use a forge by hand, and you never claim the action was taken.";
   const templateRollout =
     scope.kind === "template"
-      ? "For template rollout status, call spi_template once and answer from that read; its counts are complete even when rows are cut. When the operator asks you to act on the rollout, raise one merge_pr card for every Ready row."
+      ? `For template rollout status, call spi_template once and answer from that read; its counts are complete even when rows are cut.${tools.some(({ name }) => name === "merge_pr") ? " When the operator asks you to act on the rollout, raise one merge_pr card for every Ready row." : ""}`
       : undefined;
   const toolLines = tools.length
     ? [

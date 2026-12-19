@@ -5,7 +5,6 @@ import { type Card, resolvePointer, type ViewSnapshot } from "@spi-code/contract
 import { buildModel, projectTemplateMerges } from "@spi-code/core";
 import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
-import { hostCardStore } from "../cards/store.js";
 import { cutReading } from "../threads/context/chip.js";
 import { SPI_GUIDE } from "../threads/context/knowledge.js";
 import { type PlaceRead, type ReadingList, readPlace } from "../threads/context/places.js";
@@ -187,6 +186,34 @@ function templatePullRequestCountKey(state: TemplatePullRequestState) {
   }
 }
 
+function appliedMergeCard(
+  cards: readonly Card[],
+  repo: string,
+  number?: number,
+  headSha?: string,
+  templateCommit?: string,
+): Card | undefined {
+  return [...cards]
+    .reverse()
+    .find(
+      (card) =>
+        card.tool === "merge_pr" &&
+        card.state === "applied" &&
+        card.target.repo.toLowerCase() === repo.toLowerCase() &&
+        card.outcome?.mergeSha !== undefined &&
+        card.args !== null &&
+        typeof card.args === "object" &&
+        !Array.isArray(card.args) &&
+        (number === undefined || card.args.number === number) &&
+        (headSha === undefined ||
+          card.bindings.some(({ name, value }) => name === "headSha" && value === headSha)) &&
+        (templateCommit === undefined ||
+          card.bindings.some(
+            ({ name, value }) => name === "templateCommit" && value === templateCommit,
+          )),
+    );
+}
+
 const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_brief"),
@@ -282,19 +309,13 @@ const READS: readonly SpiRead<Fields>[] = [
       const projected = merges?.pullRequests
         .filter((row) => fork === undefined || row.repo === fork.repo)
         .map(({ held: _held, bindingHolds, ...row }) => {
-          const applied = [...cards]
-            .reverse()
-            .find(
-              (card) =>
-                card.tool === "merge_pr" &&
-                card.state === "applied" &&
-                card.target.repo.toLowerCase() === row.repo.toLowerCase() &&
-                card.args !== null &&
-                typeof card.args === "object" &&
-                !Array.isArray(card.args) &&
-                card.args.number === row.number &&
-                card.outcome?.mergeSha !== undefined,
-            );
+          const applied = appliedMergeCard(
+            cards,
+            row.repo,
+            row.number,
+            row.evidence.headSha,
+            row.templateCommit,
+          );
           const evidence = row.read === NOT_READ ? NOT_READ : row.evidence;
           const state = templatePullRequestState(
             row.eligible,
@@ -322,28 +343,58 @@ const READS: readonly SpiRead<Fields>[] = [
           (left, right) =>
             templatePullRequestPriority(left.state) - templatePullRequestPriority(right.state),
         );
-      const counts = projected
-        ? projected.reduce(
-            (all, row) => {
-              const key = templatePullRequestCountKey(row.state);
-              all[key]++;
-              return all;
-            },
-            {
-              merged: 0,
-              verified: 0,
-              ready: 0,
-              needsReview: 0,
-              held: 0,
-              running: 0,
-              notRead: 0,
-            },
-          )
+      const rolloutForks = model?.rollout?.forks;
+      const counts = actionEvidence
+        ? actionEvidence.context.fleet.forks
+            .filter(({ repo }) => fork === undefined || repo === fork.repo)
+            .reduce(
+              (all, fleetFork) => {
+                const rollout = rolloutForks?.find(
+                  ({ repo }) => repo.toLowerCase() === fleetFork.repo.toLowerCase(),
+                );
+                const row = projected?.find(
+                  ({ repo }) => repo.toLowerCase() === fleetFork.repo.toLowerCase(),
+                );
+                const card = appliedMergeCard(
+                  cards,
+                  fleetFork.repo,
+                  undefined,
+                  undefined,
+                  model?.rollout?.target.sha ?? model?.template.target?.sha,
+                );
+                const unread = merges?.forksNotRead.includes(fleetFork.repo);
+                const state: TemplatePullRequestState = card
+                  ? "merged"
+                  : rollout?.stage === "Verify"
+                    ? "merged"
+                    : rollout?.stage === "Current"
+                      ? "verified"
+                      : rollout?.stage === "Not read" || unread
+                        ? "not read"
+                        : !rollout
+                          ? (row?.state ?? "not read")
+                          : rollout.stage === "Review" || rollout.stage === "Merge"
+                            ? (row?.state ?? "not read")
+                            : "held";
+                const key = templatePullRequestCountKey(state);
+                all[key]++;
+                return all;
+              },
+              {
+                merged: 0,
+                verified: 0,
+                ready: 0,
+                needsReview: 0,
+                held: 0,
+                running: 0,
+                notRead: 0,
+              },
+            )
         : NOT_READ;
       const unread = merges?.forksNotRead.filter(
         (repo) => fork === undefined || repo === fork.repo,
       );
-      const ordering = model?.rollout?.ordering ?? model?.upstream.ordering;
+      const ordering = model?.rollout?.ordering;
       const rows = projected?.map((row) => {
         const after = ordering?.find(({ service }) => service === row.service)?.after;
         return after?.length ? { ...row, mergeAfter: after } : row;
@@ -626,7 +677,7 @@ export function spiReadTools(
   latest: LatestSweep,
   journal: SpiRedactor,
   check: TierCheck = checkStubTier,
-  cardStore: () => readonly Card[] = () => hostCardStore()?.listCards() ?? [],
+  cardStore: () => readonly Card[] = () => [],
 ): GatedTool[] {
   return READS.map(({ metadata: meta, description, args, read }) => {
     const gated = buildGatedTool(

@@ -197,7 +197,11 @@ export function openThreadHost(options: ThreadHostOptions) {
       return adapter;
     };
     let workspaces: ScopeWorkspaces | undefined;
-    const tools = [...spiReadTools(options.savedSweep, spiRedactor), spiGuideTool()];
+    let cards: CardStore | undefined;
+    const tools = [
+      ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => cards?.listCards() ?? []),
+      spiGuideTool(),
+    ];
     const turnTools = spiToolProvider(tools, (thread) => offerCardTools(thread));
     const engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
@@ -273,7 +277,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
-    const cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged);
+    cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged);
     const reconciler = new SyncTemplateReconciler(cards, cardExec);
     const mergeReconciler = new MergePrReconciler(cards, cardExec);
     const reportCardError = (error: unknown) => {

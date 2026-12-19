@@ -97,6 +97,14 @@ describe("scope instructions", () => {
       "When the operator asks you to act on the rollout, raise one merge_pr card for every Ready row.",
     );
   });
+
+  it("does not tell a Template thread to raise merge cards it cannot offer", () => {
+    const instructions = prepare("template", tools);
+    expect(instructions).toContain(
+      "For template rollout status, call spi_template once and answer from that read; its counts are complete even when rows are cut.",
+    );
+    expect(instructions).not.toContain("raise one merge_pr card for every Ready row");
+  });
 });
 
 describe("program knowledge", () => {
