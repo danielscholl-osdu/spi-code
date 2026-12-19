@@ -1,0 +1,114 @@
+{
+  "exit": 1,
+  "stderr": "gh: Could not resolve file for path '.github/.template-sync-commit'.\n",
+  "json": {
+    "data": {
+      "repository": {
+        "marker": {
+          "text": "831a536cfae6cf9599a40386579ded2c6545689f\n"
+        },
+        "pullRequests": {
+          "totalCount": 4,
+          "nodes": [
+            {
+              "number": 179,
+              "headRefName": "sync/upstream-20261202-001513",
+              "headRef": {
+                "target": {
+                  "file": null
+                }
+              },
+              "labels": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "name": "upstream-sync"
+                  },
+                  {
+                    "name": "human-required"
+                  }
+                ]
+              }
+            },
+            {
+              "number": 182,
+              "headRefName": "dependabot/maven/provider/entitlements-v2-azure/main/gremlin.version-3.8.3",
+              "headRef": {
+                "target": {
+                  "file": {
+                    "object": {
+                      "text": "58ac1714443ea67d2bf9023eaafd20cd4ef9a046\n"
+                    }
+                  }
+                }
+              },
+              "labels": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "name": "dependencies"
+                  }
+                ]
+              }
+            },
+            {
+              "number": 188,
+              "headRefName": "dependabot/maven/testing/entitlements-v2-test-azure/main/io.netty-netty-all-4.1.142.Final",
+              "headRef": {
+                "target": {
+                  "file": {
+                    "object": {
+                      "text": "dd100f64db467752a61c65f06ba40868f9638ca3\n"
+                    }
+                  }
+                }
+              },
+              "labels": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "name": "dependencies"
+                  }
+                ]
+              }
+            },
+            {
+              "number": 190,
+              "headRefName": "release-please--branches--main",
+              "headRef": {
+                "target": {
+                  "file": {
+                    "object": {
+                      "text": "831a536cfae6cf9599a40386579ded2c6545689f\n"
+                    }
+                  }
+                }
+              },
+              "labels": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "name": "autorelease: pending"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "errors": [
+      {
+        "type": "NOT_FOUND",
+        "path": ["repository", "pullRequests", "nodes", 0, "headRef", "target", "file"],
+        "locations": [
+          {
+            "line": 6,
+            "column": 44
+          }
+        ],
+        "message": "Could not resolve file for path '.github/.template-sync-commit'."
+      }
+    ]
+  }
+}

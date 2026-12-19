@@ -25,8 +25,21 @@ const pull = z.object({
     nodes: z.array(z.object({ name: z.string() })),
   }),
 });
+const missingHeadFile = z.object({
+  type: z.literal("NOT_FOUND"),
+  message: z.literal(`Could not resolve file for path '${MARKER_PATH}'.`),
+  path: z.tuple([
+    z.literal("repository"),
+    z.literal("pullRequests"),
+    z.literal("nodes"),
+    z.int().nonnegative(),
+    z.literal("headRef"),
+    z.literal("target"),
+    z.literal("file"),
+  ]),
+});
 const forkPage = z.object({
-  errors: z.array(z.unknown()).max(0).optional(),
+  errors: z.array(missingHeadFile).default([]),
   data: z.object({
     repository: z.object({
       marker,
@@ -121,21 +134,42 @@ export async function currentnessFailure(
       } }
     }
   }`;
-  const result = await read(exec, ["graphql", "-f", `query=${query}`], forkPage);
-  if (!result) return "fork main marker or open PRs not read";
-  const { marker, pullRequests } = result.data.repository;
-  const mainPosition = await markerPosition(exec, marker?.text, main, target);
-  if (!mainPosition) return "fork main marker not read";
-  if (mainPosition === "current") return `already current at ${marker?.text.trim()}`;
+  const unread = "fork main marker or open PRs not read";
+  const result = await exec
+    .runJSON("gh", ["api", "--hostname", "github.com", "graphql", "-f", `query=${query}`], {
+      timeoutMs: 15_000,
+      acceptNonZeroExit: true,
+    })
+    .catch(() => undefined);
+  if (!result?.ok) return unread;
+  const parsed = forkPage.safeParse(result.data);
+  if (!parsed.success) return unread;
+  const {
+    data: {
+      repository: { marker, pullRequests },
+    },
+    errors,
+  } = parsed.data;
+  const exit = result.exitCode === undefined ? 0 : result.exitCode;
+  if (exit !== 0 && (exit !== 1 || errors.length === 0)) return unread;
+  const missing = errors.map(({ path }) => pullRequests.nodes[path[3]]);
+  if (missing.some((pr) => pr?.headRef?.target?.file !== null)) return unread;
   if (
     pullRequests.nodes.length !== pullRequests.totalCount ||
     new Set(pullRequests.nodes.map(({ number }) => number)).size !== pullRequests.totalCount ||
     pullRequests.nodes.some(({ labels }) => labels.nodes.length !== labels.totalCount)
   )
     return "open PRs not read";
-  for (const pr of pullRequests.nodes) {
-    const labels = pr.labels.nodes.map(({ name }) => name);
-    if (classifyPr({ head: pr.headRefName, labels }) !== "template") continue;
+  const templates = pullRequests.nodes.filter(
+    ({ headRefName: head, labels }) =>
+      classifyPr({ head, labels: labels.nodes.map(({ name }) => name) }) === "template",
+  );
+  const missingTemplate = templates.find((pr) => missing.includes(pr));
+  if (missingTemplate) return `template PR #${missingTemplate.number} marker not read`;
+  const mainPosition = await markerPosition(exec, marker?.text, main, target);
+  if (!mainPosition) return "fork main marker not read";
+  if (mainPosition === "current") return `already current at ${marker?.text.trim()}`;
+  for (const pr of templates) {
     const position = await markerPosition(
       exec,
       pr.headRef?.target?.file?.object?.text,

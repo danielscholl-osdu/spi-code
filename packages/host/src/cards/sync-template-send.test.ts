@@ -97,18 +97,19 @@ const older = bound.marker;
 type CapturedPull = {
   number: number;
   headRefName: string;
-  headRef: { target: { file: { object: { text: string } | null } } };
+  headRef: { target: { file: { object: { text: string } | null } | null } };
   labels: { totalCount: number; nodes: Array<{ name: string }> };
 };
-const captured: {
-  fork: {
-    data: {
-      repository: {
-        marker: { text: string } | null;
-        pullRequests: { totalCount: number; nodes: CapturedPull[] };
-      };
+type ForkRead = {
+  data: {
+    repository: {
+      marker: { text: string } | null;
+      pullRequests: { totalCount: number; nodes: CapturedPull[] };
     };
   };
+};
+const captured: {
+  fork: ForkRead;
   main: { sha: string };
   active: { total_count: number; workflow_runs: unknown[] };
   vars: { total_count: number; variables: Array<{ name: string; value: string }> };
@@ -129,7 +130,7 @@ function gql(marker: string | null = older, prMarker: string | null = older) {
   repository.marker = marker === null ? null : { text: `${marker}\n` };
   for (const node of repository.pullRequests.nodes) {
     const text = node.number === prNumber ? prMarker : marker;
-    node.headRef.target.file.object = text === null ? null : { text: `${text}\n` };
+    node.headRef.target.file = { object: text === null ? null : { text: `${text}\n` } };
   }
   return response;
 }
@@ -146,14 +147,14 @@ const argvFor = (target: string) => [
   "--ref",
   "main",
 ];
-const draft = (target = repo) => ({
+const draft = (target = repo, templateHead = main) => ({
   tool: "sync_template",
   tier: "change" as const,
   target: { repo: target, label: target },
   args: { repo: "untrusted/ignored", ref: "ignored" },
   bindings: [
-    { name: "templateMain", value: main },
-    { name: "templateTarget", value: main },
+    { name: "templateMain", value: templateHead },
+    { name: "templateTarget", value: templateHead },
     { name: "workflowRef", value: "main" },
     { name: "noActiveRun", value: true },
     { name: "notMirror", value: true },
@@ -169,6 +170,29 @@ type Reply = {
   wait?: number;
   kill?: boolean;
 };
+const entitlements = "Azure/osdu-spi-entitlements";
+const entitlementsMain = "77e1a059ac7e9e433bc0d97409e54cfb040c0c65";
+const entitlementsReply: Reply & {
+  json: ForkRead & {
+    errors: Array<{ type: string; message: string; path: Array<string | number> }>;
+  };
+} = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/sync-template-entitlements-graphql.json", import.meta.url),
+    "utf8",
+  ),
+);
+const entitlementsMarker = entitlementsReply.json.data.repository.marker?.text.trim();
+if (!entitlementsMarker) throw new Error("Missing entitlements main marker capture");
+
+function entitlementsPage() {
+  const reply = structuredClone(entitlementsReply);
+  const [error] = reply.json.errors;
+  const [missing] = reply.json.data.repository.pullRequests.nodes;
+  if (!error || missing?.number !== 179) throw new Error("Missing entitlements PR #179 capture");
+  return { reply, error, missing };
+}
+
 let directory: string;
 let database: string;
 let forge: string;
@@ -182,6 +206,7 @@ let dispose: (() => Promise<void>) | undefined;
 let beforeCommand: ((args: string[]) => void | Promise<void>) | undefined;
 let sendTimeout: number | undefined;
 let statusTimeout: number | undefined;
+let graphqlTimeout: number | undefined;
 
 beforeEach(() => {
   directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-send-")));
@@ -199,6 +224,7 @@ beforeEach(() => {
     user: { json: { id: accountId } },
     [`${templatePath}/commits/main`]: { json: { ...captured.main, sha: main } },
     [`${templatePath}/compare/${older}...${main}`]: { json: captured.compare },
+    [`${templatePath}/compare/${entitlementsMarker}...${main}`]: { json: captured.compare },
     graphql: { json: gql() },
   };
   for (const target of [repo, second]) {
@@ -217,6 +243,7 @@ beforeEach(() => {
   beforeCommand = undefined;
   sendTimeout = undefined;
   statusTimeout = undefined;
+  graphqlTimeout = undefined;
   createHostSweep = undefined;
 });
 
@@ -266,6 +293,7 @@ function fakeExec(): Exec {
       cwd: opts?.cwd ?? forge,
       ...(args[0] === "workflow" && sendTimeout ? { timeoutMs: sendTimeout } : {}),
       ...(args[0] === "auth" && statusTimeout ? { timeoutMs: statusTimeout } : {}),
+      ...(args[3] === "graphql" && graphqlTimeout ? { timeoutMs: graphqlTimeout } : {}),
     };
   };
   return {
@@ -317,9 +345,14 @@ function open() {
   };
 }
 
-function offerCard(engine: Pick<ThreadEngine<unknown>, "create">, cards: CardStore, target = repo) {
+function offerCard(
+  engine: Pick<ThreadEngine<unknown>, "create">,
+  cards: CardStore,
+  target = repo,
+  templateHead = main,
+) {
   const threadId = engine.create({ scope: "service:partition" });
-  const raised = cards.raise({ ...draft(target), threadId });
+  const raised = cards.raise({ ...draft(target, templateHead), threadId });
   if (!raised.raised) throw new Error("Expected pending card");
   const id = raised.card.id;
   const input = { cardId: id, threadId, decision: "approve" as const };
@@ -449,13 +482,115 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
     `template PR #${prNumber} marker not read`,
   ],
   [
+    "missing template PR head file",
+    () => {
+      const { reply, missing } = entitlementsPage();
+      missing.headRefName = "topic";
+      missing.labels.nodes.push({ name: "template-sync" });
+      missing.labels.totalCount++;
+      replies.graphql = reply;
+    },
+    "template PR #179 marker not read",
+  ],
+  [
+    "another GraphQL error alongside the missing head file",
+    () => {
+      const { reply, error } = entitlementsPage();
+      reply.json.errors.push({ ...error, type: "FORBIDDEN" });
+      replies.graphql = reply;
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "a missing-path error on fork main",
+    () => {
+      const { reply, error } = entitlementsPage();
+      error.path = ["repository", "marker"];
+      replies.graphql = reply;
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "a missing-path error on a head with a returned marker",
+    () => {
+      const { reply, error } = entitlementsPage();
+      error.path[3] = 1;
+      replies.graphql = reply;
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "a different NOT_FOUND error at the head file path",
+    () => {
+      const { reply, error } = entitlementsPage();
+      error.message = "Could not resolve commit.";
+      replies.graphql = reply;
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "missing GraphQL repository",
+    () => {
+      replies.graphql = { json: { data: { repository: null } } };
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "gh failure with GraphQL data and no GraphQL errors",
+    () => {
+      replies.graphql = { json: gql(), stderr: "gh: HTTP 403", exit: 1 };
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "gh failure with a non-JSON GraphQL response",
+    () => {
+      replies.graphql = { stdout: "<html>Service unavailable</html>", exit: 1 };
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "GraphQL timeout",
+    () => {
+      replies.graphql = { ...entitlementsReply, wait: 5000 };
+      graphqlTimeout = 100;
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
+    "GraphQL schema mismatch",
+    () => {
+      const { nodes } = gql().data.repository.pullRequests;
+      replies.graphql = {
+        json: {
+          data: {
+            repository: {
+              marker: { text: older },
+              pullRequests: { nodes, totalCount: String(nodes.length) },
+            },
+          },
+        },
+      };
+    },
+    "fork main marker or open PRs not read",
+  ],
+  [
     "PRs capped",
     () => {
       const json = gql();
       json.data.repository.pullRequests.totalCount = 41;
       replies.graphql = { json };
     },
-    "open PRs not read",
+    /^open PRs not read$/u,
+  ],
+  [
+    "labels capped on the PR with a missing head file",
+    () => {
+      const { reply, missing } = entitlementsPage();
+      missing.labels.totalCount = 16;
+      replies.graphql = reply;
+    },
+    /^open PRs not read$/u,
   ],
   [
     "lane unread",
@@ -536,6 +671,41 @@ it.each(bindingCases)(
     expect(host.cards.listIntents()).toEqual([]);
     expect(host.cards.laneCharges()).toEqual([]);
     expect(sends()).toEqual([]);
+  },
+);
+
+it.each(["complete", "missing the upstream head file"] as const)(
+  "dispatches after rechecking entitlements when the PR read is %s",
+  async (variant) => {
+    const host = open();
+    const card = offerCard(host.engine, host.cards, entitlements, entitlementsMain);
+    const { repository } = entitlementsReply.json.data;
+    const runUrl = githubUrl(entitlements, `/actions/runs/${runId}`);
+    replies[`${templatePath}/commits/main`] = { json: { sha: entitlementsMain } };
+    replies[`${templatePath}/compare/${entitlementsMarker}...${entitlementsMain}`] = {
+      json: captured.compare,
+    };
+    replies[variablesPath(entitlements)] = { json: captured.vars };
+    replies[refArgs(entitlements)] = { json: captured.ref };
+    for (const status of liveStatuses)
+      replies[activePath(entitlements, status)] = { json: captured.active };
+    dispatch[argvFor(entitlements).join(" ")] = { stdout: `${runUrl}\n` };
+    const nodes = repository.pullRequests.nodes.filter(({ number }) => number !== 179);
+    replies.graphql =
+      variant === "complete"
+        ? {
+            json: {
+              data: {
+                repository: {
+                  ...repository,
+                  pullRequests: { totalCount: nodes.length, nodes },
+                },
+              },
+            },
+          }
+        : entitlementsReply;
+    expect(await card.approve()).toMatchObject({ state: "executing", outcome: { runUrl } });
+    expect(sends()).toEqual([{ argv: argvFor(entitlements), cwd: forge }]);
   },
 );
 
