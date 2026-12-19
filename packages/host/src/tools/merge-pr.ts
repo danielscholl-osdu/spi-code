@@ -48,6 +48,17 @@ export function mergePrTool(
     const templateCommit = commitSha.safeParse(row.templateCommit);
     if (!templateCommit.success) return refused("Template commit not read.");
     const target = buildModel(facts, context.clock.now(), { reads }, context).template.target;
+    const { requiredChecks, unrequiredChecks } = row.evidence;
+    const required = Array.isArray(requiredChecks)
+      ? requiredChecks.flatMap((check) =>
+          "sources" in check
+            ? [`${check.context}: ${check.state} (${check.sources.join(", ")})`]
+            : [],
+        )
+      : [];
+    const unrequired = unrequiredChecks.map(
+      ({ context, source, status }) => `${context}: ${status.toLowerCase()} (${source})`,
+    );
     signal.throwIfAborted();
     const raised = cards.raise({
       threadId,
@@ -60,6 +71,10 @@ export function mergePrTool(
         { name: "baseSha", value: baseSha },
         { name: "templateCommit", value: templateCommit.data },
         { name: "templateTarget", value: target?.sha ?? "not read" },
+        ...(required.length ? [{ name: "Required checks", value: required.join(", ") }] : []),
+        ...(unrequired.length
+          ? [{ name: "Checks not required", value: unrequired.join(", ") }]
+          : []),
         { name: "laneRoom", value: "checked on approval" },
       ],
     });

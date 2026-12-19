@@ -15,6 +15,11 @@ import {
 } from "./template-proof.js";
 
 const NOT_READ = "not read";
+const ACTIONS_APP_ID = 15368;
+const PASSING_CONCLUSIONS: ReadonlySet<string> = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
+const IN_FLIGHT_CHECKS: ReadonlySet<string> = new Set([
+  "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "PENDING",
+]);
 
 function freshRead(record: ReadRecord | undefined, now: number, interval = SWEEP_MS): boolean {
   return !!record &&
@@ -45,35 +50,76 @@ function pullRefsMatch(pr: PrFact, refs: TemplateProofFact["pullRefs"]): boolean
     refs.baseRepo.toLowerCase() === pr.baseRepo?.toLowerCase();
 }
 
-function checkResult(required: TemplateRequiredCheck, checks: NonNullable<TemplateProofFact["checks"]>) {
+type Checks = NonNullable<TemplateProofFact["checks"]>;
+type CheckRun = Checks["runs"][number];
+
+function checkSource(run: CheckRun) {
+  return run.appSlug ?? run.appId ?? "unknown app";
+}
+
+function matchesRule(run: CheckRun, rule: TemplateRequiredCheck) {
+  return run.context === rule.context &&
+    (rule.integrationId === undefined || run.appId === rule.integrationId);
+}
+
+function checkResult(required: TemplateRequiredCheck, checks: Checks) {
   const named = checks.runs.filter(({ context }) => context === required.context);
   const legacy = checks.statuses.some(({ context }) => context === required.context);
-  const sources = [...new Set(named.map(({ appId }) => appId ?? "unknown app"))];
-  const results = required.integrationId === undefined
-    ? named
-    : named.filter(({ appId }) => appId === required.integrationId);
+  const pinned = required.integrationId !== undefined;
+  const results = named.filter((run) => matchesRule(run, required));
+  const sources = new Map<number | undefined, string | number>();
+  for (const run of results) {
+    if (run.appSlug || !sources.has(run.appId)) sources.set(run.appId, checkSource(run));
+  }
+  const completed = results.filter(({ status }) => status === "COMPLETED");
+  const neutral = completed.find(({ conclusion }) => conclusion === "NEUTRAL");
   const state = (() => {
-    if (required.integrationId === undefined) {
-      if (sources.length > 1 || (legacy && named.length > 0)) return "conflicting sources";
+    if (!pinned) {
+      if (legacy && named.length > 0) return "conflicting sources";
       // The combined status endpoint returns only the latest status per context.
-      if (legacy || sources.includes("unknown app")) return "source not proved";
+      if (legacy || sources.has(undefined)) return "source not proved";
     }
     if (results.length === 0) return named.length > 0 || legacy ? "wrong source" : "missing";
-    const conclusions = results
-      .filter(({ status }) => status === "COMPLETED")
-      .map(({ conclusion }) => conclusion);
-    if (conclusions.some((conclusion) =>
-      conclusion !== "SUCCESS" && conclusion !== "SKIPPED" && conclusion !== "NEUTRAL"))
+    if (completed.some(({ conclusion }) => !PASSING_CONCLUSIONS.has(conclusion ?? "")))
       return "failing";
-    if (conclusions.includes("SKIPPED")) return "skipped";
-    if (conclusions.includes("NEUTRAL")) return "neutral";
-    return results.every(({ status }) => status === "COMPLETED") ? "green" : "pending";
+    if (!pinned && completed.length < results.length) return "pending";
+    const skipped = completed.some(({ conclusion }) => conclusion === "SKIPPED");
+    if (pinned && skipped) return "skipped";
+    if (neutral) return "neutral";
+    if (skipped) return "skipped";
+    return completed.length === results.length ? "green" : "pending";
   })();
+  const source = neutral && checkSource(neutral);
   return {
     ...required,
-    sources: [...sources, ...(legacy ? ["commit status"] : [])],
+    sources: [...sources.values(), ...(legacy && !pinned ? ["commit status"] : [])],
     state,
+    ...(state === "neutral" && neutral?.title
+      ? { detail: `${source === "github-advanced-security" ? "code scanning" : source}: ${neutral.title}` }
+      : {}),
   };
+}
+
+function unstableChecks(rules: readonly TemplateRequiredCheck[], checks: Checks) {
+  const holds: string[] = [];
+  const unrequired: { context: string; source: string | number; status: string }[] = [];
+  for (const run of checks.runs) {
+    if (rules.some((rule) => matchesRule(run, rule))) continue;
+    if (run.status === "COMPLETED") {
+      if (!PASSING_CONCLUSIONS.has(run.conclusion ?? "")) holds.push(`fails ${run.context}`);
+    } else if (run.appId === ACTIONS_APP_ID || run.appSlug === "github-actions") {
+      holds.push(`checks running: ${run.context}`);
+    } else if (run.appId === undefined || !IN_FLIGHT_CHECKS.has(run.status)) {
+      holds.push("checks not read");
+    } else {
+      unrequired.push({ context: run.context, source: checkSource(run), status: run.status });
+    }
+  }
+  for (const status of checks.statuses) {
+    if (status.state !== "SUCCESS" && !rules.some((rule) => rule.integrationId === undefined && rule.context === status.context))
+      holds.push(`commit status ${status.context}: ${status.state.toLowerCase()}`);
+  }
+  return { holds, unrequired };
 }
 
 const REVIEW_STANDING: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -136,7 +182,7 @@ export function evaluateTemplateMerge({
   const reviews = bound && proof && freshProofRead(proofReads, proof.reads.reviews, now)
     ? proof.reviews
     : undefined;
-  const checks = bound && proof && proof.reads.checks.length === 2 &&
+  const checks = bound && proof && !pr.checksCut && proof.reads.checks.length === 2 &&
     proof.reads.checks.every((object) => freshProofRead(proofReads, object, now))
     ? proof.checks
     : undefined;
@@ -156,6 +202,9 @@ export function evaluateTemplateMerge({
       )
     : NOT_READ;
   const mergeState = (read && pr.mergeState) || NOT_READ;
+  const unstable = mergeState === "UNSTABLE" && rules && checks
+    ? unstableChecks(rules.requiredChecks, checks)
+    : undefined;
   const autoMerge = bound ? (proof?.autoMerge ?? NOT_READ) : NOT_READ;
   const queueRequired = rules?.mergeQueueRequired === true
     ? true
@@ -180,7 +229,7 @@ export function evaluateTemplateMerge({
         },
         failures: [],
         proof: groupProof,
-      })
+      }).filter((gate) => mergeState !== "UNSTABLE" || gate !== "mergeability not read")
     : NOT_READ;
 
   const reasons: string[] = [];
@@ -226,10 +275,16 @@ export function evaluateTemplateMerge({
   if (requiredChecks !== NOT_READ) {
     if (requiredChecks.length === 0) reasons.push("no required checks proved");
     for (const check of requiredChecks) {
-      if (check.state !== "green") reasons.push(`${check.context}: ${check.state}`);
+      if (check.state !== "green") {
+        const detail = "detail" in check && check.detail;
+        reasons.push(`${check.context}: ${check.state}${detail ? ` (${detail})` : ""}`);
+      }
     }
   }
-  if (mergeState !== "CLEAN") reasons.push(
+  if (mergeState === "UNSTABLE") {
+    if (!checks) reasons.push("checks not read");
+    reasons.push(...(unstable?.holds ?? []));
+  } else if (mergeState !== "CLEAN") reasons.push(
     mergeState === NOT_READ ? "merge state not read" : `merge state ${mergeState}`,
   );
   if (autoMerge !== false) reasons.push(autoMerge === true ? "auto-merge is on" : "auto-merge not read");
@@ -260,6 +315,7 @@ export function evaluateTemplateMerge({
       requiresLastPushApproval: rules?.lastPushApproval ?? NOT_READ,
       requiredChecks, mergeState, autoMerge, queueRequired, queueEntry, syncMode,
       coreHeldGates,
+      unrequiredChecks: unstable?.unrequired ?? [],
     },
   };
 }

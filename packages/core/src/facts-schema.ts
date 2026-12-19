@@ -410,6 +410,8 @@ const templateFacts = z.object({
               conclusion: z.string().optional(),
               status: z.string(),
               appId: z.number().optional(),
+              appSlug: z.string().optional(),
+              title: z.string().optional(),
             }),
           ),
           statuses: z.array(z.object({ context: z.string(), state: z.string() })),
