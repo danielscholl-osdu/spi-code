@@ -19,8 +19,8 @@ const DELIMITER_CELL = /^\s*(:?)-+(:?)\s*$/;
 const startsBlock = (line: string) =>
   FENCE.test(line) || HEADING.test(line) || LIST_ITEM.test(line);
 
-/** A table row's cells. Escaped pipes and pipes inside a closed code span stay in their cell. */
-function cells(line: string): string[] | undefined {
+/** A table row's cells, and whether it has a pipe that splits them. Escaped pipes and pipes inside a closed code span stay in their cell. */
+function split(line: string): { row: string[]; piped: boolean } {
   const text = line.trim();
   const out: string[] = [];
   let cell = "";
@@ -62,14 +62,18 @@ function cells(line: string): string[] | undefined {
     cell += ch;
     i++;
   }
-  if (!piped) return undefined;
   if (cell.trim() || !text.endsWith("|")) out.push(cell);
-  return out.map((c) => c.trim());
+  return { row: out.map((c) => c.trim()), piped };
+}
+
+function cells(line: string): string[] | undefined {
+  const { row, piped } = split(line);
+  return piped ? row : undefined;
 }
 
 function alignments(line: string, width: number): Align[] | undefined {
-  const row = cells(line);
-  if (row?.length !== width) return undefined;
+  const { row } = split(line);
+  if (row.length !== width) return undefined;
   const out: Align[] = [];
   for (const cell of row) {
     const m = DELIMITER_CELL.exec(cell);
@@ -126,7 +130,7 @@ function blocks(source: string): Block[] {
       const rows: string[][] = [];
       i += 2;
       while (i < lines.length && (lines[i] ?? "").trim() && !startsBlock(lines[i] ?? "")) {
-        const row = (cells(lines[i] ?? "") ?? [(lines[i] ?? "").trim()]).slice(0, width);
+        const row = split(lines[i] ?? "").row.slice(0, width);
         rows.push([...row, ...Array<string>(width - row.length).fill("")]);
         i++;
       }
