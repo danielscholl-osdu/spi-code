@@ -660,13 +660,25 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
 ];
 
 it.each(bindingCases)(
-  "fails approval for %s before writing the intent",
-  async (_case, perturb, reason) => {
+  "holds approval for %s before writing the intent",
+  async (scenario, perturb, reason) => {
     const host = open();
     const card = host.offer();
     perturb();
     const result = await card.approve();
-    expect(result.state).toBe("binding failed");
+    const terminal = [
+      "template main moved",
+      "mirror change",
+      "changed default branch",
+      "current fork marker",
+      "missing workflow scope on active account",
+      "classic token missing repo scope",
+      "classic token missing workflow scope",
+      "signed out",
+    ];
+    expect(result.state).toBe(
+      scenario.startsWith("active ") || terminal.includes(scenario) ? "binding failed" : "waiting",
+    );
     expect(result.outcome?.reason ?? "").toMatch(reason);
     expect(host.cards.listIntents()).toEqual([]);
     expect(host.cards.laneCharges()).toEqual([]);
@@ -938,7 +950,7 @@ it("serializes final-lane approvals and counts the first committed intent before
     releasePreflight();
     const secondCard = await tryingNext;
     expect(secondCard).toMatchObject({
-      state: "binding failed",
+      state: "waiting",
       outcome: { reason: "lane full (1 of 1)" },
     });
     expect(sends()).toHaveLength(0);
@@ -971,7 +983,7 @@ it("counts another fork's intent before its approved card reaches executing", as
     expect(host.cards.get(held.card.id)?.state).toBe("approved");
     expect(host.cards.laneCharges()).toEqual([second.toLowerCase()]);
     expect(await host.offer().approve()).toMatchObject({
-      state: "binding failed",
+      state: "waiting",
       outcome: { reason: "lane full (1 of 1)" },
     });
     expect(sends()).toEqual([]);
@@ -1028,7 +1040,7 @@ it("uses a sweep committed during preflight before admitting the approval", asyn
   };
   try {
     expect(await card.approve()).toMatchObject({
-      state: "binding failed",
+      state: "waiting",
       outcome: { reason: "lane full (1 of 1)" },
     });
     expect(sends()).toEqual([]);
@@ -1068,7 +1080,7 @@ it.each(["stale", "retained", "capped", "unread"] as const)(
     lanes = () =>
       admissionLanes({ facts, context: restricted, reads: { ...reads, runs: [runRead] } });
     expect(await host.offer().approve()).toMatchObject({
-      state: "binding failed",
+      state: "waiting",
       outcome: { reason: expect.stringMatching(/^lanes not read since/u) },
     });
     expect(sends()).toEqual([]);
@@ -1221,15 +1233,16 @@ it("admits against the saved Watch sweep through the thread host", async () => {
     await host.stop();
     db.close();
   };
-  const decide = () => host.decideCard(offerCard(host.engine, host.cards, second).input);
-  expect(await decide()).toMatchObject({
+  const { input } = offerCard(host.engine, host.cards, second);
+  expect(await host.decideCard(input)).toMatchObject({
     decided: true,
-    card: { state: "binding failed", outcome: { reason: "lanes not read since never" } },
+    card: { state: "waiting", outcome: { reason: "lanes not read since never" } },
   });
   expect(await sweep.start()).toBe(true);
-  expect(await decide()).toMatchObject({
-    decided: true,
-    card: { state: "binding failed", outcome: { reason: "lane full (1 of 1)" } },
+  await host.reconcileAll(() => false);
+  expect(host.cards.get(input.cardId)).toMatchObject({
+    state: "waiting",
+    outcome: { reason: "lane full (1 of 1)" },
   });
   expect(host.cards.listIntents()).toEqual([]);
   expect(sends()).toEqual([]);

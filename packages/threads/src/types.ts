@@ -245,6 +245,7 @@ export interface ThreadCard {
   state:
     | "pending"
     | "approved"
+    | "waiting"
     | "binding failed"
     | "executing"
     | "applied"
@@ -252,6 +253,7 @@ export interface ThreadCard {
     | "unknown"
     | "declined"
     | "invalidated";
+  approvedAt?: number | undefined;
   outcome?:
     | {
         runUrl?: string | undefined;

@@ -10,6 +10,7 @@ const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 export const CardStateSchema = z.enum([
   "pending",
   "approved",
+  "waiting",
   "binding failed",
   "executing",
   "applied",
@@ -45,6 +46,7 @@ export const CardSchema = z.strictObject({
   args: z.json(),
   bindings,
   state: CardStateSchema,
+  approvedAt: z.int().nonnegative().optional(),
   outcome: CardOutcomeSchema.optional(),
 });
 export const IntentReceiptSchema = z.strictObject({

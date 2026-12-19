@@ -13,6 +13,7 @@ import {
   readMergePull,
   readTemplateMergeProof,
 } from "@spi-code/core";
+import { templateMergeBorrow } from "../sweep/template-dispatch.js";
 import type { ActionEvidence } from "../threads/context/sweep.js";
 import { mergePrArgs } from "../tools/merge-pr.js";
 import type { CardExecutor, IntentWriter } from "./store.js";
@@ -40,23 +41,13 @@ async function bind(
   exec: Exec,
   latest: Options["latest"],
 ): Promise<TemplateWriteBinding> {
-  const { repo } = card.target;
-  const args = mergePrArgs.safeParse(card.args);
-  const bindings = new Map(card.bindings.map(({ name, value }) => [name, value]));
-  const head = commitSha.safeParse(bindings.get("headSha"));
-  const base = commitSha.safeParse(bindings.get("baseSha"));
-  if (
-    !args.success ||
-    !head.success ||
-    !base.success ||
-    repo.split("/").some((part) => part === "." || part === "..")
-  )
-    return { reason: "Merge PR bindings not read." };
-  const { number } = args.data;
-  const mergePr = { repo, number, headSha: head.data, baseSha: base.data };
+  const mergePr = mergeBinding(card);
+  if (!mergePr) return { kind: "unread", reason: "Merge PR bindings not read." };
+  const { repo, number, headSha, baseSha } = mergePr;
+  const binding = card.bindings.find(({ name }) => name === "templateCommit");
   const source = latest();
   if (!source?.context.fleet.forks.some((fork) => fork.repo === repo))
-    return { reason: "Fleet fork not read." };
+    return { kind: "unread", reason: "Fleet fork not read." };
 
   const clock = source.context.clock;
   const gh = new Gh(exec);
@@ -65,12 +56,12 @@ async function bind(
     readSyncMode(exec, repo),
     readDispatchAccount(exec).catch(() => undefined),
   ]);
-  if (!live) return { reason: "Pull request not read." };
+  if (!live) return { kind: "unread", reason: "Pull request not read." };
   const observedAt = clock.now();
   const collected = await readTemplateMergeProof(gh, repo, live.pr, observedAt);
   const current = latest();
   if (!current?.context.fleet.forks.some((fork) => fork.repo === repo))
-    return { reason: "Fleet fork not read." };
+    return { kind: "unread", reason: "Fleet fork not read." };
   const projected = projectTemplateMerges(current.facts, current.context, current.reads);
   const held = projected.pullRequests.find(
     (row) => row.repo === repo && row.number === number,
@@ -87,7 +78,7 @@ async function bind(
     ...(live.forkHead === undefined ? {} : { forkHead: live.forkHead }),
     repo,
     ...(held ? { held } : {}),
-    binding: mergePr,
+    binding: { headSha, baseSha },
     ...(collected.proof ? { proof: collected.proof } : {}),
     proofReads: collected.reads,
     ...(sync
@@ -98,23 +89,26 @@ async function bind(
       : {}),
     now: clock.now().getTime(),
   });
-  if (!evaluated.eligible) return { reason: evaluated.heldReason ?? "Merge bindings not proved." };
-  if (live.pr.headMarker !== bindings.get("templateCommit"))
-    return { reason: "Template commit moved or is not read." };
-  if (!accountId) return { reason: "GitHub account id not read." };
+  const unread = (reason: string) => ({ kind: "unread" as const, reason });
+  const fail = (reason: string) => ({ kind: "false" as const, reason });
+  if (!evaluated.eligible) {
+    const disproved = evaluated.bindingHolds.filter(({ unread }) => !unread);
+    if (disproved.length)
+      return fail([...new Set(disproved.map(({ reason }) => reason))].join(". "));
+    return unread(evaluated.heldReason ?? "Merge bindings not proved.");
+  }
+  const observedMarker = commitSha.safeParse(live.pr.headMarker);
+  const approvedMarker = commitSha.safeParse(binding?.value);
+  if (!observedMarker.success || !approvedMarker.success)
+    return unread("Template commit moved or is not read.");
+  if (observedMarker.data !== approvedMarker.data)
+    return fail("Template commit moved or is not read.");
+  if (!accountId) return unread("GitHub account id not read.");
   const { borrow } = collected;
   return {
+    kind: "holds",
     intent: {
-      argv: [
-        "pr",
-        "merge",
-        String(number),
-        "-R",
-        repo,
-        "--merge",
-        "--match-head-commit",
-        head.data,
-      ],
+      argv: ["pr", "merge", String(number), "-R", repo, "--merge", "--match-head-commit", headSha],
       mergePr,
       bindings: card.bindings,
       accountId,
@@ -128,6 +122,22 @@ async function bind(
             ? "borrows"
             : "no borrow",
   };
+}
+
+function mergeBinding(card: Card) {
+  const { repo } = card.target;
+  const args = mergePrArgs.safeParse(card.args);
+  const bindings = new Map(card.bindings.map(({ name, value }) => [name, value]));
+  const head = commitSha.safeParse(bindings.get("headSha"));
+  const base = commitSha.safeParse(bindings.get("baseSha"));
+  if (
+    !args.success ||
+    !head.success ||
+    !base.success ||
+    repo.split("/").some((part) => part === "." || part === "..")
+  )
+    return;
+  return { repo, number: args.data.number, headSha: head.data, baseSha: base.data };
 }
 
 async function send(exec: Exec, argv: string[], writes: IntentWriter) {
@@ -172,8 +182,15 @@ async function send(exec: Exec, argv: string[], writes: IntentWriter) {
 
 export function mergePrSender(options: Options): CardExecutor {
   return async (card, writes) => {
-    const intent = await admitTemplateWrite(options, writes, (signal) =>
-      bind(card, bindingExec(options.exec, signal), options.latest),
+    const intent = await admitTemplateWrite(
+      options,
+      card,
+      writes,
+      (signal) => bind(card, bindingExec(options.exec, signal), options.latest),
+      () => {
+        const binding = mergeBinding(card);
+        return binding ? templateMergeBorrow(options.latest(), binding) : "unread";
+      },
     );
     if (!intent) return;
     try {

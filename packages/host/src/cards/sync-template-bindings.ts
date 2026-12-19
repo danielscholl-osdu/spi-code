@@ -117,12 +117,14 @@ async function markerPosition(exec: Exec, value: string | undefined, main: strin
   if (relativeToMain?.status === "ahead") return "current";
 }
 
+type CurrentnessFailure = { kind: "unread" | "false"; reason: string };
+
 export async function currentnessFailure(
   exec: Exec,
   repo: string,
   main: string,
   target: string,
-): Promise<string | undefined> {
+): Promise<CurrentnessFailure | undefined> {
   const [owner, name] = repo.split("/");
   const query = `query {
     repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
@@ -134,16 +136,20 @@ export async function currentnessFailure(
       } }
     }
   }`;
-  const unread = "fork main marker or open PRs not read";
+  const unread = (reason = "fork main marker or open PRs not read"): CurrentnessFailure => ({
+    kind: "unread",
+    reason,
+  });
+  const fail = (reason: string): CurrentnessFailure => ({ kind: "false", reason });
   const result = await exec
     .runJSON("gh", ["api", "--hostname", "github.com", "graphql", "-f", `query=${query}`], {
       timeoutMs: 15_000,
       acceptNonZeroExit: true,
     })
     .catch(() => undefined);
-  if (!result?.ok) return unread;
+  if (!result?.ok) return unread();
   const parsed = forkPage.safeParse(result.data);
-  if (!parsed.success) return unread;
+  if (!parsed.success) return unread();
   const {
     data: {
       repository: { marker, pullRequests },
@@ -151,24 +157,24 @@ export async function currentnessFailure(
     errors,
   } = parsed.data;
   const exit = result.exitCode === undefined ? 0 : result.exitCode;
-  if (exit !== 0 && (exit !== 1 || errors.length === 0)) return unread;
+  if (exit !== 0 && (exit !== 1 || errors.length === 0)) return unread();
   const missing = errors.map(({ path }) => pullRequests.nodes[path[3]]);
-  if (missing.some((pr) => pr?.headRef?.target?.file !== null)) return unread;
+  if (missing.some((pr) => pr?.headRef?.target?.file !== null)) return unread();
   if (
     pullRequests.nodes.length !== pullRequests.totalCount ||
     new Set(pullRequests.nodes.map(({ number }) => number)).size !== pullRequests.totalCount ||
     pullRequests.nodes.some(({ labels }) => labels.nodes.length !== labels.totalCount)
   )
-    return "open PRs not read";
+    return unread("open PRs not read");
   const templates = pullRequests.nodes.filter(
     ({ headRefName: head, labels }) =>
       classifyPr({ head, labels: labels.nodes.map(({ name }) => name) }) === "template",
   );
   const missingTemplate = templates.find((pr) => missing.includes(pr));
-  if (missingTemplate) return `template PR #${missingTemplate.number} marker not read`;
+  if (missingTemplate) return unread(`template PR #${missingTemplate.number} marker not read`);
   const mainPosition = await markerPosition(exec, marker?.text, main, target);
-  if (!mainPosition) return "fork main marker not read";
-  if (mainPosition === "current") return `already current at ${marker?.text.trim()}`;
+  if (!mainPosition) return unread("fork main marker not read");
+  if (mainPosition === "current") return fail(`already current at ${marker?.text.trim()}`);
   for (const pr of templates) {
     const position = await markerPosition(
       exec,
@@ -176,7 +182,7 @@ export async function currentnessFailure(
       main,
       target,
     );
-    if (!position) return `template PR #${pr.number} marker not read`;
-    if (position === "current") return `template PR #${pr.number} already carries the target`;
+    if (!position) return unread(`template PR #${pr.number} marker not read`);
+    if (position === "current") return fail(`template PR #${pr.number} already carries the target`);
   }
 }

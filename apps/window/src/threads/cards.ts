@@ -36,6 +36,7 @@ export const TIER_WORDS: Record<Card["tier"], string> = {
 export const CARD_STATE_WORDS: Record<Card["state"], string> = {
   pending: "Waiting on you",
   approved: "Approved",
+  waiting: "Waiting for lane room…",
   "binding failed": "Binding failed",
   executing: "Executing",
   applied: "Applied",

@@ -98,20 +98,18 @@ function readOpen(patch: Partial<typeof pr> = {}) {
   replies.graphql = { json: graph };
 }
 
-function receipt(overrides: Partial<IntentReceipt> = {}): IntentReceipt {
-  return {
+function receipt(overrides: Partial<IntentReceipt> = {}) {
+  return (intentAt: number): IntentReceipt => ({
     exitCode: 0,
-    sendEndedAt,
+    sendEndedAt: intentAt + 1,
     output: `✓ Merged pull request ${repo}#${number} (Sync Template)\n`,
     ...overrides,
-  };
+  });
 }
 
 beforeEach(() => {
   directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-merge-lookup-")));
   database = join(directory, "store.sqlite");
-  sendEndedAt = Date.now() + 1000;
-  now = sendEndedAt;
   replies = {
     graphql: { json: structuredClone(fixture.graphql) },
     [restPull]: { json: structuredClone(fixture.pull) },
@@ -232,8 +230,10 @@ async function recorded(
       mergePr: target,
     });
     writes.executing();
-    if (attempt)
-      writes.attachReceipt(typeof attempt === "function" ? attempt(intent.intentAt) : attempt);
+    const result = typeof attempt === "function" ? attempt(intent.intentAt) : attempt;
+    sendEndedAt = result?.sendEndedAt ?? intent.intentAt + 1;
+    now = Math.max(intent.intentAt, sendEndedAt);
+    if (result) writes.attachReceipt(result);
   });
   await host.decideCard({ threadId, cardId: id, decision: "approve" });
   expect(cards.get(id)?.state).toBe("executing");
@@ -423,7 +423,7 @@ it("does not close on a read begun before the bound even if it returns after the
 it("does not accept an end recorded before the intent", async () => {
   readOpen();
   const { cards, id, reconciler } = await recorded(
-    receipt({ exitCode: null, sendEndedAt: Date.now() - 1 }),
+    (intentAt) => receipt({ exitCode: null, sendEndedAt: intentAt - 1 })(intentAt),
   );
   now += 2 * MERGE_VISIBILITY_MS;
   await reconciler.reconcileCard(id);
@@ -436,10 +436,9 @@ it("does not accept an end recorded before the intent", async () => {
 
 it("starts the negative lookup bound only after the send ends", async () => {
   readOpen();
-  const { cards, id, reconciler } = await recorded((intentAt) => {
-    sendEndedAt = intentAt + 1000;
-    return receipt({ exitCode: null, output: "" });
-  });
+  const { cards, id, reconciler } = await recorded((intentAt) =>
+    receipt({ exitCode: null, output: "", sendEndedAt: intentAt + 1000 })(intentAt),
+  );
   const intent = cards.listIntents()[0]?.intent;
   expect(intent?.intentAt).toBeLessThan(sendEndedAt);
   now = sendEndedAt + MERGE_VISIBILITY_MS;
@@ -579,7 +578,9 @@ it("looks up unknown cards after a committed sweep and releases an applied charg
   await dispose?.();
   replies.graphql = { exit: 1 };
   const { db, exec, host, cards } = open(true);
-  await vi.waitFor(() => expect(cards.get(id)?.outcome?.reason).toBe("Pull request not read."));
+  await vi.waitFor(() => expect(cards.get(id)?.outcome?.reason).toBe("Pull request not read."), {
+    timeout: 4000,
+  });
   replies.graphql = { json: fixture.graphql };
 
   const { context, facts, reads, runs } = syncTemplateFixture();
@@ -590,6 +591,7 @@ it("looks up unknown cards after a committed sweep and releases an applied charg
     const runReads = direct
       ? reads.runs
       : reads.runs.map((run) => ({ ...run, retainedFrom: run.observedAt }));
+    let reconcile: Promise<void> | undefined;
     const service = new SweepService({
       db,
       ctx: context,
@@ -601,7 +603,9 @@ it("looks up unknown cards after a committed sweep and releases an applied charg
       onError: (error) => {
         throw error;
       },
-      onCommitted: host.reconcileAll,
+      onCommitted: (covered, coveredMerge) => {
+        reconcile = host.reconcileAll(covered, coveredMerge);
+      },
       createSweeper: (options) =>
         new Sweeper({
           ...options,
@@ -620,16 +624,17 @@ it("looks up unknown cards after a committed sweep and releases an applied charg
     });
     try {
       expect(await service.start()).toBe(true);
+      await reconcile;
     } finally {
       await service.stop();
     }
   }
 
   await commitSweep(false);
-  await vi.waitFor(() => expect(cards.get(id)?.state).toBe("applied"));
+  expect(cards.get(id)?.state).toBe("applied");
   expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
   await commitSweep(true);
-  await vi.waitFor(() => expect(cards.laneCharges()).toEqual([]));
+  expect(cards.laneCharges()).toEqual([]);
   expect(calls.slice(0, 2)).toEqual(["graphql", "graphql"]);
   expect(calls.slice(2).sort()).toEqual([restCommit, restPull]);
 });
