@@ -18,6 +18,7 @@ import { threadEntries } from "./entries.js";
 import { AUTO } from "./ModelPicker.js";
 import { NeedsYou } from "./NeedsYou.js";
 import { openScopePicker } from "./picker.js";
+import { RolloutBoard } from "./RolloutBoard.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
 import { statusWord } from "./status.js";
 import { type Draft, lastChoice, NEW_THREAD, threadStore } from "./store.js";
@@ -114,19 +115,24 @@ export function ThreadPage({ id }: { id: string }) {
   }, [summary, status, settled, settle]);
 
   const events = isDraft ? undefined : state.events[id];
+  const rollouts = isDraft ? undefined : state.rollouts[id];
   const pending = isDraft ? draft?.sending?.message : state.pending[id];
   const knownScope = isDraft ? draft?.scope : summary?.thread.scope;
   const { entries, running, activity } = useMemo(
-    () => threadEntries(events ?? [], models, { scope: knownScope, pending }),
-    [events, models, knownScope, pending],
-  );
-  const pendingCards = useMemo(
     () =>
-      threadCards(events ?? [])
-        .map(({ card }) => card)
-        .filter(({ state }) => state === "pending"),
-    [events],
+      threadEntries(events ?? [], models, {
+        scope: knownScope,
+        pending,
+        rollouts: rollouts?.boards,
+      }),
+    [events, models, knownScope, pending, rollouts],
   );
+  const pendingCards = useMemo(() => {
+    const onBoard = new Set(rollouts?.boards.flatMap(({ cardIds }) => cardIds));
+    return threadCards(events ?? [])
+      .map(({ card }) => card)
+      .filter((card) => card.state === "pending" && !onBoard.has(card.id));
+  }, [events, rollouts]);
   const stopping = isDraft ? draft?.sending?.stopping === true : state.stopping[id] === true;
   const shown = activity && (stopping ? { ...activity, phase: "Stopping" } : activity);
   const key = isDraft ? "draft" : id;
@@ -267,6 +273,22 @@ export function ThreadPage({ id }: { id: string }) {
         onApprovalDecision={(approval, approved) =>
           state.decideApproval(id, approval.turnId, approval.approvalId, approved)
         }
+        renderRollout={(target) => {
+          const board = rollouts?.boards.find((item) => item.target === target);
+          if (!board || !rollouts) return null;
+          return (
+            <RolloutBoard
+              key={target}
+              board={board}
+              offers={rollouts}
+              decisions={state.cardDecisions}
+              busy={running || !!pending}
+              onAsk={(words) => state.send(id, words)}
+              onDecide={(card, decision) => state.decideCard(card.threadId, card.id, decision)}
+              onOpenLink={shared.onOpenLink}
+            />
+          );
+        }}
         below={
           summary && scope === PROGRAM && !running && events ? (
             <ContinueIn thread={summary} events={events} />

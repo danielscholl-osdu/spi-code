@@ -113,6 +113,14 @@ export class CardStore {
     return row && readCard(row);
   }
 
+  listCards(): Card[] {
+    const ordered = this.db.prepare(`${rows} ORDER BY c.raised_order ASC`).all() as Row[];
+    return ordered.flatMap((row) => {
+      const card = readCard(row);
+      return card && this.journal.hasThread(card.threadId) ? [card] : [];
+    });
+  }
+
   private row(id: string): Row | undefined {
     return this.db.prepare(`${rows} WHERE c.id = ?`).get(id) as Row | undefined;
   }

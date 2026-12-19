@@ -5,6 +5,8 @@ import {
   type Card,
   type Message,
   PROTOCOL_VERSION,
+  rolloutCardTarget,
+  type ThreadRollouts,
   type ThreadWireEvent,
 } from "@spi-code/contracts";
 import { act } from "react";
@@ -263,6 +265,76 @@ const click = (element: HTMLElement | undefined) =>
     if (!element) throw new Error("Nothing to click");
     element.click();
   });
+
+it("replaces rollout cards in the timeline and sends each decision to the owner", async () => {
+  await mount("Open");
+  const local = card("local", "applied");
+  const remote = { ...card("remote", "pending"), tool: "merge_pr", threadId: "t2" };
+  const target = rolloutCardTarget(local);
+  if (!target) throw new Error("No target in the fixture.");
+  const rollout: ThreadRollouts = {
+    threadId: "t1",
+    merge: true,
+    sync: true,
+    boards: [
+      {
+        target,
+        cardIds: [local.id],
+        laneRoom: "not read",
+        rows: [
+          {
+            group: "Waiting for you",
+            service: "partition",
+            repo: remote.target.repo,
+            card: remote,
+          },
+        ],
+      },
+    ],
+  };
+  const publish = () =>
+    threadStore.getState().receive({
+      version: PROTOCOL_VERSION,
+      id: "sub",
+      kind: "event",
+      type: "thread.rollouts",
+      payload: rollout,
+    });
+  await act(async () => {
+    host.events([
+      { ...at(1), type: "thread.created", thread: { scope: "partition" } },
+      raised(2, { ...local, state: "pending" }),
+      moved(3, local),
+    ]);
+    publish();
+  });
+  expect(all(".rollout-board")).toHaveLength(1);
+  expect(all('[data-card="local"]')).toEqual([]);
+  await click(named(/^Decline merge_pr on /)[0]);
+  expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
+    { threadId: "t2", cardId: "remote", decision: "decline" },
+  ]);
+  const row = rollout.boards[0]?.rows[0];
+  if (!row) throw new Error("No rollout row.");
+  row.action = "merge";
+  row.group = "Ready to merge";
+  row.pr = { number: 94, url: "https://github.com/danielscholl-osdu/partition/pull/94" };
+  delete row.card;
+  rollout.merge = false;
+  await act(async () => publish());
+  expect(named(/^Merge$/u)).toHaveLength(0);
+  rollout.merge = true;
+  rollout.fork = "danielscholl-osdu/legal";
+  await act(async () => publish());
+  expect(named(/^Merge$/u)).toHaveLength(0);
+  rollout.fork = "danielscholl-osdu/partition";
+  await act(async () => publish());
+  await click(named(/^Merge$/u)[0]);
+  expect(host.sent("thread.send").map(({ payload }) => payload)).toMatchObject([
+    { threadId: "t1", message: { prompt: "Merge the template PR on partition (#94)." } },
+  ]);
+  expect(host.sent("thread.card.decide")).toHaveLength(1);
+});
 
 it("decides an Act card only in its thread's composer strip, beside native edit approvals", async () => {
   await mount("Waiting on you");

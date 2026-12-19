@@ -98,6 +98,7 @@ export function elapsed(ms: number): string {
 }
 
 export interface ThreadEntriesOptions {
+  rollouts?: readonly { target: string; cardIds: readonly string[] }[] | undefined;
   /** The thread's scope before the journal names it, as for a draft being sent. */
   scope?: string | undefined;
   /** A message this window sent, shown at once until the journal holds it. */
@@ -112,6 +113,15 @@ export function threadEntries(
 ): { entries: TimelineEntry[]; running: boolean; activity?: Activity } {
   const entries: TimelineEntry[] = [];
   const cards = new Map(threadCards(events).map((view) => [view.card.id, view]));
+  const boardCards = new Map<string, string[]>();
+  for (const { target, cardIds } of options.rollouts ?? []) {
+    for (const id of cardIds) {
+      const targets = boardCards.get(id) ?? [];
+      targets.push(target);
+      boardCards.set(id, targets);
+    }
+  }
+  const placed = new Set<string>();
   const calls = new Map<string, ToolCall>();
   const approvals = new Map<string, Approval>();
   let previous: { model?: string; effort?: string } | null = null;
@@ -300,6 +310,15 @@ export function threadEntries(
       case "card.state": {
         const view = cards.get(event.card.id);
         if (!view) break;
+        const boards = boardCards.get(event.card.id);
+        if (boards) {
+          for (const target of boards) {
+            if (placed.has(target)) continue;
+            placed.add(target);
+            entries.push({ kind: "rollout", id: `rollout:${target}`, target });
+          }
+          break;
+        }
         if (event.sequence === view.raisedAt)
           entries.push({ kind: "card", id: `card:${view.card.id}`, card: view.card });
         if (event.sequence === view.decidedAt)

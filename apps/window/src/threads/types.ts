@@ -105,6 +105,7 @@ export type TimelineEntry =
   | Approval
   | CardRow
   | CardResult
+  | { kind: "rollout"; id: string; target: string }
   | ModelSwitch
   | { kind: "sandbox"; id: string; message: string; report?: "confined" };
 
@@ -196,6 +197,7 @@ export interface ThreadViewProps extends ComposerProps {
   /** What a draft shows under its composer, and a thread between its timeline and composer. */
   below?: ReactNode;
   onApprovalDecision?(approval: Approval, approved: boolean): void;
+  renderRollout?(target: string): ReactNode;
   /** The thread's pending cards, drawn above its composer where they are decided. */
   strip?: ReactNode;
 }

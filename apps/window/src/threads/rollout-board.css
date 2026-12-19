@@ -1,0 +1,28 @@
+/* Copyright 2026, Daniel Scholl
+ * SPDX-License-Identifier: MIT */
+
+.rollout-board { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); overflow: hidden; font-size: var(--text-sm); }
+.rollout-board > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 9px 12px; }
+.rollout-board h2 { margin: 0; font-size: var(--text-md); }
+.rollout-board > header span, .rollout-details { color: var(--text-muted); }
+.rollout-summary { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 9px; }
+.rollout-summary span { padding: 1px 7px; border-radius: 10px; background: var(--surface); color: var(--text-muted); }
+.rollout-summary [data-group="Ready to merge"] { color: var(--accent-text); }
+.rollout-summary [data-group="Needs your review on GitHub"], .rollout-summary [data-group="Waiting for you"] { color: var(--warning-text); }
+.rollout-summary [data-group="Done"] { color: var(--success-text); }
+.rollout-table-scroll { overflow-x: auto; }
+.rollout-board table { width: 100%; min-width: 510px; border-collapse: collapse; text-align: left; }
+.rollout-board :is(th, td) { padding: 5px 8px; border-top: 1px solid var(--border-soft); vertical-align: top; }
+.rollout-board th:first-child, .rollout-board th[colspan] { padding-left: 12px; }
+.rollout-board thead, .rollout-group { color: var(--text-muted); background: var(--surface); }
+.rollout-board th { font-weight: 600; }
+.rollout-board td:last-child { min-width: 99px; overflow-wrap: anywhere; }
+.rollout-board tr[data-expanded] { background: var(--hover); }
+.rollout-fork { display: flex; align-items: baseline; gap: 5px; padding: 0; border: 0; background: none; color: var(--text-strong); text-align: left; font: inherit; cursor: pointer; }
+.rollout-fork span { color: var(--text-muted); }
+.rollout-request { display: block; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 5px; color: var(--accent-text); background: var(--surface); font: inherit; font-weight: 600; cursor: pointer; }
+.rollout-request:disabled { opacity: .6; cursor: default; }
+.rollout-details td { padding: 6px 12px 8px 26px; }
+.rollout-details p, .rollout-carried { margin: 0; }
+.rollout-board .thread-card-actions { justify-content: start; gap: 4px; margin-top: 3px; }
+.rollout-board .thread-card-actions button { padding-inline: 6px; }

@@ -7,6 +7,7 @@ import {
   PROTOCOL_VERSION,
   parseMessage,
   ReasoningEffortSchema,
+  type ThreadRollouts,
   type ThreadWireEvent,
 } from "@spi-code/contracts";
 import { createStore } from "zustand/vanilla";
@@ -74,6 +75,7 @@ type ThreadsState = {
   threads: readonly ThreadSummary[] | null;
   /** Each subscribed thread's journal so far; a hello resubscribes every key. */
   events: Readonly<Record<string, readonly ThreadWireEvent[]>>;
+  rollouts: Readonly<Record<string, ThreadRollouts>>;
   failures: Readonly<Record<string, string>>;
   /** Messages sent from this window whose turn has not ended. */
   pending: Readonly<Record<string, PendingSend>>;
@@ -295,6 +297,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       set((state) => ({
         deleted: { ...state.deleted, [threadId]: true },
         events: without(state.events, threadId),
+        rollouts: without(state.rollouts, threadId),
         failures: without(state.failures, threadId),
         choices: without(state.choices, threadId),
         pending: without(state.pending, threadId),
@@ -416,6 +419,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
     return {
       threads: null,
       events: {},
+      rollouts: {},
       failures: {},
       pending: {},
       stopping: {},
@@ -678,6 +682,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const replayed = heldStarts();
           held = [];
           waiting.clear();
+          set({ rollouts: {} });
           keepDecisions(new Set(queued.map(({ message }) => message.id)));
           lose(null, replayed);
           list();
@@ -699,7 +704,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }
         if (reply.type === "threads.result") setListed(reply.payload.threads);
         else if (reply.type === "models.result") set({ catalog: reply.payload });
-        else if (reply.type === "thread.events") {
+        else if (reply.type === "thread.rollouts") {
+          const { threadId } = reply.payload;
+          if (!get().deleted[threadId])
+            set(({ rollouts }) => ({ rollouts: { ...rollouts, [threadId]: reply.payload } }));
+        } else if (reply.type === "thread.events") {
           const { threadId, events } = reply.payload;
           if (get().deleted[threadId]) return;
           if (events.some(({ type }) => type === "thread.deleted")) {

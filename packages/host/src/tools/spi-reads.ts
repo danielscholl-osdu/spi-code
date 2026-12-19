@@ -193,7 +193,7 @@ const READS: readonly SpiRead<Fields>[] = [
       }
       const rows = merges?.pullRequests
         .filter((row) => fork === undefined || row.repo === fork.repo)
-        .map(({ held: _held, ...row }) =>
+        .map(({ held: _held, bindingHolds: _bindingHolds, ...row }) =>
           row.read === NOT_READ ? { ...row, evidence: NOT_READ } : row,
         );
       const unread = merges?.forksNotRead.filter(
