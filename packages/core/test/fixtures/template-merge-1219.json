@@ -1,0 +1,3116 @@
+{
+  "crs-catalog-94": {
+    "pr": {
+      "number": 94,
+      "title": "chore(template-sync): sync template updates (updated 2026-12-19)",
+      "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/94",
+      "createdAt": "2026-12-19T04:58:09Z",
+      "updatedAt": "2026-12-19T14:22:41Z",
+      "isDraft": false,
+      "headRefName": "template-sync/20261219-045805",
+      "baseRefName": "main",
+      "headRefOid": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+      "mergeStateStatus": "UNSTABLE",
+      "reviewDecision": "APPROVED",
+      "state": "OPEN",
+      "baseRefOid": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+      "headRepository": {
+        "nameWithOwner": "Azure/osdu-spi-crs-catalog"
+      },
+      "baseRepository": {
+        "nameWithOwner": "Azure/osdu-spi-crs-catalog"
+      },
+      "author": {
+        "__typename": "Bot",
+        "login": "osdu-spi-automation"
+      },
+      "authorAssociation": "CONTRIBUTOR",
+      "isMergeQueueEnabled": false,
+      "mergeQueueEntry": null,
+      "headRef": {
+        "target": {
+          "file": {
+            "object": {
+              "text": "77e1a059ac7e9e433bc0d97409e54cfb040c0c65\n"
+            }
+          }
+        }
+      },
+      "labels": {
+        "totalCount": 1,
+        "nodes": [
+          {
+            "name": "template-sync"
+          }
+        ]
+      },
+      "commits": {
+        "nodes": [
+          {
+            "commit": {
+              "oid": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+              "committedDate": "2026-12-19T08:09:03Z",
+              "statusCheckRollup": {
+                "contexts": {
+                  "totalCount": 18,
+                  "nodes": [
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708478094,
+                      "name": "Check if Code Changes Present",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:19Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580722,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708478205,
+                      "name": "Check Initialization",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:22Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708532040,
+                      "name": "Detect Project Languages",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:33Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580722,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708545046,
+                      "name": "Check Repository",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708595426,
+                      "name": "Analyze Code (java-kotlin)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:51Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580722,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708545052,
+                      "name": "Check Paths",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:34Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708595442,
+                      "name": "Analyze Code (python)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:44Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580722,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708595422,
+                      "name": "Analyze Code (actions)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:50Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580722,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708607029,
+                      "name": "Java Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709265038,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:12:01Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580722,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708607249,
+                      "name": "Docker Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708605729,
+                      "name": "Check Code Quality",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:49Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708607412,
+                      "name": "Docker Push",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708606422,
+                      "name": "Deploy Gate",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:09:48Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708662855,
+                      "name": "Deploy and Test",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:09:48Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708667404,
+                      "name": "Validation Summary",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:02Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463580745,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708560230,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "conclusion": null,
+                      "completedAt": null,
+                      "checkSuite": {
+                        "workflowRun": null
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708890774,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:36Z",
+                      "checkSuite": {
+                        "workflowRun": null
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "pull": {
+      "state": "open",
+      "auto_merge": null,
+      "head": {
+        "sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "ref": "template-sync/20261219-045805",
+        "repo": {
+          "full_name": "Azure/osdu-spi-crs-catalog"
+        }
+      },
+      "base": {
+        "sha": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+        "ref": "main",
+        "repo": {
+          "full_name": "Azure/osdu-spi-crs-catalog"
+        }
+      }
+    },
+    "compare": {
+      "merge_base_commit": {
+        "sha": "d4f0eafd8f998fc74a24aba33f21001bcd322433"
+      },
+      "files": [
+        {
+          "filename": ".github/.template-sync-commit",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/actions/java-build/action.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/build.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/cascade.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/codeql.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/dependabot-validation.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/validate.yml",
+          "status": "modified"
+        }
+      ]
+    },
+    "trees": {
+      "d4f0eafd8f998fc74a24aba33f21001bcd322433": {
+        "truncated": false,
+        "tree": [
+          {
+            "path": ".github/.template-sync-commit",
+            "sha": "0ee3b52e1310cea114f4907bb491c384e26260b1",
+            "type": "blob"
+          },
+          {
+            "path": ".github/actions/java-build/action.yml",
+            "sha": "1a7cb1dafb9f367f6fb078d184451223301c349a",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/build.yml",
+            "sha": "25ff0d3f2b73486175a63f0017a50775d9494672",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/cascade.yml",
+            "sha": "b04cba42af3de3c91f7273e6235d8921299ee4b0",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/codeql.yml",
+            "sha": "ed8a96e6f88891b28c925b3cdd15c6cf9b68b3df",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/dependabot-validation.yml",
+            "sha": "580a6780902983d70caf5d6d170da1f9176d148a",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/validate.yml",
+            "sha": "faa56b1e00ef955dbc6d42861caa091d5f7a9b64",
+            "type": "blob"
+          }
+        ]
+      },
+      "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811": {
+        "truncated": false,
+        "tree": [
+          {
+            "path": ".github/.template-sync-commit",
+            "sha": "bccd8dd5f26bd7b14dfa1158843902326cf8e708",
+            "type": "blob"
+          },
+          {
+            "path": ".github/actions/java-build/action.yml",
+            "sha": "85a04e01cc70c63afc64bae7aa46c2983771fd47",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/build.yml",
+            "sha": "4caf8f7285ae559c8107e7b9f285d04d12e6b14b",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/cascade.yml",
+            "sha": "db020a260f41588c4ed27dfb96df153c8495b86f",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/codeql.yml",
+            "sha": "b224ff37d59ba9048aca9aeee2d562955776073d",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/dependabot-validation.yml",
+            "sha": "50da0bcd45bfb8823a57ede8e1b2a302454409e8",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/validate.yml",
+            "sha": "891b38519a4e5c145752be4ca884f82f41cea161",
+            "type": "blob"
+          }
+        ]
+      }
+    },
+    "rules": [
+      {
+        "type": "creation"
+      },
+      {
+        "type": "deletion"
+      },
+      {
+        "type": "non_fast_forward"
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 1,
+          "dismiss_stale_reviews_on_push": true,
+          "required_reviewers": [],
+          "require_code_owner_review": true,
+          "dismissal_restriction": {
+            "enabled": false,
+            "allowed_actors": []
+          },
+          "require_last_push_approval": true,
+          "required_review_thread_resolution": true,
+          "require_extra_approval_for_unattributed_changes": true,
+          "allowed_merge_methods": ["merge", "squash", "rebase"]
+        }
+      },
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": true,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "CodeQL"
+            },
+            {
+              "context": "Validation Summary"
+            }
+          ]
+        }
+      },
+      {
+        "type": "copilot_code_review",
+        "parameters": {
+          "review_on_push": true,
+          "review_draft_pull_requests": false
+        }
+      }
+    ],
+    "reviews": [
+      {
+        "commit_id": "f1230bbcff9ce597fb0eea09c3ee9412f1ac1bd6",
+        "state": "COMMENTED",
+        "author_association": "NONE",
+        "user": {
+          "id": 175728472
+        }
+      },
+      {
+        "commit_id": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "state": "APPROVED",
+        "author_association": "MEMBER",
+        "user": {
+          "id": 26447046
+        }
+      }
+    ],
+    "statuses": {
+      "sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+      "statuses": [],
+      "total_count": 0
+    },
+    "latest": {
+      "total_count": 18,
+      "check_runs": [
+        {
+          "id": 155709265038,
+          "name": "CodeQL",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708890774,
+          "name": "CodeQL",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 57789,
+            "slug": "github-advanced-security"
+          },
+          "output": {
+            "title": "No new alerts in code changed by this pull request"
+          }
+        },
+        {
+          "id": 155708667404,
+          "name": "Validation Summary",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708662855,
+          "name": "Deploy and Test",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708607412,
+          "name": "Docker Push",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708607249,
+          "name": "Docker Build",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708607029,
+          "name": "Java Build",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708606422,
+          "name": "Deploy Gate",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708605729,
+          "name": "Check Code Quality",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708595442,
+          "name": "Analyze Code (python)",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708595426,
+          "name": "Analyze Code (java-kotlin)",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708595422,
+          "name": "Analyze Code (actions)",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708560230,
+          "name": "license/cla",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "queued",
+          "conclusion": null,
+          "app": {
+            "id": 95686,
+            "slug": "microsoft-github-policy-service"
+          },
+          "output": {
+            "title": "Contributor License Agreement is not agreed yet."
+          }
+        },
+        {
+          "id": 155708545052,
+          "name": "Check Paths",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708545046,
+          "name": "Check Repository",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708532040,
+          "name": "Detect Project Languages",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708478205,
+          "name": "Check Initialization",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708478094,
+          "name": "Check if Code Changes Present",
+          "head_sha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        }
+      ]
+    },
+    "cliCla": {
+      "__typename": "CheckRun",
+      "completedAt": "0001-01-01T00:00:00Z",
+      "conclusion": "",
+      "detailsUrl": "https://github.com/apps/microsoft-github-policy-service",
+      "name": "license/cla",
+      "startedAt": "2026-12-19T08:09:26Z",
+      "status": "QUEUED",
+      "workflowName": ""
+    }
+  },
+  "schema-130": {
+    "pr": {
+      "number": 130,
+      "title": "chore(template-sync): sync template updates (updated 2026-12-19)",
+      "url": "https://github.com/Azure/osdu-spi-schema/pull/130",
+      "createdAt": "2026-12-19T04:52:08Z",
+      "updatedAt": "2026-12-19T08:11:24Z",
+      "isDraft": false,
+      "headRefName": "template-sync/20261219-045204",
+      "baseRefName": "main",
+      "headRefOid": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+      "mergeStateStatus": "BLOCKED",
+      "reviewDecision": "REVIEW_REQUIRED",
+      "state": "OPEN",
+      "baseRefOid": "3a8f2992b7e5ec5912afb5e59e39c1d30b8ef4df",
+      "headRepository": {
+        "nameWithOwner": "Azure/osdu-spi-schema"
+      },
+      "baseRepository": {
+        "nameWithOwner": "Azure/osdu-spi-schema"
+      },
+      "author": {
+        "__typename": "Bot",
+        "login": "osdu-spi-automation"
+      },
+      "authorAssociation": "CONTRIBUTOR",
+      "isMergeQueueEnabled": false,
+      "mergeQueueEntry": null,
+      "headRef": {
+        "target": {
+          "file": {
+            "object": {
+              "text": "77e1a059ac7e9e433bc0d97409e54cfb040c0c65\n"
+            }
+          }
+        }
+      },
+      "labels": {
+        "totalCount": 1,
+        "nodes": [
+          {
+            "name": "template-sync"
+          }
+        ]
+      },
+      "commits": {
+        "nodes": [
+          {
+            "commit": {
+              "oid": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+              "committedDate": "2026-12-19T08:10:29Z",
+              "statusCheckRollup": {
+                "contexts": {
+                  "totalCount": 18,
+                  "nodes": [
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708895608,
+                      "name": "Check if Code Changes Present",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:47Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715269,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708896035,
+                      "name": "Check Initialization",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:46Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708957026,
+                      "name": "Detect Project Languages",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:00Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715269,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708950948,
+                      "name": "Check Repository",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:10:56Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709020279,
+                      "name": "Analyze Code (java-kotlin)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:14:46Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715269,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708950915,
+                      "name": "Check Paths",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:00Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709020260,
+                      "name": "Analyze Code (python)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:55Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715269,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709020270,
+                      "name": "Analyze Code (actions)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:12:03Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715269,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709018270,
+                      "name": "Java Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:11:00Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155710115145,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:14:58Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715269,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709018631,
+                      "name": "Docker Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:11:00Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709017155,
+                      "name": "Check Code Quality",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:14Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709018768,
+                      "name": "Docker Push",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:11:00Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709018048,
+                      "name": "Deploy Gate",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:11Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709072328,
+                      "name": "Deploy and Test",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-19T08:11:11Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709084440,
+                      "name": "Validation Summary",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-19T08:11:26Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50463715222,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155708913432,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "conclusion": null,
+                      "completedAt": null,
+                      "checkSuite": {
+                        "workflowRun": null
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155709236028,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "NEUTRAL",
+                      "completedAt": "2026-12-19T08:11:48Z",
+                      "checkSuite": {
+                        "workflowRun": null
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "pull": {
+      "state": "open",
+      "auto_merge": null,
+      "head": {
+        "sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+        "ref": "template-sync/20261219-045204",
+        "repo": {
+          "full_name": "Azure/osdu-spi-schema"
+        }
+      },
+      "base": {
+        "sha": "3a8f2992b7e5ec5912afb5e59e39c1d30b8ef4df",
+        "ref": "main",
+        "repo": {
+          "full_name": "Azure/osdu-spi-schema"
+        }
+      }
+    },
+    "compare": {
+      "merge_base_commit": {
+        "sha": "3a8f2992b7e5ec5912afb5e59e39c1d30b8ef4df"
+      },
+      "files": [
+        {
+          "filename": ".github/.template-sync-commit",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/actions/java-build/action.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/build.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/cascade.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/codeql.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/dependabot-validation.yml",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/workflows/validate.yml",
+          "status": "modified"
+        }
+      ]
+    },
+    "trees": {
+      "3a8f2992b7e5ec5912afb5e59e39c1d30b8ef4df": {
+        "truncated": false,
+        "tree": [
+          {
+            "path": ".github/.template-sync-commit",
+            "sha": "0ee3b52e1310cea114f4907bb491c384e26260b1",
+            "type": "blob"
+          },
+          {
+            "path": ".github/actions/java-build/action.yml",
+            "sha": "1a7cb1dafb9f367f6fb078d184451223301c349a",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/build.yml",
+            "sha": "25ff0d3f2b73486175a63f0017a50775d9494672",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/cascade.yml",
+            "sha": "b04cba42af3de3c91f7273e6235d8921299ee4b0",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/codeql.yml",
+            "sha": "ed8a96e6f88891b28c925b3cdd15c6cf9b68b3df",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/dependabot-validation.yml",
+            "sha": "580a6780902983d70caf5d6d170da1f9176d148a",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/validate.yml",
+            "sha": "faa56b1e00ef955dbc6d42861caa091d5f7a9b64",
+            "type": "blob"
+          }
+        ]
+      },
+      "41aaf66a9f47809f46f2006ded0fd0b061f4b376": {
+        "truncated": false,
+        "tree": [
+          {
+            "path": ".github/.template-sync-commit",
+            "sha": "bccd8dd5f26bd7b14dfa1158843902326cf8e708",
+            "type": "blob"
+          },
+          {
+            "path": ".github/actions/java-build/action.yml",
+            "sha": "85a04e01cc70c63afc64bae7aa46c2983771fd47",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/build.yml",
+            "sha": "4caf8f7285ae559c8107e7b9f285d04d12e6b14b",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/cascade.yml",
+            "sha": "db020a260f41588c4ed27dfb96df153c8495b86f",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/codeql.yml",
+            "sha": "b224ff37d59ba9048aca9aeee2d562955776073d",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/dependabot-validation.yml",
+            "sha": "50da0bcd45bfb8823a57ede8e1b2a302454409e8",
+            "type": "blob"
+          },
+          {
+            "path": ".github/workflows/validate.yml",
+            "sha": "891b38519a4e5c145752be4ca884f82f41cea161",
+            "type": "blob"
+          }
+        ]
+      }
+    },
+    "rules": [
+      {
+        "type": "creation"
+      },
+      {
+        "type": "deletion"
+      },
+      {
+        "type": "non_fast_forward"
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 1,
+          "dismiss_stale_reviews_on_push": true,
+          "required_reviewers": [],
+          "require_code_owner_review": true,
+          "dismissal_restriction": {
+            "enabled": false,
+            "allowed_actors": []
+          },
+          "require_last_push_approval": true,
+          "required_review_thread_resolution": true,
+          "require_extra_approval_for_unattributed_changes": true,
+          "allowed_merge_methods": ["merge", "squash", "rebase"]
+        }
+      },
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": true,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "CodeQL"
+            },
+            {
+              "context": "Validation Summary"
+            }
+          ]
+        }
+      },
+      {
+        "type": "copilot_code_review",
+        "parameters": {
+          "review_on_push": true,
+          "review_draft_pull_requests": false
+        }
+      }
+    ],
+    "reviews": [
+      {
+        "commit_id": "6be27ebc19fce6d0ef07c7c0b41680591a6e59b4",
+        "state": "COMMENTED",
+        "author_association": "NONE",
+        "user": {
+          "id": 175728472
+        }
+      }
+    ],
+    "statuses": {
+      "sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+      "statuses": [],
+      "total_count": 0
+    },
+    "latest": {
+      "total_count": 18,
+      "check_runs": [
+        {
+          "id": 155710115145,
+          "name": "CodeQL",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709236028,
+          "name": "CodeQL",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "neutral",
+          "app": {
+            "id": 57789,
+            "slug": "github-advanced-security"
+          },
+          "output": {
+            "title": "1 configuration not found"
+          }
+        },
+        {
+          "id": 155709084440,
+          "name": "Validation Summary",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709072328,
+          "name": "Deploy and Test",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709020279,
+          "name": "Analyze Code (java-kotlin)",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709020270,
+          "name": "Analyze Code (actions)",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709020260,
+          "name": "Analyze Code (python)",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709018768,
+          "name": "Docker Push",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709018631,
+          "name": "Docker Build",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709018270,
+          "name": "Java Build",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709018048,
+          "name": "Deploy Gate",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155709017155,
+          "name": "Check Code Quality",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708957026,
+          "name": "Detect Project Languages",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708950948,
+          "name": "Check Repository",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708950915,
+          "name": "Check Paths",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708913432,
+          "name": "license/cla",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "queued",
+          "conclusion": null,
+          "app": {
+            "id": 95686,
+            "slug": "microsoft-github-policy-service"
+          },
+          "output": {
+            "title": "Contributor License Agreement is not agreed yet."
+          }
+        },
+        {
+          "id": 155708896035,
+          "name": "Check Initialization",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155708895608,
+          "name": "Check if Code Changes Present",
+          "head_sha": "41aaf66a9f47809f46f2006ded0fd0b061f4b376",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        }
+      ]
+    }
+  },
+  "crs-catalog-92": {
+    "pr": {
+      "number": 92,
+      "title": "chore(template-sync): sync template updates (updated 2026-12-18)",
+      "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/92",
+      "createdAt": "2026-12-18T02:31:39Z",
+      "updatedAt": "2026-12-19T03:14:26Z",
+      "isDraft": false,
+      "headRefName": "template-sync/20261218-023135",
+      "baseRefName": "main",
+      "headRefOid": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+      "mergeStateStatus": "UNKNOWN",
+      "reviewDecision": "APPROVED",
+      "state": "MERGED",
+      "baseRefOid": "57ee244f51ff61e30c955cd3dab5508f3d4801b5",
+      "headRepository": {
+        "nameWithOwner": "Azure/osdu-spi-crs-catalog"
+      },
+      "baseRepository": {
+        "nameWithOwner": "Azure/osdu-spi-crs-catalog"
+      },
+      "author": {
+        "__typename": "Bot",
+        "login": "osdu-spi-automation"
+      },
+      "authorAssociation": "CONTRIBUTOR",
+      "isMergeQueueEnabled": false,
+      "mergeQueueEntry": null,
+      "headRef": {
+        "target": {
+          "file": {
+            "object": {
+              "text": "831a536cfae6cf9599a40386579ded2c6545689f\n"
+            }
+          }
+        }
+      },
+      "labels": {
+        "totalCount": 1,
+        "nodes": [
+          {
+            "name": "template-sync"
+          }
+        ]
+      },
+      "commits": {
+        "nodes": [
+          {
+            "commit": {
+              "oid": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+              "committedDate": "2026-12-18T08:10:36Z",
+              "statusCheckRollup": {
+                "contexts": {
+                  "totalCount": 24,
+                  "nodes": [
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997217227,
+                      "name": "Check Repository",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-18T08:10:43Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382039,
+                          "workflow": {
+                            "name": "Dependabot Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997194091,
+                      "name": "Check Repository",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:10:58Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254375701,
+                          "workflow": {
+                            "name": "Build and Test"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997214311,
+                      "name": "Check if Code Changes Present",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:10:56Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382057,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155542380857,
+                      "name": "Check Initialization",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:10:57Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997218339,
+                      "name": "Dependabot Build Validation",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-18T08:10:43Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382039,
+                          "workflow": {
+                            "name": "Dependabot Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997342902,
+                      "name": "Java Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:13:21Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254375701,
+                          "workflow": {
+                            "name": "Build and Test"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997326688,
+                      "name": "Detect Project Languages",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:11:12Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382057,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155542311549,
+                      "name": "Check Repository",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:11:12Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997285045,
+                      "name": "Dependabot Docker Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "completedAt": "2026-12-18T08:10:43Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382039,
+                          "workflow": {
+                            "name": "Dependabot Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154998512619,
+                      "name": "📊 Code Coverage",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:16:00Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254375701,
+                          "workflow": {
+                            "name": "Build and Test"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997458470,
+                      "name": "Analyze Code (java-kotlin)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:12:56Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382057,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155542365021,
+                      "name": "Check Paths",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:11:13Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997458405,
+                      "name": "Analyze Code (python)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:12:13Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382057,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997458517,
+                      "name": "Analyze Code (actions)",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:12:05Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382057,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154998305708,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:13:08Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254382057,
+                          "workflow": {
+                            "name": "CodeQL Analysis"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155542309068,
+                      "name": "Java Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:46:06Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155543463717,
+                      "name": "Docker Build",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:48:20Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155543463380,
+                      "name": "Check Code Quality",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:46:19Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155544450290,
+                      "name": "Docker Push",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:50:08Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155545230426,
+                      "name": "Deploy Gate",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:50:18Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155545307698,
+                      "name": "Deploy and Test",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:57:10Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 155548267516,
+                      "name": "Validation Summary",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T23:57:26Z",
+                      "checkSuite": {
+                        "workflowRun": {
+                          "databaseId": 50254381907,
+                          "workflow": {
+                            "name": "Validation"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997240103,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "conclusion": null,
+                      "completedAt": null,
+                      "checkSuite": {
+                        "workflowRun": null
+                      }
+                    },
+                    {
+                      "__typename": "CheckRun",
+                      "databaseId": 154997800045,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "completedAt": "2026-12-18T08:11:57Z",
+                      "checkSuite": {
+                        "workflowRun": null
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "pull": {
+      "state": "closed",
+      "auto_merge": null,
+      "head": {
+        "sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+        "ref": "template-sync/20261218-023135",
+        "repo": {
+          "full_name": "Azure/osdu-spi-crs-catalog"
+        }
+      },
+      "base": {
+        "sha": "57ee244f51ff61e30c955cd3dab5508f3d4801b5",
+        "ref": "main",
+        "repo": {
+          "full_name": "Azure/osdu-spi-crs-catalog"
+        }
+      }
+    },
+    "compare": {
+      "merge_base_commit": {
+        "sha": "57ee244f51ff61e30c955cd3dab5508f3d4801b5"
+      },
+      "files": [
+        {
+          "filename": ".github/.template-sync-commit",
+          "status": "modified"
+        },
+        {
+          "filename": ".github/actions/acceptance-image/README.md",
+          "status": "modified"
+        },
+        {
+          "filename": "build/acceptance.Dockerfile",
+          "status": "modified"
+        }
+      ]
+    },
+    "trees": {
+      "57ee244f51ff61e30c955cd3dab5508f3d4801b5": {
+        "truncated": false,
+        "tree": [
+          {
+            "path": ".github/.template-sync-commit",
+            "sha": "7131460d86e988540be611ba51b94296061df31d",
+            "type": "blob"
+          },
+          {
+            "path": ".github/actions/acceptance-image/README.md",
+            "sha": "d59e7f8240a8461a0a33cc414005e45b604df057",
+            "type": "blob"
+          },
+          {
+            "path": "build/acceptance.Dockerfile",
+            "sha": "7c9e8d9a350804243228ab42ec03f4bffe5a6c10",
+            "type": "blob"
+          }
+        ]
+      },
+      "b6b691254d1718d747af3911ac1db7bb7fff294c": {
+        "truncated": false,
+        "tree": [
+          {
+            "path": ".github/.template-sync-commit",
+            "sha": "0ee3b52e1310cea114f4907bb491c384e26260b1",
+            "type": "blob"
+          },
+          {
+            "path": ".github/actions/acceptance-image/README.md",
+            "sha": "b11f9410c89a64a4bef27ece28931c8e61c53e5b",
+            "type": "blob"
+          },
+          {
+            "path": "build/acceptance.Dockerfile",
+            "sha": "ebd72038315954c93a008298262796c6e39fdc90",
+            "type": "blob"
+          }
+        ]
+      }
+    },
+    "rules": [
+      {
+        "type": "creation"
+      },
+      {
+        "type": "deletion"
+      },
+      {
+        "type": "non_fast_forward"
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 1,
+          "dismiss_stale_reviews_on_push": true,
+          "required_reviewers": [],
+          "require_code_owner_review": true,
+          "dismissal_restriction": {
+            "enabled": false,
+            "allowed_actors": []
+          },
+          "require_last_push_approval": true,
+          "required_review_thread_resolution": true,
+          "require_extra_approval_for_unattributed_changes": true,
+          "allowed_merge_methods": ["merge", "squash", "rebase"]
+        }
+      },
+      {
+        "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": true,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "CodeQL"
+            },
+            {
+              "context": "Validation Summary"
+            }
+          ]
+        }
+      },
+      {
+        "type": "copilot_code_review",
+        "parameters": {
+          "review_on_push": true,
+          "review_draft_pull_requests": false
+        }
+      }
+    ],
+    "reviews": [
+      {
+        "commit_id": "d0096881926a4ec2e4e61caf031369f721b57607",
+        "state": "COMMENTED",
+        "author_association": "NONE",
+        "user": {
+          "id": 175728472
+        }
+      },
+      {
+        "commit_id": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+        "state": "APPROVED",
+        "author_association": "MEMBER",
+        "user": {
+          "id": 26447046
+        }
+      }
+    ],
+    "statuses": {
+      "sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+      "statuses": [],
+      "total_count": 0
+    },
+    "latest": {
+      "total_count": 24,
+      "check_runs": [
+        {
+          "id": 155548267516,
+          "name": "Validation Summary",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155545307698,
+          "name": "Deploy and Test",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155545230426,
+          "name": "Deploy Gate",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155544450290,
+          "name": "Docker Push",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155543463717,
+          "name": "Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155543463380,
+          "name": "Check Code Quality",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542380857,
+          "name": "Check Initialization",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542365021,
+          "name": "Check Paths",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542311549,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542309068,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998512619,
+          "name": "📊 Code Coverage",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998305708,
+          "name": "CodeQL",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997800045,
+          "name": "CodeQL",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 57789,
+            "slug": "github-advanced-security"
+          },
+          "output": {
+            "title": "No new alerts in code changed by this pull request"
+          }
+        },
+        {
+          "id": 154997458517,
+          "name": "Analyze Code (actions)",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997458470,
+          "name": "Analyze Code (java-kotlin)",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997458405,
+          "name": "Analyze Code (python)",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997342902,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997326688,
+          "name": "Detect Project Languages",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997285045,
+          "name": "Dependabot Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997240103,
+          "name": "license/cla",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "queued",
+          "conclusion": null,
+          "app": {
+            "id": 95686,
+            "slug": "microsoft-github-policy-service"
+          },
+          "output": {
+            "title": "Contributor License Agreement is not agreed yet."
+          }
+        },
+        {
+          "id": 154997218339,
+          "name": "Dependabot Build Validation",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997217227,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997214311,
+          "name": "Check if Code Changes Present",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997194091,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        }
+      ]
+    },
+    "all": {
+      "total_count": 65,
+      "check_runs": [
+        {
+          "id": 155548267516,
+          "name": "Validation Summary",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155545307698,
+          "name": "Deploy and Test",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155545230426,
+          "name": "Deploy Gate",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155544450290,
+          "name": "Docker Push",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155543463717,
+          "name": "Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155543463380,
+          "name": "Check Code Quality",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542380857,
+          "name": "Check Initialization",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542365021,
+          "name": "Check Paths",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542311549,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155542309068,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155513811565,
+          "name": "Validation Summary",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155513793701,
+          "name": "Deploy and Test",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155513678828,
+          "name": "Docker Push",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155513678021,
+          "name": "Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155513676497,
+          "name": "Deploy Gate",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155513675162,
+          "name": "Check Code Quality",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155512073147,
+          "name": "Check Initialization",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155512070050,
+          "name": "Check Paths",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155512019793,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155512017699,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155227147467,
+          "name": "Validation Summary",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155227120237,
+          "name": "Deploy and Test",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155226965477,
+          "name": "Docker Push",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155226964864,
+          "name": "Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155226963200,
+          "name": "Deploy Gate",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155226961000,
+          "name": "Check Code Quality",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155225247289,
+          "name": "Check Paths",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155225242344,
+          "name": "Check Initialization",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155225168535,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155225166168,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155188643359,
+          "name": "Validation Summary",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155188602147,
+          "name": "Deploy and Test",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155188455225,
+          "name": "Docker Push",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155188454343,
+          "name": "Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155188453683,
+          "name": "Deploy Gate",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155188451624,
+          "name": "Check Code Quality",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155186651381,
+          "name": "Check Paths",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155186649398,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155186648198,
+          "name": "Check Initialization",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 155186647871,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998798680,
+          "name": "Deploy and Test",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998797151,
+          "name": "Validation Summary",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998651972,
+          "name": "Docker Push",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998651606,
+          "name": "Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998649938,
+          "name": "Deploy Gate",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998648423,
+          "name": "Check Code Quality",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998512619,
+          "name": "📊 Code Coverage",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154998305708,
+          "name": "CodeQL",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997800045,
+          "name": "CodeQL",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 57789,
+            "slug": "github-advanced-security"
+          },
+          "output": {
+            "title": "No new alerts in code changed by this pull request"
+          }
+        },
+        {
+          "id": 154997468509,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "failure",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997458517,
+          "name": "Analyze Code (actions)",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997458470,
+          "name": "Analyze Code (java-kotlin)",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997458405,
+          "name": "Analyze Code (python)",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997342902,
+          "name": "Java Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997334522,
+          "name": "Check Paths",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997334493,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997326688,
+          "name": "Detect Project Languages",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997285045,
+          "name": "Dependabot Docker Build",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997240103,
+          "name": "license/cla",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "queued",
+          "conclusion": null,
+          "app": {
+            "id": 95686,
+            "slug": "microsoft-github-policy-service"
+          },
+          "output": {
+            "title": "Contributor License Agreement is not agreed yet."
+          }
+        },
+        {
+          "id": 154997238164,
+          "name": "license/cla",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "queued",
+          "conclusion": null,
+          "app": {
+            "id": 95686,
+            "slug": "microsoft-github-policy-service"
+          },
+          "output": {
+            "title": "Contributor License Agreement is not agreed yet."
+          }
+        },
+        {
+          "id": 154997218339,
+          "name": "Dependabot Build Validation",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997217227,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "skipped",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997214638,
+          "name": "Check Initialization",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997214311,
+          "name": "Check if Code Changes Present",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 154997194091,
+          "name": "Check Repository",
+          "head_sha": "b6b691254d1718d747af3911ac1db7bb7fff294c",
+          "status": "completed",
+          "conclusion": "success",
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        }
+      ]
+    }
+  }
+}

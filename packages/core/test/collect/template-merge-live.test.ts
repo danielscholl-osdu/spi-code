@@ -1,0 +1,302 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parsePr } from "../../src/collect/github-parse.js";
+import { readTemplateMergeProof } from "../../src/collect/template.js";
+import { SWEEP_MS } from "../../src/config.js";
+import { RecordingExec } from "../../src/exec/index.js";
+import { Gh } from "../../src/forge.js";
+import { heldGates } from "../../src/model/template.js";
+import { evaluateTemplateMerge } from "../../src/model/template-merge.js";
+import { required } from "../live-template.js";
+
+// Read-only captures from Azure/osdu-spi-crs-catalog #94 and #92 and
+// Azure/osdu-spi-schema #130 on 2026-12-19. Keep the raw API field names.
+const captures = JSON.parse(
+  readFileSync(new URL("../fixtures/template-merge-1219.json", import.meta.url), "utf8"),
+) as typeof import("../fixtures/template-merge-1219.json");
+type Capture = Omit<(typeof captures)["crs-catalog-94"], "cliCla" | "trees"> & {
+  trees: Record<string, unknown>;
+};
+type CapturedRun = Capture["latest"]["check_runs"][number];
+const now = new Date("2026-12-19T15:30:00Z");
+const at = now.toISOString();
+
+async function collect(capture: Capture = captures["crs-catalog-94"], allAttempts?: unknown) {
+  const repo = capture.pr.baseRepository.nameWithOwner;
+  const pr = parsePr(repo, capture.pr);
+  const baseSha = required(pr.baseSha);
+  const prefix = `repos/${repo}`;
+  const checkRuns = `${prefix}/commits/${pr.headSha}/check-runs`;
+  const routes = {
+    user: { login: "fixture-operator" },
+    [`${prefix}/pulls/${pr.number}`]: capture.pull,
+    [`${prefix}/pulls/${pr.number}/reviews?per_page=100&page=1`]: capture.reviews,
+    [`${prefix}/compare/${baseSha}...${pr.headSha}`]: capture.compare,
+    ...Object.fromEntries(
+      Object.entries(capture.trees).map(([sha, tree]) => [
+        `${prefix}/git/trees/${sha}?recursive=1`,
+        tree,
+      ]),
+    ),
+    [`${prefix}/rules/branches/main?per_page=100&page=1`]: capture.rules,
+    [`${checkRuns}?filter=latest&per_page=100&page=1`]: capture.latest,
+    [`${checkRuns}?filter=all&per_page=100&page=1`]: allAttempts,
+    [`${prefix}/commits/${pr.headSha}/status?per_page=100&page=1`]: capture.statuses,
+  };
+  const exec = new RecordingExec(
+    async (command, args) => {
+      const response = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          'const [cmd, verb, path] = process.argv.slice(1); const routes = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (cmd !== "gh" || verb !== "api" || !(path in routes)) process.exit(1); process.stdout.write(JSON.stringify(routes[path]));',
+          "--",
+          command,
+          ...args,
+        ],
+        { input: JSON.stringify(routes), encoding: "utf8", windowsHide: true },
+      );
+      return { stdout: response.stdout, stderr: response.stderr, exit: response.status };
+    },
+    () => {},
+  );
+  const { proof, reads: proofReads } = await readTemplateMergeProof(new Gh(exec), repo, pr, now);
+  const prRead = {
+    source: repo,
+    object: "pull",
+    observedAt: at,
+    completeness: { kind: "complete" as const },
+  };
+  return {
+    repo,
+    pr,
+    proof: required(proof),
+    proofReads,
+    prRead,
+    binding: { headSha: pr.headSha, baseSha },
+    forkHead: baseSha,
+    held: { headSha: pr.headSha, baseSha, assessment: { gates: [], reasons: {} } },
+    syncVariables: {},
+    syncVariablesRead: prRead,
+    now: +now,
+  };
+}
+
+function changeRun(
+  capture: Capture,
+  run: CapturedRun,
+  change: {
+    status: string;
+    conclusion: string | null;
+  },
+) {
+  Object.assign(run, change);
+  const node = capture.pr.commits.nodes[0]?.commit.statusCheckRollup.contexts.nodes.find(
+    ({ databaseId }) => databaseId === run.id,
+  );
+  Object.assign(required(node), {
+    status: change.status.toUpperCase(),
+    conclusion: change.conclusion?.toUpperCase() ?? null,
+  });
+}
+
+describe("captured template merge checks", () => {
+  it("accepts #94 with two CodeQL apps and only the external, unrequired CLA queued", async () => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    const { cliCla } = capture;
+    Object.assign(
+      required(
+        capture.pr.commits.nodes[0]?.commit.statusCheckRollup.contexts.nodes.find(
+          ({ name }) => name === cliCla.name,
+        ),
+      ),
+      {
+        conclusion: cliCla.conclusion,
+        completedAt: cliCla.completedAt,
+      },
+    );
+    const input = await collect(capture);
+    expect(heldGates({ pr: input.pr, failures: [] })).toEqual(["mergeability not read"]);
+    expect(evaluateTemplateMerge(input)).toMatchObject({
+      eligible: true,
+      evidence: {
+        coreHeldGates: [],
+        requiredChecks: [
+          {
+            context: "CodeQL",
+            sources: ["github-actions", "github-advanced-security"],
+            state: "green",
+          },
+          { context: "Validation Summary", state: "green" },
+        ],
+        unrequiredChecks: [
+          { context: "license/cla", source: "microsoft-github-policy-service", status: "QUEUED" },
+        ],
+      },
+    });
+  });
+
+  it("holds #130 on the code scanning neutral run and names its captured title", async () => {
+    const input = await collect(captures["schema-130"]);
+    const result = evaluateTemplateMerge(input);
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toContain(
+      "CodeQL: neutral (code scanning: 1 configuration not found)",
+    );
+  });
+
+  it("uses GitHub's latest attempt on #92 instead of an earlier failed attempt", async () => {
+    const { all, ...capture } = captures["crs-catalog-92"];
+    expect(
+      all.check_runs.some(
+        ({ name, conclusion }) => name === "Validation Summary" && conclusion === "failure",
+      ),
+    ).toBe(true);
+    const result = evaluateTemplateMerge(await collect(capture, all));
+    expect(result.evidence.requiredChecks).toContainEqual({
+      context: "Validation Summary",
+      sources: ["github-actions"],
+      state: "green",
+    });
+  });
+
+  it.each([
+    [
+      "secondary required app fails",
+      "CodeQL",
+      57789,
+      "completed",
+      "failure",
+      "CodeQL: failing. fails CodeQL",
+    ],
+    ["secondary required app runs", "CodeQL", 57789, "in_progress", null, "CodeQL: pending"],
+    [
+      "optional external app fails",
+      "license/cla",
+      95686,
+      "completed",
+      "failure",
+      "fails license/cla",
+    ],
+    [
+      "same workflow still runs",
+      "Analyze Code (actions)",
+      15368,
+      "in_progress",
+      null,
+      "checks running: Analyze Code (actions)",
+    ],
+  ] as const)("holds when %s", async (_label, name, appId, status, conclusion, reason) => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    const run = required(
+      capture.latest.check_runs.find((run) => run.name === name && run.app?.id === appId),
+    );
+    changeRun(capture, run, { status, conclusion });
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toBe(reason);
+    if (reason.startsWith("fails ") || reason.startsWith("checks running:")) {
+      expect(result.evidence.coreHeldGates).toContain(reason);
+    }
+  });
+
+  it.each([
+    ["an external check failed", "license/cla", "completed", "failure", "fails license/cla"],
+    [
+      "an Actions job is running",
+      "Analyze Code (actions)",
+      "in_progress",
+      null,
+      "checks running: Analyze Code (actions)",
+    ],
+  ] as const)(
+    "holds when only the exact-head read shows %s",
+    async (_label, name, status, conclusion, reason) => {
+      const capture = structuredClone(captures["crs-catalog-94"]);
+      Object.assign(required(capture.latest.check_runs.find((run) => run.name === name)), {
+        status,
+        conclusion,
+      });
+      const result = evaluateTemplateMerge(await collect(capture));
+      expect(result.eligible).toBe(false);
+      expect(result.heldReason).toBe(reason);
+    },
+  );
+
+  it("holds when the queued external app identity was not read", async () => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    Object.assign(required(capture.latest.check_runs.find((run) => run.name === "license/cla")), {
+      app: null,
+    });
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toBe("checks not read");
+  });
+
+  it("holds one app's same-name success and skipped runs", async () => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    const skipped = required(
+      capture.latest.check_runs.find(({ conclusion }) => conclusion === "skipped"),
+    );
+    skipped.name = "CodeQL";
+    capture.latest.check_runs = capture.latest.check_runs.filter((run) => run.app?.id !== 57789);
+    capture.latest.total_count--;
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toBe("CodeQL: skipped");
+  });
+
+  it("names the app id when the slug is missing", async () => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    const scan = required(capture.latest.check_runs.find((run) => run.app?.id === 57789));
+    Reflect.deleteProperty(required(scan.app), "slug");
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.eligible).toBe(true);
+    expect(result.evidence.requiredChecks).toContainEqual({
+      context: "CodeQL",
+      sources: ["github-actions", 57789],
+      state: "green",
+    });
+  });
+
+  it("holds UNSTABLE when the check runs page is truncated", async () => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    capture.latest.total_count++;
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toContain("checks not read");
+  });
+
+  it("holds UNSTABLE when the 80-context rollup is cut", async () => {
+    const capture = structuredClone(captures["crs-catalog-94"]);
+    const contexts = required(capture.pr.commits.nodes[0]).commit.statusCheckRollup.contexts;
+    const rows = contexts.nodes.slice();
+    while (contexts.nodes.length < 80) {
+      const row = required(rows[contexts.nodes.length % rows.length]);
+      contexts.nodes.push({ ...row, databaseId: row.databaseId + contexts.nodes.length });
+    }
+    contexts.totalCount = 81;
+    const result = evaluateTemplateMerge(await collect(capture));
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toContain("checks not read");
+    expect(result.evidence.requiredChecks).toContainEqual({ context: "CodeQL", state: "not read" });
+  });
+
+  it.each([
+    ["retained", { retainedFrom: at }],
+    ["expired", { observedAt: new Date(+now - 2 * SWEEP_MS - 1).toISOString() }],
+  ])("holds UNSTABLE when the exact-head check read is %s", async (_label, change) => {
+    const input = await collect();
+    const read = required(
+      input.proofReads.find(({ object }) => object === input.proof.reads.checks[0]),
+    );
+    Object.assign(read, change);
+    const result = evaluateTemplateMerge(input);
+    expect(result.eligible).toBe(false);
+    expect(result.heldReason).toContain("checks not read");
+  });
+});

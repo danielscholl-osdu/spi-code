@@ -378,7 +378,14 @@ export interface TemplateProofFact {
   };
   reviews?: { headSha: string; state: string; reviewer?: number; authorAssociation?: string }[];
   checks?: {
-    runs: { context: string; conclusion?: string; status: string; appId?: number }[];
+    runs: {
+      context: string;
+      conclusion?: string;
+      status: string;
+      appId?: number;
+      appSlug?: string;
+      title?: string;
+    }[];
     statuses: { context: string; state: string }[];
   };
   operatorCodeOwner?: boolean;

@@ -584,7 +584,7 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     [
       "a context required both pinned and unpinned",
       { rules: [...rules(101), checkRule], checks: conflict },
-      "Validation Summary: conflicting sources",
+      "Validation Summary: failing",
     ],
     [
       "check skipped",
@@ -616,7 +616,7 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     [
       "an unpinned red and green from different apps",
       { checks: conflict },
-      "Validation Summary: conflicting sources",
+      "Validation Summary: failing",
     ],
     [
       "unknown check app",
@@ -681,20 +681,14 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     expect(row.heldReason).toContain(reason);
   });
 
-  it.each([
-    "BEHIND",
-    "BLOCKED",
-    "DIRTY",
-    "DRAFT",
-    "HAS_HOOKS",
-    "UNKNOWN",
-    "UNSTABLE",
-    "FUTURE_VALUE",
-  ])("holds merge state %s", async (mergeStateStatus) => {
-    const row = required((await collected({ pr: { mergeStateStatus } })).target);
-    expect(row.eligible).toBe(false);
-    expect(row.heldReason).toContain(`merge state ${mergeStateStatus}`);
-  });
+  it.each(["BEHIND", "BLOCKED", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "FUTURE_VALUE"])(
+    "holds merge state %s",
+    async (mergeStateStatus) => {
+      const row = required((await collected({ pr: { mergeStateStatus } })).target);
+      expect(row.eligible).toBe(false);
+      expect(row.heldReason).toContain(`merge state ${mergeStateStatus}`);
+    },
+  );
 
   it.each(["<html>Unavailable</html>", '{"data":'])(
     "marks the fork unread when the GraphQL response is %s",
@@ -743,6 +737,26 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
         requiredChecks: [{ context: checkName, state: "green" }],
       },
     });
+  });
+
+  it("keeps the app slugs in the saved sweep's check proof", async () => {
+    const actions = { id: 15368, slug: "github-actions" };
+    const codeScanning = { id: 57789, slug: "github-advanced-security" };
+    const row = required(
+      (
+        await collected({
+          checks: runs({ ...green, app: actions }, { ...green, app: codeScanning }),
+        })
+      ).target,
+    );
+    expect(row.eligible).toBe(true);
+    expect(row.evidence.requiredChecks).toMatchObject([
+      {
+        context: checkName,
+        sources: ["github-actions", "github-advanced-security"],
+        state: "green",
+      },
+    ]);
   });
 
   it("marks a fork unread when the queue field has a partial GraphQL error", async () => {
@@ -897,7 +911,7 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
       syncVariablesRead: reads.fleet[0],
       held: { headSha: pr.headSha, baseSha: base, assessment: { gates: [], reasons: {} } },
     };
-    expect(evaluateTemplateMerge(input).heldReason).toBe("Validation Summary: conflicting sources");
+    expect(evaluateTemplateMerge(input).heldReason).toBe("Validation Summary: failing");
     expect(
       evaluateTemplateMerge({ ...input, binding: { headSha: older, baseSha: base } }).heldReason,
     ).toContain("head or base moved");

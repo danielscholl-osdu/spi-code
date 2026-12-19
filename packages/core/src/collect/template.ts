@@ -87,14 +87,15 @@ const proofReviewsSchema = z.array(z.object({
   reviewer: z.int().positive().optional(),
   authorAssociation: z.string().optional(),
 }));
-const proofRunsSchema = z.array(
-  z.object({
-    name: z.string(),
-    status: z.string(),
-    conclusion: z.string().nullable(),
-    app: z.object({ id: z.number() }).nullable().optional(),
-  }),
-);
+const proofRunSchema = z.object({
+  name: z.string(),
+  status: z.string(),
+  conclusion: z.string().nullable(),
+  app: z.object({ id: z.int().positive(), slug: z.string().nullish() }).nullish(),
+  output: z.object({ title: z.string().nullish() }).nullish(),
+  head_sha: z.string().min(1).optional(),
+});
+const proofRunsSchema = z.array(proofRunSchema);
 const proofStatusesSchema = z.array(z.object({ context: z.string(), state: z.string() }));
 const variablesSchema = z.object({
   total: z.int().nonnegative(),
@@ -884,15 +885,7 @@ async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: strin
     const runs = await read(checksObject, proofRunsSchema, async () => {
       const raw = z.object({
         total_count: z.int().nonnegative(),
-        check_runs: z.array(
-          z.object({
-            name: z.string(),
-            status: z.string(),
-            conclusion: z.string().nullable(),
-            app: z.object({ id: z.int().positive() }).nullable().optional(),
-            head_sha: z.string().min(1).optional(),
-          }),
-        ),
+        check_runs: proofRunsSchema,
       }).parse(await gh.rest(
         `repos/${repo}/commits/${pull.headSha}/check-runs?filter=latest&per_page=100&page=1`,
       ));
@@ -951,6 +944,8 @@ async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: strin
             status: run.status.toUpperCase(),
             ...(run.conclusion ? { conclusion: run.conclusion.toUpperCase() } : {}),
             ...(run.app?.id !== undefined ? { appId: run.app.id } : {}),
+            ...(run.app?.slug ? { appSlug: run.app.slug } : {}),
+            ...(run.output?.title ? { title: run.output.title } : {}),
           })),
           statuses: statuses.map((status) => ({
             ...status,
