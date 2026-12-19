@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import type { InspectResult, ViewSnapshot } from "@spi-code/contracts";
+import type { Card, InspectResult, ViewSnapshot } from "@spi-code/contracts";
 import {
   AUTOMATION_APP,
   emptyFacts,
@@ -57,8 +57,9 @@ function session(
   sweep: SavedSweep | undefined,
   redactor: typeof plain = journalOutputRedactor,
   check?: TierCheck,
+  cards?: () => readonly Card[],
 ) {
-  const tools = spiToolProvider(spiReadTools(() => sweep, redactor, check)).offer();
+  const tools = spiToolProvider(spiReadTools(() => sweep, redactor, check, cards)).offer();
   return new FakeSession({
     tools,
     availableTools: tools.map(({ name }) => `custom:${name}`),
@@ -67,6 +68,16 @@ function session(
 }
 async function call(name: string, args: object = {}, ...sweep: [SavedSweep | undefined] | []) {
   const output = await session(sweep.length ? sweep[0] : saved()).callTool(name, args);
+  if (typeof output !== "string") throw new Error(`${name} answered ${typeof output}`);
+  return JSON.parse(output);
+}
+async function callWithCards(
+  name: string,
+  args: object,
+  sweep: SavedSweep,
+  cards: () => readonly Card[],
+) {
+  const output = await session(sweep, plain, undefined, cards).callTool(name, args);
   if (typeof output !== "string") throw new Error(`${name} answered ${typeof output}`);
   return JSON.parse(output);
 }
@@ -146,13 +157,29 @@ it("reports the recorded template PRs and says when their merge evidence was not
   expect(await call("spi_template")).toMatchObject({ templatePullRequests: "not read" });
 });
 
-it("returns eligible template merge rows while their saved evidence is fresh", async () => {
+function eligibleTemplateSweep(
+  count = 2,
+  ready = new Set(Array.from({ length: count }, (_, i) => i)),
+) {
   const facts = structuredClone(recorded.facts);
   const github = facts.github.data;
   const template = facts.template.data;
   if (!github || !template) throw new Error("Expected recorded GitHub and template facts");
 
-  const forks = recorded.context.fleet.forks.filter(({ id }) => id === "legal" || id === "schema");
+  const sourceForks = recorded.context.fleet.forks.filter(
+    ({ id }) => id === "legal" || id === "schema",
+  );
+  const forks = Array.from({ length: count }, (_, index) => {
+    const source = sourceForks[index % sourceForks.length];
+    if (!source) throw new Error("Expected recorded legal and schema forks");
+    return count <= sourceForks.length
+      ? source
+      : {
+          ...source,
+          id: `fork-${index}`,
+          repo: `danielscholl-osdu/test-fork-${index}`,
+        };
+  });
   const read = (source: string, object: string): ReadRecord => ({
     source,
     object,
@@ -160,10 +187,15 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
     completeness: { kind: "complete" },
   });
   let now = Date.parse(view.sweptAt);
+  const [firstFork, secondFork] = forks;
   const context = {
     ...recorded.context,
     fleet: fleetOf(forks),
     clock: { now: () => new Date(now) },
+    rollout: {
+      lanes: 5,
+      ordering: firstFork && secondFork ? [{ service: secondFork.id, after: [firstFork.id] }] : [],
+    },
   };
   const reads = {
     github: [] as ReadRecord[],
@@ -181,13 +213,19 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
     conclusion: "SUCCESS",
   };
 
-  for (const { repo } of forks) {
-    const fork = github.repos[repo];
+  for (const [index, { repo }] of forks.entries()) {
+    const source = sourceForks[index % sourceForks.length];
+    const original = source && github.repos[source.repo];
+    const fork = original
+      ? { ...structuredClone(original), prs: structuredClone(original.prs) }
+      : undefined;
     const candidate = fork?.prs.find(({ head }) => head.startsWith("template-sync/"));
-    if (!fork?.head || !candidate) throw new Error(`Expected a recorded template PR for ${repo}`);
+    if (!source || !fork?.head || !candidate)
+      throw new Error(`Expected a recorded template PR for ${repo}`);
     const baseSha = fork.head.sha;
     const pr = {
       ...candidate,
+      repo,
       baseSha,
       state: "OPEN",
       headRepo: repo,
@@ -197,11 +235,13 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
       authorApp: true,
       draft: false,
       mergeState: "CLEAN",
-      reviewDecision: "APPROVED",
+      reviewDecision: ready.has(index) ? "APPROVED" : "REVIEW_REQUIRED",
       queueRequired: false,
       queueEntry: null,
       checks: [check],
     };
+    fork.prs = [pr];
+    github.repos[repo] = fork;
     fork.marker = "current-marker";
     const listRead = read("github-list", `${repo}@pullRequests`);
     github.lists[repo] = {
@@ -258,6 +298,19 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
   }
   facts.fleet = { at: view.sweptAt, data: { vars } };
   const sweep = { ...saved(), actionEvidence: { facts, context, reads } };
+  return {
+    sweep,
+    forks,
+    check,
+    setNow(value: number) {
+      now = value;
+    },
+    now,
+  };
+}
+
+it("returns eligible template merge rows while their saved evidence is fresh", async () => {
+  const { sweep, forks, check, setNow, now } = eligibleTemplateSweep();
   const out = await call("spi_template", {}, sweep);
   expect(out.templatePullRequests).toMatchObject(
     forks.map(({ repo, id }) => ({
@@ -279,7 +332,7 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
   expect(legal.templatePullRequests).toMatchObject([{ service: "legal", eligible: true }]);
   expect(await call("spi_template", { service: "nope" }, sweep)).toMatchObject({ found: false });
 
-  now += 2 * SWEEP_MS + 1;
+  setNow(now + 2 * SWEEP_MS + 1);
   const aged = await call("spi_template", {}, sweep);
   expect(aged.templatePullRequests).toMatchObject(
     forks.map(({ repo }) => ({
@@ -290,6 +343,75 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
     })),
   );
   expect(aged.templatePrsNotRead).toEqual(forks.map(({ repo }) => repo));
+  expect(aged.templatePullRequestCounts).toEqual({
+    merged: 0,
+    verified: 0,
+    ready: 0,
+    needsReview: 0,
+    held: 0,
+    running: 0,
+    notRead: 2,
+  });
+});
+
+it("keeps eligible rows from a 17-row result that the byte budget trims", async () => {
+  const ready = new Set([15, 16]);
+  const { sweep, forks } = eligibleTemplateSweep(17, ready);
+  const out = await call("spi_template", {}, sweep);
+
+  expect(out.templatePullRequestCounts).toEqual({
+    merged: 0,
+    verified: 0,
+    ready: 2,
+    needsReview: 15,
+    held: 0,
+    running: 0,
+    notRead: 0,
+  });
+  expect(
+    out.templatePullRequests.slice(0, 2).map(({ service }: { service: string }) => service),
+  ).toEqual([...ready].map((index) => forks[index]?.id));
+  expect(out.templateMergeOrder).toEqual([{ service: forks[1]?.id, after: [forks[0]?.id] }]);
+  expect(out.templatePullRequests).toContainEqual(
+    expect.objectContaining({ service: forks[1]?.id, mergeAfter: [forks[0]?.id] }),
+  );
+  expect(out.leftOut.templatePullRequests).toBeGreaterThan(0);
+});
+
+it("overlays an applied merge card on an older template sweep", async () => {
+  const { sweep, forks } = eligibleTemplateSweep();
+  const fork = forks[0];
+  const row = sweep.actionEvidence
+    ? await call("spi_template", {}, sweep).then((output) =>
+        output.templatePullRequests.find(({ repo }: { repo: string }) => repo === fork?.repo),
+      )
+    : undefined;
+  if (!fork || !row) throw new Error("Expected a template pull request row");
+  const mergeSha = "e".repeat(40);
+  const card: Card = {
+    id: "merge-card",
+    threadId: "thread",
+    tool: "merge_pr",
+    tier: "change",
+    target: { repo: fork.repo, label: `${fork.repo}#${row.number} → main` },
+    args: { number: row.number },
+    bindings: [{ name: "templateCommit", value: row.templateCommit }],
+    state: "applied",
+    outcome: { mergeSha },
+  };
+
+  const out = await callWithCards("spi_template", {}, sweep, () => [card]);
+  expect(out.templatePullRequests).toContainEqual(
+    expect.objectContaining({
+      repo: fork.repo,
+      number: row.number,
+      state: "merged",
+      mergeCommit: mergeSha,
+      mergedByCard: card.id,
+      eligible: false,
+    }),
+  );
+  expect(out.templatePullRequestCounts).toMatchObject({ merged: 1, ready: 1 });
 });
 
 describe("SPI read tools over the saved sweep", () => {

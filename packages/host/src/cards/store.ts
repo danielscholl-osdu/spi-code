@@ -17,6 +17,12 @@ import {
 } from "@spi-code/contracts";
 import { type CardEvent, journalOutputRedactor, type ThreadEngine } from "@spi-code/threads";
 
+let activeStore: WeakRef<CardStore> | undefined;
+
+export function hostCardStore(): CardStore | undefined {
+  return activeStore?.deref();
+}
+
 type ThreadJournal = Pick<ThreadEngine<never>, "hasThread" | "read" | "transactCards">;
 type Emit = (event: CardEvent) => void;
 type Draft = Omit<Card, "id" | "state" | "outcome" | "approvedAt">;
@@ -95,6 +101,7 @@ export class CardStore {
     private readonly redact = journalOutputRedactor.value,
     private readonly changed?: () => void,
   ) {
+    activeStore = new WeakRef(this);
     this.recover();
     this.scheduleExpiry();
   }

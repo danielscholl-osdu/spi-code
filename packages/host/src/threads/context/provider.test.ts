@@ -80,6 +80,23 @@ describe("scope instructions", () => {
     );
     expect(instructions).not.toContain("change nothing");
   });
+
+  it("makes a Template thread read once and card every ready rollout row", () => {
+    const instructions = prepare("template", [
+      ...tools,
+      {
+        name: "merge_pr",
+        description: "Raise a merge card.",
+        tier: "Change",
+      },
+    ]);
+    expect(instructions).toContain(
+      "For template rollout status, call spi_template once and answer from that read; its counts are complete even when rows are cut.",
+    );
+    expect(instructions).toContain(
+      "When the operator asks you to act on the rollout, raise one merge_pr card for every Ready row.",
+    );
+  });
 });
 
 describe("program knowledge", () => {

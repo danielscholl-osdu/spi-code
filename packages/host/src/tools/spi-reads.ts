@@ -1,10 +1,11 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { resolvePointer, type ViewSnapshot } from "@spi-code/contracts";
-import { projectTemplateMerges } from "@spi-code/core";
+import { type Card, resolvePointer, type ViewSnapshot } from "@spi-code/contracts";
+import { buildModel, projectTemplateMerges } from "@spi-code/core";
 import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
+import { hostCardStore } from "../cards/store.js";
 import { cutReading } from "../threads/context/chip.js";
 import { SPI_GUIDE } from "../threads/context/knowledge.js";
 import { type PlaceRead, type ReadingList, readPlace } from "../threads/context/places.js";
@@ -69,7 +70,7 @@ interface SpiRead<A> {
   readonly metadata: ToolMetadata;
   readonly description: string;
   readonly args: z.ZodType<A>;
-  read(sweep: SavedSweep, args: A): Answer | Promise<Answer>;
+  read(sweep: SavedSweep, args: A, cards: readonly Card[]): Answer | Promise<Answer>;
 }
 const define = <A>(read: SpiRead<A>) => read as unknown as SpiRead<Fields>;
 
@@ -107,6 +108,85 @@ const listed = (list: {
     : NOT_READ;
 
 const none = z.strictObject({});
+
+type TemplatePullRequestState =
+  | "merged"
+  | "verified"
+  | "ready"
+  | "needs review"
+  | "held"
+  | "running"
+  | "not read";
+
+function templatePullRequestState(
+  eligible: boolean,
+  read: unknown,
+  bindingHolds: readonly { readonly unread: boolean }[],
+  evidence: unknown,
+  applied: Card | undefined,
+): TemplatePullRequestState {
+  if (applied) return "merged";
+  if (read === NOT_READ || evidence === NOT_READ || bindingHolds.some(({ unread }) => unread))
+    return "not read";
+  if (eligible) return "ready";
+  if (
+    evidence !== null &&
+    typeof evidence === "object" &&
+    !Array.isArray(evidence) &&
+    "reviewDecision" in evidence &&
+    (evidence.reviewDecision === "REVIEW_REQUIRED" ||
+      evidence.reviewDecision === "CHANGES_REQUESTED")
+  )
+    return "needs review";
+  if (
+    evidence !== null &&
+    typeof evidence === "object" &&
+    !Array.isArray(evidence) &&
+    (("requiredChecks" in evidence &&
+      Array.isArray(evidence.requiredChecks) &&
+      evidence.requiredChecks.some(
+        (check) =>
+          check !== null &&
+          typeof check === "object" &&
+          "state" in check &&
+          check.state === "pending",
+      )) ||
+      ("coreHeldGates" in evidence &&
+        Array.isArray(evidence.coreHeldGates) &&
+        evidence.coreHeldGates.some(
+          (gate) => typeof gate === "string" && gate.startsWith("checks running"),
+        )) ||
+      ("queueEntry" in evidence &&
+        evidence.queueEntry !== NOT_READ &&
+        evidence.queueEntry !== null))
+  )
+    return "running";
+  return "held";
+}
+
+function templatePullRequestPriority(state: TemplatePullRequestState): number {
+  return {
+    ready: 0,
+    held: 1,
+    running: 2,
+    "not read": 3,
+    "needs review": 4,
+    merged: 5,
+    verified: 6,
+  }[state];
+}
+
+function templatePullRequestCountKey(state: TemplatePullRequestState) {
+  switch (state) {
+    case "needs review":
+      return "needsReview";
+    case "not read":
+      return "notRead";
+    default:
+      return state;
+  }
+}
+
 const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_brief"),
@@ -173,14 +253,22 @@ const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_template"),
     description:
-      "Template: which template commit each fork runs, open template pull requests, and what holds each merge. Use service for one fork's merge evidence if the answer was cut.",
+      "Template: rollout counts, open template pull requests in action order, merge order, and what holds each merge. Counts are complete even when rows are cut. Use service for one fork's merge evidence if the answer was cut.",
     args: z.strictObject({ service: z.string().min(1).optional() }),
-    read: ({ view, actionEvidence }, { service }) => {
+    read: ({ view, actionEvidence }, { service }, cards) => {
       const found = readPlace(view, "place:engineering-system");
       if (!found) return { found: false, reason: "The saved sweep has no Template place." };
       const answer = placeAnswer(found);
       const merges = actionEvidence
         ? projectTemplateMerges(actionEvidence.facts, actionEvidence.context, actionEvidence.reads)
+        : undefined;
+      const model = actionEvidence
+        ? buildModel(
+            actionEvidence.facts,
+            actionEvidence.context.clock.now(),
+            { reads: actionEvidence.reads },
+            actionEvidence.context,
+          )
         : undefined;
       const fork =
         service === undefined
@@ -191,14 +279,75 @@ const READS: readonly SpiRead<Fields>[] = [
       if (service !== undefined && actionEvidence && !fork) {
         return { found: false, reason: `The saved sweep has no service ${service}.` };
       }
-      const rows = merges?.pullRequests
+      const projected = merges?.pullRequests
         .filter((row) => fork === undefined || row.repo === fork.repo)
-        .map(({ held: _held, bindingHolds: _bindingHolds, ...row }) =>
-          row.read === NOT_READ ? { ...row, evidence: NOT_READ } : row,
+        .map(({ held: _held, bindingHolds, ...row }) => {
+          const applied = [...cards]
+            .reverse()
+            .find(
+              (card) =>
+                card.tool === "merge_pr" &&
+                card.state === "applied" &&
+                card.target.repo.toLowerCase() === row.repo.toLowerCase() &&
+                card.args !== null &&
+                typeof card.args === "object" &&
+                !Array.isArray(card.args) &&
+                card.args.number === row.number &&
+                card.outcome?.mergeSha !== undefined,
+            );
+          const evidence = row.read === NOT_READ ? NOT_READ : row.evidence;
+          const state = templatePullRequestState(
+            row.eligible,
+            row.read,
+            bindingHolds,
+            evidence,
+            applied,
+          );
+          return {
+            ...row,
+            evidence,
+            state,
+            ...(applied
+              ? {
+                  eligible: false,
+                  heldReason: "merged by an applied card",
+                  mergeCommit: applied.outcome?.mergeSha,
+                  mergedByCard: applied.id,
+                  ...(applied.outcome?.mergedAt ? { mergedAt: applied.outcome.mergedAt } : {}),
+                }
+              : {}),
+          };
+        })
+        .sort(
+          (left, right) =>
+            templatePullRequestPriority(left.state) - templatePullRequestPriority(right.state),
         );
+      const counts = projected
+        ? projected.reduce(
+            (all, row) => {
+              const key = templatePullRequestCountKey(row.state);
+              all[key]++;
+              return all;
+            },
+            {
+              merged: 0,
+              verified: 0,
+              ready: 0,
+              needsReview: 0,
+              held: 0,
+              running: 0,
+              notRead: 0,
+            },
+          )
+        : NOT_READ;
       const unread = merges?.forksNotRead.filter(
         (repo) => fork === undefined || repo === fork.repo,
       );
+      const ordering = model?.rollout?.ordering ?? model?.upstream.ordering;
+      const rows = projected?.map((row) => {
+        const after = ordering?.find(({ service }) => service === row.service)?.after;
+        return after?.length ? { ...row, mergeAfter: after } : row;
+      });
       return {
         ...answer,
         always: true,
@@ -206,6 +355,8 @@ const READS: readonly SpiRead<Fields>[] = [
           ...answer.value,
           ...(answer.state.read === NOT_READ ? { reading: NOT_READ } : {}),
           templatePullRequests: rows ?? NOT_READ,
+          templatePullRequestCounts: counts,
+          ...(ordering?.length ? { templateMergeOrder: ordering } : {}),
           ...(unread?.length ? { templatePrsNotRead: unread } : {}),
         },
         lists: ["templatePullRequests"],
@@ -475,13 +626,14 @@ export function spiReadTools(
   latest: LatestSweep,
   journal: SpiRedactor,
   check: TierCheck = checkStubTier,
+  cardStore: () => readonly Card[] = () => hostCardStore()?.listCards() ?? [],
 ): GatedTool[] {
   return READS.map(({ metadata: meta, description, args, read }) => {
     const gated = buildGatedTool(
       meta,
       args,
       check,
-      (parsed) => answerFor(latest(), (sweep) => read(sweep, parsed), journal),
+      (parsed) => answerFor(latest(), (sweep) => read(sweep, parsed, cardStore()), journal),
       description,
     );
     const { handler } = gated.tool;
