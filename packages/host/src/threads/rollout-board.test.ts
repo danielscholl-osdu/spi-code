@@ -12,6 +12,7 @@ import {
   fleetOf,
   type GithubFacts,
   type ReadRecord,
+  type RunFact,
   SWEEP_MS,
   type SweepReads,
   TEMPLATE_REPO,
@@ -58,7 +59,7 @@ function expectNotRead(row: { group: string; action?: string | undefined }) {
   expect(row.action).toBeUndefined();
 }
 
-function fixture() {
+function fixture(projectionContext = context) {
   const seed = structuredClone(captured);
   const { github, template, reads } = seed;
   for (const repo of Object.values(github.repos))
@@ -96,7 +97,7 @@ function fixture() {
       templateThread,
       forks,
       laneRoom: { available: 5, cap: 5 },
-      sweep: { facts, context, reads },
+      sweep: { facts, context: projectionContext, reads },
       readAt: captured.sweptAt,
       liveRepos,
     });
@@ -148,6 +149,77 @@ function mergeCard(input: ReturnType<typeof fixture>, repo = catalog, commit = t
   };
 }
 
+type Fixture = ReturnType<typeof fixture>;
+
+function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = captured.sweptAt) {
+  const pr = f.pullFor(repo);
+  const list = f.pull(repo);
+  list.rows = list.rows.filter(({ number }) => number !== pr.number);
+  list.total = list.rows.length;
+  const repository = required(f.github.repos[repo]);
+  repository.marker = target;
+  repository.prs = list.rows;
+  repository.openPrs = list.total;
+  const lists = required(f.github.lists?.[repo]);
+  lists.pastPrs = {
+    read: { ...lists.pullRequests.read, object: `repos/${repo}/pulls?state=closed` },
+    data: { rows: [{ ...pr, mergedAt, mergeSha: sha }], total: 1 },
+  };
+}
+
+function recordMain(f: Fixture, repo: string, sha: string, status: string, conclusion?: string) {
+  const run: RunFact = {
+    id: 123,
+    name: "Build",
+    path: ".github/workflows/build.yml",
+    event: "push",
+    status,
+    ...(conclusion ? { conclusion } : {}),
+    createdAt: captured.sweptAt,
+    updatedAt: captured.sweptAt,
+    branch: "main",
+    sha,
+    title: "Template merge",
+    attempt: 1,
+    url: `https://github.com/${repo}/actions/runs/123`,
+  };
+  f.facts.runs = {
+    at: captured.sweptAt,
+    data: { ...f.facts.runs.data, [repo]: { main: [run], template: [], cascade: [], sync: [] } },
+  };
+  f.reads.runs = [
+    ...(f.reads.runs ?? []),
+    {
+      source: repo,
+      object: "fork-runs",
+      observedAt: captured.sweptAt,
+      completeness: { kind: "complete" },
+    },
+  ];
+  return run;
+}
+
+function moveTarget(f: Fixture) {
+  const head = required(f.github.repos[TEMPLATE_REPO]?.head);
+  const next = "e".repeat(40);
+  const compare = required(f.template.compares[older]);
+  const previous = required(compare.changes[0]);
+  f.template.files ??= {};
+  f.template.files[next] = [".github/template-workflows/build.yml"];
+  head.sha = next;
+  compare.head = next;
+  compare.shas.push(next);
+  compare.changes.unshift({ ...previous, sha: next, parent: target });
+  const read = required(f.reads.template[0]);
+  f.reads.template = [
+    ...f.reads.template,
+    { ...read, object: `repos/${TEMPLATE_REPO}/compare/${older}...${next}` },
+    { ...read, object: `repos/${TEMPLATE_REPO}/contents/.github/sync-config.json?ref=${next}` },
+    { ...read, object: `files:repos/${TEMPLATE_REPO}/compare/${target}...${next}` },
+  ];
+  return next;
+}
+
 describe("thread rollout boards", () => {
   it("draws the sweep rollout in a fresh Template thread with the same census and order", () => {
     const { cards, facts, project, reads } = fixture();
@@ -163,6 +235,13 @@ describe("thread rollout boards", () => {
     expect(board?.rows.filter(({ group }) => group === "Needs your review on GitHub")).toHaveLength(
       15,
     );
+    expect(board?.rows.filter(({ sync }) => sync?.synced)).toHaveLength(17);
+    const validation = required(rollout.forks[0]).validation;
+    expect(board?.rows[0]?.sync).toEqual({
+      result: validation.text,
+      url: validation.url,
+      synced: true,
+    });
     expect(board?.rows.find(({ service }) => service === "search")?.after).toEqual([
       "storage",
       "indexer",
@@ -217,44 +296,19 @@ describe("thread rollout boards", () => {
       verify: { text: "not read" },
     });
 
-    const pr = f.pullFor();
-    const list = f.pull();
-    list.rows = list.rows.filter(({ number }) => number !== pr.number);
-    list.total = list.rows.length;
-    const main = required(f.github.repos[catalog]);
-    main.marker = target;
-    const pastPr = { ...pr, mergedAt: captured.sweptAt, mergeSha };
-    const lists = required(f.github.lists?.[catalog]);
-    lists.pastPrs = {
-      read: { ...lists.pullRequests.read, object: `repos/${catalog}/pulls?state=closed` },
-      data: { rows: [pastPr], total: 1 },
-    };
-    const run = {
-      id: 123,
-      name: "Build",
-      path: ".github/workflows/build.yml",
-      event: "push",
-      status: "in_progress",
-      createdAt: captured.sweptAt,
-      updatedAt: captured.sweptAt,
-      branch: "main",
-      sha: mergeSha,
-      title: pr.title,
-      attempt: 1,
-      url: `https://github.com/${catalog}/actions/runs/123`,
-    };
-    f.facts.runs = {
-      at: captured.sweptAt,
-      data: { [catalog]: { main: [run], template: [], cascade: [], sync: [] } },
-    };
-    f.reads.runs = [
-      {
-        source: catalog,
-        object: "fork-runs",
-        observedAt: captured.sweptAt,
-        completeness: { kind: "complete" },
-      },
-    ];
+    recordMerge(f, catalog, mergeSha);
+    expect(f.row()).toMatchObject({
+      group: "Merged, verifying",
+      verify: { text: "not read" },
+      merged: mergeSha,
+    });
+    f.facts.runs = { error: "read failed" };
+    expect(f.row()).toMatchObject({
+      group: "Merged, verifying",
+      verify: { text: "not read" },
+      merged: mergeSha,
+    });
+    const run = recordMain(f, catalog, mergeSha, "in_progress");
     expect(f.row()).toMatchObject({
       group: "Merged, verifying",
       verify: { text: "running", url: run.url },
@@ -310,29 +364,218 @@ describe("thread rollout boards", () => {
   it("keeps the old card beside the active board when the template target moves", () => {
     const f = fixture();
     f.cards.splice(0, f.cards.length, mergeCard(f));
-    const head = required(f.github.repos[TEMPLATE_REPO]?.head);
-    const next = "e".repeat(40);
-    const compare = required(f.template.compares[older]);
-    const previous = required(compare.changes[0]);
-    f.template.files ??= {};
-    f.template.files[next] = [".github/template-workflows/build.yml"];
-    head.sha = next;
-    compare.head = next;
-    compare.shas.push(next);
-    compare.changes.unshift({ ...previous, sha: next, parent: target });
-    const read = required(f.reads.template[0]);
-    f.reads.template = [
-      ...f.reads.template,
-      { ...read, object: `repos/${TEMPLATE_REPO}/compare/${older}...${next}` },
-      { ...read, object: `repos/${TEMPLATE_REPO}/contents/.github/sync-config.json?ref=${next}` },
-      { ...read, object: `files:repos/${TEMPLATE_REPO}/compare/${target}...${next}` },
-    ];
+    const next = moveTarget(f);
     const boards = f.project(first, context.fleet.forks, true);
     expect(boards.map(({ target, cardIds }) => [target, cardIds])).toEqual([
       [next, []],
       [target, ["merge-94"]],
     ]);
     expect(boards.every(({ rows }) => rows.every(({ action }) => action !== "merge"))).toBe(true);
+  });
+
+  it.each([false, true])(
+    "draws Done for a settled fleet even after the rollout leaves the model, stored cards: %s",
+    (stored) => {
+      const f = fixture();
+      if (!stored) f.cards.length = 0;
+      const mergedAt = new Date(now.getTime() - 3 * 86_400_000).toISOString();
+      for (const { repo } of captured.services) recordMerge(f, repo, mergeSha, mergedAt);
+      const model = buildModel(f.facts, now, { reads: f.reads }, context);
+      expect(model.template.target?.sha).toBe(target);
+      expect(model.rollout).toBeUndefined();
+      const [board] = f.project(stored ? second : first, context.fleet.forks, !stored);
+      expect(board?.rows.map(({ group }) => group)).toEqual(Array(17).fill("Done"));
+      f.reads.github = f.reads.github.filter(({ object }) => object !== catalog);
+      const [unread] = f.project(stored ? second : first, context.fleet.forks, !stored);
+      expectNotRead(required(unread?.rows.find(({ repo }) => repo === catalog)));
+    },
+  );
+
+  it.each(["receipt", "sync", "bare"] as const)(
+    "keeps a proved main stop Held with %s card state",
+    (kind) => {
+      const f = fixture();
+      const receipt: Card = { ...mergeCard(f), state: "applied", outcome: { mergeSha } };
+      if (kind !== "sync")
+        f.cards.splice(0, f.cards.length, ...(kind === "receipt" ? [receipt] : []));
+      recordMerge(f, catalog, mergeSha);
+      const run = recordMain(f, catalog, mergeSha, "completed", "failure");
+      f.facts.rolloutStops = {
+        [catalog]: { why: "real", where: "main", run: run.id, at: captured.sweptAt },
+      };
+      const model = buildModel(f.facts, now, { reads: f.reads }, context);
+      const fork = required(model.rollout?.forks.find(({ repo }) => repo === catalog));
+      expect(fork.stage).toBe("Stopped");
+      const [board] = f.project(first, context.fleet.forks, true);
+      expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+        group: "Held",
+        reason: fork.note ?? "stopped",
+        action: undefined,
+        verify: { text: "red", url: run.url },
+      });
+    },
+  );
+
+  it.each(["none", "sync", "declined", "pending", "unknown"] as const)(
+    "holds a proved PR stop with %s card state and preserves pending decisions",
+    (state) => {
+      const f = fixture();
+      const pr = f.pullFor();
+      const card = mergeCard(f);
+      if (state !== "sync")
+        f.cards.splice(0, f.cards.length, ...(state === "none" ? [] : [{ ...card, state }]));
+      f.facts.rolloutStops = {
+        [catalog]: {
+          why: "real",
+          where: "PR",
+          run: 123,
+          at: captured.sweptAt,
+          pr: pr.number,
+          head: pr.headSha,
+        },
+      };
+      const [board] = f.project(first, context.fleet.forks, true);
+      const row = board?.rows.find(({ repo }) => repo === catalog);
+      expect(row?.group).toBe(state === "pending" ? "Waiting for you" : "Held");
+      expect(row?.action).toBeUndefined();
+      if (state !== "pending")
+        expect(row?.reason).toBe(state === "declined" ? "declined" : "stopped");
+    },
+  );
+
+  it("keeps the red run in Verify while its failed jobs leave the model stage Not read", () => {
+    const f = fixture();
+    const receipt: Card = { ...mergeCard(f), state: "applied", outcome: { mergeSha } };
+    f.cards.splice(0, f.cards.length, receipt);
+    recordMerge(f, catalog, mergeSha);
+    const run = recordMain(f, catalog, mergeSha, "completed", "failure");
+    const fork = buildModel(f.facts, now, { reads: f.reads }, context).rollout?.forks.find(
+      ({ repo }) => repo === catalog,
+    );
+    expect(fork).toMatchObject({
+      stage: "Not read",
+      main: { text: "red" },
+      settle: { state: "red" },
+    });
+    for (const cards of [[receipt], []]) {
+      f.cards.splice(0, f.cards.length, ...cards);
+      const [board] = f.project(first, context.fleet.forks, true);
+      const row = required(board?.rows.find(({ repo }) => repo === catalog));
+      expectNotRead(row);
+      expect(row.verify).toEqual({ text: "red", url: run.url });
+    }
+  });
+
+  it("requires the model's stage read even with a complete action feed", () => {
+    const f = fixture();
+    const list = f.pull();
+    list.rows = list.rows.filter(({ number }) => number !== f.pullFor().number);
+    list.total = list.rows.length;
+    required(f.github.repos[catalog]).prsUnread = true;
+    expectNotRead(f.row());
+    const fork = buildModel(f.facts, now, { reads: f.reads }, context).rollout?.forks.find(
+      ({ repo }) => repo === catalog,
+    );
+    expect(fork).toMatchObject({ stage: "Not read", unread: false });
+  });
+
+  it("keeps Ready evidence off a card for a different PR even when the sweep reads the real PR", () => {
+    const f = fixture();
+    expect(f.row().group).toBe("Ready to merge");
+    const card = { ...mergeCard(f), args: { number: 999 } };
+    f.cards.splice(0, f.cards.length, card);
+    expect(f.row()).toMatchObject({
+      group: "Not read",
+      card,
+      reason: "card head no longer proved",
+      action: undefined,
+    });
+    expect(f.row().checks).toBeUndefined();
+  });
+
+  it("holds an otherwise ready PR until the model's predecessors settle", () => {
+    const f = fixture({
+      ...context,
+      rollout: {
+        lanes: captured.lanes,
+        ordering: [{ service: "crs-catalog", after: ["storage", "indexer"] }],
+      },
+    });
+    expect(f.row()).toMatchObject({
+      group: "Held",
+      after: ["storage", "indexer"],
+    });
+    expect(f.row().action).toBeUndefined();
+    expect(f.row("crs-conversion")).toMatchObject({ group: "Ready to merge", action: "merge" });
+    for (const service of ["storage", "indexer"]) {
+      const { repo } = required(captured.services.find(({ id }) => id === service));
+      recordMerge(f, repo, mergeSha);
+    }
+    expect(f.row().after).toEqual(["storage", "indexer"]);
+    const storage = required(captured.services.find(({ id }) => id === "storage")).repo;
+    recordMain(f, storage, mergeSha, "completed", "success");
+    expect(f.row().after).toEqual(["indexer"]);
+    const indexer = required(captured.services.find(({ id }) => id === "indexer")).repo;
+    recordMain(f, indexer, mergeSha, "completed", "success");
+    expect(f.row()).toMatchObject({ group: "Ready to merge", action: "merge", after: undefined });
+  });
+
+  it("projects an outside rollout mid-campaign without any cards", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const storage = "Azure/osdu-spi-storage";
+    const list = f.pull(storage);
+    const pr = f.pullFor(storage);
+    list.rows = list.rows.filter(({ number }) => number !== pr.number);
+    list.total = list.rows.length;
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "in_progress");
+    recordMerge(f, conversion, mergeSha);
+    recordMain(f, conversion, mergeSha, "completed", "success");
+    const [board] = f.project(first, context.fleet.forks, true);
+    expect(board?.cardIds).toEqual([]);
+    expect(board?.rows.find(({ repo }) => repo === storage)).toMatchObject({
+      group: "Not started",
+    });
+    expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Merged, verifying",
+      verify: { text: "running" },
+    });
+    expect(board?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
+      group: "Done",
+      verify: { text: "green" },
+    });
+  });
+
+  it("keeps finished forks Done on the old board after the template target moves", () => {
+    const f = fixture();
+    const sha = "eec0f26".padEnd(40, "2");
+    f.cards.push({ ...mergeCard(f, conversion), state: "applied", outcome: { mergeSha: sha } });
+    recordMerge(f, catalog, mergeSha);
+    recordMerge(f, conversion, sha);
+    recordMain(f, catalog, mergeSha, "completed", "success");
+    recordMain(f, conversion, sha, "completed", "success");
+    expect(f.row()).toMatchObject({ group: "Done", card: { tool: "sync_template" } });
+    expect(f.row("crs-conversion")).toMatchObject({ group: "Done", card: { tool: "merge_pr" } });
+    const next = moveTarget(f);
+    const [active, historical] = f.project(first, context.fleet.forks, true);
+    expect(active?.target).toBe(next);
+    expect(historical?.target).toBe(target);
+    expect(historical?.rows.find(({ repo }) => repo === catalog)).toMatchObject({ group: "Done" });
+    expect(historical?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
+      group: "Done",
+      merged: sha,
+      pr: { number: 85 },
+    });
+    const past = required(f.github.lists?.[conversion]?.pastPrs);
+    past.read = { ...past.read, observedAt: old };
+    const [, afterHistoryExpires] = f.project(first, context.fleet.forks, true);
+    expect(afterHistoryExpires?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
+      group: "Done",
+      verify: undefined,
+      merged: sha,
+      pr: { number: 85 },
+    });
   });
 
   const unreadVariants: [string, (read: ReadRecord) => ReadRecord][] = [

@@ -68,7 +68,7 @@ export function RolloutBoard({
     group,
     rows: board.rows.filter((row) => row.group === group),
   }));
-  const synced = board.rows.filter(({ sync }) => sync?.result === "success").length;
+  const synced = board.rows.filter(({ sync }) => sync?.synced || sync?.result === "success").length;
   const checksGreen = board.rows.filter(
     ({ checks }) => typeof checks === "object" && checks.total > 0 && checks.total === checks.green,
   ).length;

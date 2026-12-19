@@ -35,7 +35,9 @@ export const RolloutBoardSchema = z.strictObject({
         group,
         reason: z.string().optional(),
         card: CardSchema.optional(),
-        sync: z.strictObject({ url: url.optional(), result: z.string() }).optional(),
+        sync: z
+          .strictObject({ url: url.optional(), result: z.string(), synced: z.boolean().optional() })
+          .optional(),
         pr: z.strictObject({ number: z.int().positive(), url }),
         checks: z
           .union([z.literal("not read"), z.strictObject({ green: count, total: count })])

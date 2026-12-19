@@ -280,7 +280,10 @@ export function openThreadHost(options: ThreadHostOptions) {
     });
     cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged, (card) => {
       if (card.tool === "sync_template" || card.tool === "merge_pr")
-        void options.requestSweep?.().catch(reportCardError);
+        void options.requestSweep?.().catch(() => {
+          if (!cardAbort.signal.aborted)
+            console.error("Could not request a sweep after a template write.");
+        });
     });
     const reconciler = new SyncTemplateReconciler(cards, cardExec);
     const mergeReconciler = new MergePrReconciler(cards, cardExec);

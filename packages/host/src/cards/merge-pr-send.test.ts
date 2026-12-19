@@ -567,7 +567,7 @@ it("records the bound merge and charge before sending once, then looks up the re
   expect(requestSweep).not.toHaveBeenCalled();
   requestSweep.mockImplementation(async () => {
     expect(host.cards.get(id)?.state).toBe("applied");
-    return true;
+    throw new Error("sweep unavailable");
   });
   beforeCommand = (args) => {
     if (args[0] !== "pr") return;
@@ -589,18 +589,26 @@ it("records the bound merge and charge before sending once, then looks up the re
     setMerged();
   };
   const decision = { threadId, cardId: id, decision: "approve" as const };
-  const results = await Promise.all([host.decideCard(decision), host.decideCard(decision)]);
-  expect(results.map(({ decided }) => decided)).toEqual([true, false]);
-  await vi.waitFor(
-    () =>
-      expect(host.cards.get(id)).toMatchObject({
-        state: "applied",
-        outcome: { mergeSha, merge: { mergedBy: account, source: "receipt" } },
-      }),
-    { timeout: 8000 },
-  );
-  expect(requestSweep).toHaveBeenCalledOnce();
-  expect(requestSweep).toHaveResolvedWith(true);
+  const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const results = await Promise.all([host.decideCard(decision), host.decideCard(decision)]);
+    expect(results.map(({ decided }) => decided)).toEqual([true, false]);
+    await vi.waitFor(
+      () =>
+        expect(host.cards.get(id)).toMatchObject({
+          state: "applied",
+          outcome: { mergeSha, merge: { mergedBy: account, source: "receipt" } },
+        }),
+      { timeout: 8000 },
+    );
+    expect(requestSweep).toHaveBeenCalledOnce();
+    await expect(requestSweep.mock.results[0]?.value).rejects.toThrow("sweep unavailable");
+    expect(logError).toHaveBeenCalledExactlyOnceWith(
+      "Could not request a sweep after a template write.",
+    );
+  } finally {
+    logError.mockRestore();
+  }
   expect(sends()).toEqual([mergeArgv]);
   const { intent } = need(host.cards.listIntents()[0]);
   expect(intent.receipt?.output).toContain(ack);

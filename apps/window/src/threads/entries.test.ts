@@ -426,3 +426,36 @@ it.each([
 ])("reads %i ms as %s", (ms, text) => {
   expect(elapsed(ms)).toBe(text);
 });
+
+it.each([false, true])(
+  "shows one board at the top of a Template thread, with card: %s",
+  (withCard) => {
+    const target = "a".repeat(40);
+    const cardId = "rollout-card";
+    const events: ThreadWireEvent[] = [{ ...created, thread: { scope: "template" } }];
+    if (withCard) {
+      events.push(sent("m1", { prompt: "Merge this template PR." }), {
+        threadId,
+        sequence: ++sequence,
+        at,
+        type: "card.raised",
+        card: {
+          id: cardId,
+          threadId,
+          tool: "merge_pr",
+          tier: "change",
+          state: "pending",
+          target: { repo: "Azure/osdu-spi-search", label: "Search" },
+          args: { number: 131 },
+          bindings: [{ name: "templateCommit", value: target }],
+        },
+      });
+    }
+    const { entries } = threadEntries(events, models, {
+      scope: "template",
+      rollouts: [{ target, cardIds: withCard ? [cardId] : [] }],
+    });
+    expect(entries.map(({ kind }) => kind)).toEqual(withCard ? ["rollout", "user"] : ["rollout"]);
+    expect(entries[0]).toMatchObject({ kind: "rollout", target });
+  },
+);

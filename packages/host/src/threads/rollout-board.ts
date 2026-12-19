@@ -17,6 +17,7 @@ import {
   type RolloutFork,
   SWEEP_MS,
   type SweepReads,
+  TEMPLATE_REPO,
   templateDispatchRunId,
   templatePosition,
 } from "@spi-code/core";
@@ -162,6 +163,7 @@ function classify(
   live: boolean,
   canSync: boolean,
   canMerge: boolean,
+  ordered: boolean,
 ): Pick<RolloutBoardRow, "group" | "reason" | "action"> {
   const onTarget = position === 0;
   if (!read || (merge && position === undefined)) return { group: "Not read", reason: "not read" };
@@ -171,6 +173,7 @@ function classify(
   if (card?.state === "pending") return { group: "Waiting for you" };
   if (card && LIVE.has(card.state)) return { group: "Running" };
   if (active) return { group: "Running", ...(!merge ? { reason: "PR not read yet" } : {}) };
+  if (ordered && onTarget && merge?.eligible) return { group: "Held" };
   if (card && TERMINAL.has(card.state)) {
     const action = live
       ? undefined
@@ -271,6 +274,12 @@ export function projectRolloutBoards({
   )
     history = history.slice(0, -1);
   const current = rollout?.target.sha ?? template?.target?.sha ?? NOT_READ;
+  const headRead = fresh(
+    (sweep?.reads.github ?? []).filter(
+      ({ source, object }) => source === "github" && object === TEMPLATE_REPO,
+    ),
+    now,
+  );
   const fleetRepos = new Set(forks.map(({ repo }) => repo.toLowerCase()));
   const merges = sweep && projectTemplateMerges(sweep.facts, sweep.context, sweep.reads, now);
 
@@ -297,7 +306,7 @@ export function projectRolloutBoards({
     const cardIds = members.filter((card) => card.threadId === threadId).map(({ id }) => id);
     if (!cardIds.length && !(templateThread && target === current)) continue;
     const primary = target === rollout?.target.sha;
-    const rules = new Map(rollout?.ordering.map(({ service, after }) => [service, [...after]]));
+    const templateRows = new Map(template?.rows.map((row) => [row.repo, row]));
     const fleet = new Map<string, { fork: Fork; model?: RolloutFork }>();
     for (const row of rollout?.forks ?? []) {
       if (fleetRepos.has(row.repo.toLowerCase()))
@@ -327,11 +336,6 @@ export function projectRolloutBoards({
         const syncCard = own.filter(({ tool }) => tool === "sync_template").at(-1);
         const mergeCard = own.filter(({ tool }) => tool === "merge_pr").at(-1);
         const run = syncResult(syncCard, sweep, repo, now);
-        const sync =
-          run ??
-          (primary && fork?.validation.tone === "run" && !fork.pr
-            ? { result: fork.validation.text, url: fork.validation.url }
-            : undefined);
         const prs = merges?.pullRequests.filter((pr) => pr.repo === repo) ?? [];
         const main = binding(syncCard, "templateMain");
         const position = (marker: string | undefined) =>
@@ -358,40 +362,66 @@ export function projectRolloutBoards({
           past?.find(
             ({ number, mergedAt }) => number === fork.merged?.number && mergedAt === fork.merged.at,
           );
-        const confirms =
-          !!receipt &&
-          primary &&
-          !!recorded &&
-          recorded.number === number &&
-          recorded.mergeSha === receipt;
-        const provisional = !!receipt && !confirms;
-        const verify = verifyRun(primary ? fork : undefined, provisional);
-        const completed =
-          provisional || (primary && fork?.stage === "Verify")
-            ? "Merged, verifying"
-            : primary && fork?.stage === "Current"
-              ? "Done"
-              : undefined;
-        const repository = github?.repos[repo];
+        const confirmedReceipt =
+          receipt &&
+          past?.find((pr) => pr.number === number && pr.mergeSha === receipt && !!pr.mergedAt);
+        const confirms = primary
+          ? !!confirmedReceipt && recorded === confirmedReceipt
+          : !!confirmedReceipt;
         const repositoryRead = fresh(
           (sweep?.reads.github ?? []).filter(
             ({ source, object }) => source === "github" && object === repo,
           ),
           now,
         );
+        const templateRow = templateRows.get(repo);
+        const marker = positionFor(templateRow?.marker, target, history);
+        const fallback = !rollout || !primary;
+        const markerDone =
+          fallback &&
+          marker === 0 &&
+          (target === current ? !prs.length && !templateRow?.pr : !covering.length);
+        const provisional = !!receipt && !confirms && !markerDone;
+        const verify = verifyRun(primary ? fork : undefined, provisional);
+        const movement =
+          !primary || !fork
+            ? "unavailable"
+            : fork.stage === "Stopped"
+              ? "stopped"
+              : fork.skip
+                ? "unavailable"
+                : "open";
+        const stopped = movement === "stopped";
+        const liveCard = card && card.state !== "unknown" && LIVE.has(card.state);
+        const completed =
+          provisional ||
+          (primary && fork?.stage === "Verify") ||
+          (stopped && fork?.onTarget && !liveCard)
+            ? "Merged, verifying"
+            : markerDone || (primary && fork?.stage === "Current")
+              ? "Done"
+              : undefined;
         const read =
-          !!rollout &&
-          !!fork &&
-          fork.stage !== "Not read" &&
-          !fork.unread &&
-          !!repository &&
+          headRead &&
+          !!template?.head &&
+          !!template.target &&
+          !!templateRow &&
+          fleetRepos.has(repo.toLowerCase()) &&
+          !!github?.repos[repo] &&
           !!merges &&
           !merges.forksNotRead.includes(repo) &&
           repositoryRead &&
-          (!primary || !prs.length || !!merge) &&
-          (primary || !!merge || position(repository.marker) !== undefined);
-        const active = run?.active ?? !!sync;
-        const canMove = primary && !fork?.skip && fork?.stage !== "Stopped";
+          (fallback
+            ? templateRow.behind !== undefined &&
+              !templateRow.prsIncomplete &&
+              (marker !== undefined || !!merge)
+            : !!fork && fork.stage !== "Not read" && !fork.unread && (!prs.length || !!merge));
+        const validation = primary && read ? fork?.validation : undefined;
+        const sync =
+          run ?? (validation ? { result: validation.text, url: validation.url } : undefined);
+        const active = run?.active ?? (validation?.tone === "run" && !fork?.pr);
+        const after = primary ? fork?.heldBy : undefined;
+        const canMove = movement === "open";
         const classified = classify(
           card,
           merge,
@@ -406,15 +436,18 @@ export function projectRolloutBoards({
             !!fork?.pr &&
             fork.pr.number === merge?.number &&
             fork.pr.headSha === merge.evidence.headSha,
+          !!after?.length,
         );
         const pr =
-          provisional && number
+          number && (provisional || (markerDone && receipt))
             ? prLink(repo, number)
             : primary && completed && fork?.merged
               ? prLink(repo, fork.merged.number)
-              : merge
-                ? prLink(repo, merge.number)
-                : undefined;
+              : confirmedReceipt
+                ? prLink(repo, confirmedReceipt.number)
+                : merge
+                  ? prLink(repo, merge.number)
+                  : undefined;
         const evidence =
           !read || staleCard || (provisional && merge?.number !== number)
             ? undefined
@@ -431,14 +464,27 @@ export function projectRolloutBoards({
           merge?.templateCommit !== target && position(merge?.templateCommit) === 0
             ? merge?.templateCommit
             : undefined;
-        const stop = primary && fork?.stage === "Stopped" && !receipt;
+        const redRead =
+          primary &&
+          fork?.settle?.state === "red" &&
+          repositoryRead &&
+          fresh(
+            (sweep?.reads.runs ?? []).filter(
+              ({ source, object }) => source === repo && object === "fork-runs",
+            ),
+            now,
+          );
         const merged = receipt ?? (primary ? recorded?.mergeSha : undefined);
         return {
           service,
           repo,
           ...classified,
-          ...(stop && classified.group !== "Not read" && !card
-            ? { group: "Held" as const, action: undefined, reason: fork.note }
+          ...(stopped && !provisional && classified.group !== "Not read" && !liveCard
+            ? {
+                group: "Held" as const,
+                action: undefined,
+                reason: fork?.note ?? classified.reason ?? "stopped",
+              }
             : {}),
           ...(staleCard
             ? {
@@ -452,12 +498,20 @@ export function projectRolloutBoards({
           review,
           carried,
           merged,
-          verify: read || provisional ? verify : undefined,
-          after: rules.get(service),
+          verify: read || provisional || redRead ? verify : undefined,
+          after: after?.length ? after : undefined,
           ...(evidence && merge
             ? { prEvidence: prEvidence(merge), checks: checkCount(evidence.requiredChecks) }
             : {}),
-          ...(sync ? { sync: { result: sync.result, url: sync.url } } : {}),
+          ...(sync
+            ? {
+                sync: {
+                  result: sync.result,
+                  url: sync.url,
+                  ...(primary && read && (fork?.onTarget || fork?.carries) ? { synced: true } : {}),
+                },
+              }
+            : {}),
         };
       },
     );
